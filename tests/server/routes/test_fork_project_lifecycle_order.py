@@ -219,3 +219,32 @@ async def test_a_fork_takes_its_projects_connection(
     assert fork is not None
     assert sorted(fork.terminal_launch_args or []) == sorted(args or [])
     assert (ROUTING_LABEL in fork.labels) is routed
+
+
+@pytest.mark.parametrize("bound", [True, False])
+async def test_a_fork_of_a_session_on_the_hosts_configuration_drops_its_profile(
+    make_client: _Build,  # noqa: F811
+    db_uri: str,
+    bound: bool,
+) -> None:
+    conversations = SqlAlchemyConversationStore(db_uri)
+    async with make_client(ON, False) as client:
+        uploaded = await post_session_bundle(
+            client.post, "/v1/sessions", CODEX_NATIVE_BUNDLE, metadata={}
+        )
+        assert uploaded.status_code == 201, uploaded.text
+        source = uploaded.json()["session_id"]
+        config = CODEX_PROJECT if bound else {}
+        project = SqlAlchemyProjectStore(db_uri).create("d" * 32, "p", None, config)
+        conversations.set_conversation_project(source, project.id)
+        conversations.set_labels(source, {ROUTING_LABEL: "codex+isolated"})
+        stored = ["--search", "--profile", "team-a"]
+        conversations.update_conversation(source, terminal_launch_args=stored)
+        forked = await client.post(f"/v1/sessions/{source}/fork", json={})
+    assert forked.status_code == 201, forked.text
+    fork = conversations.get_conversation(forked.json()["id"])
+    assert fork is not None
+    assert fork.terminal_launch_args == ["--search"]
+    assert (ROUTING_LABEL in fork.labels) is bound
+    unchanged = conversations.get_conversation(source)
+    assert unchanged is not None and unchanged.terminal_launch_args == stored

@@ -15840,7 +15840,7 @@ async def _create_session_from_existing_agent(
 
     # Fork seam: the agent's own executor.auth wins, then the project's
     # connection; enforce refuses a harness that cannot apply it.
-    validated_launch_args, project_connection_labels = await apply_project_connection_at_create(
+    project_connection_labels = await apply_project_connection_at_create(
         request=request,
         project_id=project_id,
         project_store=project_store,

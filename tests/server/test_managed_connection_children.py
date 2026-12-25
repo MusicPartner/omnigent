@@ -127,7 +127,7 @@ async def test_a_grandchild_is_routed_by_the_project_above_it(
     runtime_init: None, db_uri: str
 ) -> None:
     world, cid, _project, sessions = _family(db_uri)
-    _, labels = await apply_project_connection_at_create(
+    labels = await apply_project_connection_at_create(
         request=_request(world),
         project_id=None,
         project_store=world.projects,

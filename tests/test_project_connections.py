@@ -13,17 +13,18 @@ from fastapi import Request
 from omnigent.project_connections import (
     ProjectConnectionError,
     ambient_credentials_to_strip,
-    apply_connection_to_launch_args,
     connections_enabled,
     connections_from_config,
     harness_family,
+    host_configuration_ended,
     merge_claude_settings,
     parse_connection,
     project_required,
     project_required_from_config,
+    require_applicable_connection,
     require_project_if_configured,
     routed_family,
-    split_settings_args,
+    split_selector_args,
     with_connection,
     without_connection,
 )
@@ -61,29 +62,25 @@ def test_an_enforced_host_binding_refuses_a_new_session_with_the_way_out(
 ) -> None:
     config = {"connections": HOST_BINDINGS}
     with pytest.raises(ProjectConnectionError) as refused:
-        apply_connection_to_launch_args(
+        require_applicable_connection(
             project_config=config, harness=harness, executor_auth=None, launch_args=None
         )
     for part in (names, "the project enforces it", f"Bind a managed {family} connection"):
         assert part in str(refused.value)
     # The agent's own credential still wins.
-    assert (
-        apply_connection_to_launch_args(
-            project_config=config, harness=harness, executor_auth=object(), launch_args=None
-        )
-        is None
+    require_applicable_connection(
+        project_config=config, harness=harness, executor_auth=object(), launch_args=None
     )
 
 
 @pytest.mark.parametrize(("harness", "family", "names"), HOST_HARNESSES)
-def test_an_optional_host_binding_leaves_the_session_unrouted_and_its_args_alone(
+def test_an_optional_host_binding_leaves_the_session_unrouted(
     harness: str, family: str, names: str
 ) -> None:
     config = {"connections": {family: {**HOST_BINDINGS[family], "enforce": False}}}
-    args = apply_connection_to_launch_args(
+    require_applicable_connection(
         project_config=config, harness=harness, executor_auth=None, launch_args=["--profile", "x"]
     )
-    assert args == ["--profile", "x"]
     assert routed_family(project_config=config, harness=harness, executor_auth=None) is None
 
 
@@ -139,61 +136,50 @@ def test_harness_family_covers_native_and_sdk_harnesses() -> None:
 
 def test_agent_executor_auth_wins_over_the_project_connection() -> None:
     sentinel = object()
-    args = apply_connection_to_launch_args(
+    require_applicable_connection(
         project_config=CODEX,
         harness="codex-native",
         executor_auth=sentinel,
         launch_args=["--model", "m"],
     )
-    assert args == ["--model", "m"]
     # Even an SDK harness under enforce is left alone: the agent chose its credential.
-    assert (
-        apply_connection_to_launch_args(
-            project_config=CODEX, harness="codex", executor_auth=sentinel, launch_args=None
-        )
-        is None
+    require_applicable_connection(
+        project_config=CODEX, harness="codex", executor_auth=sentinel, launch_args=None
     )
 
 
 def test_other_family_and_no_project_config_change_nothing() -> None:
     for harness in ("claude-native", "pi-native", None):
-        assert apply_connection_to_launch_args(
+        require_applicable_connection(
             project_config=CODEX, harness=harness, executor_auth=None, launch_args=["-x"]
-        ) == ["-x"]
-    assert (
-        apply_connection_to_launch_args(
-            project_config=None, harness="codex-native", executor_auth=None, launch_args=None
         )
-        is None
+    require_applicable_connection(
+        project_config=None, harness="codex-native", executor_auth=None, launch_args=None
     )
 
 
 @pytest.mark.parametrize("existing", [["--profile", "mine"], ["-p", "mine"], ["--profile=mine"]])
 def test_enforce_refuses_launch_args_that_pick_another_codex_profile(existing: list[str]) -> None:
     with pytest.raises(ProjectConnectionError, match="conflicts"):
-        apply_connection_to_launch_args(
+        require_applicable_connection(
             project_config=CODEX, harness="codex-native", executor_auth=None, launch_args=existing
         )
     relaxed = with_connection(None, "codex", {**MANAGED, "enforce": False})
-    assert (
-        apply_connection_to_launch_args(
-            project_config=relaxed,
-            harness="codex-native",
-            executor_auth=None,
-            launch_args=existing,
-        )
-        == existing
+    require_applicable_connection(
+        project_config=relaxed,
+        harness="codex-native",
+        executor_auth=None,
+        launch_args=existing,
     )
 
 
 def test_a_flag_after_the_prompt_separator_is_not_a_selection() -> None:
-    args = apply_connection_to_launch_args(
+    require_applicable_connection(
         project_config=CODEX,
         harness="codex-native",
         executor_auth=None,
         launch_args=["--", "--profile", "text"],
     )
-    assert args == ["--", "--profile", "text"]
 
 
 def test_project_required_refuses_only_a_top_level_session_without_a_project() -> None:
@@ -278,21 +264,33 @@ def test_ambient_credentials_are_stripped_per_family_only() -> None:
     assert ambient_credentials_to_strip(["claude"]) == ()  # type: ignore[arg-type]
 
 
-def test_split_settings_args_takes_every_settings_value() -> None:
-    remaining, values = split_settings_args(
-        [
-            "--model",
-            "opus",
-            "--settings",
-            "/p/a.json",
-            "--settings=/p/b.json",
-            "--",
-            "--settings",
-            "x",
-        ]
-    )
-    assert remaining == ["--model", "opus", "--", "--settings", "x"]
-    assert values == ["/p/a.json", "/p/b.json"]
+@pytest.mark.parametrize(
+    ("family", "args", "remaining", "values"),
+    [
+        (
+            "claude",
+            ["--model", "opus", "--settings", "/a.json", "--settings=/b.json", "--", "--settings"],
+            ["--model", "opus", "--", "--settings"],
+            ["/a.json", "/b.json"],
+        ),
+        ("codex", ["-p", "a", "--profile=b", "--search"], ["--search"], ["a", "b"]),
+        ("codex", ["--settings", "/a.json"], ["--settings", "/a.json"], []),
+        # A flag without a value picks nothing.
+        ("codex", ["--search", "--profile"], ["--search", "--profile"], []),
+        ("copilot", ["--profile", "a"], ["--profile", "a"], []),
+    ],
+)
+def test_split_selector_args_takes_only_the_familys_flags(
+    family: str, args: list[str], remaining: list[str], values: list[str]
+) -> None:
+    assert split_selector_args(args, family) == (remaining, values)
+
+
+@pytest.mark.parametrize("family", ["claude", "codex", "copilot"])
+def test_every_family_says_why_an_old_session_cannot_start_again(family: str) -> None:
+    text = host_configuration_ended(family)
+    assert "the session cannot start again" in text
+    assert f"Bind a managed {family} connection" in text
 
 
 def test_project_settings_merge_keeps_omnigent_hooks_and_permissions(tmp_path: Path) -> None:

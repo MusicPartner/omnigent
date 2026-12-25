@@ -237,8 +237,8 @@ def test_codex_credential_links_are_dropped_without_touching_the_source(tmp_path
 
 
 def test_routing_label_round_trips_and_still_strips_credentials() -> None:
-    assert split_routing_label(routing_label("claude", isolate_config=True)) == ("claude", True)
-    assert split_routing_label(routing_label("codex", isolate_config=False)) == ("codex", False)
+    assert split_routing_label(routing_label("claude")) == ("claude", True)
+    assert split_routing_label("codex") == ("codex", False)
     assert split_routing_label("gemini+isolated") == (None, False)
     assert split_routing_label(None) == (None, False)
     assert "ANTHROPIC_API_KEY" in ambient_credentials_to_strip("claude+isolated")

@@ -43,7 +43,6 @@ async def test_same_agent_managed_route(
         assert result.labels and result.labels[MANAGED_CONNECTION_LABEL_KEY] == expected
 
 
-@pytest.mark.parametrize("routed_args", [None, ["--routed"]])
 @pytest.mark.parametrize(
     ("override", "switching_agent", "started_with"),
     [
@@ -61,13 +60,12 @@ async def test_the_connection_starts_from_the_forks_own_launch_args(
     override: tuple[list[str] | None, bool],
     switching_agent: bool,
     started_with: list[str] | None,
-    routed_args: list[str] | None,
 ) -> None:
     seen: dict[str, object] = {}
 
     async def resolve(**kwargs: object) -> ForkConnection:
         seen.update(kwargs)
-        return ForkConnection(frozenset({"routed"}), {"route": "codex"}, routed_args)
+        return ForkConnection(frozenset({"routed"}), {"route": "codex"})
 
     monkeypatch.setattr(project_connection_fork, "fork_connection", resolve)
     labels = {"kept": "1", "route": "old"}
@@ -102,6 +100,111 @@ async def test_the_connection_starts_from_the_forks_own_launch_args(
         "harness": "claude-sdk",
         "launch_args": started_with,
     }
-    expected = override if routed_args is None else (routed_args, True)
-    assert result == (frozenset({"already", "routed"}), *expected)
+    assert result == (frozenset({"already", "routed"}), *override)
     assert labels == {"kept": "1", "route": "codex"}
+
+
+_UNSET = (None, False)
+
+
+@pytest.mark.parametrize("bound", [True, False])
+@pytest.mark.parametrize(
+    ("family", "stored", "override", "expected"),
+    [
+        ("codex", ["--search", "--profile", "team-a"], _UNSET, (["--search"], True)),
+        ("codex", ["-p", "team-a"], _UNSET, ([], True)),
+        (
+            "claude",
+            ["--settings=/s.json", "--", "--settings"],
+            _UNSET,
+            (["--", "--settings"], True),
+        ),
+        # A continuation hands over the source's arguments without its session id.
+        (
+            "claude",
+            ["--session-id", "old", "--settings", "/s.json"],
+            (["--settings", "/s.json"], True),
+            ([], True),
+        ),
+        ("codex", ["--search"], _UNSET, _UNSET),
+        ("codex", None, _UNSET, _UNSET),
+    ],
+)
+async def test_a_fork_leaves_the_flag_of_the_hosts_configuration_behind(
+    bound: bool,
+    family: str,
+    stored: list[str] | None,
+    override: tuple[list[str] | None, bool],
+    expected: tuple[list[str] | None, bool],
+) -> None:
+    """The project enforces a managed connection, or binds nothing."""
+    dropped, args, args_set, labels = await _fork_of(
+        {PROJECT_CONNECTION_LABEL_KEY: f"{family}+isolated"}, family, stored, override, bound=bound
+    )
+    assert (args, args_set) == expected
+    assert PROJECT_CONNECTION_LABEL_KEY in dropped
+    assert labels.get(MANAGED_CONNECTION_LABEL_KEY) == (CID if bound else None)
+
+
+@pytest.mark.parametrize(
+    ("labels", "override", "fork"),
+    [
+        ({}, _UNSET, {}),
+        (
+            {PROJECT_CONNECTION_LABEL_KEY: "codex", MANAGED_CONNECTION_LABEL_KEY: "a" * 32},
+            _UNSET,
+            {},
+        ),
+        # The person picks another profile for the fork.
+        ({PROJECT_CONNECTION_LABEL_KEY: "codex"}, (["--profile", "mine"], True), {}),
+        # Another agent takes no arguments from the source, only the person's.
+        (
+            {PROJECT_CONNECTION_LABEL_KEY: "codex"},
+            (["--profile", "team-a"], True),
+            {"switching_agent": True},
+        ),
+        ({PROJECT_CONNECTION_LABEL_KEY: "codex"}, _UNSET, {"enabled": False}),
+    ],
+)
+async def test_a_fork_keeps_every_other_profile_argument(
+    labels: dict[str, str], override: tuple[list[str] | None, bool], fork: dict[str, bool]
+) -> None:
+    stored = ["--profile", "team-a"]
+    _, args, args_set, _ = await _fork_of(labels, "codex", stored, override, bound=False, **fork)
+    assert (args, args_set) == override
+
+
+async def _fork_of(
+    source_labels: dict[str, str],
+    family: str,
+    stored: list[str] | None,
+    override: tuple[list[str] | None, bool],
+    *,
+    bound: bool,
+    enabled: bool = True,
+    switching_agent: bool = False,
+) -> tuple[frozenset[str], list[str] | None, bool, dict[str, str]]:
+    flags = SimpleNamespace(enabled=lambda _feature: enabled)
+    labels: dict[str, str] = {}
+    result = await connect_fork(
+        request=SimpleNamespace(
+            headers={}, app=SimpleNamespace(state=SimpleNamespace(feature_flags=flags))
+        ),
+        project_store=_Projects(_config(family) if bound else {}),
+        project_id="project",
+        user_id="owner",
+        source=SimpleNamespace(
+            labels=source_labels,
+            harness_override=f"{family}-native",
+            terminal_launch_args=stored,
+        ),
+        switching_agent=switching_agent,
+        base_agent=SimpleNamespace(id="agent", bundle_location=None),
+        agent_cache=None,
+        continuation_harness=None,
+        copy_model_settings=True,
+        launch_args=override,
+        dropped_label_keys=frozenset(),
+        extra_labels=labels,
+    )
+    return (*result, labels)

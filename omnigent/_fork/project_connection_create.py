@@ -113,7 +113,7 @@ def bind_upload_connection(
 
 
 def apply_upload_connection(metadata: Any, conversation_store: Any) -> Any:
-    """Return *metadata* with the project connection applied to its launch args and labels.
+    """Return *metadata* with the project connection's labels.
 
     Unchanged when the route recorded no connection inputs (feature off, or a
     caller other than the multipart route).
@@ -124,7 +124,7 @@ def apply_upload_connection(metadata: Any, conversation_store: Any) -> Any:
     upload = _UPLOAD_CONNECTION.get()
     if upload is None:
         return metadata
-    launch_args, labels = connection_for_new_session(
+    labels = connection_for_new_session(
         enabled=True,
         # Checked up front by bind_upload_connection.
         required=False,
@@ -143,11 +143,9 @@ def apply_upload_connection(metadata: Any, conversation_store: Any) -> Any:
         executor_auth=upload.executor_auth,
         launch_args=metadata.terminal_launch_args,
     )
-    if launch_args == metadata.terminal_launch_args and not labels:
+    if not labels:
         return metadata
-    return metadata.model_copy(
-        update={"terminal_launch_args": launch_args, "labels": {**metadata.labels, **labels}}
-    )
+    return metadata.model_copy(update={"labels": {**metadata.labels, **labels}})
 
 
 def wrap_persist_uploaded_agent(original: Any, _module: Any) -> Any:
@@ -184,7 +182,7 @@ def wrap_persist_stored_bundle(original: Any, module: Any) -> Any:
 
 
 def wrap_scheduled_launch_options(original: Any, module: Any) -> Any:
-    """Apply the task's project connection to a scheduled run's launch args and labels.
+    """Apply the task's project connection to a scheduled run's labels.
 
     A run whose connection cannot apply fails with ``project_connection_refused``.
     """
@@ -201,35 +199,29 @@ def wrap_scheduled_launch_options(original: Any, module: Any) -> Any:
         ):
             return launch_args, labels
         try:
-            routed_args, routing = await scheduled_connection(
+            routing = await scheduled_connection(
                 deps, task, launch_args, harness=harness, executor=executor
             )
         except ProjectConnectionError as exc:
             raise module._CannotLaunchScheduledFire(
                 exc.message, error_code="project_connection_refused"
             ) from exc
-        mode = task.permission_mode
-        if (
-            launch_args == ["--permission-mode", mode]
-            and mode in module._CLAUDE_NATIVE_OWNER_PERMISSION_MODES
-        ):
-            # Upstream records the launch mode only when no other argument follows it.
-            routing = {**routing, module._CLAUDE_NATIVE_LAUNCH_PERMISSION_MODE_LABEL_KEY: mode}
-        return routed_args, {**labels, **routing}
+        return launch_args, {**labels, **routing}
 
     return launch_options
 
 
 async def scheduled_connection(
     deps: Any, task: Any, launch_args: list[str] | None, *, harness: str | None, executor: Any
-) -> tuple[list[str] | None, dict[str, str]]:
+) -> dict[str, str]:
     """Resolve a scheduled run's project connection, as its owner.
 
     :param deps: The fire path's ``FireDeps``.
     :param task: The ``ScheduledTask`` being fired.
-    :param launch_args: The run's launch args so far.
+    :param launch_args: The run's launch args.
     :param harness: The task agent's harness, as the fire path resolved it.
     :param executor: The task agent's executor spec, or ``None``.
+    :returns: The connection labels to stamp on the run's session.
     :raises ProjectConnectionError: When a project is required and the task has none,
         or enforce cannot be satisfied.
     """

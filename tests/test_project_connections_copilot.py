@@ -14,11 +14,11 @@ from omnigent.project_connections import (
     MANAGED_CONNECTION_LABEL_KEY,
     PROJECT_CONNECTION_LABEL_KEY,
     ProjectConnectionError,
-    apply_connection_to_launch_args,
     apply_project_connection_at_create,
     harness_family,
     namespaced_harness,
     parse_connection,
+    require_applicable_connection,
     routed_family,
     routing_label,
     split_routing_label,
@@ -74,13 +74,12 @@ def test_a_managed_connection_may_allow_copilot() -> None:
 @pytest.mark.parametrize("harness", ["copilot", "acp:copilot-cli"])
 def test_a_copilot_session_is_routed_through_the_managed_connection(harness: str) -> None:
     # Enforced and applicable: no refusal, no launch flag, and the session is labelled.
-    args = apply_connection_to_launch_args(
+    require_applicable_connection(
         project_config=CONFIG, harness=harness, executor_auth=None, launch_args=None
     )
-    assert args is None
     family = routed_family(project_config=CONFIG, harness=harness, executor_auth=None)
     assert family == "copilot"
-    assert split_routing_label(routing_label(family, isolate_config=True)) == ("copilot", True)
+    assert split_routing_label(routing_label(family)) == ("copilot", True)
 
 
 def test_an_explicit_agent_auth_wins_over_the_copilot_connection() -> None:
@@ -118,7 +117,7 @@ async def test_an_acp_agent_is_routed_by_its_declared_harness_at_create(
 ) -> None:
     # The create route canonicalizes ``acp:copilot-cli`` to ``acp``; the slug still routes.
     request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(feature_flags=_Flags())))
-    _, labels = await apply_project_connection_at_create(
+    labels = await apply_project_connection_at_create(
         request=request,
         project_id="p1",
         project_store=_Projects(),

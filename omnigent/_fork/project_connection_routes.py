@@ -25,7 +25,7 @@ from omnigent.project_connections import (
     ProjectConnectionError,
     connections_enabled,
     connections_from_config,
-    host_configuration_refused,
+    refuse_new_host_binding,
     with_connection,
     without_connection,
 )
@@ -267,12 +267,9 @@ async def project_config_to_store(
             before = connections_from_config(stored)
         except ProjectConnectionError:
             before = {}
-        kept = stored.get(CONNECTIONS_KEY)
-        kept = kept if isinstance(kept, dict) else {}
         for family, connection in requested.items():
             if not connection.managed:
-                if kept.get(family) != config[CONNECTIONS_KEY][family]:
-                    raise host_configuration_refused(family)
+                refuse_new_host_binding(stored, family, config[CONNECTIONS_KEY][family])
             elif before.get(family) != connection:
                 await asyncio.to_thread(
                     _require_bindable, request, str(connection.connection_id), family, user_id
@@ -337,7 +334,7 @@ def build_connections_router(
             else with_connection(current.config, family, raw)
         )
         bound = connections_from_config(config).get(family) if raw is not None else None
-        if bound is not None:
+        if bound is not None and bound.managed:
             await asyncio.to_thread(
                 _require_bindable, request, str(bound.connection_id), family, user_id
             )
@@ -369,7 +366,8 @@ def build_connections_router(
 
         :param family: ``claude``, ``codex`` or ``copilot``.
         :param body: ``{"source": "managed", "connection_id": "<id>"}``, plus optional
-            ``enforce`` (default true). Keys are never accepted.
+            ``enforce`` (default true). Keys are never accepted. A stored binding to the
+            host's own harness configuration may be sent back unchanged.
         :returns: The updated project.
         :raises OmnigentError: 404 for an unknown project, 400 for a malformed connection.
         """
