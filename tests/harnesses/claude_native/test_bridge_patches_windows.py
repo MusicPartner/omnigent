@@ -417,3 +417,27 @@ def test_prompt_preparation_is_skipped_once_the_prompt_was_seen(
 
 def test_bridge_http_servers_use_the_exclusive_bind_server() -> None:
     assert bridge.ThreadingHTTPServer is windows_bridge.BridgeHTTPServer
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Claude Code's path forms on Windows")
+def test_edit_guard_names_a_relocated_config_folder_as_claude_does(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
+    drive, rest = tmp_path.as_posix().split(":/", 1)
+
+    rules = bridge._claude_config_edit_rules()
+
+    assert f"Edit(//{drive.lower()}/{rest}/.claude.json)" in rules
+    assert not [rule for rule in rules if ":/" in rule]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Claude Code's path forms on Windows")
+def test_mcp_choices_are_read_under_the_project_name_claude_writes(tmp_path: Path) -> None:
+    from omnigent.harnesses.claude_native import mcp_controls
+
+    (tmp_path / "repo" / ".git").mkdir(parents=True)
+
+    key = mcp_controls.claude_project_config_key(tmp_path / "repo")
+
+    assert key == (tmp_path / "repo").resolve().as_posix()

@@ -22,6 +22,12 @@ def _shell_tool_description(original: Any, module: Any) -> Any:
     return wrap_description(original)
 
 
+def _watch_tool_description(original: Any, module: Any) -> Any:
+    from omnigent.tools.builtins.windows_shell_tool import wrap_watch_description
+
+    return wrap_watch_description(original)
+
+
 def _powershell_post_init(original: Any, module: Any) -> Any:
     from omnigent.inner.windows_os_shell import wrap_post_init
 
@@ -265,6 +271,15 @@ register(
         _shell_tool_description,
         "dfe6c1941add0e04",
         "say that sys_os_shell runs cmd.exe on Windows",
+    )
+)
+register(
+    Patch(
+        "omnigent.tools.builtins.watch",
+        "SysWatchSetTool.description",
+        _watch_tool_description,
+        "339074abab7e21c9",
+        "say that a watch check runs cmd.exe on Windows",
     )
 )
 register(

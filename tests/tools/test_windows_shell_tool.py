@@ -8,6 +8,7 @@ from omnigent import _platform
 from omnigent.inner import windows_os_shell
 from omnigent.tools.builtins import windows_shell_tool
 from omnigent.tools.builtins.os_env import SysOsShellTool
+from omnigent.tools.builtins.watch import SysWatchSetTool
 
 
 @pytest.mark.parametrize(
@@ -30,3 +31,12 @@ def test_shell_tool_description_names_the_windows_shell(
         "Run a shell command in the OS environment and return stdout, stderr, and exit_code."
         + note
     )
+
+
+def test_watch_description_names_cmd_on_windows(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A watch check runs in cmd.exe also where the shell tool runs PowerShell."""
+    monkeypatch.setattr(_platform, "IS_WINDOWS", False)
+    elsewhere = SysWatchSetTool.description()
+    monkeypatch.setattr(_platform, "IS_WINDOWS", True)
+
+    assert SysWatchSetTool.description() == elsewhere + windows_shell_tool.CMD_NOTE

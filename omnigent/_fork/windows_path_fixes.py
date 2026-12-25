@@ -160,6 +160,10 @@ def _git_fixed_configuration(original: Any, module: Any) -> Any:
     return _fixes().git_fixed_configuration(original)
 
 
+def _local_read_hooks_path(original: Any, module: Any) -> Any:
+    return _fixes().git_local_read_configuration(original)
+
+
 def _clone_hooks_path(original: Any, module: Any) -> Any:
     return _fixes().wrap_git_clone_hooks_path(original, module)
 
@@ -284,6 +288,13 @@ _PATCHES = [
         _git_fixed_configuration,
         None,
         "use the platform null device for core.hooksPath, not a drive-relative dev/null",
+    ),
+    (
+        "omnigent.runner.github_resource",
+        "_LOCAL_READ_GIT_CONFIG",
+        _local_read_hooks_path,
+        None,
+        "use the platform null device for core.hooksPath in the GitHub panel's local reads",
     ),
     (
         "omnigent.cli",

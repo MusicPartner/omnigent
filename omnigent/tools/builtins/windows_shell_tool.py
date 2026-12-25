@@ -24,6 +24,16 @@ def windows_shell_note() -> str:
     return POWERSHELL_NOTE if runs_powershell() else CMD_NOTE
 
 
+def wrap_watch_description(original: Callable[[Any], str]) -> Callable[[Any], str]:  # type: ignore[explicit-any]
+    """Name cmd.exe in ``SysWatchSetTool.description``: a check runs there, never in PowerShell."""
+
+    @functools.wraps(original)
+    def description(cls: Any) -> str:  # type: ignore[explicit-any]
+        return original(cls) + (CMD_NOTE if _platform.IS_WINDOWS else "")
+
+    return description
+
+
 def wrap_description(original: Callable[[Any], str]) -> Callable[[Any], str]:  # type: ignore[explicit-any]
     """Append :func:`windows_shell_note` to ``SysOsShellTool.description``.
 

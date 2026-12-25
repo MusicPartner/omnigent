@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import re
 import sys
 from collections.abc import Callable
 from typing import Any
@@ -340,6 +341,49 @@ register(
         _ensure_workspace_trusted,
         "061664c94c096c6c",
         "wait for the trust lock while its holder retries a blocked config replace",
+    )
+)
+
+
+def _config_edit_rules(original: Callable[..., Any], module: Any) -> Any:
+    @functools.wraps(original)
+    def wrapper() -> list[str]:
+        # Claude Code writes C:/dir as //c/dir in a rule, and ignores another form.
+        return [
+            re.sub(r"^Edit\(/([A-Za-z]):/", lambda m: f"Edit(//{m[1].lower()}/", rule)
+            for rule in original()
+        ]
+
+    return wrapper
+
+
+register(
+    Patch(
+        _BRIDGE,
+        "_claude_config_edit_rules",
+        _config_edit_rules,
+        "794da8f0d9e81e2b",
+        "the edit guard covers a CLAUDE_CONFIG_DIR on a Windows drive",
+    )
+)
+
+
+def _project_config_key(original: Callable[..., Any], module: Any) -> Any:
+    @functools.wraps(original)
+    def wrapper(cwd: Any) -> str:
+        key = original(cwd)
+        return key.replace("\\", "/") if sys.platform == "win32" else key
+
+    return wrapper
+
+
+register(
+    Patch(
+        "omnigent.harnesses.claude_native.mcp_controls",
+        "claude_project_config_key",
+        _project_config_key,
+        "1848300d68138404",
+        "name the project as Claude Code does on Windows, with '/' separators",
     )
 )
 

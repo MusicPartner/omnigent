@@ -247,6 +247,12 @@ class PsmuxTerminalInstance(TerminalInstance):
         del path_env
         return [psmux_executable(), "-S", str(self.socket_path)]
 
+    async def _tmux(self, *args: str) -> None:
+        """Send a trailing ``;`` as typed: psmux keeps the backslash that tmux strips."""
+        if args and args[0] == "send-keys" and args[-1].endswith("\\;"):
+            args = (*args[:-1], args[-1][:-2] + ";")
+        await super()._tmux(*args)
+
     def _remember_exit_status(self, fields: str) -> None:
         """Ignore psmux's placeholder wait status on every pane-death path."""
         del fields

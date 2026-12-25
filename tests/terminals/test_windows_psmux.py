@@ -53,6 +53,15 @@ async def test_windows_psmux_backend_launch_send_read_close(tmp_path: Path) -> N
             if "hi" in str(read.get("screen", "")):
                 break
         assert "hi" in str(read.get("screen", ""))
+        # psmux types the text as sent: no tmux escape in front of the last ";".
+        await instance.send("Write-Output bye;", keys="Enter")
+        lines: list[str] = []
+        for _ in range(75):
+            await asyncio.sleep(0.2)
+            lines = [line.strip() for line in str((await instance.read())["screen"]).splitlines()]
+            if "bye" in lines or "bye\\" in lines:
+                break
+        assert "bye" in lines, lines
     finally:
         await reg.shutdown()
 

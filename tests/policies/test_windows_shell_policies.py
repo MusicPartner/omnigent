@@ -20,6 +20,7 @@ from omnigent.policies.builtins.github import github_policy
 from omnigent.policies.builtins.gitlab import gitlab_policy
 from omnigent.policies.builtins.orchestration import blast_radius, read_only_os, worktree_guard
 from omnigent.policies.builtins.safety import ask_on_os_tools
+from omnigent.policies.builtins.tool_allowlist import allow_only_tools
 from omnigent.policies.builtins.working_dir import block_working_dir_changes
 from omnigent.policies.windows_shell import analyze_command, to_posix_path
 
@@ -58,6 +59,7 @@ def _blast(evaluate: Any, tool: str, command: Any) -> str:  # type: ignore[expli
 
 def test_policy_patches_are_registered_and_installed() -> None:
     assert {patch.attr for patch in _POLICY_PATCHES} == {
+        "_FILE_AND_SHELL_TOOLS",
         "blast_radius",
         "worktree_guard",
         "read_only_os",
@@ -70,10 +72,10 @@ def test_policy_patches_are_registered_and_installed() -> None:
         "risk_score_policy",
     }
     for patch in _POLICY_PATCHES:
-        if patch.attr != "azure_devops_policy":  # the fork's own policy
+        if patch.fingerprint is not None:  # not the fork's own policy, nor a set of names
             assert patch.fingerprint == patches.fingerprint(patches.original_of(patch))
         current = getattr(importlib.import_module(patch.module), patch.attr)
-        assert hasattr(current, patches._ORIGINAL_ATTR)
+        assert not callable(current) or hasattr(current, patches._ORIGINAL_ATTR)
 
 
 @pytest.mark.parametrize(
@@ -916,3 +918,11 @@ def test_an_alias_to_a_directory_command_is_judged_like_the_command(
     command: str, expected: str
 ) -> None:
     assert _result(_CD(_event("PowerShell", command=command))) == expected
+
+
+@pytest.mark.parametrize("tool", ["PowerShell", "powershell", "shell_command"])
+def test_allowed_tools_covers_the_shells_of_windows_hosts(tool: str) -> None:
+    event = {"type": "tool_call", "target": tool, "data": {"name": tool, "arguments": {}}}
+
+    assert allow_only_tools(groups=["files_and_shell"])(event) is None
+    assert allow_only_tools(groups=["web"])(event)["result"] == "DENY"

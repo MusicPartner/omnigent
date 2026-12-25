@@ -311,3 +311,14 @@ def test_wheel_build_files_default_to_the_windows_temp_dir(
         {"tgz_path": tmp_path / "wheels.tgz", "build_log": tmp_path / "build.log"},
         {"tgz_path": tmp_path / "wheels.tgz", "build_log": tmp_path / "own.log"},
     ]
+
+
+def test_github_panel_reads_turn_hooks_off_with_the_null_device() -> None:
+    from omnigent.runner import github_resource
+
+    env = github_resource._local_read_git_env()
+    count = int(env["GIT_CONFIG_COUNT"])
+    settings = {env[f"GIT_CONFIG_KEY_{i}"]: env[f"GIT_CONFIG_VALUE_{i}"] for i in range(count)}
+
+    assert settings["core.hooksPath"] == os.devnull
+    assert settings["core.fsmonitor"] == "false"

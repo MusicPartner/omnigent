@@ -644,6 +644,18 @@ MARKER_ENTRIES: tuple[MarkerEntry, ...] = (
         "real tmux uses POSIX sockets and shell scripts",
     ),
     MarkerEntry(
+        "tests/harnesses/claude_native/test_claude_native_mcp_controls.py::"
+        "test_disabled_servers_are_read_for_the_launch_project",
+        "posix_only",
+        "Claude Code names projects with '/' on Windows (test_bridge_patches_windows.py)",
+    ),
+    MarkerEntry(
+        "tests/harnesses/claude_native/test_claude_native_mcp_controls.py::"
+        "test_project_key_is_the_canonical_git_root_else_the_directory",
+        "posix_only",
+        "Claude Code names projects with '/' on Windows (test_bridge_patches_windows.py)",
+    ),
+    MarkerEntry(
         "tests/inner/test_terminal.py::test_create_terminal_instance_propagates_keep_alive_after_exit",
         "posix_only",
         "relies on POSIX tmux behavior",

@@ -235,6 +235,16 @@ def git_fixed_configuration(configuration: tuple[str, ...]) -> tuple[str, ...]:
     return tuple(_windows_hooks_path_setting(setting) for setting in configuration)
 
 
+def git_local_read_configuration(
+    configuration: tuple[tuple[str, str], ...],
+) -> tuple[tuple[str, str], ...]:
+    """Return git's ``(key, value)`` settings with ``core.hooksPath`` on the null device."""
+    return tuple(
+        (key, os.devnull if (key, value) == ("core.hooksPath", "/dev/null") else value)
+        for key, value in configuration
+    )
+
+
 def wrap_update_latest_link(original: Callable[..., Any]) -> Callable[..., Any]:
     """Fall back to a hard link when ``latest-cli.log`` cannot be a symlink."""
 

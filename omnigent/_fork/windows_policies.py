@@ -45,7 +45,20 @@ def _shell_alias(original: Any, module: Any) -> Any:  # noqa: ARG001
     return _wrappers().wrap_shell_alias(original)
 
 
+def _windows_shell_names(original: Any, module: Any) -> Any:  # noqa: ARG001
+    from omnigent.policies.windows_shell import WINDOWS_SHELL_TOOLS
+
+    return original | WINDOWS_SHELL_TOOLS
+
+
 for _module, _attr, _factory, _fingerprint, _reason in (
+    (
+        "omnigent.policies.builtins.tool_allowlist",
+        "_FILE_AND_SHELL_TOOLS",
+        _windows_shell_names,
+        None,
+        "the files and shell group covers the shell tools of Windows hosts",
+    ),
     (
         "omnigent.policies.builtins.orchestration",
         "blast_radius",
