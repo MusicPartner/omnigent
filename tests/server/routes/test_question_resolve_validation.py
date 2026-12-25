@@ -32,8 +32,10 @@ def resolved(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
     """Record what reaches the shared resolver instead of resolving anything."""
     calls: list[dict[str, Any]] = []
 
-    async def _resolve(_session: str, data: dict[str, Any], *_args: object) -> None:
-        calls.append(data)
+    async def _resolve(
+        _session: str, data: dict[str, Any], *_args: object, resolved_by: str | None
+    ) -> None:
+        calls.append({**data, "resolved_by": resolved_by})
 
     async def _no_writes(*_args: object) -> None:
         return None
@@ -101,15 +103,17 @@ def test_accept_with_partial_or_free_form_content_resolves(
     assert resolved[0]["content"] == {"answer": "typed text"}
 
 
-def test_accept_with_every_answer_resolves(
-    client: TestClient, resolved: list[dict[str, Any]]
+def test_accept_with_every_answer_resolves_as_the_person_who_answered(
+    client: TestClient, resolved: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(routes_elicitations, "_get_user_id", lambda *_args: "alice@example.com")
     content = {"Which fix?": "A", "Which files?": ["x"]}
 
     response = _resolve(client, {"action": "accept", "content": content})
 
     assert response.status_code == 202
     assert resolved[0]["content"] == content
+    assert resolved[0]["resolved_by"] == "alice@example.com"
 
 
 @pytest.mark.parametrize("action", ["decline", "cancel"])
