@@ -32,11 +32,13 @@ function windowsManager({
     normalizeServerUrl: (value) => value.replace(/\/+$/, ""),
     getHostConnectionFast: async () => ({ connected }),
     localServerHealthy: async () => null,
+    getServerStatus: async () => ({ running: false }),
     startLocalServer: async () => ({
       ok: true,
       url: "http://localhost:6767",
       port: 6767,
       pid: 9876,
+      spawned: true,
     }),
     stopLocalServer: async (ownCommand) => {
       serverStopCalls.push(ownCommand);
