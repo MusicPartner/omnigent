@@ -113,7 +113,7 @@ def test_native_copilot_is_refused_only_where_the_copilot_connection_enforces(
             project_config=config, harness=harness, executor_auth=executor_auth, launch_args=None
         )
 
-    with pytest.raises(ProjectConnectionError, match="Use headless Copilot or Copilot-ACP"):
+    with pytest.raises(ProjectConnectionError, match="Use Copilot-ACP, or start"):
         start(_config("copilot"))
     for config in ({}, _config("copilot", enforce=False), _config("claude")):
         start(config)

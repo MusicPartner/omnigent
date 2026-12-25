@@ -605,8 +605,8 @@ def require_applicable_connection(
     if harness == "copilot-native" and copilot is not None and copilot.enforce:
         raise ProjectConnectionError(
             "The project enforces its copilot connection, and native Copilot runs on the "
-            "host's own login, so the session cannot start. Use headless Copilot or "
-            "Copilot-ACP, or start the session in another project."
+            "host's own login, so the session cannot start. Use Copilot-ACP, or start "
+            "the session in another project."
         )
     connection = connections.get(family) if family else None
     if executor_auth is not None:
