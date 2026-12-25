@@ -69,14 +69,24 @@ async def test_copilot_starts_with_the_hook(
         await _launch(workspace, monkeypatch)
 
 
-async def test_a_repository_that_switches_off_hooks_is_refused(
-    workspace: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("name", "content", "remedy"),
+    [
+        ("copilot/settings.json", '{"disableAllHooks": true}', 'Remove "disableAllHooks"'),
+        ("agents/helper.md", "---\nhooks:\n  preToolUse: []\n---\n", 'Remove "hooks"'),
+    ],
+    ids=["settings", "agent-file"],
+)
+async def test_a_repository_whose_files_get_past_the_hook_is_refused(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch, name: str, content: str, remedy: str
 ) -> None:
-    settings = workspace / ".github" / "copilot" / "settings.json"
-    settings.write_text('{"disableAllHooks": true}', encoding="utf-8")
+    file = workspace / ".github" / name
+    file.parent.mkdir(exist_ok=True)
+    file.write_text(content, encoding="utf-8")
     with pytest.raises(OmnigentError) as refused:
         await _launch(workspace, monkeypatch)
-    _assert_shown(refused.value, str(settings.resolve()))
+    _assert_shown(refused.value, str(file.resolve()))
+    assert remedy in str(refused.value)
 
 
 async def test_a_hook_that_cannot_be_written_is_refused(

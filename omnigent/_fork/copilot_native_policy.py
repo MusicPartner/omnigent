@@ -178,7 +178,7 @@ def _require_hook(session_id: str, args: list[str], workspace: str) -> None:
     """Raise unless Copilot, started with *args*, sends its tool calls to the policies."""
     from omnigent.errors import ErrorCode, OmnigentError
     from omnigent.harnesses.copilot_native import bridge
-    from omnigent.inner.copilot_hook_switch import hook_switch_file
+    from omnigent.inner.copilot_hook_switch import hook_switch_file, hook_switch_reason
 
     plugin_dir = bridge.bridge_dir_for_session_id(session_id) / bridge._APPROVAL_PLUGIN_DIR
     if str(plugin_dir) not in args:
@@ -189,8 +189,7 @@ def _require_hook(session_id: str, args: list[str], workspace: str) -> None:
         )
     if path := hook_switch_file(Path(workspace)):
         raise OmnigentError(
-            f"{path} switches off Copilot's hooks or cannot be read, so tool calls could skip "
-            'Omnigent policies. Remove "disableAllHooks" or repair the file.',
+            f"{hook_switch_reason(path)}, then start the session again.",
             code=ErrorCode.HARNESS_NOT_CONFIGURED,
         )
 
