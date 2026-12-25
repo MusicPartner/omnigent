@@ -414,10 +414,11 @@ def test_a_follow_up_message_runs_the_sub_agent_again(session: _Session) -> None
 
 
 def test_refused_posts_are_sent_again_and_hold_up_no_other_sub_agent(
-    session: _Session, monkeypatch: pytest.MonkeyPatch
+    session: _Session, request: pytest.FixtureRequest
 ) -> None:
     # Every refusal logs a traceback, and pytest takes half a second to format one.
-    monkeypatch.setattr(logging.root.manager, "disable", logging.CRITICAL)
+    request.addfinalizer(lambda: logging.disable(logging.NOTSET))
+    logging.disable(logging.CRITICAL)
     attempts: dict[str, Iterator[int]] = defaultdict(count)
     # The first child was deleted; for the others every second post meets a busy server.
     session.refuse = lambda session_id: (

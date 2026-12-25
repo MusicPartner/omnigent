@@ -7,12 +7,14 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 
 from omnigent.errors import OmnigentError
 from omnigent.harnesses.copilot_native import bridge, main
 from omnigent.runner.native import orchestration
 from omnigent.runner.resource_registry import SessionResourceRegistry
+from omnigent.runtime import launch_contributions
 
 _SESSION_ID = "0f3c1b7a9d2e4c5f8a6b7c8d9e0f1a2b"
 
@@ -43,9 +45,13 @@ async def _launch(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         registry, "_launch_terminal_with_lifecycle", AsyncMock(side_effect=_TerminalStarted)
     )
-    await orchestration._auto_create_copilot_terminal(
-        _SESSION_ID, registry, lambda *_event: None, server_client=AsyncMock()
-    )
+    # The launch reads the session's labels, for the features that add to it.
+    monkeypatch.setattr(launch_contributions, "_sessions", {})
+    server = httpx.MockTransport(lambda _request: httpx.Response(200, json={"labels": {}}))
+    async with httpx.AsyncClient(transport=server, base_url="https://example.test") as client:
+        await orchestration._auto_create_copilot_terminal(
+            _SESSION_ID, registry, lambda *_event: None, server_client=client
+        )
 
 
 @pytest.fixture
