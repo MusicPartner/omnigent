@@ -2033,12 +2033,15 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
             if _matches(item.nodeid, entry.target):
                 item.add_marker(getattr(pytest.mark, entry.marker)(reason=entry.reason))
         _thread_timeout_on_windows(item)
+    # Some test modules put tests/ on sys.path, where tests/deploy hides the deploy folder.
+    tests_dir = str(Path(__file__).resolve().parent)
+    sys.path[:] = [entry for entry in sys.path if entry != tests_dir]
 
 
 # Captured at import, before any test points HOME at a fake home.
 _REAL_HOME = Path.home().resolve()
 _REAL_HOME_SKILL_DIRS = frozenset(
-    _REAL_HOME / dotdir / "skills" for dotdir in (".agents", ".claude")
+    _REAL_HOME / dotdir / "skills" for dotdir in (".agents", ".claude", ".codex")
 )
 
 
@@ -2060,6 +2063,17 @@ def _hide_real_user_skills(monkeypatch: pytest.MonkeyPatch) -> None:
         return discover(skills_dir, *args, **kwargs)  # type: ignore[arg-type]
 
     monkeypatch.setattr(skill_sources, "_discover_skills", discover_skipping_real_home)
+
+    # A Codex session start copies every skill it finds, which takes seconds for a large home.
+    codex_executor = sys.modules.get("omnigent.inner.codex_executor")
+    if codex_executor is None:
+        return
+    find = codex_executor._find_codex_skill_dirs
+    monkeypatch.setattr(
+        codex_executor,
+        "_find_codex_skill_dirs",
+        lambda source: [] if source.resolve() in _REAL_HOME_SKILL_DIRS else find(source),
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -4212,37 +4226,39 @@ _AMBIENT_RUNNER_ENV = (
     "OMNIGENT_UPDATE_SIGNER",
 )
 
-# Upstream files that fake the home with HOME alone; Windows expanduser reads USERPROFILE, so
-# without this they read (and the setup menus write) the developer's real profile.
-_HOME_ONLY_FILES = frozenset(
-    {
-        "tests/cli/test_configure_models.py",
-        "tests/cli/test_import.py",
-    }
-)
 
+def _test_home_is_the_home() -> None:
+    """Let a test's ``HOME`` choose the home directory, as it does on POSIX.
 
-@pytest.fixture(autouse=True)
-def _home_env_names_the_home_for_upstream_tests(
-    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Let ``HOME`` choose the home directory on Windows for the files listed above."""
-    if sys.platform != "win32":
-        return
-    if request.node.nodeid.replace("\\", "/").split("::", 1)[0] not in _HOME_ONLY_FILES:
-        return
+    Most upstream tests fake the home with ``HOME`` alone. Windows reads ``USERPROFILE``, so
+    they would read, and some would write, the developer's own files. A test that also sets
+    ``USERPROFILE`` gets that folder. A child process still reads its own ``USERPROFILE``.
+    """
     import ntpath
 
+    if hasattr(ntpath.expanduser, "_reads_test_home"):
+        return
     windows_expanduser = ntpath.expanduser
+    real = {name: os.environ.get(name) for name in ("HOME", "USERPROFILE")}
 
-    def expanduser(path: str) -> str:
+    def expanduser(path):  # type: ignore[no-untyped-def]
         home = os.environ.get("HOME")
-        text = os.fspath(path)
-        if home and (text == "~" or text.startswith(("~/", "~\\"))):
-            return home + text[1:]
+        if home and home != real["HOME"]:
+            text = os.fspath(path)
+            if (
+                os.environ.get("USERPROFILE") in (None, real["USERPROFILE"])
+                and isinstance(text, str)
+                and (text == "~" or text.startswith(("~/", "~\\")))
+            ):
+                return home + text[1:]
         return windows_expanduser(path)
 
-    monkeypatch.setattr(ntpath, "expanduser", expanduser)
+    expanduser._reads_test_home = True  # type: ignore[attr-defined]
+    ntpath.expanduser = expanduser
+
+
+if os.name == "nt":
+    _test_home_is_the_home()
 
 
 _CONSOLE_ATTACH = (
@@ -4426,6 +4442,10 @@ _IMPORT_FAILURES = {
     "tests/host/test_runner_zygote.py": (
         "parametrizes with signal.SIGKILL at import; the runner zygote forks and is POSIX-only "
         "(upstream marks the module posix_only)"
+    ),
+    "tests/inner/test_private_harness_home.py": (
+        "imports pwd at module level; it checks the private CLI home of a sandbox Windows "
+        "does not have"
     ),
     "tests/terminals/test_program_status.py": (
         "imports tty (termios) at module level; the program-status PTY relay is POSIX-only "
@@ -6842,3 +6862,343 @@ def _windows_attachment_write_follows_the_test_fake(
         "_place",
         lambda *args, **kwargs: native_attachments._place_no_follow(*args, **kwargs),
     )
+
+
+# Claude Code sets this for its own child processes, and it turns our telemetry off too.
+_AMBIENT_RUNNER_ENV = (*_AMBIENT_RUNNER_ENV, "DISABLE_TELEMETRY")
+
+# This module names os.geteuid() in parametrize lists at import.
+_GETEUID_AT_IMPORT_MODULES = (
+    *_GETEUID_AT_IMPORT_MODULES,
+    "tests/onboarding/test_ollama_listener_owner.py",
+)
+
+# Both plant a Git repository with a missing object and an upload-pack script.
+_PLANTED_REPO_FILES = frozenset(
+    {
+        "tests/runtime/test_uncontained_git_read.py",
+        "tests/runner/test_github_resource_local_git_reads.py",
+    }
+)
+
+
+@pytest.fixture(autouse=True)
+def _planted_repositories_work_on_windows(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Let the files above delete Git's read-only objects and plant a script Git can start.
+
+    Without the script, a test that no read starts it would pass for the wrong reason.
+    """
+    if sys.platform != "win32":
+        return
+    if request.node.nodeid.replace("\\", "/").split("::", 1)[0] not in _PLANTED_REPO_FILES:
+        return
+    unlink, git = Path.unlink, request.module._git
+
+    def unlink_read_only(self: Path, missing_ok: bool = False) -> None:
+        if self.exists():
+            self.chmod(0o600)
+        unlink(self, missing_ok=missing_ok)
+
+    def git_with_a_shell_path(cwd: Path, *args: str) -> object:
+        if args[:2] == ("config", "remote.origin.uploadpack"):
+            # Git starts it through sh, which drops backslashes and needs LF lines.
+            script = Path(args[2])
+            script.write_bytes(script.read_bytes().replace(b"\r\n", b"\n"))
+            args = (*args[:2], script.as_posix())
+        return git(cwd, *args)
+
+    monkeypatch.setattr(Path, "unlink", unlink_read_only)
+    monkeypatch.setattr(request.module, "_git", git_with_a_shell_path)
+
+
+@pytest.fixture(autouse=True)
+def _gitlink_cache_test_has_time_for_its_git_processes(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """That test starts 213 Git processes in a 30 s budget; Windows needs about 120 ms for each."""
+    if sys.platform == "win32" and _base_nodeid(request) == (
+        "tests/runtime/test_uncontained_git_read.py::"
+        "test_gitlink_cache_keeps_the_root_across_more_than_sixty_four_indexes"
+    ):
+        clock = types.SimpleNamespace(monotonic=lambda: time.monotonic() + 120)
+        monkeypatch.setattr(request.module, "time", clock)
+
+
+_REIMPORTED_BY_A_TEST = (
+    "omnigent.llms",
+    "omnigent.util.reasoning_effort",
+    "omnigent.server.routes.sessions",
+)
+
+
+@pytest.fixture(autouse=True)
+def _reimported_modules_are_put_back(request: pytest.FixtureRequest) -> Iterator[None]:
+    """That file imports these packages a second time and keeps the copies.
+
+    Later tests in the process would patch a copy that the code under test does not use.
+    """
+    if not _base_nodeid(request).startswith("tests/llms/test_init_lazy_imports.py::"):
+        yield
+        return
+
+    def loaded() -> dict[str, types.ModuleType]:
+        return {
+            name: module
+            for name, module in sys.modules.items()
+            if any(name == top or name.startswith(f"{top}.") for top in _REIMPORTED_BY_A_TEST)
+        }
+
+    before = loaded()
+    yield
+    for name in loaded():
+        del sys.modules[name]
+    sys.modules.update(before)
+    for name, module in before.items():
+        parent, _, attribute = name.rpartition(".")
+        setattr(sys.modules[parent], attribute, module)
+
+
+_NATIVE_LAUNCH_PROJECT = "tests/cli/test_native_launch_project.py"
+_MTLS = "tests/inner/egress/test_mtls_and_http2.py::"
+_MTLS_POSIX_PATH = "declares certificates by POSIX absolute paths, which Windows calls relative"
+_TCP_EGRESS = "tests/inner/sandbox/test_tcp_egress.py::"
+_KIMI_GATE = "tests/inner/test_kimi_policy_gate.py::"
+_OLLAMA_OWNER = f"{_ONB}test_ollama_listener_owner.py::"
+_GENIE_APP = f"{_ONB}test_genie_app_server.py::"
+_GENIE_SETUP = f"{_ONB}test_genie_setup.py::"
+_UNCONTAINED_GIT = "tests/runtime/test_uncontained_git_read.py::"
+_WATCH = "tests/runner/test_tool_dispatch_watch.py::"
+_PR_METADATA_GH = "tests/runner/test_pull_request_metadata_gh.py::"
+_AGY = "tests/harnesses/antigravity_native/"
+_OFF_PATH_CLI = (
+    "its CLI has no suffix; Windows only finds a program with a PATHEXT suffix in the "
+    "fallback folders"
+)
+_WATCH_CMD = (
+    "quotes its check commands for a POSIX shell; Windows runs them in cmd.exe "
+    "(tests/runner/test_tool_dispatch_watch_windows.py)"
+)
+
+
+def _posix_only(prefix: str, reason: str, *names: str) -> tuple[MarkerEntry, ...]:
+    return tuple(MarkerEntry(f"{prefix}{name}", "posix_only", reason) for name in names)
+
+
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    MarkerEntry(
+        "tests/runtime/test_caps.py::test_runner_caps_path_imports_no_db",
+        "skip",
+        "the fork's settings load omnigent.server.feature_flags with the package "
+        "(tests/test_fork_patch_guards.py checks that nothing heavy comes with it)",
+    ),
+    MarkerEntry(_NATIVE_LAUNCH_PROJECT, "posix_only", _NATIVE_CONSOLE_REFUSED),
+    *_posix_only(
+        _CONFIGURE_MODELS,
+        _ONB_SHEBANG_FAKE,
+        "test_a_sign_in_that_does_not_complete_keeps_genie_signed_out",
+        "test_genie_drill_in_installs_then_adds_a_workspace_through_genie",
+        "test_a_signed_in_genie_switches_workspace_and_reuses_a_profile_by_url",
+        "test_genie_signs_in_again_when_the_profile_expired",
+        "test_genie_says_why_it_cannot_use_a_workspace",
+        "test_a_genie_that_does_not_start_offers_a_retry",
+        "test_a_genie_missing_a_later_request_falls_back_to_its_own_screen",
+        "test_an_older_genie_signs_in_on_its_own_screen",
+    ),
+    *_posix_only(
+        _GENIE_APP,
+        _ONB_SHEBANG_FAKE,
+        "test_lists_profiles",
+        "test_reads_the_startup_check",
+        "test_selects_an_access_profile",
+        "test_an_older_genie_is_unsupported",
+        "test_keeps_genies_error_text",
+        "test_signs_in_and_waits_for_the_end",
+        "test_browser_none_is_a_sign_in_that_needs_the_command",
+        "test_a_sign_in_that_runs_too_long_is_cancelled",
+        "test_a_cancelled_sign_in_is_cancelled_not_failed",
+        "test_a_genie_that_does_not_answer_in_time_is_a_refusal_with_a_reason",
+        "test_a_genie_that_does_not_start_says_why",
+    ),
+    *_posix_only(
+        _GENIE_SETUP,
+        _ONB_SHEBANG_FAKE,
+        "test_the_installed_genie_is_checked_with_its_version",
+        "test_ctrl_c_during_the_version_check_stops_genie",
+        "test_cancelling_the_wait_cancels_genies_sign_in",
+        "test_a_failed_startup_check_still_keeps_the_chosen_profile",
+    ),
+    *_posix_only(
+        _ONB,
+        _OFF_PATH_CLI,
+        "test_harness_install.py::test_cli_installed_finds_binary_off_path",
+        "test_harness_install.py::test_try_install_harness_cli_success_when_binary_off_path",
+    ),
+    *_posix_only(
+        "tests/",
+        _OFF_PATH_CLI,
+        "test_goose_native.py::test_resolve_goose_executable_uses_fallback_ladder",
+    ),
+    *_posix_only(
+        _OLLAMA_OWNER,
+        "compares POSIX user ids",
+        "test_lsof_listing_without_root_is_unknown_not_trusted",
+        "test_complete_listing_of_trusted_owners_is_trusted",
+        "test_foreign_uid_in_partial_lsof_listing_is_still_foreign",
+        "test_non_linux_listing_completeness_requires_root",
+        "test_uid_in_another_accounts_subuid_range_is_foreign_under_strict_and_trusted_under_foreign",
+        "test_passwdless_uid_outside_other_accounts_ranges_is_unknown_and_offered",
+        "test_subuid_ranges_skip_the_current_user_and_malformed_lines",
+    ),
+    *_posix_only(
+        "tests/runtime/test_provider_spawn_env.py::",
+        "expects a local Ollama to be detected; upstream does not on Windows, where it "
+        "reads no listener owner",
+        "test_live_ollama_cannot_shadow_codex_fallback",
+    ),
+    *_posix_only(
+        f"{_AGY}test_antigravity_argv_token_hidepid.py::",
+        "reads os.getuid() to tell accounts apart in /proc, neither of which Windows has",
+        "test_with_the_refusal_on_an_unknown_proc_with_readable_other_cmdlines_refuses",
+        "test_with_the_refusal_on_an_unknown_proc_with_unreadable_other_cmdlines_launches",
+        "test_with_the_refusal_off_an_unknown_proc_with_readable_other_cmdlines_warns",
+        "test_with_the_refusal_off_an_unknown_proc_launches_silently",
+    ),
+    *_posix_only(
+        f"{_AGY}test_antigravity_refusal_keeps_state.py::",
+        _HM_REFUSED,
+        "test_a_refused_cli_launch_fails_before_any_session_is_created",
+        "test_a_resume_is_not_refused_before_the_server_starts",
+        "test_a_resume_picker_is_not_refused_before_it_opens",
+    ),
+    *_posix_only(
+        _MTLS,
+        _MTLS_POSIX_PATH,
+        "test_parser_accepts_mtls_on_both_backends",
+        "test_parser_mtls_allows_same_host_different_ports_and_rejects_duplicate",
+        "test_uploaded_bundle_rejects_literal_mtls_paths_and_resolves_host_identity",
+    ),
+    *_posix_only(
+        _MTLS,
+        "renames a link over a directory link, which Windows refuses",
+        "test_mtls_source_and_ca_protection_rejects_overlapping_grants",
+    ),
+    *_posix_only(
+        _MTLS,
+        "the upstream server answers and closes during an upload; Windows aborts such a "
+        "connection and drops the answer (WinError 10053)",
+        "test_proxy_h2_client_falls_back_to_http1_only_upstream_and_pins_fallback_ca",
+    ),
+    *_posix_only(
+        _TCP_EGRESS,
+        "starts the TCP egress broker, which needs a Unix sandbox and Unix sockets",
+        "test_attach_tcp_egress_adds_hosts_overlay_on_linux_bwrap",
+        "test_attach_tcp_egress_fallback_and_rematerialize_cleanup",
+        "test_attach_tcp_egress_skips_hosts_overlay_on_macos_seatbelt",
+        "test_loopback_relay_round_trips_each_route_and_server_first_half_close",
+        "test_loopback_relay_preserves_end_to_end_tls_hostname_verification",
+        "test_loopback_relay_denies_bad_token_unknown_route_and_missing_socket",
+        "test_broker_stop_and_relay_stop_cut_live_loopback_connections",
+    ),
+    *_posix_only(
+        _COPY_ON_WRITE,
+        "runs the copy-on-write keeper, which needs Linux extended attributes",
+        "test_isolated_keeper_ignores_pythonpath",
+    ),
+    *_posix_only(
+        _KIMI_GATE,
+        "its fake kimi is a #!/bin/sh script, which Windows cannot start",
+        "GovernedKimiAcpTest",
+    ),
+    *_posix_only(
+        _KIMI_GATE,
+        "links a suffixless ripgrep into a private folder and pins copies with O_NOFOLLOW and "
+        "mkfifo checks, which Windows lacks",
+        "KimiRipgrepLinkTest",
+    ),
+    *_posix_only(
+        _KIMI_GATE,
+        "looks for POSIX paths in a macOS seatbelt profile",
+        "SeatbeltReadOnlyPathsTest::test_read_only_paths_are_denied_after_the_write_grants",
+    ),
+    *_posix_only(
+        _UNCONTAINED_GIT,
+        "puts a newline in a folder name, which Windows refuses",
+        "test_dirty_submodule_with_newline_in_path_is_listed",
+    ),
+    *_posix_only(
+        "tests/runner/test_github_resource_local_git_reads.py::",
+        "expects /dev/null as the hooks folder; Windows uses nul "
+        "(tests/test_windows_path_fixes.py)",
+        "test_pr_panel_reads_override_planted_hooks_and_fsmonitor",
+    ),
+    *_posix_only(
+        "tests/",
+        _MODE_BITS,
+        "test_opencode_native_policy_headers_file.py::PolicyHeadersFileTest::"
+        "test_headers_are_written_owner_only",
+        "test_qwen_native_context_window_launch.py::"
+        "test_qwen_system_settings_start_from_the_platform_default_and_keep_named_defaults",
+    ),
+    *_posix_only(
+        "tests/",
+        _HM_NO_SIGKILL,
+        "test_opencode_native_listener_ownership.py::test_lookup_walks_to_a_grandchild_listener",
+    ),
+    *_posix_only(
+        "tests/",
+        "sends itself SIGTERM; Windows ends the process at once and runs no handler",
+        "test_dedicated_server_record.py::"
+        "test_sigterm_clears_the_record_and_still_ends_the_process",
+    ),
+    *_posix_only(
+        _WATCH,
+        "expects a lone surrogate to stop a launch; Windows commands are UTF-16",
+        "test_validate_watch_set_args_contract_and_malformed_launch_strings",
+    ),
+    *_posix_only(
+        _WATCH,
+        _WATCH_CMD,
+        "test_watch_ttl_interrupts_blocked_subprocess_and_stops_silently",
+        "test_watch_consecutive_errors_reset_and_untrusted_stderr_in_inbox",
+    ),
+    *_posix_only(
+        "tests/server/routes/test_runner_connect_wait_contract.py::",
+        "Windows' monotonic clock moves in 15.6 ms steps before Python 3.13: the 50 ms budget "
+        "still reads 46 ms when the second lookup starts",
+        "test_expired_connect_wait_does_not_start_another_lookup",
+    ),
+    *_posix_only(
+        "tests/server/routes/test_factory_ticket_activity_forward.py::",
+        "serves on Unix sockets, which asyncio does not have on Windows",
+        "test_cancelling_the_project_plane_closes_its_peer_off_the_loop",
+    ),
+    *_posix_only(
+        "tests/",
+        "names the Claude project with backslashes; Claude Code writes / on Windows too, and "
+        "the product looks there (tests/harnesses/claude_native/test_bridge_patches_windows.py)",
+        "runner/test_live_mcp_routes.py::test_claude_native_rejects_oversized_saved_inventory",
+        "server/integration/test_session_mcp_authorization.py::"
+        "test_live_mcp_forwards_persisted_inventory_overflow",
+    ),
+    *_posix_only(
+        "tests/server/test_accounts.py::",
+        "waits for a file path that ends in /<space>/space.json; Windows paths have backslashes",
+        "test_an_account_ended_while_its_socket_is_admitted_gets_no_snapshot",
+    ),
+    *_posix_only(
+        "tests/github/test_ui_worker_isolation.py::",
+        "its nested pytest gets the fake home in HOME, but reads the real one from USERPROFILE",
+        "test_parallel_workers_get_separate_config_homes",
+        "test_serial_run_isolates_only_its_own_stack[default]",
+        "test_serial_run_isolates_only_its_own_stack[empty]",
+    ),
+    *_posix_only(
+        _PR_METADATA_GH,
+        _FAKE_GH_SCRIPT,
+        "test_a_marked_read_runs_gh_with_the_active_token_and_names_its_login",
+        "test_a_login_gh_wont_name_reads_as_today",
+    ),
+)

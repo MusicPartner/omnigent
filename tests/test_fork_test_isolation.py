@@ -1,4 +1,4 @@
-"""The fork test plugin keeps the developer's real skills out of discovery."""
+"""The fork test plugin keeps the developer's real files out of tests."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from omnigent.inner import codex_executor
 from omnigent.spec import skill_sources
 from tests import _fork_platform_markers as markers
 
@@ -27,8 +28,36 @@ def test_real_home_skill_dirs_are_not_discovered(
     assert skill_sources._discover_skills(real_dir, skipped=[]) == []
 
 
+def test_codex_sessions_do_not_copy_the_real_home_skills(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_dir = tmp_path / "real" / ".codex" / "skills"
+    other_dir = tmp_path / "fake-home" / ".codex" / "skills"
+    for skills_dir in (real_dir, other_dir):
+        _write_skill(skills_dir)
+    monkeypatch.setattr(markers, "_REAL_HOME_SKILL_DIRS", frozenset({real_dir.resolve()}))
+
+    assert codex_executor.select_codex_skill_dirs("all", [real_dir]) == {}
+    assert list(codex_executor.select_codex_skill_dirs("all", [other_dir])) == ["probe"]
+
+
 def test_other_skill_dirs_are_still_discovered(tmp_path: Path) -> None:
     fake_home_dir = tmp_path / "fake-home" / ".agents" / "skills"
     _write_skill(fake_home_dir)
 
     assert [s.name for s in skill_sources._discover_skills(fake_home_dir, skipped=[])] == ["probe"]
+
+
+@pytest.mark.windows_only
+def test_the_home_a_test_sets_is_the_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    real_home = Path.home()
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert Path.home() == Path("~").expanduser() == tmp_path
+    assert Path("~/.claude").expanduser() == tmp_path / ".claude"
+
+    # USERPROFILE is the home on Windows, so a test that sets both gets that one.
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "profile"))
+    assert Path.home() == tmp_path / "profile"
+
+    monkeypatch.undo()
+    assert Path.home() == real_home

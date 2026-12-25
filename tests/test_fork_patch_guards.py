@@ -9,6 +9,7 @@ import importlib
 import importlib.util
 import inspect
 import re
+import subprocess
 import sys
 import types
 import warnings
@@ -321,8 +322,6 @@ def test_no_second_rebinding_in_upstream_file(patch: patches.Patch) -> None:
 
 def test_loading_the_patches_loads_no_third_party_library_or_asyncio() -> None:
     """Every hook and CLI start imports the package, and with it every patch module."""
-    import subprocess
-
     code = (
         "import sys; before = set(sys.modules); import omnigent; "
         "names = {name.partition('.')[0] for name in set(sys.modules) - before}; "
@@ -332,6 +331,22 @@ def test_loading_the_patches_loads_no_third_party_library_or_asyncio() -> None:
         [sys.executable, "-c", code], capture_output=True, text=True, timeout=60, check=True
     )
     assert result.stdout.split() == [], "import these inside the function that needs them"
+
+
+def test_a_runners_session_start_loads_no_database_or_server_code() -> None:
+    """Of the server, a runner loads only the names of the feature flags."""
+    code = (
+        "import sys; "
+        "from omnigent.runtime import get_caps, set_remote_routing_available; "
+        "get_caps(); set_remote_routing_available(True); "
+        "heavy = ('sqlalchemy', 'omnigent.db', 'omnigent.server'); "
+        "print(*sorted(m for m in sys.modules if any(m == h or m.startswith(h + '.') "
+        "for h in heavy)))"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, timeout=60, check=True
+    )
+    assert result.stdout.split() == ["omnigent.server", "omnigent.server.feature_flags"]
 
 
 def test_install_is_idempotent() -> None:
@@ -626,8 +641,6 @@ def test_modules_run_with_dash_m_do_not_use_patched_names_in_main() -> None:
 )
 def test_module_run_with_dash_m_is_patched(module_name: str, attr: str) -> None:
     """The module's own globals are wrapped when it runs as ``__main__``."""
-    import subprocess
-
     # runpy._run_module_as_main is what ``python -m`` runs; --help stops main early.
     script = (
         "import runpy, sys\n"
