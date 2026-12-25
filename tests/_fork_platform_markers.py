@@ -202,10 +202,11 @@ MARKER_ENTRIES: tuple[MarkerEntry, ...] = (
         "Windows has no listener owner to read: upstream keeps the health probe there",
     ),
     MarkerEntry(
-        "tests/host/test_cli_host.py"
-        "::test_local_host_background_keeps_pending_daemon_while_server_answers",
+        "tests/host/test_local_server_reuse_owner.py"
+        "::test_an_unknown_owner_makes_the_daemon_url_foreign",
         "posix_only",
-        "Windows has no listener owner to read; the message then names no URL",
+        "patches the /proc reader, which Windows does not use "
+        "(tests/host/test_windows_local_server_listener.py)",
     ),
     *(
         MarkerEntry(

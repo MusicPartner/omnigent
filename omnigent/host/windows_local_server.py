@@ -7,6 +7,7 @@ import functools
 from collections.abc import Callable
 from pathlib import PureWindowsPath
 from typing import Any
+from urllib.parse import urlsplit
 
 import click
 
@@ -45,6 +46,53 @@ def server_birth(module: Any, pid: int, *, created_before: float | None = None) 
         module._logger.warning("Skipping unrelated local server PID %s", pid)
         return None
     return birth
+
+
+_LOOPBACK_ADDRESSES = frozenset({"127.0.0.1", "::ffff:127.0.0.1"})
+_ANY_ADDRESSES = frozenset({"0.0.0.0", "::"})
+
+
+def _loopback_port_is_foreign(psutil: Any, port: int) -> bool:
+    """Whether another account, or an unreadable process, listens on loopback *port*.
+
+    Windows lists every account's listeners with their process. A listener on the loopback
+    address itself takes its connections before one on all addresses.
+    """
+    exact: set[int | None] = set()
+    wildcard: set[int | None] = set()
+    for connection in psutil.net_connections(kind="tcp"):
+        if connection.status != psutil.CONN_LISTEN or connection.laddr.port != port:
+            continue
+        if connection.laddr.ip in _LOOPBACK_ADDRESSES:
+            exact.add(connection.pid)
+        elif connection.laddr.ip in _ANY_ADDRESSES:
+            wildcard.add(connection.pid)
+    try:
+        user = psutil.Process().username()
+        return any(
+            pid is None or psutil.Process(pid).username() != user for pid in exact or wildcard
+        )
+    except psutil.Error:
+        return True
+
+
+def wrap_foreign_listener_check(
+    module: Any, original: Callable[[str], bool]
+) -> Callable[[str], bool]:
+    """Read the listener's owner on Windows, where *original* calls every listener foreign."""
+
+    @functools.wraps(original)
+    def local_url_has_foreign_listener(server_url: str) -> bool:
+        from omnigent import _platform
+
+        if not _platform.IS_WINDOWS:
+            return original(server_url)
+        if module.os.environ.get(module._REUSE_OWNER_CHECK_ENV_VAR, "1").strip() == "0":
+            return False
+        port = urlsplit(server_url).port
+        return port is not None and _loopback_port_is_foreign(module.psutil, port)
+
+    return local_url_has_foreign_listener
 
 
 def wrap_terminate_pid(module: Any, original: Callable[..., None]) -> Callable[..., None]:
