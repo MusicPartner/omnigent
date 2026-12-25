@@ -1,8 +1,8 @@
 """A session filed under another project follows that project's connection.
 
 An enforcing project refuses an unrouted session, moved or imported, before anything is written.
-After the move the session's connection is rebound; the new launch args take
-effect when its harness next starts, and only for a compatible connection.
+After the move the session's connection is rebound; the new one takes effect when
+its harness next starts.
 """
 
 from __future__ import annotations
@@ -95,7 +95,6 @@ async def move_session(
                 project_store,
                 session_id=conversation.id,
                 user_id=user_id,
-                previous_project_id=member.project_id,
                 new_project_id=project_id or None,
             )
             if (

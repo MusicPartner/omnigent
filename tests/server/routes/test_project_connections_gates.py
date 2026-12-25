@@ -28,7 +28,18 @@ AGENT_NAME = "generic-builtin"
 AGENT_ID = builtin_agent_id(AGENT_NAME)
 ROUTING_LABEL = "omnigent.project_connection"
 NOTE_LABEL = "omnigent.project_connection_note"
-CODEX_PROJECT = {"connections": {"codex": {"codex_profile": "team-a"}}}
+CID = "e" * 32
+CODEX_PROJECT = {"connections": {"codex": {"source": "managed", "connection_id": CID}}}
+
+
+def host_project(*, enforce: bool = True) -> dict[str, dict[str, dict[str, object]]]:
+    """The config of a project saved before a connection had to be managed."""
+    return {"connections": {"codex": {"codex_profile": "team-a", "enforce": enforce}}}
+
+
+def _stored_project(db_uri: str, config: dict[str, dict[str, dict[str, object]]]) -> str:
+    """A project written to the store: the create route only accepts connections that exist."""
+    return SqlAlchemyProjectStore(db_uri).create("d" * 32, "p", None, config).id
 
 
 @pytest.fixture()
@@ -81,8 +92,7 @@ async def test_project_change_rebinds_a_routed_session_only_while_on(
     make_client: Callable[[str, bool], httpx.AsyncClient], db_uri: str, features: str, noted: bool
 ) -> None:
     async with make_client(features, False) as client:
-        project = await client.post("/v1/projects", json={"name": "p", "config": CODEX_PROJECT})
-        project_id = project.json()["id"]
+        project_id = _stored_project(db_uri, CODEX_PROJECT)
         created = await client.post("/v1/sessions", json={"agent_id": AGENT_ID})
         assert created.status_code == 201, created.text
         session_id = created.json()["id"]
@@ -142,23 +152,19 @@ async def test_an_import_into_an_enforcing_project_is_refused_like_a_move(
     enforce: bool,
     status: int,
 ) -> None:
-    connection = {"codex_profile": "team-a", "enforce": enforce}
+    connection = {**CODEX_PROJECT["connections"]["codex"], "enforce": enforce}
     async with make_client(features, False) as client:
         SqlAlchemyAgentStore(db_uri).create(
             builtin_agent_id("codex-native-ui"), "codex-native-ui", "builtin://codex-native-ui"
         )
-        project = await client.post(
-            "/v1/projects", json={"name": "p", "config": {"connections": {"codex": connection}}}
-        )
+        project_id = _stored_project(db_uri, {"connections": {"codex": connection}})
         item = {
             "type": "message",
             "response_id": "codex:turn-1",
             "data": {"role": "user", "content": [{"type": "input_text", "text": "hi"}]},
         }
         body = {"source": "codex", "external_session_id": "local-1", "items": [item]}
-        imported = await client.post(
-            "/v1/imports", json={**body, "project_id": project.json()["id"]}
-        )
+        imported = await client.post("/v1/imports", json={**body, "project_id": project_id})
     assert imported.status_code == status, imported.text
     stored = SqlAlchemyConversationStore(db_uri).find_conversation_by_external_session_id(
         "local-1"
@@ -183,21 +189,40 @@ async def test_uploaded_agent_follows_the_project_connection(
 ) -> None:
     async with make_client("project_connections", True) as client:
         refused = post_session_bundle(client.post, "/v1/sessions", CODEX_NATIVE_BUNDLE)
-        project = await client.post("/v1/projects", json={"name": "p", "config": CODEX_PROJECT})
         filed = post_session_bundle(
             client.post,
             "/v1/sessions",
             CODEX_NATIVE_BUNDLE,
-            metadata={"project_id": project.json()["id"]},
+            metadata={"project_id": _stored_project(db_uri, CODEX_PROJECT)},
         )
         refused, filed = await refused, await filed
         assert refused.status_code == 400 and "requires a project" in refused.text
         assert filed.status_code == 201, filed.text
     conv = SqlAlchemyConversationStore(db_uri).get_conversation(filed.json()["session_id"])
-    assert conv is not None and conv.terminal_launch_args is not None
-
+    assert conv is not None
     assert conv.labels[ROUTING_LABEL] == "codex+isolated"
-    assert conv.terminal_launch_args[-2:] == ["--profile", "team-a"]
+    assert conv.labels[MANAGED_CONNECTION_LABEL_KEY] == CID
+
+
+@pytest.mark.parametrize("enforce", [True, False])
+async def test_a_new_session_in_a_project_with_a_host_binding_is_refused_or_noted(
+    make_client: Callable[[str, bool], httpx.AsyncClient], db_uri: str, enforce: bool
+) -> None:
+    async with make_client("project_connections", False) as client:
+        created = await post_session_bundle(
+            client.post,
+            "/v1/sessions",
+            CODEX_NATIVE_BUNDLE,
+            metadata={"project_id": _stored_project(db_uri, host_project(enforce=enforce))},
+        )
+    assert "Bind a managed codex connection" in created.text or not enforce
+    if enforce:
+        assert created.status_code == 400, created.text
+        return
+    assert created.status_code == 201, created.text
+    conv = SqlAlchemyConversationStore(db_uri).get_conversation(created.json()["session_id"])
+    assert conv is not None and ROUTING_LABEL not in conv.labels
+    assert "host's own login" in conv.labels[NOTE_LABEL]
 
 
 @pytest.mark.parametrize("label", [ROUTING_LABEL, NOTE_LABEL, "omnigent.managed_connection"])

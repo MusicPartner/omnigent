@@ -318,7 +318,7 @@ def test_project_binding_stores_the_reference_only() -> None:
     assert managed_connection_id(config, "claude") == CID
     assert managed_connection_id(config, "codex") is None
     connection = parse_connection("codex", {"source": "managed", "connection_id": CID})
-    assert connection.managed and connection.launch_args() == []
+    assert connection.managed
 
 
 @pytest.mark.parametrize(
@@ -343,25 +343,16 @@ def test_managed_binding_adds_no_launch_flag_and_routes_native_sessions() -> Non
     )
     assert args == ["--x"]
     assert (
-        routed_family(
-            project_config=config, harness="codex-native", executor_auth=None, launch_args=args
-        )
-        == "codex"
+        routed_family(project_config=config, harness="codex-native", executor_auth=None) == "codex"
     )
     assert (
-        routed_family(
-            project_config=config, harness="claude-native", executor_auth=None, launch_args=args
-        )
-        is None
+        routed_family(project_config=config, harness="claude-native", executor_auth=None) is None
     )
     # The Codex SDK harness takes the managed connection through its environment.
     assert apply_connection_to_launch_args(
         project_config=config, harness="codex", executor_auth=None, launch_args=["--x"]
     ) == ["--x"]
-    assert (
-        routed_family(project_config=config, harness="codex", executor_auth=None, launch_args=None)
-        == "codex"
-    )
+    assert routed_family(project_config=config, harness="codex", executor_auth=None) == "codex"
 
 
 PROFILE = "0b0c6b3a-1d2e-4f50-8a9b-123456789abc"

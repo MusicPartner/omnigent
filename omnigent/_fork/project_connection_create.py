@@ -17,10 +17,10 @@ from dataclasses import dataclass
 from typing import Any
 
 from omnigent.errors import ErrorCode, OmnigentError
-from omnigent.project_binding import PROJECT_CONNECTION_NOTE_LABEL_KEY
 from omnigent.project_connections import (
     MANAGED_CONNECTION_LABEL_KEY,
     PROJECT_CONNECTION_LABEL_KEY,
+    PROJECT_CONNECTION_NOTE_LABEL_KEY,
     ProjectConnectionError,
     connection_for_new_session,
     connections_enabled_in,

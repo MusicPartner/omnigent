@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 from collections.abc import Callable
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -19,6 +20,7 @@ from tests.server.routes.test_project_connections_gates import (  # noqa: F401
     CODEX_NATIVE_BUNDLE,
     CODEX_PROJECT,
     ROUTING_LABEL,
+    host_project,
     make_client,
 )
 
@@ -46,8 +48,7 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         made.append(change.name)
 
     def rebound(*_args: Any, **kwargs: Any) -> None:
-        old, new = kwargs["previous_project_id"], kwargs["new_project_id"]
-        made.append(f"rebind:{(old or '-')[0]}>{(new or '-')[0]}")
+        made.append(f"rebind:{(kwargs['new_project_id'] or '-')[0]}")
 
     record(projects, "require_user", "user")
     record(projects, "require_named_source_private", "private")
@@ -65,7 +66,8 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 @pytest.mark.parametrize(
     ("features", "method", "body", "status", "expected"),
     [
-        (ON, "POST", {"config": CODEX_PROJECT}, 200, "create announce"),
+        (ON, "POST", {"config": CODEX_PROJECT}, 200, "bindable create announce"),
+        (ON, "POST", {"config": host_project()}, 400, ""),
         (ON, "POST", {"config": MANAGED}, 400, "bindable"),
         ("", "POST", {"config": MANAGED}, 200, "create announce"),
         (ON, "PATCH", {"config": {"icon": "x"}}, 200, "get get update announce"),
@@ -81,7 +83,7 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> list[str]:
             "PATCH",
             {"config": CODEX_PROJECT},
             200,
-            "get get update announce REPLACED",
+            "get bindable get update announce REPLACED",
         ),
         (ON, "PATCH", {"name": "renamed"}, 200, "get update announce"),
         ("", "PATCH", {"config": {"connections": None}}, 200, "update announce"),
@@ -109,6 +111,13 @@ async def test_project_writes_keep_their_order(
         # Stored directly: the create route only accepts connections that exist.
         path += f"/{store.create('d' * 32, 'p', None, MANAGED).id}"
     async with make_client(features, False) as client:
+        # The connection CODEX_PROJECT binds is the only one that exists.
+        existing = CODEX_PROJECT["connections"]["codex"]["connection_id"]
+        client._transport.app.state.managed_connections_store = SimpleNamespace(  # type: ignore[attr-defined]
+            get=lambda cid, user_id: (
+                SimpleNamespace(harnesses=("codex",)) if cid == existing else None
+            )
+        )
         calls.clear()
         response = await client.request(method, path, json=body)
     assert response.status_code == status, response.text
@@ -135,8 +144,8 @@ async def test_a_missing_project_is_not_found_and_sweeps_nothing(
     ("features", "label", "filed", "target", "status", "expected"),
     [
         (ON, None, False, "project", 400, "get refuse"),
-        (ON, "codex+isolated", False, "project", 200, "get refuse file rebind:->d"),
-        (ON, None, True, "", 200, "file rebind:d>-"),
+        (ON, "codex+isolated", False, "project", 200, "get refuse file rebind:d"),
+        (ON, None, True, "", 200, "file rebind:-"),
         (ON, None, False, "missing", 404, "get"),
         ("", None, False, "project", 200, "get file"),
         ("", None, True, "", 200, "file"),
@@ -179,8 +188,8 @@ async def test_a_session_move_keeps_its_order(
 @pytest.mark.parametrize(
     ("features", "launch_args", "args", "routed"),
     [
-        (ON, None, ["--profile", "team-a"], True),
-        (ON, ["--search"], ["--profile", "team-a", "--search"], True),
+        (ON, None, None, True),
+        (ON, ["--search"], ["--search"], True),
         ("", None, None, False),
         ("", ["--search"], ["--search"], False),
     ],

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import json
-from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 
@@ -12,7 +10,6 @@ from fastapi import Request
 
 from omnigent.project_connection_models import (
     NO_CONNECTION_MODELS,
-    declared_models,
     narrow_model_options_for_project,
     project_model_options,
     project_model_options_for_session,
@@ -20,7 +17,6 @@ from omnigent.project_connection_models import (
     snapshot_model_options,
     with_project_models,
 )
-from omnigent.project_connections import ProjectConnectionError, parse_connection
 from omnigent.server.auth import LEVEL_OWNER
 from omnigent.server.feature_flags import resolve_feature_flags
 
@@ -34,46 +30,36 @@ ROWS = [
 ]
 
 
-def test_connection_models_list_is_validated_and_deduplicated() -> None:
-    connection = parse_connection("codex", {"codex_profile": "team", "models": ["a", "b", "a"]})
-    assert connection.models == ("a", "b")
-    assert connection.as_config()["models"] == ["a", "b"]
+CID = "a" * 32
 
 
-@pytest.mark.parametrize("models", ["a", [""], [3], ["x" * 201], ["a\nb"]])
-def test_connection_models_list_rejects_malformed_values(models: object) -> None:
-    with pytest.raises(ProjectConnectionError):
-        parse_connection("codex", {"codex_profile": "team", "models": models})
+def _binding(**extra: object) -> dict[str, object]:
+    return {"source": "managed", "connection_id": CID, **extra}
 
 
-def test_connection_files_are_never_opened_on_the_server(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # A profile or settings file names a file on the host; the server lists only
-    # the connection's own models and keeps the catalog otherwise.
-    (tmp_path / "config.toml").write_text('[profiles.team]\nmodel = "gw"\n', encoding="utf-8")
-    settings = tmp_path / "s.json"
-    settings.write_text(json.dumps({"model": "main"}), encoding="utf-8")
-    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
-
-    def refuse(*_args: object, **_kwargs: object) -> str:
-        raise AssertionError("the server opened a connection file")
-
-    monkeypatch.setattr(Path, "read_text", refuse)
-    assert declared_models(parse_connection("codex", {"codex_profile": "team"})) == []
-    claude = parse_connection("claude", {"claude_settings": settings.as_posix()})
-    assert declared_models(claude) == []
-    assert (
-        project_model_options(
-            ROWS, project_config={"connections": {"claude": claude.as_config()}}, family="claude"
-        )
-        == ROWS
+def _connections(*models: str) -> SimpleNamespace:
+    """The managed connections store: every connection offers Claude and Codex *models*."""
+    offered = [
+        {"id": model, "harnesses": ["claude", "codex"], "default": model == models[0]}
+        for model in models
+    ]
+    return SimpleNamespace(
+        get=lambda _id, user_id: SimpleNamespace(effective_models=lambda: offered)
     )
 
 
-def test_explicit_models_are_the_declared_models() -> None:
-    connection = parse_connection("codex", {"codex_profile": "team", "models": ["x", "y"]})
-    assert declared_models(connection) == ["x", "y"]
+@pytest.mark.parametrize("enforce", [True, False])
+def test_a_stored_host_binding_keeps_the_harness_catalog(enforce: bool) -> None:
+    binding = {"codex_profile": "team", "models": ["haiku"], "enforce": enforce}
+    assert (
+        project_model_options(
+            ROWS,
+            project_config={"connections": {"codex": binding}},
+            family="codex",
+            managed_connections=_connections("haiku"),
+        )
+        == ROWS
+    )
 
 
 def test_restrict_keeps_declared_rows_default_first_and_adds_unknown_models() -> None:
@@ -89,7 +75,7 @@ def test_restrict_without_declared_models_keeps_the_catalog() -> None:
 
 
 def test_project_without_a_connection_for_the_family_is_unchanged() -> None:
-    config = {"connections": {"codex": {"codex_profile": "t", "models": ["m"]}}}
+    config = {"connections": {"codex": _binding()}}
     assert project_model_options(ROWS, project_config=config, family="claude") == ROWS
     assert project_model_options(ROWS, project_config=None, family="claude") == ROWS
     assert project_model_options(ROWS, project_config=config, family=None) == ROWS
@@ -110,10 +96,13 @@ class _Store:
 
 
 def test_session_options_follow_the_project_connection() -> None:
-    store = _Store(
-        {"connections": {"claude": {"claude_settings": "/x.json", "models": ["haiku"]}}}
-    )
-    args = {"project_id": "p", "harness": "claude-native", "options": ROWS}
+    store = _Store({"connections": {"claude": _binding()}})
+    args = {
+        "project_id": "p",
+        "harness": "claude-native",
+        "options": ROWS,
+        "managed_connections": _connections("haiku"),
+    }
     assert project_model_options_for_session(store, user_id="owner", **args) == [
         {**ROWS[2], "isDefault": True}
     ]
@@ -128,9 +117,8 @@ async def test_session_options_use_the_session_owners_project() -> None:
     # A collaborator viewing the session sees the owner's project models.
     state = SimpleNamespace(
         feature_flags=resolve_feature_flags({"OMNIGENT_FEATURES": "project_connections"}),
-        project_store=_Store(
-            {"connections": {"codex": {"codex_profile": "t", "models": ["haiku"]}}}
-        ),
+        project_store=_Store({"connections": {"codex": _binding()}}),
+        managed_connections_store=_connections("haiku"),
         permission_store=SimpleNamespace(
             list_for_session=lambda _id, limit: (
                 [
@@ -196,9 +184,8 @@ async def test_a_host_listing_follows_the_new_sessions_project(
 ) -> None:
     state = SimpleNamespace(
         feature_flags=resolve_feature_flags({"OMNIGENT_FEATURES": features}),
-        project_store=_Store(
-            {"connections": {"codex": {"codex_profile": "t", "models": ["haiku"]}}}
-        ),
+        project_store=_Store({"connections": {"codex": _binding()}}),
+        managed_connections_store=_connections("haiku"),
     )
     request = cast(Request, SimpleNamespace(app=SimpleNamespace(state=state)))
     listing = SimpleNamespace(models=list(ROWS))

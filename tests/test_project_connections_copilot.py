@@ -78,30 +78,18 @@ def test_a_copilot_session_is_routed_through_the_managed_connection(harness: str
         project_config=CONFIG, harness=harness, executor_auth=None, launch_args=None
     )
     assert args is None
-    family = routed_family(
-        project_config=CONFIG, harness=harness, executor_auth=None, launch_args=args
-    )
+    family = routed_family(project_config=CONFIG, harness=harness, executor_auth=None)
     assert family == "copilot"
     assert split_routing_label(routing_label(family, isolate_config=True)) == ("copilot", True)
 
 
 def test_an_explicit_agent_auth_wins_over_the_copilot_connection() -> None:
-    assert (
-        routed_family(
-            project_config=CONFIG, harness="copilot", executor_auth=object(), launch_args=None
-        )
-        is None
-    )
+    assert routed_family(project_config=CONFIG, harness="copilot", executor_auth=object()) is None
 
 
 def test_a_copilot_connection_does_not_route_other_harnesses() -> None:
     for harness in ("claude-native", "codex", "acp:other"):
-        assert (
-            routed_family(
-                project_config=CONFIG, harness=harness, executor_auth=None, launch_args=None
-            )
-            is None
-        )
+        assert routed_family(project_config=CONFIG, harness=harness, executor_auth=None) is None
 
 
 class _Flags:

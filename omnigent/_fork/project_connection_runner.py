@@ -3,11 +3,10 @@
 The server drops the routing from the session-init envelope while
 ``project_connections`` is off (:mod:`omnigent._fork.project_connection_launch`).
 A runner that reads the session snapshot instead (no envelope, an expired one,
-or an older server) still sees the stored routing labels and selector. Before
-acting on them it asks ``/v1/info``: only an explicit ``project_connections:
-false`` makes the launch follow upstream; an unreachable server or a missing
-answer keeps the routing, so the session never silently leaves an enforced
-connection.
+or an older server) still sees the stored routing labels. Before acting on them
+it asks ``/v1/info``: only an explicit ``project_connections: false`` makes the
+launch follow upstream; an unreachable server or a missing answer keeps the
+routing, so the session never silently leaves an enforced connection.
 """
 
 from __future__ import annotations
@@ -68,11 +67,8 @@ def wrap_fetch_native_launch_snapshot(original: Any, _module: Any) -> Any:
             return snapshot
         if not await server_says_connections_off(kwargs.get("server_client")):
             return snapshot
-        args_value = snapshot.get("terminal_launch_args")
-        launch_args = args_value if isinstance(args_value, list) else None
-        kept, stripped = without_routing(labels, launch_args)
         _logger.info("project connections are off on the server; launching without routing")
-        return {**snapshot, "labels": kept, "terminal_launch_args": stripped}
+        return {**snapshot, "labels": without_routing(labels)}
 
     return fetch
 
@@ -83,13 +79,9 @@ def wrap_load_legacy_claude_launch_metadata(original: Any, _module: Any) -> Any:
     @functools.wraps(original)
     async def load(server_client: Any, session_id: str, *args: Any, **kwargs: Any) -> Any:
         metadata = await original(server_client, session_id, *args, **kwargs)
-        routing = metadata.plan.routing
-        if not routing or not await server_says_connections_off(server_client):
+        if not metadata.plan.routing or not await server_says_connections_off(server_client):
             return metadata
-        _, stripped = without_routing(routing, metadata.terminal_launch_args)
         _logger.info("project connections are off on the server; launching without routing")
-        return dataclasses.replace(
-            metadata, plan=ClaudeLaunchPlan(session_id), terminal_launch_args=stripped
-        )
+        return dataclasses.replace(metadata, plan=ClaudeLaunchPlan(session_id))
 
     return load

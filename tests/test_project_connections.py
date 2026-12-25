@@ -29,89 +29,90 @@ from omnigent.project_connections import (
 )
 from omnigent.server.feature_flags import resolve_feature_flags
 
-CODEX = {"connections": {"codex": {"source": "harness-native", "codex_profile": "team-a"}}}
-CLAUDE = {"connections": {"claude": {"claude_settings": "/home/u/team-a.json"}}}
+CID = "0123456789abcdef0123456789abcdef"
+MANAGED = {"source": "managed", "connection_id": CID}
+CODEX = {"connections": {"codex": MANAGED}}
+#: What a project saved before a connection had to be managed.
+HOST_BINDINGS = {
+    "codex": {"source": "harness-native", "codex_profile": "team-a", "models": ["m"]},
+    "claude": {"claude_settings": "/home/u/team-a.json", "isolate_config": False},
+}
+HOST_HARNESSES = [
+    ("codex-native", "codex", "a Codex profile"),
+    ("codex", "codex", "a Codex profile"),
+    ("claude-native", "claude", "a Claude settings file"),
+    ("claude-sdk", "claude", "a Claude settings file"),
+]
 
 
-def test_codex_profile_is_validated_and_defaults_to_enforce() -> None:
-    connection = parse_connection("codex", {"codex_profile": "team-a.v2"})
-    assert connection.codex_profile == "team-a.v2"
-    assert connection.enforce is True
-    assert connection.launch_args() == ["--profile", "team-a.v2"]
+@pytest.mark.parametrize("enforce", [True, False])
+@pytest.mark.parametrize("family", HOST_BINDINGS)
+def test_a_stored_host_binding_parses_but_cannot_be_saved(family: str, enforce: bool) -> None:
+    raw = {**HOST_BINDINGS[family], "enforce": enforce}
+    connection = connections_from_config({"connections": {family: raw}})[family]
+    assert (connection.managed, connection.enforce) == (False, enforce)
+    with pytest.raises(ProjectConnectionError, match=f"Bind a managed {family} connection"):
+        with_connection({}, family, raw)
 
 
-@pytest.mark.parametrize("profile", ["", "../x", "a b", "-p", None, 3])
-def test_codex_profile_rejects_malformed_names(profile: object) -> None:
-    with pytest.raises(ProjectConnectionError):
-        parse_connection("codex", {"codex_profile": profile})
+@pytest.mark.parametrize(("harness", "family", "names"), HOST_HARNESSES)
+def test_an_enforced_host_binding_refuses_a_new_session_with_the_way_out(
+    harness: str, family: str, names: str
+) -> None:
+    config = {"connections": HOST_BINDINGS}
+    with pytest.raises(ProjectConnectionError) as refused:
+        apply_connection_to_launch_args(
+            project_config=config, harness=harness, executor_auth=None, launch_args=None
+        )
+    for part in (names, "the project enforces it", f"Bind a managed {family} connection"):
+        assert part in str(refused.value)
+    # The agent's own credential still wins.
+    assert (
+        apply_connection_to_launch_args(
+            project_config=config, harness=harness, executor_auth=object(), launch_args=None
+        )
+        is None
+    )
 
 
-def test_claude_settings_is_a_path_not_inline_json() -> None:
-    connection = parse_connection("claude", {"claude_settings": " C:\\cfg\\team.json "})
-    assert connection.claude_settings == "C:\\cfg\\team.json"
-    assert connection.launch_args() == ["--settings", "C:\\cfg\\team.json"]
-    for bad in ('{"env": {"ANTHROPIC_API_KEY": "x"}}', "", "a\nb", None):
-        with pytest.raises(ProjectConnectionError):
-            parse_connection("claude", {"claude_settings": bad})
-
-
-@pytest.mark.parametrize(
-    "path",
-    ["/etc/team.json", "~/.claude/team.json", "~\\team.json", "C:\\cfg\\t.json", "d:/t.json"],
-)
-def test_claude_settings_accepts_plain_absolute_and_home_paths(path: str) -> None:
-    assert parse_connection("claude", {"claude_settings": path}).claude_settings == path
-
-
-@pytest.mark.parametrize(
-    "path",
-    [
-        "team.json",
-        "./team.json",
-        "~",
-        "/",
-        "\\\\server\\share\\team.json",
-        "//server/share/team.json",
-        "\\\\.\\pipe\\name",
-        "\\\\?\\C:\\team.json",
-        "/dev/zero",
-        "/proc/self/environ",
-        "/sys",
-        "C:\\cfg\\NUL",
-        "C:\\cfg\\con.json",
-        "~/COM1",
-    ],
-)
-def test_claude_settings_refuses_relative_network_and_device_paths(path: str) -> None:
-    with pytest.raises(ProjectConnectionError, match="network share or device"):
-        parse_connection("claude", {"claude_settings": path})
+@pytest.mark.parametrize(("harness", "family", "names"), HOST_HARNESSES)
+def test_an_optional_host_binding_leaves_the_session_unrouted_and_its_args_alone(
+    harness: str, family: str, names: str
+) -> None:
+    config = {"connections": {family: {**HOST_BINDINGS[family], "enforce": False}}}
+    args = apply_connection_to_launch_args(
+        project_config=config, harness=harness, executor_auth=None, launch_args=["--profile", "x"]
+    )
+    assert args == ["--profile", "x"]
+    assert routed_family(project_config=config, harness=harness, executor_auth=None) is None
 
 
 @pytest.mark.parametrize(
     ("family", "raw"),
     [
-        ("gemini", {"codex_profile": "x"}),
-        ("codex", {"codex_profile": "x", "api_key": "sk-secret"}),
-        ("codex", {"codex_profile": "x", "source": "server-managed"}),
-        ("codex", {"codex_profile": "x", "claude_settings": "/s.json"}),
-        ("claude", {"claude_settings": "/s.json", "codex_profile": "x"}),
+        ("gemini", MANAGED),
+        ("codex", {**MANAGED, "api_key": "sk-secret"}),
+        ("codex", {**MANAGED, "source": "server-managed"}),
+        ("codex", {**MANAGED, "codex_profile": "x"}),
+        ("claude", {**MANAGED, "claude_settings": "/s.json"}),
+        ("codex", {**MANAGED, "enforce": "yes"}),
         ("codex", {"codex_profile": "x", "enforce": "yes"}),
         ("codex", "team-a"),
     ],
 )
-def test_parse_rejects_keys_other_sources_and_mismatched_fields(family: str, raw: object) -> None:
+def test_parse_rejects_keys_other_sources_and_mixed_fields(family: str, raw: object) -> None:
     with pytest.raises(ProjectConnectionError):
         parse_connection(family, raw)
 
 
 def test_config_roundtrip_set_and_clear_keep_other_settings() -> None:
     config = {"agent_id": "a1"}
-    config = with_connection(config, "codex", {"codex_profile": "team-a", "enforce": False})
-    config = with_connection(config, "claude", {"claude_settings": "/s.json"})
+    config = with_connection(config, "codex", {**MANAGED, "enforce": False})
+    config = with_connection(config, "claude", MANAGED)
     assert config["agent_id"] == "a1"
     parsed = connections_from_config(config)
     assert parsed["codex"].enforce is False
-    assert parsed["claude"].claude_settings == "/s.json"
+    assert parsed["claude"].enforce is True and parsed["claude"].connection_id == CID
 
     config = without_connection(config, "codex")
     assert set(config["connections"]) == {"claude"}
@@ -126,7 +127,7 @@ def test_connections_from_config_rejects_a_malformed_block() -> None:
     with pytest.raises(ProjectConnectionError):
         connections_from_config({"connections": ["codex"]})
     with pytest.raises(ProjectConnectionError):
-        connections_from_config({"connections": {"codex": {"codex_profile": "bad name"}}})
+        connections_from_config({"connections": {"codex": {"source": "managed"}}})
 
 
 def test_harness_family_covers_native_and_sdk_harnesses() -> None:
@@ -134,20 +135,6 @@ def test_harness_family_covers_native_and_sdk_harnesses() -> None:
     assert harness_family("codex-native") == harness_family("codex") == "codex"
     assert harness_family("pi-native") is None
     assert harness_family(None) is None
-
-
-def test_native_harness_gets_the_connection_launch_args() -> None:
-    args = apply_connection_to_launch_args(
-        project_config=CODEX,
-        harness="codex-native",
-        executor_auth=None,
-        launch_args=["--model", "m"],
-    )
-    assert args == ["--model", "m", "--profile", "team-a"]
-    args = apply_connection_to_launch_args(
-        project_config=CLAUDE, harness="claude-native", executor_auth=None, launch_args=None
-    )
-    assert args == ["--settings", "/home/u/team-a.json"]
 
 
 def test_agent_executor_auth_wins_over_the_project_connection() -> None:
@@ -181,24 +168,13 @@ def test_other_family_and_no_project_config_change_nothing() -> None:
     )
 
 
-def test_enforce_refuses_a_harness_that_cannot_apply_the_connection() -> None:
-    with pytest.raises(ProjectConnectionError, match="codex harness yet"):
-        apply_connection_to_launch_args(
-            project_config=CODEX, harness="codex", executor_auth=None, launch_args=None
-        )
-    relaxed = with_connection(None, "codex", {"codex_profile": "team-a", "enforce": False})
-    assert apply_connection_to_launch_args(
-        project_config=relaxed, harness="codex", executor_auth=None, launch_args=["-x"]
-    ) == ["-x"]
-
-
 @pytest.mark.parametrize("existing", [["--profile", "mine"], ["-p", "mine"], ["--profile=mine"]])
 def test_enforce_refuses_launch_args_that_pick_another_codex_profile(existing: list[str]) -> None:
     with pytest.raises(ProjectConnectionError, match="conflicts"):
         apply_connection_to_launch_args(
             project_config=CODEX, harness="codex-native", executor_auth=None, launch_args=existing
         )
-    relaxed = with_connection(None, "codex", {"codex_profile": "team-a", "enforce": False})
+    relaxed = with_connection(None, "codex", {**MANAGED, "enforce": False})
     assert (
         apply_connection_to_launch_args(
             project_config=relaxed,
@@ -217,7 +193,7 @@ def test_a_flag_after_the_prompt_separator_is_not_a_selection() -> None:
         executor_auth=None,
         launch_args=["--", "--profile", "text"],
     )
-    assert args == ["--", "--profile", "text", "--profile", "team-a"]
+    assert args == ["--", "--profile", "text"]
 
 
 def test_project_required_refuses_only_a_top_level_session_without_a_project() -> None:
@@ -277,28 +253,20 @@ def test_gate_is_off_for_an_app_without_feature_flags() -> None:
 
 
 @pytest.mark.parametrize(
-    ("config", "harness", "auth", "args", "expected"),
+    ("config", "harness", "auth", "expected"),
     [
-        (CODEX, "codex-native", None, ["--profile", "team-a"], "codex"),
-        (CODEX, "codex-native", None, ["--profile=team-a"], "codex"),
-        (CLAUDE, "claude-native", None, ["--settings", "/home/u/team-a.json"], "claude"),
-        # Another profile, no selector, the agent's own auth, a prompt after "--",
-        # an SDK harness and an unbound project are not routed.
-        (CODEX, "codex-native", None, ["--profile", "other"], None),
-        (CODEX, "codex-native", None, [], None),
-        (CODEX, "codex-native", object(), ["--profile", "team-a"], None),
-        (CODEX, "codex-native", None, ["--", "--profile", "team-a"], None),
-        (CODEX, "codex", None, ["--profile", "team-a"], None),
-        (None, "codex-native", None, ["--profile", "team-a"], None),
+        (CODEX, "codex-native", None, "codex"),
+        (CODEX, "codex", None, "codex"),
+        # The agent's own auth, another family and an unbound project are not routed.
+        (CODEX, "codex-native", object(), None),
+        (CODEX, "claude-native", None, None),
+        (None, "codex-native", None, None),
     ],
 )
-def test_routed_family_needs_the_connection_selector_in_the_launch_args(
-    config: dict | None, harness: str, auth: object, args: list[str], expected: str | None
+def test_only_a_managed_connection_of_the_family_routes_a_session(
+    config: dict | None, harness: str, auth: object, expected: str | None
 ) -> None:
-    assert (
-        routed_family(project_config=config, harness=harness, executor_auth=auth, launch_args=args)
-        == expected
-    )
+    assert routed_family(project_config=config, harness=harness, executor_auth=auth) == expected
 
 
 def test_ambient_credentials_are_stripped_per_family_only() -> None:

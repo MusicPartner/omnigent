@@ -224,7 +224,7 @@ def _fail_write(path: Path, payload: object) -> None:
 async def test_a_routed_launch_refuses_settings_it_cannot_merge(
     fault: str, tmp_path: Path, bridge_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    launch = ClaudeLaunchPlan("conv_1", _labels("claude"))
+    launch = ClaudeLaunchPlan("conv_1", _labels("claude", "conn-1"))
     project = (
         tmp_path / "missing.json" if fault == "project-file-missing" else _empty_settings(tmp_path)
     )
@@ -236,6 +236,26 @@ async def test_a_routed_launch_refuses_settings_it_cannot_merge(
 
     with pytest.raises(ProjectConnectionError):
         launch.pin_settings(augmented)
+
+
+async def test_a_session_that_started_on_the_hosts_configuration_is_refused(
+    fetched: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its stored settings file is not read, and the host's own login never takes over."""
+    monkeypatch.setattr(project_connection_native, "claude_config_dir_env", lambda _dir: {})
+    claude = ClaudeLaunchPlan("conv_1", _labels("claude+isolated"))
+    args = ["--settings", "missing.json", "--settings", str(_empty_settings(tmp_path))]
+    assert await claude.launch_model("opus", None) == "opus"
+    assert claude.pin_settings(args) == args
+    codex = CodexLaunchPlan("conv_1", _labels("codex+isolated"))
+    assert await codex.config_overrides(None) == []
+    server = SimpleNamespace(env={"OPENAI_API_KEY": "mine"})
+
+    with pytest.raises(ProjectConnectionError, match=r"a Claude settings file.*new session"):
+        await _terminal(claude, tmp_path)
+    with pytest.raises(ProjectConnectionError, match=r"a Codex profile.*new session"):
+        codex.apply_env(server)
+    assert fetched == []
 
 
 async def test_a_routed_launch_without_the_pin_gets_no_terminal_env(fetched: list[str]) -> None:

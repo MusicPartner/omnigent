@@ -1,10 +1,7 @@
 """The models a project's connection offers, and the picker rows that follow from them.
 
-A connection declares its models in a ``models`` list, or through the managed
-connection it binds. The first model (or the managed connection's default) is
-the default. A connection without a list, and a session without a connection,
-keep the harness's own catalog: a Codex profile or Claude settings file is a
-file on the host, and the server never reads it.
+The first model is the managed connection's default. A session without a managed
+connection keeps the harness's own catalog.
 """
 
 from __future__ import annotations
@@ -17,7 +14,6 @@ from fastapi import Request
 
 from omnigent.gateway_models import default_model_for, models_for_family
 from omnigent.project_connections import (
-    ProjectConnection,
     ProjectConnectionError,
     connections_enabled,
     connections_from_config,
@@ -36,18 +32,6 @@ NO_CONNECTION_MODELS = (
 
 class _NoModels(list[dict[str, Any]]):
     """No picker rows, because an enforced connection offers none."""
-
-
-def declared_models(connection: ProjectConnection) -> list[str]:
-    """The model ids a connection lists, default first, without duplicates.
-
-    Only the connection's own ``models`` list counts: the server never opens a
-    profile or settings file, which names a file on the host, not on the server.
-    Without a list the harness's catalog stays, as the host reports it.
-
-    :param connection: A parsed project connection.
-    """
-    return list(connection.models)
 
 
 def managed_model_ids(
@@ -121,9 +105,8 @@ def project_model_options(
         connection = connections_from_config(project_config).get(family or "")
     except ProjectConnectionError:
         connection = None
-    if connection is None:
-        declared: list[str] = []
-    elif connection.connection_id is not None:
+    declared: list[str] = []
+    if connection is not None and connection.connection_id is not None:
         declared = managed_model_ids(
             managed_connections, connection.connection_id, user_id=user_id, family=family or ""
         )
@@ -137,8 +120,6 @@ def project_model_options(
             )
             if family not in getattr(managed, "native_catalog_families", ()):
                 return _NoModels()
-    else:
-        declared = declared_models(connection)
     return restrict_model_options(options, declared)
 
 

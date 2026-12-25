@@ -43,13 +43,10 @@ def test_harness_aliases_resolve_to_their_connection_family(harness: str, family
 )
 def test_an_alias_is_routed_like_its_canonical_harness(family: str, harness: str) -> None:
     config = _config(family)
-    args = apply_connection_to_launch_args(
+    apply_connection_to_launch_args(
         project_config=config, harness=harness, executor_auth=None, launch_args=None
     )
-    assert (
-        routed_family(project_config=config, harness=harness, executor_auth=None, launch_args=args)
-        == family
-    )
+    assert routed_family(project_config=config, harness=harness, executor_auth=None) == family
 
 
 def test_an_auto_harness_is_refused_when_the_project_enforces() -> None:
@@ -117,13 +114,10 @@ def test_the_claude_sdk_executor_type_is_routed_and_enforced_like_the_harness(
 ) -> None:
     assert harness_family(harness) == "claude"
     config = _config("claude")
-    args = apply_connection_to_launch_args(
+    apply_connection_to_launch_args(
         project_config=config, harness=harness, executor_auth=None, launch_args=None
     )
-    assert (
-        routed_family(project_config=config, harness=harness, executor_auth=None, launch_args=args)
-        == "claude"
-    )
+    assert routed_family(project_config=config, harness=harness, executor_auth=None) == "claude"
 
 
 def test_a_fork_copying_model_settings_runs_the_sources_harness_override() -> None:
@@ -220,13 +214,26 @@ async def test_a_fork_to_another_agent_takes_that_harness_connection_not_the_sou
     assert result.labels[PROJECT_CONNECTION_LABEL_KEY].startswith("claude")
 
 
-async def test_a_same_agent_fork_of_a_routed_session_keeps_its_routing() -> None:
-    from omnigent.project_connections import PROJECT_CONNECTION_LABEL_KEY
+async def test_a_fork_of_a_session_on_the_hosts_configuration_is_connected_afresh() -> None:
+    from omnigent.project_connections import (
+        MANAGED_CONNECTION_LABEL_KEY,
+        PROJECT_CONNECTION_LABEL_KEY,
+        PROJECT_CONNECTION_NOTE_LABEL_KEY,
+    )
 
     source = {PROJECT_CONNECTION_LABEL_KEY: "codex"}
     result = await _fork(source, switching=False, harness="codex", config=_config("codex"))
-    assert result.dropped_label_keys == frozenset()
-    assert result.labels is None
+    assert PROJECT_CONNECTION_LABEL_KEY in result.dropped_label_keys
+    assert result.labels[MANAGED_CONNECTION_LABEL_KEY] == CID
+
+    stored = {"codex_profile": "team-a"}
+    with pytest.raises(ProjectConnectionError, match="no longer support"):
+        await _fork(
+            source, switching=False, harness="codex", config={"connections": {"codex": stored}}
+        )
+    optional = {"connections": {"codex": {**stored, "enforce": False}}}
+    result = await _fork(source, switching=False, harness="codex", config=optional)
+    assert result.labels.keys() == {PROJECT_CONNECTION_NOTE_LABEL_KEY}
 
 
 async def test_a_fork_of_an_unrouted_session_in_an_enforcing_project_is_routed_or_refused() -> (

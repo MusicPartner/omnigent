@@ -1,7 +1,7 @@
 """Project connection routes, mounted beside the projects router by the fork server seam.
 
 ``PUT``/``DELETE`` ``/projects/{id}/connections/{family}`` bind or clear a
-project's harness connection. The whole feature answers 404 while the
+project's managed connection. The whole feature answers 404 while the
 ``project_connections`` release feature is off.
 """
 
@@ -25,6 +25,7 @@ from omnigent.project_connections import (
     ProjectConnectionError,
     connections_enabled,
     connections_from_config,
+    host_configuration_refused,
     with_connection,
     without_connection,
 )
@@ -232,8 +233,9 @@ async def project_config_to_store(
     key replaces them, and ``"connections": null`` clears them. While the
     feature is off the project is not read here; the store keeps the stored
     connections. While it
-    is on, the connections are validated and every managed binding the request
-    adds or changes must be one the caller may bind.
+    is on, the connections are validated and every binding the request adds or
+    changes must be a managed connection the caller may bind. A stored binding to
+    the host's own harness configuration may be sent back unchanged.
 
     :param user_id: The caller, who owns the project.
     :param config: The request's ``config``; ``None`` leaves the config unchanged.
@@ -265,8 +267,13 @@ async def project_config_to_store(
             before = connections_from_config(stored)
         except ProjectConnectionError:
             before = {}
+        kept = stored.get(CONNECTIONS_KEY)
+        kept = kept if isinstance(kept, dict) else {}
         for family, connection in requested.items():
-            if connection.managed and before.get(family) != connection:
+            if not connection.managed:
+                if kept.get(family) != config[CONNECTIONS_KEY][family]:
+                    raise host_configuration_refused(family)
+            elif before.get(family) != connection:
                 await asyncio.to_thread(
                     _require_bindable, request, str(connection.connection_id), family, user_id
                 )
@@ -330,7 +337,7 @@ def build_connections_router(
             else with_connection(current.config, family, raw)
         )
         bound = connections_from_config(config).get(family) if raw is not None else None
-        if bound is not None and bound.managed:
+        if bound is not None:
             await asyncio.to_thread(
                 _require_bindable, request, str(bound.connection_id), family, user_id
             )
@@ -358,11 +365,10 @@ def build_connections_router(
     async def set_project_connection(
         request: Request, project_id: str, family: str, body: dict[str, Any]
     ) -> dict[str, Any]:
-        """Bind the project to a harness-native connection for one harness family.
+        """Bind the project to a managed connection for one harness family.
 
-        :param family: ``claude`` or ``codex``.
-        :param body: ``{"codex_profile": "team-a"}`` or
-            ``{"claude_settings": "/path/settings.json"}``, plus optional
+        :param family: ``claude``, ``codex`` or ``copilot``.
+        :param body: ``{"source": "managed", "connection_id": "<id>"}``, plus optional
             ``enforce`` (default true). Keys are never accepted.
         :returns: The updated project.
         :raises OmnigentError: 404 for an unknown project, 400 for a malformed connection.

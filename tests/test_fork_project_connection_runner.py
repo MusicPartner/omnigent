@@ -22,7 +22,7 @@ ROUTED = {
     "omnigent.managed_connection": "c" * 32,
     "team": "a",
 }
-ARGS = ["--profile", "omnigent_project", "--search"]
+ARGS = ["--search"]
 
 
 def _client(info: Any, status: int = 200) -> httpx.AsyncClient:
@@ -84,7 +84,7 @@ async def test_a_snapshot_drops_routing_when_the_server_says_off() -> None:
     async with _client({"features": {"project_connections": False}}) as client:
         snapshot = await fetch(server_client=client, session_id="s", runtime_label="Codex")
     assert snapshot["labels"] == {"team": "a"}
-    assert snapshot["terminal_launch_args"] == ["--search"]
+    assert snapshot["terminal_launch_args"] == ARGS
     assert snapshot["model_override"] == "m"
 
 
@@ -126,13 +126,12 @@ async def test_claude_metadata_without_an_envelope_follows_the_server(
     load = wrap_load_legacy_claude_launch_metadata(legacy, None)
     async with _client({"features": {"project_connections": not off}}) as client:
         metadata = await load(client, "s")
+    assert metadata.terminal_launch_args == ["--settings", "/p/settings.json", "--verbose"]
+    assert metadata.plan.managed is routed
     if routed:
         assert metadata.plan.routing["omnigent.project_connection"] == "claude"
-        assert metadata.plan.managed
-        assert metadata.terminal_launch_args == ["--settings", "/p/settings.json", "--verbose"]
     else:
-        assert metadata.plan.routing == {} and not metadata.plan.managed
-        assert metadata.terminal_launch_args == ["--verbose"]
+        assert metadata.plan.routing == {}
 
 
 @pytest.mark.parametrize(("off", "routed"), [(True, False), (False, True)])
