@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from omnigent.native.windows_bridge_cleanup import remove_tree
 from omnigent.project_config_isolation import (
     claude_config_dir_env,
     drop_codex_credential_files,
@@ -125,13 +126,74 @@ def test_a_file_that_disappears_during_the_copy_is_left_out(
     copy2 = shutil.copy2
 
     def another_session_finishes(src: str, dst: str) -> str:
-        leftover.unlink(missing_ok=True)
+        if Path(src) == leftover:
+            leftover.unlink()
         return copy2(src, dst)
 
     monkeypatch.setattr("omnigent.project_config_isolation.shutil.copy2", another_session_finishes)
     target = prepare_claude_config_dir(tmp_path / "private", source)
 
     assert sorted(p.name for p in (target / "plugins").iterdir()) == ["installed.json"]
+
+
+def test_nested_folders_are_carried_as_independent_copies(tmp_path: Path) -> None:
+    source = _user_claude_dir(tmp_path)
+    carried = {
+        name: f"user {name}"
+        for name in (
+            "plugins/cache/market/plugin/1.0.0/skills/audit/SKILL.md",
+            "plugins/cache/market/plugin/1.0.0/plugin.json",
+            "plugins/marketplaces/market/.git/HEAD",
+            "skills/audit/references/deep/notes.md",
+            "agents/reviewer.md",
+        )
+    }
+    credentials = (
+        "plugins/cache/market/plugin/1.0.0/.credentials.json",
+        "skills/audit/references/credentials.json",
+    )
+    for name in (*carried, *credentials):
+        (source / name).parent.mkdir(parents=True, exist_ok=True)
+        (source / name).write_text(f"user {name}", encoding="utf-8")
+    # The first launch must still fill a folder whose read-only mode it carries over.
+    read_only = source / "skills" / "audit" / "references"
+    read_only.chmod(0o555)
+    try:
+        target = prepare_claude_config_dir(tmp_path / "private", source)
+    finally:
+        for folder in (read_only, tmp_path / "private" / read_only.relative_to(source)):
+            if folder.exists():
+                folder.chmod(0o755)
+
+    assert {name: (target / name).read_text(encoding="utf-8") for name in carried} == carried
+    assert not [name for name in credentials if (target / name).exists()]
+
+    for name in carried:
+        with (target / name).open("r+", encoding="utf-8") as rewritten:
+            rewritten.write("SESSION")
+    assert {name: (source / name).read_text(encoding="utf-8") for name in carried} == carried
+    remove_tree(target)
+    assert not target.exists()
+    assert {name: (source / name).read_text(encoding="utf-8") for name in carried} == carried
+
+
+def test_a_nested_file_that_cannot_be_copied_stops_the_launch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = _user_claude_dir(tmp_path)
+    locked = source / "plugins" / "cache" / "plugin" / "locked.md"
+    locked.parent.mkdir(parents=True)
+    locked.write_text("held", encoding="utf-8")
+    copy2 = shutil.copy2
+
+    def refuse_locked(src: str, dst: str) -> str:
+        if Path(src) == locked:
+            raise PermissionError(f"{src} is held open")
+        return copy2(src, dst)
+
+    monkeypatch.setattr("omnigent.project_config_isolation.shutil.copy2", refuse_locked)
+    with pytest.raises(OSError, match="held open"):
+        prepare_claude_config_dir(tmp_path / "private", source)
 
 
 def test_a_relaunch_removes_what_the_user_deleted_and_keeps_the_sessions_files(

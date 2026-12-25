@@ -15,7 +15,8 @@ import json
 import os
 import shutil
 import stat
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -144,6 +145,43 @@ def _copy_carried(source: str, target: str) -> str:
         return target
 
 
+def _copy_folder(
+    source: str,
+    target: str,
+    copy_file: Callable[[str, str], str],
+    pool: ThreadPoolExecutor,
+    copies: list[Future[str]],
+) -> None:
+    """Queue a copy of one folder without credential files; the copy queues its subfolders.
+
+    :param copy_file: Copies one file, given its source and target path.
+    :param copies: Collects the queued copies.
+    """
+    skip_credentials = shutil.ignore_patterns(*_CLAUDE_CREDENTIAL_FILES)
+
+    def queue_subfolders(folder: str, names: list[str]) -> set[str]:
+        skipped = set(skip_credentials(folder, names))
+        folders = {name for name in names if os.path.isdir(os.path.join(folder, name))}
+        for name in folders - skipped:
+            # Made now: the copy ends by giving this folder its mode, which can be read-only.
+            os.makedirs(os.path.join(target, name), exist_ok=True)
+            _copy_folder(
+                os.path.join(folder, name), os.path.join(target, name), copy_file, pool, copies
+            )
+        return skipped | folders
+
+    copies.append(
+        pool.submit(
+            shutil.copytree,
+            source,
+            target,
+            ignore=queue_subfolders,
+            copy_function=copy_file,
+            dirs_exist_ok=True,
+        )
+    )
+
+
 def prepare_claude_config_dir(target: Path, source: Path) -> Path:
     """Create or refresh a private Claude config directory from the user's own.
 
@@ -173,18 +211,19 @@ def prepare_claude_config_dir(target: Path, source: Path) -> Path:
         copied.add(Path(destination).relative_to(target).as_posix())
         return _copy_carried(entry, destination)
 
-    for name in _CLAUDE_CARRIED_ENTRIES:
-        entry = source / name
-        if entry.is_dir():
-            shutil.copytree(
-                entry,
-                target / name,
-                dirs_exist_ok=True,
-                ignore=shutil.ignore_patterns(*_CLAUDE_CREDENTIAL_FILES),
-                copy_function=copy_listed,
-            )
-        elif entry.is_file():
-            copy_listed(str(entry), str(target / name))
+    # A plugin cache has thousands of small files, which Windows takes milliseconds each to
+    # copy. Links would be quicker still, but a write through one reaches the other copies.
+    with ThreadPoolExecutor() as pool:
+        copies: list[Future[str]] = []
+        for name in _CLAUDE_CARRIED_ENTRIES:
+            entry = source / name
+            if entry.is_dir():
+                _copy_folder(str(entry), str(target / name), copy_listed, pool, copies)
+            elif entry.is_file():
+                copy_listed(str(entry), str(target / name))
+        # A folder adds its subfolders before it is done, so this reaches all of them.
+        for copy in copies:
+            copy.result()
     settings = _read_json_object(source / "settings.json")
     if settings:
         _write_private_json(target / "settings.json", _without_credentials(settings))
