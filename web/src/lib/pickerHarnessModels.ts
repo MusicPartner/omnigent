@@ -1,4 +1,4 @@
-/** Host model catalogs for picker entries with no native CLI (Copilot, `acp:<slug>` agents). */
+/** Host model catalogs for `acp:<slug>` picker entries, and a project's connection models. */
 import type { AvailableAgent } from "@/hooks/useAvailableAgents";
 import { useQuery } from "@tanstack/react-query";
 
@@ -6,7 +6,7 @@ import { useMemo } from "react";
 import { useConnectionsEnabled, useManagedConnections } from "@/hooks/useConnections";
 import { readProjectConnection } from "@/lib/connectionsForm";
 import type { ConnectionFamily, ManagedConnection } from "@/lib/connectionsApi";
-import { type Host, useHostModelOptions } from "@/hooks/useHosts";
+import type { Host } from "@/hooks/useHosts";
 import { useHarnessEffortFamilies } from "@/lib/agentLabels";
 import { apiErrorFromResponse } from "@/lib/apiError";
 import { getOmnigentServerIdentity } from "@/lib/host";
@@ -19,7 +19,6 @@ import {
   nativeModelLabel,
   normalizeEffortLabel,
 } from "@/lib/composerModelLabel";
-import { isPickerSdkHarnessAgent } from "@/lib/pickerSdkHarnesses";
 import { effortLevelsForFamily } from "@/lib/sessionCapabilities";
 import { forkAcpEffortLevels } from "@/lib/forkHarnessRows";
 import type { NativeModelOption } from "@/lib/types";
@@ -45,8 +44,7 @@ export async function fetchAcpModelOptions(
 
 /** Harness id whose host catalog backs this entry's Models list, or null for other agents. */
 export function pickerModelHarness(agent: PickerAgent | null | undefined): string | null {
-  if (agent?.harness == null || agent.mine) return null;
-  return isPickerSdkHarnessAgent(agent) || agent.harness.startsWith("acp:") ? agent.harness : null;
+  return agent?.harness?.startsWith(ACP_PREFIX) && !agent.mine ? agent.harness : null;
 }
 
 /** Whether the entry takes its model from the host catalog instead of the "Agent SDK" switcher. */
@@ -118,7 +116,6 @@ export function pickerHarnessEffortOptions(
 const projectFamilies: Record<string, ConnectionFamily> = {
   "claude-native": "claude",
   "codex-native": "codex",
-  copilot: "copilot",
   "acp:copilot-cli": "copilot",
 };
 
@@ -173,14 +170,9 @@ export function usePickerHarnessModels(
     () => family && projectPickerModels(config, family, managed.data),
     [family, config, managed.data],
   );
-  const acpSlug = harness?.startsWith(ACP_PREFIX) ? harness.slice(ACP_PREFIX.length) : null;
-  const sdk = useHostModelOptions(
-    hostId,
-    harness ?? "",
-    enabled && harness !== null && acpSlug === null,
-  );
+  const acpSlug = harness?.slice(ACP_PREFIX.length) ?? null;
   // The generic route reduces `acp:<slug>` to `acp`, so ACP agents use the slug-keeping route.
-  const acp = useQuery({
+  const { data, isLoading } = useQuery({
     queryKey: ["host-acp-model-options", hostId, acpSlug, getOmnigentServerIdentity()],
     queryFn: () => fetchAcpModelOptions(hostId as string, acpSlug as string),
     enabled: enabled && hostId !== null && acpSlug !== null,
@@ -189,7 +181,6 @@ export function usePickerHarnessModels(
     retry: (failureCount, error) => failureCount < 1 && isRetryableRequestError(error),
     retryDelay: queryRetryDelay,
   });
-  const { data, isLoading } = acpSlug !== null ? acp : sdk;
   const families = useHarnessEffortFamilies(harness !== null);
   const hostModels = harness !== null && data ? data : NO_MODELS;
   const models = family === "copilot" ? (project ?? hostModels) : hostModels;

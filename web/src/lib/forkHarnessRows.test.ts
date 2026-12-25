@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Host } from "@/hooks/useHosts";
 import { buildAcpHarnessRows, rowUnreported } from "@/lib/harnessRows";
+import { nativeCodingAgentForHarness } from "@/lib/nativeCodingAgents";
 
 import {
   COPILOT_SDK_ROW,
@@ -59,4 +60,12 @@ describe("fork ACP display names", () => {
     expect(rows.map((row) => row.harness)).toEqual(["acp:copilot-cli"]);
     expect(rowUnreported(rows[0], olderHost)).toBe(true);
   });
+});
+
+it("names the three Copilot harnesses apart in Settings", () => {
+  expect([
+    nativeCodingAgentForHarness("copilot-native")?.displayName,
+    COPILOT_SDK_ROW.name,
+    FORK_ACP_DISPLAY_NAMES["acp:copilot-cli"],
+  ]).toEqual(["GitHub Copilot", "GitHub Copilot SDK", "GitHub Copilot ACP"]);
 });

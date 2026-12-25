@@ -1,4 +1,4 @@
-"""Picker agents of the ACP agents hosts advertise, their models, and the Copilot one."""
+"""Picker agents of the ACP agents hosts advertise, and their models."""
 
 from __future__ import annotations
 
@@ -42,18 +42,18 @@ register_server_part(
 )
 
 
-def _default_acp_agents(original: Any, module: Any) -> Any:
+def _default_agents(original: Any, module: Any) -> Any:
     from omnigent.server import fork_picker_agents
 
-    return fork_picker_agents.wrap_ensure_default_acp_agents(original, module)
+    return fork_picker_agents.wrap_ensure_default_agents(original, module)
 
 
 register(
     Patch(
         "omnigent.server.app",
-        "_ensure_default_acp_agents",
-        _default_acp_agents,
-        "6361f2f131430df4",
-        "seed a Copilot picker agent beside the ACP rows",
+        "_ensure_default_agents",
+        _default_agents,
+        "6c71071dbc6aa4e8",
+        "keep the stores for host-advertised agents and hide the old headless Copilot row",
     )
 )

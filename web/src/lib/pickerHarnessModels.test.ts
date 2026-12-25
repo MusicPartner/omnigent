@@ -52,17 +52,16 @@ describe("picker harness models", () => {
     expect(projectPickerModels(config, family, [connection]) ?? models).toBe(models);
   });
 
-  it("loads host models for built-in SDK and ACP harness entries only", () => {
-    expect(pickerModelHarness(agent("copilot"))).toBe("copilot");
+  it("loads host models for ACP harness entries only", () => {
     expect(pickerModelHarness(agent("acp:copilot-cli"))).toBe("acp:copilot-cli");
     expect(pickerModelHarness(agent("acp:copilot-cli", true))).toBeNull();
-    expect(pickerModelHarness(agent("copilot", true))).toBeNull();
+    expect(pickerModelHarness(agent("copilot"))).toBeNull();
     expect(pickerModelHarness(agent("claude-native"))).toBeNull();
     expect(pickerModelHarness(null)).toBeNull();
   });
 
-  it("suppresses the Agent SDK switcher for built-in SDK entries only", () => {
-    expect(isPickerModelHarnessAgent(agent("copilot"))).toBe(true);
+  it("suppresses the Agent SDK switcher for ACP entries only", () => {
+    expect(isPickerModelHarnessAgent(agent("acp:copilot-cli"))).toBe(true);
     expect(isPickerModelHarnessAgent(agent("codex"))).toBe(false);
   });
 
@@ -73,10 +72,10 @@ describe("picker harness models", () => {
   });
 
   it("sends only a picked model that the catalog still offers", () => {
-    expect(pickerHarnessModelOverride(agent("copilot"), models, "gpt-5")).toBe("gpt-5");
-    expect(pickerHarnessModelOverride(agent("copilot"), models, "")).toBeNull();
-    expect(pickerHarnessModelOverride(agent("copilot"), models, "stale")).toBeNull();
-    expect(pickerHarnessModelOverride(agent("copilot"), [], "gpt-5")).toBeNull();
+    expect(pickerHarnessModelOverride(agent("acp:copilot-cli"), models, "gpt-5")).toBe("gpt-5");
+    expect(pickerHarnessModelOverride(agent("acp:copilot-cli"), models, "")).toBeNull();
+    expect(pickerHarnessModelOverride(agent("acp:copilot-cli"), models, "stale")).toBeNull();
+    expect(pickerHarnessModelOverride(agent("acp:copilot-cli"), [], "gpt-5")).toBeNull();
     expect(pickerHarnessModelOverride(agent("claude-native"), models, "gpt-5")).toBeNull();
   });
 
@@ -105,7 +104,7 @@ describe("native catalog default and entry summary", () => {
   });
 
   it("shows the picked model only on the selected entry, else Default", () => {
-    const copilot = agent("copilot");
+    const copilot = agent("acp:copilot-cli");
     expect(pickerEntryModelSummary(copilot, true, catalog, "haiku")).toBe(
       pickerHarnessModelSummary(catalog, "haiku"),
     );
@@ -122,13 +121,13 @@ describe("native catalog default and entry summary", () => {
     { status: "online", readiness: false, lists: false },
     { status: "offline", readiness: true, lists: false },
   ])("asks a $status host with readiness $readiness for models: $lists", (row) => {
-    const configured = row.readiness === undefined ? {} : { copilot: row.readiness };
+    const configured = row.readiness === undefined ? {} : { "acp:copilot-cli": row.readiness };
     const host = { status: row.status, configured_harnesses: configured } as unknown as Host;
-    expect(hostListsModels(host, "copilot")).toBe(row.lists);
+    expect(hostListsModels(host, "acp:copilot-cli")).toBe(row.lists);
   });
 
   it("asks no host for models when the session runs in a sandbox", () => {
-    expect(hostListsModels(undefined, "copilot")).toBe(false);
+    expect(hostListsModels(undefined, "acp:copilot-cli")).toBe(false);
   });
 });
 
