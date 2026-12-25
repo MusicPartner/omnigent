@@ -2,6 +2,7 @@ import { BotIcon } from "lucide-react";
 import { AntigravityIcon } from "@/components/icons/AntigravityIcon";
 import { ClaudeIcon } from "@/components/icons/ClaudeIcon";
 import { CodexIcon } from "@/components/icons/CodexIcon";
+import { CopilotIcon } from "@/components/icons/CopilotIcon";
 import { CursorIcon } from "@/components/icons/CursorIcon";
 import { DevinIcon } from "@/components/icons/DevinIcon";
 import { GenieIcon } from "@/components/icons/GenieIcon";
@@ -57,6 +58,7 @@ export function iconForAgent(
   // Covers `devin-native`, the retired `devin-acp` id, and a user-configured
   // `acp:devin`.
   if (agent.harness?.includes("devin")) return DevinIcon;
+  if (agent.harness?.includes("copilot")) return CopilotIcon;
   // Both the SDK "kimi"/"kimi-code" harness and "kimi-native" get the Kimi glyph.
   if (agent.harness?.includes("kimi")) return KimiIcon;
   // qwen falls back to generic BotIcon for now; see docs/QWEN_FOLLOWUPS.md
