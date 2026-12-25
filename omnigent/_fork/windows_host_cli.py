@@ -38,6 +38,12 @@ def _dispatch_native_terminal(original: Any, module: Any) -> Any:
     return windows_cli_common.wrap_dispatch_native_terminal(original)
 
 
+def _resolve_hook_for_key(original: Any, module: Any) -> Any:
+    from omnigent import windows_cli_common
+
+    return windows_cli_common.wrap_resolve_hook_for_key(original)
+
+
 def _space_store(original: Any, module: Any) -> Any:
     """Refuse the store of a Windows server with spaces on; the migration only reads it."""
     if sys.platform != "win32":
@@ -113,6 +119,15 @@ register(
         _dispatch_native_terminal,
         "9713be36220d5e5a",
         "omni run refuses the console attach that omni claude and omni codex refuse",
+    )
+)
+register(
+    Patch(
+        "omnigent.native.native_dispatch",
+        "resolve_hook_for_key",
+        _resolve_hook_for_key,
+        "7c0f7b284f358bd1",
+        "omni resume and omni run --resume refuse the console attach that omni claude refuses",
     )
 )
 register(

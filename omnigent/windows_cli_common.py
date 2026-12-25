@@ -47,6 +47,20 @@ def wrap_reject_native(module: Any, original: Callable[[str], None]) -> Callable
     return reject_native_on_windows
 
 
+def wrap_resolve_hook_for_key(original: Callable[..., Any]) -> Callable[..., Any]:
+    """Refuse resuming a Claude or Codex session in this console, before a server starts."""
+
+    @functools.wraps(original)
+    def resolve_hook_for_key(key: str, hook: str) -> Any:
+        if hook == "run_native" and key in _LOCAL_ATTACH_HARNESSES:
+            from omnigent import cli_common
+
+            cli_common.reject_native_on_windows(key)
+        return original(key, hook)
+
+    return resolve_hook_for_key
+
+
 def wrap_dispatch_native_terminal(original: Callable[..., bool]) -> Callable[..., bool]:
     """Refuse ``omni run --harness claude-native`` like ``omni claude``, before a server starts."""
 

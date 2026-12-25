@@ -1,0 +1,9 @@
+# Project writes that the fork's own code reaches from the session plane; same format as
+# tests/server/plane_write_allowlist.txt.
+DELETE /v1/projects/{project_id} [omnigent.server.routes.projects:create_projects_router.delete_project] | omnigent._fork.project_connection_store:unfile_sessions | omnigent_conversation_metadata[project_id]
+DELETE /v1/projects/{project_id}/connections/{family} [omnigent._fork.project_connection_routes:build_connections_router.clear_project_connection] | omnigent.stores.project_store.sqlalchemy_store:SqlAlchemyProjectStore.update.write | projects
+POST /v1/sessions/{session_id}/runner/wake [omnigent.server.routes.sessions.fork_routes_wake:register_wake_routes.wake_session_runner] | omnigent.stores.conversation_store.sqlalchemy_store:SqlAlchemyConversationStore.clear_runner_liveness.write | omnigent_conversation_metadata[project_id]
+POST /v1/sessions/{session_id}/runner/wake [omnigent.server.routes.sessions.fork_routes_wake:register_wake_routes.wake_session_runner] | omnigent.stores.conversation_store.sqlalchemy_store:SqlAlchemyConversationStore.replace_runner_id.write | omnigent_conversation_metadata[project_id]
+POST /v1/sessions/{session_id}/runner/wake [omnigent.server.routes.sessions.fork_routes_wake:register_wake_routes.wake_session_runner] | omnigent.stores.conversation_store.sqlalchemy_store:SqlAlchemyConversationStore.update_conversation_with_changes.update_metadata | omnigent_conversation_metadata[project_id]
+POST /v1/sessions/{session_id}/runner/wake [omnigent.server.routes.sessions.fork_routes_wake:register_wake_routes.wake_session_runner] | omnigent.stores.scheduled_task_store.sqlalchemy_store:_purge_finished_deleted_task | scheduled_tasks
+PUT /v1/projects/{project_id}/connections/{family} [omnigent._fork.project_connection_routes:build_connections_router.set_project_connection] | omnigent.stores.project_store.sqlalchemy_store:SqlAlchemyProjectStore.update.write | projects

@@ -6514,6 +6514,31 @@ def _fork_workflows_in_the_model_usage_inventory(
     monkeypatch.setitem(inventory, "non_model_workflows", [*listed, *_FORK_WORKFLOWS])
 
 
+@pytest.fixture(autouse=True)
+def _fork_stores_have_a_write_owner(
+    request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Central settings own ``preferences`` rows like user settings do; the fork's routes that
+    write project data are listed beside upstream's."""
+    if _base_nodeid(request) != (
+        "tests/server/test_plane_write_ownership.py::test_session_project_write_ownership"
+    ):
+        return
+    policy = json.loads(request.module.POLICY_PATH.read_text(encoding="utf-8"))
+    policy["session_scopes"]["preferences"].append("omnigent.stores.central_settings_store:")
+    path = tmp_path / "plane_write_policy.json"
+    path.write_text(json.dumps(policy), encoding="utf-8")
+    monkeypatch.setattr(request.module, "POLICY_PATH", path)
+    fork_writes = Path(__file__).with_name("fork_plane_write_allowlist.txt")
+    allowed = tmp_path / "plane_write_allowlist.txt"
+    allowed.write_text(
+        request.module.ALLOWLIST_PATH.read_text(encoding="utf-8")
+        + fork_writes.read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(request.module, "ALLOWLIST_PATH", allowed)
+
+
 # These tests look for a forward-slash fragment in the local store's own file paths, which
 # have backslashes on Windows; the same scenarios run there on the volume store.
 MARKER_ENTRIES = (
@@ -7226,5 +7251,22 @@ MARKER_ENTRIES = (
         f"{_CN_MAIN}test_claude_terminal_request_injects_claude_config",
         "posix_only",
         "compares the whole launch env, which also carries PATH on Windows",
+    ),
+)
+
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    MarkerEntry(
+        "tests/test_native_dispatch.py::test_resolve_hook_for_key",
+        "posix_only",
+        "resolves the Codex console attach, which Windows refuses "
+        "(tests/native/test_windows_local_attach_refusal.py)",
+    ),
+    MarkerEntry(
+        "tests/harnesses/claude_native/test_config_edit_guard.py::"
+        "test_relocated_user_config_dir_asks_first",
+        "posix_only",
+        "expects a rule with a drive letter, which Claude Code does not match; ours is //d/... "
+        "(test_bridge_patches_windows.py)",
     ),
 )

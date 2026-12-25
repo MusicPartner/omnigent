@@ -26,7 +26,7 @@ def fork_feature_definitions() -> tuple[FeatureDefinition, ...]:
                 "config isolation and project rebinding"
             ),
             owner="server",
-            review_by_release="0.27.0",
+            review_by_release="0.28.0",
         ),
         FeatureDefinition(
             feature=Feature.CONNECTION_ATTRIBUTION_HEADERS,
@@ -35,7 +35,7 @@ def fork_feature_definitions() -> tuple[FeatureDefinition, ...]:
                 "reporting headers (LiteLLM tags and session id, Archestra session id)"
             ),
             owner="server",
-            review_by_release="0.27.0",
+            review_by_release="0.28.0",
             frontend_visible=False,
         ),
         FeatureDefinition(
@@ -45,14 +45,14 @@ def fork_feature_definitions() -> tuple[FeatureDefinition, ...]:
                 "config sets acp_policy.all_tools"
             ),
             owner="runner",
-            review_by_release="0.27.0",
+            review_by_release="0.28.0",
             frontend_visible=False,
         ),
         FeatureDefinition(
             feature=Feature.RUNNER_POOL,
             description="Keep pre-started idle runner processes on a Windows host",
             owner="runner",
-            review_by_release="0.27.0",
+            review_by_release="0.28.0",
             frontend_visible=False,
         ),
         FeatureDefinition(
@@ -63,7 +63,7 @@ def fork_feature_definitions() -> tuple[FeatureDefinition, ...]:
                 "azure_devops.server_hosts"
             ),
             owner="runner",
-            review_by_release="0.27.0",
+            review_by_release="0.28.0",
             frontend_visible=False,
         ),
         FeatureDefinition(
@@ -83,7 +83,7 @@ def fork_feature_definitions() -> tuple[FeatureDefinition, ...]:
                 "Claude Code, Codex and Copilot CLI telemetry"
             ),
             owner="server",
-            review_by_release="0.27.0",
+            review_by_release="0.28.0",
             # The web reads it from app.py's fork flag list; upstream pins the frontend dict.
             frontend_visible=False,
         ),

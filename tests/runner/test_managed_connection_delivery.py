@@ -138,7 +138,9 @@ async def test_unusable_answers_refuse_without_leaking(
             await fetch_managed_connection(
                 CID, session_id=SID, server_url="https://x.example.com", client=client, environ=ENV
             )
-    assert "enforces it" in str(refused.value)
+    refusal = str(refused.value)
+    assert "enforce" not in refusal
+    assert "sk-" not in refusal
 
 
 async def test_an_unreachable_broker_refuses() -> None:

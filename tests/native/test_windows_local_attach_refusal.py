@@ -66,5 +66,44 @@ def test_omni_run_refuses_what_omni_claude_and_omni_codex_refuse(
         assert dispatched == [{"harness": harness, "server": None}]
 
 
+@pytest.mark.parametrize("windows", [True, False], ids=["windows", "posix"])
+@pytest.mark.parametrize("command", ["claude", "codex", "pi"])
+def test_resume_refuses_what_omni_claude_and_omni_codex_refuse(
+    monkeypatch: pytest.MonkeyPatch, command: str, windows: bool
+) -> None:
+    monkeypatch.setattr(cli_common, "IS_WINDOWS", windows)
+    monkeypatch.setattr("omnigent.terminals.psmux.native_terminal_supported", lambda: True)
+    resolve = windows_cli_common.wrap_resolve_hook_for_key(lambda key, hook: (key, hook))
+
+    # The runner asks the same function for its own hooks.
+    assert resolve(command, "input_ready_probe") == (command, "input_ready_probe")
+    if windows and command != "pi":
+        with pytest.raises(click.ClickException) as refused:
+            resolve(command, "run_native")
+        message = windows_cli_common.local_attach_unsupported_message(command)
+        assert refused.value.message == message
+    else:
+        assert resolve(command, "run_native") == (command, "run_native")
+
+
+@pytest.mark.windows_only
+@pytest.mark.parametrize("command", ["claude", "codex"])
+def test_omni_resume_is_refused_before_a_server_starts(
+    monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    from omnigent import resume_dispatch
+
+    monkeypatch.setattr("omnigent.terminals.psmux.native_terminal_supported", lambda: True)
+    started: list[str] = []
+    monkeypatch.setattr(cli, "_ensure_backend", started.append)
+    wrapper = f"{command}-code-native-ui" if command == "claude" else f"{command}-native-ui"
+
+    with pytest.raises(click.ClickException, match="web UI"):
+        resume_dispatch._dispatch_wrapper(
+            wrapper=wrapper, server="http://localhost:0", session_id="conv_1"
+        )
+    assert started == []
+
+
 def test_the_run_command_dispatches_through_the_refusal() -> None:
     assert hasattr(cli._dispatch_native_terminal_harness, "__fork_original__")

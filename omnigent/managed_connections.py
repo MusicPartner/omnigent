@@ -56,6 +56,7 @@ if TYPE_CHECKING:
     from omnigent.entities import ProviderConnection
     from omnigent.gateway_discovery import GatewayPolicy, GatewayTarget, ModelTestApi
     from omnigent.project_connections import ProjectConnection
+    from omnigent.stores.conversation_store import ConversationStore
 
 #: Owner of shared connections; no real account uses it.
 SHARED_OWNER = "__omnigent_shared__"
@@ -865,7 +866,7 @@ class ManagedConnections:
         #: Set by the app; lets the broker check a session's project binds a connection.
         self.project_store: Any | None = None
         #: Set by the app; the conversation store, to find a session's host and project.
-        self.session_store: Any | None = None
+        self.session_store: ConversationStore | None = None
         #: Set by the app from the ``connection_attribution_headers`` release feature.
         self.attribution_headers_enabled: bool = False
         #: Set by the app from the server config: the gateways the server may call.
