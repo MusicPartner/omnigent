@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 import json
+import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -28,14 +29,21 @@ def hook_answer(bridge_dir: Path, payload: dict[str, Any]) -> dict[str, object] 
     Anything that is not clearly a tool's result counts as a call, and a call without a
     verdict is denied. The keys that tell them apart come from Copilot, not from the model.
     """
+    from omnigent._fork.copilot_native_questions import ASK_USER_TOOL, ask_person
     from omnigent.native.native_policy_hook import fail_closed_hook_output
 
+    started_at = time.time()
     if "toolResult" in payload:
         event = "PostToolUse"
     else:
         event = "PostToolUseFailure" if "error" in payload else "PreToolUse"
     try:
-        return _verdict(bridge_dir, event, payload)
+        verdict = _verdict(bridge_dir, event, payload)
+        if (event, payload["toolName"]) == ("PreToolUse", ASK_USER_TOOL) and (
+            verdict in (None, _ALLOW)
+        ):
+            return ask_person(bridge_dir, payload.get("toolArgs"), started_at)
+        return verdict
     except _NoVerdictError as exc:
         detail = str(exc)
     except Exception as exc:  # noqa: BLE001 - an error here must not let the call run

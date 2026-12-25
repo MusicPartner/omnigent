@@ -41,6 +41,11 @@ _QUESTION = {
     "toolInput": _COMMAND,
     "cwd": "/repo",
 }
+_ASK_USER = {
+    **_CALL,
+    "toolName": "ask_user",
+    "toolArgs": {"question": "Welche Farbe, Å?", "choices": ["Grün, 日本", "Rot"]},
+}
 # Copilot's part: start the hook's shell and wait for its answer.
 _CALLER = "import subprocess, sys; sys.exit(subprocess.run(sys.argv[1:]).returncode)"
 
@@ -53,6 +58,8 @@ class _Server(ThreadingHTTPServer):
         self.url = f"http://127.0.0.1:{self.server_port}"
         self.status = 200
         self.answer: bytes | None = b""
+        # The answer to a question card, which follows the policy's answer to the same hook.
+        self.card: tuple[int, bytes | None] = (200, b"")
         self.requests: list[tuple[str, str | None, dict[str, Any]]] = []
         self.dropped = threading.Event()
 
@@ -63,7 +70,10 @@ class _Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.server.requests.append((self.path, self.headers["Authorization"], body))
-        if self.server.answer is None:
+        status, answer = self.server.status, self.server.answer
+        if self.path.endswith("/native-permission-request"):
+            status, answer = self.server.card
+        if answer is None:
             self.connection.settimeout(60)
             try:
                 gone = self.connection.recv(1) == b""
@@ -73,10 +83,10 @@ class _Handler(BaseHTTPRequestHandler):
                 self.server.dropped.set()
             self.close_connection = True
             return
-        self.send_response(self.server.status)
-        self.send_header("Content-Length", str(len(self.server.answer)))
+        self.send_response(status)
+        self.send_header("Content-Length", str(len(answer)))
         self.end_headers()
-        self.wfile.write(self.server.answer)
+        self.wfile.write(answer)
 
     def log_message(self, *_args: object) -> None:
         return
@@ -472,19 +482,81 @@ def test_the_relay_passes_on_a_question_only_with_its_token(
     assert server.requests == []
 
 
-@pytest.mark.parametrize("payload", [_CALL, _QUESTION], ids=["policy", "question"])
+@pytest.mark.parametrize(
+    ("status", "card", "reason"),
+    [
+        pytest.param(
+            200,
+            {"action": "accept", "content": {"Welche Farbe, Å?": "Grün, 日本"}},
+            'not a refusal: {"answer": "Grün, 日本"}',
+            id="answered",
+        ),
+        pytest.param(200, {"action": "decline"}, "The user closed this question", id="dismissed"),
+        pytest.param(200, None, "Nobody answered this question", id="no-answer"),
+        pytest.param(503, None, "Nobody answered this question", id="server-away"),
+    ],
+)
+@pytest.mark.usefixtures("relay")
+def test_the_agents_question_is_answered_on_a_card(
+    server: _Server,
+    plugin_dir: Path,
+    tmp_path: Path,
+    status: int,
+    card: dict[str, Any] | None,
+    reason: str,
+) -> None:
+    server.answer = _policy("ALLOW")
+    server.card = (status, json.dumps(card).encode() if card else b"")
+    output = _answer(plugin_dir, tmp_path, _ASK_USER)
+    assert output is not None and output["permissionDecision"] == "deny"
+    assert reason in output["permissionDecisionReason"]
+    (policy_path, _, _), (path, authorization, body) = server.requests
+    assert policy_path.endswith("/policies/evaluate")
+    assert path == f"/v1/sessions/{_SESSION}/hooks/native-permission-request"
+    assert authorization == _RUNNER_BEARER
+    (question,) = body["ask_user_question"]["questions"]
+    assert question["question"] == "Welche Farbe, Å?"
+    assert question["options"] == [{"label": "Grün, 日本"}, {"label": "Rot"}]
+
+
+@pytest.mark.usefixtures("relay")
+def test_a_question_a_policy_denies_is_not_asked(
+    server: _Server, plugin_dir: Path, tmp_path: Path
+) -> None:
+    server.answer = _policy("DENY", reason="no questions")
+    assert _answer(plugin_dir, tmp_path, _ASK_USER) == {
+        "permissionDecision": "deny",
+        "permissionDecisionReason": "no questions",
+    }
+    assert len(server.requests) == 1
+
+
+@pytest.mark.parametrize(
+    ("payload", "answer", "requests"),
+    [
+        pytest.param(_CALL, None, 1, id="policy"),
+        pytest.param(_QUESTION, None, 1, id="permission"),
+        pytest.param(_ASK_USER, _policy("ALLOW"), 2, id="agents-question"),
+    ],
+)
 @pytest.mark.parametrize("ended", ["shell", "copilot"])
 @pytest.mark.usefixtures("relay")
 def test_no_card_stays_open_once_its_asker_is_gone(
-    server: _Server, plugin_dir: Path, tmp_path: Path, ended: str, payload: dict[str, object]
+    server: _Server,
+    plugin_dir: Path,
+    tmp_path: Path,
+    ended: str,
+    payload: dict[str, object],
+    answer: bytes | None,
+    requests: int,
 ) -> None:
     """The dropped connection is what closes the card on the server."""
-    server.answer = None
+    server.answer, server.card = answer, (200, None)
     asker = _start(plugin_dir, tmp_path / "home", json.dumps(payload).encode())
     copilot = psutil.Process(asker.pid)
     hook: list[psutil.Process] = []
     try:
-        poll_until(lambda: server.requests, timeout_s=60, interval_s=0.1)
+        poll_until(lambda: len(server.requests) == requests, timeout_s=60, interval_s=0.1)
         hook = copilot.children(recursive=True)
         (shell,) = copilot.children()
         assert not server.dropped.is_set()

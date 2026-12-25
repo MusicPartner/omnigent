@@ -65,12 +65,14 @@ def _relay_questions(original: Callable[..., type], _module: Any) -> Any:
     @functools.wraps(original)
     def tool_relay_handler_factory(token: str, *args: Any, **options: Any) -> type:
         base: Any = original(token, *args, **options)
-        route = "/hooks/permission-request"
-        path = f"/v1/sessions/{options.get('session_id')}{route}"
+        routes = {
+            f"/v1/sessions/{options.get('session_id')}{route}": route
+            for route in ("/hooks/permission-request", "/hooks/native-permission-request")
+        }
 
         class _QuestionRelayHandler(base):  # type: ignore[misc]
             def do_POST(self) -> None:
-                if self.path != path:
+                if (route := routes.get(self.path)) is None:
                     super().do_POST()
                 elif self.headers.get("Authorization") != f"Bearer {token}":
                     self.send_error(401)
@@ -98,9 +100,8 @@ def _end_with_callers() -> None:
     os._exit(1)
 
 
-def _ask_person(bridge_dir: Path, request: bytes) -> int:
-    """Show one ``permissionRequest`` as a card, through the relay of *bridge_dir*."""
-    from omnigent.harnesses.copilot_native import hook
+def use_relay(bridge_dir: Path) -> tuple[str, str]:
+    """Log this process in to the relay of *bridge_dir*; return its address and session."""
     from omnigent.native import native_policy_hook
 
     relay_url, token, session_id = native_policy_hook.read_relay_policy_config(bridge_dir) or (
@@ -108,11 +109,17 @@ def _ask_person(bridge_dir: Path, request: bytes) -> int:
         "",
         "",
     )
-    os.environ[hook._SERVER_URL_ENV] = relay_url
-    os.environ[hook._SESSION_ID_ENV] = session_id
     os.environ[native_policy_hook._AUTH_HEADERS_ENV] = json.dumps(
         {"Authorization": f"Bearer {token}"}
     )
+    return relay_url, session_id
+
+
+def _ask_person(bridge_dir: Path, request: bytes) -> int:
+    """Show one ``permissionRequest`` as a card, through the relay of *bridge_dir*."""
+    from omnigent.harnesses.copilot_native import hook
+
+    os.environ[hook._SERVER_URL_ENV], os.environ[hook._SESSION_ID_ENV] = use_relay(bridge_dir)
     sys.stdin = io.StringIO(request.decode("utf-8", errors="replace"))
     return hook.main()
 
