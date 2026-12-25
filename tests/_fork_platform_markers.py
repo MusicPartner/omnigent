@@ -7269,4 +7269,24 @@ MARKER_ENTRIES = (
         "expects a rule with a drive letter, which Claude Code does not match; ours is //d/... "
         "(test_bridge_patches_windows.py)",
     ),
+    *_posix_only(
+        "tests/server/routes/test_spaces_owner_cache.py::",
+        "spaces are refused on Windows; hooks file opens and reads by POSIX paths",
+        "test_a_socket_admission_reads_the_viewers_registration_once",
+        "test_an_overflowing_collection_is_reconciled_with_a_snapshot[within-its-page-bound]",
+        "test_a_viewer_revoked_during_an_overflow_re_read_receives_no_snapshot[through-the-route]",
+        "test_a_commit_made_while_the_flag_flickers_off_reaches_a_live_socket_by_a_reconnect"
+        "[with-the-feature-on]",
+        "test_a_commit_made_while_the_flag_flickers_off_reaches_a_live_socket_by_a_reconnect"
+        "[with-the-feature-on-left-off]",
+        "test_turning_the_feature_off_stops_a_snapshot_between_its_collections",
+    ),
+    *_posix_only(
+        "tests/",
+        "spaces are refused on Windows",
+        "server/test_accounts.py::"
+        "test_ending_a_user_s_account_or_sessions_closes_their_space_sockets",
+        "spaces/test_space_commit_hook.py::"
+        "test_a_committed_create_is_announced_even_when_its_index_write_fails[local-production]",
+    ),
 )

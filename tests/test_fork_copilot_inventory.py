@@ -450,7 +450,8 @@ def test_probe_and_toggle_paths_never_start_the_copilot_cli(
         response = host._handle_mcp_servers(frame)
         assert response.status == "ok"
         names = {s["name"] for s in response.mcp_servers if s["harness"] == "copilot"}
-        assert len(fake.calls) == calls
+        # The host also asks gh which flags it has.
+        assert len([key for key, _ in fake.calls if key[0] != "auth"]) == calls
         if families == ["copilot"]:
             assert names == {"docs-http", "notes-stdio", "plugin-http"}
         else:

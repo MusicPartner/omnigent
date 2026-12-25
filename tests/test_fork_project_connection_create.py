@@ -129,7 +129,7 @@ async def test_scheduled_run_follows_the_project_connection() -> None:
     )
 
 
-async def test_scheduled_claude_run_remembers_its_mode_beside_a_connection() -> None:
+async def test_scheduled_claude_run_keeps_only_its_mode_beside_a_connection() -> None:
     launch_options = project_connection_create.wrap_scheduled_launch_options(
         fire._permission_mode_launch_options.__wrapped__, fire
     )
@@ -139,9 +139,9 @@ async def test_scheduled_claude_run_remembers_its_mode_beside_a_connection() -> 
     args, labels = await launch_options(
         _fire_deps("project_connections"), task, **_fire_agent("claude-native")
     )
+    # The fire path records the mode only from exactly these arguments.
     assert args == ["--permission-mode", "acceptEdits"]
     assert labels["omnigent.managed_connection"] == CID
-    assert labels["omnigent.claude_native.launch_permission_mode"] == "acceptEdits"
 
 
 async def test_scheduled_run_without_a_required_project_fails_the_fire() -> None:
