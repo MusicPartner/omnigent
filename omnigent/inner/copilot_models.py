@@ -202,7 +202,7 @@ def wrap_handle_model_options(original: Callable[..., Awaitable[Any]]) -> Callab
             from omnigent.host.connect import HostModelOptionsResultFrame
 
             harness = canonicalize_harness(frame.harness) or frame.harness
-            if harness == COPILOT_HARNESS:
+            if harness in (COPILOT_HARNESS, "copilot-native"):  # one account, one list
                 rows, error = await copilot_model_listing()
                 if rows:
                     return HostModelOptionsResultFrame(
