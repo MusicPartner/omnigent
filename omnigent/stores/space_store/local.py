@@ -45,7 +45,6 @@ from pathlib import Path
 
 from filelock import FileLock, Timeout
 
-from omnigent._fork import confined_fs
 from omnigent.stores.space_store import (
     _METADATA_FILE,
     _OWNER_SEGMENT,
@@ -114,7 +113,7 @@ def _replace_file(tmp_dir: Path, target: Path, value: dict) -> None:
     try:
         # Staging takes time: the replace is the commit, so the fence is checked again here.
         check_write_fence()
-        confined_fs.replace(Path(tmp), target, target_root=tmp_dir.parent)
+        os.replace(tmp, target)
     except (OSError, WriteDeadlineExceeded):
         with contextlib.suppress(OSError):
             os.unlink(tmp)
@@ -244,7 +243,7 @@ class LocalSpaceFiles(SpaceFiles):
     def read_json_raw(self, path: str) -> tuple[dict, bytes]:
         target = self._resolve(path)
         try:
-            with confined_fs.open_file(target, self._tmp_dir.parent) as handle:
+            with target.open("rb") as handle:
                 raw = handle.read(MAX_FILE_BYTES + 1)
         except (FileNotFoundError, NotADirectoryError):
             raise NotFound("Space file not found") from None
@@ -264,7 +263,7 @@ class LocalSpaceFiles(SpaceFiles):
             # Checked again after staging: the link is the commit. A refusal removes tmp.
             check_write_fence()
             # A link into a directory a deletion moved away fails here.
-            confined_fs.link(tmp, target, self._tmp_dir.parent)
+            os.link(tmp, target)
         except FileExistsError:
             raise Conflict("Space file already exists", reason="already_exists") from None
         except (FileNotFoundError, NotADirectoryError):
@@ -285,7 +284,7 @@ class LocalSpaceFiles(SpaceFiles):
         check_write_fence()  # just before the move: preparing the trash can take time
         # Moved out in one rename, so readers never see a partly removed directory.
         try:
-            confined_fs.replace(target, trash, source_root=self._tmp_dir.parent)
+            os.replace(target, trash)
         except (FileNotFoundError, NotADirectoryError):
             return
         _drain_trash(trash.parent)
@@ -293,7 +292,7 @@ class LocalSpaceFiles(SpaceFiles):
     def list_paths(self, path: str) -> list[str]:
         target = self._resolve(path)
         try:
-            with confined_fs.scandir(target, self._tmp_dir.parent) as entries:
+            with os.scandir(target) as entries:
                 return sorted(entry.name for entry in entries)
         except (FileNotFoundError, NotADirectoryError):
             raise NotFound("Space directory not found") from None
@@ -306,7 +305,7 @@ class LocalSpaceFiles(SpaceFiles):
         # read by number instead. A database store seeks with its index.
         target = self._resolve(path)
         try:
-            with confined_fs.scandir(target, self._tmp_dir.parent) as entries:
+            with os.scandir(target) as entries:
                 wanted = heapq.nsmallest(
                     limit + 1,
                     (entry.name for entry in entries if after is None or entry.name > after),
@@ -316,18 +315,18 @@ class LocalSpaceFiles(SpaceFiles):
         return wanted[:limit], len(wanted) > limit
 
     def mkdirs(self, path: str) -> None:
-        target = self._resolve(path)
+        self._resolve(path)
         check_write_fence()
         if self._create_root:
             self._root.mkdir(parents=True, exist_ok=True)
         # One level at a time below the root, never with ``parents``: if a deletion moves
         # the scope away meanwhile, the next level fails instead of recreating it.
         current = self._root
-        for part in target.relative_to(self._root).parts:
+        for part in validate_relative_path(path):
             current = current / part
             check_write_fence()  # each level is a change, and the one before can take time
             try:
-                confined_fs.mkdir(current, self._tmp_dir.parent)
+                current.mkdir(exist_ok=True)
             except FileNotFoundError:
                 raise self._missing_scope() from None
             except (FileExistsError, NotADirectoryError):
@@ -427,7 +426,7 @@ class LocalSpaceStore(SpaceStore):
     def _detach_orphan(self, directory: Path) -> None:
         trash = self._root / ".trash" / f"orphan-{uuid.uuid4().hex}"
         trash.parent.mkdir(parents=True, exist_ok=True)
-        confined_fs.replace(directory, trash)
+        os.replace(directory, trash)
 
     def _space_dir(self, space_id: str) -> Path:
         return self._root / "spaces" / space_id
@@ -671,7 +670,7 @@ class LocalSpaceStore(SpaceStore):
             trash.parent.mkdir(parents=True, exist_ok=True)
             check_write_fence()  # just before the move: preparing the trash can take time
             try:
-                confined_fs.replace_directory(self._space_dir(space_id), trash)
+                os.replace(self._space_dir(space_id), trash)
             except FileNotFoundError:
                 return False
         owner_dir = self._owner_dir(space.owner_id, space.owner_registration)
@@ -706,7 +705,7 @@ class LocalSpaceStore(SpaceStore):
         trash = self._root / ".trash" / f"user-{key}-{uuid.uuid4().hex}"
         trash.parent.mkdir(parents=True, exist_ok=True)
         try:
-            confined_fs.replace(self._user_dir(user_id, owner_registration), trash)
+            os.replace(self._user_dir(user_id, owner_registration), trash)
         except FileNotFoundError:
             return
         self._empty_trash()

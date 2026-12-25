@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from omnigent.inner import pi_claude_plugins
-from omnigent.windows_reparse import LinkComponentError, hold_beneath, is_link_or_reparse
+from omnigent.windows_reparse import is_link_or_reparse
 
 pytestmark = pytest.mark.skipif(os.name != "nt", reason="NTFS junctions")
 
@@ -38,35 +38,6 @@ def test_junction_and_plain_entries(tmp_path: Path) -> None:
         by_name = {entry.name: entry for entry in scan}
     assert is_link_or_reparse(by_name["link"])
     assert not is_link_or_reparse(by_name["plain"])
-
-
-@pytest.mark.parametrize(
-    ("parts", "error"),
-    [
-        ((), None),
-        (("real", "inner"), None),
-        (("link",), LinkComponentError),
-        (("link", "inner"), LinkComponentError),
-        (("real", "file"), NotADirectoryError),
-        (("real", "missing"), FileNotFoundError),
-        (("..", "outside"), OSError),
-    ],
-)
-def test_a_directory_is_held_only_when_no_link_leads_to_it(
-    tmp_path: Path, parts: tuple[str, ...], error: type[OSError] | None
-) -> None:
-    root = tmp_path / "root"
-    (root / "real" / "inner").mkdir(parents=True)
-    (root / "real" / "file").write_text("x", encoding="utf-8")
-    (tmp_path / "outside" / "inner").mkdir(parents=True)
-    _junction(root / "link", tmp_path / "outside")
-    _junction(tmp_path / "base", root)
-    if error is None:
-        with hold_beneath(tmp_path / "base", parts) as held:
-            assert os.path.samestat(os.fstat(held), root.joinpath(*parts).stat())
-    else:
-        with pytest.raises(error), hold_beneath(tmp_path / "base", parts):
-            pass
 
 
 def test_missing_entry_counts_as_link(tmp_path: Path) -> None:

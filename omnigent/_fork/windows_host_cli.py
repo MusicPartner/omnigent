@@ -4,9 +4,11 @@
 
 from __future__ import annotations
 
+import functools
+import sys
 from typing import Any
 
-from omnigent._fork.patches import Patch, register
+from omnigent._fork.patches import Patch, passthrough, register
 
 _POPUP = "omnigent.native.native_cost_popup"
 _LOCAL_SERVER = "omnigent.host.local_server"
@@ -28,6 +30,29 @@ def _reject_native(original: Any, module: Any) -> Any:
     from omnigent import windows_cli_common
 
     return windows_cli_common.wrap_reject_native(module, original)
+
+
+def _space_store(original: Any, module: Any) -> Any:
+    """Refuse the store of a Windows server with spaces on; the migration only reads it."""
+    if sys.platform != "win32":
+        return passthrough(original)
+
+    @functools.wraps(original)
+    def __init__(
+        self: Any, storage_location: str, *, read_only: bool = False, **options: Any
+    ) -> None:
+        import click
+
+        from omnigent.server.feature_flags import Feature, resolve_feature_flags
+
+        if not read_only and resolve_feature_flags().enabled(Feature.SPACES):
+            raise click.ClickException(
+                "Spaces needs a Linux or macOS server. On Windows, remove `spaces` from "
+                "OMNIGENT_FEATURES."
+            )
+        original(self, storage_location, read_only=read_only, **options)
+
+    return __init__
 
 
 def _terminate_pid(original: Any, module: Any) -> Any:
@@ -75,6 +100,15 @@ def _popup_launcher(original: Any, module: Any) -> Any:
     return windows_cost_popup.wrap_launcher(original)
 
 
+register(
+    Patch(
+        "omnigent.stores.space_store.local",
+        "LocalSpaceStore.__init__",
+        _space_store,
+        "d6507db131d95469",
+        "spaces are not supported on a Windows server",
+    )
+)
 register(
     Patch(
         "omnigent.cli",

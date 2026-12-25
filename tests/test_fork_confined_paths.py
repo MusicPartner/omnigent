@@ -26,8 +26,6 @@ from omnigent.inner import os_env
 from omnigent.inner.datamodel import OSEnvSandboxSpec, OSEnvSpec
 from omnigent.inner.sandbox import ReachableRoot
 from omnigent.runner.environment_filesystem import CallerProcessFilesystem, resolve_browse_target
-from omnigent.stores.space_store import CorruptData, InvalidInput, NotFound
-from omnigent.stores.space_store.local import LocalSpaceFiles
 from omnigent.workspace_file_search import walk_search
 from omnigent.workspace_fs import WorkspaceReader, WorkspaceReaderError
 from tests._helpers.windows_reparse_points import convert_to_junction, short_name
@@ -101,9 +99,6 @@ _SURFACES: dict[str, _Surface] = {
     "runner read": lambda runner, _, path: asyncio.run(runner.read(path)),
     "runner download": lambda runner, _, path: _download(runner, path),
     "helper read": lambda runner, _, path: _regular_read(runner, path),
-    "space read": lambda _, host, path: LocalSpaceFiles(
-        host._root, host._root, create_root=False
-    ).read_json(path),
 }
 
 
@@ -113,7 +108,7 @@ def _answer(call: Callable[[], object]) -> str:
         result = call()
     except WorkspaceReaderError as exc:
         return str(exc.status)
-    except (ResourceError, InvalidInput, NotFound, CorruptData, OSError) as exc:
+    except (ResourceError, OSError) as exc:
         return type(exc).__name__
     assert "secret" not in repr(result)
     return _SERVED
@@ -123,7 +118,6 @@ _REFUSED = {
     **dict.fromkeys(("host stat", "host link", "host list", "host read"), "400"),
     **dict.fromkeys((name for name in _SURFACES if name.startswith("runner")), "InvalidPath"),
     "helper read": "OSError",
-    "space read": "InvalidInput",
 }
 _LINKED_OUT = _REFUSED | {"runner read": "FilesystemPathNotFound"}
 _UNREACHABLE = dict.fromkeys(
@@ -135,8 +129,6 @@ _SAME_FILE = dict.fromkeys(_SURFACES, _SERVED) | {
     "host list": "404",
     "runner list": "FilesystemPathNotFound",
 }
-# The space store takes only the plain name of a file.
-_SAME_FILE_RESPELLED = _SAME_FILE | {"space read": "InvalidInput"}
 _PATHS: dict[str, dict[str, str]] = {
     "out/data.json": _LINKED_OUT,
     "OUT\\data.json": _LINKED_OUT,
@@ -152,10 +144,10 @@ _PATHS: dict[str, dict[str, str]] = {
     "\\\\.\\pipe\\data.json": _REFUSED,
     "\\\\server\\share\\data.json": _REFUSED | _UNREACHABLE,
     "NUL": _REFUSED,
-    "long folder name/data.json::$DATA": _SAME_FILE_RESPELLED | {"host stat": "404"},
-    "long folder name::$INDEX_ALLOCATION/data.json": _SAME_FILE_RESPELLED,
-    "long folder name./data.json": _SAME_FILE_RESPELLED,
-    "long folder name/data.json ": _SAME_FILE_RESPELLED | {"host stat": "404"},
+    "long folder name/data.json::$DATA": _SAME_FILE | {"host stat": "404"},
+    "long folder name::$INDEX_ALLOCATION/data.json": _SAME_FILE,
+    "long folder name./data.json": _SAME_FILE,
+    "long folder name/data.json ": _SAME_FILE | {"host stat": "404"},
     "{short name}/data.json": _SAME_FILE,
     "long folder name/data.json": _SAME_FILE,
 }
