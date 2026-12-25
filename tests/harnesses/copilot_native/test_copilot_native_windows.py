@@ -47,22 +47,40 @@ def test_the_bridge_folders_and_the_token_are_private(root: Path) -> None:
         assert _readers(path).count(":(") == 1, path
 
 
-@pytest.mark.parametrize("open_folder", ["root", "session"])
-def test_an_own_folder_open_to_others_is_replaced(root: Path, open_folder: str) -> None:
+def test_an_own_folder_open_to_others_is_replaced(root: Path) -> None:
     """What others could have planted there, such as a relay token, does not survive."""
     session = root / "session"
-    session.mkdir(parents=True)
+    bridge._ensure_dir(root)
+    session.mkdir()
     planted = ("bridge.json", "copilot_hook_entry.py", "copilot_forwarder.json")
     for name in planted:
         (session / name).write_text('{"token": "planted"}', encoding="utf-8")
         _grant_everyone(session / name, inherit=False)
-    _grant_everyone(root if open_folder == "root" else session)
+    _grant_everyone(session)
     assert not bridge._is_owner_only(session)
     bridge.write_mcp_bridge_config(session)
     assert bridge._is_owner_only(root)
     assert [path.name for path in session.iterdir()] == ["bridge.json"]
     assert "planted" not in (session / "bridge.json").read_text(encoding="utf-8")
     assert _readers(session / "bridge.json").count(":(") == 1
+
+
+def test_an_open_root_is_refused_and_keeps_the_running_sessions(root: Path) -> None:
+    running = root / "running"
+    bridge.write_mcp_bridge_config(running)
+    token = (running / "bridge.json").read_bytes()
+    _grant_everyone(root)
+    with pytest.raises(RuntimeError, match="Stop the Copilot sessions, delete it"):
+        bridge.write_mcp_bridge_config(root / "session")
+    assert [path.name for path in root.iterdir()] == ["running"]
+    assert (running / "bridge.json").read_bytes() == token
+
+
+def test_an_empty_open_root_is_replaced(root: Path) -> None:
+    root.mkdir()
+    _grant_everyone(root)
+    bridge.prepare_bridge_files(root / "session")
+    assert bridge._is_owner_only(root)
 
 
 def test_a_private_folder_keeps_its_content(root: Path) -> None:

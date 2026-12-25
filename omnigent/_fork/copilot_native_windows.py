@@ -47,8 +47,8 @@ def _is_ours(path: Path) -> bool:
         acl.kernel.LocalFree(descriptor)
 
 
-def _make_private(folder: Path) -> None:
-    """Create *folder* for this user only, or replace it when others could write to it."""
+def _make_private(folder: Path, remove: Callable[[Path], None] = shutil.rmtree) -> None:
+    """Create *folder* for this user only; *remove* it first when others could write to it."""
     from omnigent.inner.claude_sdk_key_file import _WindowsOwnerAcl
     from omnigent.windows_reparse import is_link_or_reparse
 
@@ -62,10 +62,20 @@ def _make_private(folder: Path) -> None:
         if is_link_or_reparse(folder) or not _is_ours(folder):
             raise PermissionError(f"{folder} belongs to someone else")
         # Nothing in an open folder can be trusted: a planted relay token would be kept.
-        shutil.rmtree(folder)
+        remove(folder)
         acl.create_directory(folder)
     except OSError as exc:
-        raise RuntimeError(f"copilot-native bridge path {folder} is not owner-only") from exc
+        raise RuntimeError(
+            f"copilot-native bridge path {folder} is not owner-only: others may have written "
+            "to it. Stop the Copilot sessions, delete it and start again."
+        ) from exc
+
+
+def _remove_unused(root: Path) -> None:
+    """Remove *root* and its empty folders; raise at the first folder that holds anything."""
+    for session in root.iterdir():
+        session.rmdir()
+    root.rmdir()
 
 
 @replaces_upstream
@@ -80,7 +90,8 @@ def _private_folder(original: Callable[..., Any], module: Any) -> Any:
         folder = module._BRIDGE_ROOT
         # Every native harness shares the parent and gives it this treatment.
         claude_bridge._ensure_private_dir(folder.parent, None)
-        _make_private(folder)
+        # It holds the folders of running sessions.
+        _make_private(folder, _remove_unused)
         for name in path.relative_to(folder).parts:
             folder = folder / name
             _make_private(folder)

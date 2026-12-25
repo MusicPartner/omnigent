@@ -7,7 +7,10 @@ two model calls of one answer, and does not exist before the first message.
 
 from __future__ import annotations
 
+import contextlib
 import functools
+import re
+import secrets
 import threading
 import time
 from collections.abc import Callable
@@ -18,11 +21,16 @@ from omnigent._fork.patches import Patch, register, replaces_upstream
 
 _BRIDGE = "omnigent.harnesses.copilot_native.bridge"
 _INTERRUPT_HINT = "ctrl+c interrupt"
-_QUESTION_HINT = "esc to cancel"
+_QUESTION_HINTS = ("esc to cancel", "esc cancel")
 _TRUST_TITLE = "Confirm folder trust"
 _STOP_CONFIRM_S = 2.0
+_TURN_OPENS_S = 5.0
 _SETTLE_SLICE_S = 5.0
 _COMPOSER_MAX_LINES = 10
+# Stop runs in the runner and typing in the harness process; this file joins them.
+_STOP_FILE = "stop"
+# The CLI lists files while the last word is a mention, and that list takes the Enter.
+_ENDS_WITH_MENTION = re.compile(r"[@#]\S*\s*\Z")
 
 
 def _last_lines(pane: str, count: int) -> list[str]:
@@ -39,7 +47,7 @@ def _composer_on_screen(pane: str) -> bool:
     The edge is a block line or, in terminals with fewer colors, a plain rule.
     """
     lines = _last_lines(pane, 2)
-    if len(lines) < 2 or _QUESTION_HINT in lines[1]:
+    if len(lines) < 2 or any(hint in lines[1] for hint in _QUESTION_HINTS):
         return False
     return "╹▀▀▀" in lines[0] or set(lines[0]) == {"─"}
 
@@ -50,11 +58,22 @@ def _question_open(pane: str, module: Any) -> bool:
     Not the folder trust question: cancelling that one quits the CLI.
     """
     if _composer_on_screen(pane) or not any(
-        _QUESTION_HINT in line for line in _last_lines(pane, 3)
+        hint in line for line in _last_lines(pane, 3) for hint in _QUESTION_HINTS
     ):
         return False
     box = pane[max(pane.rfind("\n╭"), 0) :]
     return _TRUST_TITLE not in box and module._TRUST_PROMPT_NEEDLE not in box
+
+
+def _stoppable(pane: str, module: Any) -> bool:
+    return _turn_open(pane) or _question_open(pane, module)
+
+
+def _last_stop(bridge_dir: Path) -> str:
+    try:
+        return (bridge_dir / _STOP_FILE).read_text(encoding="utf-8")
+    except OSError:
+        return ""
 
 
 @replaces_upstream
@@ -62,14 +81,14 @@ def _stop_turn(original: Callable[..., Any], module: Any) -> Any:
     lock = threading.Lock()
     unanswered: dict[tuple[str, str], str] = {}
 
-    def stoppable(pane: str) -> bool:
-        return _turn_open(pane) or _question_open(pane, module)
-
     @functools.wraps(original)
     def inject_interrupt(
         bridge_dir: Path, *, timeout_s: float = module._TMUX_READY_TIMEOUT_S
     ) -> None:
         """Stop the open turn with one Ctrl+C; a second one at an idle composer quits the CLI."""
+        # Before the look at the pane, so a message being typed cannot slip through.
+        with contextlib.suppress(OSError):
+            (bridge_dir / _STOP_FILE).write_text(secrets.token_hex(8), encoding="utf-8")
         info = module._wait_for_tmux_info(bridge_dir, timeout_s=timeout_s)
         terminal = (info["socket_path"], info["tmux_target"])
         with lock:
@@ -77,14 +96,14 @@ def _stop_turn(original: Callable[..., Any], module: Any) -> Any:
             if not pane:
                 raise RuntimeError("the copilot terminal cannot be read; nothing was stopped")
             # An unchanged pane means the CLI has not read the previous Ctrl+C yet.
-            if not stoppable(pane) or pane == unanswered.get(terminal):
+            if not _stoppable(pane, module) or pane == unanswered.get(terminal):
                 return
             module._run_tmux(terminal[0], "send-keys", "-t", terminal[1], "C-c")
             unanswered[terminal] = pane
             deadline = time.monotonic() + _STOP_CONFIRM_S
             while time.monotonic() < deadline:
                 time.sleep(module._POLL_INTERVAL_S)
-                if not stoppable(module._capture_pane(*terminal)):
+                if not _stoppable(module._capture_pane(*terminal), module):
                     del unanswered[terminal]
                     return
 
@@ -93,16 +112,34 @@ def _stop_turn(original: Callable[..., Any], module: Any) -> Any:
 
 # The text the current thread is typing into a composer.
 _delivery = threading.local()
+# The last Stop before a message began to wait for the composer.
+_stop_before_wait: dict[Path, str] = {}
 
 
-def _mark_delivery(original: Callable[..., Any], module: Any) -> Any:  # noqa: ARG001
+def _mark_delivery(original: Callable[..., Any], module: Any) -> Any:
     @functools.wraps(original)
     def inject_user_message(bridge_dir: Path, *, content: str, **options: Any) -> None:
+        stop_before = _stop_before_wait.pop(bridge_dir, None)
+        if stop_before is None:
+            stop_before = _last_stop(bridge_dir)
+
+        if _ENDS_WITH_MENTION.search(content):
+            content = content.rstrip() + " "
         _delivery.content = content
         try:
             original(bridge_dir, content=content, **options)
         finally:
             del _delivery.content
+        # A Stop during the typing found no turn to stop: end this one as it opens. Not
+        # sending would leave a queued message to the runner, which starts it again.
+        deadline = time.monotonic() + _TURN_OPENS_S
+        while time.monotonic() < deadline:
+            if _stoppable(module.capture_copilot_pane(bridge_dir) or "", module):
+                if _last_stop(bridge_dir) == stop_before:
+                    return
+                with contextlib.suppress(RuntimeError):
+                    module.inject_interrupt(bridge_dir)
+            time.sleep(module._POLL_INTERVAL_S)
 
     return inject_user_message
 
@@ -169,6 +206,7 @@ def _needle_unless_collapsed(original: Callable[..., Any], module: Any) -> Any: 
 def _ready_with_a_composer(original: Callable[..., Any], module: Any) -> Any:
     @functools.wraps(original)
     def wait_for_ready(bridge_dir: Path, **options: Any) -> bool:
+        _stop_before_wait[bridge_dir] = _last_stop(bridge_dir)
         if _composer_on_screen(module.capture_copilot_pane(bridge_dir) or ""):
             return True
         return original(bridge_dir, **options)
@@ -200,7 +238,7 @@ register(
         "inject_user_message",
         _mark_delivery,
         "26785a364678cd3b",
-        "let the key guard know which message is being typed",
+        "stop the turn of a message that was stopped while it was typed; end a mention",
     )
 )
 register(

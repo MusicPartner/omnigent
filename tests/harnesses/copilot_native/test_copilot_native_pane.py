@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from omnigent._fork import copilot_native_pane
 from omnigent.harnesses.copilot_native import bridge
 
 _BLOCK_EDGE = "╹" + "▀" * 60
@@ -72,6 +73,16 @@ _TRUST_QUESTION = f"""\
 │ ↑/↓ to navigate · enter to select · esc to cancel
 ╰{_RULE}╯"""
 _NARROW_TRUST_QUESTION = _TRUST_QUESTION.replace("files in this folder", "files in\n│ this folder")
+# The key hints are the CLI's; the review names them but holds no screen of the form.
+_ASK_USER_FORM = f"""\
+╭{_RULE}╮
+│ Which color?
+│
+│ ❯ 1. Yes
+│   2. Red
+│
+│ ↑↓ select · enter submit · esc cancel
+╰{_RULE}╯"""
 # A full-screen picker: a rule above its key hints, but no composer.
 _PICKER = (
     f" Select a model\n ❯ gpt-4.1\n{_RULE}\n ↑/↓ to navigate · enter to select · esc to cancel"
@@ -93,9 +104,16 @@ class _Cli:
         self.sent: list[str] = []
         self.frozen = False
         self.on_paste: Callable[[], None] = lambda: None
+        self.on_key: Callable[[str], None] = lambda key: None
+        self.file_list = False
+        self.captures_until_open = -1
         self._frame = 0
 
     def capture(self, _socket: str, _target: str) -> str:
+        if self.captures_until_open >= 0:
+            self.captures_until_open -= 1
+            if self.captures_until_open < 0:
+                self.pane = _BUSY
         if self.pane == _BUSY and not self.frozen:
             self._frame += 1
             return self.pane.replace("111 B", f"{self._frame} B")
@@ -110,7 +128,7 @@ class _Cli:
         if command == "capture-pane":
             stdout = self.capture("", "")
         elif command == "load-buffer":
-            self._buffer = Path(key).read_text(encoding="utf-8").rstrip()
+            self._buffer = Path(key).read_text(encoding="utf-8")[:-1]
         elif command == "paste-buffer":
             if "❯ 1. Yes" not in self.pane:
                 self.draft = self._buffer
@@ -121,15 +139,20 @@ class _Cli:
         return subprocess.CompletedProcess(argv, 0, stdout, "")
 
     def press(self, key: str) -> None:
+        self.on_key(key)
         self.keys.append(key)
         if self.frozen:
             return
         if key == "Enter":
             if "❯ 1. Yes" in self.pane:
                 self.approved = True
+            elif self.file_list and self.draft.split()[-1][0] in "@#" and self.draft[-1] != " ":
+                self.file_list = False
             elif self.draft:
-                self.sent.append(self.draft)
+                self.sent.append(self.draft.rstrip())
                 self.draft = ""
+                self.pane = _IDLE
+                self.captures_until_open = 3
         elif key == "C-c":
             self.quit = self.quit or self.pane == _EXIT_ARMED
             stops = self.pane == _BUSY or "❯ 1. Yes" in self.pane
@@ -142,6 +165,7 @@ def bridge_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(bridge, "_POLL_INTERVAL_S", 0.001)
     monkeypatch.setattr(bridge, "_PASTE_SETTLE_S", 0)
     monkeypatch.setattr(bridge, "_PASTE_COMMIT_TIMEOUT_S", 0.05)
+    monkeypatch.setattr(copilot_native_pane, "_TURN_OPENS_S", 0.5)
     folder = tmp_path / "root" / "session"
     bridge.prepare_bridge_files(folder)
     bridge.write_tmux_target(folder, socket_path=Path("sock"), tmux_target="cop:0.0")
@@ -165,6 +189,7 @@ def _connect(monkeypatch: pytest.MonkeyPatch, pane: str) -> _Cli:
         (_composer(_BUSY_STATUS, edge=_RULE), ["C-c"]),
         (_COMMAND_QUESTION, ["C-c"]),
         (_HOOK_QUESTION, ["C-c"]),
+        (_ASK_USER_FORM, ["C-c"]),
         (f" ● Confirm folder trust\n{_COMMAND_QUESTION}", ["C-c"]),
         (_TRUST_QUESTION, []),
         (_NARROW_TRUST_QUESTION, []),
@@ -181,6 +206,7 @@ def _connect(monkeypatch: pytest.MonkeyPatch, pane: str) -> _Cli:
         "turn-plain-edge",
         "command-question",
         "hook-question",
+        "ask-user-form",
         "question-chat-quotes-trust",
         "trust",
         "trust-narrow",
@@ -194,8 +220,6 @@ def _connect(monkeypatch: pytest.MonkeyPatch, pane: str) -> _Cli:
 def test_stop_acts_on_a_turn_or_a_question_only(
     bridge_dir: Path, monkeypatch: pytest.MonkeyPatch, pane: str, keys: list[str]
 ) -> None:
-    from omnigent._fork import copilot_native_pane
-
     monkeypatch.setattr(copilot_native_pane, "_STOP_CONFIRM_S", 0.01)
     cli = _connect(monkeypatch, pane)
     bridge.inject_interrupt(bridge_dir, timeout_s=0.5)
@@ -227,8 +251,6 @@ def test_repeated_and_simultaneous_stops_send_one_ctrl_c(
 def test_stops_do_not_pile_up_in_a_cli_that_reads_no_keys(
     bridge_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from omnigent._fork import copilot_native_pane
-
     monkeypatch.setattr(copilot_native_pane, "_STOP_CONFIRM_S", 0.01)
     cli = _connect(monkeypatch, _BUSY)
     cli.frozen = True
@@ -271,8 +293,8 @@ def test_a_message_reaches_the_composer(
 
 @pytest.mark.parametrize(
     "question",
-    [_COMMAND_QUESTION, _HOOK_QUESTION, _TRUST_QUESTION, _PICKER, "Loading"],
-    ids=["command", "hook", "trust", "picker", "no-composer-yet"],
+    [_COMMAND_QUESTION, _HOOK_QUESTION, _ASK_USER_FORM, _TRUST_QUESTION, _PICKER, "Loading"],
+    ids=["command", "hook", "ask-user", "trust", "picker", "no-composer-yet"],
 )
 def test_a_message_never_answers_a_question(
     bridge_dir: Path, monkeypatch: pytest.MonkeyPatch, question: str
@@ -335,6 +357,66 @@ def test_a_question_that_opens_after_the_paste_gets_no_enter(
     assert not cli.approved
 
 
+def _stop(bridge_dir: Path) -> None:
+    """Click Stop as the runner does: from another thread than the one that types."""
+    click = threading.Thread(target=bridge.inject_interrupt, args=(bridge_dir,))
+    click.start()
+    click.join()
+
+
+@pytest.mark.parametrize("pane", [_IDLE, _BUSY], ids=["idle", "during-a-turn"])
+@pytest.mark.parametrize("clicks", [1, 5])
+@pytest.mark.parametrize("key", ["C-a", "C-k", "paste", "Enter"])
+def test_a_stop_while_a_message_is_typed_is_kept(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch, pane: str, clicks: int, key: str
+) -> None:
+    cli = _connect(monkeypatch, pane)
+
+    def stop(pressed: str = "paste") -> None:
+        if pressed == key:
+            cli.on_key = lambda _key: None
+            cli.on_paste = lambda: None
+            for _ in range(clicks):
+                _stop(bridge_dir)
+
+    cli.on_key, cli.on_paste = stop, stop
+    bridge.inject_user_message(bridge_dir, content="a long job")
+    assert cli.sent == ["a long job"]
+    assert (cli.pane, cli.draft, cli.quit) == (_IDLE, "", False)
+
+    # The next message is not stopped, and carries nothing of the first.
+    cli.sent.clear()
+    bridge.inject_user_message(bridge_dir, content="next")
+    assert cli.sent == ["next"]
+    assert cli.pane == _BUSY
+
+
+def test_a_stop_while_the_first_message_waits_for_the_start_is_kept(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cli = _connect(monkeypatch, _IDLE)
+    assert bridge.wait_for_ready(bridge_dir, timeout_s=0.05)
+    _stop(bridge_dir)
+    bridge.inject_user_message(bridge_dir, content="a long job")
+    assert cli.pane == _IDLE
+    bridge.inject_user_message(bridge_dir, content="next")
+    assert cli.sent == ["a long job", "next"]
+    assert cli.pane == _BUSY
+
+
+@pytest.mark.parametrize(
+    "content",
+    ["read @notes.txt", "@notes.txt", "first line\n@notes.txt", "read @notes.txt\n", "see #12"],
+)
+def test_a_message_that_ends_with_a_mention_is_sent(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch, content: str
+) -> None:
+    cli = _connect(monkeypatch, _IDLE)
+    cli.file_list = True
+    bridge.inject_user_message(bridge_dir, content=content)
+    assert [text.splitlines() for text in cli.sent] == [content.splitlines()]
+
+
 def test_the_automatic_answer_to_the_trust_question_stays(
     bridge_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -365,8 +447,6 @@ def test_a_message_waits_for_a_still_pane_only_while_no_turn_is_open(
 
 
 def test_a_turn_that_opens_during_the_wait_ends_it(monkeypatch: pytest.MonkeyPatch) -> None:
-    from omnigent._fork import copilot_native_pane
-
     monkeypatch.setattr(copilot_native_pane, "_SETTLE_SLICE_S", 0.05)
     monkeypatch.setattr(bridge, "_POLL_INTERVAL_S", 0.001)
     frames = iter(f"sending {step}" for step in range(3))
