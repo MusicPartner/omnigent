@@ -152,7 +152,8 @@ def _serve(case: Case, monkeypatch: pytest.MonkeyPatch, asked: list[str]) -> Any
         asked.append(f"{request.url.scheme}://{request.url.netloc.decode()}")
         if isinstance(case.answer, Exception):
             raise case.answer
-        family = "claude" if request.url.params["session"] == "claude" else "codex"
+        session = request.url.params["session"]
+        family = session if session in ("claude", "codex") else "copilot"
         return httpx.Response(200, json={**(case.answer or {}), "family": family})
 
     if case.server_url is None:

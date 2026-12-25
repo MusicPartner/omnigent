@@ -1,9 +1,9 @@
 """A managed route as the Copilot SDK provider and the Copilot CLI environment (fork feature).
 
 The Copilot SDK takes the route as its session ``provider``; the Copilot CLI agent
-(``copilot --acp``) takes it as its ``COPILOT_PROVIDER_*`` environment. Either then sends
-its model calls to the gateway instead of GitHub Copilot. The Copilot CLI agent sees the
-key: ``COPILOT_PROVIDER_API_KEY`` is the only way that CLI takes a provider key.
+(``copilot --acp``) and native Copilot take it as their ``COPILOT_PROVIDER_*`` environment.
+Each then sends its model calls to the gateway instead of GitHub Copilot. The Copilot CLI sees
+the key: ``COPILOT_PROVIDER_API_KEY`` is the only way that CLI takes a provider key.
 """
 
 from __future__ import annotations
@@ -144,6 +144,39 @@ def acp_spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
         setattr(executor, _SPAWNED_MODEL_ATTR, model)
         set_env_values(env, cli_provider_env(route, model))
     return env_replacement(before, env)
+
+
+def native_launch_contribution(request: LaunchRequest) -> LaunchContribution | None:
+    """Point a native Copilot terminal at the session's route, when it has one.
+
+    The pane also inherits the runner's environment, so the names to clear come from there.
+    """
+    if request.harness != "copilot-native":
+        return None
+    route = provider_from_env(request.env or {})
+    if route is None:
+        return None
+    # The CLI runs the last ``--model``, which also outranks ``COPILOT_MODEL``.
+    requested = None
+    for index, arg in enumerate(request.args):
+        if arg == "--model":
+            requested = next(iter(request.args[index + 1 :]), None)
+        elif arg.startswith("--model="):
+            requested = arg.removeprefix("--model=")
+    model = route_model(route, requested)
+    return LaunchContribution(
+        env=cli_provider_env(route, model),
+        env_unset=frozenset(
+            {
+                KEY_ENV,
+                PROVIDER_ENV,
+                "COPILOT_MODEL",
+                _CLI_PROVIDERS_CONFIG,
+                *(name for name in os.environ if name.upper().startswith(_CLI_PROVIDER_PREFIX)),
+            }
+        ),
+        args=("--model", model) if requested and model and model != requested else (),
+    )
 
 
 def wrap_acp_run_turn(

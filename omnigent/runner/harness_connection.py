@@ -10,9 +10,9 @@ harness environment: the route itself for Copilot (``omnigent.inner.copilot_prov
 connection's Claude or Codex environment for the SDK harnesses
 (``omnigent.inner.sdk_connection_handoff``).
 
-A native Claude or Codex launch (``omnigent._fork.project_connection_native``) prepares the
-same route itself, each time it starts, and gets its environment from
-:func:`native_contribution`.
+A native Claude, Codex or Copilot launch (``omnigent._fork.project_connection_native`` and
+``project_connection_copilot``) prepares the same route itself, each time it starts, and gets
+its environment from :func:`native_contribution`.
 
 Upstream's provider variables cannot carry the Claude and Codex handoff: they turn a
 literal key into a shell command on the CLI's arguments, and hold neither the reporting
@@ -380,6 +380,8 @@ def native_contribution(request: LaunchRequest) -> LaunchContribution | None:
 
     The family's ambient credentials go, and the managed connection's gateway and key take
     their place. A connection on the person's own login keeps the login's token variable.
+    Copilot gets the handoff that :mod:`omnigent._fork.copilot_routes` turns into the CLI's own
+    variables.
 
     :raises ProjectConnectionError: When the managed connection has no key, or the session
         started on the host's own harness configuration, which routes nothing anymore.
@@ -390,11 +392,18 @@ def native_contribution(request: LaunchRequest) -> LaunchContribution | None:
     if not project and not connection_id:
         return None
     family = request.harness.removesuffix("-native")
+    if family == "copilot" and split_routing_label(project)[0] != family:
+        # The labels of the harness the session ran before; its launch checked the project.
+        return None
     if not connection_id:
         # Not on the host's login instead: only the server knows whether the project enforces.
         raise ProjectConnectionError(host_configuration_ended(family))
     delivered = delivered_connection(request.route, family, connection_id)
-    env = claude_env(delivered) if family == "claude" else codex_env(delivered)
+    if family == "copilot":
+        assert request.route is not None  # it delivered the connection
+        env, _ = _copilot_handoff(request.route, delivered, None)
+    else:
+        env = claude_env(delivered) if family == "claude" else codex_env(delivered)
     unset = set(ambient_credentials_to_strip(project))
     if delivered.subscription:
         unset.discard("CLAUDE_CODE_OAUTH_TOKEN")

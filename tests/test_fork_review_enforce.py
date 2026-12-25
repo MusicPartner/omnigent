@@ -102,23 +102,6 @@ def test_an_acp_agent_is_allowed_when_no_connection_enforces_or_it_is_routed() -
         )
 
 
-@pytest.mark.parametrize("harness", ["copilot-native", "native-copilot", "github-copilot-native"])
-@pytest.mark.parametrize("executor_auth", [None, object()], ids=["no-auth", "agent-auth"])
-def test_native_copilot_is_refused_only_where_the_copilot_connection_enforces(
-    harness: str, executor_auth: object | None
-) -> None:
-    def start(config: dict[str, object]) -> None:
-        # The launch never applies the agent's own credential, so it is no way around enforce.
-        require_applicable_connection(
-            project_config=config, harness=harness, executor_auth=executor_auth, launch_args=None
-        )
-
-    with pytest.raises(ProjectConnectionError, match="Use Copilot-ACP, or start"):
-        start(_config("copilot"))
-    for config in ({}, _config("copilot", enforce=False), _config("claude")):
-        start(config)
-
-
 @pytest.mark.parametrize("harness", ["claude_sdk", "claude-sdk"])
 def test_the_claude_sdk_executor_type_is_routed_and_enforced_like_the_harness(
     harness: str,
@@ -252,11 +235,11 @@ async def test_a_fork_of_an_unrouted_session_in_an_enforcing_project_is_routed_o
 ):
     from omnigent.project_connections import MANAGED_CONNECTION_LABEL_KEY
 
-    routed = await _fork({}, switching=False, harness="codex", config=_config("codex"))
-    assert routed.labels[MANAGED_CONNECTION_LABEL_KEY] == CID
-    for harness, family in (("auto", "codex"), ("copilot-native", "copilot")):
-        with pytest.raises(ProjectConnectionError):
-            await _fork({}, switching=False, harness=harness, config=_config(family))
+    for harness, family in (("codex", "codex"), ("copilot-native", "copilot")):
+        routed = await _fork({}, switching=False, harness=harness, config=_config(family))
+        assert routed.labels[MANAGED_CONNECTION_LABEL_KEY] == CID
+    with pytest.raises(ProjectConnectionError):
+        await _fork({}, switching=False, harness="auto", config=_config("codex"))
 
 
 @pytest.mark.parametrize(

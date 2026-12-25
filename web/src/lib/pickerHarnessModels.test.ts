@@ -1,3 +1,6 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { renderHook } from "@testing-library/react";
+import { createElement, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import type { AvailableAgent } from "@/hooks/useAvailableAgents";
@@ -14,12 +17,20 @@ import {
   pickerHarnessModelSummary,
   pickerModelHarness,
   projectPickerModels,
+  usePickerHarnessModels,
 } from "@/lib/pickerHarnessModels";
 import { isRetryableRequestError } from "@/lib/queryRetry";
 import type { NativeModelOption } from "@/lib/types";
 
 const fetchMock = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/identity", () => ({ authenticatedFetch: fetchMock }));
+vi.mock("@/hooks/useConnections", () => ({
+  useConnectionsEnabled: () => true,
+  useManagedConnections: () => ({
+    data: [{ id: "team", effective_models: { copilot: [{ id: "openai:gpt-5", default: true }] } }],
+    isLoading: false,
+  }),
+}));
 
 function agent(harness: string | null, mine?: true): AvailableAgent {
   return { name: "x", harness, ...(mine ? { mine } : {}) } as unknown as AvailableAgent;
@@ -128,6 +139,30 @@ describe("native catalog default and entry summary", () => {
 
   it("asks no host for models when the session runs in a sandbox", () => {
     expect(hostListsModels(undefined, "acp:copilot-cli")).toBe(false);
+  });
+});
+
+describe("a project's Copilot connection", () => {
+  const bound = { connections: { copilot: { source: "managed", connection_id: "team" } } };
+  it.each([
+    { harness: "copilot-native", config: bound, native: ["openai:gpt-5"], acp: [] },
+    { harness: "copilot-native", config: {}, native: undefined, acp: [] },
+    { harness: "acp:copilot-cli", config: bound, native: undefined, acp: ["openai:gpt-5"] },
+  ])("gives $harness its models: $native / $acp", ({ harness, config, native, acp }) => {
+    const { result } = renderHook(
+      () =>
+        usePickerHarnessModels(agent(harness), undefined, {
+          hostId: null,
+          config,
+          pickedModel: "",
+        }),
+      {
+        wrapper: ({ children }: { children: ReactNode }) =>
+          createElement(QueryClientProvider, { client: new QueryClient() }, children),
+      },
+    );
+    expect(result.current.copilot?.map((model) => model.id)).toEqual(native);
+    expect(result.current.models.map((model) => model.id)).toEqual(acp);
   });
 });
 

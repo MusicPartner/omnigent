@@ -116,6 +116,7 @@ export function pickerHarnessEffortOptions(
 const projectFamilies: Record<string, ConnectionFamily> = {
   "claude-native": "claude",
   "codex-native": "codex",
+  "copilot-native": "copilot",
   "acp:copilot-cli": "copilot",
 };
 
@@ -183,7 +184,7 @@ export function usePickerHarnessModels(
   });
   const families = useHarnessEffortFamilies(harness !== null);
   const hostModels = harness !== null && data ? data : NO_MODELS;
-  const models = family === "copilot" ? (project ?? hostModels) : hostModels;
+  const models = harness !== null && family === "copilot" ? (project ?? hostModels) : hostModels;
   return {
     harness,
     models,
@@ -193,6 +194,7 @@ export function usePickerHarnessModels(
       pickerHarnessModelOverride(entry, models, pickedModel),
     claude: family === "claude" ? project : undefined,
     codex: family === "codex" ? project : undefined,
+    copilot: harness === null && family === "copilot" ? project : undefined,
     loading: project ? managed.isLoading : harness !== null && isLoading,
     effortOptions: pickerHarnessEffortOptions(
       harness ? families[harness] : null,

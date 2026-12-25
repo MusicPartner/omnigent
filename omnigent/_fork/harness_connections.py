@@ -4,8 +4,8 @@ The logic lives in :mod:`omnigent.runner.harness_connection` (runner side),
 :mod:`omnigent.inner.copilot_provider` (the Copilot handoff) and
 :mod:`omnigent.inner.sdk_connection_handoff` (Claude SDK and Codex SDK harness side).
 The connection is a route source for the session init (``omnigent.model_routes``) and a
-launch contributor for the harness spawn; the Copilot CLI agent's environment is wired in
-:mod:`omnigent._fork.copilot_routes`.
+launch contributor for the harness spawn; the Copilot CLI's environment, over ACP and in the
+native terminal, is wired in :mod:`omnigent._fork.copilot_routes`.
 """
 
 # ruff: noqa: ARG001
@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from omnigent._fork.copilot_native_launch import current_launch, prepare_launch
 from omnigent._fork.patches import Patch, register
 from omnigent.model_routes import PreparedRoute, RouteRequest, register_route_source
 from omnigent.runtime.launch_contributions import (
@@ -63,6 +64,16 @@ register_launch_contributor(
         _contribution,
     )
 )
+
+
+async def _prepare_native_copilot(session_id: str, server_client: Any, agent_spec: Any) -> None:
+    from omnigent._fork.project_connection_copilot import native_copilot_route
+
+    launch = current_launch.get()
+    launch.route = await native_copilot_route(session_id, server_client, launch.session)
+
+
+prepare_launch(_prepare_native_copilot)
 
 
 def _build_executor(original: Any, module: Any) -> Any:

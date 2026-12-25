@@ -14,9 +14,9 @@ export const FAMILY_LABELS: Record<ConnectionFamily, string> = {
 };
 /** What a managed connection does for Copilot, shown where Copilot can be chosen. */
 export const COPILOT_CONNECTION_NOTE =
-  "Copilot covers the Copilot SDK and the Copilot ACP agent: with a managed connection both " +
-  "send their model calls to its gateway with its key (bring your own key). Without one they " +
-  "use the user's GitHub Copilot sign-in.";
+  "Copilot covers native Copilot, the Copilot SDK and the Copilot ACP agent: with a managed " +
+  "connection they send their model calls to its gateway with its key (bring your own key). " +
+  "Without one they use the user's GitHub Copilot sign-in.";
 
 export const CONNECTION_BACKENDS = ["generic", "litellm", "archestra"] as const;
 export type ConnectionBackend = (typeof CONNECTION_BACKENDS)[number];

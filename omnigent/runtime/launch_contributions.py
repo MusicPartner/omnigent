@@ -207,12 +207,6 @@ async def _note_stored_labels(session_id: str, server_client: Any) -> None:
         note_session_labels(session_id, snapshot.get("labels"))
 
 
-async def session_labels_ready(session_id: str, server_client: Any) -> None:
-    """Record the session's labels from the server when no init brought them."""
-    if session_id not in _sessions:
-        await _note_stored_labels(session_id, server_client)
-
-
 async def session_route_ready(session_id: str, harness: str | None, server_client: Any) -> None:
     """Wait for the route before a turn builds its spawn environment.
 

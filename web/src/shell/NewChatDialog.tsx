@@ -4305,10 +4305,10 @@ function NewChatLandingContent({
     () => (sandboxSelected ? (sandboxCatalog ?? []) : (hostDevinModelOptions ?? [])),
     [hostDevinModelOptions, sandboxSelected, sandboxCatalog],
   );
-  // The signed-in Copilot account's models, each carrying its own effort ladder.
+  // The project connection's models, else the account's, each with its own effort ladder.
   const copilotModelOptions = useMemo(
-    () => (sandboxSelected ? (sandboxCatalog ?? []) : (hostCopilotModelOptions ?? [])),
-    [hostCopilotModelOptions, sandboxSelected, sandboxCatalog],
+    () => sdkPicker.copilot ?? (sandboxSelected ? sandboxCatalog : hostCopilotModelOptions) ?? [],
+    [sdkPicker.copilot, hostCopilotModelOptions, sandboxSelected, sandboxCatalog],
   );
   const piModelOptions = useMemo(
     () =>

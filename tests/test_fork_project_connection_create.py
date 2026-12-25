@@ -8,7 +8,11 @@ from typing import Any
 import pytest
 
 from omnigent._fork import project_connection_create
-from omnigent.project_connections import ProjectConnectionError, connection_for_new_session
+from omnigent.project_connections import (
+    PROJECT_CONNECTION_LABEL_KEY,
+    ProjectConnectionError,
+    connection_for_new_session,
+)
 from omnigent.server.feature_flags import resolve_feature_flags
 from omnigent.server.scheduled import fire, source_session
 
@@ -58,15 +62,19 @@ def test_child_without_a_project_uses_its_parents_project() -> None:
     assert _resolve(parent_project_id="p") == {}
 
 
-def test_a_native_copilot_sub_agent_is_refused_under_its_parents_enforcing_project() -> None:
-    project = {"connections": {"copilot": {"source": "managed", "connection_id": CID}}}
-    with pytest.raises(ProjectConnectionError, match="native Copilot"):
-        _resolve(
-            project_store=_Projects({"p": project}),
-            is_child=True,
-            parent_project_id="p",
-            harness="copilot-native",
-        )
+@pytest.mark.parametrize("harness", ["copilot-native", "native-copilot", "github-copilot-native"])
+@pytest.mark.parametrize("executor_auth", [None, object()], ids=["no-auth", "agent-auth"])
+@pytest.mark.parametrize("enforce", [True, False])
+def test_native_copilot_is_routed_by_its_own_or_its_parents_project(
+    harness: str, executor_auth: object | None, enforce: bool
+) -> None:
+    binding = {"source": "managed", "connection_id": CID, "enforce": enforce}
+    projects = _Projects({"p": {"connections": {"copilot": binding}}})
+    # Its launch never applies the agent's own credential, so that does not outrank the project.
+    inputs = {"project_store": projects, "harness": harness, "executor_auth": executor_auth}
+    routing = {**ROUTING, PROJECT_CONNECTION_LABEL_KEY: "copilot+isolated"}
+    assert _resolve(**inputs, project_id="p") == routing
+    assert _resolve(**inputs, is_child=True, parent_project_id="p") == routing
 
 
 @pytest.mark.parametrize(

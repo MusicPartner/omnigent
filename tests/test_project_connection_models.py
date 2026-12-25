@@ -38,9 +38,9 @@ def _binding(**extra: object) -> dict[str, object]:
 
 
 def _connections(*models: str) -> SimpleNamespace:
-    """The managed connections store: every connection offers Claude and Codex *models*."""
+    """The managed connections store: every connection offers each harness *models*."""
     offered = [
-        {"id": model, "harnesses": ["claude", "codex"], "default": model == models[0]}
+        {"id": model, "harnesses": ["claude", "codex", "copilot"], "default": model == models[0]}
         for model in models
     ]
     return SimpleNamespace(
@@ -95,11 +95,14 @@ class _Store:
         return SimpleNamespace(config=self._config)
 
 
-def test_session_options_follow_the_project_connection() -> None:
-    store = _Store({"connections": {"claude": _binding()}})
+@pytest.mark.parametrize(
+    ("family", "harness"), [("claude", "claude-native"), ("copilot", "copilot-native")]
+)
+def test_session_options_follow_the_project_connection(family: str, harness: str) -> None:
+    store = _Store({"connections": {family: _binding()}})
     args = {
         "project_id": "p",
-        "harness": "claude-native",
+        "harness": harness,
         "options": ROWS,
         "managed_connections": _connections("haiku"),
     }

@@ -4,8 +4,8 @@ A connection is stored in the project's config under ``connections``, one per
 harness family (``claude``, ``codex`` or ``copilot``). It names a server-managed
 connection, whose key reaches the harness through the credential broker;
 Omnigent stores the reference, never a key. Copilot takes it as a BYOK provider
-(the Copilot SDK and the Copilot CLI agent, ``acp:copilot-cli``), and a session
-without one uses the user's GitHub Copilot sign-in.
+(the Copilot SDK, the Copilot CLI agent ``acp:copilot-cli`` and native Copilot), and a
+session without one uses the user's GitHub Copilot sign-in.
 
 A stored binding to a Codex profile or a Claude settings file on the host
 (``source: harness-native``) still parses, but routes nothing: ``enforce``
@@ -13,9 +13,10 @@ refuses a new session, and without it the session runs on the host's own login
 and carries a note. No such binding can be saved.
 
 Precedence at session start, highest first: the agent's explicit
-``executor.auth``, the project's connection, the host default. On an SDK
-harness, other model access the agent names or an inference binding wins over a
-managed connection that is not enforced and conflicts with an enforced one. Under
+``executor.auth`` (native Copilot never applies it), the project's connection, the
+host default. On an SDK harness, other model access the agent names or an inference
+binding wins over a managed connection that is not enforced and conflicts with an
+enforced one. Under
 ``enforce`` a session whose harness cannot apply the connection refuses to
 start instead of running on another credential.
 
@@ -69,11 +70,12 @@ _NATIVE_HARNESSES: dict[str, HarnessFamily] = {"claude-native": "claude", "codex
 # environment (``omnigent.inner.sdk_connection_handoff``).
 _SDK_HARNESSES: dict[str, HarnessFamily] = {"claude-sdk": "claude", "codex": "codex"}
 # Harnesses that take a managed connection as a BYOK provider: the Copilot SDK
-# through its session ``provider``, the Copilot CLI agent through its
-# ``COPILOT_PROVIDER_*`` environment (see ``omnigent.inner.copilot_provider``).
+# through its session ``provider``, the Copilot CLI over ACP or in its native terminal
+# through its ``COPILOT_PROVIDER_*`` environment (see ``omnigent.inner.copilot_provider``).
 _PROVIDER_HARNESSES: dict[str, HarnessFamily] = {
     "copilot": "copilot",
     "acp:copilot-cli": "copilot",
+    "copilot-native": "copilot",
 }
 
 # The CLI flags that pick a model account of the harness's own.
@@ -507,6 +509,7 @@ _AMBIENT_CREDENTIALS: dict[str, tuple[str, ...]] = {
         *CLAUDE_ENDPOINT_ENV,
     ),
     "codex": ("OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL"),
+    "copilot": ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"),
 }
 
 
@@ -585,8 +588,7 @@ def require_applicable_connection(
 ) -> None:
     """Refuse a session that cannot run under a connection its project enforces.
 
-    The agent's explicit ``executor.auth`` wins over the connection, except on native
-    Copilot, which applies neither and is refused under an enforced Copilot connection.
+    The agent's explicit ``executor.auth`` wins over the connection.
     A harness with no connection of its own family is left alone. Under
     ``enforce`` the session refuses to start when the connection cannot route it,
     or when the caller's launch args select a profile or settings file.
@@ -600,14 +602,6 @@ def require_applicable_connection(
     harness = _resolved_harness(harness)
     family = harness_family(harness)
     connections = connections_from_config(project_config)
-    copilot = connections.get("copilot")
-    # Even with ``executor.auth``: native Copilot uses only the host's own login.
-    if harness == "copilot-native" and copilot is not None and copilot.enforce:
-        raise ProjectConnectionError(
-            "The project enforces its copilot connection, and native Copilot runs on the "
-            "host's own login, so the session cannot start. Use Copilot-ACP, or start "
-            "the session in another project."
-        )
     connection = connections.get(family) if family else None
     if executor_auth is not None:
         return
@@ -760,6 +754,8 @@ def connection_for_new_session(
     project = project_store.get(project_id, user_id=user_id)
     if project is None or not project.config.get(CONNECTIONS_KEY):
         return labels
+    if _resolved_harness(harness) == "copilot-native":
+        executor_auth = None  # its launch never applies the agent's own credential
     require_applicable_connection(
         project_config=project.config,
         harness=harness,

@@ -12,12 +12,14 @@ from __future__ import annotations
 import dataclasses
 import functools
 import os
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
+from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any
 
 from omnigent._fork.patches import Patch, register
 from omnigent.errors import ErrorCode, OmnigentError
 from omnigent.harness_capabilities import Elicitation
+from omnigent.inner.secret_env import remove_env_names
 from omnigent.runtime import launch_contributions
 from omnigent.runtime.launch_contributions import (
     LaunchContribution,
@@ -29,12 +31,25 @@ from omnigent.runtime.launch_contributions import (
 
 if TYPE_CHECKING:
     from omnigent.inner.datamodel import TerminalEnvSpec
+    from omnigent.model_routes import PreparedRoute
 
 HARNESS = "copilot-native"
 _NO_AUTO_UPDATE = "--no-auto-update"
 _SHARED_FOLDERS = ("COPILOT_HOME", "TEMP", "TMP")
 _replaced_capabilities: dict[str, object] = {}
 _preparations: list[Callable[[str, Any, Any], Awaitable[None]]] = []
+
+
+@dataclasses.dataclass
+class NativeLaunch:
+    """One launch: the session as the server has it now, and the route a step fetched for it."""
+
+    session: Mapping[str, Any]
+    route: PreparedRoute | None = None
+
+
+#: The launch in progress, for the steps and for the terminal it ends in.
+current_launch: ContextVar[NativeLaunch] = ContextVar("copilot_native_launch")
 
 
 def replace_capabilities(**fields: object) -> None:
@@ -45,7 +60,8 @@ def replace_capabilities(**fields: object) -> None:
 def prepare_launch(step: Callable[[str, Any, Any], Awaitable[None]]) -> None:
     """Await *step* before each launch, for what a contributor cannot fetch itself.
 
-    It gets the session id, the server client and the session's resolved agent spec.
+    It gets the session id, the server client and the session's resolved agent spec, and
+    can read the session from :data:`current_launch` and set the route there.
     """
     _preparations.append(step)
 
@@ -56,7 +72,7 @@ def _not_supported(message: str) -> OmnigentError:
 
 
 async def _refuse_what_would_be_ignored(
-    session_id: str, server_client: Any, agent_spec: Any
+    _session_id: str, _server_client: Any, agent_spec: Any
 ) -> None:
     """Stop a launch that would leave out the agent's text or its ``os_env`` limits."""
     from omnigent.inner.sandbox import _SPAWN_WRAP_BACKENDS
@@ -65,10 +81,7 @@ async def _refuse_what_would_be_ignored(
     if agent_spec is None:
         # The runner passes no spec when it cannot read it, for example because the agent asks
         # for egress rules and this host cannot enforce them.
-        stored = await orchestration._fetch_native_launch_snapshot(
-            server_client=server_client, session_id=session_id, runtime_label="Copilot"
-        )
-        if stored.get("agent_id"):
+        if current_launch.get().session.get("agent_id"):
             raise _not_supported(
                 "Copilot was not started: this host could not load the session's agent, so its "
                 "instructions and limits would be missing. Check that the agent still exists and "
@@ -122,20 +135,26 @@ register_launch_contributor(
 
 
 def _composed(session_id: str, spec: TerminalEnvSpec) -> TerminalEnvSpec:
+    launch = current_launch.get()
+    inherited = dict(spec.env)
+    remove_env_names(inherited, spec.env_unset)
     plan = launch_contributions.compose_native(
         LaunchRequest(
             LaunchStage.NATIVE_SESSION,
             HARNESS,
             HARNESS,
             session_id,
-            spec.env,
+            inherited,
+            labels=launch.session.get("labels") or {},
+            route=launch.route,
             args=tuple(spec.args),
         )
     )
     env = plan.env or {}
     # The terminal removes ``env_unset`` last, so a name a contributor set must leave it.
-    unset = [*spec.env_unset, *sorted(plan.env_unset - env.keys())]
-    return dataclasses.replace(spec, env=env, env_unset=unset, args=[*spec.args, *plan.args])
+    unset = dict.fromkeys([*spec.env_unset, *sorted(plan.env_unset)], "")
+    remove_env_names(unset, env)
+    return dataclasses.replace(spec, env=env, env_unset=list(unset), args=[*spec.args, *plan.args])
 
 
 def _launch_required_terminal(original: Any, module: Any) -> Any:
@@ -148,13 +167,20 @@ def _launch_required_terminal(original: Any, module: Any) -> Any:
     return launch
 
 
-def _auto_create_copilot_terminal(original: Any, module: Any) -> Any:  # noqa: ARG001
+def _auto_create_copilot_terminal(original: Any, module: Any) -> Any:
     @functools.wraps(original)
     async def create(session_id: str, *args: Any, server_client: Any, **kwargs: Any) -> Any:
-        await launch_contributions.session_labels_ready(session_id, server_client)
-        for step in _preparations:
-            await step(session_id, server_client, kwargs.get("agent_spec"))
-        return await original(session_id, *args, server_client=server_client, **kwargs)
+        # Read at each launch: the init's labels can be older than a relaunch.
+        session = await module._fetch_native_launch_snapshot(
+            server_client=server_client, session_id=session_id, runtime_label="Copilot"
+        )
+        token = current_launch.set(NativeLaunch(session))
+        try:
+            for step in _preparations:
+                await step(session_id, server_client, kwargs.get("agent_spec"))
+            return await original(session_id, *args, server_client=server_client, **kwargs)
+        finally:
+            current_launch.reset(token)
 
     return create
 

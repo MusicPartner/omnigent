@@ -6,7 +6,7 @@ registry; only the server's HTTP answers and the terminal behind the registry ar
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, Mock
@@ -20,6 +20,7 @@ from omnigent import harness_plugins
 from omnigent._fork import copilot_native_launch
 from omnigent.harness_capabilities import Elicitation, ForkHistory
 from omnigent.harnesses.copilot_native import bridge, main
+from omnigent.inner import terminal
 from omnigent.inner.copilot_cli_agent import COPILOT_PRIVACY_ENV
 from omnigent.inner.datamodel import TerminalEnvSpec
 from omnigent.project_connections import ProjectConnectionError
@@ -40,7 +41,7 @@ from omnigent.runtime.launch_contributions import (
 from omnigent.server.routes._sessions import common
 from omnigent.server.routes.harnesses import create_harnesses_router
 from omnigent.spec.types import AgentSpec
-from tests._helpers.managed_route import forget_sessions, routed_labels
+from tests._helpers.managed_route import forget_sessions
 from tests.test_outbound_privacy_fork import _set_flag
 
 SESSION = "conv_copilot"
@@ -59,7 +60,11 @@ def _registry() -> tuple[SessionResourceRegistry, AsyncMock]:
 
 @pytest.fixture
 def start(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Callable[..., Any]]:
-    """Start native Copilot for a stored session; returns the terminal spec it launched."""
+    """Start native Copilot for a stored session; returns the terminal spec it launched.
+
+    *answers* maps a server path to its JSON, a status or a transport error; every other path
+    answers with the session.
+    """
     monkeypatch.setattr(bridge, "_BRIDGE_ROOT", tmp_path / "bridge")
     # Windows reports no owner-only mode bits; the check is upstream's and not under test.
     monkeypatch.setattr(bridge, "_is_owner_only", lambda path: True)
@@ -75,12 +80,22 @@ def start(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Callable[
         labels: dict[str, str] | None = None,
         launch_args: list[str] | None = None,
         agent_spec: AgentSpec | None = None,
+        answers: Mapping[str, Any] | None = None,
+        **session: Any,
     ) -> TerminalEnvSpec:
-        stored = {"labels": labels or {}, "terminal_launch_args": launch_args}
+        stored = {"labels": labels or {}, "terminal_launch_args": launch_args, **session}
         registry, launch = _registry()
-        transport = httpx.MockTransport(lambda request: httpx.Response(200, json=stored))
+
+        def answer(request: httpx.Request) -> httpx.Response:
+            found = (answers or {}).get(request.url.path, stored)
+            if isinstance(found, Exception):
+                raise found
+            if isinstance(found, int):
+                return httpx.Response(found)
+            return httpx.Response(200, json=found)
+
         async with httpx.AsyncClient(
-            transport=transport, base_url="http://server.example.com"
+            transport=httpx.MockTransport(answer), base_url="http://server.example.com"
         ) as client:
             try:
                 await orchestration._auto_create_copilot_terminal(
@@ -133,16 +148,45 @@ async def test_a_contributors_env_unset_names_and_args_reach_the_terminal(
     assert spec.env_unset == ["COPILOT_ASSISTED_APPROVAL", "DROPPED"]
 
 
-@pytest.mark.parametrize("inited", [True, False], ids=["init-labels", "stored-labels"])
-async def test_contributors_see_the_sessions_labels_with_and_without_an_init(
+@pytest.mark.parametrize("inited", [True, False], ids=["older-init", "no-init"])
+async def test_contributors_see_the_labels_the_server_has_at_each_launch(
     inited: bool, start: Callable[..., Any], contribute: Callable[..., None]
 ) -> None:
     seen: list[Any] = []
     contribute(lambda request: seen.append(request.labels))
     if inited:
         lc.note_session_labels(SESSION, {"team": "init"})
-    await start(labels={"team": "stored"})
-    assert seen == [{"team": "init" if inited else "stored"}]
+    for stored in ("first", "relaunch"):
+        await start(labels={"team": stored})
+    assert seen == [{"team": "first"}, {"team": "relaunch"}]
+
+
+def test_a_value_a_contributor_sets_is_never_removed_from_the_pane(
+    contribute: Callable[..., None],
+) -> None:
+    """The pane removes names last, on Windows in every letter case."""
+    contribute(
+        lambda request: LaunchContribution(
+            env={"PROVIDER_KEY": "new"}, env_unset=frozenset({"provider_key", "OLD"})
+        )
+    )
+    token = copilot_native_launch.current_launch.set(copilot_native_launch.NativeLaunch({}))
+    try:
+        spec = copilot_native_launch._composed(
+            SESSION,
+            TerminalEnvSpec(
+                command="copilot",
+                env={"PROVIDER_KEY": "old", "DROPPED": "1"},
+                env_unset=["PROVIDER_KEY", "DROPPED"],
+            ),
+        )
+    finally:
+        copilot_native_launch.current_launch.reset(token)
+    pane = terminal.terminal_pane_environment(
+        inherit_env=True, env=spec.env, env_unset=spec.env_unset
+    )
+    assert pane["PROVIDER_KEY"] == "new"
+    assert "DROPPED" not in pane
 
 
 async def test_a_refusing_contributor_stops_the_launch_with_its_own_error(
@@ -153,11 +197,6 @@ async def test_a_refusing_contributor_stops_the_launch_with_its_own_error(
     with pytest.raises(ProjectConnectionError) as raised:
         await start()
     assert raised.value is refusal
-
-
-async def test_a_managed_connection_refuses_the_launch(start: Callable[..., Any]) -> None:
-    with pytest.raises(ProjectConnectionError, match="was not fetched for this session"):
-        await start(labels=routed_labels("copilot", "conn-1"))
 
 
 @pytest.mark.parametrize("privacy", [False, True])
