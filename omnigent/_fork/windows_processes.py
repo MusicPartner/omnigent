@@ -111,10 +111,15 @@ _SESSION_FOLDERS = (
     "PROGRAMFILES(X86)",
     "PROGRAMW6432",
 )
+# ``stable_user_id`` names the per-user temp folder from it. A process without it uses the folder
+# of "user", so a runner started ahead of time and Claude's hooks would not find each other.
+_USER_NAME = "USERNAME"
 
 
 def _windows_env_passthrough(original: tuple[str, ...], module: Any) -> tuple[str, ...]:
-    return tuple(dict.fromkeys((*original, *_SESSION_FOLDERS))) if module.IS_WINDOWS else original
+    if not module.IS_WINDOWS:
+        return original
+    return tuple(dict.fromkeys((*original, *_SESSION_FOLDERS, _USER_NAME)))
 
 
 def _default_shell_argv(original: Any, module: Any) -> Any:
@@ -199,7 +204,7 @@ for _module, _attr, _factory, _fingerprint, _why in (
         "WINDOWS_ENV_PASSTHROUGH",
         _windows_env_passthrough,
         None,
-        "keep the temp and program folders in a session's environment",
+        "keep the temp and program folders and the user name in a session's environment",
     ),
     (
         _PLATFORM,
