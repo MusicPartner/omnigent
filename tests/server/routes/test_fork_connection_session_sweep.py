@@ -215,11 +215,9 @@ async def test_a_deleted_connection_stops_sessions_where_enforced_and_restarts_t
     assert sorted(ended_runners) == sorted([stopped, restarted])
     assert service.session_store is not None
     labels = service.session_store.get_conversation(stopped).labels
-    assert "was deleted" in labels[PROJECT_CONNECTION_NOTE_LABEL_KEY]
-    assert (
-        PROJECT_CONNECTION_NOTE_LABEL_KEY
-        not in service.session_store.get_conversation(restarted).labels
-    )
+    assert "was stopped" in labels[PROJECT_CONNECTION_NOTE_LABEL_KEY]
+    labels = service.session_store.get_conversation(restarted).labels
+    assert "host's own login" in labels[PROJECT_CONNECTION_NOTE_LABEL_KEY]
 
 
 async def test_unbinding_stops_only_that_projects_sessions(
@@ -390,14 +388,28 @@ async def test_a_web_style_save_that_changes_nothing_does_not_restart_sessions(
     assert ended_runners == []
 
 
+@pytest.mark.parametrize("model", ["gateway-model", None])
+@pytest.mark.parametrize(
+    ("removed", "said"),
+    [
+        ("/v1/projects/{project}/connections/claude", "removed from its project"),
+        ("/v1/managed-connections/{connection}", "connection this session used was deleted"),
+        ("/v1/projects/{project}", "project this session belonged to was deleted"),
+    ],
+    ids=["unbound", "deleted", "project-deleted"],
+)
 async def test_a_non_enforced_session_restarts_on_the_hosts_own_login(
     app_and_service: tuple[FastAPI, ManagedConnections],  # noqa: F811
     ended_runners: list[str],
     db_uri: str,
+    removed: str,
+    said: str,
+    model: str | None,
 ) -> None:
     app, service = app_and_service
     app.state.host_registry = object()
-    assert service.session_store is not None
+    store = service.session_store
+    assert store is not None
     async with _as(app, "alice") as alice:
         connection = (
             await alice.post("/v1/managed-connections", json={**BODY, "harnesses": ["claude"]})
@@ -406,14 +418,20 @@ async def test_a_non_enforced_session_restarts_on_the_hosts_own_login(
         session = _session(
             service, db_uri, owner="alice", project_id=relaxed, connection_id=connection
         )
+        store.update_conversation(session, model_override=model)
 
-        await alice.delete(f"/v1/projects/{relaxed}/connections/claude")
+        await alice.delete(removed.format(project=relaxed, connection=connection))
 
     assert ended_runners == [session]
-    labels = service.session_store.get_conversation(session).labels
-    assert MANAGED_CONNECTION_LABEL_KEY not in labels
-    assert PROJECT_CONNECTION_LABEL_KEY not in labels
-    assert PROJECT_CONNECTION_NOTE_LABEL_KEY not in labels
+    conversation = store.get_conversation(session)
+    assert MANAGED_CONNECTION_LABEL_KEY not in conversation.labels
+    assert PROJECT_CONNECTION_LABEL_KEY not in conversation.labels
+    note = conversation.labels[PROJECT_CONNECTION_NOTE_LABEL_KEY]
+    assert said in note and "host's own login" in note
+    # The connection's model name means nothing to the host's own login.
+    assert conversation.model_override is None
+    assert ("model" in note) == (model is not None)
+    assert len(note) <= 256  # the label column
 
 
 async def test_deleting_a_project_does_not_tell_its_sessions_to_bind_a_connection_to_it(

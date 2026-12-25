@@ -12,7 +12,7 @@ from omnigent.server.feature_flags import Feature
 
 
 def _connection_state(server: ForkServer, app: Any, stores: AppStores) -> None:
-    from omnigent._fork import project_connection_launch
+    from omnigent._fork import project_connection_launch, project_connection_refusal
     from omnigent.gateway_discovery import gateway_policy_from_config
     from omnigent.project_connections import project_required_from_config
 
@@ -32,9 +32,9 @@ def _connection_state(server: ForkServer, app: Any, stores: AppStores) -> None:
         connections.attribution_headers_enabled = server.feature_flags.enabled(
             Feature.CONNECTION_ATTRIBUTION_HEADERS
         )
-    project_connection_launch.configure_server(
-        server.feature_flags.enabled(Feature.PROJECT_CONNECTIONS)
-    )
+    enabled = server.feature_flags.enabled(Feature.PROJECT_CONNECTIONS)
+    project_connection_launch.configure_server(enabled)
+    project_connection_refusal.configure_key_refusal(connections if enabled else None)
 
 
 def _project_connection_routes(server: ForkServer, app: Any, stores: AppStores) -> None:
@@ -293,5 +293,40 @@ register(
         _persist_native_terminal_failure,
         "b7311b26e846a1b7",
         "a native terminal start failure stays on the session as last_task_error",
+    )
+)
+
+
+def _persist_session_status_error(original: Any, module: Any) -> Any:
+    from omnigent._fork import project_connection_refusal
+
+    return project_connection_refusal.wrap_persist_session_status_error(original, module)
+
+
+# Importers bind the wrapped function: the patch applies before they import it.
+register(
+    Patch(
+        "omnigent.server.routes._sessions.helpers",
+        "_persist_session_status_error_labels",
+        _persist_session_status_error,
+        "3fb53c8bdcb05aba",
+        "a key the gateway refused is named in a note on the session",
+    )
+)
+
+
+def _copilot_provider(original: Any, _module: Any) -> Any:
+    from omnigent.runner import harness_connection
+
+    return harness_connection.wrap_copilot_provider(original)
+
+
+register(
+    Patch(
+        "omnigent.runtime.workflow",
+        "_copilot_provider",
+        _copilot_provider,
+        "3dec1aea6797ec60",
+        "a session on a project connection ignores the Copilot provider the host is set to use",
     )
 )

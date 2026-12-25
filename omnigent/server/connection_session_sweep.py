@@ -10,7 +10,7 @@ launches a new one that fetches the current key, or is refused when none is left
 * A runner that keeps running (mid-turn, or its host is offline) is marked, and the
   session's next turn starts a new one.
 * A deleted or unbound connection stops every affected session whose project
-  enforces it, with a note on the session; others restart without it.
+  enforces it; others restart without it and its model. Both get a note on the session.
 * A project that swaps the connection for another managed one relabels its sessions to
   the new connection and restarts the idle ones.
 * A project that binds a managed connection again takes its waiting sessions along.
@@ -65,11 +65,13 @@ class ConnectionChange(StrEnum):
     PROJECT_DELETED = "project_deleted"
 
 
-#: Changes that remove a session's connection; a session that is not stopped
-#: restarts on the host's own login, so it loses both routing labels.
-_DROPPED = frozenset(
-    {ConnectionChange.DELETED, ConnectionChange.UNBOUND, ConnectionChange.PROJECT_DELETED}
-)
+#: Changes that remove a session's connection, and what a session that is not stopped
+#: is told: it restarts on the host's own login, so it loses both routing labels.
+_DROPPED = {
+    ConnectionChange.DELETED: "The managed connection this session used was deleted",
+    ConnectionChange.UNBOUND: "This session's managed connection was removed from its project",
+    ConnectionChange.PROJECT_DELETED: "The project this session belonged to was deleted",
+}
 
 _STOP_NOTES = {
     ConnectionChange.PROJECT_DELETED: (
@@ -265,15 +267,21 @@ def _enforced(
     return binding.enforce if binding is not None else True
 
 
-def _clear_routing(conversation_store: Any, conversation: Conversation) -> None:
-    """Drop the session's routing labels and any old note, so it runs on the host's own login."""
-    for key in (
-        MANAGED_CONNECTION_LABEL_KEY,
-        PROJECT_CONNECTION_LABEL_KEY,
-        PROJECT_CONNECTION_NOTE_LABEL_KEY,
-    ):
+def _clear_routing(
+    conversation_store: Any, conversation: Conversation, change: ConnectionChange
+) -> None:
+    """Put the session on the host's own login, and say so on it.
+
+    Its model was picked from the connection's list, so it goes too.
+    """
+    for key in (MANAGED_CONNECTION_LABEL_KEY, PROJECT_CONNECTION_LABEL_KEY):
         if key in conversation.labels:
             conversation_store.delete_label(conversation.id, key)
+    note = f"{_DROPPED[change]}, so its next turn runs on the host's own login."
+    if conversation.model_override:
+        conversation_store.update_conversation(conversation.id, _unset_model_override=True)
+        note = f"{note} The model picked from the connection was cleared."
+    conversation_store.set_labels(conversation.id, {PROJECT_CONNECTION_NOTE_LABEL_KEY: note})
 
 
 async def _end_runner(conversation: Conversation, host_registry: Any) -> bool:
@@ -412,7 +420,7 @@ async def apply_connection_change(
             )
             relabelled += moved
             if not stop and change in _DROPPED:
-                await asyncio.to_thread(_clear_routing, conversation_store, conversation)
+                await asyncio.to_thread(_clear_routing, conversation_store, conversation, change)
             running = [task for task in ending if not task.done()]
             if len(running) >= _STOPS_AT_ONCE:
                 await asyncio.wait(running, return_when=asyncio.FIRST_COMPLETED)
