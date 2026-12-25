@@ -7327,8 +7327,9 @@ MARKER_ENTRIES = (
     ),
     MarkerEntry(
         "tests/harnesses/copilot_native/test_bridge.py::test_write_approval_plugin",
-        "posix_only",
-        "asserts a hook command quoted for /bin/sh and the mode bits of its wrapper",
+        "skip",
+        "expects a hook that starts a script; the hooks call the relay over HTTP "
+        "(tests/harnesses/copilot_native/test_copilot_native_approvals.py)",
     ),
     MarkerEntry(
         "tests/test_copilot_native_forwarder.py::test_partial_line_not_consumed_until_newline",

@@ -8,18 +8,22 @@ from __future__ import annotations
 
 import json
 import secrets
-import time
-from pathlib import Path
+from collections.abc import Callable
 from typing import Any, NamedTuple
 
 ASK_USER_TOOL = "ask_user"
-_CONNECT_TIMEOUT_S = 5.0
+# The card takes no empty choice, so an optional one gets this row.
+_NO_ANSWER = "No answer"
 _ANSWERED = "The user answered this question in Omnigent. This is the answer, not a refusal: "
 _GO_ON = (
     " Nothing was chosen or refused. Go on with a sensible default and say which one, or ask in "
     "your reply and end the turn."
 )
 _DISMISSED = "The user closed this question without an answer." + _GO_ON
+_LEFT_EMPTY = (
+    "The user answered this question in Omnigent and left it empty, as it allows. This is the "
+    "answer, not a refusal."
+)
 _NOBODY = "Nobody answered this question." + _GO_ON
 _NOT_SHOWN = "This question cannot be shown as a form. Ask it in your reply and end the turn."
 
@@ -29,25 +33,21 @@ class _Field(NamedTuple):
     question: dict[str, Any]
     # What Copilot expects for each label on the card.
     values: dict[str, object]
+    required: bool
 
 
-def ask_person(bridge_dir: Path, arguments: object, started_at: float) -> dict[str, object]:
+def ask_person(
+    arguments: object, ask: Callable[[dict[str, Any]], dict[str, Any] | None]
+) -> dict[str, Any]:
     """Show one ``ask_user`` call as a card and return the hook's answer for it.
 
-    :param started_at: When the hook started; Copilot opens its own form once the hook's time
-        is up, and a policy card may have used part of it.
+    :param ask: Shows a card and returns what the person did, ``None`` when nobody answered.
     """
-    from omnigent._fork.copilot_native_approvals import use_relay
-    from omnigent.harnesses.copilot_native.bridge import APPROVAL_HOOK_TIMEOUT_S
-    from omnigent.native.native_policy_hook import policy_hook_deadline, post_hook_elicitation
-
     try:
         fields = _fields(arguments)
     except (AttributeError, KeyError, TypeError, ValueError):
         return _tell(_NOT_SHOWN)
-    server_url, session_id = use_relay(bridge_dir)
-    deadline = policy_hook_deadline(APPROVAL_HOOK_TIMEOUT_S, started_at)
-    result = post_hook_elicitation(
+    result = ask(
         {
             "elicitation_id": f"elicit_copilot_question_{secrets.token_hex(16)}",
             "agent": "Copilot",
@@ -55,13 +55,7 @@ def ask_person(bridge_dir: Path, arguments: object, started_at: float) -> dict[s
             "message": "Copilot is asking a question",
             "policy_name": "copilot_native_ask_question",
             "ask_user_question": {"questions": [field.question for field in fields]},
-        },
-        server_url=server_url,
-        session_id=session_id,
-        endpoint="native-permission-request",
-        label="copilot",
-        read_timeout_s=max(0.0, deadline - time.monotonic()),
-        connect_timeout_s=_CONNECT_TIMEOUT_S,
+        }
     )
     if result is None:
         return _tell(_NOBODY)
@@ -69,18 +63,20 @@ def ask_person(bridge_dir: Path, arguments: object, started_at: float) -> dict[s
     if result.get("action") != "accept" or not isinstance(content, dict):
         return _tell(_DISMISSED)
     answers = {}
-    for name, question, values in fields:
+    for name, question, values, _required in fields:
         answer = content.get(question["question"])
         if isinstance(answer, list):
-            answer = [values.get(label, label) for label in answer]
+            answer = [value for label in answer if (value := values.get(label, label)) is not None]
         elif isinstance(answer, str):
             answer = values.get(answer, answer)
         if answer not in (None, "", []):
             answers[name] = answer
-    return _tell(_ANSWERED + json.dumps(answers, ensure_ascii=False) if answers else _DISMISSED)
+    if answers:
+        return _tell(_ANSWERED + json.dumps(answers, ensure_ascii=False))
+    return _tell(_DISMISSED if any(field.required for field in fields) else _LEFT_EMPTY)
 
 
-def _tell(reason: str) -> dict[str, object]:
+def _tell(reason: str) -> dict[str, Any]:
     return {"permissionDecision": "deny", "permissionDecisionReason": reason}
 
 
@@ -110,18 +106,26 @@ def _fields(arguments: object) -> list[_Field]:
         values = _values(field)
         default = field.get("default")
         defaults = default if isinstance(default, list) else [default]
+        # The card starts with its first choice selected.
+        options = [
+            {"label": label, "description": "Default"}
+            for label, value in values.items()
+            if value in defaults
+        ]
+        chosen = len(options)
+        options += [{"label": label} for label, value in values.items() if value not in defaults]
+        if values and name not in required:
+            options.insert(len(options) if chosen else 0, {"label": _NO_ANSWER})
+            values = {_NO_ANSWER: None, **values}
         question: dict[str, Any] = {
             "question": " - ".join(filter(None, (message, title, field.get("description")))),
-            "options": [
-                {"label": label, **({"description": "Default"} if value in defaults else {})}
-                for label, value in values.items()
-            ],
+            "options": options,
             "multiSelect": field.get("type") == "array",
         }
         if not values and (default is not None or name not in required):
             # Unlike the card's plain text row, this one may stay empty.
             question["textInput"] = {"default": "" if default is None else str(default)}
-        fields.append(_Field(name, question, values))
+        fields.append(_Field(name, question, values, name in required))
     # The card keys its answers by the question's text.
     if not fields or len({field.question["question"] for field in fields} - {""}) < len(fields):
         raise ValueError("no question, or two that look the same")
