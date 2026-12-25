@@ -1,9 +1,10 @@
 """What rides along with a web message to native Copilot: a changed model, a fork's history.
 
-Copilot switches with ``/model <id>`` and writes the change to its recording; during a turn it
-does so when the turn ends, and for an id it does not know it writes nothing. A fork starts an
-empty Copilot session, so its earlier turns go as text in front of the first message, framed as
-native Cursor does it; the mirror takes them out again.
+Copilot switches with ``/model <id>`` and records the change; during a turn it does so when the
+turn ends, and for an id it does not know it records nothing. Before the first message of a
+launch it records nothing at all. A fork starts an empty Copilot session, so its earlier turns
+go as text in front of the first message, framed as native Cursor does it; the mirror takes
+them out again.
 """
 
 from __future__ import annotations
@@ -12,16 +13,22 @@ import copy
 import functools
 import json
 import logging
+import re
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from omnigent._fork.copilot_native_launch import HARNESS, replace_capabilities
-from omnigent._fork.copilot_native_pane import _turn_open
+from omnigent._fork.copilot_native_pane import _last_stop, _stop_before_wait, _turn_open
 from omnigent._fork.copilot_native_state import _read_bytes, _records
 from omnigent._fork.patches import Patch, register
 from omnigent.harness_capabilities import ForkHistory
+from omnigent.windows_file_locks import (
+    wrap_retry_on_sharing_violation,
+    write_json_with_retry,
+)
 
 if TYPE_CHECKING:
     import httpx
@@ -38,75 +45,139 @@ _POLL_S = 0.2
 _MAX_MESSAGE_BYTES = 18_000
 _MIN_HISTORY_BYTES = 1_000
 _LEFT_OUT = "[The earlier part of the conversation is left out.]\n\n"
+# Where a message starts in the text of ``_cursor_fork_history_preamble``.
+_NEXT_MESSAGE = re.compile(r"\n\n(?=(?:You|Assistant): )")
 
 replace_capabilities(fork_history=ForkHistory.PREAMBLE)
 
 
-def _write_launch(bridge_dir: Path, model: str, events_file: str) -> None:
-    """Record the web's model pick that Copilot has been told about, and its recording."""
-    content = json.dumps({"model": model, "events_file": events_file})
-    (bridge_dir / _LAUNCH_FILE).write_text(content, encoding="utf-8")
+@dataclass(frozen=True)
+class _Launch:
+    """What Copilot was told about its model since it was launched.
+
+    :param pick: The web's pick that was last acted on; ``""`` for none.
+    :param model: The model it started with; ``""`` when Copilot or a launch argument chose it.
+    :param events_file: Its recording, which an earlier launch can have begun.
+    :param start: The size of the recording at the launch.
+    :param unconfirmed: The size of the recording when Copilot had not confirmed *pick*.
+    """
+
+    pick: str
+    model: str
+    events_file: str
+    start: int
+    unconfirmed: int | None = None
 
 
-def _read_launch(bridge_dir: Path) -> dict[str, str] | None:
+def _write_launch(bridge_dir: Path, launch: _Launch) -> None:
+    write_json_with_retry(bridge_dir / _LAUNCH_FILE, asdict(launch))
+
+
+def _read_launch(bridge_dir: Path) -> _Launch | None:
+    read_text = wrap_retry_on_sharing_violation((bridge_dir / _LAUNCH_FILE).read_text)
     try:
-        return json.loads((bridge_dir / _LAUNCH_FILE).read_text(encoding="utf-8"))
+        return _Launch(**json.loads(read_text(encoding="utf-8")))
     except FileNotFoundError:
         return None
 
 
-def _model_changes(events_file: Path, start: int = 0) -> list[dict[str, Any]]:
-    """Return the model changes recorded behind *start*; none while there is no recording."""
+def _size(events_file: str) -> int:
     try:
-        data = _read_bytes(events_file, start)
+        return Path(events_file).stat().st_size
+    except FileNotFoundError:
+        return 0
+
+
+def _model_changes(launch: _Launch, start: int, *, startup: bool = False) -> list[dict[str, Any]]:
+    """Return the model changes recorded behind *start*, or those that starting Copilot made."""
+    try:
+        data = _read_bytes(Path(launch.events_file), start)
     except FileNotFoundError:
         return []
-    return [
+    changes = [
         record["data"]
         for _, record in _records(data)
         if record.get("type") == "session.model_change"
     ]
+    return [
+        change
+        for change in changes
+        if startup
+        == (change.get("source") == "startup" or change.get("cause") == "initial_resolution")
+    ]
 
 
-async def _switch_model(
-    module: Any, bridge_dir: Path, events_file: Path, model: str
-) -> str | None:
+def _current(launch: _Launch) -> dict[str, Any]:
+    """Return the change to the current model; its ``newModel`` is ``""`` while it is unknown."""
+    changes = _model_changes(launch, launch.start)
+    if not changes and not launch.model:
+        changes = _model_changes(launch, launch.start, startup=True)
+    return changes[-1] if changes else {"newModel": launch.model}
+
+
+def _changes_to(change: dict[str, Any], model: str) -> bool:
+    return model in (change["newModel"], f"{change.get('providerId')}/{change['newModel']}")
+
+
+async def _switch_model(module: Any, bridge_dir: Path, model: str, stop_before: str) -> str | None:
     """Switch Copilot to *model*; return why the message must not follow, if it must not."""
     import asyncio
 
-    refusal = None
-    changes = await asyncio.to_thread(_model_changes, events_file)
-    name = changes[-1].get("newModel") if changes else None
-    provider = changes[-1].get("providerId") if changes else None
-    # The person can have made the same change in the terminal already.
-    if model not in (name, f"{provider}/{name}"):
-        start = events_file.stat().st_size if events_file.exists() else 0
-        try:
-            await asyncio.to_thread(
-                module.inject_user_message, bridge_dir, content=f"/model {model}"
-            )
-        except RuntimeError as exc:
-            return module.describe_exception(exc)
-        if not await _confirmed(events_file, start, bridge_dir):
-            refusal = (
-                f"Copilot did not confirm the change to {model}, so your message was not sent. "
-                "Send it again to go on with the model Copilot is using."
-            )
-    # Also after a refusal: the pick is not tried again, so the next message goes through.
-    _write_launch(bridge_dir, model, str(events_file))
-    return refusal
+    launch = _read_launch(bridge_dir)
+    if launch is None:
+        return None
+    if _changes_to(await asyncio.to_thread(_current, launch), model):
+        settled = replace(launch, pick=model, unconfirmed=None)
+        if settled != launch:
+            _write_launch(bridge_dir, settled)
+        return None
+    if model == launch.pick and (
+        launch.unconfirmed is None
+        or await asyncio.to_thread(_model_changes, launch, launch.unconfirmed)
+    ):
+        # Changed in Copilot after the pick. That model stays, and the mirror says so.
+        return None
+
+    sent_at = _size(launch.events_file)
+    try:
+        await asyncio.to_thread(
+            module.inject_user_message, bridge_dir, content=f"/model {model}", opens_turn=False
+        )
+    except RuntimeError as exc:
+        return module.describe_exception(exc)
+    if sent_at <= launch.start:
+        # The first message brings the first records, so it cannot wait for one. If they show
+        # another model, the mirror says so and the next message tries again.
+        confirmed, unconfirmed = True, launch.start
+    else:
+        confirmed = await _confirmed(launch, sent_at, bridge_dir, stop_before)
+        unconfirmed = None if confirmed else _size(launch.events_file)
+    # A restart during the wait has left its own.
+    if _read_launch(bridge_dir) == launch:
+        _write_launch(bridge_dir, replace(launch, pick=model, unconfirmed=unconfirmed))
+    if _last_stop(bridge_dir) != stop_before:
+        return (
+            f"You stopped Copilot while your message waited for the change to {model}, so it was "
+            "not sent. Send it again if you still want it."
+        )
+    if confirmed:
+        return None
+    return (
+        f"Copilot did not confirm the change to {model}, so your message was not sent. Send it "
+        f"again to try once more, or pick another model. After a restart Copilot uses {model}."
+    )
 
 
-async def _confirmed(events_file: Path, start: int, bridge_dir: Path) -> bool:
-    """Wait until Copilot records a ``/model`` behind *start*; an open turn delays it."""
+async def _confirmed(launch: _Launch, sent_at: int, bridge_dir: Path, stop_before: str) -> bool:
+    """Wait until Copilot records a ``/model`` behind *sent_at*; an open turn delays it."""
     import asyncio
 
     from omnigent.harnesses.copilot_native import bridge
 
     limit = time.monotonic() + _HOLD_S
     deadline = time.monotonic() + _CONFIRM_S
-    while time.monotonic() < deadline:
-        changes = await asyncio.to_thread(_model_changes, events_file, start)
+    while time.monotonic() < deadline and _last_stop(bridge_dir) == stop_before:
+        changes = await asyncio.to_thread(_model_changes, launch, sent_at)
         if any(change.get("source") == "model_command" for change in changes):
             return True
         pane = await asyncio.to_thread(bridge.capture_copilot_pane, bridge_dir)
@@ -126,7 +197,11 @@ def _with_history(history: str, text: str) -> str | None:
         keep = room - len(_LEFT_OUT.encode())
         if keep < _MIN_HISTORY_BYTES:
             return None
-        history = _LEFT_OUT + encoded[-keep:].decode(errors="ignore")
+        history = encoded[-keep:].decode(errors="ignore")
+        # A last message that is too long by itself has no border to cut at.
+        if border := _NEXT_MESSAGE.search(history):
+            history = history[border.end() :]
+        history = _LEFT_OUT + history
     return wrap_fork_preamble(history, text)
 
 
@@ -141,26 +216,21 @@ def _run_turn(original: Callable[..., Any], module: Any) -> Callable[..., Any]:
         self: Any, messages: list[Any], tools: list[Any], system_prompt: str, config: Any = None
     ) -> AsyncIterator[Any]:
         bridge_dir = self._bridge_dir
-        launch = _read_launch(bridge_dir)
-        model = config.model if config is not None and launch is not None else None
-        if launch is not None and model == launch["model"]:
-            # Sending it again would undo a change made in the terminal since.
-            model = None
+        model = config.model if config is not None else None
         history = read_fork_preamble(bridge_dir)
         if not model and not history:
             async for event in original(self, messages, tools, system_prompt, config):
                 yield event
             return
 
+        stop_before = _last_stop(bridge_dir)
         await self._ensure_ready()
         # One lock around it all, or a message sent meanwhile overtakes this one. Upstream's
         # turn takes the lock itself, so it runs on a copy that has its own.
         async with self._inject_lock:
             failure = None
-            if launch is not None and model:
-                failure = await _switch_model(
-                    module, bridge_dir, Path(launch["events_file"]), model
-                )
+            if model:
+                failure = await _switch_model(module, bridge_dir, model, stop_before)
             if failure is not None:
                 events = [
                     module.ExecutorError(message=failure, preserve_session=True, undelivered=True)
@@ -172,9 +242,13 @@ def _run_turn(original: Callable[..., Any], module: Any) -> Callable[..., Any]:
                     messages = [{"role": "user", "content": framed}]
                 turn = copy.copy(self)
                 turn._inject_lock = asyncio.Lock()
+                # Waiting for the composer again would forget a Stop made since.
+                turn._ready = True
+                _stop_before_wait[bridge_dir] = stop_before
                 events = [
                     event async for event in original(turn, messages, tools, system_prompt, config)
                 ]
+                _stop_before_wait.pop(bridge_dir, None)
                 if framed is not None and isinstance(events[-1], module.TurnComplete):
                     clear_fork_preamble(bridge_dir)
         for event in events:
@@ -199,13 +273,27 @@ def _launch_config(original: Callable[..., Any], module: Any) -> Callable[..., A
             _fetch_all_session_items_for_claude_resume,
         )
         from omnigent.harnesses.copilot_native import bridge
+        from omnigent.harnesses.copilot_native.main import copilot_model_effort_args
         from omnigent.harnesses.cursor_native.bridge import write_fork_preamble
 
         bridge_dir = bridge.bridge_dir_for_session_id(session_id)
         events_file = bridge.copilot_events_file(
             config.external_session_id or bridge.copilot_session_id_for_conversation(session_id)
         )
-        _write_launch(bridge_dir, config.model_override or "", str(events_file))
+        pick = config.model_override or ""
+        # Empty when a launch argument names another model.
+        from_pick = copilot_model_effort_args(
+            config.terminal_launch_args or [], model=pick, reasoning_effort=None
+        )
+        _write_launch(
+            bridge_dir,
+            _Launch(
+                pick=pick,
+                model=pick if from_pick else "",
+                events_file=str(events_file),
+                start=_size(str(events_file)),
+            ),
+        )
         # Copilot starts a recording with the first message, so with one the history was sent.
         if config.fork_carry_history and server_client is not None and not events_file.exists():
             try:
@@ -244,24 +332,46 @@ def _event_to_item(original: Callable[..., Any], module: Any) -> Callable[..., A
     return event_to_item
 
 
+def _other_model_notice(module: Any, uuid: str, current: str, pick: str) -> Any:
+    """Say in the chat that Copilot uses *current* although *pick* is chosen in the web."""
+    return module._MirrorItem(
+        uuid=uuid,
+        item_type="error",
+        item_data={
+            "source": "execution",
+            "code": "model_change_not_applied",
+            "level": "info",
+            "message": (
+                f"Copilot is using {current}, not {pick}, which is chosen in the web: either its "
+                f"model was set in the terminal, or it did not accept {pick}. To use {pick}, "
+                f"enter /model {pick} in the terminal."
+            ),
+        },
+        response_id=f"copilot:{uuid}",
+    )
+
+
 def _post_usage(
     original: Callable[..., Awaitable[None]],
     module: Any,
 ) -> Callable[..., Awaitable[None]]:
-    """Show the model that answered, also after a change in the terminal or a refused one."""
+    """Show the model that answered, and say so when it is not the one the web chose."""
+    import asyncio
+
     import httpx
 
     from omnigent.harnesses.copilot_native import bridge
     from omnigent.util.http_retry import wait_out_rate_limits
 
-    shown: dict[str, str] = {}
+    shown: dict[str, tuple[_Launch, str]] = {}
 
     @functools.wraps(original)
     async def post(client: httpx.AsyncClient, *, session_id: str, state: Any, usage: Any) -> None:
         await original(client, session_id=session_id, state=state, usage=usage)
-        launched = (bridge.bridge_dir_for_session_id(session_id) / _LAUNCH_FILE).exists()
-        if not launched or not usage.model or shown.get(session_id) == usage.model:
+        launch = _read_launch(bridge.bridge_dir_for_session_id(session_id))
+        if launch is None or not usage.model or shown.get(session_id) == (launch, usage.model):
             return
+        current = await asyncio.to_thread(_current, launch)
         try:
             response = await wait_out_rate_limits(
                 lambda: client.post(
@@ -271,11 +381,14 @@ def _post_usage(
                 budget_s=module._POST_TIMEOUT_S,
             )
             response.raise_for_status()
+            if launch.pick and current["newModel"] and not _changes_to(current, launch.pick):
+                notice = _other_model_notice(module, usage.uuid, current["newModel"], launch.pick)
+                await module._post_conversation_item(client, session_id=session_id, item=notice)
         except httpx.HTTPError:
             # Raising would hold the whole mirror back; the next answer reports it again.
             _logger.warning("copilot-native: could not show the model of %s", session_id)
         else:
-            shown[session_id] = usage.model
+            shown[session_id] = (launch, usage.model)
 
     return post
 
