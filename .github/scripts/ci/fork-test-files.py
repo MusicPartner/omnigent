@@ -64,6 +64,8 @@ NOT_RUN = {
     "tests/e2e/test_claude_sdk_cold_start_image_replay_e2e.py",
     "tests/e2e/test_copilot_compatible_provider_e2e.py",
     "tests/e2e/test_repl_resume_markup_args_e2e.py",
+    # Browser test of the picked native Copilot harness, run by the E2E UI workflow.
+    "tests/e2e_ui/start_session/test_copilot_model_effort_prelaunch.py",
     # Writes browser evidence; run by hand.
     "tests/e2e_ui/windows/test_psmux_terminal_evidence.py",
 }
