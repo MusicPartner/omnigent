@@ -1,0 +1,141 @@
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { BlockStream } from "@/lib/blockStream";
+import { buildBubbles } from "@/lib/renderItems";
+import { parseEventLines } from "@/lib/sse";
+import { ApprovalCard, ElicitationCard } from "./ApprovalCard";
+
+afterEach(() => {
+  cleanup();
+});
+
+const COMMAND = `Get-ChildItem ${"x".repeat(2000)}; Remove-Item report.txt`;
+
+/** A preview as the permission hooks write it: the input cut at 1024 characters. */
+const cutCall = (tool: string, input: object) => `${tool}(${JSON.stringify(input).slice(0, 1024)})`;
+
+const props = {
+  elicitationId: "elic_cut",
+  message: "GitHub Copilot wants to call a tool",
+  phase: "pre_tool_use",
+  policyName: "copilot_native_permission",
+  requestedSchema: {},
+  status: "pending" as const,
+  response: null,
+};
+
+/** The chat card of a streamed request with these extra params. */
+function renderStreamed(params: Record<string, unknown>) {
+  const events = parseEventLines([
+    JSON.stringify({
+      event: "response.elicitation_request",
+      data: {
+        type: "response.elicitation_request",
+        elicitation_id: props.elicitationId,
+        params: {
+          mode: "form",
+          message: props.message,
+          phase: props.phase,
+          policy_name: props.policyName,
+          requestedSchema: {},
+          ...params,
+        },
+      },
+    }),
+  ]);
+  const bubble = buildBubbles(new BlockStream().reduceSync([...events]), null)[0];
+  if (bubble.kind !== "assistant") throw new Error("Expected an assistant bubble");
+  const item = bubble.items[0];
+  if (item.kind !== "elicitation") throw new Error("Expected an elicitation card");
+
+  render(
+    <TooltipProvider>
+      <ElicitationCard item={item} />
+    </TooltipProvider>,
+  );
+}
+
+describe("ApprovalCard — a preview the server cut", () => {
+  it.each([
+    ["a powershell call", cutCall("powershell", { command: COMMAND })],
+    ["an unknown tool", cutCall("mcp__notes__save", { text: COMMAND })],
+    ["a call cut at 300 characters", `Tool(${JSON.stringify({ text: COMMAND }).slice(0, 300)})`],
+    ["bare JSON", JSON.stringify({ command: COMMAND }).slice(0, 1024)],
+    ["free text of exactly the cap", "y".repeat(1024)],
+    ["a marked cut", `${"y".repeat(1024)} [truncated]`],
+  ])("says so for %s", (_label, contentPreview) => {
+    render(<ApprovalCard {...props} contentPreview={contentPreview} />);
+
+    expect(screen.getByTestId("approval-card-preview-cut")).toHaveTextContent(
+      "The request was cut off",
+    );
+  });
+
+  it.each([
+    ["a whole call", `powershell(${JSON.stringify({ command: "Get-Date" })})`],
+    ["whole JSON over the cap", JSON.stringify({ command: COMMAND })],
+    ["free text", "Allow the agent to continue (y/n)?"],
+    ["a script block", "{ Get-Date }"],
+    ["free text over the cap", "y".repeat(1025)],
+  ])("says nothing for %s", (_label, contentPreview) => {
+    render(<ApprovalCard {...props} contentPreview={contentPreview} />);
+
+    expect(screen.queryByTestId("approval-card-preview-cut")).toBeNull();
+  });
+
+  it.each(["powershell", "PowerShell", "bash"])(
+    "shows the whole %s command when the request carries the input",
+    (tool) => {
+      renderStreamed({
+        tool_name: tool,
+        tool_input: { command: COMMAND },
+        content_preview: cutCall(tool, { command: COMMAND }),
+      });
+
+      expect(screen.getByTestId("approval-card-command").textContent).toBe(COMMAND);
+      expect(screen.queryByTestId("approval-card-command-truncated")).toBeNull();
+      expect(screen.queryByTestId("approval-card-preview-cut")).toBeNull();
+    },
+  );
+
+  it("keeps the preview of an uncut call that carries its input", () => {
+    const input = { command: "Get-Date" };
+    renderStreamed({
+      tool_name: "powershell",
+      tool_input: input,
+      content_preview: `powershell(${JSON.stringify(input)})`,
+    });
+
+    expect(screen.queryByTestId("approval-card-command")).toBeNull();
+    expect(screen.getByText(/"command": "Get-Date"/)).toBeInTheDocument();
+  });
+
+  it("says so while Kiro has yet to confirm the answer", () => {
+    render(
+      <ApprovalCard
+        {...props}
+        contentPreview={"y".repeat(1024)}
+        nativeDelivery={{ state: "sending", attempt: "1", action: "accept" }}
+      />,
+    );
+
+    expect(screen.getByTestId("approval-card-preview-cut")).toBeInTheDocument();
+  });
+});
+
+describe("ApprovalCard — Copilot's questions", () => {
+  it("names Copilot in the title", () => {
+    render(
+      <ApprovalCard
+        {...props}
+        contentPreview=""
+        askUserQuestion={{
+          questions: [{ question: "Which branch?", options: [{ label: "main" }] }],
+        }}
+      />,
+    );
+
+    expect(screen.getByText("Copilot needs your input")).toBeInTheDocument();
+  });
+});
