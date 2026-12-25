@@ -20,6 +20,8 @@ from omnigent.inner.executor import ExecutorError
 patches.install()
 
 MODE_URL = "https://agentclientprotocol.com/protocol/session-modes#"
+# A request that names no tool is refused before policies see it.
+COMMAND = {"toolCallId": "c1", "kind": "execute", "rawInput": {"command": "rm -rf build"}}
 
 
 def executor(mode: str = "assisted") -> AcpExecutor:
@@ -522,8 +524,9 @@ async def test_residual_permission_never_grants_or_errors(once: bool, generic: b
     ]
     if once:
         options.append({"kind": "reject_once", "optionId": "no"})
+    params = {"toolCall": COMMAND, "options": options}
     await ex._respond_to_agent_request(
-        {"method": "session/request_permission", "id": 0, "params": {"options": options}}
+        {"method": "session/request_permission", "id": 0, "params": params}
     )
     outcome = {"outcome": "selected", "optionId": "no"} if once else {"outcome": "cancelled"}
     result = {"outcome": outcome}
@@ -599,7 +602,7 @@ async def test_the_refusal_is_read_after_the_decision_and_answers_one_request() 
 
     ex = AcpExecutor(AcpAgentConfig(command="example"))
     ex._policy_evaluator, ex._elicitation_handler, ex._send = evaluate, decline, send
-    params = {"options": [{"kind": "reject_once", "optionId": "no"}]}
+    params = {"toolCall": COMMAND, "options": [{"kind": "reject_once", "optionId": "no"}]}
     for request_id in (1, 2):
         await ex._respond_to_agent_request(
             {"method": "session/request_permission", "id": request_id, "params": params}
@@ -974,6 +977,8 @@ async def test_plan_exit_never_goes_to_autopilot_without_the_hook_and_prefers_in
     monkeypatch.setenv("HARNESS_COPILOT_EXECUTION_MODE", execution)
     ex = executor(mode)
     ex._send = AsyncMock()
+    # The protocol names no tool for a plan exit, so a person approves it in every mode.
+    ex._elicitation_handler = AsyncMock(return_value=True)
     request = {"method": "session/request_permission", "id": 5, "params": plan_exit_params()}
     await ex._respond_to_agent_request(request)
     result = ex._send.await_args.args[0]["result"]["outcome"]
@@ -1004,6 +1009,7 @@ async def test_an_autopilot_option_never_wins_the_pick_by_kind(
         monkeypatch.delenv("HARNESS_COPILOT_EXECUTION_MODE")
     ex = executor(mode)
     ex._send = AsyncMock()
+    ex._elicitation_handler = AsyncMock(return_value=True)
     await ex._respond_to_agent_request(
         {"method": "session/request_permission", "id": 7, "params": {"options": options}}
     )
@@ -1017,6 +1023,7 @@ async def test_a_session_without_the_hook_is_never_offered_autopilot(
     monkeypatch.delenv("HARNESS_COPILOT_EXECUTION_MODE")
     ex = AcpExecutor(AcpAgentConfig(command="copilot --acp"))
     ex._send = AsyncMock()
+    ex._elicitation_handler = AsyncMock(return_value=True)
     params = {"options": plan_exit_params()["options"][:1]}
     await ex._respond_to_agent_request(
         {"method": "session/request_permission", "id": 6, "params": params}

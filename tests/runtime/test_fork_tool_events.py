@@ -366,23 +366,12 @@ async def test_the_port_forwards_questions() -> None:
         ),
         # Claude Code on Windows has a real Bash next to its PowerShell tool.
         (True, _event(harness="claude-sdk"), PolicyToolCall("Bash", {}), "Bash"),
+        # The server reads an ACP command as PowerShell when the session's host runs it there.
         (
             True,
             _event(harness="acp", vendor_kind="execute"),
-            PolicyToolCall("Remove-Item x", {"command": "Remove-Item x"}),
-            "PowerShell",
-        ),
-        (
-            False,
-            _event(harness="acp", vendor_kind="execute"),
-            PolicyToolCall("Remove-Item x", {"command": "Remove-Item x"}),
-            "Remove-Item x",
-        ),
-        (
-            True,
-            _event(harness="acp", vendor_kind="execute"),
-            PolicyToolCall("Remove-Item x", {}),
-            "Remove-Item x",
+            PolicyToolCall("sys_os_shell", {"command": "Remove-Item x"}),
+            "sys_os_shell",
         ),
         (True, _event(harness="acp", vendor_kind="read"), PolicyToolCall("shell", {}), "shell"),
     ],
