@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import json
 import os
@@ -178,3 +179,22 @@ def wrap_populate_codex_home_config(original: Callable[..., None]) -> Callable[.
         original(target_dir, source_dir, *args, **kwargs)
 
     return populate
+
+
+def wrap_cleanup_process_cwd(original: Callable[[Any], None]) -> Callable[[Any], None]:
+    """Remove what the upstream delete leaves: read-only files, such as Git packs, on Windows."""
+
+    @functools.wraps(original)
+    def cleanup(self: Any) -> None:
+        home, identity = self._codex_home_dir, self._codex_home_identity
+        original(self)
+        if not IS_WINDOWS or home is None:
+            return
+        from omnigent.native.windows_bridge_cleanup import remove_tree
+
+        with contextlib.suppress(OSError):
+            left = home.lstat()
+            if (left.st_dev, left.st_ino) == identity:
+                remove_tree(home)
+
+    return cleanup

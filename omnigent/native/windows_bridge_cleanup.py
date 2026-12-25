@@ -30,7 +30,7 @@ def _clear_read_only_and_retry(function: Callable[[str], Any], path: str, _error
     function(path)
 
 
-def _remove(target: Path) -> None:
+def remove_tree(target: Path) -> None:
     """Remove *target*; nested links are unlinked, never followed."""
     if target.is_junction():
         os.rmdir(target)
@@ -45,7 +45,7 @@ async def remove_with_retries(
     targets: list[Path],
     *,
     timeout: float | None = None,
-    remove: Callable[[Path], None] = _remove,
+    remove: Callable[[Path], None] = remove_tree,
 ) -> list[Path]:
     """Retry removing *targets* until gone or *timeout* passes; return those that remain.
 
@@ -96,7 +96,7 @@ def _remove_if_still_served(target: Path, session_id: str) -> None:
         from omnigent.inner.native_attachments import attachment_cache_dir
 
         cache_dir = attachment_cache_dir(target)
-        _remove(target)
+        remove_tree(target)
         # The upstream delete keeps the cache while the bridge dir remains, so the
         # retry that finally removes the dir owns the cache removal.
         with contextlib.suppress(OSError):

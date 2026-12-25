@@ -77,6 +77,12 @@ def _router_hook_command(original: Any, module: Any) -> Any:
     return codex_windows.wrap_router_hook_command(original)
 
 
+def _cleanup_process_cwd(original: Any, module: Any) -> Any:
+    from omnigent.inner import codex_windows
+
+    return codex_windows.wrap_cleanup_process_cwd(original)
+
+
 def _populate_codex_home(original: Any, module: Any) -> Any:
     import functools
 
@@ -149,6 +155,12 @@ for _attr, _factory, _fp, _why in (
         _populate_codex_home,
         "e7a53200113d16a1",
         "sync credentials and junction shared dirs where Windows cannot create a symlink",
+    ),
+    (
+        "_CodexAppServerSession._cleanup_process_cwd",
+        _cleanup_process_cwd,
+        "29413d6677be448b",
+        "remove read-only files too, so a closed session leaves no private home behind",
     ),
 ):
     register(Patch(_EXECUTOR, _attr, _factory, _fp, _why))

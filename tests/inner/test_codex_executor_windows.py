@@ -479,3 +479,19 @@ async def test_disabled_mcp_second_early_exit_is_final(signed_disabled_mcp_sessi
     assert caplog.text.count(RELAUNCH_WITHOUT_OVERRIDES_EVENT) == 1
     assert harness.signer.closed
     assert harness.signer.order.count("signer-close") == 1
+
+
+@pytest.mark.windows_only
+def test_a_closed_session_leaves_no_home_with_read_only_files(tmp_path: Path) -> None:
+    session = _CodexAppServerSession(codex_path="codex", cwd=None, env={}, tool_executor=None)
+    home = tmp_path / "omnigent-codex-home-probe"
+    pack = home / ".tmp" / "checkout" / ".git" / "objects" / "pack" / "pack-1.idx"
+    pack.parent.mkdir(parents=True)
+    pack.write_bytes(b"pack")
+    pack.chmod(stat.S_IREAD)
+    session._codex_home_dir = home
+    session._codex_home_identity = (home.lstat().st_dev, home.lstat().st_ino)
+
+    session._cleanup_process_cwd()
+
+    assert not home.exists()

@@ -159,7 +159,9 @@ def share_mcp_login_store(
 
 
 def _prune(shares: dict[str, str], store: CredentialStore, *, keep: str | None = None) -> None:
-    """Delete keys created for private homes that no longer exist.
+    """Delete keys created for private homes that are gone or lost their login store.
+
+    A home whose removal stopped halfway keeps its folder but no longer its ``secrets`` link.
 
     Entries that are not a Codex-shaped account, or are the real home's own, are dropped
     from the record without touching Credential Manager.
@@ -168,7 +170,7 @@ def _prune(shares: dict[str, str], store: CredentialStore, *, keep: str | None =
         if not _ACCOUNT_SHAPE.fullmatch(account) or account == keep:
             del shares[account]
             continue
-        if Path(home).exists():
+        if os.path.lexists(Path(home) / _SECRETS_DIR):
             continue
         try:
             store.CredDelete(_target(account), _CRED_TYPE_GENERIC)

@@ -4231,6 +4231,31 @@ def _keep_the_real_config_out_of_tests() -> None:
 _keep_the_real_config_out_of_tests()
 
 
+class _EmptyCredentialManager:
+    """A Windows Credential Manager without the developer's Codex login, so nothing is shared."""
+
+    def _missing(self, *_args: object) -> None:
+        error = OSError("no such credential in a test")
+        error.winerror = 1168  # type: ignore[attr-defined]
+        raise error
+
+    CredRead = CredWrite = CredDelete = _missing
+
+
+@pytest.fixture(autouse=True)
+def _keep_codex_logins_out_of_the_real_credential_manager(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A test that starts Codex must not leave a login key on the developer's machine."""
+    if os.name != "nt":
+        return
+    from omnigent.inner import codex_windows_mcp_login
+
+    monkeypatch.setattr(codex_windows_mcp_login, "_windows_credentials", _EmptyCredentialManager)
+    record = _SCRATCH_CONFIG.parent / "codex-mcp-login-shares.json"
+    monkeypatch.setattr(codex_windows_mcp_login, "_record_path", lambda: record)
+
+
 @pytest.fixture(autouse=True)
 def _each_test_starts_without_a_config() -> Iterator[None]:
     """Drop what a test wrote in place of the developer's config."""

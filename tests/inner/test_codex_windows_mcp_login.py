@@ -135,6 +135,21 @@ def test_keys_of_deleted_private_homes_are_removed(
     assert json.loads(record.read_text()) == {}
 
 
+def test_the_key_of_a_half_removed_private_home_is_removed(
+    homes: tuple[Path, Path, FakeCredentials], tmp_path: Path
+) -> None:
+    source, private, credentials = homes
+    record = tmp_path / "shares.json"
+    mcp_login.share_mcp_login_store(private, source, credentials=credentials, record_path=record)
+
+    mcp_login.prune_shared_mcp_logins(credentials=credentials, record_path=record)
+    assert _target(private) in credentials.entries
+
+    windows_links.remove_link(private / "secrets")
+    mcp_login.prune_shared_mcp_logins(credentials=credentials, record_path=record)
+    assert list(credentials.entries) == [_target(source)]
+
+
 def test_a_missing_real_key_leaves_the_launch_alone(tmp_path: Path) -> None:
     source, private = tmp_path / "codex", tmp_path / "private"
     (source / "secrets").mkdir(parents=True)

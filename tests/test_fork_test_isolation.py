@@ -78,3 +78,20 @@ def test_the_real_config_is_never_a_tests_config(
     # A path a test chooses itself stays.
     chosen = tmp_path / "chosen" / "config.yaml"
     assert config.global_config_path(chosen) == chosen
+
+
+@pytest.mark.windows_only
+def test_starting_codex_leaves_no_key_in_the_real_credential_manager(tmp_path: Path) -> None:
+    from omnigent.inner import codex_windows_mcp_login
+
+    source, private = tmp_path / "codex", tmp_path / "private"
+    (source / "secrets").mkdir(parents=True)
+    (source / "secrets" / "mcp_oauth.age").write_bytes(b"encrypted")
+    private.mkdir()
+
+    codex_windows_mcp_login.share_mcp_login_store(private, source)
+
+    assert isinstance(
+        codex_windows_mcp_login._windows_credentials(), markers._EmptyCredentialManager
+    )
+    assert not codex_windows_mcp_login._record_path().exists()
