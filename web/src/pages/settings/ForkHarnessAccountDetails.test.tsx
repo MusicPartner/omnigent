@@ -421,6 +421,30 @@ describe("Harnesses grid", () => {
     );
   });
 
+  it("says how to add an ACP agent", () => {
+    hosts = [host({ configured_harnesses: { grok: true } })];
+    renderAt("/settings/harnesses");
+
+    const command = screen.getByText("omni setup", { selector: "code" });
+    expect(command.parentElement).toHaveTextContent(
+      "To add another agent, run omni setup on that machine.",
+    );
+  });
+
+  it.each([
+    ["grok", true],
+    ["acp:my-agent", true],
+    ["acp:copilot-cli", false],
+  ])("says what policies check on the %s card: %s", (harness, noted) => {
+    hosts = [host({ configured_harnesses: { [harness]: true } })];
+    renderAt("/settings/harnesses");
+
+    const note = within(screen.getByTestId(`harness-card-${harness}`)).queryByText(
+      "Policies check only what this agent asks permission for.",
+    );
+    expect(note !== null).toBe(noted);
+  });
+
   it("keeps the native account separator and names the ACP sign-in problem", () => {
     hosts = [
       host({

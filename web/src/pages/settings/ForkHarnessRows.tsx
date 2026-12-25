@@ -74,7 +74,10 @@ export function useHarnessRows(
           alwaysIds: FORK_ACP_ALWAYS_IDS,
         }).map((row) => ({
           ...row,
-          description: row.harness === CLI ? FORK_HARNESS_DESCRIPTIONS[CLI] : "",
+          description:
+            row.harness === CLI
+              ? FORK_HARNESS_DESCRIPTIONS[CLI]
+              : "Policies check only what this agent asks permission for.",
         })),
       ].filter((row) => !curatedOut.has(row.harness)),
     [native, sortedHosts, acpHarnessIds, harnessLabels, curatedOut],
@@ -110,7 +113,8 @@ export function HarnessGrid({
             ACP agents
           </h2>
           <p className="text-sm text-muted-foreground">
-            Coding agents you can run through Omnigent with their own command-line tools.
+            Coding agents you can run through Omnigent with their own command-line tools. To add
+            another agent, run <code>omni setup</code> on that machine.
           </p>
           <div className={className}>{acp.map(children)}</div>
         </section>
@@ -121,7 +125,7 @@ export function HarnessGrid({
 
 /**
  * The card of a row with a version footer, whose buttons can't sit inside the card's link, and
- * of an ACP row, which may have no description to show.
+ * of an ACP row.
  */
 export function HarnessCardFrame({
   entry,
@@ -152,7 +156,7 @@ export function HarnessCardFrame({
     "flex flex-col gap-2 rounded-xl border border-border bg-card p-4 transition-colors";
   // The grid cell wraps the card so search can reveal it; the card still fills the cell's height.
   return (
-    <SettingsItem entry={card} className={cn("grid", entry.kind === "acp" && "[&_p:empty]:hidden")}>
+    <SettingsItem entry={card} className="grid">
       {opensDetail ? (
         // The footer's buttons sit beside the link, not inside it.
         <div
