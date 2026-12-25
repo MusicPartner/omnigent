@@ -27,6 +27,7 @@ from omnigent._fork.copilot_modes import (
 from omnigent.inner import acp_assisted
 from omnigent.inner.acp_copilot_policy_hook import (
     HookUnavailableError,
+    asks_person,
     require_gate,
 )
 from omnigent.inner.copilot_cli_agent import is_copilot_command
@@ -384,7 +385,8 @@ def wrap_response(original: Callable) -> Callable:
             self._config.command
         ):
             _drop_autopilot(self, request.get("params") or {})
-        if request.get("method") != "session/request_permission" or selected(self) != "assisted":
+        reviewed = selected(self) == "assisted" and not asks_person(self)
+        if request.get("method") != "session/request_permission" or not reviewed:
             await original(self, request)
             return
         await acp_assisted.reject_residual(self, request)

@@ -12,7 +12,11 @@ import sys
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
-from omnigent.inner.acp_copilot_policy_hook import GATE_REVIEW_SECONDS, release_executor_lease
+from omnigent.inner.acp_copilot_policy_hook import (
+    GATE_PORT_ENV,
+    GATE_REVIEW_SECONDS,
+    drop_plugin,
+)
 from omnigent.inner.codex_sdk_policy_hook import CodexPolicyGate
 
 if TYPE_CHECKING:
@@ -24,7 +28,7 @@ class AssistedGate(CodexPolicyGate):
 
     def environment(self) -> dict[str, str]:
         return {
-            "OMNIGENT_ACP_GATE_PORT": str(self.port),
+            GATE_PORT_ENV: str(self.port),
             "OMNIGENT_ACP_GATE_TOKEN": self._token,
             "OMNIGENT_ACP_PYTHON": sys.executable,
         }
@@ -101,7 +105,7 @@ def wrap_close(original: Callable) -> Callable:
         try:
             await original(self)
         finally:
-            release_executor_lease(self)
+            drop_plugin(self)
             if gate := getattr(self, "_copilot_gate", None):
                 gate.close()
 

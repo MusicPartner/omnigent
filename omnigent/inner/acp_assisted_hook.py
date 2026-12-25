@@ -12,7 +12,7 @@ def main() -> None:
             {"token": os.environ["OMNIGENT_ACP_GATE_TOKEN"], "payload": json.load(sys.stdin)}
         )
         with socket.create_connection(
-            ("127.0.0.1", int(os.environ["OMNIGENT_ACP_GATE_PORT"])), timeout=5
+            ("127.0.0.1", int(os.environ["OMNIGENT_ACP_POLICY_GATE_PORT"])), timeout=5
         ) as connection:
             # An allow-all ASK waits for the user's card, so the reply has no short limit.
             connection.settimeout(None)

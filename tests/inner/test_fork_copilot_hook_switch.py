@@ -87,6 +87,17 @@ def test_a_stray_git_entry_does_not_hide_the_repository(git_repo: Path, stray: s
         ('// why\n{"disableAllHooks": false,}', False),
         (b"\xef\xbb\xbf" + _ON.encode(), True),
         (b'{"x": "\xff", "disableAllHooks": true}', True),
+        *(
+            (f'{{"disableAllHooks": false, "{key}": true}}', True)
+            for key in ("disable_all_hooks", "DisableAllHooks", "DISABLE_ALL_HOOKS")
+        ),
+        # Copilot, unlike json5, does not end a comment at these two characters.
+        *(
+            (f'//{end}{{}}/*\n{{"disableAllHooks": true}}//*/', True)
+            for end in ("\u2028", "\u2029")
+        ),
+        ("", False),
+        (b"\xef\xbb\xbf \r\n", False),
         # What cannot be parsed is not taken for harmless.
         ('{"disableAllHooks": false', True),
         pytest.param("[" * 100_000, True, id="nested too deeply"),
@@ -136,9 +147,10 @@ def test_only_a_launch_that_relies_on_the_hook_is_refused(
     with pytest.raises(hook.HookUnavailableError, match=re.escape(str(path))) as refused:
         executor._build_spawn_env()
     assert advice in str(refused.value)
-    assert not list(home.rglob("omnigent-ask-all*"))
     path.unlink()
     assert executor._build_spawn_env()[hook.ASK_ALL_ENV] == "1"
+    assert not home.exists()
+    hook.drop_plugin(executor)
 
 
 @pytest.mark.parametrize("relies", [True, False])
@@ -152,12 +164,13 @@ async def test_a_file_that_appears_between_two_turns_refuses_the_second(
     executor = AcpExecutor(AcpAgentConfig(command="copilot --acp"), cwd=str(tmp_path))
     executor._proc = SimpleNamespace(returncode=None)  # type: ignore[assignment]
     if relies:
-        setattr(executor, hook._HOOK_PATH_ATTR, hook.ensure_hook_file(tmp_path / "home"))
+        setattr(executor, hook._PLUGIN_ATTR, hook._write_plugin())
     done = [TurnComplete(response="done")]
     assert [event async for event in run_turn(executor)] == done
 
     path = _write(tmp_path)
     second = [event async for event in run_turn(executor)]
+    hook.drop_plugin(executor)
     if not relies:
         assert second == done
         return

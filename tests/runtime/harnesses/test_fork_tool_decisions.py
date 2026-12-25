@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -53,7 +52,7 @@ async def _acp(executor: AcpExecutor) -> bool:
 
 async def _acp_read_only(executor: AcpExecutor) -> bool:
     """A read the CLI asks about only because the policy hook made it ask."""
-    setattr(executor, acp_hook._HOOK_PATH_ATTR, Path("hook.json"))
+    setattr(executor, acp_hook._PLUGIN_ATTR, SimpleNamespace(name="plugin"))
     call = {"title": f"view: {acp_hook.HOOK_REASON}", "kind": "read", "rawInput": {"path": "a"}}
     return (await executor._decide_permission({"toolCall": call}))[0]
 

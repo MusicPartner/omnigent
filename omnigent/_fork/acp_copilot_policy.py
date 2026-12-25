@@ -79,6 +79,23 @@ register(
 )
 
 
+def _sandbox_launch(original: Any, module: Any) -> Any:
+    from omnigent.inner import acp_copilot_policy_hook
+
+    return acp_copilot_policy_hook.wrap_sandbox_launch(original)
+
+
+register(
+    Patch(
+        _EXECUTOR,
+        "AcpExecutor._sandbox_launch",
+        _sandbox_launch,
+        "c6b5d19c3708efad",
+        "load the Copilot policy hook as a plugin of the session",
+    )
+)
+
+
 def _permission_outcome(original: Any, module: Any) -> Any:
     from omnigent.inner import acp_policy_feedback
 

@@ -66,9 +66,9 @@ async def test_assisted_forces_hook_before_review(
     gate.port = 1234
     ex._copilot_gate = gate
     env = ex._build_spawn_env()
-    assert env[hook.ASK_ALL_ENV] == "1" and env["OMNIGENT_ACP_GATE_PORT"] == "1234"
+    assert env[hook.ASK_ALL_ENV] == "1" and env[hook.GATE_PORT_ENV] == "1234"
     assert "COPILOT_ALLOW_ALL" not in env
-    assert hook.hook_tampering(tmp_path / "hooks" / hook.HOOK_FILE_NAME) is None
+    hook.drop_plugin(ex)
     payload = {"toolName": "edit", "toolArgs": '{"path":"sample.txt"}'}
     assert await gate.decide(payload) is None
     evaluate.assert_awaited_once_with(
@@ -616,46 +616,65 @@ async def test_the_refusal_is_read_after_the_decision_and_answers_one_request() 
     ]
 
 
-def test_waiting_hook_variant_and_tamper_rules(tmp_path: Path) -> None:
-    short, long = hook.hook_file_content(), hook.hook_file_content(wait=True)
-    assert '"timeoutSec": 10' in short and '"timeoutSec": 900' in long
-    path = tmp_path / "hooks" / hook.HOOK_FILE_NAME
-    hook.ensure_hook_file(tmp_path)
-    assert path.read_text(encoding="utf-8") == short
-    hook.ensure_hook_file(tmp_path, wait=True)
-    assert path.read_text(encoding="utf-8") == long
-    # A session without the wait keeps relying on a waiting file; it never rewrites it.
-    hook.ensure_hook_file(tmp_path)
-    assert path.read_text(encoding="utf-8") == long
-    assert hook.hook_tampering(path) is None and hook.hook_tampering(path, wait=True) is None
-    path.write_text(short, encoding="utf-8")
-    assert hook.hook_tampering(path) is None
-    assert "was changed" in hook.hook_tampering(path, wait=True)
-    path.write_text(short.replace("10", "1"), encoding="utf-8")
-    assert "was changed" in hook.hook_tampering(path)
+_HOOKS = '{"hooks": {"%s": [{"type": "command", "bash": "true"}]}}'
 
 
-@pytest.mark.parametrize("mode,wait", [("allow-all", True), ("assisted", True), ("manual", False)])
-def test_executor_checks_the_hook_variant_its_mode_needs(
-    mode: str, wait: bool, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+@pytest.mark.parametrize(
+    ("name", "text", "answers"),
+    [
+        (".github/hooks/r.json", _HOOKS % "preToolUse", True),
+        (".github/hooks/r.json", _HOOKS % "permissionRequest", True),
+        (".github/hooks/r.json", "{", True),
+        (".github/copilot/settings.json", _HOOKS % "PreToolUse", True),
+        (".claude/settings.json", _HOOKS % "PermissionRequest", True),
+        (".claude/settings.json", '{"hookDirectories": ["more"]}', True),
+        (".claude/settings.json", '{"enabledPlugins": {"p@m": true}}', True),
+        # These cannot approve a call, so Copilot's own review stays.
+        (".github/hooks/r.json", _HOOKS % "postToolUse", False),
+        (".claude/settings.json", '{"hooks": {}, "enabledPlugins": {}}', False),
+        ("hooks/r.json", _HOOKS % "preToolUse", False),
+    ],
+)
+@pytest.mark.parametrize("mode", ["assisted", "allow-all"])
+async def test_a_person_decides_where_a_repository_hook_could_approve_an_assisted_call(
+    mode: str,
+    name: str,
+    text: str,
+    answers: bool,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
-    monkeypatch.setenv("COPILOT_HOME", str(tmp_path))
-    monkeypatch.setattr(hook, "opted_in", lambda _: mode == "manual")
-    ex = executor(mode)
-    ex._policy_evaluator = AsyncMock()
-    gate = assisted.AssistedGate(ex)
-    gate.port = 1234
-    ex._copilot_gate = gate
-    ex._build_spawn_env()
-    path = tmp_path / "hooks" / hook.HOOK_FILE_NAME
-    assert path.read_text(encoding="utf-8") == hook.hook_file_content(wait=wait)
-    assert hook._executor_tampering(ex) is None
-    path.write_text(hook.hook_file_content(), encoding="utf-8")
-    assert (hook._executor_tampering(ex) is not None) is wait
+    monkeypatch.setattr(hook, "opted_in", lambda _: False)
+    path = tmp_path / name
+    path.parent.mkdir(parents=True)
+    path.write_text(text, encoding="utf-8")
+    config = AcpAgentConfig(command="copilot --acp", permission_mode=mode)
+    ex = AcpExecutor(config, cwd=str(tmp_path))
+    ex._policy_evaluator = AsyncMock(return_value=SimpleNamespace(action="POLICY_ACTION_ALLOW"))
+    ex._elicitation_handler = AsyncMock(return_value=True)
+    ex._send = AsyncMock()
+    ex._copilot_gate = SimpleNamespace(environment=lambda: {hook.GATE_PORT_ENV: "1"})
+    asks = answers and mode == "assisted"
+    env = ex._build_spawn_env()
+    assert env[hook.ASK_ALL_ENV] == "1" and (hook.GATE_PORT_ENV in env) is not asks
+    if mode == "assisted":
+        call = {**COMMAND, "title": f"bash: {hook.HOOK_REASON}"}
+        options = [
+            {"kind": "allow_once", "optionId": "yes"},
+            {"kind": "reject_once", "optionId": "no"},
+        ]
+        request = {"toolCall": call, "options": options}
+        await ex._respond_to_agent_request(
+            {"method": "session/request_permission", "id": 0, "params": request}
+        )
+        [[message]] = [call.args for call in ex._send.await_args_list]
+        assert message["result"]["outcome"]["optionId"] == ("yes" if asks else "no")
+        assert ex._policy_evaluator.await_count == ex._elicitation_handler.await_count == asks
+    hook.drop_plugin(ex)
 
 
 @pytest.mark.parametrize("execution", ["plan", "autopilot"])
-async def test_manual_session_in_a_non_agent_mode_gets_the_gate_and_a_waiting_hook(
+async def test_manual_session_in_a_non_agent_mode_gets_the_gate(
     execution: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setenv("HARNESS_COPILOT_EXECUTION_MODE", execution)
@@ -669,48 +688,9 @@ async def test_manual_session_in_a_non_agent_mode_gets_the_gate_and_a_waiting_ho
     try:
         started.assert_awaited_once()
         env = ex._build_spawn_env()
-        assert env["OMNIGENT_ACP_GATE_PORT"] == str(ex._copilot_gate.port)
-        path = tmp_path / "hooks" / hook.HOOK_FILE_NAME
-        assert path.read_text(encoding="utf-8") == hook.hook_file_content(wait=True)
+        assert env[hook.GATE_PORT_ENV] == str(ex._copilot_gate.port)
     finally:
-        ex._copilot_gate.close()
-
-
-def spawn_env_of(mode: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AcpExecutor:
-    monkeypatch.setenv("COPILOT_HOME", str(tmp_path))
-    monkeypatch.setattr(hook, "opted_in", lambda _: False)
-    ex = executor(mode)
-    ex._policy_evaluator = AsyncMock()
-    if cli_modes.gated(ex):
-        gate = assisted.AssistedGate(ex)
-        gate.port = 1234
-        ex._copilot_gate = gate
-    ex._build_spawn_env()
-    return ex
-
-
-async def test_an_ungated_spawn_leaves_the_hook_file_a_live_session_relies_on(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    path = tmp_path / "hooks" / hook.HOOK_FILE_NAME
-    gated = spawn_env_of("allow-all", tmp_path, monkeypatch)
-    assert path.is_file()
-    spawn_env_of("manual", tmp_path, monkeypatch)
-    assert path.is_file() and hook.hook_tampering(path, wait=True) is None
-    # A mark left by a process that is gone does not keep the file.
-    stale = path.with_name(f"{hook.LEASE_PREFIX}999999999-stale")
-    stale.write_text("", encoding="utf-8")
-    await assisted.wrap_close(AsyncMock())(gated)
-    spawn_env_of("manual", tmp_path, monkeypatch)
-    assert not path.exists() and not stale.exists()
-
-
-async def test_a_gated_session_stops_when_its_hook_file_is_gone(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    gated = spawn_env_of("assisted", tmp_path, monkeypatch)
-    (tmp_path / "hooks" / hook.HOOK_FILE_NAME).unlink()
-    assert "was deleted" in hook._executor_tampering(gated)
+        await assisted.wrap_close(AsyncMock())(ex)
 
 
 @pytest.mark.parametrize("failure", ["parked evaluator", "slow card", "card error"])
@@ -737,54 +717,6 @@ async def test_the_gate_denies_before_the_hook_gives_up(
     output = await assisted.AssistedGate(ex).decide({"toolName": "bash", "toolArgs": "{}"})
     assert output["permissionDecision"] == "deny"
     assert hook.GATE_REVIEW_SECONDS < hook._HOOK_WAIT_SECONDS
-
-
-async def test_the_lease_is_taken_before_the_hook_file_is_written(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """A sibling that removes the file the moment it is written finds the session's lease."""
-    path = tmp_path / "hooks" / hook.HOOK_FILE_NAME
-    leases_at_write: list[int] = []
-    write = hook.ensure_hook_file
-
-    def write_then_sibling_removes(home: Path | None = None, wait: bool = False) -> Path | None:
-        leases_at_write.append(len(list((tmp_path / "hooks").glob(f"{hook.LEASE_PREFIX}*"))))
-        written = write(home, wait)
-        hook.remove_hook_file(tmp_path)
-        return written
-
-    monkeypatch.setattr(hook, "ensure_hook_file", write_then_sibling_removes)
-    spawn_env_of("allow-all", tmp_path, monkeypatch)
-    assert leases_at_write == [1] and path.is_file()
-
-
-async def test_a_respawn_holds_its_new_lease_before_dropping_the_old_one(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    ex = spawn_env_of("allow-all", tmp_path, monkeypatch)
-    held_at_release: list[int] = []
-    release = hook.release_hook_file
-
-    def spy(lease: Path | None) -> None:
-        held_at_release.append(len(list((tmp_path / "hooks").glob(f"{hook.LEASE_PREFIX}*"))))
-        release(lease)
-
-    monkeypatch.setattr(hook, "release_hook_file", spy)
-    ex._build_spawn_env()
-    assert held_at_release == [2]
-    assert len(list((tmp_path / "hooks").glob(f"{hook.LEASE_PREFIX}*"))) == 1
-
-
-async def test_a_spawn_that_cannot_write_its_hook_leaves_no_lease(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    monkeypatch.setenv("COPILOT_HOME", str(tmp_path))
-    monkeypatch.setattr(hook, "opted_in", lambda _: False)
-    ex = executor("allow-all")
-    ex._copilot_gate = assisted.AssistedGate(ex)
-    with pytest.raises(hook.HookUnavailableError, match="evaluator"):
-        ex._build_spawn_env()
-    assert not list((tmp_path / "hooks").glob(f"{hook.LEASE_PREFIX}*"))
 
 
 @pytest.mark.parametrize("mode", ["manual", "allow-all"])

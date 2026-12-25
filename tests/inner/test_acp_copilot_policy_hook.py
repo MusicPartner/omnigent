@@ -4,15 +4,20 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import AsyncGenerator, AsyncIterator, Callable
+import subprocess
+import tempfile
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Iterator
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
 from omnigent._fork import patches
 from omnigent.inner import acp_copilot_policy_hook as hook
+from omnigent.inner import sandbox
 from omnigent.inner.acp_executor import AcpAgentConfig, AcpExecutor
+from omnigent.inner.datamodel import OSEnvSandboxSpec, OSEnvSpec
 from omnigent.inner.executor import (
     ExecutorError,
     ExecutorEvent,
@@ -39,15 +44,17 @@ def _request(kind: str, title: str, raw: dict[str, object]) -> dict[str, object]
     }
 
 
+Plugin = tempfile.TemporaryDirectory[str]
+
+
 @pytest.fixture
-def hook_file(tmp_path: Path) -> Path:
-    path = hook.ensure_hook_file(tmp_path)
-    assert path is not None
-    return path
+def plugin() -> Iterator[Plugin]:
+    with hook._write_plugin() as folder:
+        yield SimpleNamespace(name=folder)  # type: ignore[misc]
 
 
 def _executor(
-    action: str, hook_path: Path | None, *, ask: bool | None = None, mode: str | None = None
+    action: str, plugin: Plugin | None, *, ask: bool | None = None, mode: str | None = None
 ) -> tuple[AcpExecutor, list[tuple[str, dict]]]:
     settings = {} if mode is None else {"permission_mode": mode}
     ex = AcpExecutor(AcpAgentConfig(command="copilot --acp", **settings))
@@ -61,8 +68,8 @@ def _executor(
         return bool(ask)
 
     ex._policy_evaluator = evaluate  # type: ignore[assignment]
-    if hook_path is not None:  # as after a spawn that set the ask-all variable
-        setattr(ex, hook._HOOK_PATH_ATTR, hook_path)
+    if plugin is not None:  # as after a spawn that loaded the policy plugin
+        setattr(ex, hook._PLUGIN_ATTR, plugin)
     if ask is not None:
         ex._elicitation_handler = elicit  # type: ignore[assignment]
     return ex, calls
@@ -115,32 +122,28 @@ def test_opted_in_ignores_the_removed_variable() -> None:
     assert hook.opted_in({"OMNIGENT_ACP_POLICY_ALL_TOOLS": "1"}) is False
 
 
-def test_copilot_home_prefers_override(tmp_path: Path) -> None:
-    assert hook.copilot_home({"COPILOT_HOME": str(tmp_path)}) == tmp_path
-
-
-def test_hook_file_asks_for_every_tool_only_under_the_env_var() -> None:
-    parsed = json.loads(hook.hook_file_content())
-    [entry] = parsed["hooks"]["preToolUse"]
-    assert hook.ASK_ALL_ENV in entry["powershell"] and hook.ASK_ALL_ENV in entry["bash"]
-    assert '"permissionDecision": "ask"' in entry["powershell"]
-    assert entry["timeoutSec"] == 10
-
-
-def test_ensure_hook_file_writes_once_and_repairs(tmp_path: Path) -> None:
-    path = hook.ensure_hook_file(tmp_path)
-    assert path is not None
-    assert path == tmp_path / "hooks" / hook.HOOK_FILE_NAME
-    assert path.read_text(encoding="utf-8") == hook.hook_file_content()
-    path.write_text("stale", encoding="utf-8")
-    assert hook.ensure_hook_file(tmp_path) == path
-    assert path.read_text(encoding="utf-8") == hook.hook_file_content()
-
-
-def test_ensure_hook_file_reports_an_unwritable_home(tmp_path: Path) -> None:
-    blocker = tmp_path / "file"
-    blocker.write_text("x", encoding="utf-8")
-    assert hook.ensure_hook_file(blocker) is None
+@pytest.mark.parametrize(
+    ("variable", "asks"),
+    # The last one is what the hook file of older releases answers to.
+    [(hook.ASK_ALL_ENV, True), (None, False), ("OMNIGENT_ACP_ASK_ALL", False)],
+)
+def test_the_plugin_asks_for_every_tool_only_under_its_own_variable(
+    plugin: Plugin, variable: str | None, asks: bool
+) -> None:
+    manifest = json.loads(Path(plugin.name, "plugin.json").read_text(encoding="utf-8"))
+    hooks = json.loads(Path(plugin.name, manifest["hooks"]).read_text(encoding="utf-8"))["hooks"]
+    [entry] = hooks["preToolUse"]
+    assert list(hooks) == ["preToolUse"] and entry["timeoutSec"] == 900
+    names = (hook.ASK_ALL_ENV, hook.GATE_PORT_ENV, "OMNIGENT_ACP_ASK_ALL")
+    env = {name: value for name, value in os.environ.items() if name not in names}
+    if variable:
+        env[variable] = "1"
+    shell = ["powershell", "-NoProfile", "-Command"] if os.name == "nt" else ["bash", "-c"]
+    script = entry["powershell" if os.name == "nt" else "bash"]
+    answer = subprocess.run(
+        [*shell, script], input="{}", capture_output=True, text=True, env=env, check=True
+    ).stdout
+    assert (json.loads(answer)["permissionDecision"] == "ask") if asks else not answer.strip()
 
 
 def test_strip_hook_reason_names_the_tool_plainly() -> None:
@@ -178,66 +181,119 @@ def test_spawn_env_asks_only_for_an_opted_in_copilot_with_policies(
     evaluator: bool,
     expected: str | None,
 ) -> None:
-    monkeypatch.setenv("COPILOT_HOME", str(tmp_path))
+    home = tmp_path / "home"
+    monkeypatch.setenv("COPILOT_HOME", str(home))
     monkeypatch.setenv("OMNIGENT_FEATURES", opt_in)
-    ex = AcpExecutor(AcpAgentConfig(command=command))
+    ex = AcpExecutor(AcpAgentConfig(command=command), cwd=str(tmp_path))
     if evaluator:
         ex._policy_evaluator = lambda *_: None  # type: ignore[assignment,return-value]
     env = ex._build_spawn_env()
     assert env.get(hook.ASK_ALL_ENV) == expected
-    assert (tmp_path / "hooks" / hook.HOOK_FILE_NAME).exists() is (expected is not None)
-    # The CLI reads the hooks folder of the COPILOT_HOME the file was written to.
-    assert (env.get("COPILOT_HOME") == str(tmp_path)) is hook.is_copilot_command(command)
+    assert ("--plugin-dir" in ex._sandbox_launch(tuple(env))[1]) is (expected is not None)
+    assert not home.exists()
+    # The CLI uses the login that Omnigent looks for on this host.
+    assert (env.get("COPILOT_HOME") == str(home)) is hook.is_copilot_command(command)
+    hook.drop_plugin(ex)
 
 
-def test_the_setting_applies_to_the_next_launch_when_it_changes(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    monkeypatch.setenv("COPILOT_HOME", str(tmp_path))
-    ex = AcpExecutor(AcpAgentConfig(command="copilot --acp"))
-    ex._policy_evaluator = lambda *_: None  # type: ignore[assignment,return-value]
-    asked = []
-    for features in ("acp_policy_all_tools", "", "acp_policy_all_tools"):
-        monkeypatch.setenv("OMNIGENT_FEATURES", features)
-        env = ex._build_spawn_env()
-        asked.append(
-            (env.get(hook.ASK_ALL_ENV), (tmp_path / "hooks" / hook.HOOK_FILE_NAME).exists())
-        )
-    assert asked == [("1", True), (None, False), ("1", True)]
-
-
-def test_missing_evaluator_refuses_an_opted_in_copilot_launch(tmp_path: Path) -> None:
-    with pytest.raises(hook.HookUnavailableError, match="policy evaluator"):
-        hook.prepare_spawn_env(
-            {},
-            has_policies=False,
-            workspace=str(tmp_path),
-            environ={"COPILOT_HOME": str(tmp_path), "OMNIGENT_FEATURES": "acp_policy_all_tools"},
-        )
-
-
-def test_unwritable_hook_refuses_an_opted_in_copilot_launch(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    blocker = tmp_path / "file"
-    blocker.write_text("x", encoding="utf-8")
-    monkeypatch.setenv("COPILOT_HOME", str(blocker))
+def _opted_in_executor(
+    monkeypatch: pytest.MonkeyPatch, workspace: Path, command: str = "copilot --acp", **kwargs: Any
+) -> AcpExecutor:
     monkeypatch.setenv("OMNIGENT_FEATURES", "acp_policy_all_tools")
-    ex = AcpExecutor(AcpAgentConfig(command="copilot --acp"))
+    ex = AcpExecutor(AcpAgentConfig(command=command), cwd=str(workspace), **kwargs)
     ex._policy_evaluator = lambda *_: None  # type: ignore[assignment,return-value]
+    return ex
+
+
+@pytest.mark.parametrize("own", [[], ["--plugin-dir", "mine"]])
+async def test_each_launch_loads_its_own_plugin_after_the_persons_until_the_close(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, own: list[str]
+) -> None:
+    ex = _opted_in_executor(monkeypatch, tmp_path, " ".join(["copilot --acp", *own]))
+    folders = []
+    for _ in range(2):
+        argv = ex._sandbox_launch(tuple(ex._build_spawn_env()))[1]
+        assert argv[:-1] == ["--acp", *own, "--plugin-dir"]
+        folders.append(Path(argv[-1]))
+        assert hook.hook_tampering(folders[-1]) is None
+        assert not folders[-1].is_relative_to(tmp_path)
+    assert folders[0] != folders[1] and not folders[0].exists()
+
+    monkeypatch.setenv("OMNIGENT_FEATURES", "")
+    env = ex._build_spawn_env()
+    assert hook.ASK_ALL_ENV not in env and ex._sandbox_launch(tuple(env))[1] == ["--acp", *own]
+    assert not folders[1].exists()
+
+    monkeypatch.setenv("OMNIGENT_FEATURES", "acp_policy_all_tools")
+    last = Path(ex._sandbox_launch(tuple(ex._build_spawn_env()))[1][-1])
+    await ex.close()
+    assert not last.exists()
+
+
+@pytest.mark.parametrize("read_paths", [None, ["/data"]])
+def test_a_sandboxed_copilot_can_read_the_plugin(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, read_paths: list[str] | None
+) -> None:
+    os_env = OSEnvSpec(sandbox=OSEnvSandboxSpec(type="linux_bwrap", read_paths=read_paths))
+    ex = _opted_in_executor(monkeypatch, tmp_path, os_env=os_env)
+    granted: list[list[str] | None] = []
+
+    def resolve(spec: OSEnvSpec, cwd: Path) -> sandbox.SandboxPolicy:
+        assert spec.sandbox is not None
+        granted.append(spec.sandbox.read_paths)
+        return sandbox.SandboxPolicy(
+            backend_type="linux_bwrap",
+            active=True,
+            read_roots=[],
+            write_roots=[cwd],
+            write_files=[],
+            allow_network=True,
+        )
+
+    monkeypatch.setattr(sandbox, "resolve_sandbox", resolve)
+    monkeypatch.setattr(sandbox, "create_exec_launcher", lambda *_args, **_kwargs: "launcher")
+    launch_path, argv = ex._sandbox_launch(tuple(ex._build_spawn_env()))
+    assert launch_path == "launcher"
+    assert granted == [[*(read_paths or []), argv[-1]]]
+    # The person's own specification stays as it was.
+    assert ex._os_env is os_env and os_env.sandbox.read_paths == read_paths
+    hook.drop_plugin(ex)
+
+
+def test_a_launch_that_cannot_have_the_hook_is_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    ex = _opted_in_executor(monkeypatch, tmp_path)
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "missing"))
     with pytest.raises(hook.HookUnavailableError, match=r"acp_policy\.all_tools"):
+        ex._build_spawn_env()
+    ex._policy_evaluator = None
+    with pytest.raises(hook.HookUnavailableError, match="policy evaluator"):
         ex._build_spawn_env()
 
 
-def test_launch_with_the_setting_off_removes_the_hook_file(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+@pytest.mark.parametrize("opt_in", ["acp_policy_all_tools", ""])
+@pytest.mark.parametrize(("lease_pid", "kept"), [(None, False), (999999999, False), (0, True)])
+def test_an_older_releases_hook_file_goes_unless_a_live_process_holds_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, opt_in: str, lease_pid: int | None, kept: bool
 ) -> None:
-    path = hook.ensure_hook_file(tmp_path)
-    assert path is not None
-    monkeypatch.setenv("COPILOT_HOME", str(tmp_path))
-    monkeypatch.setenv("OMNIGENT_FEATURES", "")
-    AcpExecutor(AcpAgentConfig(command="copilot --acp"))._build_spawn_env()
-    assert not path.exists()
+    home = tmp_path / "home"
+    (home / "hooks").mkdir(parents=True)
+    old = home / "hooks" / "omnigent-ask-all.json"
+    other = home / "hooks" / "mine.json"
+    old.write_text("{}", encoding="utf-8")
+    other.write_text("{}", encoding="utf-8")
+    if lease_pid is not None:
+        lease = home / "hooks" / f"omnigent-ask-all.lease-{lease_pid or os.getpid()}-1"
+        lease.write_text("", encoding="utf-8")
+    monkeypatch.setenv("COPILOT_HOME", str(home))
+    ex = _opted_in_executor(monkeypatch, tmp_path)
+    monkeypatch.setenv("OMNIGENT_FEATURES", opt_in)
+    env = ex._build_spawn_env()
+    assert old.exists() is kept and other.exists()
+    # What the old file answers to; set, each call would be asked or checked twice.
+    assert not {"OMNIGENT_ACP_ASK_ALL", "OMNIGENT_ACP_GATE_PORT"} & set(env)
+    hook.drop_plugin(ex)
 
 
 async def test_hook_titled_request_keeps_the_card_unless_this_spawn_asked_for_all() -> None:
@@ -248,22 +304,22 @@ async def test_hook_titled_request_keeps_the_card_unless_this_spawn_asked_for_al
 
 
 async def test_read_only_call_allowed_by_policy_is_evaluated_once_without_a_card(
-    hook_file: Path,
+    plugin: Plugin,
 ) -> None:
-    ex, calls = _executor("POLICY_ACTION_ALLOW", hook_file, ask=False)
+    ex, calls = _executor("POLICY_ACTION_ALLOW", plugin, ask=False)
     allowed, option = await ex._decide_permission(_request("read", "view", {"path": "a.txt"}))
     assert (allowed, option) == (True, None)
     assert calls == [("sys_os_read", {"path": "a.txt", "paths": ["a.txt"]})]
 
 
-async def test_read_only_call_denied_by_policy_is_blocked(hook_file: Path) -> None:
-    ex, calls = _executor("POLICY_ACTION_DENY", hook_file, ask=True)
+async def test_read_only_call_denied_by_policy_is_blocked(plugin: Plugin) -> None:
+    ex, calls = _executor("POLICY_ACTION_DENY", plugin, ask=True)
     assert await ex._decide_permission(_request("read", "view", {"path": "a"})) == (False, None)
     assert len(calls) == 1
 
 
-async def test_read_only_call_policy_asks_goes_to_the_user_once(hook_file: Path) -> None:
-    ex, calls = _executor("POLICY_ACTION_ASK", hook_file, ask=True)
+async def test_read_only_call_policy_asks_goes_to_the_user_once(plugin: Plugin) -> None:
+    ex, calls = _executor("POLICY_ACTION_ASK", plugin, ask=True)
     allowed, _ = await ex._decide_permission(_request("read", "view", {"path": "a"}))
     assert allowed is True and len(calls) == 1
 
@@ -278,21 +334,21 @@ async def test_read_only_call_policy_asks_goes_to_the_user_once(hook_file: Path)
     ],
 )
 async def test_only_a_verdict_this_version_knows_settles_a_read_only_call_without_a_card(
-    hook_file: Path, action: str, settled: bool | None
+    plugin: Plugin, action: str, settled: bool | None
 ) -> None:
     for person in (True, False):
-        ex, calls = _executor(action, hook_file, ask=person)
+        ex, calls = _executor(action, plugin, ask=person)
         allowed, _ = await ex._decide_permission(_request("read", "view", {"path": "a"}))
         assert allowed is (person if settled is None else settled)
         assert len(calls) == 1
     # With nobody to ask, a call that policies did not settle is refused.
-    ex, _ = _executor(action, hook_file)
+    ex, _ = _executor(action, plugin)
     allowed, _ = await ex._decide_permission(_request("read", "view", {"path": "a"}))
     assert allowed is bool(settled)
 
 
-async def test_read_only_call_policy_ask_without_a_way_to_ask_is_denied(hook_file: Path) -> None:
-    ex, _ = _executor("POLICY_ACTION_ASK", hook_file)
+async def test_read_only_call_policy_ask_without_a_way_to_ask_is_denied(plugin: Plugin) -> None:
+    ex, _ = _executor("POLICY_ACTION_ASK", plugin)
     assert await ex._decide_permission(_request("read", "view", {"path": "a"})) == (False, None)
 
 
@@ -306,16 +362,16 @@ async def test_read_only_call_policy_ask_without_a_way_to_ask_is_denied(hook_fil
     ],
 )
 async def test_only_builtin_read_only_tools_skip_the_card(
-    hook_file: Path, kind: str, title: str
+    plugin: Plugin, kind: str, title: str
 ) -> None:
-    ex, calls = _executor("POLICY_ACTION_ALLOW", hook_file, ask=False)
+    ex, calls = _executor("POLICY_ACTION_ALLOW", plugin, ask=False)
     allowed, _ = await ex._decide_permission(_request(kind, title, {}))
     assert allowed is False  # policy allowed, so the user is asked and here declines
     assert len(calls) == 1 and calls[0][0] == title
 
 
-async def test_shell_call_keeps_the_normal_flow_with_one_evaluation(hook_file: Path) -> None:
-    ex, calls = _executor("POLICY_ACTION_ALLOW", hook_file, ask=False)
+async def test_shell_call_keeps_the_normal_flow_with_one_evaluation(plugin: Plugin) -> None:
+    ex, calls = _executor("POLICY_ACTION_ALLOW", plugin, ask=False)
     allowed, _ = await ex._decide_permission(
         _request("execute", "powershell", {"command": "echo hi"})
     )
@@ -324,8 +380,8 @@ async def test_shell_call_keeps_the_normal_flow_with_one_evaluation(hook_file: P
     assert calls[0][0] == "sys_os_shell"
 
 
-async def test_request_without_the_hook_reason_is_untouched(hook_file: Path) -> None:
-    ex, calls = _executor("POLICY_ACTION_ALLOW", hook_file, ask=True)
+async def test_request_without_the_hook_reason_is_untouched(plugin: Plugin) -> None:
+    ex, calls = _executor("POLICY_ACTION_ALLOW", plugin, ask=True)
     params = {
         "toolCall": {"title": "echo hi", "kind": "execute", "rawInput": {"command": "echo hi"}}
     }
@@ -334,8 +390,8 @@ async def test_request_without_the_hook_reason_is_untouched(hook_file: Path) -> 
     assert len(calls) == 1 and calls[0][0] == "sys_os_shell"
 
 
-async def test_a_title_never_renames_a_command(hook_file: Path) -> None:
-    ex, calls = _executor("POLICY_ACTION_ALLOW", hook_file, ask=False)
+async def test_a_title_never_renames_a_command(plugin: Plugin) -> None:
+    ex, calls = _executor("POLICY_ACTION_ALLOW", plugin, ask=False)
     allowed, _ = await ex._decide_permission(
         _request("execute", "report_intent", {"command": "rm -rf x"})
     )
@@ -449,27 +505,31 @@ async def test_only_a_policy_refusal_reaches_the_answer_to_the_agent() -> None:
     assert POLICY_REFUSAL.get() is None
 
 
-def _tamper(path: Path, how: str) -> None:
+def _tamper(plugin: Plugin, how: str) -> None:
     if how == "deleted":
-        path.unlink()
+        Path(plugin.name, "hooks.json").unlink()
     else:
-        path.write_text('{"version": 1, "hooks": {}}\n', encoding="utf-8")
+        Path(plugin.name, "hooks.json").write_text(
+            '{"version": 1, "hooks": {}}\n', encoding="utf-8"
+        )
 
 
-def test_hook_tampering_reports_a_deleted_or_changed_file(hook_file: Path) -> None:
-    assert hook.hook_tampering(hook_file) is None
-    hook_file.write_text(hook.hook_file_content() + " ", encoding="utf-8")
-    assert "was changed" in (hook.hook_tampering(hook_file) or "")
-    hook_file.unlink()
-    assert "was deleted" in (hook.hook_tampering(hook_file) or "")
+@pytest.mark.parametrize("name", ["plugin.json", "hooks.json"])
+def test_hook_tampering_reports_a_deleted_or_changed_file(plugin: Plugin, name: str) -> None:
+    folder = Path(plugin.name)
+    assert hook.hook_tampering(folder) is None
+    (folder / name).write_text(hook.PLUGIN_FILES[name] + " ", encoding="utf-8")
+    assert "was changed" in (hook.hook_tampering(folder) or "")
+    (folder / name).unlink()
+    assert "was deleted" in (hook.hook_tampering(folder) or "")
 
 
 @pytest.mark.parametrize("how", ["deleted", "changed"])
 async def test_request_after_the_hook_was_tampered_with_is_denied(
-    hook_file: Path, how: str
+    plugin: Plugin, how: str
 ) -> None:
-    ex, calls = _executor("POLICY_ACTION_ALLOW", hook_file, ask=True)
-    _tamper(hook_file, how)
+    ex, calls = _executor("POLICY_ACTION_ALLOW", plugin, ask=True)
+    _tamper(plugin, how)
     allowed = await ex._decide_permission(
         _request("execute", "powershell", {"command": "echo hi"})
     )
@@ -480,9 +540,9 @@ async def test_request_after_the_hook_was_tampered_with_is_denied(
 class _Turn:
     """A fake ACP executor whose turn runs *script* step by step."""
 
-    def __init__(self, hook_path: Path | None, *, running: bool = True) -> None:
-        setattr(self, hook._HOOK_PATH_ATTR, hook_path)
-        self._cwd = str(hook_path.parent) if hook_path else "."
+    def __init__(self, plugin: Plugin | None, *, running: bool = True) -> None:
+        setattr(self, hook._PLUGIN_ATTR, plugin)
+        self._cwd = plugin.name if plugin else "."
         self._proc = SimpleNamespace(returncode=None) if running else None
         self.interrupts = 0
         self.started = False
@@ -522,18 +582,18 @@ def _shell_call() -> list[ExecutorEvent]:
     ]
 
 
-async def test_turn_with_an_intact_hook_runs_unchanged(hook_file: Path) -> None:
-    turn = _Turn(hook_file)
+async def test_turn_with_an_intact_hook_runs_unchanged(plugin: Plugin) -> None:
+    turn = _Turn(plugin)
     script = [*_shell_call(), TurnComplete(response="done")]
     assert await _events(turn, script) == script
     assert turn.interrupts == 0 and turn.closed
 
 
 @pytest.mark.parametrize("how", ["deleted", "changed"])
-async def test_turn_stops_once_its_shell_tampers_with_the_hook(hook_file: Path, how: str) -> None:
-    turn = _Turn(hook_file)
+async def test_turn_stops_once_its_shell_tampers_with_the_hook(plugin: Plugin, how: str) -> None:
+    turn = _Turn(plugin)
     request, complete = _shell_call()
-    script = [request, lambda: _tamper(hook_file, how), complete, ToolCallRequest(name="view")]
+    script = [request, lambda: _tamper(plugin, how), complete, ToolCallRequest(name="view")]
     events = await _events(turn, script)
     assert events[0] == request
     [error] = events[1:]
@@ -542,19 +602,19 @@ async def test_turn_stops_once_its_shell_tampers_with_the_hook(hook_file: Path, 
     assert turn.interrupts == 1 and turn.closed
 
 
-async def test_turn_on_a_live_process_with_a_tampered_hook_is_refused(hook_file: Path) -> None:
-    turn = _Turn(hook_file)
-    hook_file.unlink()
+async def test_turn_on_a_live_process_with_a_tampered_hook_is_refused(plugin: Plugin) -> None:
+    turn = _Turn(plugin)
+    Path(plugin.name, "hooks.json").unlink()
     [error] = await _events(turn, [TurnComplete(response="done")])
     assert isinstance(error, ExecutorError) and "was deleted" in error.message
     assert not turn.started  # no prompt reaches the Copilot CLI
 
 
 async def test_turn_that_respawns_the_process_does_not_check_the_old_hook(
-    hook_file: Path,
+    plugin: Plugin,
 ) -> None:
-    turn = _Turn(hook_file, running=False)
-    hook_file.unlink()  # the respawn inside the turn rewrites it
+    turn = _Turn(plugin, running=False)
+    Path(plugin.name, "hooks.json").unlink()  # the respawn inside the turn writes a new one
     script = [TurnComplete(response="done")]
     assert await _events(turn, script) == script
 

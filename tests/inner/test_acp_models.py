@@ -178,18 +178,16 @@ async def test_handler_serves_acp_rows_and_falls_back(monkeypatch: pytest.Monkey
     _cleanup_host(host)
 
 
-def test_listing_copilot_models_needs_no_policy_and_leaves_the_hook_file(
+def test_listing_copilot_models_needs_no_policy_and_no_hook(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    hook = acp_copilot_policy_hook.ensure_hook_file(tmp_path, False)
-    assert hook is not None
     monkeypatch.setenv("COPILOT_HOME", str(tmp_path))
     config = AcpAgentConfig(command="copilot --acp")
     for features in ("acp_policy_all_tools", ""):
         monkeypatch.setenv("OMNIGENT_FEATURES", features)
         env = acp_models._probe_executor_class()(config)._build_spawn_env()
         assert env["COPILOT_HOME"] == str(tmp_path)
-        assert hook.is_file()
+        assert acp_copilot_policy_hook.ASK_ALL_ENV not in env
 
     other = acp_models._probe_executor_class()(AcpAgentConfig(command="other-agent --acp"))
     assert "COPILOT_HOME" not in other._build_spawn_env()

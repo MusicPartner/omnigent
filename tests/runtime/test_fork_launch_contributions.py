@@ -423,39 +423,8 @@ def test_the_acp_agent_env_composes_connection_privacy_and_hook(
     if copilot and hook_on:
         expected[hook.ASK_ALL_ENV] = "1"
     assert env == expected
-    hook_file = tmp_path / "hooks" / hook.HOOK_FILE_NAME
-    assert getattr(executor, hook._HOOK_PATH_ATTR) == (hook_file if copilot and hook_on else None)
-    assert hook_file.exists() is (copilot and hook_on)
-
-
-def test_a_gated_copilot_spawn_holds_its_lease_before_the_previous_one_is_released(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    monkeypatch.setenv("COPILOT_HOME", str(tmp_path))
-    config = AcpAgentConfig(command="copilot --acp", permission_mode="assisted")
-    executor = AcpExecutor(config)
-    executor._policy_evaluator = lambda *_: None  # type: ignore[assignment,return-value]
-    executor._copilot_gate = SimpleNamespace(environment=lambda: {"OMNIGENT_ACP_GATE_PORT": "1"})
-    leases = lambda: sorted(  # noqa: E731
-        path.name for path in (tmp_path / "hooks").glob(f"{hook.LEASE_PREFIX}*")
-    )
-    held_while_writing: list[list[str]] = []
-    write_hook_file = hook.prepare_spawn_env
-
-    def spy(*args: Any, **kwargs: Any) -> Any:
-        held_while_writing.append(leases())
-        return write_hook_file(*args, **kwargs)
-
-    monkeypatch.setattr(hook, "prepare_spawn_env", spy)
-
-    executor._build_spawn_env()
-    (first,) = leases()
-    executor._build_spawn_env()
-
-    (second,) = leases()
-    assert second != first
-    assert held_while_writing == [[first], sorted([first, second])]
-    assert getattr(executor, hook._HOOK_LEASE_ATTR).name == second
+    assert ("--plugin-dir" in executor._sandbox_launch(tuple(env))[1]) is (copilot and hook_on)
+    hook.drop_plugin(executor)
 
 
 @pytest.mark.parametrize("windows", [False, True], ids=["posix", "windows"])
