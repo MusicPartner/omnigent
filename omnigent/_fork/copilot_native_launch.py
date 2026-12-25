@@ -1,15 +1,17 @@
 """Compose the native Copilot terminal launch and its capability row from fork features.
 
 Upstream builds the launch inline and passes no environment, so the terminal registry is
-where features add to it: each registers a launch contributor for ``NATIVE_SESSION``. A
-feature that makes a declared capability untrue calls :func:`replace_capabilities` while its
-topic imports, before any module reads the table.
+where features add to it: each registers a launch contributor for ``NATIVE_SESSION``, and with
+:func:`prepare_launch` a step that needs the agent spec or the server. A feature that makes a
+declared capability untrue calls :func:`replace_capabilities` while its topic imports, before
+any module reads the table.
 """
 
 from __future__ import annotations
 
 import dataclasses
 import functools
+from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
 from omnigent._fork.patches import Patch, register
@@ -29,11 +31,20 @@ if TYPE_CHECKING:
 HARNESS = "copilot-native"
 _NO_AUTO_UPDATE = "--no-auto-update"
 _replaced_capabilities: dict[str, object] = {}
+_preparations: list[Callable[[str, Any, Any], Awaitable[None]]] = []
 
 
 def replace_capabilities(**fields: object) -> None:
     """Replace *fields* of the harness's declared ``HarnessCapabilities``."""
     _replaced_capabilities.update(fields)
+
+
+def prepare_launch(step: Callable[[str, Any, Any], Awaitable[None]]) -> None:
+    """Await *step* before each launch, for what a contributor cannot fetch itself.
+
+    It gets the session id, the server client and the session's resolved agent spec.
+    """
+    _preparations.append(step)
 
 
 # The ``permissionRequest`` hook of the approval plugin shows Copilot's questions as web cards.
@@ -91,6 +102,8 @@ def _auto_create_copilot_terminal(original: Any, module: Any) -> Any:  # noqa: A
     @functools.wraps(original)
     async def create(session_id: str, *args: Any, server_client: Any, **kwargs: Any) -> Any:
         await launch_contributions.session_labels_ready(session_id, server_client)
+        for step in _preparations:
+            await step(session_id, server_client, kwargs.get("agent_spec"))
         return await original(session_id, *args, server_client=server_client, **kwargs)
 
     return create
@@ -122,7 +135,7 @@ register(
         "_auto_create_copilot_terminal",
         _auto_create_copilot_terminal,
         "a39bd663add228a2",
-        "a native Copilot launch without a session init still knows the session's labels",
+        "a native Copilot launch has the session's labels and what features prepare for it",
     )
 )
 register(

@@ -39,6 +39,7 @@ from omnigent.runtime.launch_contributions import (
 )
 from omnigent.server.routes._sessions import common
 from omnigent.server.routes.harnesses import create_harnesses_router
+from omnigent.spec.types import AgentSpec
 from tests._helpers.managed_route import forget_sessions, routed_labels
 from tests.test_outbound_privacy_fork import _set_flag
 
@@ -70,7 +71,10 @@ def start(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Callable[
     _set_flag(monkeypatch, enabled=False)
 
     async def run(
-        *, labels: dict[str, str] | None = None, launch_args: list[str] | None = None
+        *,
+        labels: dict[str, str] | None = None,
+        launch_args: list[str] | None = None,
+        agent_spec: AgentSpec | None = None,
     ) -> TerminalEnvSpec:
         stored = {"labels": labels or {}, "terminal_launch_args": launch_args}
         registry, launch = _registry()
@@ -80,7 +84,7 @@ def start(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Callable[
         ) as client:
             try:
                 await orchestration._auto_create_copilot_terminal(
-                    SESSION, registry, Mock(), server_client=client
+                    SESSION, registry, Mock(), server_client=client, agent_spec=agent_spec
                 )
             except _StopAtLaunchError:
                 return launch.await_args.kwargs["spec"]
