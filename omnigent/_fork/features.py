@@ -69,6 +69,7 @@ _TOPIC_OWNERS = {
     "rotation": "connections",
     "harness_connections": "connections",
     "launch_stages": "infrastructure",
+    "copilot_native_launch": "infrastructure",
     "process_logging_quiet_http": "upstream_fixes",
     "mux_proxies": "windows",
     "credentials_fail_closed": "secrets",
@@ -407,6 +408,8 @@ FEATURES: tuple[ForkFeature, ...] = (
         upstream_pr=False,
         paths=(
             "omnigent/_fork/__init__.py",
+            # Approvals, connections, policy and privacy each add to this one launch.
+            "omnigent/_fork/copilot_native_launch.py",
             "omnigent/_fork/feature_definitions.py",
             "omnigent/_fork/features.py",
             "omnigent/_fork/features_command.py",

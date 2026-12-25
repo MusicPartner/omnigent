@@ -121,11 +121,13 @@ def test_registration_rejects_a_duplicate_id_an_equal_order_and_a_late_contribut
 def test_the_fork_registers_its_contributors_in_today_s_nesting_order() -> None:
     spawn, start = LaunchStage.WORKER_SPAWN, LaunchStage.WORKER_START
     process, native = LaunchStage.AGENT_PROCESS, LaunchStage.NATIVE_LAUNCH
+    session = LaunchStage.NATIVE_SESSION
     assert [(item.id, item.order, item.stages) for item in launch_contributors()] == [
+        ("copilot-native", 50, {session}),
         ("copilot-permission-mode", 100, {spawn}),
-        ("managed-connection", 200, {spawn, LaunchStage.NATIVE_SESSION}),
+        ("managed-connection", 200, {spawn, session}),
         ("copilot-cli-route", 250, {process}),
-        ("privacy", 300, {spawn, process, native}),
+        ("privacy", 300, {spawn, process, native, session}),
         ("claude-usage", 350, {spawn}),
         ("copilot-cli-modes", 390, {process}),
         ("copilot-cli-policy-hook", 400, {process}),

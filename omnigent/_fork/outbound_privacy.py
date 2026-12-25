@@ -48,6 +48,10 @@ _CODEX_LAUNCHES = {
     (LaunchStage.AGENT_PROCESS, "codex"),
     (LaunchStage.NATIVE_LAUNCH, "codex-native"),
 }
+_COPILOT_LAUNCHES = {
+    (LaunchStage.AGENT_PROCESS, "copilot"),
+    (LaunchStage.NATIVE_SESSION, "copilot-native"),
+}
 
 
 def outbound_privacy_enabled() -> bool:
@@ -109,7 +113,8 @@ def launch_contribution(request: LaunchRequest) -> LaunchContribution | None:
 
     Claude Code's privacy switches for the claude-sdk spawn and the native terminal, the
     Codex analytics override for the SDK worker and the native app-server, and the Copilot
-    CLI telemetry switch for the Copilot SDK runtime and a Copilot CLI ACP agent.
+    CLI telemetry switch for the Copilot SDK runtime, the native terminal and a Copilot CLI
+    ACP agent.
     """
     from omnigent.inner.copilot_cli_agent import COPILOT_PRIVACY_ENV, drives_copilot_cli
 
@@ -120,7 +125,7 @@ def launch_contribution(request: LaunchRequest) -> LaunchContribution | None:
         return LaunchContribution(env=claude_privacy_env(request.env or {}))
     if launch in _CODEX_LAUNCHES:
         return LaunchContribution(config_overrides=(CODEX_DISABLE_ANALYTICS,))
-    if launch == (LaunchStage.AGENT_PROCESS, "copilot") or (
+    if launch in _COPILOT_LAUNCHES or (
         launch == (LaunchStage.AGENT_PROCESS, "acp") and drives_copilot_cli(request.executor)
     ):
         return LaunchContribution(env=COPILOT_PRIVACY_ENV)
@@ -178,7 +183,12 @@ register_launch_contributor(
         "privacy",
         300,
         frozenset(
-            {LaunchStage.WORKER_SPAWN, LaunchStage.AGENT_PROCESS, LaunchStage.NATIVE_LAUNCH}
+            {
+                LaunchStage.WORKER_SPAWN,
+                LaunchStage.AGENT_PROCESS,
+                LaunchStage.NATIVE_LAUNCH,
+                LaunchStage.NATIVE_SESSION,
+            }
         ),
         launch_contribution,
     )

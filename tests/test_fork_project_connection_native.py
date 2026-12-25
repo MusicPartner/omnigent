@@ -533,13 +533,15 @@ async def test_a_native_launch_request_carries_its_session_and_no_part_prints_th
 
     assert (env["ANTHROPIC_AUTH_TOKEN"], server.env[CODEX_KEY_ENV]) == ("key-1", "key-1")
     requests = [item for item in seen if isinstance(item, LaunchRequest)]
-    assert [(item.stage, item.harness, item.session_id) for item in requests] == [
+    # One request per launch and contributor.
+    assert {(item.stage, item.harness, item.session_id) for item in requests} == {
         (LaunchStage.NATIVE_SESSION, "claude-native", "conv_1"),
         (LaunchStage.NATIVE_SESSION, "codex-native", "conv_1"),
-    ]
-    for request, plan in zip(requests, (claude, codex), strict=True):
-        assert request.labels == _labels(plan.family, "conn-1")
-        assert request.route is not None and request.route.family == plan.family
+    }
+    for request in requests:
+        family = request.harness.removesuffix("-native")
+        assert request.labels == _labels(family, "conn-1")
+        assert request.route is not None and request.route.family == family
     composed = [plan._compose({}) for plan in (claude, codex)]
     assert "key-1" not in repr([claude, codex, seen, composed])
 
