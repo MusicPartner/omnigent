@@ -63,6 +63,7 @@ def two_harness_host(monkeypatch: pytest.MonkeyPatch) -> _Host:
     """A host with Claude too old, Codex behind, and Cursor missing."""
     host = _Host({"anthropic": "2.1.160", "openai": "0.160.0", "cursor": None})
     monkeypatch.setattr(harness_report, "_all_harness_install", _specs)
+    monkeypatch.setattr(harness_report, "read_acp_agents", dict)
     monkeypatch.setattr(harness_report, "harness_cli_version_probe", host.probe)
     return host
 

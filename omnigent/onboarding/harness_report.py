@@ -1,6 +1,6 @@
 """Per-harness installed-versus-latest report for one host.
 
-Each row covers one CLI harness, from its install spec.
+Each row covers one CLI harness, from its install spec, or one configured ACP agent.
 The host answers ``GET /v1/hosts/{id}/harnesses/report`` with these rows, and
 the update action is offered only for a row :func:`build_harness_report` marks
 ``can_update``.
@@ -13,7 +13,7 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from omnigent.harness_install_spec import LatestVersionSource
+from omnigent.harness_install_spec import HarnessInstallSpec, LatestVersionSource
 from omnigent.harness_versions import (
     LATEST_VERSION_MAX_WORKERS,
     STATUS_TOO_OLD,
@@ -26,6 +26,8 @@ from omnigent.harness_versions import (
     latest_versions_by_source,
 )
 from omnigent.onboarding import harness_install
+from omnigent.onboarding.acp_auth import AcpAgentEntry
+from omnigent.onboarding.fork_acp_readiness import acp_program, read_acp_agents
 from omnigent.onboarding.harness_install import (
     _UI_INSTALLABLE_HARNESS_TO_KEY,
     _all_harness_install,
@@ -116,8 +118,14 @@ def harness_cli_version_probe(key: str) -> tuple[bool, str | None]:
         probe timed out or the output did not parse.
     """
     spec = harness_install.harness_install_spec(key)
-    binary = harness_install.harness_cli_binary(key) if spec is not None else None
-    if spec is None or binary is None:
+    if spec is None:
+        return False, None
+    return _program_version(spec, harness_install.harness_cli_binary(key))
+
+
+def _program_version(spec: HarnessInstallSpec, binary: str | None) -> tuple[bool, str | None]:
+    """Return whether *binary* exists and the version it prints within the probe timeout."""
+    if binary is None:
         return False, None
     return True, harness_install._harness_cli_version_string(
         spec, binary, harness_install.READINESS_CLI_PROBE_TIMEOUT_S
@@ -136,12 +144,16 @@ def _report_id_for_install_key(install_key: str) -> str:
     return install_key
 
 
-def _probe_cli_harness(install_key: str) -> _ProbedHarness:
-    """Read one CLI harness's installed version and spec metadata."""
-    spec = _all_harness_install()[install_key]
-    binary_present, installed = harness_cli_version_probe(install_key)
+def _probe_harness(
+    key: str, spec: HarnessInstallSpec, agent: AcpAgentEntry | None
+) -> _ProbedHarness:
+    """Read one harness's installed version; a configured ACP *agent* names its own program."""
+    if agent is None:
+        binary_present, installed = harness_cli_version_probe(key)
+    else:
+        binary_present, installed = _program_version(spec, acp_program(agent.command))
     return _ProbedHarness(
-        harness=_report_id_for_install_key(install_key),
+        harness=_report_id_for_install_key(key),
         display=spec.display,
         binary_present=binary_present,
         installed_version=installed,
@@ -151,12 +163,20 @@ def _probe_cli_harness(install_key: str) -> _ProbedHarness:
     )
 
 
-def _probe_all(install_keys: list[str]) -> list[_ProbedHarness]:
+def _probe_all() -> list[_ProbedHarness]:
     """Probe every harness with a bounded pool, so hung CLIs do not run back to back."""
+    agents = read_acp_agents() or {}
+    specs = {
+        **{key: HarnessInstallSpec(a.name, a.command, None) for key, a in agents.items()},
+        **_all_harness_install(),
+    }
+    keys = sorted(specs)
     with ThreadPoolExecutor(
         max_workers=LATEST_VERSION_MAX_WORKERS, thread_name_prefix="harness-report-probe"
     ) as executor:
-        return list(executor.map(_probe_cli_harness, install_keys))
+        return list(
+            executor.map(_probe_harness, keys, map(specs.__getitem__, keys), map(agents.get, keys))
+        )
 
 
 def _utc_iso(epoch_seconds: float) -> str:
@@ -182,7 +202,7 @@ def build_harness_report(
         ``HarnessReportRow(harness="claude", display="Claude", ...)``.
     """
     resolved_client = client or default_latest_version_client()
-    probed = _probe_all(sorted(_all_harness_install()))
+    probed = _probe_all()
     # Index-keyed: a plugin's install key can equal the id another row reports.
     sources = {str(index): harness.latest_source for index, harness in enumerate(probed)}
     lookups: dict[str, LatestVersionLookup | None] = (

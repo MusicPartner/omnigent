@@ -7318,7 +7318,8 @@ MARKER_ENTRIES = (
 
 
 # These modules compare whole readiness or file-mention maps of a host without the Copilot CLI;
-# a Windows host, or one with the CLI, adds the built-in agent to them.
+# a Windows host, or one with the CLI, adds the built-in agent to them. Their other ACP agents
+# are made-up names that upstream reports as ready, so their programs count as installed.
 _WITHOUT_COPILOT_CLI_MODULES = frozenset(
     {
         "tests/onboarding/test_acp_auth.py",
@@ -7335,6 +7336,7 @@ def _host_without_the_copilot_cli(
     request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     if _base_nodeid(request).split("::")[0] in _WITHOUT_COPILOT_CLI_MODULES:
-        from omnigent.onboarding import fork_copilot_install
+        from omnigent.onboarding import fork_acp_readiness, fork_copilot_install
 
         monkeypatch.setattr(fork_copilot_install, "offers_copilot_cli", lambda: False)
+        monkeypatch.setattr(fork_acp_readiness, "acp_program", lambda command: command)

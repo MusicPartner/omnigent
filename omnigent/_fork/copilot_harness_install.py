@@ -72,12 +72,19 @@ def _try_install(original: Any, _module: Any) -> Any:
     return try_install_harness_cli
 
 
+def _cli_binary(original: Any, _module: Any) -> Any:
+    def harness_cli_binary(key: str) -> str | None:
+        if key == _leaf().COPILOT_CLI_KEY:
+            return _leaf().copilot_cli_path()
+        return original(key)
+
+    return harness_cli_binary
+
+
 def _cli_installed(original: Any, _module: Any) -> Any:
     def harness_cli_installed(key: str, *args: Any, **kwargs: Any) -> bool:
         if key == _leaf().COPILOT_SDK_KEY:
             return _leaf().copilot_sdk_is_installed()
-        if key == _leaf().COPILOT_CLI_KEY:
-            return _leaf().copilot_cli_path() is not None
         return original(key, *args, **kwargs)
 
     return harness_cli_installed
@@ -87,8 +94,6 @@ def _cli_version(original: Any, _module: Any) -> Any:
     def harness_cli_version(key: str) -> tuple[str | None, str | None]:
         if key == _leaf().COPILOT_SDK_KEY:
             return _leaf().copilot_sdk_version()
-        if key == _leaf().COPILOT_CLI_KEY and _leaf().copilot_cli_path() is None:
-            return None, None
         return original(key)
 
     return harness_cli_version
@@ -119,11 +124,9 @@ def _setup_steps(original: Any, module: Any) -> Any:
 def _harness_is_configured(original: Any, _module: Any) -> Any:
     @functools.wraps(original)
     def harness_is_configured(harness: str) -> bool:
-        # Must agree with the readiness map: a True against its "binary-missing" makes the
-        # host repeat the full probe every few seconds.
-        if harness == _leaf().COPILOT_CLI_KEY:
-            return _leaf().copilot_cli_is_ready()
-        return original(harness) or (harness == "acp" and _leaf().copilot_cli_is_ready())
+        return original(harness) or (
+            harness == "acp" and _leaf().acp_availability(_leaf().COPILOT_CLI_KEY) is True
+        )
 
     return harness_is_configured
 
@@ -206,6 +209,12 @@ for _attr, _factory, _fingerprint, _why in (
         "gate the Copilot CLI readiness on its binary on PATH",
     ),
     (
+        "harness_cli_binary",
+        _cli_binary,
+        "f9b7bfa4124de7d2",
+        "do not take VS Code's copilot launcher for an installed Copilot CLI",
+    ),
+    (
         "harness_cli_installed",
         _cli_installed,
         "78e1c28e88371d73",
@@ -242,18 +251,22 @@ register(
         "configured_harness_map",
         _configured_map,
         "f594ecb92a435406",
-        "report the Copilot CLI agent, as binary-missing when the CLI is not installed",
+        "report the built-in Copilot CLI agent, and a Copilot SDK without its runtime",
+        layer=1,
     )
 )
-
-for _module_name, _attr, _factory, _fingerprint, _why in (
-    (
+register(
+    Patch(
         "omnigent.onboarding.harness_readiness",
         "harness_is_configured",
         _harness_is_configured,
         "979d741ab8bc4909",
-        "let the Copilot CLI agent launch when the CLI is installed, without a config block",
-    ),
+        "let the built-in Copilot CLI agent launch on a host without a config block",
+        layer=1,
+    )
+)
+
+for _module_name, _attr, _factory, _fingerprint, _why in (
     (
         "omnigent.onboarding.acp_auth",
         "resolve_acp_agent",
