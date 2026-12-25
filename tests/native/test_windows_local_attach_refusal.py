@@ -15,8 +15,8 @@ def _module(*, windows: bool) -> Any:
     return SimpleNamespace(IS_WINDOWS=windows)
 
 
-@pytest.mark.parametrize("harness", ["claude", "codex"])
-def test_claude_and_codex_refuse_on_windows_with_web_ui_hint(
+@pytest.mark.parametrize("harness", ["claude", "codex", "copilot"])
+def test_native_terminals_refuse_on_windows_with_web_ui_hint(
     monkeypatch: pytest.MonkeyPatch, harness: str
 ) -> None:
     from omnigent.native import windows_harness_gate
@@ -42,7 +42,8 @@ def test_cursor_is_not_refused_by_the_attach_check(monkeypatch: pytest.MonkeyPat
 
 @pytest.mark.parametrize("windows", [True, False], ids=["windows", "posix"])
 @pytest.mark.parametrize(
-    "harness", ["claude-native", "codex-native", "pi-native", "openai-agents"]
+    "harness",
+    ["claude-native", "codex-native", "copilot-native", "copilot", "pi-native", "openai-agents"],
 )
 def test_omni_run_refuses_what_omni_claude_and_omni_codex_refuse(
     monkeypatch: pytest.MonkeyPatch, harness: str, windows: bool
@@ -55,7 +56,7 @@ def test_omni_run_refuses_what_omni_claude_and_omni_codex_refuse(
     )
 
     command = harness.removesuffix("-native")
-    if windows and command in {"claude", "codex"}:
+    if windows and harness in {"claude-native", "codex-native", "copilot-native"}:
         with pytest.raises(click.ClickException) as refused:
             dispatch(harness=harness, server=None)
         message = windows_cli_common.local_attach_unsupported_message(command)
@@ -67,7 +68,7 @@ def test_omni_run_refuses_what_omni_claude_and_omni_codex_refuse(
 
 
 @pytest.mark.parametrize("windows", [True, False], ids=["windows", "posix"])
-@pytest.mark.parametrize("command", ["claude", "codex", "pi"])
+@pytest.mark.parametrize("command", ["claude", "codex", "copilot", "pi"])
 def test_resume_refuses_what_omni_claude_and_omni_codex_refuse(
     monkeypatch: pytest.MonkeyPatch, command: str, windows: bool
 ) -> None:

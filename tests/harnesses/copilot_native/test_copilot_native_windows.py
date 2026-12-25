@@ -1,0 +1,225 @@
+"""The native Copilot terminal starts and takes messages on Windows."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import pytest
+
+from omnigent.harnesses.copilot_native import bridge, main
+
+pytestmark = pytest.mark.windows_only
+
+
+@pytest.fixture
+def root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    root = tmp_path / "copilot-native"
+    monkeypatch.setattr(bridge, "_BRIDGE_ROOT", root)
+    return root
+
+
+def _grant_everyone(path: Path) -> None:
+    subprocess.run(
+        ["icacls", str(path), "/grant", "*S-1-1-0:(OI)(CI)F"], check=True, capture_output=True
+    )
+
+
+def _readers(path: Path) -> str:
+    return subprocess.run(
+        ["icacls", str(path)], check=True, capture_output=True, text=True, errors="replace"
+    ).stdout
+
+
+def test_the_bridge_folders_and_the_token_are_private(root: Path) -> None:
+    session = root / "session"
+    bridge.prepare_bridge_files(session)
+    bridge.write_mcp_bridge_config(session)
+    for path in (root, session, session / "bridge.json"):
+        # One "name:(rights)" entry: the user's own.
+        assert _readers(path).count(":(") == 1, path
+
+
+def test_an_own_folder_open_to_others_is_made_private(root: Path) -> None:
+    root.mkdir()
+    _grant_everyone(root)
+    assert not bridge._is_owner_only(root)
+    bridge.prepare_bridge_files(root / "session")
+    assert bridge._is_owner_only(root)
+
+
+def test_a_shared_folder_that_stays_shared_is_refused(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another account owns the folder: it is not taken over, and nothing is written there."""
+    from omnigent._fork import copilot_native_windows
+
+    session = root / "session"
+    session.mkdir(parents=True)
+    _grant_everyone(session)
+    monkeypatch.setattr(copilot_native_windows, "_is_ours", lambda path: path != session)
+    with pytest.raises(RuntimeError, match="not owner-only"):
+        bridge.write_mcp_bridge_config(session)
+    assert list(session.iterdir()) == []
+
+
+def test_ownership_is_read_from_the_folder(tmp_path: Path) -> None:
+    from omnigent._fork import copilot_native_windows
+
+    assert copilot_native_windows._is_ours(tmp_path)
+    # Owned by the system's installer account on every Windows host.
+    assert not copilot_native_windows._is_ours(Path(os.environ["SYSTEMROOT"]) / "System32")
+
+
+def test_a_junction_is_refused(root: Path, tmp_path: Path) -> None:
+    import _winapi
+
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    root.mkdir()
+    _winapi.CreateJunction(str(elsewhere), str(root / "session"))
+    with pytest.raises(RuntimeError):
+        bridge.prepare_bridge_files(root / "session")
+    assert list(elsewhere.iterdir()) == []
+
+
+def test_each_paste_is_loaded_into_its_own_session(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[list[str]] = []
+
+    def run(argv: list[str], **_options: object) -> subprocess.CompletedProcess[str]:
+        calls.append(argv[3:])
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    for name in ("one", "two"):
+        session = root / name
+        bridge.prepare_bridge_files(session)
+        bridge.write_tmux_target(session, socket_path=Path("shared"), tmux_target=f"{name}:0.0")
+        bridge._run_tmux("shared", "load-buffer", "-b", "buffer", str(session / "paste.bin"))
+    assert calls == [
+        ["load-buffer", "-b", "buffer", "-t", f"{name}:0.0", str(root / name / "paste.bin")]
+        for name in ("one", "two")
+    ]
+
+
+def test_the_pane_is_read_as_utf8_whatever_the_code_page(tmp_path: Path) -> None:
+    pane = "❯ Grüße 日本語"
+    # The "socket" is a script: ``python -S <script> capture-pane ...`` plays the multiplexer.
+    script = tmp_path / "mux.py"
+    script.write_text(
+        f"import sys\nsys.stdout.buffer.write({pane!r}.encode() + b'\\xff')\n", encoding="utf-8"
+    )
+    probe = (
+        "import sys\n"
+        "from omnigent.harnesses.copilot_native import bridge\n"
+        "from omnigent.native import windows_mux_shim\n"
+        "windows_mux_shim.terminal_mux_program = lambda windows: sys.executable\n"
+        "assert not sys.flags.utf8_mode\n"
+        "print(ascii(bridge._capture_pane(sys.argv[1], 'cop:0.0')))\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", probe, str(script)],
+        env={**os.environ, "PYTHONUTF8": "0"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == ascii(pane + "\N{REPLACEMENT CHARACTER}")
+
+
+def test_the_relay_gets_a_windows_temp_folder(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("TMPDIR", raising=False)
+    entry = bridge.build_mcp_server_entry(root / "session", python_executable="python")
+    assert entry["env"]["TMPDIR"] == tempfile.gettempdir()
+
+
+def test_the_installed_cli_is_chosen(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from omnigent.onboarding import fork_copilot_install
+
+    installed = str(tmp_path / "copilot.exe")
+    monkeypatch.setattr(fork_copilot_install, "copilot_cli_path", lambda: installed)
+    monkeypatch.setattr(shutil, "which", lambda name, *_a, **_k: rf"C:\editor\{name}.bat")
+    monkeypatch.delenv(main._COPILOT_PATH_ENV, raising=False)
+    assert main.resolve_copilot_executable() == installed
+    # A command the user configured wins.
+    monkeypatch.setenv(main._COPILOT_PATH_ENV, "my-copilot")
+    assert main.resolve_copilot_executable() == r"C:\editor\my-copilot.bat"
+
+
+_READER = """
+import ctypes, json, pathlib, sys
+kernel = ctypes.windll.kernel32
+kernel.GetStdHandle.restype = ctypes.c_void_p
+kernel.SetConsoleMode.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+assert kernel.SetConsoleMode(kernel.GetStdHandle(-10), 0x0200)
+output = pathlib.Path(sys.argv[1])
+sys.stdout.write("\\x1b[?2004h \\u276f / commands\\n")
+sys.stdout.flush()
+received = b""
+while not (b"\\x1b[201~" in received and received.endswith(b"\\r")):
+    received += sys.stdin.buffer.read(1)
+pending = output.with_suffix(".tmp")
+pending.write_text(json.dumps(received.decode("utf-8")), encoding="utf-8")
+pending.replace(output)
+sys.stdin.buffer.read(1)
+"""
+
+
+@pytest.mark.skipif(shutil.which("psmux") is None, reason="psmux not installed")
+async def test_messages_reach_their_own_pane_on_a_shared_socket(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from omnigent.native.mux import terminal_mux_command
+
+    monkeypatch.setenv("PSMUX_DATA_DIR", str(tmp_path / "psmux-data"))
+    monkeypatch.setenv("PSMUX_NO_WARM", "1")
+    for name in ("TMUX", "TMUX_PANE", "PSMUX_TARGET_SESSION", "PSMUX_TARGET_FULL"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(bridge, "_PASTE_COMMIT_TIMEOUT_S", 0.0)
+    socket = tmp_path / "psmux.sock"
+    mux = terminal_mux_command(str(socket), windows=True)
+    reader = tmp_path / "reader.py"
+    reader.write_text(_READER, encoding="utf-8")
+    messages = {"one": "Grüße an eins", "two": "日本語\nfor two"}
+    try:
+        for name in messages:
+            child = [sys.executable, "-I", "-u", str(reader), str(tmp_path / f"{name}.json")]
+            subprocess.run(
+                [*mux, "new-session", "-d", "-s", name, "-x", "120", "-y", "40", "--", *child],
+                check=True,
+                capture_output=True,
+                timeout=30,
+            )
+            bridge.prepare_bridge_files(root / name)
+            bridge.write_tmux_target(root / name, socket_path=socket, tmux_target=name)
+        for name in messages:
+            assert await asyncio.to_thread(bridge.wait_for_ready, root / name)
+        await asyncio.gather(
+            *(
+                asyncio.to_thread(bridge.inject_user_message, root / name, content=content)
+                for name, content in messages.items()
+            )
+        )
+        for name, content in messages.items():
+            output = tmp_path / f"{name}.json"
+            for _ in range(100):
+                if output.exists():
+                    break
+                await asyncio.sleep(0.1)
+            pasted = json.loads(output.read_text(encoding="utf-8"))
+            body = pasted.partition("\x1b[200~")[2].partition("\x1b[201~")[0]
+            assert body.replace("\r", "\n").rstrip("\n") == content
+    finally:
+        for name in messages:
+            subprocess.run(
+                [*mux, "kill-session", "-t", name], check=False, capture_output=True, timeout=30
+            )

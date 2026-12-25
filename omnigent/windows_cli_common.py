@@ -9,13 +9,13 @@ from typing import Any
 import click
 
 # Harnesses whose CLI command attaches the local console (termios, SIGWINCH).
-_LOCAL_ATTACH_HARNESSES = frozenset({"claude", "codex"})
+_LOCAL_ATTACH_HARNESSES = frozenset({"claude", "codex", "copilot"})
 
 
 def local_attach_unsupported_message(harness: str) -> str:
     """Return the refusal shown when a CLI console attach is asked for on Windows."""
     return (
-        f"`omni {harness}` cannot attach this console on Windows yet. "
+        f"The native {harness} terminal cannot attach this console on Windows yet. "
         "Start the session from the web UI and use its terminal."
     )
 
@@ -48,7 +48,7 @@ def wrap_reject_native(module: Any, original: Callable[[str], None]) -> Callable
 
 
 def wrap_resolve_hook_for_key(original: Callable[..., Any]) -> Callable[..., Any]:
-    """Refuse resuming a Claude or Codex session in this console, before a server starts."""
+    """Refuse resuming a native session in this console, before a server starts."""
 
     @functools.wraps(original)
     def resolve_hook_for_key(key: str, hook: str) -> Any:

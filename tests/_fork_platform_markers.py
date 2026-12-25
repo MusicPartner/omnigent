@@ -4265,7 +4265,7 @@ def _each_test_starts_without_a_config() -> Iterator[None]:
 
 
 _CONSOLE_ATTACH = (
-    "omni claude and omni codex refuse the local console attach on Windows by design "
+    "native terminals refuse the local console attach on Windows by design "
     "(windows_cli_common.local_attach_unsupported_message)"
 )
 _TWO_PROCESS_SERVER = "two-process server mode needs POSIX process supervision; Windows refuses it"
@@ -7313,6 +7313,38 @@ MARKER_ENTRIES = (
         "test_ending_a_user_s_account_or_sessions_closes_their_space_sockets",
         "spaces/test_space_commit_hook.py::"
         "test_a_committed_create_is_announced_even_when_its_index_write_fails[local-production]",
+    ),
+    MarkerEntry(
+        "tests/harnesses/copilot_native/test_bridge.py::test_inject_interrupt_and_kill_session",
+        "skip",
+        "expects the Escape that the Copilot CLI ignores; Stop sends one Ctrl+C "
+        "(tests/harnesses/copilot_native/test_copilot_native_pane.py)",
+    ),
+    MarkerEntry(
+        "tests/harnesses/copilot_native/test_bridge.py::test_write_and_read_tmux_target",
+        "posix_only",
+        _POSIX_PATH_LITERALS,
+    ),
+    MarkerEntry(
+        "tests/harnesses/copilot_native/test_bridge.py::test_write_approval_plugin",
+        "posix_only",
+        "asserts a hook command quoted for /bin/sh and the mode bits of its wrapper",
+    ),
+    MarkerEntry(
+        "tests/test_copilot_native_forwarder.py::test_partial_line_not_consumed_until_newline",
+        "posix_only",
+        "writes its fixture in text mode, so Windows adds a CR the expected offset lacks",
+    ),
+    *_posix_only(
+        "tests/cli/test_cli.py::test_dispatch_native_terminal_harness_",
+        _CONSOLE_ATTACH,
+        "launches_registered_wrapper"
+        "[copilot-native-omnigent.harnesses.copilot_native.main.run_copilot_native-expected_extra10]",
+        *(
+            f"own_config_model_policy[{case}-copilot-native-"
+            "omnigent.harnesses.copilot_native.main.run_copilot_native-extra_args]"
+            for case in ("False-expected_args0", "True-expected_args1")
+        ),
     ),
 )
 

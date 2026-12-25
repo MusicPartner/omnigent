@@ -62,6 +62,7 @@ _PROXIED_ARGV_HEADS = {
     "omnigent.inner.terminal": 1,
     "omnigent.harnesses.codex_native.process_registry": 2,
     "omnigent.harnesses.qwen_native.bridge": 1,
+    "omnigent.harnesses.copilot_native.bridge": 3,
     **{f"omnigent.harnesses.{name}_native.main": 1 for name in ("pi", "qwen")},
 }
 

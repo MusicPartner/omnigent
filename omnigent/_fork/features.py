@@ -91,6 +91,8 @@ _TOPIC_OWNERS = {
     "policy_project": "policy_rules",
     "claude_resume_transcript": "upstream_fixes",
     "claude_children": "upstream_fixes",
+    "copilot_native_windows": "copilot",
+    "copilot_native_pane": "copilot",
 }
 TOPICS = {f"omnigent._fork.{name}": owner for name, owner in _TOPIC_OWNERS.items()}
 

@@ -200,6 +200,13 @@ _PATCHES = [
         "default the MCP relay TMPDIR to the Windows temp dir, not /tmp",
     ),
     (
+        "omnigent.harnesses.copilot_native.bridge",
+        "build_mcp_server_entry",
+        _bridge_tmpdir,
+        "d861458c47582f3f",
+        "default the MCP relay TMPDIR to the Windows temp dir, not /tmp",
+    ),
+    (
         "omnigent.harnesses.claude_native.main",
         "_bedrock_config_for_native_claude",
         _bedrock_shell,
