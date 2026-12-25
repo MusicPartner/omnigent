@@ -7,6 +7,9 @@ ownership checks are the production ones.
 
 from __future__ import annotations
 
+import asyncio
+from typing import Any
+
 import pytest
 from httpx import ASGITransport, AsyncClient
 
@@ -47,3 +50,27 @@ async def test_install_route_forwards_the_copilot_cli_from_any_server_platform(
 
     assert resp.status_code == 200
     assert resp.json()["configured_harnesses"]["acp:copilot-cli"] is True
+
+
+@pytest.mark.parametrize("server_on_windows", [True, False], ids=["windows", "linux"])
+@pytest.mark.parametrize("harness", ["acp:copilot-cli", "copilot-native"])
+async def test_native_copilot_and_the_cli_agent_join_one_running_install(
+    install_setup: tuple,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    harness: str,
+    server_on_windows: bool,
+) -> None:
+    """Two installs of one CLI must not run together, whatever card started the first."""
+    monkeypatch.setattr(_platform, "IS_WINDOWS", server_on_windows)
+    app, registry, _comm, _replies, _drain = install_setup
+
+    async def running_install() -> dict[str, Any]:
+        return {"status": "ok", "version": "from the running install"}
+
+    conn = registry.get(_HOST_ID)
+    conn.inflight_installs["acp:copilot-cli"] = asyncio.create_task(running_install())
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.post(f"/v1/hosts/{_HOST_ID}/harnesses/{harness}/install")
+
+    assert resp.status_code == 200
+    assert resp.json()["version"] == "from the running install"

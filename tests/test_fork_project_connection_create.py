@@ -58,6 +58,17 @@ def test_child_without_a_project_uses_its_parents_project() -> None:
     assert _resolve(parent_project_id="p") == {}
 
 
+def test_a_native_copilot_sub_agent_is_refused_under_its_parents_enforcing_project() -> None:
+    project = {"connections": {"copilot": {"source": "managed", "connection_id": CID}}}
+    with pytest.raises(ProjectConnectionError, match="native Copilot"):
+        _resolve(
+            project_store=_Projects({"p": project}),
+            is_child=True,
+            parent_project_id="p",
+            harness="copilot-native",
+        )
+
+
 @pytest.mark.parametrize(
     ("overrides", "noted"),
     [
