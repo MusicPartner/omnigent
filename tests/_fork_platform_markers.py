@@ -39,8 +39,7 @@ _JOBOBJECT_POLICY = "upstream refuses Claude SDK filesystem/network policy with 
 _POSIX_LAUNCHER_RUNTIME = "validates the linux_bwrap/darwin_seatbelt launcher runtime"
 _CONTAINED_SKILLS = "contained bundle skills need O_NOFOLLOW and directory-relative opens"
 _PI_PLUGIN_COMMANDS = (
-    "Windows registers plugin commands through a generated Pi extension, "
-    "not prompt files (tests/inner/test_pi_plugin_commands_windows.py)"
+    "upstream writes no Claude plugin commands on Windows: ':' is not allowed in file names"
 )
 _WINDOWS_EXPANDUSER = "Windows expanduser reads USERPROFILE and never rejects ~user"
 _WINDOWS_CODEX_STOP = (
