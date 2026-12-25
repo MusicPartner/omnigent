@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pytest
 
+from omnigent import cli, config
+from omnigent.host import identity
 from omnigent.inner import codex_executor
 from omnigent.spec import skill_sources
 from tests import _fork_platform_markers as markers
@@ -61,3 +63,18 @@ def test_the_home_a_test_sets_is_the_home(tmp_path: Path, monkeypatch: pytest.Mo
 
     monkeypatch.undo()
     assert Path.home() == real_home
+
+
+def test_the_real_config_is_never_a_tests_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("OMNIGENT_CONFIG_HOME", raising=False)
+    assert cli._effective_global_config_path() == markers._SCRATCH_CONFIG
+    assert config.global_config_path() == identity.global_config_path() == markers._SCRATCH_CONFIG
+
+    # A fake home set after omnigent was imported has its own config.
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    assert config.global_config_path() == tmp_path / ".omnigent" / "config.yaml"
+    # A path a test chooses itself stays.
+    chosen = tmp_path / "chosen" / "config.yaml"
+    assert config.global_config_path(chosen) == chosen

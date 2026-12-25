@@ -14,6 +14,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import types
 from collections.abc import Generator, Iterator
@@ -1938,7 +1939,6 @@ def _harness_tmp_in_temp_dir() -> None:
     Windows that is a folder at the drive root, left behind whenever a run is killed.
     """
     import sys
-    import tempfile
 
     conftest = sys.modules.get("tests.conftest") or sys.modules.get("conftest")
     current = getattr(conftest, "_TEST_HARNESS_TMP_PARENT", None)
@@ -1957,7 +1957,6 @@ def _refuse_drive_root_tmp() -> None:
     fall back to the temp dir when they cannot create a folder there.
     """
     import errno
-    import tempfile
 
     def in_root_tmp(path: object) -> bool:
         try:
@@ -4259,6 +4258,47 @@ def _test_home_is_the_home() -> None:
 
 if os.name == "nt":
     _test_home_is_the_home()
+
+
+_REAL_CONFIG = _REAL_HOME / ".omnigent" / "config.yaml"
+# Stands in for the developer's config; a process has its own and each test starts without it.
+_SCRATCH_CONFIG = Path(tempfile.gettempdir()) / f"omni-test-config-{os.getpid()}" / "config.yaml"
+
+
+def _keep_the_real_config_out_of_tests() -> None:
+    """Never let the developer's ``~/.omnigent/config.yaml`` be the config of a test.
+
+    omnigent resolves that path once, at import, so a test that points HOME at a fake home
+    afterwards still reads and writes the real file. Such a test now gets its fake home's config.
+    """
+    from omnigent import config
+
+    original = config.global_config_path
+
+    @functools.wraps(original)
+    def global_config_path(default_path: Path | None = None) -> Path:
+        path = original(default_path)
+        if path != _REAL_CONFIG and path.resolve() != _REAL_CONFIG:
+            return path
+        home = Path.home()
+        if home.resolve() == _REAL_HOME:
+            return _SCRATCH_CONFIG
+        return home / ".omnigent" / "config.yaml"
+
+    for module in list(sys.modules.values()):
+        if getattr(module, "global_config_path", None) is original:
+            module.global_config_path = global_config_path  # type: ignore[attr-defined]
+
+
+_keep_the_real_config_out_of_tests()
+
+
+@pytest.fixture(autouse=True)
+def _each_test_starts_without_a_config() -> Iterator[None]:
+    """Drop what a test wrote in place of the developer's config."""
+    yield
+    if _SCRATCH_CONFIG.parent.exists():
+        shutil.rmtree(_SCRATCH_CONFIG.parent, ignore_errors=True)
 
 
 _CONSOLE_ATTACH = (
