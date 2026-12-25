@@ -24,44 +24,19 @@ import {
   type ProjectConnectionDraft,
   readProjectConnection,
 } from "@/lib/connectionsForm";
-import { projectPickerModels } from "@/lib/pickerHarnessModels";
 import type { ProjectConnectionDrafts } from "./useProjectConnectionDrafts";
 
-export function ProjectModels({
-  family,
-  config,
-  managed,
-}: {
-  family: ConnectionFamily;
-  config?: object;
-  managed: ManagedConnection[] | null;
-}) {
-  const models = projectPickerModels(config, family, managed);
-  const id = readProjectConnection(config, family)?.connectionId;
+function ConnectionModelsNote({ connectionId }: { connectionId: string }) {
   return (
-    <section aria-label={`${FAMILY_LABELS[family]} models`} className="text-sm">
-      <h4 className="font-medium">Models</h4>
-      {models?.length ? (
-        <ul>
-          {models.map((m) => (
-            <li key={m.id}>
-              {m.displayName && m.displayName !== m.id ? `${m.displayName} (${m.id})` : m.id}
-              {m.isDefault && " (default)"}
-            </li>
-          ))}
-        </ul>
-      ) : (
-        "No models available"
-      )}
-      {id && (
-        <a
-          className="underline"
-          href={`/settings/connections#connection-${encodeURIComponent(id)}`}
-        >
-          View connection
-        </a>
-      )}
-    </section>
+    <p className="text-sm">
+      Models come from the connection.{" "}
+      <a
+        className="underline"
+        href={`/settings/connections#connection-${encodeURIComponent(connectionId)}`}
+      >
+        View connection
+      </a>
+    </p>
   );
 }
 
@@ -132,9 +107,7 @@ function FamilyConnection({
         </Badge>
       </div>
 
-      {stored && !hostBinding && (
-        <ProjectModels family={family} config={config} managed={managed} />
-      )}
+      {stored?.connectionId && <ConnectionModelsNote connectionId={stored.connectionId} />}
       <Select
         value={draft.choice}
         onValueChange={(v) => set({ choice: v as ProjectConnectionChoice })}

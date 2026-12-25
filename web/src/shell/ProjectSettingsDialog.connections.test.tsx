@@ -72,7 +72,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("ProjectSettingsDialog connections", () => {
-  it("lists the bound connection's effective models and links to it", async () => {
+  it("links to the bound connection instead of listing its models", async () => {
     const config = {
       base_branch: "main",
       connections: { copilot: { source: "managed", connection_id: "team" } },
@@ -88,11 +88,11 @@ describe("ProjectSettingsDialog connections", () => {
       },
     ]);
     renderDialog();
-    expect(await screen.findByText("Quick (small) (default)")).toBeVisible();
-    expect(screen.getByRole("link", { name: "View connection" })).toHaveAttribute(
+    expect(await screen.findByRole("link", { name: "View connection" })).toHaveAttribute(
       "href",
       "/settings/connections#connection-team",
     );
+    expect(screen.queryByText(/Quick/)).toBeNull();
   });
 
   it("has one Save that writes the config, then the edited connection, then closes", async () => {
