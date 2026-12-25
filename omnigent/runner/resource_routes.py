@@ -599,6 +599,7 @@ def register_resource_routes(
                 "hermes",
                 "kiro",
                 "qwen",
+                "copilot",
             ):
 
                 async def _spec_or_none_ensure_build(

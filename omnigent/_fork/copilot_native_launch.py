@@ -11,10 +11,12 @@ from __future__ import annotations
 
 import dataclasses
 import functools
+import os
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
 from omnigent._fork.patches import Patch, register
+from omnigent.errors import ErrorCode, OmnigentError
 from omnigent.harness_capabilities import Elicitation
 from omnigent.runtime import launch_contributions
 from omnigent.runtime.launch_contributions import (
@@ -30,6 +32,7 @@ if TYPE_CHECKING:
 
 HARNESS = "copilot-native"
 _NO_AUTO_UPDATE = "--no-auto-update"
+_SHARED_FOLDERS = ("COPILOT_HOME", "TEMP", "TMP")
 _replaced_capabilities: dict[str, object] = {}
 _preparations: list[Callable[[str, Any, Any], Awaitable[None]]] = []
 
@@ -47,6 +50,51 @@ def prepare_launch(step: Callable[[str, Any, Any], Awaitable[None]]) -> None:
     _preparations.append(step)
 
 
+def _not_supported(message: str) -> OmnigentError:
+    # The web shows the text of this code as it is; for others it only names the runner log.
+    return OmnigentError(message, code=ErrorCode.HARNESS_NOT_CONFIGURED)
+
+
+async def _refuse_what_would_be_ignored(
+    session_id: str, server_client: Any, agent_spec: Any
+) -> None:
+    """Stop a launch that would leave out the agent's text or its ``os_env`` limits."""
+    from omnigent.inner.sandbox import _SPAWN_WRAP_BACKENDS
+    from omnigent.runner.native import orchestration
+
+    if agent_spec is None:
+        # The runner passes no spec when it cannot read it, for example because the agent asks
+        # for egress rules and this host cannot enforce them.
+        stored = await orchestration._fetch_native_launch_snapshot(
+            server_client=server_client, session_id=session_id, runtime_label="Copilot"
+        )
+        if stored.get("agent_id"):
+            raise _not_supported(
+                "Copilot was not started: this host could not load the session's agent, so its "
+                "instructions and limits would be missing. Check that the agent still exists and "
+                "that this host supports its os_env.sandbox settings, then try again."
+            )
+        return
+    os_env = orchestration._agent_os_env_from_spec(agent_spec)
+    if os_env is None:
+        return
+    for field in ("fork", "start_in_scratch"):
+        if getattr(os_env, field):
+            raise _not_supported(
+                f"Native Copilot does not support os_env.{field}. Remove it from the agent or "
+                "choose another harness."
+            )
+    if os_env.sandbox is not None and os_env.sandbox.type in _SPAWN_WRAP_BACKENDS:
+        raise _not_supported(
+            f"Native Copilot cannot run in the sandbox {os_env.sandbox.type}: it hides Copilot's "
+            "sign-in and the session's instructions. Set os_env.sandbox.type to none in the "
+            "agent or choose another harness."
+        )
+
+
+prepare_launch(_refuse_what_would_be_ignored)
+
+
 # The ``permissionRequest`` hook of the approval plugin shows Copilot's questions as web cards.
 replace_capabilities(elicitation=Elicitation.HOOK)
 
@@ -56,11 +104,13 @@ def _contribution(request: LaunchRequest) -> LaunchContribution | None:
 
     An inherited blanket approval would answer the questions, trust the folder and let a
     repository switch hooks off. An update during a session replaces the program under every
-    other session.
+    other session. A sandbox drops most inherited names; the runner reads and writes the
+    folders in ``_SHARED_FOLDERS``, so Copilot must use the same ones.
     """
     if request.harness != HARNESS:
         return None
     return LaunchContribution(
+        env={name: os.environ[name] for name in _SHARED_FOLDERS if os.environ.get(name)},
         env_unset=frozenset({"COPILOT_ALLOW_ALL", "COPILOT_ASSISTED_APPROVAL"}),
         args=() if _NO_AUTO_UPDATE in request.args else (_NO_AUTO_UPDATE,),
     )

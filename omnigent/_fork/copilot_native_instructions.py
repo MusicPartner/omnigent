@@ -8,6 +8,7 @@ the person's Copilot home changes.
 
 from __future__ import annotations
 
+import contextlib
 import os
 from pathlib import Path
 from typing import Any
@@ -34,10 +35,17 @@ def _instructions_file(session_id: str) -> Path:
 
 
 async def _write_instructions(session_id: str, server_client: Any, agent_spec: Any) -> None:
-    """Replace the session's instructions file with the text of this launch."""
+    """Replace the session's instructions folder with the text of this launch."""
     from omnigent.harnesses.copilot_native.bridge import prepare_bridge_files
+    from omnigent.native.windows_bridge_cleanup import remove_tree
     from omnigent.runner.native import orchestration
 
+    path = _instructions_file(session_id)
+    # Reading the launch config can write to the bridge folder, so that must exist first.
+    prepare_bridge_files(path.parent.parent)
+    # Copilot reads every instructions file in the folder, also one another program left there.
+    with contextlib.suppress(FileNotFoundError):
+        remove_tree(path.parent)
     config = await orchestration._pi_native_launch_config(
         harness=HARNESS, session_id=session_id, server_client=server_client
     )
@@ -51,13 +59,9 @@ async def _write_instructions(session_id: str, server_client: Any, agent_spec: A
         workspace=config.workspace,
         memory_suppressed=memory_opted_out is not False,
     )
-    path = _instructions_file(session_id)
-    prepare_bridge_files(path.parent.parent)
-    if not text:
-        path.unlink(missing_ok=True)
-        return
-    path.parent.mkdir(exist_ok=True)
-    path.write_text(f"{_FRONT_MATTER}{text}\n", encoding="utf-8", newline="\n")
+    if text:
+        path.parent.mkdir()
+        path.write_text(f"{_FRONT_MATTER}{text}\n", encoding="utf-8", newline="\n")
 
 
 def _contribution(request: LaunchRequest) -> LaunchContribution | None:

@@ -61,7 +61,22 @@ async def test_a_launch_without_any_text_leaves_no_file_and_no_variable(
     monkeypatch.setattr(orchestration, "_native_startup_instructions", AsyncMock(return_value=""))
     spec = await start(agent_spec=_spec(None))
     assert DIRS not in spec.env
-    assert list(_folder().iterdir()) == []
+    assert not _folder().exists()
+
+
+async def test_the_bridge_folder_exists_before_the_launch_config_is_read(
+    start: Callable[..., Any],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    read = orchestration._pi_native_launch_config
+
+    async def read_and_write(**kwargs: Any) -> Any:
+        # What a feature does that stores a part of the launch beside the bridge files.
+        (_folder().parent / "from-the-launch-config").touch()
+        return await read(**kwargs)
+
+    monkeypatch.setattr(orchestration, "_pi_native_launch_config", read_and_write)
+    assert DIRS in (await start(agent_spec=_spec("Be brief."))).env
 
 
 async def test_the_persons_own_folders_stay_first(
