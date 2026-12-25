@@ -6395,13 +6395,6 @@ MARKER_ENTRIES = (
             "test_a_deleted_spaces_folder_goes_the_next_time_its_user_asks_for_it[local]",
         )
     ),
-    MarkerEntry(
-        "tests/stores/test_space_store.py::"
-        "test_mkdirs_reports_a_directory_deleted_mid_call_as_not_found",
-        "posix_only",
-        "patches Path.mkdir; on Windows the space store makes folders by handle "
-        "(tests/stores/test_space_store_windows.py)",
-    ),
 )
 
 
@@ -6669,3 +6662,30 @@ def _windows_attachment_write_follows_the_test_fake(
         "_place",
         lambda *args, **kwargs: native_attachments._place_no_follow(*args, **kwargs),
     )
+
+
+# A Windows server refuses spaces (tests/stores/test_fork_space_store_windows.py), so the store
+# is upstream's own there and these scenarios keep its POSIX file rules.
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    *(
+        MarkerEntry(target, "posix_only", f"spaces are refused on Windows; {reason}")
+        for target, reason in (
+            (
+                "tests/stores/test_space_store.py::"
+                "test_batch_reads_answer_each_path_as_reading_it_alone_does[local]",
+                "opening a directory raises PermissionError there, not IsADirectoryError",
+            ),
+            (
+                "tests/stores/test_space_store.py::"
+                "test_deletion_racing_renames_and_writes_leaves_nothing_behind[local]",
+                "a directory with an open file cannot be moved there",
+            ),
+            (
+                "tests/spaces/test_space_service.py::"
+                "test_concurrent_writes_to_a_ruled_collection_all_land",
+                "a path resolved while another thread creates it can keep its verbatim prefix",
+            ),
+        )
+    ),
+)

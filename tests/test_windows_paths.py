@@ -45,3 +45,11 @@ def test_long_temp_variables_are_left_alone(tmp_path: Path) -> None:
     windows_paths.normalize_temp_environment(environ)
 
     assert environ == {"TEMP": str(tmp_path)}
+
+
+def test_verbatim_prefix_is_dropped_only_from_the_front() -> None:
+    assert windows_paths.without_verbatim_prefix("\\\\?\\C:\\a\\b") == "C:\\a\\b"
+    assert windows_paths.without_verbatim_prefix("\\\\?\\UNC\\host\\share\\x") == (
+        "\\\\host\\share\\x"
+    )
+    assert windows_paths.without_verbatim_prefix("C:\\a\\\\?\\b") == "C:\\a\\\\?\\b"

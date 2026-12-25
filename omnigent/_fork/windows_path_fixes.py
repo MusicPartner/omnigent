@@ -98,40 +98,6 @@ def _agent_cache_extract(original: Any, module: Any) -> Any:
     return windows_resolve.wrap_extract_and_cache(original)
 
 
-@replaces_upstream
-def _space_resolve(original: Any, module: Any) -> Any:
-    if sys.platform != "win32":
-        return passthrough(original)
-    from omnigent import windows_resolve
-
-    return windows_resolve.wrap_space_resolve(original, module)
-
-
-def _space_delete_tree(original: Any, module: Any) -> Any:
-    if sys.platform != "win32":
-        return passthrough(original)
-    from omnigent import windows_resolve
-
-    return windows_resolve.wrap_space_delete_tree(original, module)
-
-
-def _list_owned_page(original: Any, module: Any) -> Any:
-    if sys.platform != "win32":
-        return passthrough(original)
-    from omnigent import windows_resolve
-
-    return windows_resolve.wrap_list_owned_page(original, module)
-
-
-@replaces_upstream
-def _drain_trash(original: Any, module: Any) -> Any:
-    if sys.platform != "win32":
-        return passthrough(original)
-    from omnigent import windows_resolve
-
-    return windows_resolve.wrap_drain_trash(original, module)
-
-
 def _workspace_relative_path(original: Any, module: Any) -> Any:
     if sys.platform != "win32":
         return passthrough(original)
@@ -200,34 +166,6 @@ _PATCHES = [
         _agent_cache_extract,
         "4f77b67c5d90f7b4",
         "publish an extracted agent once no scanner has one of its files open",
-    ),
-    (
-        "omnigent.stores.space_store.local",
-        "LocalSpaceFiles._resolve",
-        _space_resolve,
-        "f0a637aeaf0abbe1",
-        "refuse names Windows gives another meaning; accept a racing \\\\?\\ prefix in the scope",
-    ),
-    (
-        "omnigent.stores.space_store.local",
-        "LocalSpaceFiles.delete_tree",
-        _space_delete_tree,
-        "589145f196ddeabf",
-        "delete a junction inside the scope itself, not the folder it leads to",
-    ),
-    (
-        "omnigent.stores.space_store.local",
-        "LocalSpaceStore.list_owned_page",
-        _list_owned_page,
-        "26e4d1ee39a4ad11",
-        "one space replaced by a junction does not fail its owner's whole page",
-    ),
-    (
-        "omnigent.stores.space_store.local",
-        "_drain_trash",
-        _drain_trash,
-        "b259cf4df395993f",
-        "empty the trash without following a folder swapped for a link",
     ),
     (
         "omnigent.server.app",

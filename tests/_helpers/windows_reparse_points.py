@@ -58,60 +58,6 @@ def convert_to_junction(directory: Path, target: Path) -> None:
         os.close(fd)
 
 
-@contextlib.contextmanager
-def held_oplock(path: Path, *, read_handle: bool = False) -> Iterator[Callable[[], None]]:
-    """Hold an oplock on the file *path* and never answer Windows when it asks for it back.
-
-    With the batch oplock an open by anyone else waits, unless it says it will not. With the
-    *read_handle* one the open succeeds, and the removal waits. Yields a call that lets go.
-    """
-    import msvcrt
-    from ctypes import wintypes
-
-    from omnigent import windows_reparse
-
-    class Overlapped(ctypes.Structure):
-        _fields_ = [
-            ("Internal", ctypes.c_void_p),
-            ("InternalHigh", ctypes.c_void_p),
-            ("Offset", ctypes.c_uint64),
-            ("hEvent", ctypes.c_void_p),
-        ]
-
-    fd = windows_reparse.create_file_fd(
-        path,
-        windows_reparse.GENERIC_READ,
-        windows_reparse.SHARE_ALL,
-        windows_reparse.OPEN_EXISTING,
-        0x40000000,  # FILE_FLAG_OVERLAPPED
-    )
-    release = contextlib.ExitStack()
-    release.callback(os.close, fd)
-    # Windows writes to it until the handle is closed.
-    pending = Overlapped()
-    code, request, answer = 0x00090008, None, None  # FSCTL_REQUEST_BATCH_OPLOCK
-    if read_handle:
-        code = 0x00090240  # FSCTL_REQUEST_OPLOCK
-        # Version, length, OPLOCK_LEVEL_CACHE_READ | _HANDLE, REQUEST_OPLOCK_INPUT_FLAG_REQUEST.
-        request = ctypes.create_string_buffer(struct.pack("<HHII", 1, 12, 1 | 2, 1), 12)
-        answer = ctypes.create_string_buffer(24)
-    try:
-        windows_reparse.kernel32().DeviceIoControl(
-            wintypes.HANDLE(msvcrt.get_osfhandle(fd)),  # type: ignore[attr-defined]
-            code,
-            request,
-            len(request or b""),
-            answer,
-            len(answer or b""),
-            None,
-            ctypes.byref(pending),
-        )
-        assert ctypes.get_last_error() == 997  # type: ignore[attr-defined]  # ERROR_IO_PENDING
-        yield release.close
-    finally:
-        release.close()
-
-
 def short_name(path: Path) -> str:
     """Return the 8.3 short name of *path*'s last component, or its own name when it has none.
 

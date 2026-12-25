@@ -16,7 +16,6 @@ import functools
 import os
 import stat
 import struct
-import threading
 from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 
@@ -25,7 +24,6 @@ _FILE_ATTRIBUTE_REPARSE_POINT = 0x400
 FILE_LIST_DIRECTORY = 0x1
 FILE_TRAVERSE = 0x20
 FILE_READ_ATTRIBUTES = 0x80
-FILE_WRITE_ATTRIBUTES = 0x100
 GENERIC_READ = 0x80000000
 GENERIC_WRITE = 0x40000000
 DELETE = 0x00010000
@@ -171,8 +169,6 @@ _OBJ_CASE_INSENSITIVE = 0x40
 _OBJ_DONT_REPARSE = 0x1000
 _FILE_OPEN = 1
 _FILE_OPEN_IF = 3
-_FILE_COMPLETE_IF_OPLOCKED = 0x100
-_STATUS_OPLOCK_BREAK_IN_PROGRESS = 0x108
 _FILE_DIRECTORY_FILE = 1
 _FILE_NON_DIRECTORY_FILE = 0x40
 _FILE_SYNCHRONOUS_IO_NONALERT = 0x20
@@ -181,10 +177,8 @@ _FILE_ATTRIBUTE_TAG_INFO = 9
 _FILE_FULL_DIRECTORY_INFO = 14
 _FILE_FULL_DIRECTORY_RESTART_INFO = 15
 _ERROR_NO_MORE_FILES = 18
-_ERROR_SHARING_VIOLATION = 32
 _ERROR_INVALID_NAME = 123
 _ERROR_MORE_DATA = 234
-_ERROR_OPERATION_ABORTED = 995
 _ERROR_CANT_RESOLVE_FILENAME = 1921
 _ERROR_REPARSE_POINT_ENCOUNTERED = 4395
 _FILE_NORMALIZED_NAME_INFO = 24
@@ -201,11 +195,6 @@ _EX_UNSUPPORTED = (1, 50, 87)  # invalid function, not supported, invalid parame
 # ERROR_INVALID_FUNCTION, ERROR_NOT_SUPPORTED, ERROR_INVALID_PARAMETER: no normalized names.
 _NAME_QUERY_UNSUPPORTED = (1, 50, 87)
 _FILE_INTERNAL_INFORMATION = 6
-_FILE_RENAME_INFORMATION = 10
-_FILE_LINK_INFORMATION = 11
-_THREAD_TERMINATE = 1
-# How long a rename may wait for another process to give up an oplock.
-_RENAME_SECONDS = 1.6
 _FILE_ID_BOTH_DIRECTORY_INFORMATION = 37
 # FILE_ID_BOTH_DIR_INFORMATION: FileNameLength at 60, FileId at 96, FileName at 104.
 _ID_BOTH_DIR_NAME_LENGTH = 60
@@ -255,8 +244,6 @@ def _ntdll() -> ctypes.WinDLL:  # type: ignore[name-defined]
         ctypes.c_int,
     ]
     ntdll.NtQueryInformationFile.restype = ctypes.c_int32
-    ntdll.NtSetInformationFile.argtypes = ntdll.NtQueryInformationFile.argtypes
-    ntdll.NtSetInformationFile.restype = ctypes.c_int32
     ntdll.RtlNtStatusToDosError.argtypes = [ctypes.c_int32]
     ntdll.RtlNtStatusToDosError.restype = ctypes.c_uint32
     return ntdll
@@ -276,7 +263,6 @@ def open_beneath(
     share: int = SHARE_READ_WRITE,
     create_directory: bool = False,
     create_file: bool = False,
-    wait_for_oplock: bool = True,
 ) -> int:
     """Open *name* inside the directory *directory* holds, never following a link.
 
@@ -289,55 +275,18 @@ def open_beneath(
     :param name: One entry name exactly as stored, e.g. ``"main.py"``; no separators.
     :param access: Desired access, e.g. ``DELETE | FILE_READ_ATTRIBUTES``.
     :param share: Share mode for the new handle.
-    :param wait_for_oplock: ``False`` reports a file whose holder has yet to give up its oplock
-        as a sharing violation; Windows otherwise waits for the holder, however long.
     :returns: A C runtime fd for synchronous I/O, closed by ``os.close``.
     :raises OSError: With the Windows error mapped to ``errno``.
     """
-    if name and not is_plain_name(name):
-        raise OSError(errno.EINVAL, os.strerror(errno.EINVAL), name)
-    if len(_utf16(name)) > _MAX_NAME_UNITS * 2:
-        raise OSError(errno.ENAMETOOLONG, os.strerror(errno.ENAMETOOLONG), name)
-    kind = (
-        _FILE_DIRECTORY_FILE
-        if create_directory
-        else _FILE_NON_DIRECTORY_FILE
-        if create_file
-        else 0
-    )
-    fd = _open_relative(
-        directory,
-        name,
-        access,
-        share,
-        kind,
-        create=create_directory or create_file,
-        wait_for_oplock=wait_for_oplock,
-    )
-    if name:
-        try:
-            _check_stored_name(directory, fd, name)
-        except BaseException:
-            os.close(fd)
-            raise
-    return fd
-
-
-def _open_relative(
-    directory: int,
-    path: str,
-    access: int,
-    share: int,
-    kind: int,
-    *,
-    create: bool = False,
-    wait_for_oplock: bool = True,
-) -> int:
-    """Open *path* below the directory *directory* holds; Windows refuses a link on the way."""
     import msvcrt
 
+    if name and not is_plain_name(name):
+        raise OSError(errno.EINVAL, os.strerror(errno.EINVAL), name)
+    encoded = _utf16(name)
+    if len(encoded) > _MAX_NAME_UNITS * 2:
+        raise OSError(errno.ENAMETOOLONG, os.strerror(errno.ENAMETOOLONG), name)
     ntdll = _ntdll()
-    path_buffer, object_name = _unicode_string(_utf16(path))
+    name_buffer, object_name = _unicode_string(encoded)
     attributes = _ObjectAttributes(
         ctypes.sizeof(_ObjectAttributes),
         _os_handle(directory),
@@ -355,159 +304,45 @@ def _open_relative(
         None,
         0,
         share,
-        _FILE_OPEN_IF if create else _FILE_OPEN,
+        _FILE_OPEN_IF if create_directory or create_file else _FILE_OPEN,
         _FILE_OPEN_REPARSE_POINT
         | _FILE_SYNCHRONOUS_IO_NONALERT
-        | (0 if wait_for_oplock else _FILE_COMPLETE_IF_OPLOCKED)
-        | kind,
+        | (
+            _FILE_DIRECTORY_FILE
+            if create_directory
+            else _FILE_NON_DIRECTORY_FILE
+            if create_file
+            else 0
+        ),
         None,
         0,
     )
-    del path_buffer  # kept alive until the call returns
+    del name_buffer  # kept alive until the call returns
     if status < 0:
-        raise _name_error(status, path)
-    if status == _STATUS_OPLOCK_BREAK_IN_PROGRESS:
-        # Opened, but using the handle would wait for the holder.
-        _close_handle(handle)
-        raise _windows_error(_ERROR_SHARING_VIOLATION, path)
+        code = ntdll.RtlNtStatusToDosError(status)
+        if code == _ERROR_INVALID_NAME:
+            # A name with characters Windows cannot store (* ? < > | ") names no entry.
+            raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), name)
+        if code == _ERROR_REPARSE_POINT_ENCOUNTERED:
+            raise LinkComponentError(name)
+        if code == _ERROR_CANT_RESOLVE_FILENAME:
+            # The directory itself became a link or junction after it was opened.
+            raise LinkComponentError("")
+        error = ctypes.WinError(code)  # type: ignore[attr-defined]
+        error.filename = name
+        raise error
     try:
-        return msvcrt.open_osfhandle(handle.value, os.O_RDONLY | os.O_BINARY)  # type: ignore[attr-defined,no-any-return]
+        fd = msvcrt.open_osfhandle(handle.value, os.O_RDONLY | os.O_BINARY)  # type: ignore[attr-defined]
     except BaseException:
         _close_handle(handle)
         raise
-
-
-@contextlib.contextmanager
-def hold_beneath(base: Path, parts: Sequence[str]) -> Iterator[int]:
-    """Hold *base*, which may be a link, and the directory *parts* leads to; yield its fd.
-
-    Like :func:`hold_directories`, with one open for the whole path instead of one for each
-    part, for callers that do this many times a second. Never waits for an oplock.
-
-    :raises LinkComponentError: When a part is a link, junction or other reparse point.
-    :raises NotADirectoryError: When the path leads to a file.
-    :raises OSError: When a part is missing or cannot be opened.
-    """
-    path = "\\".join(parts)
-    if not all(map(is_plain_name, parts)):
-        raise OSError(errno.EINVAL, os.strerror(errno.EINVAL), path)
-    access = FILE_TRAVERSE | FILE_READ_ATTRIBUTES
-    with contextlib.ExitStack() as stack:
-        fd = open_handle(base, access, follow=True)
-        stack.callback(os.close, fd)
-        if parts:
-            fd = _open_relative(fd, path, access, SHARE_READ_WRITE, 0, wait_for_oplock=False)
-            stack.callback(os.close, fd)
-        info = os.fstat(fd)
-        if is_reparse_stat(info):
-            raise LinkComponentError(path)
-        if not stat.S_ISDIR(info.st_mode):
-            raise NotADirectoryError(errno.ENOTDIR, os.strerror(errno.ENOTDIR), path)
-        yield fd
-
-
-class _NameInformation(ctypes.Structure):
-    """``FILE_RENAME_INFORMATION`` and ``FILE_LINK_INFORMATION``; the name follows the length."""
-
-    _fields_ = [
-        ("ReplaceIfExists", ctypes.c_ubyte),
-        ("RootDirectory", ctypes.c_void_p),
-        ("FileNameLength", ctypes.c_uint32),
-    ]
-
-
-@contextlib.contextmanager
-def cancelled_after(seconds: float) -> Iterator[None]:
-    """After *seconds*, cancel the Windows calls this thread waits in until the block ends."""
-    from ctypes import wintypes
-
-    kernel = kernel32()
-    kernel.OpenThread.restype = wintypes.HANDLE
-    kernel.CancelSynchronousIo.argtypes = [wintypes.HANDLE]
-    thread = ctypes.c_void_p(
-        kernel.OpenThread(_THREAD_TERMINATE, False, kernel.GetCurrentThreadId())
-    )
-    ending = threading.Lock()
-    ended = threading.Event()
-
-    def cancel() -> None:
-        wait = seconds
-        while not ended.wait(wait):
-            with ending:  # Never a call after the block.
-                if not ended.is_set():
-                    kernel.CancelSynchronousIo(thread)
-            # The thread may have been between two calls; the next one can wait as well.
-            wait = 0.05
-
-    timer = threading.Thread(target=cancel, daemon=True)
-    timer.start()
-    try:
-        yield
-    finally:
-        with ending:
-            ended.set()
-        timer.join()
-        _close_handle(thread)
-
-
-def rename_beneath(fd: int, directory: int, name: str) -> None:
-    """Move the entry *fd* holds into the directory *directory* holds, replacing a file there.
-
-    Waits at most :data:`_RENAME_SECONDS` for the holder of an oplock on the replaced file
-    or on a file below a moved directory: Windows has no flag against that wait.
-
-    :param fd: fd opened with ``DELETE`` access.
-    :raises OSError: With the Windows error mapped to ``errno``.
-    """
-    with cancelled_after(_RENAME_SECONDS):
-        _name_beneath(fd, directory, name, _FILE_RENAME_INFORMATION, replace=True)
-
-
-def link_beneath(fd: int, directory: int, name: str) -> None:
-    """Give the file *fd* holds a second name in the directory *directory* holds.
-
-    :raises FileExistsError: When the directory has an entry *name*.
-    :raises OSError: With the Windows error mapped to ``errno``.
-    """
-    _name_beneath(fd, directory, name, _FILE_LINK_INFORMATION, replace=False)
-
-
-def _name_beneath(fd: int, directory: int, name: str, info_class: int, *, replace: bool) -> None:
-    if not is_plain_name(name):
-        raise OSError(errno.EINVAL, os.strerror(errno.EINVAL), name)
-    ntdll = _ntdll()
-    encoded = _utf16(name)
-    offset = _NameInformation.FileNameLength.offset + 4
-    header = bytes(_NameInformation(replace, _os_handle(directory), len(encoded)))[:offset]
-    buffer = ctypes.create_string_buffer(header + encoded, offset + len(encoded) + 8)
-    status = ntdll.NtSetInformationFile(
-        _os_handle(fd), ctypes.byref(_IoStatusBlock()), buffer, len(buffer), info_class
-    )
-    if status < 0:
-        raise _name_error(status, name)
-
-
-def _name_error(status: int, name: str) -> OSError:
-    """Return the error for a failed call on *name* inside an open directory."""
-    code = _ntdll().RtlNtStatusToDosError(status)
-    if code == _ERROR_INVALID_NAME:
-        # A name with characters Windows cannot store (* ? < > | ") names no entry.
-        return FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), name)
-    if code == _ERROR_REPARSE_POINT_ENCOUNTERED:
-        return LinkComponentError(name)
-    if code == _ERROR_CANT_RESOLVE_FILENAME:
-        # The directory itself became a link or junction after it was opened.
-        return LinkComponentError("")
-    if code == _ERROR_OPERATION_ABORTED:
-        # Given up on after a wait: no sharing violation, which callers would try again.
-        return OSError(errno.EBUSY, os.strerror(errno.EBUSY), name)
-    return _windows_error(code, name)
-
-
-def _windows_error(code: int, name: str) -> OSError:
-    error: OSError = ctypes.WinError(code)  # type: ignore[attr-defined]
-    error.filename = name
-    return error
+    if name:
+        try:
+            _check_stored_name(directory, fd, name)
+        except BaseException:
+            os.close(fd)
+            raise
+    return fd
 
 
 def _unicode_string(encoded: bytes) -> tuple[ctypes.Array[ctypes.c_char], _UnicodeString]:
@@ -717,7 +552,6 @@ def delete_entry(
     name: str,
     *,
     contents: Callable[[int], None] | None,
-    wait_for_oplock: bool = True,
 ) -> tuple[os.stat_result, int]:
     """Remove *name* from the directory *parent* holds; a link goes itself, never its target.
 
@@ -727,12 +561,10 @@ def delete_entry(
     :param name: The entry's name as stored, e.g. ``"main.py"``.
     :param contents: Empties a plain directory, given its fd, before it is removed; ``None``
         leaves that out, so only an empty one goes.
-    :param wait_for_oplock: As for :func:`open_beneath`.
     :returns: What the entry was: its ``os.fstat`` result and its :func:`reparse_tag`.
     :raises OSError: When the entry or part of its contents cannot be removed.
     """
-    access = DELETE | FILE_READ_ATTRIBUTES
-    fd = open_beneath(parent, name, access, wait_for_oplock=wait_for_oplock)
+    fd = open_beneath(parent, name, DELETE | FILE_READ_ATTRIBUTES)
     try:
         info = os.fstat(fd)
         tag = reparse_tag(fd)
@@ -745,12 +577,7 @@ def delete_entry(
 
 
 def list_directory(fd: int) -> list[str]:
-    """Return the entry names of the directory *fd* holds; see :func:`iter_directory`."""
-    return list(iter_directory(fd))
-
-
-def iter_directory(fd: int) -> Iterator[str]:
-    """Yield the entry names of the directory *fd* holds, read through the handle.
+    """Return the entry names of the directory *fd* holds, read through the handle.
 
     *fd* needs list access. A directory turned into a junction after it was opened
     lists its own (empty) entries, never the junction's target.
@@ -758,6 +585,7 @@ def iter_directory(fd: int) -> Iterator[str]:
     :raises OSError: When the directory cannot be read.
     """
     buffer = ctypes.create_string_buffer(64 * 1024)
+    names: list[str] = []
     info_class = _FILE_FULL_DIRECTORY_RESTART_INFO
     while _get_info(fd, info_class, buffer):
         info_class = _FILE_FULL_DIRECTORY_INFO
@@ -769,13 +597,14 @@ def iter_directory(fd: int) -> Iterator[str]:
             start = offset + _DIR_ENTRY_NAME
             name = raw[start : start + length].decode("utf-16-le", "surrogatepass")
             if name not in (".", ".."):
-                yield name
+                names.append(name)
             if not next_offset:
                 break
             offset += next_offset
     error = ctypes.get_last_error()  # type: ignore[attr-defined]
     if error != _ERROR_NO_MORE_FILES:
         raise ctypes.WinError(error)  # type: ignore[attr-defined]
+    return names
 
 
 def is_plain_name(name: str) -> bool:
