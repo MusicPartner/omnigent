@@ -6,7 +6,6 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import Mock
 
 import pytest
 
@@ -52,23 +51,6 @@ def test_windows_framework_context_hook_uses_native_quoting(
     assert claude_native_bridge._pin_runner_tmpdir("literal") == "literal"
 
 
-def test_prompt_preparation_preserves_pending_approval_guard(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """First-launch trust handling never types through a live approval wait."""
-    monkeypatch.setattr(claude_native_bridge, "IS_WINDOWS", True)
-    monkeypatch.setattr(claude_native_bridge, "_has_approval_wait", lambda _dir: True)
-    monkeypatch.setattr(claude_native_bridge, "_capture_pane", lambda *args: _READY_PANE)
-    send = Mock(side_effect=AssertionError("pending approval received a keystroke"))
-    monkeypatch.setattr(claude_native_bridge, "_run_tmux", send)
-    with pytest.raises(claude_native_bridge.ClaudeUserPromptPending):
-        claude_native_bridge._prepare_prompt_for_injection(
-            tmp_path, "/tmp/sock", "main", timeout_s=0
-        )
-    send.assert_not_called()
-    assert not (tmp_path / claude_native_bridge._PROMPT_READY_FILE).exists()
-
-
 def test_first_injection_does_not_escape_a_partially_rendered_startup_screen(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -103,52 +85,6 @@ def test_first_injection_does_not_escape_a_partially_rendered_startup_screen(
     )
     inject_user_message(bridge_dir, content="hello")
 
-    assert "Escape" not in sent
-    assert (bridge_dir / claude_native_bridge._PROMPT_READY_FILE).exists()
-
-
-def test_first_injection_confirms_the_exact_workspace_trust_prompt(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The host-selected workspace gate is accepted without a blind Escape."""
-    monkeypatch.setattr(claude_native_bridge, "IS_WINDOWS", True)
-    bridge_dir = tmp_path / "bridge"
-    write_tmux_target(
-        bridge_dir,
-        socket_path=Path("/tmp/example/tmux.sock"),
-        tmux_target="claude:0.0",
-    )
-    trust = "\n".join(
-        [
-            "Quick safety check: Is this a project you created or one you trust?",
-            "❯ No, exit",
-            "  Yes, I trust this folder",
-        ]
-    )
-    tui = {"pane": trust}
-    sent: list[str] = []
-
-    def _fake_run(cmd: list[str], **kwargs: object) -> SimpleNamespace:
-        del kwargs
-        if "capture-pane" in cmd:
-            return SimpleNamespace(returncode=0, stdout=tui["pane"], stderr="")
-        sent.append(cmd[-1])
-        if cmd[-1] == "Enter" and tui["pane"] == trust:
-            tui["pane"] = _composer_pane()
-        elif "paste-buffer" in cmd:
-            tui["pane"] = _composer_pane("hello")
-        elif cmd[-1] == "Enter":
-            tui["pane"] = _composer_pane()
-        return SimpleNamespace(returncode=0, stdout="", stderr="")
-
-    monkeypatch.setattr("subprocess.run", _fake_run)
-    monkeypatch.setattr(
-        "omnigent.harnesses.claude_native.bridge._CLAUDE_READY_POLL_INTERVAL_S", 0.0
-    )
-    inject_user_message(bridge_dir, content="hello")
-
-    assert sent[:2] == ["Down", "Enter"]
     assert "Escape" not in sent
 
 

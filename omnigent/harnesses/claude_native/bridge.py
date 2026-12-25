@@ -5461,10 +5461,6 @@ def inject_user_message(
     delivery_diagnostics.set_stage("waiting_for_tmux")
     info = _wait_for_tmux_info(bridge_dir, timeout_s=timeout_s)
     delivery_diagnostics.set_stage("restoring_input")
-    # First delivery: accept Claude's workspace-trust gate before the restore below.
-    windows_bridge.prepare_prompt_for_injection(
-        bridge_dir, info["socket_path"], info["tmux_target"], timeout_s=timeout_s
-    )
     # A surface left occupying the composer swallows everything typed
     # below — and hides the input box, wedging the readiness gate — so
     # reclaim the input box before waiting on it.

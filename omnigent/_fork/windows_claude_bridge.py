@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import functools
 import sys
 from collections.abc import Callable
@@ -60,26 +59,6 @@ def _build_hook_settings(original: Callable[..., Any], module: Any) -> Any:
     return wrapper
 
 
-def _write_tmux_target(original: Callable[..., Any], module: Any) -> Any:
-    import inspect
-
-    signature = inspect.signature(original)
-
-    @functools.wraps(original)
-    def wrapper(*args: Any, **kwargs: Any) -> Any:
-        from omnigent.harnesses.claude_native import windows_bridge
-
-        # A replacement pane must prove readiness again before recovery code is
-        # allowed to send Escape at a composer-less screen.
-        bridge_dir = signature.bind(*args, **kwargs).arguments["bridge_dir"]
-        module._ensure_secure_dir(bridge_dir)
-        with contextlib.suppress(OSError):
-            (bridge_dir / windows_bridge.PROMPT_READY_FILE).unlink(missing_ok=True)
-        return original(*args, **kwargs)
-
-    return wrapper
-
-
 def _absolute_syntactic_path(original: Callable[..., Any], module: Any) -> Any:
     @functools.wraps(original)
     def wrapper(path: Any) -> Any:
@@ -121,36 +100,6 @@ def _relay_close(original: Callable[..., Any], module: Any) -> Any:
     return wrapper
 
 
-def _prompt_ready_file(original: Any, module: Any) -> Any:
-    from omnigent.harnesses.claude_native import windows_bridge
-
-    return windows_bridge.PROMPT_READY_FILE
-
-
-def _prepare_prompt(original: Any, module: Any) -> Any:
-    from omnigent.harnesses.claude_native import windows_bridge
-
-    return windows_bridge.prepare_prompt_for_injection
-
-
-def _first_ready_wait(original: Callable[..., Any], module: Any) -> Any:
-    from omnigent.harnesses.claude_native import windows_bridge
-
-    return windows_bridge.wrap_reclaim_and_wait_for_prompt(original, module)
-
-
-def _trust_answering_capture(original: Callable[..., Any], module: Any) -> Any:
-    from omnigent.harnesses.claude_native import windows_bridge
-
-    return windows_bridge.wrap_capture_pane(original, module)
-
-
-def _slash_command_allows_trust(original: Callable[..., Any], module: Any) -> Any:
-    from omnigent.harnesses.claude_native import windows_bridge
-
-    return windows_bridge.wrap_allow_workspace_trust(original)
-
-
 def _pane_exit_status(original: Callable[..., Any], module: Any) -> Any:
     from omnigent.harnesses.claude_native import windows_bridge
 
@@ -184,15 +133,6 @@ register(
 register(
     Patch(
         _BRIDGE,
-        "write_tmux_target",
-        _write_tmux_target,
-        "764be8cdfa3adc72",
-        "a replacement pane must prove prompt readiness again",
-    )
-)
-register(
-    Patch(
-        _BRIDGE,
         f"{_RELAY}.__init__",
         _relay_init,
         "7d001f6f9a6d6e9c",
@@ -206,53 +146,6 @@ register(
         _relay_close,
         "2c1f53682950de4d",
         "unlink the relay file only when url and token both match",
-    )
-)
-register(
-    Patch(
-        _BRIDGE,
-        "_PROMPT_READY_FILE",
-        _prompt_ready_file,
-        None,
-        "expose the prompt-ready marker name",
-        create=True,
-    )
-)
-register(
-    Patch(
-        _BRIDGE,
-        "_prepare_prompt_for_injection",
-        _prepare_prompt,
-        None,
-        "expose the first-delivery prompt preparation",
-        create=True,
-    )
-)
-register(
-    Patch(
-        _BRIDGE,
-        "_reclaim_and_wait_for_prompt",
-        _first_ready_wait,
-        "f9c57881e124e315",
-        "a terminal's first message or slash command waits for the prompt, answering trust",
-    )
-)
-register(
-    Patch(
-        _BRIDGE,
-        "_capture_pane",
-        _trust_answering_capture,
-        "d4eb830ff19c7bf6",
-        "answer the workspace-trust dialog during a first readiness wait",
-    )
-)
-register(
-    Patch(
-        _BRIDGE,
-        "inject_slash_command",
-        _slash_command_allows_trust,
-        "ba0cc67b83782911",
-        "a slash command may answer the workspace-trust dialog on a fresh terminal",
     )
 )
 register(

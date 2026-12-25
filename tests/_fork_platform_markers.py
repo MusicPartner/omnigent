@@ -2999,37 +2999,6 @@ def _claude_user_settings_follow_test_home(
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(home / ".claude"))
 
 
-# These upstream tests drive the bridge through a fake terminal that already shows a ready
-# prompt, in a bridge directory that has no prompt-ready marker. The fork's first-delivery
-# gate would wait for a prompt the fake never repaints (and skip the occupied-input restore),
-# so they run as a terminal whose first prompt is already behind it. The first-delivery gate is
-# covered by tests/harnesses/claude_native/test_bridge_patches_windows.py.
-_FIRST_DELIVERY_DONE_FILES = frozenset(
-    f"tests/harnesses/claude_native/{name}"
-    for name in (
-        "test_claude_native_delivery_logging.py",
-        "test_claude_native_exit_on_escape_dialogs.py",
-        "test_claude_native_prompt_refusal_typed.py",
-        "test_claude_native_shell_mode_draft.py",
-        "test_input_guard_diagnostics.py",
-        "test_claude_native_slow_ready.py",
-    )
-)
-
-
-@pytest.fixture(autouse=True)
-def _first_delivery_already_done(
-    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Treat every bridge directory as one whose Claude prompt was already seen."""
-    if _base_nodeid(request).partition("::")[0] not in _FIRST_DELIVERY_DONE_FILES:
-        return
-    from omnigent.harnesses.claude_native import windows_bridge
-
-    # ``bridge_dir / "."`` is the bridge directory itself, which always exists.
-    monkeypatch.setattr(windows_bridge, "PROMPT_READY_FILE", ".")
-
-
 # tests/harnesses/claude_native triage on Windows.
 _CN = "tests/harnesses/claude_native/"
 _CN_BRIDGE = f"{_CN}test_claude_native_bridge.py::"
