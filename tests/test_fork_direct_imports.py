@@ -110,7 +110,7 @@ _SEAMS: dict[str, Counter[str]] = {
 # Upstream file -> its import statements of fork modules outside ``_fork``. A count may
 # only go down.
 _LEAF_LIMITS = {
-    "cli.py": 4,
+    "cli.py": 3,
     "cli_config.py": 2,
     "git_providers/azure_devops.py": 1,
     "harnesses/claude_native/bridge.py": 2,
