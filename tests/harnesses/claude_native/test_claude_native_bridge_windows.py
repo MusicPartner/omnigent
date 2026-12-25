@@ -404,7 +404,6 @@ def test_inject_user_message_pastes_content_then_submits(
         socket_path=socket_path,
         tmux_target="claude:0.0",
     )
-    (bridge_dir / claude_native_bridge._PROMPT_READY_FILE).touch()
 
     captured: list[list[str]] = []
     loaded_payloads: list[bytes] = []
@@ -507,7 +506,6 @@ def test_inject_user_message_buffer_failure_cleans_file_without_submitting(
     monkeypatch.setattr(claude_native_bridge, "_TRUSTED_PARENT", tmp_path)
     bridge_dir = tmp_path / "bridge"
     write_tmux_target(bridge_dir, socket_path=_TEST_TMUX_SOCKET_PATH, tmux_target="claude:0.0")
-    (bridge_dir / claude_native_bridge._PROMPT_READY_FILE).touch()
     commands: list[list[str]] = []
 
     def fake_run(cmd: list[str], **kwargs: object) -> SimpleNamespace:
@@ -1025,7 +1023,6 @@ def _picker_bridge_dir(tmp_path: Path) -> Path:
         socket_path=Path("/tmp/example/tmux.sock"),
         tmux_target="claude:0.0",
     )
-    (bridge_dir / claude_native_bridge._PROMPT_READY_FILE).touch()
     return bridge_dir
 
 
@@ -1095,7 +1092,6 @@ def test_inject_user_message_restores_an_occupied_input_box_first(
         socket_path=Path("/tmp/example/tmux.sock"),
         tmux_target="claude:0.0",
     )
-    (bridge_dir / claude_native_bridge._PROMPT_READY_FILE).touch()
 
     monkeypatch.setattr(claude_native_bridge, "time", _VirtualClock())
     captured: list[list[str]] = []
