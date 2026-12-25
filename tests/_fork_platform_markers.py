@@ -3010,14 +3010,6 @@ _CN_HOOK_EXEC_FORM = (
 _CN_MUX_PATH = "asserts the bare multiplexer name; Windows runs the resolved psmux path"
 _CN_PTY = "needs a POSIX pty, SIGWINCH or loop.add_reader, none of which Windows has"
 _CN_RESUME_HINT = "Windows prints the resume command in PowerShell syntax"
-_CN_ENV_WRAPPER_ARGS = (
-    "asserts the launch spec is the POSIX env wrapper; Windows carries the env removals "
-    "in the terminal spec (covered by test_claude_env_unset_windows.py)"
-)
-_CN_ENV_WRAPPER = (
-    "runs the launch through the POSIX env command, which Windows does not have; "
-    "needs a live check of omnigent claude with a subscription provider"
-)
 _CN_STDIO_SOCKET = (
     "reads the MCP server's stdio with select on pipes, which Windows only allows on sockets"
 )
@@ -3180,10 +3172,6 @@ MARKER_ENTRIES = (
                 "needs a real stdin file descriptor under pytest capture",
             ),
             (
-                "test_can_attach_direct_tmux_false_when_tmux_missing",
-                "psmux is found outside PATH on Windows",
-            ),
-            (
                 "test_resume_copy_id_is_fresh_while_a_live_claude_has_the_copy_open",
                 "starts the POSIX sleep command as the live Claude",
             ),
@@ -3192,16 +3180,12 @@ MARKER_ENTRIES = (
                 "runs the POSIX printf as the auth command",
             ),
             (
-                "test_resolve_native_claude_config_subscription_uses_cli_login",
-                _CN_ENV_WRAPPER,
-            ),
-            (
                 "test_catalog_fingerprint_changes_when_the_cli_is_upgraded[True]",
                 "resolves the wrapped launch through the POSIX env command",
             ),
             (
                 "test_can_attach_direct_tmux_true_when_socket_local_and_tmux_present",
-                "puts a fake tmux script on PATH; Windows looks for psmux",
+                "puts a fake tmux script on PATH, which Windows does not take for a program",
             ),
         )
     ),
@@ -3394,14 +3378,6 @@ MARKER_ENTRIES = (
         "fork change on every platform: with policies attached, a Codex too old to trust hooks "
         "is refused instead of running its tools ungated "
         "(tests/inner/test_codex_sdk_policy_hook.py pins the refusal)",
-    ),
-    *(
-        MarkerEntry(f"{_CN_MAIN}{name}", "posix_only", _CN_ENV_WRAPPER_ARGS)
-        for name in (
-            "test_claude_terminal_request_injects_claude_config",
-            "test_claude_terminal_request_without_helper_preserves_credentials",
-            "test_claude_terminal_request_preserves_user_model_arg",
-        )
     ),
 )
 
@@ -6655,5 +6631,33 @@ MARKER_ENTRIES = (
                 "a path resolved while another thread creates it can keep its verbatim prefix",
             ),
         )
+    ),
+)
+
+
+# `omni run --harness claude-native` and `codex-native` attach the console, as `omni claude` does.
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    *(
+        MarkerEntry(
+            f"tests/cli/test_cli.py::test_dispatch_native_terminal_harness_{case}",
+            "posix_only",
+            _CONSOLE_ATTACH,
+        )
+        for case in (
+            "launches_registered_wrapper"
+            "[claude-native-omnigent.harnesses.claude_native.main.run_claude_native-expected_extra0]",
+            "launches_registered_wrapper"
+            "[codex-native-omnigent.harnesses.codex_native.main.run_codex_native-expected_extra1]",
+            "forwards_prompt_to_claude_and_codex"
+            "[claude-native-omnigent.harnesses.claude_native.main.run_claude_native]",
+            "forwards_prompt_to_claude_and_codex"
+            "[codex-native-omnigent.harnesses.codex_native.main.run_codex_native]",
+        )
+    ),
+    MarkerEntry(
+        f"{_CN_MAIN}test_claude_terminal_request_injects_claude_config",
+        "posix_only",
+        "compares the whole launch env, which also carries PATH on Windows",
     ),
 )

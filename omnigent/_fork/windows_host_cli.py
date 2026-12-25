@@ -32,6 +32,12 @@ def _reject_native(original: Any, module: Any) -> Any:
     return windows_cli_common.wrap_reject_native(module, original)
 
 
+def _dispatch_native_terminal(original: Any, module: Any) -> Any:
+    from omnigent import windows_cli_common
+
+    return windows_cli_common.wrap_dispatch_native_terminal(original)
+
+
 def _space_store(original: Any, module: Any) -> Any:
     """Refuse the store of a Windows server with spaces on.
 
@@ -94,6 +100,15 @@ def _popup_launcher(original: Any, module: Any) -> Any:
     return windows_cost_popup.wrap_launcher(original)
 
 
+register(
+    Patch(
+        "omnigent.cli",
+        "_dispatch_native_terminal_harness",
+        _dispatch_native_terminal,
+        "9713be36220d5e5a",
+        "omni run refuses the console attach that omni claude and omni codex refuse",
+    )
+)
 register(
     Patch(
         "omnigent.stores.space_store.local",
