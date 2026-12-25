@@ -47,21 +47,43 @@ def _is_ours(path: Path) -> bool:
         acl.kernel.LocalFree(descriptor)
 
 
+def _make_private(folder: Path) -> None:
+    """Create *folder* for this user only, or replace it when others could write to it."""
+    from omnigent.inner.claude_sdk_key_file import _WindowsOwnerAcl
+    from omnigent.windows_reparse import is_link_or_reparse
+
+    acl = _WindowsOwnerAcl()
+    try:
+        with contextlib.suppress(FileExistsError):
+            acl.create_directory(folder)
+            return
+        if owner_only(folder):
+            return
+        if is_link_or_reparse(folder) or not _is_ours(folder):
+            raise PermissionError(f"{folder} belongs to someone else")
+        # Nothing in an open folder can be trusted: a planted relay token would be kept.
+        shutil.rmtree(folder)
+        acl.create_directory(folder)
+    except OSError as exc:
+        raise RuntimeError(f"copilot-native bridge path {folder} is not owner-only") from exc
+
+
 @replaces_upstream
-def _private_folder(original: Callable[..., Any], module: Any) -> Any:  # noqa: ARG001
+def _private_folder(original: Callable[..., Any], module: Any) -> Any:
     if sys.platform != "win32":
         return passthrough(original)
 
     @functools.wraps(original)
     def ensure_dir(path: Path) -> None:
         from omnigent.harnesses.claude_native import bridge as claude_bridge
-        from omnigent.harnesses.claude_native import windows_diagnostics
 
-        claude_bridge.ensure_secure_dir(path)
-        # As upstream does with chmod: what cannot be made private is refused by the check.
-        with contextlib.suppress(OSError):
-            if not owner_only(path) and _is_ours(path):
-                windows_diagnostics.prepare_directory(path)
+        folder = module._BRIDGE_ROOT
+        # Every native harness shares the parent and gives it this treatment.
+        claude_bridge._ensure_private_dir(folder.parent, None)
+        _make_private(folder)
+        for name in path.relative_to(folder).parts:
+            folder = folder / name
+            _make_private(folder)
 
     return ensure_dir
 

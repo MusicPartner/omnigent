@@ -1,93 +1,212 @@
-"""Stop, mid-turn messages and readiness of the native Copilot terminal on every platform."""
+"""Stop, message delivery and readiness of the native Copilot terminal on every platform.
+
+The screens are those of Copilot CLI 1.0.129, with shorter lines.
+"""
 
 from __future__ import annotations
 
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
 from omnigent.harnesses.copilot_native import bridge
 
-_IDLE = "❯ \n Interactive · Manual Approval · / commands · ? help · tab next tab"
-_BUSY = " ● Working · 111 B          ctrl+c interrupt\n❯ \n Interactive · Manual Approval"
-_DRAFT = "❯ half a sentence\n Interactive · Manual Approval · @ files/sessions · # issues"
-_EXIT_ARMED = "❯ \n ctrl+c again to exit"
+_BLOCK_EDGE = "╹" + "▀" * 60
+_RULE = "─" * 60
+_IDLE_STATUS = (
+    " ← open sidebar · Interactive · Manual Approval · / commands · ? help        gpt-4.1"
+)
+_DRAFT_STATUS = " Interactive · Manual Approval · @ files/sessions · # issues        gpt-4.1"
+_BUSY_STATUS = " ● Working · 111 B                    ctrl+c interrupt"
+_EXIT_STATUS = " ctrl+c again to exit"
+
+
+def _composer(
+    status: str, *, chat: str = " ● done", draft: str = "", edge: str = _BLOCK_EDGE
+) -> str:
+    return f"{chat}\n{_RULE}\n❯ {draft}\n{edge}\n{status}\n"
+
+
+_IDLE = _composer(_IDLE_STATUS)
+_BUSY = _composer(_BUSY_STATUS)
+_DRAFT = _composer(_DRAFT_STATUS, draft="half a sentence")
+_EXIT_ARMED = _composer(_EXIT_STATUS)
+_COMMAND_QUESTION = f"""\
+ ● No Copilot instructions found for this repository. Run /init to generate them.
+ ❯ write it                                                  20:49
+ ! write a file · awaiting approval
+╭{_RULE}╮
+│ write a file
+│ {_RULE}
+│ ╭{_RULE}╮ │
+│ │ Set-Content ran.txt one                                 │ │
+│ ╰{_RULE}╯ │
+│
+│ Do you want to run this command?
+│
+│ ❯ 1. Yes
+│   2. Yes, and don't ask again for `Set-Content` in this repo
+│   3. No, and tell Copilot what to do differently (Esc to stop)
+│
+│ ↑/↓ to navigate · enter to select · esc to cancel
+╰{_RULE}╯"""
+_HOOK_QUESTION = _COMMAND_QUESTION.replace(
+    "write a file\n│", "Hook permission request\n│"
+).replace("Do you want to run this command?", "Do you want to allow this tool call?")
+_TRUST_QUESTION = f"""\
+╭{_RULE}╮
+│ Confirm folder trust
+│ {_RULE}
+│ ╭{_RULE}╮ │
+│ │ work                                                    │ │
+│ ╰{_RULE}╯ │
+│ Do you trust the files in this folder?
+│
+│ ❯ 1. Yes
+│   2. Yes, and remember this folder for future sessions
+│   3. No (Esc)
+│
+│ ↑/↓ to navigate · enter to select · esc to cancel
+╰{_RULE}╯"""
+_NARROW_TRUST_QUESTION = _TRUST_QUESTION.replace("files in this folder", "files in\n│ this folder")
+# A full-screen picker: a rule above its key hints, but no composer.
+_PICKER = (
+    f" Select a model\n ❯ gpt-4.1\n{_RULE}\n ↑/↓ to navigate · enter to select · esc to cancel"
+)
 
 
 class _Cli:
-    """A CLI that stops its turn on the first Ctrl+C and quits on a second one when idle."""
+    """A CLI whose Ctrl+C stops a turn, arms the exit when idle, and then quits.
 
-    def __init__(
-        self, pane: str = _BUSY, *, frames_to_stop: int = 1, frozen: bool = False
-    ) -> None:
+    Enter in a question approves its command, as in the real one.
+    """
+
+    def __init__(self, pane: str) -> None:
         self.pane = pane
-        self.frames_to_stop = frames_to_stop
-        self.frozen = frozen
         self.keys: list[str] = []
+        self.approved = False
+        self.quit = False
+        self.draft = ""
+        self.sent: list[str] = []
+        self.frozen = False
+        self.on_paste: Callable[[], None] = lambda: None
         self._frame = 0
 
     def capture(self, _socket: str, _target: str) -> str:
         if self.pane == _BUSY and not self.frozen:
             self._frame += 1
-            if self.keys:
-                self.frames_to_stop -= 1
-                if self.frames_to_stop <= 0:
-                    self.pane = _IDLE
-                    return self.pane
-            return f"{self.pane}\n{'.' * (self._frame % 4)}"
+            return self.pane.replace("111 B", f"{self._frame} B")
         return self.pane
 
-    def run_tmux(self, _socket: str, *args: str) -> None:
-        self.keys.append(args[-1])
-        if self.pane != _BUSY:
-            self.pane = _EXIT_ARMED
+    def run(self, argv: list[str], **_options: object) -> object:
+        """Stand in for ``subprocess.run`` of the multiplexer."""
+        import subprocess
+
+        command, key = argv[3], argv[-1]
+        stdout = ""
+        if command == "capture-pane":
+            stdout = self.capture("", "")
+        elif command == "load-buffer":
+            self._buffer = Path(key).read_text(encoding="utf-8").rstrip()
+        elif command == "paste-buffer":
+            if "❯ 1. Yes" not in self.pane:
+                self.draft = self._buffer
+                self.pane = _composer(_DRAFT_STATUS, draft=self.draft)
+            self.on_paste()
+        elif command == "send-keys":
+            self.press(key)
+        return subprocess.CompletedProcess(argv, 0, stdout, "")
+
+    def press(self, key: str) -> None:
+        self.keys.append(key)
+        if self.frozen:
+            return
+        if key == "Enter":
+            if "❯ 1. Yes" in self.pane:
+                self.approved = True
+            elif self.draft:
+                self.sent.append(self.draft)
+                self.draft = ""
+        elif key == "C-c":
+            self.quit = self.quit or self.pane == _EXIT_ARMED
+            stops = self.pane == _BUSY or "❯ 1. Yes" in self.pane
+            self.pane = _IDLE if stops else _EXIT_ARMED
 
 
 @pytest.fixture
 def bridge_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(bridge, "_BRIDGE_ROOT", tmp_path / "root")
     monkeypatch.setattr(bridge, "_POLL_INTERVAL_S", 0.001)
+    monkeypatch.setattr(bridge, "_PASTE_SETTLE_S", 0)
+    monkeypatch.setattr(bridge, "_PASTE_COMMIT_TIMEOUT_S", 0.05)
     folder = tmp_path / "root" / "session"
     bridge.prepare_bridge_files(folder)
     bridge.write_tmux_target(folder, socket_path=Path("sock"), tmux_target="cop:0.0")
     return folder
 
 
-def _connect(monkeypatch: pytest.MonkeyPatch, cli: _Cli) -> _Cli:
-    monkeypatch.setattr(bridge, "_capture_pane", cli.capture)
-    monkeypatch.setattr(bridge, "_run_tmux", cli.run_tmux)
-    monkeypatch.setattr(bridge, "_session_alive", lambda _socket, _target: True)
+def _connect(monkeypatch: pytest.MonkeyPatch, pane: str) -> _Cli:
+    import subprocess
+
+    cli = _Cli(pane)
+    monkeypatch.setattr(subprocess, "run", cli.run)
     return cli
 
 
 @pytest.mark.parametrize(
-    ("pane", "sent"),
+    ("pane", "keys"),
     [
         (_BUSY, ["C-c"]),
+        (_composer(_BUSY_STATUS, draft="see / commands"), ["C-c"]),
+        (_composer(_BUSY_STATUS, chat=" ● it says ctrl+c again to exit"), ["C-c"]),
+        (_composer(_BUSY_STATUS, edge=_RULE), ["C-c"]),
+        (_COMMAND_QUESTION, ["C-c"]),
+        (_HOOK_QUESTION, ["C-c"]),
+        (f" ● Confirm folder trust\n{_COMMAND_QUESTION}", ["C-c"]),
+        (_TRUST_QUESTION, []),
+        (_NARROW_TRUST_QUESTION, []),
         (_IDLE, []),
         (_DRAFT, []),
         (_EXIT_ARMED, []),
-        (f"the footer says ctrl+c interrupt\n{_IDLE}", []),
-        (f"the docs mention / commands\n\n\n{_BUSY}", ["C-c"]),
+        (_composer(_DRAFT_STATUS, chat=" ● ctrl+c interrupt", draft="mine"), []),
+        (_composer(_IDLE_STATUS, chat=" ● ctrl+c interrupt", draft="esc to cancel"), []),
     ],
-    ids=["busy", "idle", "draft", "exit-armed", "quoted-hint", "quoted-footer"],
+    ids=[
+        "turn",
+        "turn-draft-quotes-footer",
+        "turn-chat-quotes-exit",
+        "turn-plain-edge",
+        "command-question",
+        "hook-question",
+        "question-chat-quotes-trust",
+        "trust",
+        "trust-narrow",
+        "idle",
+        "draft",
+        "exit-armed",
+        "draft-chat-quotes-turn",
+        "draft-quotes-question",
+    ],
 )
-def test_stop_sends_ctrl_c_only_while_a_turn_is_open(
-    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch, pane: str, sent: list[str]
+def test_stop_acts_on_a_turn_or_a_question_only(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch, pane: str, keys: list[str]
 ) -> None:
-    keys: list[str] = []
-    monkeypatch.setattr(bridge, "_capture_pane", lambda _s, _t: _IDLE if keys else pane)
-    monkeypatch.setattr(bridge, "_run_tmux", lambda _s, *args: keys.append(args[-1]))
+    from omnigent._fork import copilot_native_pane
+
+    monkeypatch.setattr(copilot_native_pane, "_STOP_CONFIRM_S", 0.01)
+    cli = _connect(monkeypatch, pane)
     bridge.inject_interrupt(bridge_dir, timeout_s=0.5)
-    assert keys == sent
+    assert cli.keys == keys
 
 
+@pytest.mark.parametrize("pane", [_BUSY, _COMMAND_QUESTION], ids=["turn", "question"])
 def test_repeated_and_simultaneous_stops_send_one_ctrl_c(
-    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch, pane: str
 ) -> None:
-    cli = _connect(monkeypatch, _Cli(frames_to_stop=5))
+    cli = _connect(monkeypatch, pane)
     clicks = [
         threading.Thread(target=bridge.inject_interrupt, args=(bridge_dir,)) for _ in range(5)
     ]
@@ -98,10 +217,11 @@ def test_repeated_and_simultaneous_stops_send_one_ctrl_c(
     bridge.inject_interrupt(bridge_dir)
     assert cli.keys == ["C-c"]
 
-    # The next turn can be stopped again.
-    cli.pane, cli.frames_to_stop = _BUSY, 2
+    # The same screen later, such as the same question asked again, can be stopped again.
+    cli.pane = pane
     bridge.inject_interrupt(bridge_dir)
     assert cli.keys == ["C-c", "C-c"]
+    assert not cli.quit
 
 
 def test_stops_do_not_pile_up_in_a_cli_that_reads_no_keys(
@@ -110,7 +230,8 @@ def test_stops_do_not_pile_up_in_a_cli_that_reads_no_keys(
     from omnigent._fork import copilot_native_pane
 
     monkeypatch.setattr(copilot_native_pane, "_STOP_CONFIRM_S", 0.01)
-    cli = _connect(monkeypatch, _Cli(frozen=True))
+    cli = _connect(monkeypatch, _BUSY)
+    cli.frozen = True
     for _ in range(3):
         bridge.inject_interrupt(bridge_dir)
     assert cli.keys == ["C-c"]
@@ -119,7 +240,7 @@ def test_stops_do_not_pile_up_in_a_cli_that_reads_no_keys(
 def test_stop_reports_a_terminal_it_cannot_read(
     bridge_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    cli = _connect(monkeypatch, _Cli(""))
+    cli = _connect(monkeypatch, "")
     with pytest.raises(RuntimeError, match="nothing was stopped"):
         bridge.inject_interrupt(bridge_dir)
     assert cli.keys == []
@@ -130,6 +251,96 @@ def test_kill_session_ends_the_terminal(bridge_dir: Path, monkeypatch: pytest.Mo
     monkeypatch.setattr(bridge, "_run_tmux", lambda _s, *args: sent.append(args))
     bridge.kill_session(bridge_dir, timeout_s=0.5)
     assert sent == [("kill-session", "-t", "cop:0.0")]
+
+
+@pytest.mark.parametrize(
+    "pane",
+    [_IDLE, _DRAFT, _BUSY, _EXIT_ARMED, _composer(_IDLE_STATUS, edge=_RULE)],
+    ids=["idle", "draft", "turn", "exit-armed", "plain-edge"],
+)
+@pytest.mark.parametrize(
+    "content", ["please go on", "\n".join(["line"] * 14)], ids=["short", "long"]
+)
+def test_a_message_reaches_the_composer(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch, pane: str, content: str
+) -> None:
+    cli = _connect(monkeypatch, pane)
+    bridge.inject_user_message(bridge_dir, content=content)
+    assert [text.splitlines() for text in cli.sent] == [content.splitlines()]
+
+
+@pytest.mark.parametrize(
+    "question",
+    [_COMMAND_QUESTION, _HOOK_QUESTION, _TRUST_QUESTION, _PICKER, "Loading"],
+    ids=["command", "hook", "trust", "picker", "no-composer-yet"],
+)
+def test_a_message_never_answers_a_question(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch, question: str
+) -> None:
+    monkeypatch.setattr(bridge, "_TMUX_READY_TIMEOUT_S", 0.05)
+    cli = _connect(monkeypatch, question)
+    with pytest.raises(RuntimeError, match="Copilot waits for an answer in its terminal"):
+        bridge.inject_user_message(bridge_dir, content="please do NOT run it", timeout_s=0.05)
+    assert cli.keys == []
+    assert not cli.approved
+
+
+def test_a_message_waits_until_the_question_is_answered(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cli = _connect(monkeypatch, _COMMAND_QUESTION)
+    answer = threading.Timer(0.3, setattr, (cli, "pane", _IDLE))
+    answer.start()
+    bridge.inject_user_message(bridge_dir, content="please go on", timeout_s=0.05)
+    answer.join()
+    assert cli.sent == ["please go on"]
+    assert not cli.approved
+
+
+@pytest.mark.parametrize(
+    ("content", "kept", "error"),
+    [
+        ("please go on", True, None),
+        ("please go on", False, "asked a question while it was typed"),
+        ("\n".join(["line"] * 14), True, "asked a question while it was typed"),
+        ("please go on", None, "Copilot waits for an answer in its terminal"),
+    ],
+    ids=["draft-kept", "paste-lost", "long-paste-unknown", "never-answered"],
+)
+def test_a_question_that_opens_after_the_paste_gets_no_enter(
+    bridge_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    content: str,
+    kept: bool | None,
+    error: str | None,
+) -> None:
+    monkeypatch.setattr(bridge, "_TMUX_READY_TIMEOUT_S", 0.5)
+    cli = _connect(monkeypatch, _IDLE)
+
+    def ask() -> None:
+        composer = cli.pane if kept else _IDLE
+        cli.pane = _COMMAND_QUESTION
+        if kept is not None:
+            threading.Timer(0.2, setattr, (cli, "pane", composer)).start()
+
+    cli.on_paste = ask
+    if error is None:
+        bridge.inject_user_message(bridge_dir, content=content)
+        assert cli.sent == [content]
+    else:
+        with pytest.raises(RuntimeError, match=error):
+            bridge.inject_user_message(bridge_dir, content=content)
+        assert cli.sent == []
+        assert "Enter" not in cli.keys
+    assert not cli.approved
+
+
+def test_the_automatic_answer_to_the_trust_question_stays(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cli = _connect(monkeypatch, _TRUST_QUESTION)
+    assert bridge.wait_for_ready(bridge_dir, timeout_s=0.05) is False
+    assert cli.keys == ["Enter"]
 
 
 def test_a_message_waits_for_a_still_pane_only_while_no_turn_is_open(
@@ -147,11 +358,10 @@ def test_a_message_waits_for_a_still_pane_only_while_no_turn_is_open(
     bridge._settle_pane("sock", "cop:0.0", timeout_s=5)
     assert captures[-1 - bridge._SETTLE_STABLE_POLLS :] == [_IDLE] * 4
 
-    cli = _connect(monkeypatch, _Cli())
+    monkeypatch.setattr(bridge, "_capture_pane", _Cli(_BUSY).capture)
     started = time.monotonic()
     bridge._settle_pane("sock", "cop:0.0", timeout_s=30)
     assert time.monotonic() - started < 1
-    assert cli.pane == _BUSY
 
 
 def test_a_turn_that_opens_during_the_wait_ends_it(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -160,7 +370,7 @@ def test_a_turn_that_opens_during_the_wait_ends_it(monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(copilot_native_pane, "_SETTLE_SLICE_S", 0.05)
     monkeypatch.setattr(bridge, "_POLL_INTERVAL_S", 0.001)
     frames = iter(f"sending {step}" for step in range(3))
-    cli = _Cli()
+    cli = _Cli(_BUSY)
     monkeypatch.setattr(
         bridge, "_capture_pane", lambda s, t: next(frames, "") or cli.capture(s, t)
     )
@@ -176,10 +386,12 @@ def test_only_text_the_composer_shows_is_waited_for(lines: int, needle: str) -> 
 
 
 @pytest.mark.parametrize(
-    ("pane", "ready"), [(_IDLE, True), (_BUSY, True), (_DRAFT, True), ("Loading", False)]
+    ("pane", "ready"),
+    [(_IDLE, True), (_BUSY, True), (_DRAFT, True), (_COMMAND_QUESTION, False), ("Loading", False)],
+    ids=["idle", "turn", "draft", "question", "loading"],
 )
-def test_a_draft_or_an_open_turn_counts_as_started(
+def test_a_composer_on_screen_counts_as_started(
     bridge_dir: Path, monkeypatch: pytest.MonkeyPatch, pane: str, ready: bool
 ) -> None:
-    _connect(monkeypatch, _Cli(pane))
+    _connect(monkeypatch, pane)
     assert bridge.wait_for_ready(bridge_dir, timeout_s=0.05) is ready

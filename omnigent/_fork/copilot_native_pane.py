@@ -1,8 +1,8 @@
-"""Stop and mid-turn messages of the native Copilot terminal, on every platform.
+"""Stop, message delivery and readiness of the native Copilot terminal, on every platform.
 
-The pane tells whether a turn is open: the CLI shows "ctrl+c interrupt" exactly while Ctrl+C
-stops something. Its event log closes a turn between two model calls of one answer, and does
-not exist before the first message.
+The pane tells what the CLI does now: its status line, always the last one, shows
+"ctrl+c interrupt" exactly while Ctrl+C stops something. The event log closes a turn between
+two model calls of one answer, and does not exist before the first message.
 """
 
 from __future__ import annotations
@@ -18,25 +18,52 @@ from omnigent._fork.patches import Patch, register, replaces_upstream
 
 _BRIDGE = "omnigent.harnesses.copilot_native.bridge"
 _INTERRUPT_HINT = "ctrl+c interrupt"
-_EXIT_HINT = "ctrl+c again to exit"
-# Replaces "/ commands" in the footer while the composer holds a draft.
-_DRAFT_FOOTER = "@ files/sessions"
-_FOOTER_LINES = 3
+_QUESTION_HINT = "esc to cancel"
+_TRUST_TITLE = "Confirm folder trust"
 _STOP_CONFIRM_S = 2.0
 _SETTLE_SLICE_S = 5.0
 _COMPOSER_MAX_LINES = 10
 
 
-def _turn_open(pane: str, module: Any) -> bool:
-    """Return whether *pane* shows a running turn; chat text above an idle footer is none."""
-    footer = [line for line in pane.splitlines() if line.strip()][-_FOOTER_LINES:]
-    return _INTERRUPT_HINT in pane and not any(module._COMPOSER_NEEDLE in line for line in footer)
+def _last_lines(pane: str, count: int) -> list[str]:
+    return [line.strip() for line in pane.splitlines() if line.strip()][-count:]
+
+
+def _turn_open(pane: str) -> bool:
+    return any(_INTERRUPT_HINT in line for line in _last_lines(pane, 1))
+
+
+def _composer_on_screen(pane: str) -> bool:
+    """Return whether keys reach the composer: its lower edge stands on the status line.
+
+    The edge is a block line or, in terminals with fewer colors, a plain rule.
+    """
+    lines = _last_lines(pane, 2)
+    if len(lines) < 2 or _QUESTION_HINT in lines[1]:
+        return False
+    return "╹▀▀▀" in lines[0] or set(lines[0]) == {"─"}
+
+
+def _question_open(pane: str, module: Any) -> bool:
+    """Return whether a question that a key can cancel holds the screen.
+
+    Not the folder trust question: cancelling that one quits the CLI.
+    """
+    if _composer_on_screen(pane) or not any(
+        _QUESTION_HINT in line for line in _last_lines(pane, 3)
+    ):
+        return False
+    box = pane[max(pane.rfind("\n╭"), 0) :]
+    return _TRUST_TITLE not in box and module._TRUST_PROMPT_NEEDLE not in box
 
 
 @replaces_upstream
 def _stop_turn(original: Callable[..., Any], module: Any) -> Any:
     lock = threading.Lock()
-    interrupted_pane: dict[tuple[str, str], str] = {}
+    unanswered: dict[tuple[str, str], str] = {}
+
+    def stoppable(pane: str) -> bool:
+        return _turn_open(pane) or _question_open(pane, module)
 
     @functools.wraps(original)
     def inject_interrupt(
@@ -50,21 +77,68 @@ def _stop_turn(original: Callable[..., Any], module: Any) -> Any:
             if not pane:
                 raise RuntimeError("the copilot terminal cannot be read; nothing was stopped")
             # An unchanged pane means the CLI has not read the previous Ctrl+C yet.
-            if (
-                not _turn_open(pane, module)
-                or _EXIT_HINT in pane
-                or pane == interrupted_pane.get(terminal)
-            ):
+            if not stoppable(pane) or pane == unanswered.get(terminal):
                 return
             module._run_tmux(terminal[0], "send-keys", "-t", terminal[1], "C-c")
-            interrupted_pane[terminal] = pane
+            unanswered[terminal] = pane
             deadline = time.monotonic() + _STOP_CONFIRM_S
             while time.monotonic() < deadline:
                 time.sleep(module._POLL_INTERVAL_S)
-                if not _turn_open(module._capture_pane(*terminal), module):
+                if not stoppable(module._capture_pane(*terminal)):
+                    del unanswered[terminal]
                     return
 
     return inject_interrupt
+
+
+# The text the current thread is typing into a composer.
+_delivery = threading.local()
+
+
+def _mark_delivery(original: Callable[..., Any], module: Any) -> Any:  # noqa: ARG001
+    @functools.wraps(original)
+    def inject_user_message(bridge_dir: Path, *, content: str, **options: Any) -> None:
+        _delivery.content = content
+        try:
+            original(bridge_dir, content=content, **options)
+        finally:
+            del _delivery.content
+
+    return inject_user_message
+
+
+def _type_only_into_the_composer(original: Callable[..., Any], module: Any) -> Any:
+    def wait_for_composer(socket_path: str, tmux_target: str) -> bool:
+        """Return whether a question held the screen; raise when it stays."""
+        deadline = time.monotonic() + module._TMUX_READY_TIMEOUT_S
+        waited = False
+        while not _composer_on_screen(module._capture_pane(socket_path, tmux_target)):
+            if time.monotonic() >= deadline:
+                raise RuntimeError(
+                    "Your message was not sent: Copilot waits for an answer in its terminal. "
+                    "Answer there, then send the message again."
+                )
+            waited = True
+            time.sleep(module._POLL_INTERVAL_S)
+        return waited
+
+    @functools.wraps(original)
+    def run_tmux(socket_path: str, *args: str) -> None:
+        content = getattr(_delivery, "content", None)
+        if content is not None and args[0] in ("send-keys", "paste-buffer"):
+            tmux_target = args[args.index("-t") + 1]
+            waited = wait_for_composer(socket_path, tmux_target)
+            if waited and args[-1] == "Enter":
+                # The question may have taken the paste; the composer must show it.
+                needle = module._submit_needle(content)
+                if not needle or needle not in module._capture_pane(socket_path, tmux_target):
+                    raise RuntimeError(
+                        "Your message was not sent: Copilot asked a question while it was "
+                        "typed. Send the message again."
+                    )
+        original(socket_path, *args)
+
+    return run_tmux
 
 
 def _settle_unless_busy(original: Callable[..., Any], module: Any) -> Any:
@@ -73,7 +147,7 @@ def _settle_unless_busy(original: Callable[..., Any], module: Any) -> Any:
         # Sliced, so a turn that opens during the wait ends it too: its spinner never settles.
         deadline = time.monotonic() + timeout_s
         while (started := time.monotonic()) < deadline:
-            if _turn_open(module._capture_pane(socket_path, tmux_target), module):
+            if _turn_open(module._capture_pane(socket_path, tmux_target)):
                 return
             slice_s = min(_SETTLE_SLICE_S, deadline - started)
             original(socket_path, tmux_target, timeout_s=slice_s)
@@ -92,11 +166,10 @@ def _needle_unless_collapsed(original: Callable[..., Any], module: Any) -> Any: 
     return submit_needle
 
 
-def _ready_when_busy_or_drafting(original: Callable[..., Any], module: Any) -> Any:
+def _ready_with_a_composer(original: Callable[..., Any], module: Any) -> Any:
     @functools.wraps(original)
     def wait_for_ready(bridge_dir: Path, **options: Any) -> bool:
-        pane = module.capture_copilot_pane(bridge_dir) or ""
-        if _DRAFT_FOOTER in pane or _turn_open(pane, module):
+        if _composer_on_screen(module.capture_copilot_pane(bridge_dir) or ""):
             return True
         return original(bridge_dir, **options)
 
@@ -109,7 +182,7 @@ register(
         "inject_interrupt",
         _stop_turn,
         "77bd9f08910b783e",
-        "stop a turn with one Ctrl+C, only while one is open; the CLI ignores a single Escape",
+        "stop a turn or a question with one Ctrl+C; the CLI ignores a single Escape in a turn",
     )
 )
 register(
@@ -119,6 +192,25 @@ register(
         _settle_unless_busy,
         "35c4303f72069488",
         "deliver a message during a turn at once; the spinner keeps the pane moving",
+    )
+)
+register(
+    Patch(
+        _BRIDGE,
+        "inject_user_message",
+        _mark_delivery,
+        "26785a364678cd3b",
+        "let the key guard know which message is being typed",
+    )
+)
+register(
+    Patch(
+        _BRIDGE,
+        "_run_tmux",
+        _type_only_into_the_composer,
+        "9b1022602ba0227f",
+        "never type a message into a question, where Enter approves a command",
+        layer=1,
     )
 )
 register(
@@ -134,8 +226,8 @@ register(
     Patch(
         _BRIDGE,
         "wait_for_ready",
-        _ready_when_busy_or_drafting,
+        _ready_with_a_composer,
         "1196c9e740e0f439",
-        "a composer with a draft or an open turn has started, though '/ commands' is hidden",
+        "a composer on screen has started; a draft or an open turn hides '/ commands'",
     )
 )

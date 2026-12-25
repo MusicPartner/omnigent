@@ -25,9 +25,10 @@ def root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return root
 
 
-def _grant_everyone(path: Path) -> None:
+def _grant_everyone(path: Path, *, inherit: bool = True) -> None:
+    rights = "(OI)(CI)F" if inherit else "F"
     subprocess.run(
-        ["icacls", str(path), "/grant", "*S-1-1-0:(OI)(CI)F"], check=True, capture_output=True
+        ["icacls", str(path), "/grant", f"*S-1-1-0:{rights}"], check=True, capture_output=True
     )
 
 
@@ -46,12 +47,30 @@ def test_the_bridge_folders_and_the_token_are_private(root: Path) -> None:
         assert _readers(path).count(":(") == 1, path
 
 
-def test_an_own_folder_open_to_others_is_made_private(root: Path) -> None:
-    root.mkdir()
-    _grant_everyone(root)
-    assert not bridge._is_owner_only(root)
-    bridge.prepare_bridge_files(root / "session")
+@pytest.mark.parametrize("open_folder", ["root", "session"])
+def test_an_own_folder_open_to_others_is_replaced(root: Path, open_folder: str) -> None:
+    """What others could have planted there, such as a relay token, does not survive."""
+    session = root / "session"
+    session.mkdir(parents=True)
+    planted = ("bridge.json", "copilot_hook_entry.py", "copilot_forwarder.json")
+    for name in planted:
+        (session / name).write_text('{"token": "planted"}', encoding="utf-8")
+        _grant_everyone(session / name, inherit=False)
+    _grant_everyone(root if open_folder == "root" else session)
+    assert not bridge._is_owner_only(session)
+    bridge.write_mcp_bridge_config(session)
     assert bridge._is_owner_only(root)
+    assert [path.name for path in session.iterdir()] == ["bridge.json"]
+    assert "planted" not in (session / "bridge.json").read_text(encoding="utf-8")
+    assert _readers(session / "bridge.json").count(":(") == 1
+
+
+def test_a_private_folder_keeps_its_content(root: Path) -> None:
+    session = root / "session"
+    bridge.write_mcp_bridge_config(session)
+    token = (session / "bridge.json").read_bytes()
+    bridge.write_mcp_bridge_config(session)
+    assert (session / "bridge.json").read_bytes() == token
 
 
 def test_a_shared_folder_that_stays_shared_is_refused(
@@ -61,7 +80,8 @@ def test_a_shared_folder_that_stays_shared_is_refused(
     from omnigent._fork import copilot_native_windows
 
     session = root / "session"
-    session.mkdir(parents=True)
+    bridge._ensure_dir(root)
+    session.mkdir()
     _grant_everyone(session)
     monkeypatch.setattr(copilot_native_windows, "_is_ours", lambda path: path != session)
     with pytest.raises(RuntimeError, match="not owner-only"):
@@ -77,14 +97,19 @@ def test_ownership_is_read_from_the_folder(tmp_path: Path) -> None:
     assert not copilot_native_windows._is_ours(Path(os.environ["SYSTEMROOT"]) / "System32")
 
 
-def test_a_junction_is_refused(root: Path, tmp_path: Path) -> None:
+@pytest.mark.parametrize("linked", ["root", "session"])
+def test_a_junction_is_refused(root: Path, tmp_path: Path, linked: str) -> None:
     import _winapi
 
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
-    root.mkdir()
-    _winapi.CreateJunction(str(elsewhere), str(root / "session"))
-    with pytest.raises(RuntimeError):
+    link = root
+    if linked == "session":
+        root.mkdir(mode=0o700)
+        link = root / "session"
+        bridge._ensure_dir(root)
+    _winapi.CreateJunction(str(elsewhere), str(link))
+    with pytest.raises(RuntimeError, match="not owner-only"):
         bridge.prepare_bridge_files(root / "session")
     assert list(elsewhere.iterdir()) == []
 
@@ -162,7 +187,7 @@ kernel.GetStdHandle.restype = ctypes.c_void_p
 kernel.SetConsoleMode.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
 assert kernel.SetConsoleMode(kernel.GetStdHandle(-10), 0x0200)
 output = pathlib.Path(sys.argv[1])
-sys.stdout.write("\\x1b[?2004h \\u276f / commands\\n")
+sys.stdout.write("\\x1b[?2004h \\u276f\\n\\u2579" + "\\u2580" * 20 + "\\n / commands")
 sys.stdout.flush()
 received = b""
 while not (b"\\x1b[201~" in received and received.endswith(b"\\r")):
