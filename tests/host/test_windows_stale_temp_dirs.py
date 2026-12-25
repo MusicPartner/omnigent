@@ -165,10 +165,40 @@ def test_bridge_dir_skipped_while_its_preparation_lock_is_held(tmp_path: Path) -
     assert preparing.exists()
 
 
+def test_reap_removes_only_copilot_bridge_dirs_without_a_read_position(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from omnigent.harnesses.copilot_native import bridge, forwarder
+
+    old, recent = time.time() - 2 * sweep.STALE_AFTER_S, time.time()
+    (tmp_path / "temp").mkdir()
+    bridges = tmp_path / "copilot-native"
+    bridges.mkdir()
+    leftover = _make_dir(bridges, "a1", mtime=old)
+    kept = [
+        _make_dir(bridges, name, mtime=mtime)
+        for name, mtime in (("b2", recent), ("c3", old), ("d4", old), (".locks", old))
+    ]
+    in_use, resumable = kept[1], kept[2]
+    (resumable / forwarder._STATE_FILE).write_text("{}", encoding="utf-8")
+    os.utime(resumable / forwarder._STATE_FILE, (old, old))
+    os.utime(resumable, (old, old))
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(tmp_path / "temp"))
+    monkeypatch.setattr(bridge, "_BRIDGE_ROOT", bridges)
+    monkeypatch.setattr(
+        sweep, "read_live_processes", lambda: [_process("copilot.exe", str(in_use / "mcp.json"))]
+    )
+
+    assert sweep.reap_stale_runner_temp() == 1
+    assert not leftover.exists()
+    assert all(directory.exists() for directory in kept)
+
+
 def test_reap_sweeps_the_temp_folder_and_the_codex_bridge_root(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from omnigent.harnesses.codex_native import bridge as codex_bridge
+    from omnigent.harnesses.copilot_native import bridge as copilot_bridge
 
     temp = tmp_path / "temp"
     temp.mkdir()
@@ -179,6 +209,7 @@ def test_reap_sweeps_the_temp_folder_and_the_codex_bridge_root(
     )
     monkeypatch.setattr(tempfile, "gettempdir", lambda: str(temp))
     monkeypatch.setattr(codex_bridge, "bridge_root", lambda: bridges)
+    monkeypatch.setattr(copilot_bridge, "_BRIDGE_ROOT", tmp_path / "missing")
     monkeypatch.setattr(sweep, "read_live_processes", list)
 
     assert sweep.reap_stale_runner_temp() == 2

@@ -1,0 +1,4 @@
+{"type": "user.message", "data": {"content": "ERR-402 bitte", "delivery": "idle", "turnId": "0"}, "id": "8131cf51-6238-49f7-bc95-8981f26add01", "timestamp": "2026-12-25T18:53:31.123Z", "parentId": "a9b3c655-8997-42cd-abce-6f319ca7f202"}
+{"type": "assistant.turn_start", "data": {"turnId": "0"}, "id": "0b58fe78-2809-45b5-a2ae-66991a4bc968", "timestamp": "2026-12-25T18:53:31.127Z", "parentId": "8131cf51-6238-49f7-bc95-8981f26add01"}
+{"type": "assistant.turn_end", "data": {"turnId": "0"}, "id": "e99e569e-4344-4e12-9899-e89ce5ea11c0", "timestamp": "2026-12-25T18:53:31.162Z", "parentId": "0b58fe78-2809-45b5-a2ae-66991a4bc968"}
+{"type": "session.error", "data": {"errorType": "query", "message": "402 mock failure 402", "turnId": "0"}, "id": "9e872531-07cc-4c0f-a071-57d96966c24e", "timestamp": "2026-12-25T18:53:31.163Z", "parentId": "e99e569e-4344-4e12-9899-e89ce5ea11c0"}

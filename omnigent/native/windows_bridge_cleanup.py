@@ -1,4 +1,7 @@
-"""Windows-only: finish removing Codex bridge directories a dying codex still holds open."""
+"""Bridge directories the upstream delete leaves behind.
+
+Copilot's on every platform, and on Windows the Codex ones a dying codex still holds open.
+"""
 
 from __future__ import annotations
 
@@ -103,6 +106,30 @@ def _remove_if_still_served(target: Path, session_id: str) -> None:
             shutil.rmtree(cache_dir)
 
 
+def _remove_copilot_bridge_dir(target: Path) -> None:
+    """Remove a deleted session's *target* with its attachment cache; a link is only unlinked."""
+    from omnigent.harnesses.copilot_native.forwarder import _STATE_FILE
+    from omnigent.inner.native_attachments import attachment_cache_dir
+
+    if not (target.is_symlink() or target.is_junction()):
+        # The stale-folder sweep finishes a removal that a held file stopped, but keeps a
+        # folder with a read position: a stopped session resumes from it.
+        (target / _STATE_FILE).unlink(missing_ok=True)
+        with contextlib.suppress(OSError):
+            shutil.rmtree(attachment_cache_dir(target))
+    remove_tree(target)
+
+
+def _warn_left(harness: str, left: list[Path], session_id: str) -> None:
+    for target in left:
+        _logger.warning(
+            "Could not remove %s bridge directory %s for session %s; it is still in use",
+            harness,
+            target,
+            session_id,
+        )
+
+
 def _prune_login_keys() -> None:
     from omnigent.inner.codex_windows_mcp_login import prune_shared_mcp_logins
 
@@ -113,10 +140,16 @@ def _prune_login_keys() -> None:
 def wrap_delete_native_bridge_dirs(
     original: Callable[..., Awaitable[None]], module: Any
 ) -> Callable[..., Awaitable[None]]:
-    """After the upstream delete, retry this session's Codex bridge dirs a process still holds."""
+    """Also remove the session's Copilot bridge dir; on Windows, retry held Codex dirs."""
 
     @functools.wraps(original)
     async def delete(*, server_client: Any, session_id: str) -> None:
+        from omnigent.harnesses.copilot_native.bridge import bridge_dir_for_session_id
+
+        left = await remove_with_retries(
+            [bridge_dir_for_session_id(session_id)], remove=_remove_copilot_bridge_dir
+        )
+        _warn_left("Copilot", left, session_id)
         if not IS_WINDOWS:
             await original(server_client=server_client, session_id=session_id)
             return
@@ -155,12 +188,7 @@ def wrap_delete_native_bridge_dirs(
         left = await remove_with_retries(
             targets, remove=functools.partial(_remove_if_still_served, session_id=session_id)
         )
-        for target in left:
-            _logger.warning(
-                "Could not remove Codex bridge directory %s for session %s; it is still in use",
-                target,
-                session_id,
-            )
+        _warn_left("Codex", left, session_id)
         _prune_login_keys()
 
     return delete

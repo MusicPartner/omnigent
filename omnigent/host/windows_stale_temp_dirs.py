@@ -3,7 +3,8 @@
 A runner that was killed (host crash, forced stop, reboot) never runs its own cleanup, so
 its spec cache (``runner-specs-<runner id>-*``), sandbox scratch (``omnigent-osenv-*``),
 Codex skill bundles and terminal dirs stay in the temp folder, and a Codex bridge dir can
-be left holding only ``owner.pid`` after a partial delete.
+be left holding only ``owner.pid`` after a partial delete. A Copilot bridge dir without a
+read position is such a leftover too; one that has it belongs to a session that can resume.
 
 The sweep is conservative. A directory is removed only when it is older than
 ``STALE_AFTER_S`` and nothing alive can still own it: no running process names it on its
@@ -32,6 +33,16 @@ _RUNNER_SPECS_PREFIX = "runner-specs-"
 # Directories no runner marks with an owner; a process that uses one names it.
 _UNOWNED_PREFIXES = ("omnigent-osenv-", "omnigent-codex-skills-", "host-skill-bundle-")
 _TERMINAL_PREFIX = "omnigent-terminal-"
+
+
+def _is_runner_temp_dir(directory: Path) -> bool:
+    return directory.name.startswith((_RUNNER_SPECS_PREFIX, *_UNOWNED_PREFIXES, _TERMINAL_PREFIX))
+
+
+def _is_copilot_leftover(directory: Path) -> bool:
+    from omnigent.harnesses.copilot_native.forwarder import _STATE_FILE
+
+    return not directory.name.startswith(".") and not (directory / _STATE_FILE).exists()
 
 
 @dataclass(frozen=True)
@@ -123,6 +134,7 @@ def sweep_stale_temp_dirs(
     stale_after_s: float = STALE_AFTER_S,
     processes: Callable[[], list[LiveProcess]] = read_live_processes,
     terminal_owner_is_live: Callable[[Path], bool] | None = None,
+    is_candidate: Callable[[Path], bool] = _is_runner_temp_dir,
 ) -> int:
     """Remove stale runner temp dirs under *temp_root* whose owner is gone. Blocking.
 
@@ -133,19 +145,19 @@ def sweep_stale_temp_dirs(
         old enough to need an owner check.
     :param terminal_owner_is_live: Whether a terminal dir's recorded owner still runs;
         terminal dirs with a live owner are kept. ``None`` keeps none of them alive by claim.
+    :param is_candidate: Which directories under *temp_root* the sweep may remove.
     :returns: The number of directories removed.
     """
     from omnigent.runner.identity import RUNNER_ID_ENV_VAR
 
     current = time.time() if now is None else now
-    prefixes = (_RUNNER_SPECS_PREFIX, *_UNOWNED_PREFIXES, _TERMINAL_PREFIX)
     candidates: list[Path] = []
     try:
         entries = list(temp_root.iterdir())
     except OSError:
         return 0
     for entry in entries:
-        if not entry.name.startswith(prefixes) or entry.is_symlink() or not entry.is_dir():
+        if entry.is_symlink() or not entry.is_dir() or not is_candidate(entry):
             continue
         if entry.name.startswith(_TERMINAL_PREFIX) and terminal_owner_is_live is not None:
             if terminal_owner_is_live(entry):
@@ -225,8 +237,9 @@ def sweep_empty_bridge_dirs(
 
 
 def reap_stale_runner_temp() -> int:
-    """Run both sweeps against this machine's temp folder and Codex bridge root."""
+    """Sweep this machine's temp folder and its Copilot and Codex bridge roots."""
     from omnigent.harnesses.codex_native import bridge as codex_bridge
+    from omnigent.harnesses.copilot_native import bridge as copilot_bridge
     from omnigent.inner.terminal import _process_alive
     from omnigent.native import owner_claim
     from omnigent.terminals.psmux import PSMUX_OWNER_FILENAME
@@ -242,6 +255,11 @@ def reap_stale_runner_temp() -> int:
         Path(tempfile.gettempdir()),
         processes=read_live_processes,
         terminal_owner_is_live=terminal_owner_is_live,
+    )
+    removed += sweep_stale_temp_dirs(
+        copilot_bridge.bridge_root(),
+        processes=read_live_processes,
+        is_candidate=_is_copilot_leftover,
     )
     removed += sweep_empty_bridge_dirs(codex_bridge.bridge_root(), process_alive=_process_alive)
     return removed
