@@ -113,7 +113,7 @@ _LEAF_LIMITS = {
     "cli_config.py": 2,
     "git_providers/azure_devops.py": 1,
     "harnesses/claude_native/bridge.py": 2,
-    "harnesses/claude_native/main.py": 2,
+    "harnesses/claude_native/main.py": 1,
     "harnesses/claude_native/status.py": 1,
     "harnesses/codex_native/app_server.py": 2,
     "harnesses/codex_native/main.py": 1,

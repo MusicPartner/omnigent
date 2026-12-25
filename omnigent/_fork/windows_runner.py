@@ -1,4 +1,4 @@
-"""Runner, orchestration, terminal transport and Claude launch wrappers."""
+"""Runner, orchestration and terminal transport wrappers."""
 
 # ruff: noqa: ARG001
 
@@ -11,7 +11,6 @@ from omnigent._fork.patches import Patch, register
 _WS_COMMON = "omnigent.terminals.ws_common"
 _ORCHESTRATION = "omnigent.runner.native.orchestration"
 _INTERRUPT = "omnigent.runner.native.interrupt"
-_CLAUDE_MAIN = "omnigent.harnesses.claude_native.main"
 
 
 def _ws_common_asyncio(original: Any, module: Any) -> Any:
@@ -20,13 +19,6 @@ def _ws_common_asyncio(original: Any, module: Any) -> Any:
 
     # The same flag as mux_program(), so the argv head and this rewrite always agree.
     return windows_mux_shim.proxy_asyncio(original, _host_mux_is_windows)
-
-
-def _claude_shutil(original: Any, module: Any) -> Any:
-    from omnigent.harnesses.claude_native import windows_launch
-    from omnigent.native import windows_mux_shim
-
-    return windows_mux_shim.proxy_shutil(original, lambda: bool(windows_launch.IS_WINDOWS))
 
 
 def _stop(original: Any, module: Any) -> Any:
@@ -48,12 +40,6 @@ def _entry_wrapper(name: str) -> Any:
         return getattr(windows_entry, name)(original, is_windows=lambda: bool(module.IS_WINDOWS))
 
     return factory
-
-
-def _claude_terminal_request(original: Any, module: Any) -> Any:
-    from omnigent.harnesses.claude_native import windows_env_unset
-
-    return windows_env_unset.wrap_terminal_request(original)
 
 
 def _windows_agent_bundle(name: str) -> Any:
@@ -88,24 +74,6 @@ register(
         _ws_common_asyncio,
         None,
         "spawn the host multiplexer where the source says tmux",
-    )
-)
-register(
-    Patch(
-        _CLAUDE_MAIN,
-        "shutil",
-        _claude_shutil,
-        None,
-        "look up the host multiplexer where the source says tmux",
-    )
-)
-register(
-    Patch(
-        _CLAUDE_MAIN,
-        "_claude_terminal_request",
-        _claude_terminal_request,
-        "f011f92d5e68ecc8",
-        "unset inherited auth variables through the terminal spec; Windows has no env command",
     )
 )
 register(

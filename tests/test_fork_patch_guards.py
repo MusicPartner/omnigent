@@ -676,7 +676,6 @@ def _count_calls(module_name: str, pattern: str) -> int:
             0,
             "asyncio",
         ),
-        ("omnigent.harnesses.claude_native.main", r'shutil\.which\("tmux"\)', 2, "shutil"),
         ("omnigent.native.native_cost_popup", r"shlex\.join\(", 2, "shlex"),
         ("omnigent.inner.os_env", r"shutil\.which\(", 2, "shutil"),
         ("omnigent.inner.acp_executor", r"shlex\.\w+\(", 2, "shlex"),

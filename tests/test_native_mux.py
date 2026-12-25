@@ -4,16 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import os
-import shutil
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
-import click
 import pytest
 
-from omnigent.harnesses.claude_native import bridge, main, windows_launch
+from omnigent.harnesses.claude_native import bridge
 from omnigent.native import mux as native_mux
 from omnigent.native import native_cost_popup
 from omnigent.native.mux import (
@@ -133,47 +131,6 @@ def test_popup_queries_and_launches_use_host_mux(
         for call in popen.call_args_list
     )
     assert popen.call_count == 2
-
-
-def _patch_which(monkeypatch: pytest.MonkeyPatch, which: object) -> None:
-    # main's proxy and the Windows launch leaf both resolve executables through ``shutil``.
-    monkeypatch.setattr(shutil, "which", which)
-
-
-@pytest.mark.parametrize("windows,binary", [(True, "psmux"), (False, "tmux")])
-def test_claude_preflight_requires_the_selected_mux(
-    monkeypatch: pytest.MonkeyPatch, windows: bool, binary: str
-) -> None:
-    monkeypatch.setattr(windows_launch, "IS_WINDOWS", windows)
-    _patch_which(monkeypatch, lambda name: name if name in {"claude", binary} else None)
-    monkeypatch.setattr(windows_launch, "psmux_on_path", lambda: "psmux")
-    main._preflight_local_tools("claude")
-    _patch_which(monkeypatch, lambda name: "claude" if name == "claude" else None)
-    monkeypatch.setattr(windows_launch, "psmux_on_path", lambda: None)
-    with pytest.raises(click.ClickException, match=f"{binary} was not found"):
-        main._preflight_local_tools("claude")
-
-
-@pytest.mark.parametrize("windows,binary", [(True, "psmux"), (False, "tmux")])
-def test_claude_direct_attach_selects_available_host_mux(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, windows: bool, binary: str
-) -> None:
-    socket = tmp_path / "sock"
-    socket.touch()
-    prepared = main.PreparedClaudeTerminal(
-        session_id="s",
-        terminal_id="t",
-        bridge_dir=tmp_path,
-        reattached=False,
-        tmux_socket=socket,
-        tmux_target="main",
-    )
-    monkeypatch.setattr(windows_launch, "IS_WINDOWS", windows)
-    _patch_which(monkeypatch, lambda name: name if name == binary else None)
-    assert main._can_attach_direct_tmux(prepared) is True
-    _patch_which(monkeypatch, lambda name: None)
-    assert main._can_attach_direct_tmux(prepared) is False
-    assert terminal_mux_command(str(socket), windows=windows) == [binary, "-S", str(socket)]
 
 
 @pytest.mark.parametrize("windows", [True, False])

@@ -3,7 +3,8 @@
 These upstream modules spawn ``tmux`` through ``asyncio.create_subprocess_exec`` or
 ``subprocess.run``. Their source stays untouched; each module's ``asyncio`` or
 ``subprocess`` global becomes a proxy that rewrites the program at call time. Harnesses that
-``omnigent.native.windows_harness_gate`` refuses on Windows need none.
+``omnigent.native.windows_harness_gate`` refuses on Windows need none, nor do the Claude and
+Codex mains: only the console attach that ``omnigent.windows_cli_common`` refuses spawns there.
 """
 
 # ruff: noqa: ARG001
@@ -19,10 +20,7 @@ ProxiedLibrary = Literal["asyncio", "subprocess"]
 _HARNESSES = "omnigent.harnesses"
 
 MUX_PROXIED_MODULES: tuple[tuple[str, ProxiedLibrary], ...] = (
-    *(
-        (f"{_HARNESSES}.{name}_native.main", "asyncio")
-        for name in ("claude", "codex", "pi", "qwen")
-    ),
+    *((f"{_HARNESSES}.{name}_native.main", "asyncio") for name in ("pi", "qwen")),
     (f"{_HARNESSES}.qwen_native.bridge", "subprocess"),
     (f"{_HARNESSES}.codex_native.process_registry", "subprocess"),
     ("omnigent.repl._tmux_pane", "subprocess"),
@@ -33,7 +31,7 @@ MUX_PROXIED_MODULES: tuple[tuple[str, ProxiedLibrary], ...] = (
 # Harness launch modules whose preflight gates on ``shutil.which("tmux")``; on Windows the
 # gate finds the host multiplexer (psmux) instead.
 MUX_SHUTIL_MODULES: tuple[str, ...] = tuple(
-    f"{_HARNESSES}.{name}_native.main" for name in ("codex", "opencode", "pi", "qwen")
+    f"{_HARNESSES}.{name}_native.main" for name in ("opencode", "pi", "qwen")
 )
 
 

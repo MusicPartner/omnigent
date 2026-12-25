@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Callable
 from typing import Any
 
@@ -44,3 +45,19 @@ def wrap_reject_native(module: Any, original: Callable[[str], None]) -> Callable
             raise click.ClickException(local_attach_unsupported_message(harness))
 
     return reject_native_on_windows
+
+
+def wrap_dispatch_native_terminal(original: Callable[..., bool]) -> Callable[..., bool]:
+    """Refuse ``omni run --harness claude-native`` like ``omni claude``, before a server starts."""
+
+    @functools.wraps(original)
+    def dispatch(*, harness: str, **options: Any) -> bool:
+        from omnigent import cli_common
+        from omnigent.native.native_coding_agents import native_coding_agent_for_harness
+
+        agent = native_coding_agent_for_harness(harness)
+        if agent is not None and agent.key in _LOCAL_ATTACH_HARNESSES:
+            cli_common.reject_native_on_windows(agent.key)
+        return original(harness=harness, **options)
+
+    return dispatch

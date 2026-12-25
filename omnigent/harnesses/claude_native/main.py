@@ -7494,11 +7494,6 @@ def _preflight_local_tools(command: str) -> None:
         validate_claude_hook_interpreter_compatibility(resolved_command)
     except ClaudeNativeHookInterpreterMismatchError as exc:
         raise click.ClickException(str(exc)) from exc
-    from omnigent.harnesses.claude_native import windows_launch
-
-    if windows_launch.IS_WINDOWS:
-        windows_launch.preflight_mux()
-        return
     if shutil.which("tmux") is None:
         raise click.ClickException(
             "tmux was not found on local PATH. The native Claude wrapper "

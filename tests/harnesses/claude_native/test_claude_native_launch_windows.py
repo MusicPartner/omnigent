@@ -8,27 +8,7 @@ import subprocess
 
 import pytest
 
-from omnigent.harnesses.claude_native import windows_launch, windows_status
-from omnigent.native import mux as native_mux
-
-
-@pytest.mark.parametrize(("windows", "program"), [(True, "psmux"), (False, "tmux")])
-def test_mux_helpers_follow_platform(
-    monkeypatch: pytest.MonkeyPatch, windows: bool, program: str
-) -> None:
-    monkeypatch.setattr(windows_launch, "IS_WINDOWS", windows)
-    monkeypatch.setattr(native_mux, "psmux_on_path", lambda: None)
-    assert windows_launch.mux_program() == program
-
-
-def test_preflight_mux_reports_missing_program(monkeypatch: pytest.MonkeyPatch) -> None:
-    import click
-
-    monkeypatch.setattr(windows_launch, "IS_WINDOWS", True)
-    monkeypatch.setattr(windows_launch, "psmux_on_path", lambda: None)
-    monkeypatch.setattr(native_mux, "psmux_on_path", lambda: None)
-    with pytest.raises(click.ClickException, match="psmux was not found on local PATH"):
-        windows_launch.preflight_mux()
+from omnigent.harnesses.claude_native import windows_status
 
 
 def _parser() -> argparse.ArgumentParser:
