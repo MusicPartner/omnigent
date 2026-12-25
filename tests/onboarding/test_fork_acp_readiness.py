@@ -1,4 +1,4 @@
-"""Fork tests: readiness, launch check and version of any configured ACP agent.
+"""Fork tests: readiness, launch check, start and version of any configured ACP agent.
 
 The agents are real programs in a folder on ``PATH`` and the config is a real file, so the
 installed readiness map, the host's periodic check and the version report run unchanged.
@@ -6,6 +6,7 @@ installed readiness map, the host's periodic check and the version report run un
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import sys
@@ -18,6 +19,9 @@ import yaml
 from omnigent import _platform
 from omnigent._fork import patches
 from omnigent.host import connect
+from omnigent.inner import acp_models, copilot_cli_modes
+from omnigent.inner.acp_executor import AcpAgentConfig, AcpExecutor
+from omnigent.inner.copilot_cli_agent import is_copilot_command
 from omnigent.onboarding import (
     fork_acp_readiness,
     fork_copilot_install,
@@ -30,6 +34,16 @@ from tests._helpers.polling import poll_until
 patches.install()
 
 _PRINTS_A_VERSION = "print('example-agent 4.5.6')"
+# Answers the handshake, and lists its own arguments as the models it offers.
+_ANSWERS = """
+import json, sys
+for line in sys.stdin:
+    request = json.loads(line)
+    models = [{"modelId": f"{i}:{arg}", "name": arg} for i, arg in enumerate(sys.argv[1:])]
+    result = {"protocolVersion": 1, "sessionId": "s", "models": {"availableModels": models}}
+    print(json.dumps({"jsonrpc": "2.0", "id": request.get("id"), "result": result}), flush=True)
+"""
+_windows_only = pytest.mark.skipif(os.name != "nt", reason="only Windows runs batch files")
 
 
 @pytest.fixture(autouse=True)
@@ -40,7 +54,7 @@ def bin_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("PATH", str(folder))
     monkeypatch.setenv("OMNIGENT_CONFIG_HOME", str(tmp_path))
     monkeypatch.setattr(_platform, "_cli_fallback_dirs", tuple)
-    monkeypatch.setattr(fork_acp_readiness, "_logged", None)
+    monkeypatch.setattr(fork_acp_readiness, "_logged", set())
     connect._invalidate_quick_probe_cache()
     return folder
 
@@ -79,14 +93,15 @@ def test_each_agent_is_ready_only_when_its_own_program_is_installed(
     monkeypatch.setattr(fork_copilot_install, "offers_copilot_cli", lambda: False)
     program = _install(bin_dir, "example-agent")
     installed = ("example-agent --acp", f'"{program}" --acp', f"'{program}'")
-    missing = ("other-agent --acp", f'"{program}x" --acp', '"unbalanced')
-    _configure(tmp_path, *installed, *missing)
+    missing = ("other-agent --acp", f'"{program}x" --acp')
+    _configure(tmp_path, *installed, *missing, '"unbalanced')
 
     states = _acp_map()
 
     assert states == {
         **{f"acp:agent-{i}": True for i in range(3)},
-        **{f"acp:agent-{i}": "binary-missing" for i in range(3, 6)},
+        **{f"acp:agent-{i}": "binary-missing" for i in range(3, 5)},
+        "acp:agent-5": False,
     }
     for harness, state in states.items():
         assert harness_readiness.harness_is_configured(harness) is (state is True)
@@ -204,3 +219,145 @@ def test_a_program_that_ignores_the_version_flag_is_stopped(
     assert (row.status, row.installed_version) == ("unknown", None)
     pid = int(pid_file.read_text())
     poll_until(lambda: not psutil.pid_exists(pid), timeout_s=10)
+
+
+def _started_with(command: str) -> list[str]:
+    """Start the agent as the model list does and return the arguments that reached it."""
+    config = AcpAgentConfig(command=command, name="Agent", omnigent_mcp=False)
+    rows = asyncio.run(acp_models._probe(config))
+    return [str(row["id"]).partition(":")[2] for row in rows]
+
+
+@pytest.mark.parametrize("folder", ["path", "install-folder", "nowhere"])
+@pytest.mark.parametrize("full_name", [False, True], ids=["bare", "full-name"])
+def test_an_agent_is_ready_exactly_when_it_starts(
+    tmp_path: Path, bin_dir: Path, monkeypatch: pytest.MonkeyPatch, folder: str, full_name: bool
+) -> None:
+    off_path = tmp_path / "install folder"
+    off_path.mkdir()
+    monkeypatch.setattr(_platform, "_cli_fallback_dirs", lambda: (off_path,))
+    program = _install(bin_dir if folder == "path" else off_path, "example-agent", _ANSWERS)
+    if folder == "nowhere":
+        program.unlink()
+    command = f"{program.name if full_name else 'example-agent'} --acp"
+    _configure(tmp_path, command)
+
+    if folder == "nowhere":
+        assert _acp_map()["acp:agent-0"] == "binary-missing"
+        with pytest.raises(FileNotFoundError):
+            _started_with(command)
+    else:
+        assert _acp_map()["acp:agent-0"] is True
+        assert _started_with(command) == ["--acp"]
+
+
+def test_a_path_a_full_name_and_a_missing_name_are_started_as_written(bin_dir: Path) -> None:
+    program = _install(bin_dir, "example-agent")
+
+    for name in (str(program), program.name, "other-agent"):
+        assert AcpExecutor(AcpAgentConfig(command=f'"{name}"'))._argv == [name]
+
+
+@_windows_only
+def test_arguments_reach_a_batch_agent_unchanged(bin_dir: Path) -> None:
+    _install(bin_dir, "example-agent", _ANSWERS)
+    arguments = ["two words", "it's", "a,b;c=d", "", "*", "~", "C:\\Example (x86)\\a b\\"]
+
+    command = " ".join(["example-agent", *(f'"{argument}"' for argument in arguments)])
+
+    assert _started_with(command) == arguments
+
+
+@_windows_only
+@pytest.mark.parametrize(
+    "argument",
+    ["a&b", '"a & b"', "%PATH%", '"%PATH% b"', "a^b", "!a!", "a|b", "a>b", "a<b", "a)b", 'a="b"'],
+)
+def test_an_argument_cmd_would_act_on_is_refused(
+    tmp_path: Path, bin_dir: Path, caplog: pytest.LogCaptureFixture, argument: str
+) -> None:
+    _install(bin_dir, "example-agent", _ANSWERS)
+    command = f"example-agent --token=example-secret {argument}"
+    _configure(tmp_path, command)
+
+    with pytest.raises(ValueError, match="batch file"):
+        AcpExecutor(AcpAgentConfig(command=command))
+    for _ in range(2):
+        assert _acp_map()["acp:agent-0"] is False
+
+    messages = [r.getMessage() for r in caplog.records if r.name == fork_acp_readiness.__name__]
+    assert len(messages) == 1
+    assert "'Agent 0' cannot start: its program is a batch file" in messages[0]
+    assert "example-secret" not in caplog.text
+
+
+@_windows_only
+def test_a_batch_file_whose_folder_cmd_would_split_is_refused(tmp_path: Path) -> None:
+    folder = tmp_path / "a&b"
+    folder.mkdir()
+    program = _install(folder, "example-agent", _ANSWERS)
+
+    with pytest.raises(ValueError, match="batch file"):
+        AcpExecutor(AcpAgentConfig(command=str(program)))
+
+
+@pytest.mark.parametrize("relative_path_entry", [False, True])
+@pytest.mark.parametrize("full_name", [False, True], ids=["bare", "full-name"])
+def test_a_program_planted_in_the_workspace_is_not_started(
+    tmp_path: Path,
+    bin_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    full_name: bool,
+    relative_path_entry: bool,
+) -> None:
+    program = _install(bin_dir, "example-agent", _ANSWERS)
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    planted = _install(workspace, "example-agent", "raise SystemExit('planted')")
+    if relative_path_entry:
+        monkeypatch.setenv("PATH", os.pathsep.join([".", str(bin_dir)]))
+    elif os.name == "nt":
+        # An npm shim starts its runtime by the bare name.
+        runtime = _install(bin_dir, "example-runtime", _ANSWERS)
+        program.write_text(f"@{runtime.stem} %*\n", encoding="utf-8")
+        planted.with_name(runtime.name).write_text("@exit 1\n", encoding="utf-8")
+    monkeypatch.chdir(workspace)
+    executor = AcpExecutor(
+        AcpAgentConfig(command=f"{program.name if full_name else program.stem} --acp"),
+        cwd=str(workspace),
+    )
+
+    async def initialize() -> None:
+        try:
+            await executor._start_process()
+            await executor._ensure_initialized()
+        finally:
+            await executor.close()
+
+    asyncio.run(initialize())
+
+    assert executor._initialized
+
+
+@_windows_only
+def test_copilots_version_check_does_not_run_a_planted_runtime(
+    tmp_path: Path, bin_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = _install(bin_dir, "example-runtime", "print('GitHub Copilot CLI 1.2.3.')")
+    program = bin_dir / "copilot.cmd"
+    program.write_text(f"@{runtime.stem} %*\n", encoding="utf-8")
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / runtime.name).write_text("@exit 1\n", encoding="utf-8")
+    monkeypatch.chdir(workspace)
+
+    copilot_cli_modes.check_version(str(program))
+
+
+def test_the_built_in_copilot_agent_starts_by_its_full_path(bin_dir: Path) -> None:
+    _install(bin_dir, "copilot", _ANSWERS)
+    agent = fork_copilot_install.default_copilot_cli_agent()
+
+    assert agent is not None
+    assert is_copilot_command(agent.command)
+    assert _started_with(agent.command) == ["--acp"]

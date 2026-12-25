@@ -156,7 +156,7 @@ FEATURES: tuple[ForkFeature, ...] = (
             "web/src/lib/windowsPathLinks*",
             "web/src/shell/hostPaths*",
         ),
-        depends=("policy_parity", "policy_rules"),
+        depends=("policy_parity", "policy_rules", "host_discovery"),
     ),
     ForkFeature(
         id="copilot",

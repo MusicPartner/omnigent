@@ -7372,3 +7372,12 @@ def _host_without_the_copilot_cli(
 
         monkeypatch.setattr(fork_copilot_install, "offers_copilot_cli", lambda: False)
         monkeypatch.setattr(fork_acp_readiness, "acp_program", lambda command: command)
+
+
+@pytest.fixture(autouse=True)
+def _host_without_npx(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Upstream compares the argv as written; with npx installed, Windows starts its full path.
+    if _base_nodeid(request) == "tests/inner/test_acp_executor.py::test_quoted_command_argv":
+        from omnigent.onboarding import fork_acp_readiness
+
+        monkeypatch.setattr(fork_acp_readiness, "resolve_cli_binary", lambda name, **_kw: None)

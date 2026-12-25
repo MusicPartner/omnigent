@@ -53,19 +53,26 @@ def _copilot_write_path(original: Any, module: Any) -> Any:
     return wrap_normalize_write_path(original, module._PermissionPolicyInputError)
 
 
-def _acp_windows_path_split(original: Any, module: Any) -> Any:
+def _acp_command_split(original: Any, module: Any) -> Any:
     from omnigent.native.windows_mux_shim import _ModuleProxy
 
     def split(command: str, *args: Any, **kwargs: Any) -> list[str]:
-        from omnigent import _platform
-        from omnigent.native.shell import split_command
+        from omnigent.onboarding.fork_acp_readiness import resolve_acp_command
 
-        # POSIX-mode splitting would eat the backslashes of a Windows path.
-        if _platform.IS_WINDOWS and not args and not kwargs:
-            return split_command(command, windows=True)
-        return list(original.split(command, *args, **kwargs))
+        if args or kwargs:
+            return list(original.split(command, *args, **kwargs))
+        return resolve_acp_command(command)[0]
 
     return _ModuleProxy(original, {"split": split})
+
+
+def _acp_batch_file_contribution(request: LaunchRequest) -> LaunchContribution | None:
+    """Keep a batch agent off workspace files: an npm shim starts ``node`` by its bare name."""
+    from omnigent.windows_exec import NO_CWD_SEARCH, is_batch_file
+
+    if request.harness != "acp" or not is_batch_file(request.executor._argv[0]):
+        return None
+    return LaunchContribution(env={NO_CWD_SEARCH: "1"})
 
 
 register_dialect(WindowsShellDialect())
@@ -82,9 +89,9 @@ register(
     Patch(
         "omnigent.inner.acp_executor",
         "shlex",
-        _acp_windows_path_split,
+        _acp_command_split,
         None,
-        "split an ACP agent command without eating a Windows path's backslashes",
+        "start the program readiness found, and keep a Windows path's backslashes",
     )
 )
 register_launch_contributor(
@@ -93,6 +100,14 @@ register_launch_contributor(
         600,
         frozenset({LaunchStage.AGENT_PROCESS, LaunchStage.NATIVE_LAUNCH}),
         _powershell_contribution,
+    )
+)
+register_launch_contributor(
+    LaunchContributor(
+        "acp-batch-file",
+        610,
+        frozenset({LaunchStage.AGENT_PROCESS}),
+        _acp_batch_file_contribution,
     )
 )
 

@@ -151,7 +151,11 @@ def _probe_harness(
     if agent is None:
         binary_present, installed = harness_cli_version_probe(key)
     else:
-        binary_present, installed = _program_version(spec, acp_program(agent.command))
+        try:
+            program = acp_program(agent.command)
+        except ValueError:  # The readiness check logs why this command cannot start.
+            program = None
+        binary_present, installed = _program_version(spec, program)
     return _ProbedHarness(
         harness=_report_id_for_install_key(key),
         display=spec.display,

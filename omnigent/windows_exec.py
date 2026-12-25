@@ -49,6 +49,11 @@ def ignore_current_directory() -> None:
     kernel32.SetEnvironmentVariableW(NO_CWD_SEARCH, "1")
 
 
+def is_batch_file(program: str) -> bool:
+    """Whether Windows runs *program* through cmd.exe."""
+    return IS_WINDOWS and program.lower().endswith((".cmd", ".bat"))
+
+
 def resolve_on_path(name: str) -> str | None:
     """Resolve *name* on PATH only; Windows otherwise searches the current directory first."""
     ignore_current_directory()
