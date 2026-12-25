@@ -21,6 +21,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from omnigent.inner.tool_event_wrappers import CHANGING_KINDS
 from omnigent.runtime.tool_events import tool_event_port
 
 logger = logging.getLogger(__name__)
@@ -181,8 +182,11 @@ def wrap_ask_user(original: Callable[..., Awaitable[Any]]) -> Callable[..., Awai
         tool_call = params.get("toolCall")
         raw = tool_call.get("rawInput") if isinstance(tool_call, dict) else None
         raw_tool = raw.get("tool") if isinstance(raw, dict) else None
-        if is_question_tool(tool_name) or (
-            isinstance(raw_tool, str) and is_question_tool(raw_tool)
+        # The agent picks the title: one on a command or a file change earns no exemption.
+        changes = isinstance(tool_call, dict) and tool_call.get("kind") in CHANGING_KINDS
+        if not changes and (
+            is_question_tool(tool_name)
+            or (isinstance(raw_tool, str) and is_question_tool(raw_tool))
         ):
             return True, None
         return await original(self, tool_name, tool_input, params)

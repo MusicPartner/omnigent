@@ -16,7 +16,7 @@ import {
 } from "@/lib/capabilities";
 import { useServerInfo } from "@/lib/CapabilitiesContext";
 import { rehypeGitHubEmoji, remarkGitHubEmoji } from "@/lib/githubEmojiShortcodes";
-import { githubAvatarUrl } from "@/pullRequestList/pullRequestListPageModel";
+import { githubAvatarUrl } from "@/lib/githubAvatar";
 
 /** Whether outbound privacy applies: on while the app awaits the server, then as it says. */
 export function outboundPrivacyOn(info: ServerInfo | "loading"): boolean {

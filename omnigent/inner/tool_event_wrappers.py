@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import contextvars
 import functools
+import logging
 from typing import TYPE_CHECKING, Any
 
 from omnigent.runtime.tool_events import ToolCallEvent, ToolDecision, tool_event_port
@@ -16,7 +17,12 @@ if TYPE_CHECKING:
     from omnigent.inner.acp_executor import AcpExecutor
 
 _Params = dict[str, Any]  # type: ignore[explicit-any]
-_PolicyInput = tuple[str, dict[str, Any]]  # type: ignore[explicit-any]
+
+logger = logging.getLogger(__name__)
+
+# ACP kinds whose target must be known: the executor names such a call or refuses it. A title
+# never does, since the agent picks it (the Copilot CLI titles a command with its text).
+CHANGING_KINDS = frozenset({"execute", "edit", "move", "delete"})
 
 # The policy refusal of the permission request being decided in this task.
 POLICY_REFUSAL: contextvars.ContextVar[ToolDecision | None] = contextvars.ContextVar(
@@ -24,27 +30,32 @@ POLICY_REFUSAL: contextvars.ContextVar[ToolDecision | None] = contextvars.Contex
 )
 
 
-def patch_text_call(params: _Params, tool_call: _PolicyInput) -> _PolicyInput:
-    """
-    Keep a bare-string ``rawInput`` (an ``apply_patch`` body) as the ``input`` argument.
+def _with_patch_text(params: _Params) -> _Params:
+    """Send a bare-string ``rawInput`` (an ``apply_patch`` body) as the ``patch`` argument.
 
-    The executor reads only a dict ``rawInput``; without this a patch reached the
-    policies with no path and ``worktree_guard`` judged it as a write to ``/``.
-
-    :param params: The ``session/request_permission`` params.
-    :param tool_call: ``(name, arguments)`` the executor extracted.
-    :returns: ``(name, {"input": text})`` for a string ``rawInput``, else ``tool_call``.
+    The executor reads targets only from an object, so it would refuse the patch.
     """
     request = params.get("toolCall")
     raw_input = request.get("rawInput") if isinstance(request, dict) else None
-    if tool_call[1] or not isinstance(raw_input, str) or not raw_input:
-        return tool_call
-    return tool_call[0], {"input": raw_input}
+    if not isinstance(request, dict) or not isinstance(raw_input, str) or not raw_input:
+        return params
+    return {**params, "toolCall": {**request, "rawInput": {"patch": raw_input}}}
 
 
-def permission_event(executor: AcpExecutor, params: _Params) -> ToolCallEvent:
-    """The tool call an ACP agent asks permission for."""
-    name, arguments = patch_text_call(params, executor._extract_tool_call(params))
+def permission_event(
+    executor: AcpExecutor, params: _Params, tool: str | None = None
+) -> ToolCallEvent | None:
+    """The tool call an ACP agent asks permission for, or ``None`` when nothing names it.
+
+    :param tool: The tool's name when the agent's adapter knows it; else the executor
+        names the call from the protocol, never from its display title.
+    """
+    params = _with_patch_text(params)
+    if tool is not None:
+        identity = tool, executor._request_args(params)
+    elif (identity := executor._extract_tool_call(params)) is None:
+        return None
+    name, arguments = identity
     request = params.get("toolCall")
     return ToolCallEvent(
         harness="acp",
@@ -58,16 +69,36 @@ def permission_event(executor: AcpExecutor, params: _Params) -> ToolCallEvent:
     )
 
 
-async def decide_permission(executor: AcpExecutor, params: _Params) -> tuple[bool, str | None]:
+async def ask_person(
+    executor: AcpExecutor, params: _Params, name: str, arguments: dict[str, Any]
+) -> tuple[bool, str | None]:
+    """The approval card, labelled with the agent's own title for the call."""
+    return await executor._ask_user(executor._display_tool_name(params, name), arguments, params)
+
+
+async def decide_permission(
+    executor: AcpExecutor, params: _Params, event: ToolCallEvent | None
+) -> tuple[bool, str | None]:
     """Decide a permission request by policy, then the mode, then the agent's own options.
 
+    :param event: The call; ``None`` is refused, since no policy can match it.
     :returns: ``(allowed, option_id)``; *option_id* is the scope the user picked, if any.
     """
+    if event is None:
+        request = params.get("toolCall") or {}
+        logger.warning(
+            "acp permission denied: no protocol tool identity (title=%r, kind=%r, toolCallId=%r)",
+            request.get("title"),
+            request.get("kind"),
+            request.get("toolCallId"),
+        )
+        POLICY_REFUSAL.set(None)
+        return False, None
     can_ask = (
         executor._elicitation_handler is not None
         or executor._elicitation_choice_handler is not None
     )
-    ask = functools.partial(executor._ask_user, params=params) if can_ask else None
-    decision = await tool_event_port(executor).permission(permission_event(executor, params), ask)
+    ask = functools.partial(ask_person, executor, params) if can_ask else None
+    decision = await tool_event_port(executor).permission(event, ask)
     POLICY_REFUSAL.set(decision.policy_refusal)
     return decision.outcome == "approve_once", decision.option_id

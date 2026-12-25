@@ -874,6 +874,28 @@ def connection_for_new_session(
     return routed_args, labels
 
 
+async def load_agent_spec(
+    agent: Agent, agent_cache: AgentCache | None, logger: logging.Logger
+) -> AgentSpec | None:
+    """The agent's own spec, or ``None`` when it has none that can be read.
+
+    An unreadable spec cannot declare ``executor.auth``, so the connection applies.
+    """
+    if agent_cache is None or not agent.bundle_location:
+        return None
+    try:
+        loaded = await asyncio.to_thread(
+            agent_cache.load,
+            agent.id,
+            agent.bundle_location,
+            expand_env=agent.operator_authored,
+        )
+    except (OSError, ValueError, RuntimeError, KeyError, AttributeError, ImportError):
+        logger.warning("create: spec load for project connection failed", exc_info=True)
+        return None
+    return loaded.spec
+
+
 async def apply_project_connection_at_create(
     *,
     request: Request,
@@ -905,19 +927,8 @@ async def apply_project_connection_at_create(
     if not connections_enabled(request):
         return validated_launch_args, {}
     spec = sub_spec if sub_spec is not None else own_spec
-    if spec is None and agent_cache is not None and agent.bundle_location:
-        try:
-            spec = (
-                await asyncio.to_thread(
-                    agent_cache.load,
-                    agent.id,
-                    agent.bundle_location,
-                    expand_env=agent.operator_authored,
-                )
-            ).spec
-        except (OSError, ValueError, RuntimeError, KeyError, AttributeError, ImportError):
-            # An unreadable spec cannot declare executor.auth; the connection applies.
-            logger.warning("create: spec load for project connection failed", exc_info=True)
+    if spec is None:
+        spec = await load_agent_spec(agent, agent_cache, logger)
     sessions = getattr(request.app.state, "conversation_store", None)
     return await asyncio.to_thread(
         lambda: connection_for_new_session(

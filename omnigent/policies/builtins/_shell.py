@@ -35,6 +35,8 @@ from omnigent.policies.shell_heredoc import skip_heredoc_bodies as _skip_heredoc
 SHELL_TOOLS: frozenset[str] = frozenset(
     {
         "sys_os_shell",  # Omnigent built-in (SDK harnesses)
+        "sys_watch_set",  # Omnigent built-in session watcher (runs command via shell)
+        "mcp__omnigent__sys_watch_set",  # Native MCP-relayed session watcher
         "Bash",  # Claude Code / Codex native
         "bash",  # pi / opencode native
         "Shell",  # Cursor

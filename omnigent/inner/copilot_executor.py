@@ -729,6 +729,21 @@ class CopilotExecutor(Executor):
         )
         return provider.provider_config(token)
 
+    async def _byok_provider_config(self, model: str) -> dict[str, object]:
+        """Mint a bearer and build the SDK ``ProviderConfig`` for *model*."""
+        if self._gateway is not None:
+            token = await _mint_gateway_token(self._gateway.auth_command)
+            return gateway_provider_config(self._gateway, model, token)
+        provider = self._provider
+        if provider is None:
+            raise RuntimeError("the Copilot session has no model provider")
+        token = await _mint_gateway_token(
+            provider.auth_command,
+            source="the Copilot model provider",
+            fix="check the provider's api_key or auth_command and retry",
+        )
+        return provider.provider_config(token)
+
     async def _refresh_gateway_token(self, state: _CopilotSessionState, model: str) -> None:
         """Re-mint an aged gateway or provider bearer and resume the session with it.
 

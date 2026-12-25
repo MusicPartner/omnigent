@@ -54,18 +54,20 @@ async def test_policy_names_per_harness(monkeypatch: pytest.MonkeyPatch, is_wind
         asked = await permission_policy_input(monkeypatch, request)
         assert asked == {"name": name, "arguments": arguments}
 
-    # ACP: the agent's own title, or the shell on Windows for a command it executes.
+    # ACP: upstream's canonical name of the protocol kind, never the agent's title.
     executor = AcpExecutor(AcpAgentConfig(command="agent"))
 
     def acp(tool_call: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         event = permission_event(executor, {"toolCall": tool_call})
+        assert event is not None
         call = tool_event_port(executor).policy_call(event)
         return call.name, call.arguments
 
     run = {"title": "ls -la", "kind": "execute", "rawInput": {"command": "ls -la"}}
-    assert acp(run) == (shell if is_windows else "ls -la", {"command": "ls -la"})
-    assert acp({"title": "Reading a", "kind": "read"}) == ("Reading a", {})
-    assert acp({"kind": "read"}) == ("read", {})
+    assert acp(run) == ("sys_os_shell", {"command": "ls -la"})
+    read = {"title": "Reading a", "kind": "read", "rawInput": {"path": "a"}}
+    assert acp(read) == ("sys_os_read", {"path": "a", "paths": ["a"]})
+    assert permission_event(executor, {"toolCall": {"title": "a", "kind": "read"}}) is None
 
 
 @pytest.mark.parametrize("is_windows", [True, False])

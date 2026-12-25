@@ -251,7 +251,7 @@ async def test_read_only_call_allowed_by_policy_is_evaluated_once_without_a_card
     ex, calls = _executor("POLICY_ACTION_ALLOW", hook_file, ask=False)
     allowed, option = await ex._decide_permission(_request("read", "view", {"path": "a.txt"}))
     assert (allowed, option) == (True, None)
-    assert calls == [("view", {"path": "a.txt"})]
+    assert calls == [("sys_os_read", {"path": "a.txt", "paths": ["a.txt"]})]
 
 
 async def test_read_only_call_denied_by_policy_is_blocked(hook_file: Path) -> None:

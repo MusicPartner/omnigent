@@ -45,10 +45,16 @@ export function useOfferedAutomationTemplates<T extends { id: string }>(template
 }
 
 export function useOfferedTriggerTypes(
-  types: readonly ("schedule" | TriggerSource)[],
+  types: readonly ("schedule" | "omnigent_events" | TriggerSource)[],
   edited: TriggerSource | null,
+  eventTriggersSupported: boolean,
 ) {
-  const sources = edited === null ? types : types.filter((type) => type !== "schedule");
+  // An automation being edited keeps to the template sources.
+  const sources = types.filter((type) =>
+    type === "schedule"
+      ? edited === null
+      : type !== "omnigent_events" || (edited === null && eventTriggersSupported),
+  );
   return offeredTriggerSources(sources, useServerInfo(), edited);
 }
 

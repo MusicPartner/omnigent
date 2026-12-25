@@ -5,7 +5,9 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import dataclasses
 import functools
+import hashlib
 import json
 import mimetypes
 import ntpath
@@ -38,6 +40,11 @@ from omnigent.entities import (
     Conversation,
     StoredFile,
 )
+from omnigent.entities.environment_filesystem import (
+    HARNESS_CONFIG_GUARD_QUERY,
+    OWNER_ONLY_WRITE_ERROR_CODE,
+    matched_executable_config_entry,
+)
 from omnigent.entities.session_resources import (
     DEFAULT_ENVIRONMENT_ID,
     session_resource_view_to_dict,
@@ -51,6 +58,7 @@ from omnigent.native.native_coding_agents import (
     native_coding_agent_for_terminal_name,
 )
 from omnigent.runner.routing import RunnerRouter, routing_host_id, routing_host_session
+from omnigent.runner.session_init_protocol import LaunchWindowState
 from omnigent.runner.session_prs import ASSOCIATION_REPLY
 from omnigent.runner.transports.ws_tunnel.frames import (
     BODY_CHUNK_MAX_BYTES,
@@ -73,7 +81,12 @@ from omnigent.server.auth import (
     LEVEL_READ,
     AuthProvider,
 )
-from omnigent.server.feature_flags import Feature, FeatureFlags, github_read_budget_stamp
+from omnigent.server.feature_flags import (
+    Feature,
+    FeatureFlags,
+    github_etag_reads_stamp,
+    github_read_budget_stamp,
+)
 from omnigent.server.host_registry import HostConnection, HostRegistry
 from omnigent.server.permissions import check_session_access
 from omnigent.server.pull_request_viewers import (
@@ -155,8 +168,13 @@ from omnigent.server.schemas import (
     SessionResourcePaginatedList,
     TerminalShellState,
 )
+from omnigent.server.session_instructions import session_init_launch_window
 from omnigent.stores import AgentStore, ConversationStore
 from omnigent.stores.artifact_store import ArtifactStore
+from omnigent.stores.conversation_store import (
+    AUTO_COMPACT_WINDOW_REQUEST_KEY,
+    PROJECT_IDENTITY_LABEL_KEY,
+)
 from omnigent.stores.file_store import FileStore
 from omnigent.stores.permission_store import PermissionStore
 from omnigent.stores.session_pull_request_store import SessionPullRequestLimitError
@@ -164,6 +182,119 @@ from omnigent.terminals.shell_inspection import ShellInspection
 
 if TYPE_CHECKING:
     from omnigent.inner.native_attachments import FilesystemAttachmentPolicy
+
+
+# What a non-owner is told when the gate refuses a write; the editor shows it instead of retrying.
+EXECUTABLE_CONFIG_OWNER_ONLY_MESSAGE = (
+    "Only the session's owner can change harness configuration such as .claude or .mcp.json in "
+    "this workspace. You can still view the file, or ask the owner to make the change."
+)
+# Refused instead when the runner finds the change would land outside the session's workspace,
+# for example through a symlink.
+OUTSIDE_WORKSPACE_OWNER_ONLY_MESSAGE = (
+    "Only the session's owner can change files outside this session's workspace."
+)
+# Refused instead in an environment other than the workspace, whose root can lie outside the
+# workspace, so its paths can't be matched against the entries.
+NON_DEFAULT_ENVIRONMENT_OWNER_ONLY_MESSAGE = (
+    "Only the session's owner can change files in a terminal environment of this session."
+)
+
+
+def names_executable_config(client_path: str) -> bool:
+    """Whether *client_path* names an entry, as :func:`matched_executable_config_entry` decides."""
+    return matched_executable_config_entry(client_path) is not None
+
+
+def executable_config_write_level(client_path: str, level: int, *, enforced: bool) -> int:
+    """The level a write of *client_path* needs, given the level it needs otherwise.
+
+    When *enforced*, a path naming harness configuration needs ``LEVEL_OWNER``; otherwise every
+    path keeps *level*. Where the write lands is checked by the runner, see
+    :func:`omnigent.runner.environment_filesystem.harness_config_write_refusal`.
+    """
+    if enforced and level != LEVEL_OWNER and names_executable_config(client_path):
+        return LEVEL_OWNER
+    return level
+
+
+def _executable_config_gate_enforced(request: Request) -> bool:
+    """Whether ``owner_only_executable_config_writes`` is on for the request's deployment."""
+    flags = getattr(request.app.state, "feature_flags", FeatureFlags())
+    return flags.enabled(Feature.OWNER_ONLY_EXECUTABLE_CONFIG_WRITES)
+
+
+def record_executable_config_write_by_non_owner(
+    method: str, session_id: str, environment_id: str, entry: str | None
+) -> None:
+    """Log a completed non-owner write that the gate would refuse.
+
+    The log line is the would-refuse count: search it before enabling the gate. It names the
+    session and the matched entry (``None`` for a path in another environment), not the file.
+    """
+    _logger.warning(
+        "Allowed a non-owner %s in session %s (entry %r, environment %s); "
+        "owner_only_executable_config_writes would refuse it",
+        method,
+        session_id,
+        entry,
+        environment_id,
+    )
+
+
+def record_executable_config_write_refused(
+    method: str, session_id: str, environment_id: str, entry: str | None
+) -> None:
+    """Log a non-owner write the enforced gate refused."""
+    _logger.warning(
+        "Refused a non-owner %s in session %s (entry %r, environment %s) under "
+        "owner_only_executable_config_writes",
+        method,
+        session_id,
+        entry,
+        environment_id,
+    )
+
+
+def _raise_if_owner_only_refusal(payload: dict[str, Any]) -> None:
+    """Re-raise the runner's owner-only refusal as the server's own, which the editors show.
+
+    :param payload: The runner's error body, e.g. ``{"error": {"code": "owner_only_write",
+        "reason": "harness_config", "entry": ".claude"}}``.
+    :raises OmnigentError: The owner-only refusal, with ``owner_only`` and the entry in its
+        details.
+    """
+    error = payload.get("error")
+    if not isinstance(error, dict) or error.get("code") != OWNER_ONLY_WRITE_ERROR_CODE:
+        return
+    entry = error.get("entry")
+    raise OmnigentError(
+        EXECUTABLE_CONFIG_OWNER_ONLY_MESSAGE
+        if error.get("reason") == "harness_config"
+        else OUTSIDE_WORKSPACE_OWNER_ONLY_MESSAGE,
+        code=ErrorCode.FORBIDDEN,
+        details={"owner_only": True, "entry": entry if isinstance(entry, str) else None},
+    )
+
+
+@dataclasses.dataclass(frozen=True)
+class _MutationAuthorization:
+    """How a write, edit or delete is authorized; see ``_authorize_mutation``.
+
+    :param required_level: The level the proxy enforces.
+    :param conversation: The conversation already authorized at *required_level*, or
+        ``None`` for the proxy to authorize it.
+    :param would_refuse: Whether the gate, were it on, would refuse this caller.
+    :param entry: The matched harness configuration entry, for the would-refuse log.
+    :param runner_guard: Whether the runner must refuse a change that lands in harness
+        configuration or outside the workspace.
+    """
+
+    required_level: int
+    conversation: Conversation | None = None
+    would_refuse: bool = False
+    entry: str | None = None
+    runner_guard: bool = False
 
 
 def _runner_resource_write_payload(
@@ -246,11 +377,12 @@ class _RunnerJSONForwarded(Exception):
     parsed dicts to every caller that reads fields from them.
 
     :param body: The runner's response body, a JSON object.
+    :param etag: The runner's ``ETag`` for a file read, passed on to the caller.
     """
 
-    def __init__(self, body: bytes) -> None:
+    def __init__(self, body: bytes, etag: str | None = None) -> None:
         super().__init__()
-        self.response = _RunnerJSONResponse(body)
+        self.response = _RunnerJSONResponse(body, headers={"ETag": etag} if etag else None)
 
 
 def _forwardable_runner_json(resp: httpx.Response) -> bytes | None:
@@ -617,7 +749,7 @@ def register_resources_routes(
         tracker = getattr(request.app.state, "managed_launches", None)
         launch = tracker.get(conv.id) if tracker is not None else None
         if launch is not None and conv.host_id is None and conv.runner_id is None:
-            await _await_settled_managed_launch(launch)
+            await _await_settled_managed_launch(launch, conv, conversation_store)
             refreshed = await asyncio.to_thread(conversation_store.get_conversation, conv.id)
             if refreshed is None:
                 raise _session_not_found()
@@ -971,7 +1103,7 @@ def register_resources_routes(
                 detail="runner resource endpoint unavailable",
             ) from exc
         if forward_json and (body := _forwardable_runner_json(resp)) is not None:
-            raise _RunnerJSONForwarded(body)
+            raise _RunnerJSONForwarded(body, resp.headers.get("etag"))
         try:
             response_payload = resp.json()
         except ValueError as exc:
@@ -1351,6 +1483,99 @@ def register_resources_routes(
         :returns: The required permission level.
         """
         return LEVEL_OWNER if ntpath.isabs(client_path) else within_workspace
+
+    async def _authorize_mutation(
+        session_id: str, method: str, request: Request, environment_id: str, client_path: str
+    ) -> _MutationAuthorization:
+        """Decide the level a write, edit or delete of *client_path* needs.
+
+        :func:`_browse_level` at ``LEVEL_EDIT``. While ``owner_only_executable_config_writes``
+        is enabled, a non-owner is also refused a path naming harness configuration
+        (:func:`names_executable_config`) and any write in an environment other than the
+        workspace, and the runner is told to refuse a change that lands in harness configuration
+        or outside the workspace, through a symlink. While the gate is off, a non-owner's write
+        the name check or environment rule would refuse is allowed and, once it succeeds, logged.
+
+        An owner is never refused, so the gate is read only for a caller who may not be one.
+
+        :raises OmnigentError: The owner-only refusal for a non-owner with edit access, with
+            ``owner_only`` set in its details, or the usual refusal for a caller without it.
+        """
+        level = _browse_level(client_path, within_workspace=LEVEL_EDIT)
+        if level == LEVEL_OWNER:
+            return _MutationAuthorization(level)
+        user_id = _get_user_id(request, auth_provider)
+        access = await _require_access_and_level(
+            user_id, session_id, level, permission_store, conversation_store
+        )
+        conv = access.conversation
+        if conv is None:
+            # Admin caller or permissions disabled: authorization fetched no conversation.
+            conv = await asyncio.to_thread(conversation_store.get_conversation, session_id)
+            if conv is None:
+                raise _session_not_found()
+        if permission_store is None or (
+            conv.parent_conversation_id is None
+            and access.level is not None
+            and access.level >= LEVEL_OWNER
+        ):
+            return _MutationAuthorization(level, conv)
+        entry = matched_executable_config_entry(client_path)
+        flagged = entry is not None or environment_id != DEFAULT_ENVIRONMENT_ID
+        enforced = _executable_config_gate_enforced(request)
+        if not enforced and not flagged:
+            return _MutationAuthorization(level, conv)
+        if await _owns_session(user_id, conv, access.level):
+            return _MutationAuthorization(
+                executable_config_write_level(client_path, level, enforced=enforced), conv
+            )
+        if not enforced:
+            return _MutationAuthorization(level, conv, would_refuse=True, entry=entry)
+        if entry is not None or environment_id != DEFAULT_ENVIRONMENT_ID:
+            record_executable_config_write_refused(method, session_id, environment_id, entry)
+            raise OmnigentError(
+                EXECUTABLE_CONFIG_OWNER_ONLY_MESSAGE
+                if entry is not None
+                else NON_DEFAULT_ENVIRONMENT_OWNER_ONLY_MESSAGE,
+                code=ErrorCode.FORBIDDEN,
+                details={"owner_only": True, "entry": entry},
+            )
+        return _MutationAuthorization(level, conv, runner_guard=True)
+
+    async def _proxy_mutation(
+        session_id: str,
+        method: str,
+        environment_id: str,
+        relative_path: str,
+        request: Request,
+        body: dict[str, Any] | None = None,
+        *,
+        raw_body: bytes | None = None,
+    ) -> Any:
+        """Authorize and proxy a write, edit or delete, then log it if the gate would refuse it."""
+        path = _mutating_runner_path(session_id, environment_id, relative_path)
+        authorization = await _authorize_mutation(
+            session_id, method, request, environment_id, relative_path
+        )
+        if authorization.runner_guard:
+            # A runner that predates the check ignores the parameter, leaving the name check.
+            path += f"?{HARNESS_CONFIG_GUARD_QUERY}=true"
+        result = await _proxy_fs_response(
+            session_id,
+            method,
+            path,
+            body,
+            request=request,
+            environment_id=environment_id,
+            required_level=authorization.required_level,
+            authorized_conversation=authorization.conversation,
+            raw_body=raw_body,
+        )
+        if authorization.would_refuse:
+            record_executable_config_write_by_non_owner(
+                method, session_id, environment_id, authorization.entry
+            )
+        return result
 
     async def _authorize_browse_read(
         session_id: str,
@@ -1848,10 +2073,14 @@ def register_resources_routes(
                 status_code=502,
                 detail="no runner available for resource access",
             )
-        # The runner reads a GitHub request's read-budget stamp from its query, for every method.
-        stamp = Feature.GITHUB_READ_BUDGET.value
-        if isinstance(body.get(stamp), bool):
-            path = f"{path}?{stamp}={'true' if body[stamp] else 'false'}"
+        # The runner reads a GitHub request's stamps from its query, for every method.
+        stamps = [
+            f"{name}={'true' if body[name] else 'false'}"
+            for name in (Feature.GITHUB_READ_BUDGET.value, Feature.GITHUB_ETAG_READS.value)
+            if isinstance(body.get(name), bool)
+        ]
+        if stamps:
+            path = f"{path}?{'&'.join(stamps)}"
         try:
             resp = await runner_client.post(
                 path,
@@ -1913,6 +2142,7 @@ def register_resources_routes(
         conversation: Conversation,
         *,
         raw_body: bytes | None = None,
+        headers: dict[str, str] | None = None,
     ) -> tuple[int, dict[str, Any]]:
         """Proxy a PUT request to the runner.
 
@@ -1923,6 +2153,7 @@ def register_resources_routes(
         :param raw_body: An unparsed JSON body to forward instead of *body*. A runner
             that takes chunked bodies gets it as is and refuses a bad one itself; any
             other runner gets it parsed and re-encoded here, as a small body is.
+        :param headers: Request headers to forward, e.g. ``If-Match``.
         :returns: Tuple of (status_code, parsed_json_body).
         :raises HTTPException: On transport failure or an unreadable runner reply, or
             400 when another runner's *raw_body* isn't a JSON object.
@@ -1947,13 +2178,14 @@ def register_resources_routes(
                 resp = await runner_client.put(
                     path,
                     content=content,
-                    headers={"content-type": "application/json"},
+                    headers={"content-type": "application/json", **(headers or {})},
                     timeout=10.0,
                 )
             else:
                 resp = await runner_client.put(
                     path,
                     json=body,
+                    headers=headers,
                     timeout=10.0,
                 )
         except (httpx.HTTPError, ConnectionError) as exc:
@@ -2323,10 +2555,25 @@ def register_resources_routes(
         router = runner_router or get_server_runner_router()
         if router is not None:
             await asyncio.to_thread(router.require_runtime_support, conv)
+        # The window comes from the server's own read, so a client's value never reaches the runner.
+        # Only an identity session has a window, so other sessions skip the read.
+        launch = (
+            await session_init_launch_window(conv)
+            if PROJECT_IDENTITY_LABEL_KEY in (conv.labels or {})
+            else None
+        )
+        forwarded = {
+            key: value for key, value in body.items() if key != AUTO_COMPACT_WINDOW_REQUEST_KEY
+        }
+        if launch is not None and launch.state is LaunchWindowState.DISABLED:
+            # An explicit null tells the runner the window is off, not merely unknown.
+            forwarded[AUTO_COMPACT_WINDOW_REQUEST_KEY] = None
+        elif launch is not None and launch.auto_compact_window is not None:
+            forwarded[AUTO_COMPACT_WINDOW_REQUEST_KEY] = launch.auto_compact_window
         status, payload = await _proxy_post_to_runner(
             session_id,
             path,
-            body,
+            forwarded,
             conv,
         )
         if is_native_bootstrap and status < 400:
@@ -3242,6 +3489,7 @@ def register_resources_routes(
         environment_id: str = "default",
         publish_invalidation: bool = True,
         raw_body: bytes | None = None,
+        authorized_conversation: Conversation | None = None,
     ) -> Any:
         """Proxy a filesystem request to the runner.
 
@@ -3262,9 +3510,15 @@ def register_resources_routes(
             False for generic shell commands because read-only commands
             are common and cannot be distinguished cheaply here.
         :param raw_body: A PUT's unparsed body, sent instead of *body*.
+        :param authorized_conversation: The conversation, when the caller already authorized
+            it at *required_level*; skips a second permission lookup.
         :returns: Parsed JSON response.
         """
-        conv = await _validate_session(session_id, request, required_level)
+        conv = (
+            authorized_conversation
+            if authorized_conversation is not None
+            else await _validate_session(session_id, request, required_level)
+        )
         if method == "GET":
             return await _proxy_get_to_runner(session_id, path, conv)
         if method == "PUT":
@@ -3281,12 +3535,14 @@ def register_resources_routes(
                     runner_router=runner_router or get_server_runner_router(),
                     raise_host_refusal=True,
                 )
+            if_match = request.headers.get("if-match") if request is not None else None
             status, payload = await _proxy_put_to_runner(
                 session_id,
                 path,
                 body or {},
                 conv,
                 raw_body=raw_body,
+                headers={"If-Match": if_match} if if_match is not None else None,
             )
         elif method == "PATCH":
             status, payload = await _proxy_patch_to_runner(
@@ -3316,6 +3572,7 @@ def register_resources_routes(
             # rebound) with its client-safe message instead of forwarding
             # the runner's raw resolver text verbatim.
             _raise_if_session_agent_missing_payload(payload)
+            _raise_if_owner_only_refusal(payload)
             error = payload.get("error", {})
             message = error.get("message", "filesystem operation failed")
             if status == 404:
@@ -3332,6 +3589,30 @@ def register_resources_routes(
     # return small acks — are registered on ``router`` and stay uncompressed.
     # Included into ``router`` at the end of this function.
     file_read_router = APIRouter(route_class=GZipFileContentRoute)
+
+    def _file_read_etag(payload: dict[str, Any]) -> str | None:
+        """Strong ``ETag`` over the content bytes of a complete file read, else ``None``.
+
+        A write's ``If-Match`` is compared with the same hash of the file's
+        current bytes, so a truncated read, which never covers the whole file,
+        gets none.
+        """
+        content = payload.get("content")
+        if (
+            payload.get("object") != "session.environment.filesystem.file_content"
+            or payload.get("truncated") is not False
+            or not isinstance(content, str)
+        ):
+            return None
+        try:
+            data = (
+                base64.b64decode(content)
+                if payload.get("encoding") == "base64"
+                else content.encode("utf-8")
+            )
+        except ValueError:
+            return None
+        return f'"{hashlib.sha256(data).hexdigest()}"'
 
     def _skip_gzip_for_binary(
         request: Request,
@@ -3356,10 +3637,22 @@ def register_resources_routes(
         :returns: *payload*, for direct return by the caller.
         """
         if isinstance(payload, _RunnerJSONResponse):
+            # The runner's ETag moves behind the scope headers to match the
+            # header order of the parsed path below.
+            runner_etag = payload.headers.get("etag")
+            if runner_etag is not None:
+                del payload.headers["etag"]
             payload.headers.raw.extend(response.headers.raw)
+            if runner_etag is not None:
+                payload.headers["ETag"] = runner_etag
             binary = _BASE64_ENCODING_MEMBER in payload.body
         else:
             binary = payload.get("encoding") == "base64"
+            etag = _file_read_etag(payload)
+            if etag is not None:
+                # A host-served read has no runner to issue one; the validator is
+                # the same strong hash of the content bytes the runner computes.
+                response.headers["ETag"] = etag
         if binary:
             skip_gzip(request)
         return payload
@@ -4212,15 +4505,13 @@ def register_resources_routes(
         large = len(raw_body) > BODY_CHUNK_MAX_BYTES
         body = None if large else _parse_json_object(raw_body)
         _, relative_path = _resolve_browse_path(request, relative_path)
-        path = _mutating_runner_path(session_id, environment_id, relative_path)
-        return await _proxy_fs_response(
+        return await _proxy_mutation(
             session_id,
             "PUT",
-            path,
+            environment_id,
+            relative_path,
+            request,
             body,
-            request=request,
-            environment_id=environment_id,
-            required_level=_browse_level(relative_path, within_workspace=LEVEL_EDIT),
             raw_body=raw_body if large else None,
         )
 
@@ -4246,15 +4537,8 @@ def register_resources_routes(
         """
         body = await _json_object_body(request)
         _, relative_path = _resolve_browse_path(request, relative_path)
-        path = _mutating_runner_path(session_id, environment_id, relative_path)
-        return await _proxy_fs_response(
-            session_id,
-            "PATCH",
-            path,
-            body,
-            request=request,
-            environment_id=environment_id,
-            required_level=_browse_level(relative_path, within_workspace=LEVEL_EDIT),
+        return await _proxy_mutation(
+            session_id, "PATCH", environment_id, relative_path, request, body
         )
 
     @router.delete(
@@ -4278,15 +4562,7 @@ def register_resources_routes(
         :returns: Delete result.
         """
         _, relative_path = _resolve_browse_path(request, relative_path)
-        path = _mutating_runner_path(session_id, environment_id, relative_path)
-        return await _proxy_fs_response(
-            session_id,
-            "DELETE",
-            path,
-            request=request,
-            environment_id=environment_id,
-            required_level=_browse_level(relative_path, within_workspace=LEVEL_EDIT),
-        )
+        return await _proxy_mutation(session_id, "DELETE", environment_id, relative_path, request)
 
     # ── Phase 5: environment shell proxy ─────────────────────────
 
@@ -4340,13 +4616,17 @@ def register_resources_routes(
 
     async def _github_params(session_id: str, params: dict[str, Any]) -> dict[str, Any]:
         """Vouch for the PR a GitHub request targets, so the runner or host serves it, and
-        stamp whether ``github_read_budget`` is on, so it reads GitHub sparingly.
+        stamp whether ``github_read_budget`` and ``github_etag_reads`` are on, so it reads
+        GitHub sparingly.
 
         :raises HTTPException: 400 when the request names a PR the session doesn't link.
         """
         vouched = await _vouched_github_params(session_id, params)
-        budget = github_read_budget_stamp()
-        return vouched if budget is None else {**vouched, Feature.GITHUB_READ_BUDGET.value: budget}
+        stamps = {
+            Feature.GITHUB_READ_BUDGET.value: github_read_budget_stamp(),
+            Feature.GITHUB_ETAG_READS.value: github_etag_reads_stamp(),
+        }
+        return {**vouched, **{name: on for name, on in stamps.items() if on is not None}}
 
     async def _vouched_github_params(session_id: str, params: dict[str, Any]) -> dict[str, Any]:
         if pull_request_store is None:

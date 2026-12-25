@@ -31,6 +31,18 @@ for line in sys.stdin:
         print("TEXT:" + line.strip(), flush=True)
 """
 
+_CLIPBOARD_TEXT_PROBE = """
+import subprocess, sys
+print("TEXT_READY", flush=True)
+for line in sys.stdin:
+    if line.strip() == "copy":
+        copied = subprocess.run(["pbcopy"], input=b"private", capture_output=True, check=False)
+        print(copied.stderr.decode(), end="", flush=True)
+        print("COPY_EXIT:" + str(copied.returncode), flush=True)
+    else:
+        print("TEXT:" + line.strip(), flush=True)
+"""
+
 
 @pytest.mark.asyncio
 @pytest.mark.skipif(shutil.which("tmux") is None, reason="tmux is required")

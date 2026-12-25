@@ -451,8 +451,9 @@ _BUDGET_EXHAUSTED_FRAGMENTS = (
     "rate limit is set to 0",
 )
 # Claude Code's retry row can cut that message to the pane width, e.g.
-# '403 Budget "example" (00000000-…', before any fragment above.
-_CLAUDE_BUDGET_REJECTION = re.compile(r'\b403 Budget "')
+# '403 Budget "example" (00000000-…', before any fragment above. A narrow pane
+# cuts it to its 10-column minimum, leaving only '403 Budge…' or '403 Budget …'.
+_CLAUDE_BUDGET_REJECTION = re.compile(r'\b403 (?:Budget "|Budge(?:t ?)?…)')
 # An endpoint configured with a zero request rate is disabled, not an account
 # authentication failure. Require Claude's API-error prefix and an HTTP 403.
 _MODEL_ENDPOINT_DISABLED = re.compile(
@@ -505,7 +506,9 @@ _CONTENT_POLICY_REFUSAL = re.compile(
     r"\A\s*(?:API Error:\s+[^\r\n]+?(?:['’]s safeguards flagged this message\b"
     r"| can['’]t help with this\. Start a new session to continue\b)"
     r"|(?:API Error:\s+)?Claude Code is unable to respond to this request, "
-    r"which appears to violate our Usage Policy\b)",
+    r"which appears to violate our Usage Policy\b"
+    # A gateway-served OpenAI model's cybersecurity safeguard, relayed by Claude Code.
+    r"|(?:API Error:\s+(?:400\s+)?)?This content was flagged for possible cybersecurity risk\.)",
     re.IGNORECASE,
 )
 # Codex's report that a model provider's ``auth.command`` gave it no token, e.g.
@@ -897,6 +900,28 @@ _FAILURE_CODE_DESCRIPTIONS: dict[str, str] = {
     "databricks_sign_in_completed": "The Databricks sign-in completed and the agent is ready.",
     "codex_thread_not_started": "Codex stopped before it could start, so this turn never ran.",
     "native_turn_error": "The agent ran into an error during this turn.",
+    "claude_prompt_pending": (
+        "Message not sent: Claude Code is waiting for you to answer a prompt in its terminal."
+    ),
+    "claude_terminal_dialog_open": (
+        "Message not sent: a dialog in Claude Code's terminal is blocking its input box."
+    ),
+    "claude_input_box_occupied": (
+        "Message not sent: Claude Code's input box is in use in its terminal."
+    ),
+    "claude_composer_not_cleared": (
+        "Message not sent: Claude Code's input box held a draft that couldn't be cleared."
+    ),
+    "claude_message_not_accepted": (
+        "Claude Code didn't accept the message; it may still be in the input box."
+    ),
+    "claude_terminal_not_ready": (
+        "Message not sent: Claude Code's terminal didn't become ready in time."
+    ),
+    "claude_terminal_exited": ("Message not sent: Claude Code's terminal had already exited."),
+    "claude_terminal_not_advertised": (
+        "Message not sent: Claude Code's terminal wasn't ready to receive input."
+    ),
     "rate_limit_exceeded": "The model's rate limit was reached. You can retry this turn.",
     "model_endpoint_disabled": (
         "The selected model endpoint is disabled because its configured rate limit is 0."

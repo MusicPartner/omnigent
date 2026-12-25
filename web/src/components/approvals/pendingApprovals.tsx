@@ -287,6 +287,8 @@ export function PendingApprovalCard({
   sendFailure = null,
   onSubmit,
   className,
+  readOnly = false,
+  answerable,
 }: {
   item: InboxItem;
   verdict: ApprovalVerdict | undefined;
@@ -294,9 +296,14 @@ export function PendingApprovalCard({
   sendFailure?: ApprovalSendFailure | null;
   onSubmit: SubmitApprovalFn;
   className?: string;
+  // A structurally read-only session shows its prompt without answer controls.
+  readOnly?: boolean;
+  /** Whether the viewer may answer; defaults to edit access on the listed session. */
+  answerable?: boolean;
 }) {
   return (
     <ApprovalCard
+      readOnly={readOnly}
       elicitationId={item.elicitation.elicitationId}
       message={item.elicitation.message}
       phase={item.elicitation.phase}
@@ -316,7 +323,7 @@ export function PendingApprovalCard({
       status={verdict && !item.elicitation.nativeDelivery ? "responded" : "pending"}
       response={verdict ?? null}
       sendFailure={verdict ? null : sendFailure}
-      answerable={isEditorLevel(item.row.permission_level)}
+      answerable={answerable ?? isEditorLevel(item.row.permission_level)}
       askUserQuestion={item.elicitation.askUserQuestion}
       exitPlanMode={item.elicitation.exitPlanMode}
       fileEdit={item.elicitation.fileEdit}

@@ -125,10 +125,15 @@ class _Registry:
         ("caller_process", [windows_host_dialect.CAP_OS_SHELL_POWERSHELL], True),
         ("caller_process", [], False),
         ("e2b", [windows_host_dialect.CAP_OS_SHELL_POWERSHELL], False),
+        # No OS environment: an ACP agent's own commands run on the host.
+        (None, [windows_host_dialect.CAP_OS_SHELL_POWERSHELL], True),
     ],
 )
 def test_server_records_powershell_only_for_a_local_shell_on_an_advertising_host(
-    monkeypatch: pytest.MonkeyPatch, os_env_type: str, capabilities: list[str], expected: bool
+    monkeypatch: pytest.MonkeyPatch,
+    os_env_type: str | None,
+    capabilities: list[str],
+    expected: bool,
 ) -> None:
     monkeypatch.setattr(windows_host_dialect, "_sessions", {})
     registry = _Registry(capabilities)
@@ -137,7 +142,8 @@ def test_server_records_powershell_only_for_a_local_shell_on_an_advertising_host
         "omnigent.runner.routing.routing_host_id", lambda conversation, store: "host_1"
     )
     build = windows_host_shell.wrap_build_policy_engine(lambda **kwargs: "engine")
-    spec = types.SimpleNamespace(os_env=types.SimpleNamespace(type=os_env_type))
+    os_env = types.SimpleNamespace(type=os_env_type) if os_env_type else None
+    spec = types.SimpleNamespace(os_env=os_env)
 
     engine = build(
         spec=spec,

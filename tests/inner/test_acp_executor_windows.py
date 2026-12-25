@@ -29,7 +29,9 @@ from tests.inner.test_acp_executor import _CWD_POLICY_CASES, _model_option, _mod
 
 def _policy_call(executor: AcpExecutor, params: dict[str, object]) -> PolicyToolCall:
     """The permission request as policies and the approval card see it."""
-    return tool_event_port(executor).policy_call(permission_event(executor, params))
+    event = permission_event(executor, params)
+    assert event is not None
+    return tool_event_port(executor).policy_call(event)
 
 
 def test_command_argv_preserves_windows_path_backslashes(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -53,29 +55,29 @@ def test_command_argv_preserves_windows_path_backslashes(monkeypatch: pytest.Mon
 
 
 @pytest.mark.parametrize(
-    ("is_windows", "tool_call", "expected"),
+    ("path", "expected"),
     [
-        # The Copilot CLI titles a command with the command text itself.
-        (True, {"title": "Remove-Item -Recurse x", "kind": "execute"}, "PowerShell"),
-        (False, {"title": "Remove-Item -Recurse x", "kind": "execute"}, "Remove-Item -Recurse x"),
-        (True, {"title": "Reading x", "kind": "read"}, "Reading x"),
+        (r"src\a.py", "src/a.py"),
+        (r"{cwd}\src\a.py", "src/a.py"),
+        ("{cwd}/src/a.py", "src/a.py"),
+        (r"{cwd}\..\a.py", r"{parent}\a.py"),
+        (r"\\host\share\a.py", r"\\host\share\a.py"),
+        ("Q:/other/a.py", r"Q:\other\a.py"),
     ],
 )
-def test_execute_requests_are_named_for_the_windows_shell(
-    monkeypatch: pytest.MonkeyPatch,
-    is_windows: bool,
-    tool_call: dict[str, str],
-    expected: str,
+@pytest.mark.skipif(sys.platform != "win32", reason="drive letters and backslash separators")
+def test_edit_targets_are_relative_to_the_workspace_on_windows(
+    tmp_path: Path, path: str, expected: str
 ) -> None:
-    from omnigent import _platform
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    ex = AcpExecutor(AcpAgentConfig(command="x"), cwd=str(workspace))
+    names = {"cwd": str(workspace), "parent": str(tmp_path)}
 
-    monkeypatch.setattr(_platform, "IS_WINDOWS", is_windows)
-    ex = AcpExecutor(AcpAgentConfig(command="x"))
-    raw_input = {"command": "Remove-Item -Recurse x"}
+    raw_input = {"path": path.format(**names)}
+    call = _policy_call(ex, {"toolCall": {"kind": "edit", "rawInput": raw_input}})
 
-    call = _policy_call(ex, {"toolCall": {**tool_call, "rawInput": raw_input}})
-
-    assert (call.name, call.arguments) == (expected, raw_input)
+    assert (call.name, call.arguments["paths"]) == ("sys_os_edit", [expected.format(**names)])
 
 
 def test_a_recursive_delete_from_an_acp_agent_is_denied(monkeypatch: pytest.MonkeyPatch) -> None:

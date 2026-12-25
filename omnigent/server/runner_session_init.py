@@ -25,7 +25,7 @@ from omnigent.errors import (
 )
 from omnigent.mcp_selection import mcp_selection_revision
 from omnigent.runner.session_init_protocol import build_runner_session_init_payload
-from omnigent.server.session_instructions import with_session_instructions
+from omnigent.server.session_instructions import session_init_payload_with_window
 from omnigent.server.session_provenance import with_execution_source
 from omnigent.update_check import _read_build_info
 
@@ -419,22 +419,24 @@ class RunnerSessionInitializer:
                 if resume_interrupted_turn
                 else None
             )
-            payload = build_runner_session_init_payload(
-                conversation,
-                server_version=self._server_version,
-                suppress_recovery_turn=suppress_recovery_turn,
-                resume_interrupted_turn=resume_interrupted_turn,
-                recovery_id=recovery_id,
-                recovery_prompt=recovery_prompt,
-                require_recovery_admission=trigger == "host_recovery",
-                # The same value the turn routes stamp, so the runner's first turn
-                # keeps the spec this init loads.
-                agent_revision=mcp_selection_revision(agent.bundle_location, conversation.labels)
-                if agent is not None
-                else None,
-            )
 
             async def post_session_init() -> httpx.Response:
+                payload = build_runner_session_init_payload(
+                    conversation,
+                    server_version=self._server_version,
+                    suppress_recovery_turn=suppress_recovery_turn,
+                    resume_interrupted_turn=resume_interrupted_turn,
+                    recovery_id=recovery_id,
+                    recovery_prompt=recovery_prompt,
+                    require_recovery_admission=trigger == "host_recovery",
+                    # The same value the turn routes stamp, so the runner's first turn
+                    # keeps the spec this init loads.
+                    agent_revision=mcp_selection_revision(
+                        agent.bundle_location, conversation.labels
+                    )
+                    if agent is not None
+                    else None,
+                )
                 if self._conversation_store is not None and self._file_store is not None:
                     from omnigent.server.routes._sessions.helpers import (
                         _filesystem_attachment_in_history,
@@ -456,7 +458,7 @@ class RunnerSessionInitializer:
                             tunnel_registry=self._registry,
                         )
                 session_payload = await with_execution_source(
-                    await with_session_instructions(
+                    await session_init_payload_with_window(
                         payload, conversation, store_slots=store_slots
                     ),
                     conversation,

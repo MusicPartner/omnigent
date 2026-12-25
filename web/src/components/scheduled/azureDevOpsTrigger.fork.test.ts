@@ -66,10 +66,14 @@ describe("offeredTriggerSources", () => {
     expect(gallery.result.current).toEqual([{ id: "jira" }]);
     const dialog = renderHook(
       (edited: "azure_devops" | null) =>
-        useOfferedTriggerTypes(["schedule", "azure_devops", "jira"], edited),
+        useOfferedTriggerTypes(
+          ["schedule", "omnigent_events", "azure_devops", "jira"],
+          edited,
+          true,
+        ),
       { initialProps: null as "azure_devops" | null },
     );
-    expect(dialog.result.current).toEqual(["schedule", "jira"]);
+    expect(dialog.result.current).toEqual(["schedule", "omnigent_events", "jira"]);
     dialog.rerender("azure_devops");
     expect(dialog.result.current).toEqual(["azure_devops", "jira"]);
   });

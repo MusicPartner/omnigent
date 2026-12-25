@@ -36,6 +36,7 @@ import logging
 import os
 import uuid
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -50,13 +51,18 @@ from omnigent.inner.executor import (
     ToolCallComplete,
     ToolCallRequest,
 )
-from omnigent.inner.tool_event_wrappers import decide_permission, permission_event
+from omnigent.inner.tool_event_wrappers import (
+    CHANGING_KINDS,
+    ask_person,
+    decide_permission,
+    permission_event,
+)
 from omnigent.runtime.launch_contributions import (
     LaunchContribution,
     LaunchRequest,
     env_replacement,
 )
-from omnigent.runtime.tool_events import tool_event_port
+from omnigent.runtime.tool_events import ToolCallEvent, tool_event_port
 from omnigent.server.feature_flags import Feature, resolve_feature_flags
 
 logger = logging.getLogger(__name__)
@@ -372,6 +378,27 @@ def wrap_run_turn(
     return _run_turn
 
 
+def _copilot_call(
+    executor: Any, params: _Params, *, titled_by_hook: bool = False
+) -> ToolCallEvent | None:
+    """The call a Copilot CLI request is about, or ``None`` to refuse it.
+
+    The executor names shell, edit and file-read calls. The CLI asks about other tools too
+    (search, fetch, MCP), which the protocol does not name: the hook's title does. Without it
+    policies see the kind, and a person decides whatever the permission mode.
+    """
+    request = params.get("toolCall") or {}
+    kind = request.get("kind")
+    title = request.get("title")
+    if titled_by_hook and title != "view" and kind not in CHANGING_KINDS:
+        return permission_event(executor, params, title)
+    event = permission_event(executor, params)
+    if event is not None or kind == "read" or kind in CHANGING_KINDS:
+        return event
+    unnamed = permission_event(executor, params, str(kind or "tool"))
+    return unnamed and replace(unnamed, managed_approval=True)
+
+
 def wrap_decide_permission(
     original: Callable[[Any, _Params], Awaitable[_Decision]],
 ) -> Callable[[Any, _Params], Awaitable[_Decision]]:
@@ -388,21 +415,25 @@ def wrap_decide_permission(
             return False, None
         plain, from_hook = strip_hook_reason(params)
         # Only this executor's own hook may skip the card; any other hook's request keeps it.
-        if not from_hook or getattr(self, _HOOK_PATH_ATTR, None) is None:
-            return await decide_permission(self, params)
+        titled_by_hook = from_hook and getattr(self, _HOOK_PATH_ATTR, None) is not None
+        if not titled_by_hook:
+            read = _copilot_call if drives_copilot_cli(self) else permission_event
+            return await decide_permission(self, params, read(self, params))
         request = plain["toolCall"]
+        event = _copilot_call(self, plain, titled_by_hook=True)
         if (
-            request.get("kind") not in _READ_ONLY_KINDS
+            event is None
+            or request.get("kind") not in _READ_ONLY_KINDS
             or request.get("title") not in _BUILTIN_READ_ONLY_TOOLS
             or getattr(self, "_policy_evaluator", None) is None
         ):
-            return await decide_permission(self, plain)
-        port, event = tool_event_port(self), permission_event(self, plain)
+            return await decide_permission(self, plain, event)
+        port = tool_event_port(self)
         decision = await port.pre_tool(event)
         # A call that policies did not settle keeps its card, in every permission mode.
         if not decision.settled:
             call = port.policy_call(event)
-            return await self._ask_user(call.name, call.arguments, plain)
+            return await ask_person(self, plain, call.name, call.arguments)
         return decision.action == "allow", None
 
     return _decide_permission

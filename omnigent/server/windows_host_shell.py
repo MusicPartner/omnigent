@@ -40,7 +40,8 @@ def _session_runs_powershell(  # type: ignore[explicit-any]
 ) -> bool | Callable[[], bool]:
     spec = kwargs.get("spec")
     os_env = getattr(spec, "os_env", None)
-    if os_env is None or getattr(os_env, "type", None) != _LOCAL_OS_ENV:
+    # Without an OS environment an ACP agent still runs its commands on the host.
+    if os_env is not None and getattr(os_env, "type", None) != _LOCAL_OS_ENV:
         return False
     registry = _registry() if _registry is not None else None
     if registry is None:

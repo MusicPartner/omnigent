@@ -1,4 +1,5 @@
-# Markdown files in upstream v0.26.0. Regenerate at each upstream integration: git ls-tree -r --name-only <upstream-tag> | grep '\.md$' | LC_ALL=C sort
+# Markdown files in upstream v0.27.0. Regenerate at each upstream integration: git ls-tree -r --name-only <upstream-tag> | grep '\.md$' | LC_ALL=C sort
+.agents/skills/dogfood-from-source/SKILL.md
 .claude/skills/antigravity-native-e2e-dev/SKILL.md
 .claude/skills/antigravity-sdk-e2e-dev/SKILL.md
 .claude/skills/cli-setup-verify/SKILL.md
@@ -67,6 +68,7 @@ designs/MANAGED_SANDBOX_MODEL_SELECTION.md
 designs/MCP_REGISTRY_API.md
 designs/MCP_REGISTRY_GATEWAY.md
 designs/OBSERVABILITY.md
+designs/PLANES.md
 designs/PROJECTS_PRD.md
 designs/REACT_19_MIGRATION.md
 designs/RELEASE-AUTOMATION.md
@@ -226,7 +228,6 @@ feature-map/composer.md
 feature-map/custom-agents.md
 feature-map/data-table-preview.md
 feature-map/factory-rules.md
-feature-map/factory-summary.md
 feature-map/factory-ticket-media.md
 feature-map/factory-ticket-owner.md
 feature-map/floating-new-agent.md
@@ -346,4 +347,5 @@ web/platform-assets/README.md
 web/src/components/file-tree/vendored/LICENSE.md
 web/src/components/file-tree/vendored/NOTICE.md
 web/src/components/file-tree/vendored/README.md
+web/src/components/pixelAvatars/README.md
 web/src/components/ui/glass-surface/GlassSurface.LICENSE.md

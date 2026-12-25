@@ -52,6 +52,7 @@ from omnigent.server.routes._sessions.helpers import (
     _NativeTerminalEnsureOutcome,
     _RunnerForwardResult,
 )
+from omnigent.server.schemas import PaginatedList
 from omnigent.session_event_batch import MAX_SESSION_EVENT_REQUEST_BYTES
 from omnigent.session_recovery import SessionRecovery
 from omnigent.spec.types import SkillSpec
@@ -156,6 +157,7 @@ def _route_to_runner(monkeypatch: pytest.MonkeyPatch, runner: httpx.AsyncClient)
         *,
         conversation: Any = None,
         for_control: bool = False,
+        raise_wrong_replica: bool = False,
     ) -> httpx.AsyncClient:
         assert conversation is None or conversation.id == session_id
         return runner
@@ -311,6 +313,7 @@ async def test_first_message_schedules_background_semantic_title(
     async def get_runner_client(
         _session_id: str,
         _runner_router: object,
+        **_kwargs: object,
     ) -> httpx.AsyncClient:
         return fake_runner
 
@@ -381,6 +384,7 @@ async def test_create_titled_session_keeps_title_after_first_message(
     async def get_runner_client(
         _session_id: str,
         _runner_router: object,
+        **_kwargs: object,
     ) -> httpx.AsyncClient:
         return fake_runner
 
@@ -554,6 +558,7 @@ async def test_sidebar_rename_wins_in_flight_background_title(
     async def get_runner_client(
         _session_id: str,
         _runner_router: object,
+        **_kwargs: object,
     ) -> httpx.AsyncClient:
         return fake_runner
 
@@ -627,6 +632,7 @@ async def test_background_title_failure_does_not_break_subsequent_user_turn(
     async def get_runner_client(
         _session_id: str,
         _runner_router: object,
+        **_kwargs: object,
     ) -> httpx.AsyncClient:
         return fake_runner
 
@@ -1724,13 +1730,14 @@ async def test_snapshot_names_the_agents_of_a_background_agent_hold(
     client: httpx.AsyncClient,
 ) -> None:
     """
-    A Claude turn waiting on its background agent reads ``running`` and names the agent.
+    A waiting turn reads ``running`` and says it waits; a Claude hold also names its agent.
 
     Released headless ``-p`` clients stop polling on any status but ``running`` /
-    ``launching``, so the hold keeps the collapsed status and signals itself only
-    through the additive ``background_agents`` field. Any other ``waiting`` (an
-    SDK orchestrator parked on sub-agents) names no agents. The list row reads
-    ``running`` for both.
+    ``launching``, so a waiting turn keeps the collapsed status and signals itself
+    through additive fields: ``waiting`` for every wait, and ``background_agents``
+    for a claude-native hold. Any other ``waiting`` (a parent parked on sub-agents
+    it started with ``sys_session_send``) names no agents. The list row reads
+    ``running`` for both, and a finished wait clears ``waiting``.
     """
     from omnigent.server.routes import sessions as sessions_module
     from omnigent.server.schemas import BackgroundTaskInfo
@@ -1748,13 +1755,20 @@ async def test_snapshot_names_the_agents_of_a_background_agent_hold(
         sessions_module._publish_status(sid, "waiting")
         parked = (await client.get(f"/v1/sessions/{sid}")).json()
 
+        sessions_module._publish_status(sid, "idle")
+        settled = (await client.get(f"/v1/sessions/{sid}")).json()
+
         assert held["status"] == "running"
+        assert held["waiting"] is True
         assert [(a["id"], a["description"]) for a in held["background_agents"]] == [
             ("a1", "Audit")
         ]
         assert row["status"] == "running"
         assert parked["status"] == "running"
+        assert parked["waiting"] is True
         assert parked.get("background_agents") is None
+        assert settled["status"] == "idle"
+        assert settled["waiting"] is False
     finally:
         sessions_module._session_status_cache.pop(sid, None)
         sessions_module._session_background_agents_cache.pop(sid, None)
@@ -3225,8 +3239,9 @@ async def test_skill_slash_command_persists_visible_item_and_hidden_meta_message
             # The advanced browser tools switch was off at creation.
             "browser_agent_tools": False,
             "browser_trusted_input": False,
-            # The server's live host-Chrome answer, off here.
+            # The server's live host-Chrome and chrome_browser answers, off here.
             "chrome_browser_agent_tools": False,
+            "chrome_browser": False,
             # The forwarded message is the meta item; its store id lets the
             # runner dedup it on a cold-cache history reload.
             "persisted_item_id": meta["id"],
@@ -5425,11 +5440,17 @@ async def test_list_session_items_round_trips_unicode_floats_nested_keys_and_ali
     )
     assert posted.status_code in (200, 201, 202), posted.text
 
-    resp = await client.get(f"/v1/sessions/{session['id']}/items", params={"order": "desc"})
+    # One wide character can widen a whole page if it passes through a Python string.
+    with patch.object(
+        PaginatedList, "model_dump_json", autospec=True, side_effect=PaginatedList.model_dump_json
+    ) as dump_text:
+        resp = await client.get(f"/v1/sessions/{session['id']}/items", params={"order": "desc"})
 
     assert resp.status_code == 200
     assert resp.headers["content-type"] == "application/json"
+    dump_text.assert_not_called()
     page = resp.json()
+    assert resp.content == PaginatedList(**page).model_dump_json(by_alias=True).encode()
     item = next(i for i in page["data"] if i.get("content") == content)
     assert item["model"] == "worker"
     assert "agent" not in item
@@ -7005,6 +7026,11 @@ _CONTENT_POLICY_REFUSAL_DETAIL = (
     "API Error: Sonnet 4 can't help with this. Start a new session to continue.\n\n"
     "Send feedback with /feedback or learn more: https://www.anthropic.com/legal/aup"
 )
+# The start of a gateway-served OpenAI model's cybersecurity refusal, as Claude Code reports it.
+_CYBER_SAFEGUARD_REFUSAL_DETAIL = (
+    "This content was flagged for possible cybersecurity risk. If this seems wrong, try "
+    "rephrasing your request."
+)
 _CONTENT_POLICY_REFUSAL_CARD = {
     "title": "The model's safeguards blocked this message",
     "cause": (
@@ -7165,6 +7191,14 @@ _CODEX_PROVIDER_DISK_FULL_CARD = {
         ),
         (
             _CONTENT_POLICY_REFUSAL_DETAIL,
+            "content_policy_refusal",
+            _CONTENT_POLICY_REFUSAL_CARD,
+            "claude-code-native-ui",
+            False,
+            {},
+        ),
+        (
+            _CYBER_SAFEGUARD_REFUSAL_DETAIL,
             "content_policy_refusal",
             _CONTENT_POLICY_REFUSAL_CARD,
             "claude-code-native-ui",
@@ -9599,71 +9633,209 @@ async def test_relay_tool_call_ask_decline_does_not_record_checkpoint(
     assert (await _evaluate_tool(client, sid)).get("verdict") == "pending"
 
 
+@pytest.mark.parametrize(
+    ("actor_access_revoked", "has_turn_actor", "different_caller"),
+    [(False, True, False), (False, True, True), (True, True, True), (False, False, False)],
+    ids=["actor-authorized", "different-actor", "actor-revoked", "no-turn-actor"],
+)
 async def test_mcp_relay_tool_call_ask_approval_persists_checkpoint(
-    client: httpx.AsyncClient,
+    auth_client: httpx.AsyncClient,
     db_uri: str,
+    monkeypatch: pytest.MonkeyPatch,
+    actor_access_revoked: bool,
+    has_turn_actor: bool,
+    different_caller: bool,
 ) -> None:
-    """Approving an MCP relay ``tools/call`` ASK records the checkpoint (no re-prompt).
-
-    The MCP proxy gate parks a soft-threshold ASK as an ``input_required``
-    result; the client re-sends (retry) carrying the approval. The deciding
-    policy's ``state_updates`` (the cost checkpoint) must be applied on that
-    approved retry — otherwise it is dropped and re-prompts every call. This
-    is the path openai-agents / MCP-relay sessions actually use (distinct from
-    the native ``/policies/evaluate`` and the ``function_call`` query paths).
-    The retry's tool execution fails here (no runner bound), but the policy
-    write is applied before execution, which is what we assert.
-    """
+    """A shared-session approval retains its stored actor and executes only once."""
     from omnigent.policies.builtins.cost import _ASK_APPROVED_KEY
+    from omnigent.runner.identity import RUNNER_TUNNEL_TOKEN_HEADER, token_bound_runner_id
+    from omnigent.server.auth import LEVEL_EDIT
+    from omnigent.server.routes import sessions as sessions_mod
+    from omnigent.server.routes._sessions import orchestration
+    from omnigent.server.routes._sessions.common import (
+        _TURN_ACTOR_LABEL,
+        _pending_policy_ask_writes,
+    )
+    from omnigent.spec.types import Phase
+    from omnigent.stores.permission_store.sqlalchemy_store import SqlAlchemyPermissionStore
+    from tests.server.integration.test_session_agent_owner import _share_editor
+    from tests.server.test_factory_turn_actor import _forward_user_input
 
-    agent = await create_test_agent(client, guardrails=_COST_GUARD_SOFT_GUARDRAILS)
-    session = await _create_session(client, agent["id"])
-    sid = session["id"]
+    monkeypatch.delenv("OMNIGENT_LOCAL_SINGLE_USER", raising=False)
+    alice, bob = "alice@example.test", "bob@example.test"
+    stored_actor = alice if has_turn_actor else None
+    if not has_turn_actor:
+        monkeypatch.setattr("omnigent.server.mcp_identity.mcp_policy_actor", lambda *_args: None)
+    credential_user = bob if different_caller else alice
+    auth_client.headers["X-Forwarded-Email"] = alice
+    agent = await create_test_agent(
+        auth_client, user=alice, guardrails=_COST_GUARD_SOFT_GUARDRAILS
+    )
+    parent_session_id = agent["_session_id"]
+    await _share_editor(auth_client, parent_session_id, alice, bob)
+    other_session = await _create_session(auth_client, agent["id"])
+    await _share_editor(auth_client, other_session["id"], alice, bob)
     store = SqlAlchemyConversationStore(db_uri)
+    sid = store.create_conversation(
+        kind="sub_agent", parent_conversation_id=parent_session_id, agent_id=agent["id"]
+    ).id
+    binding = "test-approval-turn-runner"
+    store.set_runner_id(sid, token_bound_runner_id(binding))
+    executions: list[dict[str, Any]] = []
+    evaluations = []
+    actor_access_checks = []
+    conversation_reads = []
+    actor_access_parent_reads = []
+    evaluate = orchestration._evaluate_policy_with_fresh_engine
+    check_access = orchestration.check_session_access
+    get_conversation = SqlAlchemyConversationStore.get_conversation
 
-    resp = await client.post(
-        f"/v1/sessions/{sid}/events",
-        json={"type": "external_session_usage", "data": {"cumulative_cost_usd": 0.1}},
-    )
-    assert resp.status_code == 202, resp.text
+    def capture_conversation_read(self, conversation_id, *args, **kwargs):
+        conversation_reads.append(conversation_id)
+        return get_conversation(self, conversation_id, *args, **kwargs)
 
-    # First tools/call → over the $0.05 checkpoint → ASK (input_required).
-    resp = await client.post(
-        f"/v1/sessions/{sid}/mcp",
-        json={
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "tools/call",
-            "params": {"name": "mcp__test__echo", "arguments": {}},
-        },
-    )
-    assert resp.status_code == 200, resp.text
-    result = resp.json()["result"]
-    assert result["resultType"] == "input_required", result
-    request_state = result["requestState"]
-    eid = next(iter(result["inputRequests"]))
+    def capture_actor_access(user_id, session_id, required_level, *args, **kwargs):
+        actor_access_checks.append((user_id, session_id, required_level))
+        reads_before = len(conversation_reads)
+        allowed = check_access(user_id, session_id, required_level, *args, **kwargs)
+        actor_access_parent_reads.extend(
+            conversation_id
+            for conversation_id in conversation_reads[reads_before:]
+            if conversation_id == parent_session_id
+        )
+        return allowed
 
-    # Not recorded until approve.
-    assert (store.get_conversation(sid).session_state or {}).get(_ASK_APPROVED_KEY) is None
+    async def capture_evaluation(session_id, spec, conversation_store, conv, context):
+        evaluations.append(context)
+        return await evaluate(session_id, spec, conversation_store, conv, context)
 
-    # Retry carrying the approval → the deferred checkpoint must persist
-    # (the subsequent tool exec errors for lack of a runner, after the write).
-    await client.post(
-        f"/v1/sessions/{sid}/mcp",
-        json={
-            "jsonrpc": "2.0",
-            "id": 2,
-            "method": "tools/call",
-            "params": {
+    def runner_response(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/mcp/execute"):
+            executions.append(json.loads(request.content))
+            return httpx.Response(200, json={"result": {"output": "executed"}})
+        return httpx.Response(202, json={"queued": True})
+
+    monkeypatch.setattr(orchestration, "_evaluate_policy_with_fresh_engine", capture_evaluation)
+    monkeypatch.setattr(orchestration, "check_session_access", capture_actor_access)
+    monkeypatch.setattr(SqlAlchemyConversationStore, "get_conversation", capture_conversation_read)
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(runner_response), base_url="http://runner.test"
+    ) as runner:
+        monkeypatch.setattr(sessions_mod, "_get_runner_client", AsyncMock(return_value=runner))
+        response = await auth_client.post(
+            f"/v1/sessions/{sid}/events",
+            json={"type": "external_session_usage", "data": {"cumulative_cost_usd": 0.1}},
+        )
+        assert response.status_code == 202, response.text
+        await _forward_user_input(store, sid, created_by=alice)
+        headers = {RUNNER_TUNNEL_TOKEN_HEADER: binding}
+
+        async def call(params, session_id=sid, *, caller=credential_user):
+            response = await auth_client.post(
+                f"/v1/sessions/{session_id}/mcp",
+                headers={**headers, "X-Forwarded-Email": caller},
+                json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params},
+            )
+            assert response.status_code == 200, response.text
+            return response.json()
+
+        elicitation_id = None
+        try:
+            initial = await call({"name": "mcp__test__echo", "arguments": {}})
+            result = initial["result"]
+            assert result["resultType"] == "input_required", result
+            elicitation_id = next(iter(result["inputRequests"]))
+            pending = _pending_policy_ask_writes[elicitation_id]
+            assert pending.mcp_call_identity == (
+                sid,
+                "mcp__test__echo",
+                stored_actor,
+                credential_user,
+            )
+            assert not executions
+            assert not actor_access_checks
+            assert (store.get_conversation(parent_session_id).session_state or {}).get(
+                _ASK_APPROVED_KEY
+            ) is None
+
+            await _forward_user_input(store, sid, created_by=bob)
+            assert store.get_conversation(sid).labels[_TURN_ACTOR_LABEL] == bob
+            if actor_access_revoked:
+                SqlAlchemyPermissionStore(db_uri).revoke(alice, parent_session_id)
+            approval = await auth_client.post(
+                f"/v1/sessions/{sid}/events",
+                headers={"X-Forwarded-Email": credential_user},
+                json={
+                    "type": "approval",
+                    "data": {"elicitation_id": elicitation_id, "action": "accept"},
+                },
+            )
+            assert approval.status_code == 202, approval.text
+            retry = {
                 "name": "mcp__test__echo",
                 "arguments": {},
-                "requestState": request_state,
-                "inputResponses": {eid: {"action": "accept"}},
-            },
-        },
-    )
-    recorded = (store.get_conversation(sid).session_state or {}).get(_ASK_APPROVED_KEY)
-    assert recorded == 0.05, f"checkpoint not recorded on MCP approve: {recorded!r}"
+                "requestState": result["requestState"],
+                "inputResponses": {elicitation_id: {"action": "accept"}},
+            }
+            if actor_access_revoked:
+                refused = await call(retry)
+                assert "error" in refused, refused
+                assert refused["error"]["code"] == -32000, refused
+                assert not executions
+                assert _pending_policy_ask_writes.get(elicitation_id) is pending
+                assert (store.get_conversation(parent_session_id).session_state or {}).get(
+                    _ASK_APPROVED_KEY
+                ) is None
+                assert actor_access_checks == [(alice, sid, LEVEL_EDIT)]
+                assert not actor_access_parent_reads, actor_access_parent_reads
+                assert len(evaluations) == 1
+                return
+            for params, target in [
+                (retry, other_session["id"]),
+                ({**retry, "name": "mcp__test__different"}, sid),
+                ({**retry, "arguments": {"changed": True}}, sid),
+            ]:
+                refused = await call(params, target)
+                assert "error" in refused, refused
+                assert _pending_policy_ask_writes.get(elicitation_id) is pending
+                assert not executions
+
+            refused = await call(retry, caller=alice if different_caller else bob)
+            assert refused["error"]["message"] == "Approval does not match this call"
+            assert _pending_policy_ask_writes.get(elicitation_id) is pending
+            assert not executions
+
+            approved = await call(retry)
+            assert "result" in approved, approved
+            assert approved["result"]["content"][0]["text"] == "executed"
+            # A call with a turn actor names it, so deferred work the call starts is theirs.
+            assert executions == [
+                {
+                    "method": "tools/call",
+                    "params": {"name": "mcp__test__echo", "arguments": {}},
+                    **({"caller_user_id": alice} if has_turn_actor else {}),
+                }
+            ]
+            assert (store.get_conversation(parent_session_id).session_state or {}).get(
+                _ASK_APPROVED_KEY
+            ) == 0.05
+            assert [context.phase for context in evaluations] == [
+                Phase.TOOL_CALL,
+                Phase.TOOL_CALL,
+                Phase.TOOL_RESULT,
+            ]
+            expected_actor = {"run_as": stored_actor} if has_turn_actor else None
+            assert all(context.actor == expected_actor for context in evaluations)
+            replay = await call(retry)
+            assert replay["error"]["message"] == "Elicitation not found or already resolved"
+            assert len(executions) == 1
+            assert actor_access_checks == (
+                [(alice, sid, LEVEL_EDIT)] if has_turn_actor and different_caller else []
+            )
+            assert not actor_access_parent_reads, actor_access_parent_reads
+        finally:
+            if elicitation_id is not None:
+                _pending_policy_ask_writes.pop(elicitation_id, None)
 
 
 async def test_post_external_model_change_publishes_session_model(
@@ -10200,11 +10372,11 @@ async def test_post_external_permission_mode_transition_persists_for_relaunch(
             # The initial observation leaves the settings default unpinned.
             assert snapshot["terminal_launch_args"] == initial_args
             continue
-        assert snapshot["terminal_launch_args"] == [
-            *(initial_args or []),
-            "--permission-mode",
-            mode,
-        ]
+        assert snapshot["terminal_launch_args"] == (
+            [*(initial_args or []), "--permission-mode", "default"]
+            if mode == "default"
+            else initial_args
+        )
 
 
 @pytest.mark.parametrize(
@@ -10221,12 +10393,12 @@ async def test_post_external_permission_mode_change_rewrites_launch_arg(
     mode_args: list[str],
 ) -> None:
     """
-    A pane switch replaces the create-time ``--permission-mode`` launch arg.
+    A pane switch never rewrites the create-time ``--permission-mode`` launch arg.
 
     A session created in one mode keeps that mode in ``terminal_launch_args``;
-    when the user cycles to another mode with shift+tab, the stored launch args
-    must carry the NEW mode (other args untouched) so a cold resume reopens in
-    it rather than the create-time mode.
+    a pane-observed elevated mode is honored for the live session only,
+    so the stored args keep the owner's explicit selection and a
+    relaunch reopens in it.
     """
     agent = await create_test_agent(client)
     session = await _create_session(
@@ -10245,12 +10417,7 @@ async def test_post_external_permission_mode_change_rewrites_launch_arg(
 
     assert resp.status_code == 202, resp.text
     snapshot = (await client.get(f"/v1/sessions/{session['id']}")).json()
-    assert snapshot["terminal_launch_args"] == [
-        "--model",
-        "opus",
-        "--permission-mode",
-        "acceptEdits",
-    ]
+    assert snapshot["terminal_launch_args"] == [*mode_args, "--model", "opus"]
 
 
 @pytest.mark.parametrize("previous_mode", [None, "auto", "default"])
@@ -10276,9 +10443,7 @@ async def test_permission_mode_persistence_uses_provenance_not_saved_label(
     assert response.status_code == 202, response.text
     snapshot = (await client.get(endpoint)).json()
     assert snapshot["labels"][label_key] == "auto"
-    assert snapshot["terminal_launch_args"] == (
-        ["--permission-mode", "auto"] if initial_observation is False else None
-    )
+    assert snapshot["terminal_launch_args"] is None
 
 
 @pytest.mark.parametrize("initial_observation", [None, "false", 0])
@@ -10398,12 +10563,12 @@ async def test_post_external_permission_mode_change_accepts_launch_only_read_bac
     mode: str,
 ) -> None:
     """
-    A pane reporting a launch-only mode lands on the label and rewrites the launch arg.
+    A pane reporting a launch-only mode lands on the label, not the launch args.
 
-    Bypass and don't-ask stay rejected as PATCH targets, but a session launched
-    into either must read back as that mode, or the picker shows a stale mode
-    and a relaunch reopens in the mode last recorded instead of the one the
-    pane is in.
+    Bypass and don't-ask stay rejected as PATCH targets, and a pane-observed
+    report of either never pins the relaunch flag either: the
+    footer the forwarder read is pane text, so the stored launch args keep the
+    owner's explicit selection and the observation moves the picker only.
     """
     published: list[tuple[str, dict[str, Any]]] = []
     _capture_published(monkeypatch, published)
@@ -10425,7 +10590,7 @@ async def test_post_external_permission_mode_change_accepts_launch_only_read_bac
     assert published[0][1]["permission_mode"] == mode
     snapshot = (await client.get(f"/v1/sessions/{session['id']}")).json()
     assert snapshot["labels"]["omnigent.claude_native.permission_mode"] == mode
-    assert snapshot["terminal_launch_args"] == ["--model", "opus", "--permission-mode", mode]
+    assert snapshot["terminal_launch_args"] == ["--model", "opus", "--permission-mode", "auto"]
 
 
 async def test_in_pane_permission_mode_switch_reaches_the_sse_wire_end_to_end(
@@ -10493,7 +10658,7 @@ async def test_in_pane_permission_mode_switch_reaches_the_sse_wire_end_to_end(
     # And it is durable: a reloading client restores the mode from the label.
     snapshot = (await client.get(f"/v1/sessions/{session_id}")).json()
     assert snapshot["labels"]["omnigent.claude_native.permission_mode"] == "auto"
-    assert snapshot["terminal_launch_args"] == ["--permission-mode", "auto"]
+    assert snapshot["terminal_launch_args"] is None
 
 
 @pytest.mark.parametrize("initial_args", [None, [], ["--model", "opus"]])
@@ -10530,11 +10695,15 @@ async def test_permission_mode_restart_keeps_settings_defaults_unpinned(
         snapshot = await poll(pane_mode, fwd._ForwardDedupeState())
         assert snapshot["terminal_launch_args"] == initial_args
 
-    # Explicit in-pane selections, including Manual, survive subsequent launches.
+    # In-pane selections survive relaunch only when they are safe modes.
     dedupe = fwd._ForwardDedupeState()
     assert (await poll("default", dedupe))["terminal_launch_args"] == initial_args
     for pane_mode in ("auto", "default"):
-        expected_args = [*(initial_args or []), "--permission-mode", pane_mode]
+        expected_args = (
+            [*(initial_args or []), "--permission-mode", pane_mode]
+            if pane_mode == "default"
+            else initial_args
+        )
         assert (await poll(pane_mode, dedupe))["terminal_launch_args"] == expected_args
         dedupe = fwd._ForwardDedupeState()
         assert (await poll(pane_mode, dedupe))["terminal_launch_args"] == expected_args
@@ -12056,6 +12225,7 @@ async def _post_interrupt_with_runner(
         *,
         conversation: Any = None,
         for_control: bool = False,
+        raise_wrong_replica: bool = False,
     ) -> httpx.AsyncClient | None:
         """Resolve every session to the fake runner (or to none)."""
         assert conversation is None or conversation.id == session_id
@@ -12725,6 +12895,7 @@ async def test_interrupt_forward_failure_keeps_queued_native_messages_pending(
         *,
         conversation: Any = None,
         for_control: bool = False,
+        raise_wrong_replica: bool = False,
     ) -> httpx.AsyncClient | None:
         """Resolve every session to the failing fake runner (or to none)."""
         del session_id, runner_router, conversation
@@ -13358,6 +13529,33 @@ async def test_session_snapshot_reports_its_permission_mode(
 
     assert snapshot.status_code == 200, snapshot.text
     assert snapshot.json()["permission_mode"] == expected
+
+
+async def test_unreadable_claude_pane_reports_no_mode_over_saved_args(
+    client: httpx.AsyncClient,
+) -> None:
+    """A debounced unknown pane report shows no mode, while the saved launch args stay."""
+    agent = await create_test_agent(
+        client, executor={"type": "omnigent", "config": {"harness": "claude-native"}}
+    )
+    session = await _create_session(
+        client, agent["id"], terminal_launch_args=["--permission-mode", "auto"]
+    )
+    endpoint = f"/v1/sessions/{session['id']}"
+    assert (await client.get(endpoint)).json()["permission_mode"] == "auto"
+
+    resp = await client.post(
+        f"{endpoint}/events",
+        json={
+            "type": "external_permission_mode_change",
+            "data": {"permission_mode": "unknown", "initial_observation": False},
+        },
+    )
+
+    assert resp.status_code == 202, resp.text
+    snapshot = (await client.get(endpoint)).json()
+    assert snapshot["permission_mode"] is None
+    assert snapshot["terminal_launch_args"] == ["--permission-mode", "auto"]
 
 
 _CLAUDE_AUTO = PERMISSION_LAUNCH_ARGS["claude-native"]["auto"]
@@ -15565,4 +15763,5 @@ async def test_session_items_empty_cursor_behaves_like_omitted(
 
     assert omitted.status_code == 200, omitted.text
     assert with_empty.status_code == 200, with_empty.text
+    assert omitted.content == PaginatedList().model_dump_json(by_alias=True).encode()
     assert with_empty.json()["data"] == omitted.json()["data"]

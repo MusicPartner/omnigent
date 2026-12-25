@@ -17,6 +17,7 @@ from omnigent.project_connections import (
     PROJECT_CONNECTION_LABEL_KEY,
     apply_project_connection_at_create,
     connections_enabled,
+    load_agent_spec,
 )
 
 
@@ -95,10 +96,12 @@ async def fork_connection(
         except RuntimeError:
             # No runtime (a bare server): the spec's executor.auth cannot be read.
             agent_cache = None
+    logger = logger or logging.getLogger(__name__)
+    spec = await load_agent_spec(base_agent, agent_cache, logger)
     if harness is None:
-        from omnigent.server.routes._sessions.orchestration import _create_resolved_harness
+        from omnigent.server.launch_resolver import resolve_launch_harness
 
-        harness = _create_resolved_harness(base_agent, None, agent_cache)
+        harness = resolve_launch_harness(base_agent, None, spec)
     routed_args, labels = await apply_project_connection_at_create(
         request=request,
         project_id=project_id,
@@ -106,12 +109,12 @@ async def fork_connection(
         user_id=user_id,
         parent_session_id=None,
         sub_spec=None,
-        own_spec=None,
+        own_spec=spec,
         agent=base_agent,
         agent_cache=agent_cache,
         selected_harness=harness,
         validated_launch_args=launch_args,
-        logger=logger or logging.getLogger(__name__),
+        logger=logger,
     )
     return ForkConnection(
         dropped_label_keys=ROUTING_LABEL_KEYS,
