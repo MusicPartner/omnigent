@@ -626,10 +626,37 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
+  # web-tests.yml starts only for pull requests and main, so a dispatched branch runs the web suite here.
+  web-unit:
+    name: Web unit tests (${{ matrix.shard }}/${{ strategy.job-total }})
+    if: ${{ !inputs.build_only && github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Set up pnpm
+        uses: ./.github/actions/setup-pnpm
+
+      - name: Install dependencies
+        env:
+          NPM_CONFIG_REGISTRY: https://registry.npmjs.org/
+        run: pnpm install --frozen-lockfile --filter web
+
+      - name: Run tests
+        run: pnpm --filter web exec vitest run --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+
   build-windows-artifact:
     name: Build and install Windows artifact (omni.exe)
-    needs: [focused-linux, windows-native, windows-seams, windows-broader]
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && (inputs.build_only || (needs.focused-linux.result == 'success' && needs.windows-native.result == 'success' && needs.windows-seams.result == 'success' && needs.windows-broader.result == 'success')) }}
+    needs: [focused-linux, windows-native, windows-seams, windows-broader, web-unit]
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && (inputs.build_only || (needs.focused-linux.result == 'success' && needs.windows-native.result == 'success' && needs.windows-seams.result == 'success' && needs.windows-broader.result == 'success' && needs.web-unit.result == 'success')) }}
     runs-on: windows-2025
     timeout-minutes: 40
     steps:
@@ -829,8 +856,8 @@ jobs:
 
   build-windows-desktop-artifact:
     name: Build Windows desktop artifact (Electron ZIP)
-    needs: [focused-linux, windows-native, windows-seams, windows-broader]
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && (inputs.build_only || (needs.focused-linux.result == 'success' && needs.windows-native.result == 'success' && needs.windows-seams.result == 'success' && needs.windows-broader.result == 'success')) }}
+    needs: [focused-linux, windows-native, windows-seams, windows-broader, web-unit]
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && (inputs.build_only || (needs.focused-linux.result == 'success' && needs.windows-native.result == 'success' && needs.windows-seams.result == 'success' && needs.windows-broader.result == 'success' && needs.web-unit.result == 'success')) }}
     runs-on: windows-2025
     timeout-minutes: 45
     env:
