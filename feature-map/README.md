@@ -274,7 +274,7 @@ map an area, remove it here in the same change.
 - Bundled agents and the Copilot harness: `omnigent polly`, `omnigent debby`,
   `omnigent copilot`
 - Installing reusable agents: `omnigent agent`
-- Project connections (Windows fork): `omnigent project`, behind the
+- Project connections (Windows fork): set in the project's settings, behind the
   `project_connections` release flag (default off; `OMNIGENT_FEATURES=project_connections`).
   The server config key `project_required: true` applies only while it is on. Off, the
   connection routes answer 404 and sessions launch as upstream.
