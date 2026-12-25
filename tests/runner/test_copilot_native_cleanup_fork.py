@@ -27,7 +27,7 @@ def isolated_folders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _fill(folder: Path) -> Path:
     """Give *folder* a token, a read position and a pasted attachment; return the attachment."""
-    folder.mkdir(parents=True)
+    folder.mkdir(parents=True, exist_ok=True)
     (folder / "bridge.json").write_text('{"token": "t"}', encoding="utf-8")
     forwarder._write_state(folder, forwarder._ForwardState(offset=1, seen_uuids=["a"]))
     attachment = attachment_cache_dir(folder) / "pasted.txt"
@@ -87,6 +87,8 @@ async def test_stop_reports_idle_and_keeps_the_read_position(
     from omnigent.runner.native import orchestration
 
     folder = bridge.bridge_dir_for_session_id(_SESSION_ID)
+    # The launch replaces a folder that others could write to.
+    bridge._ensure_dir(folder)
     attachment = _fill(folder)
     killed: list[Path] = []
     monkeypatch.setattr(bridge, "kill_session", lambda target, *, timeout_s: killed.append(target))

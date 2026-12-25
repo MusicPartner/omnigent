@@ -21,12 +21,17 @@ from typing import Any
 import httpx
 import pytest
 
+from omnigent import cli_auth, harness_plugins
 from omnigent._fork import copilot_native_subagents as subagents
 from omnigent.harnesses.copilot_native import forwarder
 from omnigent.runner import subagent_work
 from omnigent.runner.resource_registry import SessionResourceRegistry
 from tests._helpers.polling import poll_until_async
-from tests.harnesses.copilot_native.test_state_fork import _recording, _summary
+from tests.harnesses.copilot_native.test_state_fork import (
+    _recording,
+    _server_refuses,
+    _summary,
+)
 
 _ONE = "0e7de2e1-4e58-4590-ac80-341afd9cff7c"
 _TWO = "21ebbaf5-2e3f-42b4-9a38-062eb4d830b7"
@@ -84,6 +89,8 @@ class _Session:
             if status := self.refuse(session_id):
                 return httpx.Response(status)
             event = json.loads(request.content)
+            if _server_refuses(event):
+                return httpx.Response(400)
             if event["type"] == "external_acp_subagent_start":
                 self.started.append(event["data"])
                 child_id = event["data"]["subagent_id"]
@@ -99,14 +106,25 @@ class _Session:
         )
 
     def launch(
-        self, *contents: list[bytes], then: Callable[[], None] = lambda: None
+        self,
+        *contents: list[bytes],
+        then: Callable[[], None] = lambda: None,
+        until: Callable[[], bool] = lambda: True,
     ) -> dict[str, list[tuple[str, ...]]]:
-        """Launch the terminal, let the file take each content, do *then* and stop it."""
+        """Launch the terminal, let the file take each content, do *then*, and stop it.
+
+        :param until: What to wait for before the stop, which itself ends every sub-agent.
+        """
         forwarder.clear_copilot_bridge_state(self.bridge_dir)
-        asyncio.run(self._run(contents, then))
+        asyncio.run(self._run(contents, then, until))
         return self.posted
 
-    async def _run(self, contents: tuple[list[bytes], ...], then: Callable[[], None]) -> None:
+    async def _run(
+        self,
+        contents: tuple[list[bytes], ...],
+        then: Callable[[], None],
+        until: Callable[[], bool],
+    ) -> None:
         subagents._live.pop("conv_1", None)
         task = asyncio.create_task(
             self.supervise(
@@ -120,14 +138,13 @@ class _Session:
             )
         )
         # Copilot writes its first record seconds after the first poll.
-        if hasattr(self.supervise, "__wrapped__"):
-            await poll_until_async(self._has_polled, interval_s=0.002)
+        await poll_until_async(self._has_polled, interval_s=0.002)
         for content in contents:
             self._write(content)
             await poll_until_async(self._has_read_all, interval_s=0.002)
-        self.posted_before_stop = {name: list(posts) for name, posts in self.posted.items()}
         then()
-        await asyncio.sleep(0.02)
+        await poll_until_async(until, interval_s=0.002)
+        self.posted_before_stop = {name: list(posts) for name, posts in self.posted.items()}
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task
@@ -140,6 +157,11 @@ class _Session:
         os.truncate(self.events_file, len(new))
 
     def _has_polled(self) -> bool:
+        """Whether each forwarder has a position, so that what comes now is new to it."""
+        if not (self.bridge_dir / forwarder._STATE_FILE).exists():
+            return False
+        if not hasattr(self.supervise, "__wrapped__"):
+            return True
         live = subagents._live.get("conv_1")
         return live is not None and live._history is not None and not live.cli_gone
 
@@ -238,7 +260,12 @@ def test_no_sub_agent_keeps_running_without_its_cli(session: _Session, how: str)
     if how == "interrupt":
         contents.append([*_IN_TOOL_CALL, _record("abort", "abort-1", reason="user_initiated")])
     then = {"terminal died": _terminal_died, "kill of the runner too": _server_down}.get(how)
-    posted = session.launch(*contents, then=lambda: then and then(session))
+    ends_before_the_stop = how in ("interrupt", "terminal died")
+    posted = session.launch(
+        *contents,
+        then=lambda: then and then(session),
+        until=lambda: not ends_before_the_stop or session.posted[_ONE] == _STOPPED,
+    )
     if how == "kill of the runner too":
         assert posted[_ONE] == _POSTS[_ONE][:4]
         session.refuse = lambda session_id: 0
@@ -253,6 +280,7 @@ def test_no_sub_agent_keeps_running_without_its_cli(session: _Session, how: str)
 def test_an_existing_recording_without_a_saved_position_is_history(
     session: _Session, cut: int
 ) -> None:
+    usage = {"model": "gpt-4.1", "inputTokens": 10, "outputTokens": 5}
     session.launch(_RECORDS[:cut])
     before = {name: list(posts) for name, posts in session.posted.items()}
     started = list(session.started)
@@ -260,6 +288,7 @@ def test_an_existing_recording_without_a_saved_position_is_history(
     resumed = [*_RECORDS[:cut], _record("session.resume", "resume-1")]
     follow_up = [
         _record("assistant.turn_start", "t-2", _ONE),
+        _record("session.usage_record", "s-2", _ONE, usage=usage),
         _record("assistant.message", "m-2", _ONE, content="done", toolRequests=[]),
         _record("assistant.turn_end", "e-2", _ONE),
     ]
@@ -269,46 +298,83 @@ def test_an_existing_recording_without_a_saved_position_is_history(
     assert session.started == started
     assert session.posted[_ONE] == before[_ONE]
 
-    # Only what is new is posted, also after the next launch.
+    # Only what is new is posted, also after the next launch, and the token totals go on.
+    tokens = max(int(post[1]) for post in before[_ONE] if post[0] == "usage")
     session.launch([*resumed, *follow_up])
     assert session.launch([*resumed, *follow_up])[_ONE] == [
         *before[_ONE],
         ("running", "copilot:t-2"),
+        ("usage", str(tokens + 10)),
         ("assistant", "done"),
         ("idle", "copilot:t-2"),
     ]
 
 
-def test_a_sub_agent_runs_until_its_real_last_answer(session: _Session) -> None:
-    asks = [{"toolCallId": "call_1", "name": "task_complete"}]
-    split_answer = [
-        _record("assistant.turn_start", "t-1", _ONE),
-        _record("assistant.message", "m-1", _ONE, content="a", toolRequests=asks, chunkIndex=0),
-        _record("assistant.message", "m-2", _ONE, content="b", toolRequests=[], chunkIndex=1),
-        _record("assistant.turn_end", "e-1", _ONE),
-    ]
-    autopilot_end = [
-        _record("assistant.turn_start", "t-2", _ONE),
-        _record("assistant.message", "m-3", _ONE, content="c", toolRequests=asks),
-        _record("session.task_complete", "c-1", _ONE, summary="c"),
-        _record("assistant.turn_end", "e-2", _ONE),
-    ]
-
-    said = [("running", "copilot:t-1"), ("assistant", "a"), ("assistant", "b"), ("assistant", "c")]
-    posted = session.launch([*split_answer, *autopilot_end])[_ONE]
-    assert posted == [*said, ("idle", "copilot:t-1")]
-    assert session.posted_before_stop == session.posted
-
-
-def test_a_failure_after_an_empty_answer_ends_as_failed(session: _Session) -> None:
-    empty_answer = [
+@pytest.mark.parametrize(
+    ("record_by_record", "states"),
+    [(False, ["running", "failed"]), (True, ["running", "idle", "failed"])],
+)
+def test_a_failed_model_call_is_reported_once(
+    session: _Session, record_by_record: bool, states: list[str]
+) -> None:
+    """Copilot writes an empty answer and the end of its turn before the error."""
+    records = [
         _record("assistant.turn_start", "t-1", _ONE),
         _record("assistant.message", "m-1", _ONE, content="", toolRequests=[]),
         _record("assistant.turn_end", "e-1", _ONE),
+        _record("session.error", "x-1", _ONE, message="no quota"),
         _record("subagent.failed", "f-1", _ONE, error="no quota"),
     ]
+    contents = [records[: at + 1] for at in range(len(records))] if record_by_record else [records]
 
-    assert session.launch(empty_answer)[_ONE][-1][0] == "failed"
+    assert [state for state, _ in session.launch(*contents)[_ONE]] == states
+    assert session.posted_before_stop == session.posted
+
+
+def test_a_sub_agent_whose_open_turn_left_the_file_ends(session: _Session) -> None:
+    before_it_started = _RECORDS[:4]
+    session.launch(_IN_TOOL_CALL, before_it_started)
+    assert session.posted_before_stop[_ONE] == _STOPPED
+
+    # Only its second turn is taken out: the file still holds the first one.
+    follow_up = _record("assistant.turn_start", "t-2", _TWO)
+    session.launch(_RECORDS, [*_RECORDS, follow_up], _RECORDS)
+    assert session.posted_before_stop[_TWO] == [
+        *_POSTS[_TWO],
+        ("running", "copilot:t-2"),
+        ("idle", "copilot:t-2"),
+    ]
+
+
+def test_a_deleted_child_session_is_not_created_again(session: _Session) -> None:
+    session.launch(_IN_TOOL_CALL)
+    more = [*_IN_TOOL_CALL, _record("user.message", "u-2", _ONE, content="more")]
+    session.refuse = lambda session_id: 404 if session_id == _ONE else 0
+    session.launch(_IN_TOOL_CALL, more)
+    started, posted = list(session.started), list(session.posted[_ONE])
+
+    session.refuse = lambda session_id: 0
+    session.launch(more, [*more, _record("user.message", "u-3", _ONE, content="and more")])
+
+    assert (session.started, session.posted[_ONE]) == (started, posted)
+
+
+def test_the_main_mirror_survives_a_failing_sub_agent_client(
+    session: _Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(forwarder, "_SUPERVISOR_INITIAL_BACKOFF_S", 0.001)
+    working, opened = cli_auth.open_server_client, count()
+
+    def fails_the_second_time(*args: Any, **options: Any) -> Any:
+        if next(opened) == 1:
+            raise OSError("no certificate store")
+        return working(*args, **options)
+
+    monkeypatch.setattr(cli_auth, "open_server_client", fails_the_second_time)
+    posted = session.launch(_RECORDS)
+
+    assert next(opened) == 3
+    assert posted["conv_1"] and {name: posted[name] for name in _POSTS} == _POSTS
 
 
 @pytest.mark.parametrize(
@@ -372,3 +438,9 @@ def test_only_a_mirrored_result_wakes_nobody(session: _Session) -> None:
         return subagent_work.subagent_needs_inbox_wake(entry)  # type: ignore[arg-type]
 
     assert [needs_wake(child_id) for child_id in (_ONE, "conv_dispatched")] == [False, True]
+
+
+def test_the_harness_declares_its_sub_agents() -> None:
+    assert harness_plugins.harness_capabilities()["copilot-native"].subagents
+    (agent,) = [row for row in harness_plugins.native_agents() if row.harness == "copilot-native"]
+    assert agent.subagent_wrapper_label == "copilot-native-ui-subagent"

@@ -17,8 +17,10 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from omnigent._fork.copilot_native_launch import HARNESS, replace_capabilities
 from omnigent._fork.copilot_native_state import (
     _TAIL_BYTES,
+    _add_usage,
     _follow,
     _read_bytes,
     _records,
@@ -31,6 +33,7 @@ if TYPE_CHECKING:
 
     import httpx
 
+    from omnigent.harness_plugins import NativeCodingAgent
     from omnigent.harnesses.copilot_native.forwarder import _ForwardAction, _ForwardState
     from omnigent.runner.resource_registry import TerminalExitEvent
     from omnigent.runner.subagent_work import _SubagentWorkEntry
@@ -40,9 +43,14 @@ _logger = logging.getLogger(__name__)
 # The main agent's records after which none of its sub-agents runs any more. A background
 # sub-agent that does go on opens its turn again with its next model call.
 _STOPS_ALL = ("abort", "session.shutdown", "session.resume")
-_ENDS = (*_STOPS_ALL, "subagent.completed")
+# Copilot writes a failure as ``session.error`` before ``subagent.failed``.
+_ENDS = (*_STOPS_ALL, "subagent.completed", "subagent.failed")
+# Stands among a child's posted ids once its session was deleted.
+_DELETED = "session deleted"
 # Stopping a session waits for its forwarder, so the last posts must not take long.
 _LAST_POSTS_S = 5.0
+
+replace_capabilities(subagents=True)
 
 _live: dict[str, _Subagents] = {}
 _mirrored_sessions: set[str] = set()
@@ -80,15 +88,14 @@ class _Subagents:
     def __init__(
         self,
         module: Any,
-        client: httpx.AsyncClient,
         *,
         session_id: str,
         bridge_dir: Path,
         agent_name: str,
         events_file: Path,
     ) -> None:
+        self.client: httpx.AsyncClient | None = None
         self._module = module
-        self._client = client
         self._session_id = session_id
         self._bridge_dir = bridge_dir
         self._agent_name = agent_name
@@ -100,17 +107,22 @@ class _Subagents:
         # A launch follows a CLI that is gone, and that CLI may have left turns open.
         self.cli_gone = True
 
-    async def poll(self) -> None:
-        """Post what is new; when the CLI is gone, also end every turn it left open."""
+    async def collect(self) -> None:
+        """Queue what is new; when the CLI is gone, also the end of every turn it left open."""
         import asyncio
-
-        import httpx
 
         gone, self.cli_gone = self.cli_gone, False
         await asyncio.to_thread(self._collect)
-        for child in self._children.values():
-            if gone:
+        if gone:
+            for child in self._children.values():
                 child.pending.append((child.is_shown(), {"type": "abort"}))
+
+    async def poll(self) -> None:
+        """Post what is new."""
+        import httpx
+
+        await self.collect()
+        for child in self._children.values():
             try:
                 await self._deliver(child)
             except (httpx.HTTPError, ValueError):
@@ -122,12 +134,13 @@ class _Subagents:
 
     def _collect(self) -> None:
         """Queue each new record for the sub-agent it is about."""
+        before: dict[str, _Child] = {}
         try:
             data = _read_bytes(self._events_file, self._offset - len(self._tail))
             if not data.startswith(self._tail):
                 # Copilot took a turn out of the file: start again behind what was posted.
                 self._offset, self._tail = 0, b""
-                self._children.clear()
+                before, self._children = self._children, {}
                 data = _read_bytes(self._events_file, 0)
         except FileNotFoundError:
             self._history_up_to(0)
@@ -139,7 +152,7 @@ class _Subagents:
             self._history = min(history, len(data))
         new = data[len(self._tail) : data.rfind(b"\n") + 1]
         rows = []
-        for end, record in _records(new, self._offset):
+        for end, record in _records(new, self._offset, sub_agents=True):
             agent_id = record.get("agentId")
             child = self._child(agent_id) if isinstance(agent_id, str) and agent_id else None
             if child is not None and record["id"] in (child.state.seen_uuids or ()):
@@ -151,6 +164,13 @@ class _Subagents:
             elif record.get("type") in _STOPS_ALL:
                 for each in self._children.values():
                     each.pending.append((end > each.posted_up_to and each.is_shown(), record))
+        kept = {f"copilot:{record['id']}" for _, record, _ in rows}
+        for agent_id, old in before.items():
+            if old.turn.response_id and old.turn.response_id not in kept:
+                # The open turn was taken out of the file and leaves no record of its end.
+                child = self._child(agent_id)
+                child.turn = old.turn
+                child.pending.appendleft((True, {"type": "abort"}))
         self._offset += len(new)
         self._tail = (self._tail + new)[-_TAIL_BYTES:]
 
@@ -185,14 +205,22 @@ class _Subagents:
         """Work off the child's queue; a failed post leaves its record in front."""
         while child.pending:
             post, record = child.pending[0]
+            following = child.pending[1][1] if len(child.pending) > 1 else {}
+            failed = following.get("type") == "session.error"
             turn = replace(child.turn)
-            for action in self._actions(child, turn, record):
-                if post and action.uuid not in (child.state.seen_uuids or ()):
+            for action in self._actions(child, turn, record, failed):
+                seen = child.state.seen_uuids or ()
+                if post and action.uuid not in seen and _DELETED not in seen:
                     await self._post(child, action)
+                elif not seen and isinstance(action, self._module._UsageRecord):
+                    # From the history, whose totals were lost with the bridge folder.
+                    _add_usage(child.state, action)
             child.turn = turn
             child.pending.popleft()
 
-    def _actions(self, child: _Child, turn: _Turn, record: dict[str, Any]) -> list[_ForwardAction]:
+    def _actions(
+        self, child: _Child, turn: _Turn, record: dict[str, Any], failed: bool
+    ) -> list[_ForwardAction]:
         """What *record* means in a session where the sub-agent is the main agent."""
         forwarder, kind = self._module, record.get("type")
         data = record.get("data")
@@ -201,26 +229,22 @@ class _Subagents:
         if kind == "subagent.started":
             child.title = data.get("agentDisplayName") or data.get("agentName") or ""
             record["type"] = "assistant.turn_start"
-        elif kind == "subagent.failed":
-            # Also after a turn that looked answered: a failed model call can be an empty answer.
-            record |= {"type": "session.error", "data": {"message": data.get("error")}}
         elif kind in _ENDS:
             if not turn.response_id:
                 return []
-            record = {"type": "abort", "id": turn.response_id}
+            record = {
+                "type": "session.error" if kind == "subagent.failed" else "abort",
+                "id": turn.response_id,
+                "data": {"message": data.get("error")},
+            }
         mirrored = (
             forwarder._event_to_item(record, self._agent_name)
             or forwarder._event_to_terminal(record, child.state.last_assistant_text)
             or forwarder._event_to_compaction(record)
             or forwarder._event_to_usage(record)
         )
-        response_id, answered = turn.response_id, turn.answered
-        actions = _follow(forwarder, turn, record, mirrored, self._agent_name)
-        if kind == "session.task_complete":
-            turn.answered = True
-        elif kind == "assistant.message" and data.get("chunkIndex"):
-            # A later part of one answer; an earlier part may have asked for a tool.
-            turn.answered = turn.answered and answered
+        response_id = turn.response_id
+        actions = _follow(forwarder, turn, record, failed, mirrored, self._agent_name)
         if response_id and not turn.response_id:
             # One id per turn: what a stop has ended is not ended again by a late record.
             actions[-1] = replace(actions[-1], uuid=f"{response_id}:ended")
@@ -236,7 +260,7 @@ class _Subagents:
             if not child.session_id:
                 child.session_id = await self._start_session(child)
             await self._module._deliver_forward_actions(
-                self._client,
+                self.client,
                 session_id=child.session_id,
                 bridge_dir=child.state_dir,
                 state=child.state,
@@ -246,6 +270,10 @@ class _Subagents:
             if not _post_failure_is_permanent(exc):
                 raise
             _logger.warning("Dropped a record of Copilot sub-agent %s: %s", child.agent_id, exc)
+            deleted = child.session_id and exc.response.status_code == 404
+            dropped = _DELETED if deleted else action.uuid
+            child.state.seen_uuids = [*(child.state.seen_uuids or ()), dropped]
+            self._module._write_state(child.state_dir, child.state)
 
     async def _start_session(self, child: _Child) -> str:
         """The child's session id; the server returns the same one for the same sub-agent."""
@@ -253,9 +281,10 @@ class _Subagents:
 
         from omnigent.runner.acp_subagent_sessions import _mint_acp_subagent_child
 
+        assert self.client is not None
         minted: asyncio.Future[str] = asyncio.get_running_loop().create_future()
         await _mint_acp_subagent_child(
-            self._client,
+            self.client,
             parent_id=self._session_id,
             child_key=child.agent_id,
             title=child.title,
@@ -285,30 +314,45 @@ async def _forward_subagents(
 
     interval = module._DEFAULT_POLL_INTERVAL_S if poll_interval_s is None else poll_interval_s
     timeout = httpx.Timeout(module._POST_TIMEOUT_S)
-    async with open_server_client(base_url, headers=headers, auth=auth, timeout=timeout) as client:
-        subagents = _live[session_id] = _Subagents(
-            module, client, session_id=session_id, **session
-        )
-        poll = asyncio.create_task(subagents.poll())
-        try:
-            while True:
-                try:
-                    await asyncio.shield(poll)
-                except Exception:
-                    _logger.exception("Copilot sub-agent poll failed; session=%s", session_id)
-                await asyncio.sleep(interval)
-                poll = asyncio.create_task(subagents.poll())
-        except asyncio.CancelledError:
-            with contextlib.suppress(Exception):
-                async with asyncio.timeout(_LAST_POSTS_S):
-                    # A post under way is finished: cut off, it would be sent again.
-                    await poll
-                    subagents.cli_gone = True
-                    await subagents.poll()
-            raise
-        finally:
-            if _live.get(session_id) is subagents:
-                del _live[session_id]
+    subagents = _live[session_id] = _Subagents(module, session_id=session_id, **session)
+    try:
+        while True:
+            # An error that got out of here would stop the main agent's forwarder as well.
+            try:
+                # Before the client opens: the position must be known before the first message.
+                await subagents.collect()
+                async with open_server_client(
+                    base_url, headers=headers, auth=auth, timeout=timeout
+                ) as subagents.client:
+                    await _poll_until_cancelled(subagents, interval)
+            except Exception:
+                _logger.exception("Copilot sub-agent forwarder failed; session=%s", session_id)
+            await asyncio.sleep(module._SUPERVISOR_INITIAL_BACKOFF_S)
+    finally:
+        if _live.get(session_id) is subagents:
+            del _live[session_id]
+
+
+async def _poll_until_cancelled(subagents: _Subagents, interval: float) -> None:
+    import asyncio
+
+    poll = asyncio.create_task(subagents.poll())
+    try:
+        while True:
+            try:
+                await asyncio.shield(poll)
+            except Exception:
+                _logger.exception("Copilot sub-agent poll failed")
+            await asyncio.sleep(interval)
+            poll = asyncio.create_task(subagents.poll())
+    except asyncio.CancelledError:
+        with contextlib.suppress(Exception):
+            async with asyncio.timeout(_LAST_POSTS_S):
+                # A post under way is finished: cut off, it would be sent again.
+                await poll
+                subagents.cli_gone = True
+                await subagents.poll()
+        raise
 
 
 def wrap_supervise_copilot_forwarder(
@@ -358,6 +402,35 @@ def _wrap_subagent_needs_inbox_wake(
     return needs_wake
 
 
+def _wrap_native_agents(
+    original: Callable[[], tuple[NativeCodingAgent, ...]], _module: Any
+) -> Callable[[], tuple[NativeCodingAgent, ...]]:
+    """Name a label for Copilot's sub-agents, which is how a native harness declares them.
+
+    The child sessions themselves carry the vendor-neutral ACP sub-agent label.
+    """
+
+    @functools.wraps(original)
+    def native_agents() -> tuple[NativeCodingAgent, ...]:
+        return tuple(
+            replace(agent, subagent_wrapper_label=f"{agent.wrapper_label}-subagent")
+            if agent.harness == HARNESS
+            else agent
+            for agent in original()
+        )
+
+    return native_agents
+
+
+register(
+    Patch(
+        "omnigent.harness_plugins",
+        "native_agents",
+        _wrap_native_agents,
+        "a5b4126b5804bbef",
+        "declare that native Copilot shows its sub-agents",
+    )
+)
 register(
     Patch(
         "omnigent.harnesses.copilot_native.forwarder",

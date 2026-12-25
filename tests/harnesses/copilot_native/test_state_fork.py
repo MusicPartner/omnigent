@@ -20,9 +20,13 @@ import pytest
 
 from omnigent._fork.copilot_native_state import wrap_read_new_forward_events
 from omnigent.harnesses.copilot_native import forwarder
+from omnigent.server.routes._sessions.helpers import _EXTERNAL_RESPONSE_ID_MAX_LEN
 from tests._helpers.polling import poll_until_async
 
 _FIXTURES = Path(__file__).parents[2] / "fixtures" / "copilot_native"
+
+# Gives the recordings' call ids the length of real ones; the expectations leave it out.
+_CALL_ID_REST = "AbCdEfGhIjKlMnOpQrStUvWxYz0"
 
 _THREE_ROUNDS_TURN = "copilot:204a1a92-a4b0-4fc5-a0ee-6abf5c689dcd"
 _FAILED_TURN = "copilot:0b58fe78-2809-45b5-a2ae-66991a4bc968"
@@ -58,6 +62,13 @@ _TURN_START: tuple[str, dict[str, Any]] = ("assistant.turn_start", {})
 _TURN_END: tuple[str, dict[str, Any]] = ("assistant.turn_end", {})
 
 
+def _server_refuses(event: dict[str, Any]) -> bool:
+    """Whether the server answers 400 because the item's response id is too long."""
+    response_id = event["data"].get("response_id") or ""
+    is_item = event["type"] == "external_conversation_item"
+    return is_item and len(response_id) > _EXTERNAL_RESPONSE_ID_MAX_LEN
+
+
 def _summary(event: dict[str, Any]) -> tuple[str, ...]:
     """Name what one posted event tells the session."""
     data = event["data"]
@@ -70,9 +81,10 @@ def _summary(event: dict[str, Any]) -> tuple[str, ...]:
     item = data["item_data"]
     if data["item_type"] == "message":
         return item["role"], item["content"][0]["text"]
+    call_id = item["call_id"].removesuffix(_CALL_ID_REST)
     if data["item_type"] == "function_call":
-        return "call", item["call_id"]
-    return "output", item["call_id"], item["output"]
+        return "call", call_id
+    return "output", call_id, item["output"]
 
 
 class _Mirror:
@@ -88,7 +100,10 @@ class _Mirror:
         def answer(request: httpx.Request) -> httpx.Response:
             if self.refuse():
                 return httpx.Response(500)
-            self.posted.append(json.loads(request.content))
+            event = json.loads(request.content)
+            if _server_refuses(event):
+                return httpx.Response(400)
+            self.posted.append(event)
             return httpx.Response(202, json={})
 
         monkeypatch.setattr(

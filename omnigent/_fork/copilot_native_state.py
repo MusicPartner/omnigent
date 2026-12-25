@@ -20,7 +20,11 @@ from typing import TYPE_CHECKING, Any
 from omnigent._fork.patches import Patch, register
 
 if TYPE_CHECKING:
-    from omnigent.harnesses.copilot_native.forwarder import _ForwardAction, _ForwardState
+    from omnigent.harnesses.copilot_native.forwarder import (
+        _ForwardAction,
+        _ForwardState,
+        _UsageRecord,
+    )
 
 _FORWARDER = "omnigent.harnesses.copilot_native.forwarder"
 # A record ends with its id, timestamp and parent id, so this much tells two records apart.
@@ -50,10 +54,13 @@ def _read_bytes(path: Path, start: int, size: int = -1) -> bytes:
         return log.read(size)
 
 
-def _records(data: bytes, start: int = 0) -> list[tuple[int, dict[str, Any]]]:
+def _records(
+    data: bytes, start: int = 0, *, sub_agents: bool = False
+) -> list[tuple[int, dict[str, Any]]]:
     """Return the main agent's complete records, each with the file offset behind it.
 
-    A sub-agent writes to the same file; its records say nothing about this session's turn.
+    :param sub_agents: Also return the records of sub-agents, which write to the same file.
+        They say nothing about the main agent's turn.
     """
     records = []
     for line in data[: data.rfind(b"\n") + 1].splitlines(keepends=True):
@@ -65,7 +72,7 @@ def _records(data: bytes, start: int = 0) -> list[tuple[int, dict[str, Any]]]:
         if (
             isinstance(record, dict)
             and isinstance(record.get("id"), str)
-            and not record.get("agentId")
+            and (sub_agents or not record.get("agentId"))
         ):
             records.append((start, record))
     return records
@@ -134,11 +141,15 @@ def _follow(
         # stop the runner has reported.
         interrupted = {"error": {"message": "Interrupted."}}
         closed = [
-            module._tool_event_to_item(
-                "tool.execution_complete",
-                f"{uuid}:{call}",
-                {"toolCallId": call, **interrupted},
-                agent,
+            replace(
+                module._tool_event_to_item(
+                    "tool.execution_complete",
+                    f"{uuid}:{call}",
+                    {"toolCallId": call, **interrupted},
+                    agent,
+                ),
+                # The server takes 64 characters, too few for both ids.
+                response_id=turn.response_id or f"copilot:{uuid}",
             )
             for call in turn.open_calls
         ]
@@ -223,6 +234,13 @@ def wrap_clear_copilot_bridge_state(
     return clear
 
 
+def _add_usage(state: _ForwardState, usage: _UsageRecord) -> None:
+    """Count *usage* as posted: the server takes a session's totals, not single calls."""
+    state.input_tokens += usage.input_tokens
+    state.output_tokens += usage.output_tokens
+    state.cache_read_tokens += usage.cache_read_tokens
+
+
 def _posted_before(module: Any, events_file: Path) -> _ForwardState:
     """Return the position behind what *events_file* holds; the top while there is no file."""
     state = module._ForwardState(seen_uuids=[])
@@ -232,12 +250,9 @@ def _posted_before(module: Any, events_file: Path) -> _ForwardState:
         return state
     for _, record in records:
         state.seen_uuids.append(record["id"])
-        # The server takes the session's totals, so they go on from the old ones.
         usage = module._event_to_usage(record)
         if usage is not None:
-            state.input_tokens += usage.input_tokens
-            state.output_tokens += usage.output_tokens
-            state.cache_read_tokens += usage.cache_read_tokens
+            _add_usage(state, usage)
     return state
 
 
