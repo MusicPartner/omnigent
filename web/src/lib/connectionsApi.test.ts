@@ -47,7 +47,8 @@ describe("connection writes ride out a rate limit", () => {
   });
 
   it("gives a bind and a clear of one project family the same replacement key", async () => {
-    await setProjectConnection("p1", "claude", { source: "managed" });
+    const body = { source: "managed", connection_id: "c1", enforce: true } as const;
+    await setProjectConnection("p1", "claude", body);
     await clearProjectConnection("p1", "claude");
 
     expect(fetchMock).toHaveBeenNthCalledWith(

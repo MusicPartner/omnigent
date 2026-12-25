@@ -16,15 +16,6 @@ import {
   type ProjectConnectionBody,
 } from "./connectionsApi";
 
-/** Model ids from a text box: one per line or comma separated, blanks and repeats dropped. */
-export function parseModelIds(text: string): string[] {
-  const ids = text
-    .split(/[\n,]/)
-    .map((id) => id.trim())
-    .filter(Boolean);
-  return [...new Set(ids)];
-}
-
 /** The harnesses a model suits by its name, as the server classifies an untagged entry. */
 export function inferModelFamilies(id: string): ConnectionFamily[] {
   const name = (id.split(/[/:]/).pop() ?? id).toLowerCase();
@@ -659,12 +650,9 @@ export function buildPatchBody(
 
 /** One harness family's binding as stored under a project's `connections`. */
 export interface ProjectConnectionView {
+  /** Projects saved earlier can still hold a `harness-native` binding; no session uses it. */
   source: "harness-native" | "managed";
-  codexProfile: string | null;
-  claudeSettings: string | null;
   enforce: boolean;
-  isolateConfig: boolean;
-  models: string[];
   connectionId: string | null;
 }
 
@@ -682,88 +670,40 @@ export function readProjectConnection(
   const connections = asRecord((config as Record<string, unknown> | null | undefined)?.connections);
   const raw = asRecord(connections?.[family]);
   if (raw === null) return null;
-  const text = (value: unknown) => (typeof value === "string" && value ? value : null);
-  const models = Array.isArray(raw.models)
-    ? raw.models.filter((model): model is string => typeof model === "string")
-    : [];
   return {
     source: raw.source === "managed" ? "managed" : "harness-native",
-    codexProfile: text(raw.codex_profile),
-    claudeSettings: text(raw.claude_settings),
     enforce: raw.enforce !== false,
-    isolateConfig: raw.isolate_config !== false,
-    models,
-    connectionId: text(raw.connection_id),
+    connectionId:
+      typeof raw.connection_id === "string" && raw.connection_id ? raw.connection_id : null,
   };
 }
 
+/** `native` only stands for a stored `harness-native` binding that is left as it is. */
 export type ProjectConnectionChoice = "none" | "native" | "managed";
 
 export interface ProjectConnectionDraft {
   choice: ProjectConnectionChoice;
-  /** Codex profile name or Claude settings file path, by family. */
-  reference: string;
   connectionId: string;
   enforce: boolean;
-  isolateConfig: boolean;
-  modelsText: string;
-  defaultModel: string | null;
 }
 
 export function draftFromProjectConnection(
   view: ProjectConnectionView | null,
-  family: ConnectionFamily,
 ): ProjectConnectionDraft {
-  if (view === null) {
-    return {
-      choice: "none",
-      reference: "",
-      connectionId: "",
-      enforce: true,
-      isolateConfig: true,
-      modelsText: "",
-      defaultModel: null,
-    };
-  }
+  if (view === null) return { choice: "none", connectionId: "", enforce: true };
   return {
     choice: view.source === "managed" ? "managed" : "native",
-    reference: (family === "codex" ? view.codexProfile : view.claudeSettings) ?? "",
     connectionId: view.connectionId ?? "",
     enforce: view.enforce,
-    isolateConfig: view.isolateConfig,
-    modelsText: view.models.join("\n"),
-    // The stored list puts the default first.
-    defaultModel: view.models[0] ?? null,
   };
 }
 
 /** The first problem that stops a binding being saved, or `null`. */
 export function projectConnectionProblem(draft: ProjectConnectionDraft): string | null {
-  if (draft.choice === "native" && !draft.reference.trim()) return "Enter a value.";
-  if (draft.choice === "managed" && !draft.connectionId) return "Pick a connection.";
-  return null;
+  return draft.choice === "managed" && !draft.connectionId ? "Pick a connection." : null;
 }
 
-/** The PUT body for a draft that is not "none". */
-export function buildProjectConnectionBody(
-  draft: ProjectConnectionDraft,
-  family: ConnectionFamily,
-): ProjectConnectionBody {
-  if (draft.choice === "managed") {
-    return { source: "managed", connection_id: draft.connectionId, enforce: draft.enforce };
-  }
-  const ids = parseModelIds(draft.modelsText);
-  // The server takes the default first.
-  const defaultId =
-    draft.defaultModel !== null && ids.includes(draft.defaultModel) ? draft.defaultModel : null;
-  const models = defaultId === null ? ids : [defaultId, ...ids.filter((id) => id !== defaultId)];
-  const body: ProjectConnectionBody = {
-    source: "harness-native",
-    enforce: draft.enforce,
-    isolate_config: draft.isolateConfig,
-  };
-  if (family === "codex") body.codex_profile = draft.reference.trim();
-  else body.claude_settings = draft.reference.trim();
-  if (models.length > 0) body.models = models;
-  return body;
+/** The PUT body for a draft that picks a managed connection. */
+export function buildProjectConnectionBody(draft: ProjectConnectionDraft): ProjectConnectionBody {
+  return { source: "managed", connection_id: draft.connectionId, enforce: draft.enforce };
 }

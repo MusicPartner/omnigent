@@ -96,16 +96,18 @@ describe("ProjectSettingsDialog connections", () => {
   });
 
   it("has one Save that writes the config, then the edited connection, then closes", async () => {
+    api.listManagedConnections.mockResolvedValue([
+      { id: "team", name: "Team", scope: "personal", harnesses: ["claude"], models: [] },
+    ]);
     const onOpenChange = renderDialog();
     await waitFor(() => expect(screen.getByTestId("project-settings-save")).not.toBeDisabled());
     expect(screen.queryByRole("button", { name: /^Save (Claude|Codex)$/ })).toBeNull();
 
     const claude = screen.getByTestId("project-connection-claude");
     fireEvent.click(claude.querySelector("[role=combobox]") as HTMLElement);
-    fireEvent.click(await screen.findByRole("option", { name: "The harness's own configuration" }));
-    fireEvent.change(screen.getByPlaceholderText("/path/to/settings.json"), {
-      target: { value: "/etc/claude/settings.json" },
-    });
+    fireEvent.click(await screen.findByRole("option", { name: "Managed connection" }));
+    fireEvent.click(screen.getByRole("combobox", { name: "Claude managed connection" }));
+    fireEvent.click(await screen.findByRole("option", { name: /Team/ }));
     expect(api.setProjectConnection).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByTestId("project-settings-save"));
@@ -119,7 +121,7 @@ describe("ProjectSettingsDialog connections", () => {
     await waitFor(() => expect(screen.getByTestId("project-settings-save")).not.toBeDisabled());
     const claude = screen.getByTestId("project-connection-claude");
     fireEvent.click(claude.querySelector("[role=combobox]") as HTMLElement);
-    fireEvent.click(await screen.findByRole("option", { name: "The harness's own configuration" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Managed connection" }));
     expect(screen.getByTestId("project-settings-save")).toBeDisabled();
   });
 });

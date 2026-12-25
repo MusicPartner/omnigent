@@ -1,9 +1,8 @@
 // Project settings Model connections: one block per harness family (Claude, Codex, Copilot) to change
-// or clear the project's binding. Copilot binds only managed connections. Drafts live in
-// `useProjectConnectionDrafts`; the dialog's Save writes them.
+// or clear the project's managed connection. Drafts live in `useProjectConnectionDrafts`; the
+// dialog's Save writes them.
 
 import { Badge } from "@/components/ui/badge";
-import { Input } from "@/components/ui/input";
 import {
   Select,
   SelectContent,
@@ -12,20 +11,17 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import { Textarea } from "@/components/ui/textarea";
 import { useConnectionsEnabled, useManagedConnections } from "@/hooks/useConnections";
 import {
   CONNECTION_FAMILIES,
   COPILOT_CONNECTION_NOTE,
   FAMILY_LABELS,
-  MANAGED_ONLY_FAMILIES,
   type ConnectionFamily,
   type ManagedConnection,
 } from "@/lib/connectionsApi";
 import {
   type ProjectConnectionChoice,
   type ProjectConnectionDraft,
-  parseModelIds,
   readProjectConnection,
 } from "@/lib/connectionsForm";
 import { projectPickerModels } from "@/lib/pickerHarnessModels";
@@ -54,10 +50,8 @@ export function ProjectModels({
             </li>
           ))}
         </ul>
-      ) : id ? (
-        "No models available"
       ) : (
-        "From harness configuration"
+        "No models available"
       )}
       {id && (
         <a
@@ -71,21 +65,10 @@ export function ProjectModels({
   );
 }
 
-const NO_DEFAULT = "__none__";
-
-const REFERENCE_COPY: Partial<
-  Record<ConnectionFamily, { label: string; hint: string; placeholder: string }>
-> = {
-  codex: {
-    label: "Codex profile",
-    hint: "Name of a profile in the host's Codex config.toml.",
-    placeholder: "team-a",
-  },
-  claude: {
-    label: "Claude settings file",
-    hint: "Path of a Claude Code settings file on the host. Keys are never stored in the project.",
-    placeholder: "/path/to/settings.json",
-  },
+/** What a project saved earlier can name instead of a managed connection. */
+const HOST_REFERENCE: Partial<Record<ConnectionFamily, string>> = {
+  codex: "a Codex profile",
+  claude: "a Claude settings file",
 };
 
 function ToggleRow({
@@ -128,11 +111,8 @@ function FamilyConnection({
 }) {
   const stored = readProjectConnection(config, family);
   const label = FAMILY_LABELS[family];
-  const copy = REFERENCE_COPY[family];
-  const managedOnly = MANAGED_ONLY_FAMILIES.has(family);
+  const hostBinding = stored?.source === "harness-native";
   const options = (managed ?? []).filter((c) => c.harnesses.includes(family));
-
-  const modelIds = parseModelIds(draft.modelsText);
   const boundConnection = (managed ?? []).find((c) => c.id === stored?.connectionId);
   const boundMissing = stored?.connectionId != null && boundConnection === undefined;
 
@@ -140,23 +120,21 @@ function FamilyConnection({
     <div
       className="flex flex-col gap-3 rounded-lg border border-border p-3"
       data-testid={`project-connection-${family}`}
-      // Enter in a field must not submit the surrounding project settings form.
-      onKeyDown={(e) => {
-        if (e.key === "Enter" && e.target instanceof HTMLInputElement) e.preventDefault();
-      }}
     >
       <div className="flex items-center justify-between gap-2">
         <span className="font-medium text-ui">{label}</span>
         <Badge variant="secondary" data-testid={`project-connection-${family}-current`}>
           {stored === null
             ? "No connection"
-            : stored.source === "managed"
-              ? `Bound: ${boundConnection?.name ?? (managed === null ? "managed connection" : "unavailable connection")}`
-              : "Bound: harness configuration"}
+            : hostBinding
+              ? "No longer supported"
+              : `Bound: ${boundConnection?.name ?? (managed === null ? "managed connection" : "unavailable connection")}`}
         </Badge>
       </div>
 
-      {stored && <ProjectModels family={family} config={config} managed={managed} />}
+      {stored && !hostBinding && (
+        <ProjectModels family={family} config={config} managed={managed} />
+      )}
       <Select
         value={draft.choice}
         onValueChange={(v) => set({ choice: v as ProjectConnectionChoice })}
@@ -166,7 +144,9 @@ function FamilyConnection({
         </SelectTrigger>
         <SelectContent>
           <SelectItem value="none">None</SelectItem>
-          {!managedOnly && <SelectItem value="native">The harness's own configuration</SelectItem>}
+          {hostBinding && (
+            <SelectItem value="native">Harness configuration (no longer supported)</SelectItem>
+          )}
           {managed !== null && <SelectItem value="managed">Managed connection</SelectItem>}
         </SelectContent>
       </Select>
@@ -177,58 +157,15 @@ function FamilyConnection({
         </p>
       )}
 
-      {draft.choice === "native" && copy && (
-        <>
-          <label className="flex flex-col gap-1.5">
-            <span className="flex flex-col">
-              <span className="font-medium text-ui">{copy.label}</span>
-              <span className="text-muted-foreground text-sm">{copy.hint}</span>
-            </span>
-            <Input
-              value={draft.reference}
-              placeholder={copy.placeholder}
-              onChange={(e) => set({ reference: e.target.value })}
-            />
-          </label>
-          <label className="flex flex-col gap-1.5">
-            <span className="flex flex-col">
-              <span className="font-medium text-ui">Models</span>
-              <span className="text-muted-foreground text-sm">
-                Optional, one id per line. Leave empty to take them from the{" "}
-                {family === "codex" ? "profile" : "settings file"}.
-              </span>
-            </span>
-            <Textarea
-              rows={2}
-              value={draft.modelsText}
-              onChange={(e) => set({ modelsText: e.target.value })}
-            />
-          </label>
-          {modelIds.length > 0 && (
-            <Select
-              value={draft.defaultModel ?? NO_DEFAULT}
-              onValueChange={(v) => set({ defaultModel: v === NO_DEFAULT ? null : v })}
-            >
-              <SelectTrigger className="w-full" aria-label={`${label} default model`}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={NO_DEFAULT}>First listed model</SelectItem>
-                {modelIds.map((id) => (
-                  <SelectItem key={id} value={id}>
-                    {id}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          )}
-          <ToggleRow
-            label="Isolate config"
-            hint="Give each session its own harness config folder, without your login files."
-            checked={draft.isolateConfig}
-            onChange={(isolateConfig) => set({ isolateConfig })}
-          />
-        </>
+      {draft.choice === "native" && (
+        <p className="text-muted-foreground text-sm">
+          This project names {HOST_REFERENCE[family] ?? "a harness configuration"} on the host.
+          Projects no longer support that.{" "}
+          {stored?.enforce
+            ? `New ${label} sessions are refused, because the project enforces it.`
+            : `New ${label} sessions run on the host's own login.`}{" "}
+          Choose a managed connection, or None to remove it.
+        </p>
       )}
 
       {draft.choice === "managed" && (
@@ -262,7 +199,7 @@ function FamilyConnection({
         </>
       )}
 
-      {draft.choice !== "none" && (
+      {draft.choice === "managed" && (
         <ToggleRow
           label="Enforce"
           hint="Refuse to start a session rather than fall back to another credential."
