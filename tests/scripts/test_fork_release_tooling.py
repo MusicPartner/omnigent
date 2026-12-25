@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
-import os
 import subprocess
 import zipfile
 from pathlib import Path
@@ -39,9 +38,7 @@ _fork_tests = _load_script("fork_test_files", "fork-test-files.py")
 
 
 def test_a_new_fork_test_file_is_listed_without_naming_it(tmp_path: Path) -> None:
-    """The newest contained upstream target decides which test files are the fork's."""
-
-    def commit(date: str, *paths: str) -> str:
+    def commit(*paths: str) -> str:
         for path in paths:
             (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
             (tmp_path / path).write_text(path, encoding="utf-8")
@@ -50,28 +47,27 @@ def test_a_new_fork_test_file_is_listed_without_naming_it(tmp_path: Path) -> Non
             ("add", "."),
             (*identity, "commit", "--quiet", "--no-verify", "--message", "files"),
         ):
-            subprocess.run(
-                ["git", *command],
-                cwd=tmp_path,
-                env={**os.environ, "GIT_COMMITTER_DATE": date},
-                check=True,
-            )
+            subprocess.run(["git", *command], cwd=tmp_path, check=True)
         return subprocess.check_output(
             ["git", "rev-parse", "HEAD"], cwd=tmp_path, text=True
         ).strip()
 
     subprocess.run(["git", "init", "--quiet"], cwd=tmp_path, check=True)
-    release = commit("2026-01-01T00:00:00Z", "tests/test_upstream.py")
-    rolling = commit("2026-01-02T00:00:00Z", "tests/server/test_newer_upstream.py")
+    release = commit("tests/test_upstream.py")
     not_run = sorted(_fork_tests.NOT_RUN)[0]
-    commit("2026-01-03T00:00:00Z", "tests/server/test_new.py", "tests/helper.py", not_run)
+    commit("tests/server/test_new.py", "tests/helper.py", not_run)
 
-    not_contained = "0" * 40
-    fork_files = _fork_tests.fork_test_files
-    assert fork_files(tmp_path, [rolling, release, not_contained]) == ["tests/server/test_new.py"]
-    assert "tests/server/test_newer_upstream.py" in fork_files(tmp_path, [release])
-    with pytest.raises(SystemExit, match="no upstream commit"):
-        fork_files(tmp_path, [not_contained])
+    assert _fork_tests.fork_test_files(tmp_path, release) == ["tests/server/test_new.py"]
+
+
+def test_the_named_upstream_tests_exist_in_the_release_the_fork_builds_on() -> None:
+    """A test the fork added itself, or one upstream removed, does not belong in the list."""
+    listed = subprocess.check_output(
+        ["git", "ls-tree", "-r", "--name-only", _fork_tests.UPSTREAM_RELEASE, "tests/"],
+        cwd=ROOT,
+        text=True,
+    ).splitlines()
+    assert set(_fork_tests.UPSTREAM_TESTS) <= set(listed)
 
 
 def test_both_platforms_run_the_generated_list() -> None:
@@ -125,7 +121,6 @@ def test_maintenance_gates_are_branch_scoped_and_cover_real_cli_entrypoints() ->
         "tests/e2e/test_windows_desktop_provenance_e2e.py",
         "tests/runner/test_routing.py",
         "tests/runner/transports/ws_tunnel/test_transport.py",
-        ".github/scripts/ci/follow-rolling-upstream.test.mjs",
     ):
         assert test_path in gate["run"]
 

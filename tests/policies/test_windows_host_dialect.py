@@ -230,3 +230,10 @@ def test_a_sub_agent_that_moved_host_gets_the_shell_of_the_new_one(
 def test_a_failed_host_lookup_keeps_the_bash_reading(monkeypatch: pytest.MonkeyPatch) -> None:
     _build_for_a_sub_agent(monkeypatch, _Ancestors(broken=True))
     assert windows_host_dialect.os_shell_dialect(_CHILD) is False
+
+
+@pytest.mark.usefixtures("server_side")
+def test_a_host_without_a_hello_keeps_the_bash_reading(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_Registry, "get", lambda self, host_id: types.SimpleNamespace(hello=None))
+    _build_for_a_sub_agent(monkeypatch, _Ancestors())
+    assert windows_host_dialect.os_shell_dialect(_CHILD) is False

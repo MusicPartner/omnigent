@@ -57,13 +57,13 @@ def _session_runs_powershell(  # type: ignore[explicit-any]
         try:
             host_id = routing_host_id(conversation, store)
             connection = registry.get(host_id) if host_id else None
+            return (
+                connection is not None
+                and windows_host_dialect.CAP_OS_SHELL_POWERSHELL in connection.hello.capabilities
+            )
         except Exception:  # a lookup failure keeps the bash/cmd analysis
             _logger.warning("Could not tell the session's shell dialect", exc_info=True)
             return False
-        return (
-            connection is not None
-            and windows_host_dialect.CAP_OS_SHELL_POWERSHELL in connection.hello.capabilities
-        )
 
     # A sub-agent has no host of its own: finding it reads its ancestors, which only a
     # policy that judges a shell call needs.

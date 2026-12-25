@@ -7,12 +7,12 @@ Needs the full git history: check out with ``fetch-depth: 0``.
 
 from __future__ import annotations
 
-import json
 import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-PROFILES = Path(__file__).with_name("release-profiles.json")
+# v0.27.0, the upstream release the fork builds on. Moves at each upstream integration.
+UPSTREAM_RELEASE = "243ad3ceda26e43f6de6c960dba7e2333c029199"
 
 # Upstream tests of code the fork patches; upstream does not run them on Windows.
 UPSTREAM_TESTS = (
@@ -23,6 +23,7 @@ UPSTREAM_TESTS = (
     "tests/harnesses/claude_native/test_claude_native_copy_mode.py",
     "tests/harnesses/claude_native/test_claude_native_daemon.py",
     "tests/harnesses/claude_native/test_claude_native_delivery_logging.py",
+    "tests/harnesses/claude_native/test_claude_native_dialog_below_composer.py",
     "tests/harnesses/claude_native/test_claude_native_exit_on_escape_dialogs.py",
     "tests/harnesses/claude_native/test_claude_native_model_catalog.py",
     "tests/harnesses/claude_native/test_claude_native_overdrawn_prompt.py",
@@ -38,11 +39,15 @@ UPSTREAM_TESTS = (
     "tests/harnesses/pi_native/test_pi_native_resume.py",
     "tests/host/test_daemon_lifecycle.py",
     "tests/host/test_disk_status.py",
+    "tests/native/test_native_resume_backup.py",
     "tests/repl/test_tmux_pane.py",
     "tests/runner/test_environment_filesystem.py",
     "tests/runner/test_routing.py",
     "tests/runner/test_runner_entry.py",
+    "tests/runner/test_subagent_refusal_reuse.py",
     "tests/server/routes/test_session_status_reconnect.py",
+    "tests/server/routes/test_subagent_archived_child_idempotency.py",
+    "tests/server/routes/test_workspace_inherited_host_authorization.py",
     "tests/server/scheduled/test_run_sharing.py",
     "tests/server/test_peer_send_recovery.py",
     "tests/server/test_runner_transport.py",
@@ -68,24 +73,12 @@ def _git(root: Path, *args: str) -> str:
     return subprocess.check_output(["git", *args], cwd=root, text=True)
 
 
-def _contains(root: Path, sha: str) -> bool:
-    command = ["git", "merge-base", "--is-ancestor", sha, "HEAD"]
-    return subprocess.run(command, cwd=root, capture_output=True, check=False).returncode == 0
-
-
-def fork_test_files(root: Path, targets: list[str]) -> list[str]:
-    """The test files missing in the newest of the upstream ``targets`` the checkout contains."""
-    contained = [sha for sha in targets if _contains(root, sha)]
-    if not contained:
-        raise SystemExit("The checkout has no upstream commit from release-profiles.json.")
-    # By commit time: a release and a rolling target need not contain each other.
-    base = max(contained, key=lambda sha: int(_git(root, "log", "-1", "--format=%ct", sha)))
+def fork_test_files(root: Path, base: str) -> list[str]:
+    """The test files the upstream commit ``base`` does not have."""
     added = ("diff", "--name-only", "--no-renames", "--diff-filter=A", base)
     files = _git(root, *added, "--", ":(glob)tests/**/test_*.py").splitlines()
     return [path for path in files if path not in NOT_RUN]
 
 
 if __name__ == "__main__":
-    profiles = json.loads(PROFILES.read_text(encoding="utf-8"))["profiles"]
-    listed = fork_test_files(ROOT, [profile["targetStableSHA"] for profile in profiles])
-    print(*listed, *UPSTREAM_TESTS, sep="\n")
+    print(*fork_test_files(ROOT, UPSTREAM_RELEASE), *UPSTREAM_TESTS, sep="\n")

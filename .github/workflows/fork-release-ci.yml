@@ -66,7 +66,6 @@ jobs:
         run: |
           set -euo pipefail
           uv run --no-sync pytest tests/scripts/test_web_checkout_eol.py tests/scripts/test_windows_bundle_provenance.py tests/scripts/test_windows_desktop_provenance.py tests/runner/test_routing.py tests/runner/transports/ws_tunnel/test_transport.py tests/e2e/test_windows_bundle_provenance_e2e.py tests/e2e/test_windows_desktop_provenance_e2e.py -n 0 --reruns 0 --timeout=30 -p no:cacheprovider -q
-          node --test .github/scripts/ci/follow-rolling-upstream.test.mjs
 
       - name: Verify Windows bundle ownership contracts
         if: ${{ matrix.os == 'windows-2025' && (startsWith(github.base_ref || github.ref_name, 'windows-parity/')) }}
@@ -633,9 +632,6 @@ jobs:
     if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && (inputs.build_only || (needs.focused-linux.result == 'success' && needs.windows-native.result == 'success' && needs.windows-seams.result == 'success' && needs.windows-broader.result == 'success')) }}
     runs-on: windows-2025
     timeout-minutes: 40
-    env:
-      WINDOWS_LAUNCHER_TOOLSET_VERSION: "14.44.35207"
-      WINDOWS_SDK_VERSION: "10.0.26100.0"
     steps:
       - name: Check out repo
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
