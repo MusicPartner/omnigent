@@ -7315,3 +7315,26 @@ MARKER_ENTRIES = (
         "test_a_committed_create_is_announced_even_when_its_index_write_fails[local-production]",
     ),
 )
+
+
+# These modules compare whole readiness or file-mention maps of a host without the Copilot CLI;
+# a Windows host, or one with the CLI, adds the built-in agent to them.
+_WITHOUT_COPILOT_CLI_MODULES = frozenset(
+    {
+        "tests/onboarding/test_acp_auth.py",
+        "tests/onboarding/test_acp_auth_fork.py",
+        "tests/onboarding/test_fork_copilot_install_p80.py",
+        "tests/onboarding/test_harness_readiness.py",
+        "tests/test_harness_readiness.py",
+    }
+)
+
+
+@pytest.fixture(autouse=True)
+def _host_without_the_copilot_cli(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if _base_nodeid(request).split("::")[0] in _WITHOUT_COPILOT_CLI_MODULES:
+        from omnigent.onboarding import fork_copilot_install
+
+        monkeypatch.setattr(fork_copilot_install, "offers_copilot_cli", lambda: False)

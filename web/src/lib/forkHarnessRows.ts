@@ -1,6 +1,6 @@
 /**
  * Fork rows for the Settings Harnesses page. The page reads them through its generic row seam:
- * the Copilot SDK joins the grid, and the Copilot CLI keeps its display name among the ACP agents.
+ * the Copilot SDK joins the grid, and Copilot over ACP keeps its display name among the ACP agents.
  */
 import type { HarnessRow } from "@/lib/harnessRows";
 import type { NativeModelOption } from "@/lib/types";
@@ -19,7 +19,7 @@ export const FORK_GRID_ROWS: readonly HarnessRow[] = [COPILOT_SDK_ROW];
 
 /** Display names of ACP agents the fork knows, by harness id; other agents are title-cased. */
 export const FORK_ACP_DISPLAY_NAMES: Readonly<Record<string, string>> = {
-  "acp:copilot-cli": "GitHub Copilot CLI",
+  "acp:copilot-cli": "GitHub Copilot ACP",
 };
 
 /** ACP agents that always have a row: an older host that doesn't report one shows it as such. */

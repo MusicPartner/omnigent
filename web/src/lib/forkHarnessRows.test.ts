@@ -37,7 +37,7 @@ describe("fork ACP display names", () => {
       displayNames: FORK_ACP_DISPLAY_NAMES,
     });
     expect(rows.map((row) => [row.harness, row.name])).toEqual([
-      ["acp:copilot-cli", "GitHub Copilot CLI"],
+      ["acp:copilot-cli", "GitHub Copilot ACP"],
     ]);
   });
 

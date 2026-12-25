@@ -63,7 +63,7 @@ describe("Copilot harness entries", () => {
     {
       harness: "acp:copilot-cli",
       key: "acp-copilot-cli",
-      name: "GitHub Copilot CLI",
+      name: "GitHub Copilot ACP",
       action: "Show sign-in steps",
     },
   ] as const)("gives $harness its own pages", ({ harness, key, name, action }) => {

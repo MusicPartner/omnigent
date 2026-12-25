@@ -7,13 +7,21 @@ harness-install functions. The web install route is covered in
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
+
 import pytest
 
 from omnigent import _platform
 from omnigent._fork import patches
+from omnigent.host import connect
+from omnigent.inner.copilot_cli_agent import is_copilot_command
+from omnigent.native.shell import split_command
+from omnigent.onboarding import acp_auth, harness_readiness
 from omnigent.onboarding import fork_copilot_install as leaf
 from omnigent.onboarding import harness_install as install
 from omnigent.onboarding.copilot_auth import copilot_install_command
+from omnigent.onboarding.fork_harness_cli import windows_cli_dirs
 from omnigent.windows_prerequisites import winget_argv
 
 patches.install()
@@ -88,14 +96,15 @@ def test_setup_steps_offer_one_click_install_for_the_sdk() -> None:
     ]
 
 
-def test_setup_steps_offer_install_for_the_cli_on_windows(windows: None) -> None:
+@pytest.mark.parametrize("is_windows", [True, False], ids=["windows", "elsewhere"])
+def test_setup_steps_offer_the_cli_install_from_a_server_on_any_platform(
+    monkeypatch: pytest.MonkeyPatch, is_windows: bool
+) -> None:
+    monkeypatch.setattr(_platform, "IS_WINDOWS", is_windows)
     steps = install.ui_setup_steps("acp:copilot-cli")
-    assert [s.action for s in steps] == ["install"]
-
-
-def test_setup_steps_stay_manual_for_the_cli_off_windows(not_windows: None) -> None:
-    steps = install.ui_setup_steps("acp:copilot-cli")
-    assert [s.action for s in steps] == ["setup"]
+    assert [(s.kind, s.title, s.action) for s in steps] == [
+        ("install", "Install GitHub Copilot CLI", "install")
+    ]
 
 
 def test_sdk_install_refuses_a_legacy_install_without_uninstalling(
@@ -136,33 +145,121 @@ def test_sdk_probe_reports_not_installed(monkeypatch: pytest.MonkeyPatch) -> Non
     assert install.harness_cli_version("copilot") == (None, None)
 
 
-def test_cli_probe_checks_its_binary_on_path(
-    windows: None, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(install, "resolve_cli_binary", lambda name: None)
+def test_cli_probe_reports_a_missing_cli(windows: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(leaf, "copilot_cli_path", lambda: None)
     assert install.harness_cli_installed("acp:copilot-cli") is False
+    assert install.harness_cli_version("acp:copilot-cli") == (None, None)
     assert install.missing_harness_cli("acp:copilot-cli") is not None
 
 
-def test_readiness_marks_a_configured_cli_without_its_binary_as_binary_missing(
-    monkeypatch: pytest.MonkeyPatch,
+def _config(monkeypatch: pytest.MonkeyPatch, *agents: dict[str, object]) -> None:
+    config: dict[str, object] = {"acp": {"agents": list(agents)}} if agents else {}
+    monkeypatch.setattr(acp_auth, "load_config", lambda: config)
+
+
+def _cli(monkeypatch: pytest.MonkeyPatch, path: str | None) -> None:
+    monkeypatch.setattr(leaf, "copilot_cli_path", lambda: path)
+
+
+@pytest.mark.parametrize(
+    ("path", "readiness"),
+    [(None, "binary-missing"), ("C:/Program Files/copilot.exe", True)],
+    ids=["missing", "installed"],
+)
+def test_a_windows_host_reports_the_cli_without_a_config_block(
+    windows: None, monkeypatch: pytest.MonkeyPatch, path: str | None, readiness: object
 ) -> None:
-    monkeypatch.setattr(leaf, "resolve_cli_binary", lambda name: None)
-    readiness = {"acp:copilot-cli": True, "claude": True}
-    assert leaf.fork_readiness(readiness) == {
-        "acp:copilot-cli": "binary-missing",
+    _config(monkeypatch)
+    _cli(monkeypatch, path)
+
+    harnesses = leaf.fork_readiness({"acp": False, "claude": True})
+
+    assert harnesses == {
+        "acp": path is not None,
+        "acp:copilot-cli": readiness,
         "claude": True,
     }
+    # The launch check gets only "acp"; the periodic check asks with the full id.
+    for harness in ("acp", "acp:copilot-cli"):
+        assert harness_readiness.harness_is_configured(harness) is (path is not None)
 
 
-def test_readiness_keeps_a_configured_cli_whose_binary_resolves(
-    monkeypatch: pytest.MonkeyPatch,
+def test_another_host_reports_the_cli_only_when_it_has_it(
+    not_windows: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(leaf, "resolve_cli_binary", lambda name: "C:/copilot.exe")
-    readiness = {"acp:copilot-cli": True}
-    assert leaf.fork_readiness(readiness) == {"acp:copilot-cli": True}
-
-
-def test_readiness_does_not_add_an_unconfigured_cli(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(leaf, "resolve_cli_binary", lambda name: None)
+    _config(monkeypatch)
+    _cli(monkeypatch, None)
     assert leaf.fork_readiness({"claude": True}) == {"claude": True}
+    assert acp_auth.acp_file_mentions_map({}) == {}
+    _cli(monkeypatch, "/usr/bin/copilot")
+    assert leaf.fork_readiness({"claude": True}) == {"claude": True, "acp:copilot-cli": True}
+
+
+def test_the_built_in_agent_starts_the_installed_cli(
+    windows: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _config(monkeypatch)
+    _cli(monkeypatch, "/opt/Git Hub/copilot.exe")
+
+    agent = acp_auth.resolve_acp_agent("copilot-cli")
+
+    assert agent is not None
+    assert agent.name == "Copilot-ACP"
+    assert split_command(agent.command, windows=os.name == "nt") == [
+        "/opt/Git Hub/copilot.exe",
+        "--acp",
+    ]
+    assert is_copilot_command(agent.command)
+    assert acp_auth.acp_file_mentions_map({}) == {"acp:copilot-cli": True}
+    assert acp_auth.resolve_acp_agent("other") is None
+    # ``omni setup`` saves this list back to the config, so the built-in entry stays out.
+    assert acp_auth.acp_agents() == []
+
+
+def test_an_entry_in_the_config_wins(windows: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    entry = {"name": "Copilot CLI", "command": "my-copilot --acp"}
+    _config(monkeypatch, {**entry, "workspace_file_mentions": False})
+    _cli(monkeypatch, "C:/copilot.exe")
+    monkeypatch.setattr(leaf, "resolve_cli_binary", lambda name: None)
+
+    agent = acp_auth.resolve_acp_agent("copilot-cli")
+
+    assert agent is not None and agent.command == "my-copilot --acp"
+    assert leaf.fork_readiness({}) == {"acp:copilot-cli": "binary-missing"}
+    assert harness_readiness.harness_is_configured("acp:copilot-cli") is False
+    monkeypatch.setattr(leaf, "resolve_cli_binary", lambda name: f"C:/{name}.exe")
+    assert leaf.fork_readiness({}) == {"acp:copilot-cli": True}
+
+
+def test_a_missing_cli_does_not_repeat_the_full_readiness_probe(
+    windows: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _config(monkeypatch, {"name": "Copilot CLI", "command": "copilot --acp"})
+    _cli(monkeypatch, None)
+    connect._invalidate_quick_probe_cache()
+
+    published = leaf.fork_readiness({"acp:copilot-cli": True})
+
+    assert connect._unavailable_harness_became_ready(published) is False
+
+
+def test_the_vscode_launcher_is_not_an_installed_cli(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    name = "copilot.exe" if os.name == "nt" else "copilot"
+    launcher, cli = tmp_path / "copilot-shim", tmp_path / "cli"
+    for folder in (launcher, cli):
+        folder.mkdir()
+        (folder / name).write_text("")
+        (folder / name).chmod(0o755)
+    monkeypatch.setattr(_platform, "_cli_fallback_dirs", tuple)
+
+    assert leaf.copilot_cli_path(str(launcher)) is None
+    found = leaf.copilot_cli_path(os.pathsep.join([str(launcher), str(cli)]))
+    assert found is not None and Path(found).parent == cli
+
+
+def test_a_cli_in_wingets_package_folder_is_found(tmp_path: Path) -> None:
+    package = tmp_path / "Microsoft" / "WinGet" / "Packages" / "GitHub.Copilot_Source_1"
+    package.mkdir(parents=True)
+    assert package in windows_cli_dirs({"LOCALAPPDATA": str(tmp_path)}, tmp_path)

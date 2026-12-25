@@ -1642,7 +1642,7 @@ class HostProcess:
         config = load_config()
         host_config = config.get("host", {})
         self._workspace_file_mentions: dict[str, bool] = {}
-        if config.get("acp"):
+        if isinstance(config.get("acp", {}), dict):  # built-in agents need no block
             try:
                 from omnigent.onboarding.acp_auth import acp_file_mentions_map
 

@@ -41,7 +41,7 @@ def fork_feature_definitions() -> tuple[FeatureDefinition, ...]:
         FeatureDefinition(
             feature=Feature.ACP_POLICY_ALL_TOOLS,
             description=(
-                "Send every Copilot CLI (ACP) tool call to TOOL_CALL policies when the server "
+                "Send every Copilot ACP tool call to TOOL_CALL policies when the server "
                 "config sets acp_policy.all_tools"
             ),
             owner="runner",

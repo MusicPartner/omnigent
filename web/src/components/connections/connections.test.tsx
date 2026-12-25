@@ -173,7 +173,7 @@ describe("ManagedConnectionsSettings", () => {
     const harnesses = document.querySelector("#mc-harnesses") as HTMLElement;
     expect(harnesses).toHaveTextContent("Claude, Codex");
     expect(
-      screen.getByText(/Copilot covers the Copilot SDK and the Copilot CLI agent/),
+      screen.getByText(/Copilot covers the Copilot SDK and the Copilot ACP agent/),
     ).toBeVisible();
     fireEvent.pointerDown(harnesses, { button: 0, ctrlKey: false });
     fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: "Copilot" }));

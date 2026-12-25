@@ -8,15 +8,19 @@ Registered through ``omnigent/_fork/copilot_harness_install.py``. Two harnesses:
   instruction.
 - ``acp:copilot-cli``: the Copilot CLI behind the ACP agent. On Windows it is
   installed with winget (the same argv as the prerequisite check); elsewhere it
-  stays a manual install.
+  stays a manual install. The agent needs no ``acp:`` config block: a host without
+  one uses :func:`default_copilot_cli_agent`, and an entry in the config wins.
 """
 
 from __future__ import annotations
 
 import importlib
+import os
+import shutil
 import subprocess
 import sys
 import threading
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from omnigent import _platform
@@ -32,13 +36,17 @@ from omnigent.onboarding.copilot_sdk_distribution import (
 )
 
 if TYPE_CHECKING:
+    from omnigent.onboarding.acp_auth import AcpAgentEntry
     from omnigent.onboarding.harness_install import HarnessInstallResult
 
 # Harness ids and install keys. ``copilot`` is also the SDK key in harness_install.
 COPILOT_SDK_KEY = "copilot"
 COPILOT_CLI_KEY = "acp:copilot-cli"
+COPILOT_CLI_SLUG = COPILOT_CLI_KEY.removeprefix("acp:")
 
 _COPILOT_CLI_BINARY = "copilot"
+# VS Code puts a launcher named copilot here; it only starts a CLI installed elsewhere.
+_VSCODE_LAUNCHER_DIR = "copilot-shim"
 _COPILOT_CLI_WINGET_ID = "GitHub.Copilot"
 _COPILOT_CLI_MANUAL_HINT = (
     "install the GitHub Copilot CLI from https://github.com/github/copilot-cli"
@@ -131,10 +139,77 @@ def fork_name_to_key() -> dict[str, str]:
     return {COPILOT_CLI_KEY: COPILOT_CLI_KEY}
 
 
+def _which_copilot(name: str, path: str | None) -> str | None:
+    """Look *name* up on ``PATH``, or on *path*, past VS Code's launcher."""
+    found = shutil.which(name) if path is None else shutil.which(name, path=path)
+    if found is None or Path(found).parent.name.lower() != _VSCODE_LAUNCHER_DIR:
+        return found
+    search = os.environ.get("PATH", os.defpath) if path is None else path
+    folders = [f for f in search.split(os.pathsep) if Path(f).name.lower() != _VSCODE_LAUNCHER_DIR]
+    return shutil.which(name, path=os.pathsep.join(folders))
+
+
+def copilot_cli_path(path: str | None = None) -> str | None:
+    """Return the installed Copilot CLI, or ``None``; VS Code's launcher is not one.
+
+    :param path: Search path to use instead of this process's ``PATH``.
+    """
+    return resolve_cli_binary(_COPILOT_CLI_BINARY, which=lambda name: _which_copilot(name, path))
+
+
+def default_copilot_cli_agent() -> AcpAgentEntry:
+    """Return the Copilot CLI agent of a host whose config names none.
+
+    The command carries the resolved path, because an install made while the host
+    runs is not on its ``PATH`` yet.
+    """
+    from omnigent.native.shell import shell_join
+    from omnigent.onboarding.acp_auth import AcpAgentEntry
+
+    return AcpAgentEntry(
+        slug=COPILOT_CLI_SLUG,
+        name="Copilot-ACP",
+        command=shell_join([copilot_cli_path() or _COPILOT_CLI_BINARY, "--acp"]),
+        workspace_file_mentions=True,
+    )
+
+
+def configured_copilot_cli_agent() -> AcpAgentEntry | None:
+    """Return the config's own Copilot CLI entry, or ``None``."""
+    from omnigent.onboarding.acp_auth import acp_agents
+
+    return next((agent for agent in acp_agents() if agent.slug == COPILOT_CLI_SLUG), None)
+
+
+def offers_copilot_cli() -> bool:
+    """Whether a host without a config entry reports the agent: it has or can install the CLI."""
+    return _platform.IS_WINDOWS or copilot_cli_path() is not None
+
+
+def copilot_cli_is_ready() -> bool:
+    """Whether the Copilot CLI agent can start: its configured program, else the CLI, exists.
+
+    A config block that cannot be read counts as not ready, as upstream treats it.
+    """
+    from omnigent.native.shell import split_command
+
+    try:
+        agent = configured_copilot_cli_agent()
+        argv = split_command(agent.command, windows=_platform.IS_WINDOWS) if agent else []
+    except ValueError:
+        return False
+    if argv and argv[0] != _COPILOT_CLI_BINARY:
+        return resolve_cli_binary(argv[0]) is not None
+    return copilot_cli_path() is not None
+
+
 def fork_readiness(harnesses: dict[str, Any]) -> dict[str, Any]:
-    """Mark configured Copilot harnesses whose local runtime is missing."""
-    if harnesses.get(COPILOT_CLI_KEY) is True and resolve_cli_binary(_COPILOT_CLI_BINARY) is None:
-        harnesses = {**harnesses, COPILOT_CLI_KEY: HARNESS_BINARY_MISSING}
+    """Report the Copilot CLI agent on every host that can have it, and missing runtimes."""
+    if COPILOT_CLI_KEY in harnesses or offers_copilot_cli():
+        ready = copilot_cli_is_ready()
+        harnesses = {**harnesses, COPILOT_CLI_KEY: ready or HARNESS_BINARY_MISSING}
+        if ready and "acp" in harnesses:
+            harnesses["acp"] = True
     if harnesses.get(COPILOT_SDK_KEY) is True and not copilot_sdk_is_installed():
         harnesses = {**harnesses, COPILOT_SDK_KEY: HARNESS_BINARY_MISSING}
     return harnesses

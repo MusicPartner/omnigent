@@ -59,7 +59,7 @@ def test_settings_search_says_which_harness_each_plugin_result_is_on(
     # parts, such as "Plugin view", are placed under "Plugin" and don't match.
     plugins = page.get_by_role("option", name=re.compile(r"^Plugin [^·]+ · Harnesses$"))
     expect(plugins).to_have_count(6)
-    copilot = ("GitHub Copilot SDK", "GitHub Copilot CLI")
+    copilot = ("GitHub Copilot SDK", "GitHub Copilot ACP")
     for harness in ("Claude Code", "Codex", "Cursor", "Pi", *copilot):
         expect(page.get_by_role("option", name=f"Plugin {harness} · Harnesses")).to_have_count(1)
 

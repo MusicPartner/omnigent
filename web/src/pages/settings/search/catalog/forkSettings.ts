@@ -147,9 +147,9 @@ const CENTRAL_SETTINGS = {
       "Copilot CLI telemetry and self-update traffic in every runner.",
   },
   acp_policy_all_tools: {
-    title: "Copilot CLI tool calls to policies",
+    title: "Copilot ACP tool calls to policies",
     value_type: "bool",
-    description: "Send every Copilot CLI (ACP) tool call to tool-call policies.",
+    description: "Send every Copilot ACP tool call to tool-call policies.",
   },
   azure_devops_server: {
     title: "Azure DevOps Server hosts",

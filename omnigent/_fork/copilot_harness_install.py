@@ -5,6 +5,9 @@ for npm and key-auth CLIs. These wrappers add the two Copilot harnesses to the
 allowlist, install specs, readiness and probes; their behaviour lives in
 ``omnigent/onboarding/fork_copilot_install.py``.
 
+The Copilot CLI agent needs no ``acp:`` config block: the ACP registry and the launch check
+fall back to the built-in entry.
+
 Upstream's SDK check and install accept any ``copilot`` package; the last wrappers make
 them, and the terminal prompt, tell SDK 2 from a leftover SDK 1.x.
 """
@@ -73,6 +76,8 @@ def _cli_installed(original: Any, _module: Any) -> Any:
     def harness_cli_installed(key: str, *args: Any, **kwargs: Any) -> bool:
         if key == _leaf().COPILOT_SDK_KEY:
             return _leaf().copilot_sdk_is_installed()
+        if key == _leaf().COPILOT_CLI_KEY:
+            return _leaf().copilot_cli_path() is not None
         return original(key, *args, **kwargs)
 
     return harness_cli_installed
@@ -82,9 +87,67 @@ def _cli_version(original: Any, _module: Any) -> Any:
     def harness_cli_version(key: str) -> tuple[str | None, str | None]:
         if key == _leaf().COPILOT_SDK_KEY:
             return _leaf().copilot_sdk_version()
+        if key == _leaf().COPILOT_CLI_KEY and _leaf().copilot_cli_path() is None:
+            return None, None
         return original(key)
 
     return harness_cli_version
+
+
+def _setup_steps(original: Any, module: Any) -> Any:
+    @functools.wraps(original)
+    def ui_setup_steps(harness: str) -> list[Any]:
+        leaf = _leaf()
+        if harness != leaf.COPILOT_CLI_KEY:
+            return original(harness)
+        # The server's platform says nothing about the host, which refuses off Windows.
+        display = leaf.copilot_cli_install_spec().display
+        return [
+            module.SetupStep(
+                kind="install",
+                title=f"Install {display}",
+                detail=f"We'll install {display} on the host for you.",
+                action="install",
+                command=None,
+                status_key="installed",
+            )
+        ]
+
+    return ui_setup_steps
+
+
+def _harness_is_configured(original: Any, _module: Any) -> Any:
+    @functools.wraps(original)
+    def harness_is_configured(harness: str) -> bool:
+        # Must agree with the readiness map: a True against its "binary-missing" makes the
+        # host repeat the full probe every few seconds.
+        if harness == _leaf().COPILOT_CLI_KEY:
+            return _leaf().copilot_cli_is_ready()
+        return original(harness) or (harness == "acp" and _leaf().copilot_cli_is_ready())
+
+    return harness_is_configured
+
+
+def _resolve_acp_agent(original: Any, _module: Any) -> Any:
+    @functools.wraps(original)
+    def resolve_acp_agent(slug: str, config: dict[str, object] | None = None) -> Any:
+        agent = original(slug, config)
+        if agent is None and slug == _leaf().COPILOT_CLI_SLUG:
+            return _leaf().default_copilot_cli_agent()
+        return agent
+
+    return resolve_acp_agent
+
+
+def _file_mentions(original: Any, _module: Any) -> Any:
+    @functools.wraps(original)
+    def acp_file_mentions_map(config: dict[str, object]) -> dict[str, bool]:
+        mentions = original(config)
+        if _leaf().offers_copilot_cli():
+            mentions.setdefault(_leaf().COPILOT_CLI_KEY, True)
+        return mentions
+
+    return acp_file_mentions_map
 
 
 def _sdk_installed(original: Any, _module: Any) -> Any:
@@ -154,6 +217,12 @@ for _attr, _factory, _fingerprint, _why in (
         "1b5f296d4e09120e",
         "report the installed Copilot SDK version",
     ),
+    (
+        "ui_setup_steps",
+        _setup_steps,
+        "fac1e86b4d51f7f1",
+        "offer the Copilot CLI install from a server on another platform than the host",
+    ),
 ):
     register(Patch(_INSTALL, _attr, _factory, _fingerprint, _why))
 
@@ -173,11 +242,32 @@ register(
         "configured_harness_map",
         _configured_map,
         "f594ecb92a435406",
-        "report the Copilot CLI as binary-missing when its binary is not on PATH",
+        "report the Copilot CLI agent, as binary-missing when the CLI is not installed",
     )
 )
 
 for _module_name, _attr, _factory, _fingerprint, _why in (
+    (
+        "omnigent.onboarding.harness_readiness",
+        "harness_is_configured",
+        _harness_is_configured,
+        "979d741ab8bc4909",
+        "let the Copilot CLI agent launch when the CLI is installed, without a config block",
+    ),
+    (
+        "omnigent.onboarding.acp_auth",
+        "resolve_acp_agent",
+        _resolve_acp_agent,
+        "0fd61fc3122b3854",
+        "start the Copilot CLI without a config block; an entry in the config wins",
+    ),
+    (
+        "omnigent.onboarding.acp_auth",
+        "acp_file_mentions_map",
+        _file_mentions,
+        "4574e5b1d924e872",
+        "report file mentions for the built-in Copilot CLI agent",
+    ),
     (
         "omnigent.onboarding.copilot_auth",
         "copilot_sdk_installed",

@@ -56,7 +56,7 @@ describe("buildAcpHarnessRows", () => {
       labels: { grok: "Grok Build", jcode: "Jcode" },
     });
     expect(rows.map((row) => [row.harness, row.name, row.kind])).toEqual([
-      ["acp:copilot-cli", "Copilot-cli", "acp"],
+      ["acp:copilot-cli", "Copilot-ACP", "acp"],
       ["acp:kilo-code", "Kilo-code", "acp"],
       ["grok", "Grok Build", "acp"],
       ["jcode", "Jcode", "acp"],

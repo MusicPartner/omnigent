@@ -108,9 +108,9 @@ register(
 registry.register(
     registry.CentralSetting(
         name=acp_policy_server_setting.SETTING_NAME,
-        title="Copilot CLI tool calls to policies",
+        title="Copilot ACP tool calls to policies",
         description=(
-            "Send every Copilot CLI (ACP) tool call to tool-call policies. Enforced on or off "
+            "Send every Copilot ACP tool call to tool-call policies. Enforced on or off "
             "for all runners; host decides keeps each host's own setting."
         ),
         feature=Feature.ACP_POLICY_ALL_TOOLS,

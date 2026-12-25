@@ -41,9 +41,12 @@ def describe_copilot_startup(harness: str) -> HarnessStartup:
     path = env.get("PATH", os.defpath)
     if harness == COPILOT_SDK_HARNESS:
         return _sdk_startup(env, path)
-    return describe_acp_startup(
+    from omnigent.onboarding.fork_copilot_install import copilot_cli_path
+
+    startup = describe_acp_startup(
         list(_DEFAULT_ACP_ARGV), path=path, source="default", passthrough=(), omnigent_mcp=True
     )
+    return startup.model_copy(update={"resolved_path": copilot_cli_path(path)})
 
 
 def _sdk_startup(env: Mapping[str, str], path: str) -> HarnessStartup:
@@ -94,10 +97,10 @@ def _describe(original: Callable[[str], HarnessStartup], module: Any) -> Any:
     @functools.wraps(original)
     def describe_harness_startup(harness: str) -> HarnessStartup:
         if harness == COPILOT_ACP_HARNESS:
-            from omnigent.onboarding.acp_auth import resolve_acp_agent
+            from omnigent.onboarding.fork_copilot_install import configured_copilot_cli_agent
 
             # Configured, it is described like any other ACP agent.
-            if resolve_acp_agent(harness.removeprefix(ACP_HARNESS_PREFIX)) is None:
+            if configured_copilot_cli_agent() is None:
                 return describe_copilot_startup(harness)
         elif (
             not harness.startswith(ACP_HARNESS_PREFIX)

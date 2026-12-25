@@ -447,7 +447,7 @@ describe("Harnesses grid", () => {
     renderAt("/settings/harnesses");
 
     const cliCard = screen.getByTestId("harness-card-acp:copilot-cli");
-    expect(within(cliCard).getByText("GitHub Copilot CLI")).toBeTruthy();
+    expect(within(cliCard).getByText("GitHub Copilot ACP")).toBeTruthy();
     expect(within(cliCard).getByText("Not reported by this machine")).toBeTruthy();
     // Only Claude's footer is shown.
     expect(screen.getAllByText("Installed 1.0.0")).toHaveLength(1);

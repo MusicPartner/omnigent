@@ -109,13 +109,17 @@ def wrap_try_install_harness_cli(original: Callable[..., Any], module: Any):
     return try_install_harness_cli
 
 
+_WINGET_COPILOT = "GitHub.Copilot_*"
+
+
 def windows_cli_dirs(environ: Mapping[str, str], home: Path) -> tuple[Path, ...]:
     """Folders vendor installers and npm put CLIs in on Windows.
 
     - ``~\\.local\\bin``: Claude Code native installer.
     - ``%APPDATA%\\npm``: npm global prefix (Codex, Pi, Qwen, OpenCode).
     - ``%LOCALAPPDATA%\\hermes`` and its ``bin``: Hermes Agent installer.
-    - ``%LOCALAPPDATA%\\Microsoft\\WinGet\\Links``: winget (the Copilot CLI).
+    - ``%LOCALAPPDATA%\\Microsoft\\WinGet\\Links``, or the package's own folder: winget (the
+      Copilot CLI). winget puts that folder on ``PATH``, which a running host does not see.
     """
     dirs = [home / ".local" / "bin"]
     appdata = environ.get("APPDATA")
@@ -128,6 +132,7 @@ def windows_cli_dirs(environ: Mapping[str, str], home: Path) -> tuple[Path, ...]
                 Path(local) / "hermes" / "bin",
                 Path(local) / "hermes",
                 Path(local) / "Microsoft" / "WinGet" / "Links",
+                *sorted((Path(local) / "Microsoft" / "WinGet" / "Packages").glob(_WINGET_COPILOT)),
             ]
         )
     return tuple(dirs)
