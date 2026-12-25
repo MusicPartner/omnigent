@@ -125,6 +125,7 @@ def test_the_fork_registers_its_contributors_in_today_s_nesting_order() -> None:
     session = LaunchStage.NATIVE_SESSION
     assert [(item.id, item.order, item.stages) for item in launch_contributors()] == [
         ("copilot-native", 50, {session}),
+        ("copilot-native-instructions", 60, {session}),
         ("copilot-permission-mode", 100, {spawn}),
         ("managed-connection", 200, {spawn, session}),
         ("copilot-cli-route", 250, {process}),
