@@ -65,21 +65,41 @@ PROJECT_REQUIRED_KEY = "project_required"
 HarnessFamily = Literal["claude", "codex", "copilot"]
 FAMILIES: tuple[HarnessFamily, ...] = ("claude", "codex", "copilot")
 
-_NATIVE_HARNESSES: dict[str, HarnessFamily] = {"claude-native": "claude", "codex-native": "codex"}
+# Harnesses that run the session's launch arguments.
+_NATIVE_HARNESSES: dict[str, HarnessFamily] = {
+    "claude-native": "claude",
+    "codex-native": "codex",
+    "copilot-native": "copilot",
+}
 # The Claude and Codex SDK harnesses take a managed connection through their
 # environment (``omnigent.inner.sdk_connection_handoff``).
 _SDK_HARNESSES: dict[str, HarnessFamily] = {"claude-sdk": "claude", "codex": "codex"}
 # Harnesses that take a managed connection as a BYOK provider: the Copilot SDK
-# through its session ``provider``, the Copilot CLI over ACP or in its native terminal
-# through its ``COPILOT_PROVIDER_*`` environment (see ``omnigent.inner.copilot_provider``).
+# through its session ``provider``, the Copilot CLI over ACP through its
+# ``COPILOT_PROVIDER_*`` environment (see ``omnigent.inner.copilot_provider``).
 _PROVIDER_HARNESSES: dict[str, HarnessFamily] = {
     "copilot": "copilot",
     "acp:copilot-cli": "copilot",
-    "copilot-native": "copilot",
 }
 
 # The CLI flags that pick a model account of the harness's own.
 _SELECTOR_FLAGS = {"codex": ("--profile", "-p"), "claude": ("--settings",)}
+# The CLI flags an enforced connection refuses. Copilot's can open a session on another
+# host, which the connection's environment does not reach, or pick another login.
+_REFUSED_FLAGS = {
+    **_SELECTOR_FLAGS,
+    "copilot": (
+        "--connect",
+        "--cloud",
+        "--environment",
+        "--ahp",
+        "--resume",
+        "-r",
+        "--session-id",
+        "--auth-token-env",
+        "--config-dir",
+    ),
+}
 # What a stored binding without a managed connection names, by family.
 _HOST_REFERENCE = {
     "codex": "a Codex profile",
@@ -473,15 +493,15 @@ def merge_claude_settings(
     return result
 
 
-def _has_flag(args: Sequence[str], flags: Sequence[str]) -> bool:
+def _found_flag(args: Sequence[str], flags: Sequence[str]) -> str | None:
+    """The first of *flags* that *args* use, also as ``--flag=value`` or ``-fvalue``."""
     for arg in args:
         if arg == "--":
             break
-        if arg in flags or any(
-            arg.startswith(f"{flag}=") for flag in flags if flag.startswith("--")
-        ):
-            return True
-    return False
+        for flag in flags:
+            if arg == flag or arg.startswith(f"{flag}=" if flag.startswith("--") else flag):
+                return flag
+    return None
 
 
 #: Session label naming the harness family whose project connection routes the session.
@@ -509,7 +529,14 @@ _AMBIENT_CREDENTIALS: dict[str, tuple[str, ...]] = {
         *CLAUDE_ENDPOINT_ENV,
     ),
     "codex": ("OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL"),
-    "copilot": ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"),
+    "copilot": (
+        "COPILOT_GITHUB_TOKEN",
+        "GH_TOKEN",
+        "GITHUB_TOKEN",
+        # The CLI's own names for a token it was given.
+        "GITHUB_COPILOT_GITHUB_TOKEN",
+        "GITHUB_COPILOT_AGENT_GITHUB_TOKEN",
+    ),
 }
 
 
@@ -591,7 +618,7 @@ def require_applicable_connection(
     The agent's explicit ``executor.auth`` wins over the connection.
     A harness with no connection of its own family is left alone. Under
     ``enforce`` the session refuses to start when the connection cannot route it,
-    or when the caller's launch args select a profile or settings file.
+    or when the caller's launch args select a profile, settings file, login or remote session.
 
     :param project_config: The project's ``config`` object.
     :param harness: The session's harness, e.g. ``"codex-native"``.
@@ -617,10 +644,10 @@ def require_applicable_connection(
             "project's settings, or remove the stored one."
         )
     if harness in _NATIVE_HARNESSES:
-        flags = _SELECTOR_FLAGS[connection.family]
-        if _has_flag(launch_args or [], flags):
+        flag = _found_flag(launch_args or [], _REFUSED_FLAGS[connection.family])
+        if flag is not None:
             raise ProjectConnectionError(
-                f"The session's launch arguments select their own {flags[0]}, which "
+                f"The session's launch arguments select their own {flag}, which "
                 f"conflicts with the project's enforced {connection.family} connection."
             )
 

@@ -16,11 +16,14 @@ import httpx
 import pytest
 
 from omnigent._fork import project_connection_copilot
+from omnigent._fork.copilot_routes import native_launch_contribution
+from omnigent.inner.copilot_provider import copilot_route, provider_handoff_env
 from omnigent.inner.datamodel import TerminalEnvSpec
 from omnigent.inner.terminal import terminal_pane_environment
 from omnigent.project_connections import ProjectConnectionError
 from omnigent.runner import harness_connection
 from omnigent.runtime import launch_contributions
+from omnigent.runtime.launch_contributions import LaunchRequest, LaunchStage
 from tests._helpers.managed_route import routed_labels
 from tests.runner.test_fork_copilot_native_launch import SESSION, start  # noqa: F401
 from tests.runner.test_fork_native_connection_launch import (
@@ -47,6 +50,8 @@ HOST = {
     "COPILOT_GITHUB_TOKEN": HOST_KEY,
     "GH_TOKEN": HOST_KEY,
     "GITHUB_TOKEN": HOST_KEY,
+    "GITHUB_COPILOT_GITHUB_TOKEN": HOST_KEY,
+    "GITHUB_COPILOT_AGENT_GITHUB_TOKEN": HOST_KEY,
     "COPILOT_MODEL": "host-model",
     "COPILOT_PROVIDERS_CONFIG": "providers.json",
     "COPILOT_PROVIDER_BASE_URL": "https://host.example.com",
@@ -158,6 +163,16 @@ async def test_a_chosen_model_gets_the_connections_name(
     assert spec.args[last + 1] == model
 
 
+def test_a_provider_setting_of_the_terminal_itself_is_cleared() -> None:
+    handoff = provider_handoff_env(copilot_route(GATEWAY, KEY, ({"id": "large"},), ()))
+    env = {**handoff, "COPILOT_PROVIDER_API_KEY_COMMAND": "print-another-key"}
+    contribution = native_launch_contribution(
+        LaunchRequest(LaunchStage.NATIVE_SESSION, "copilot-native", "copilot-native", SESSION, env)
+    )
+    assert contribution is not None
+    assert "COPILOT_PROVIDER_API_KEY_COMMAND" in contribution.env_unset
+
+
 async def test_a_relaunch_uses_the_connection_the_session_has_now(
     start: Callable[..., Any],  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
@@ -214,6 +229,12 @@ UNKNOWN = "could not read whether"
         ),
         pytest.param(FILED, {**ON, "/v1/projects/p1": 404}, UNKNOWN, id="project-not-readable"),
         pytest.param(FILED, {**ON, "/v1/projects/p1": {}}, UNKNOWN, id="project-without-config"),
+        pytest.param(
+            FILED,
+            {**ON, "/v1/projects/p1": {"config": {}, "shared": True}},
+            UNKNOWN,
+            id="project-only-shared-with-the-caller",
+        ),
         pytest.param(
             FILED,
             {**ON, "/v1/projects/p1": httpx.ConnectError("refused")},

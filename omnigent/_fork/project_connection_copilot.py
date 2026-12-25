@@ -96,6 +96,7 @@ async def _project_config(
         return {}
     project = await read(f"/v1/projects/{urllib.parse.quote(session['project_id'], safe='')}")
     config = project.get("config")
-    if not isinstance(config, dict):
-        raise ValueError("the project has no config")
+    # A project shared with the caller comes with an empty config, whatever it enforces.
+    if project.get("shared") or not isinstance(config, dict):
+        raise ValueError("the project's config cannot be read")
     return config

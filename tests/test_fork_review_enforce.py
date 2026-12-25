@@ -49,6 +49,41 @@ def test_an_alias_is_routed_like_its_canonical_harness(family: str, harness: str
     assert routed_family(project_config=config, harness=harness, executor_auth=None) == family
 
 
+@pytest.mark.parametrize(
+    ("harness", "args", "named"),
+    [
+        ("copilot-native", ["--connect"], "--connect"),
+        ("copilot-native", ["--connect=task-1"], "--connect"),
+        ("copilot-native", ["--experimental", "--cloud"], "--cloud"),
+        ("copilot-native", ["--environment", CID], "--environment"),
+        ("copilot-native", ["--ahp=https://host.example.com"], "--ahp"),
+        ("copilot-native", ["--resume=task-1"], "--resume"),
+        ("copilot-native", ["-r", "task-1"], "-r"),
+        ("copilot-native", ["-rtask-1"], "-r"),
+        ("copilot-native", ["--session-id", "task-1"], "--session-id"),
+        ("copilot-native", ["--auth-token-env=OTHER_LOGIN"], "--auth-token-env"),
+        ("copilot-native", ["--config-dir", "other"], "--config-dir"),
+        ("codex-native", ["--search", "--profile=team"], "--profile"),
+        ("codex-native", ["-p", "team"], "-p"),
+        ("claude-native", ["--settings", "team.json"], "--settings"),
+    ],
+)
+def test_launch_arguments_cannot_leave_an_enforced_connection(
+    harness: str, args: list[str], named: str
+) -> None:
+    family = harness.removesuffix("-native")
+
+    def check(config: dict[str, object], launch_args: list[str]) -> None:
+        require_applicable_connection(
+            project_config=config, harness=harness, executor_auth=None, launch_args=launch_args
+        )
+
+    with pytest.raises(ProjectConnectionError, match=f"select their own {named}, which"):
+        check(_config(family), args)
+    check(_config(family, enforce=False), args)
+    check(_config(family), ["--model", "team-model", "--remote-example", "--", *args])
+
+
 def test_an_auto_harness_is_refused_when_the_project_enforces() -> None:
     with pytest.raises(ProjectConnectionError, match="enforces"):
         require_applicable_connection(

@@ -149,7 +149,7 @@ def acp_spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
 def native_launch_contribution(request: LaunchRequest) -> LaunchContribution | None:
     """Point a native Copilot terminal at the session's route, when it has one.
 
-    The pane also inherits the runner's environment, so the names to clear come from there.
+    The pane also inherits the runner's environment, so names to clear come from there too.
     """
     if request.harness != "copilot-native":
         return None
@@ -164,6 +164,7 @@ def native_launch_contribution(request: LaunchRequest) -> LaunchContribution | N
         elif arg.startswith("--model="):
             requested = arg.removeprefix("--model=")
     model = route_model(route, requested)
+    inherited = [*os.environ, *(request.env or {})]
     return LaunchContribution(
         env=cli_provider_env(route, model),
         env_unset=frozenset(
@@ -172,7 +173,7 @@ def native_launch_contribution(request: LaunchRequest) -> LaunchContribution | N
                 PROVIDER_ENV,
                 "COPILOT_MODEL",
                 _CLI_PROVIDERS_CONFIG,
-                *(name for name in os.environ if name.upper().startswith(_CLI_PROVIDER_PREFIX)),
+                *(name for name in inherited if name.upper().startswith(_CLI_PROVIDER_PREFIX)),
             }
         ),
         args=("--model", model) if requested and model and model != requested else (),
