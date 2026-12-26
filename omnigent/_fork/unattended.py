@@ -6,10 +6,17 @@ import contextlib
 import contextvars
 import dataclasses
 import functools
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Coroutine, Iterable, Mapping
 from typing import TYPE_CHECKING, Any
 
-from omnigent._fork.copilot_modes import EXECUTION_ENV, EXECUTION_MODES, PERMISSION_MODES
+from omnigent._fork.copilot_modes import (
+    EXECUTION,
+    EXECUTION_ENV,
+    EXECUTION_MODES,
+    LABEL,
+    MODE,
+    PERMISSION_MODES,
+)
 from omnigent._fork.patches import Patch, register
 from omnigent.acp_builtin_agents import builtin_acp_harness
 from omnigent.runtime.launch_contributions import (
@@ -39,11 +46,13 @@ if TYPE_CHECKING:
     from omnigent.stores.conversation_store import ConversationStore
     from omnigent.stores.permission_store import PermissionStore
 
-LABEL = "omnigent.unattended_harness"
-COPILOT = {"copilot": "copilot", "acp:copilot-cli": "acp"}
-# Keep the persisted key for mixed-version sessions. Only Copilot forwards it to a CLI.
-MODE = "omnigent.copilot_permission_mode"
-EXECUTION = "omnigent.copilot_execution_mode"
+# Each Copilot harness by its label, and the harness whose worker gets the modes in its
+# environment; the launch of the terminal reads the labels itself.
+COPILOT = {
+    "copilot": "copilot",
+    "acp:copilot-cli": "acp",
+    "copilot-native": "",
+}
 # A person's choice: a session that something else starts takes over only manual review.
 REVIEW_LABEL_KEYS = (LABEL, MODE, EXECUTION)
 # Manual and assisted review for every picker; allow-all and execution modes are Copilot only.
@@ -55,13 +64,53 @@ _NO_SPEC_MODE = (None, "", "None", "auto")
 
 
 def _has_review_picker(harness: str) -> bool:
-    return harness in ("copilot", "claude-sdk", "codex") or (
-        harness.startswith("acp:") and len(harness) > 4
+    return (
+        harness in COPILOT
+        or harness in ("claude-sdk", "codex")
+        or (harness.startswith("acp:") and len(harness) > 4)
     )
 
 
 def _picker_modes(harness: str) -> tuple[str, ...]:
     return PERMISSION_MODES if harness in COPILOT else REVIEW_MODES
+
+
+def _declare_modes(
+    original: Callable[[], list[dict[str, Any]]], _module: object
+) -> Callable[[], list[dict[str, Any]]]:
+    """Add the modes to each Copilot's capabilities.
+
+    The terminal, and ACP without a local entry, have no row: theirs has no label, so that no
+    picker offers it.
+    """
+
+    @functools.wraps(original)
+    def harness_catalog() -> list[dict[str, Any]]:
+        rows = original()
+        for harness in COPILOT:
+            row: dict[str, Any] | None = next((row for row in rows if row["id"] == harness), None)
+            if row is None:
+                row = {"id": harness}
+                rows.append(row)
+            row["capabilities"] = {
+                **row.get("capabilities", {}),
+                "permission_modes": list(PERMISSION_MODES),
+                "execution_modes": list(EXECUTION_MODES),
+            }
+        return rows
+
+    return harness_catalog
+
+
+register(
+    Patch(
+        "omnigent.server.routes.harnesses",
+        "harness_catalog",
+        _declare_modes,
+        "baaba55c39d0590f",
+        "the web offers the Copilot modes where the server declares them",
+    )
+)
 
 
 def review_env(labels: Mapping[str, str] | None, harness: str | None) -> dict[str, str]:
@@ -374,6 +423,28 @@ def wrap_session_init_payload(
     return build
 
 
+def _labels_in_force(original: Callable[..., dict[str, str]], _module: object) -> Any:
+    """Leave the loose modes out of a session's answer too: a terminal's launch reads it."""
+
+    @functools.wraps(original)
+    def labels_with_closed_status(*args: Any, **kwargs: Any) -> dict[str, str]:
+        labels = original(*args, **kwargs)
+        if {MODE, EXECUTION} & labels.keys() and _modes_off():
+            return _labels_with_flag_off(labels)
+        return labels
+
+    return labels_with_closed_status
+
+
+register(
+    Patch(
+        "omnigent.util.session_lifecycle",
+        "labels_with_closed_status",
+        _labels_in_force,
+        "4c9ef1e0bf8071b2",
+        "a terminal starts without the loose modes once their flag is off",
+    )
+)
 # Importers bind the wrapped builder: the patch applies before they import it.
 register(
     Patch(
@@ -606,6 +677,32 @@ def end_unwatched_card(
         task.add_done_callback(_card_watchers.discard)
 
 
+async def _while_answerable[Answer](
+    card: Coroutine[Any, Any, Answer],
+    session_id: str,
+    deadline: float | None,
+    watched: bool,
+    expired: Answer,
+) -> Answer:
+    """Await *card* until *deadline*, and with *watched* until nobody has the session open."""
+    import asyncio
+
+    limit = asyncio.timeout_at(deadline)
+    watcher = None
+    try:
+        async with limit:
+            if watched:
+                watcher = asyncio.create_task(_expire_when_unwatched(session_id, limit))
+            return await card
+    except TimeoutError:
+        if not limit.expired():
+            raise
+        return expired
+    finally:
+        if watcher is not None:
+            watcher.cancel()
+
+
 def _bound_ask_hold(original: Callable[..., Any], _module: object) -> Callable[..., Any]:
     @functools.wraps(original)
     async def hold(request: Any, *, session_id: str, phase: Any, **kwargs: Any) -> bool:
@@ -636,21 +733,14 @@ def _bound_ask_hold(original: Callable[..., Any], _module: object) -> Callable[.
         # The gate already denied: show no card at all.
         if deadline is not None and deadline <= now:
             return False
-        limit = asyncio.timeout_at(deadline)
-        watcher = None
-        try:
-            async with limit:
-                if watched:
-                    watcher = asyncio.create_task(_expire_when_unwatched(session_id, limit))
-                return await original(request, session_id=session_id, phase=phase, **kwargs)
-        except TimeoutError:
-            if not limit.expired():
-                raise
-            # The card is cleared as an unanswered one; approving it later applies nothing.
-            return False
-        finally:
-            if watcher is not None:
-                watcher.cancel()
+        # An expired card is cleared as an unanswered one; approving it later applies nothing.
+        return await _while_answerable(
+            original(request, session_id=session_id, phase=phase, **kwargs),
+            session_id,
+            deadline,
+            watched,
+            False,
+        )
 
     return hold
 
@@ -737,3 +827,46 @@ class _UnattendedDisposition:
 
 
 register_ask_disposition(_UnattendedDisposition())
+
+
+def _bound_copilot_card(original: Callable[..., Any], _module: object) -> Callable[..., Any]:
+    """End native Copilot's own questions, which no policy asked, when nobody can answer them.
+
+    Its hook refuses the call after an empty answer and says so to the agent.
+    """
+
+    @functools.wraps(original)
+    async def wait(request: Any, *, session_id: str, params: Any, **kwargs: Any) -> Any:
+        import asyncio
+
+        from omnigent.runtime import get_conversation_store
+        from omnigent.server.feature_flags import Feature, FeatureFlags
+
+        card = functools.partial(original, request, session_id=session_id, params=params, **kwargs)
+        if not (params.policy_name or "").startswith("copilot_native_"):
+            return await card()
+        flags = getattr(request.app.state, "feature_flags", FeatureFlags())
+        if not flags.enabled(Feature.UNATTENDED_SESSIONS):
+            return await card()
+        session = await asyncio.to_thread(get_conversation_store().get_conversation, session_id)
+        if session is None:
+            return await card()
+        automatic = await asyncio.to_thread(_automatic_mode, session) is not None
+        if automatic and not await asyncio.to_thread(_is_watched, session_id):
+            return None
+        bound = gate_wait(session.labels)
+        deadline = None if bound is None else asyncio.get_running_loop().time() + bound
+        return await _while_answerable(card(), session_id, deadline, automatic, None)
+
+    return wait
+
+
+register(
+    Patch(
+        "omnigent.server.routes._sessions.orchestration",
+        "_publish_and_wait_for_harness_elicitation",
+        _bound_copilot_card,
+        "9a3060d81127fa51",
+        "native Copilot's own question does not wait for a person who is not there",
+    )
+)
