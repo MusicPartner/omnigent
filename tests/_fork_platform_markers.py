@@ -7387,3 +7387,28 @@ def _host_without_npx(request: pytest.FixtureRequest, monkeypatch: pytest.Monkey
         from omnigent.onboarding import fork_acp_readiness
 
         monkeypatch.setattr(fork_acp_readiness, "resolve_cli_binary", lambda name, **_kw: None)
+
+
+# Upstream pins the ``ask`` that Codex does not honour. The fork's answer is covered by
+# tests/harnesses/codex_native/test_fork_codex_native_outage.py; these keep checking the rest.
+_CODEX_ASKS_IN_AN_OUTAGE = frozenset(
+    {
+        "tests/harnesses/codex_native/test_codex_native_hook.py::"
+        "test_pre_tool_use_fails_closed_when_verdict_unavailable",
+        "tests/native/test_native_hook_trailing_relay.py::"
+        "test_trailing_relay_without_a_direct_route_fails_closed",
+        "tests/native/test_native_hook_trailing_relay.py::"
+        "test_inbound_codex_transfer_starts_a_relay_the_hook_then_uses",
+    }
+)
+
+
+@pytest.fixture(autouse=True)
+def _codex_outage_answer_of_upstream(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if _base_nodeid(request) in _CODEX_ASKS_IN_AN_OUTAGE:
+        from omnigent.harnesses.codex_native import hook
+        from omnigent.native import native_policy_hook
+
+        monkeypatch.setattr(hook, "fail_ask_hook_output", native_policy_hook.fail_ask_hook_output)
