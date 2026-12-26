@@ -16,7 +16,8 @@ from __future__ import annotations
 import functools
 import json
 import os
-from collections.abc import Callable, Mapping, MutableMapping
+import re
+from collections.abc import Callable, Mapping, MutableMapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from omnigent.model_routes import PreparedRoute, RoutedModelInfo
@@ -30,6 +31,27 @@ KEY_ENV = "OMNIGENT_MANAGED_CONNECTION_KEY"
 # Gateways behind managed connections speak the OpenAI API.
 OPENAI_FAMILY = "openai"
 _ROUTE_SOURCE = "managed-connection"
+# Copilot CLI flags that can open a session on another host, which the connection's
+# environment does not reach, or pick another login. Its server lets every program on this
+# machine open sessions, and those do not use the connection.
+COPILOT_REFUSED_FLAGS = (
+    "--connect",
+    "--cloud",
+    "--environment",
+    "--ahp",
+    "--host-ahp",
+    "--host-environment",
+    "--remote",
+    "--resume",
+    "--continue",
+    "-r",
+    "--session-id",
+    "--auth-token-env",
+    "--config-dir",
+    "--server",
+    "--headless",
+    "--ui-server",
+)
 # The harness reads these to build its Databricks gateway or model provider transport.
 _TRANSPORT_ENVS = (
     "HARNESS_COPILOT_GATEWAY",
@@ -42,6 +64,19 @@ _TRANSPORT_ENVS = (
 
 class CopilotProviderError(RuntimeError):
     """The runner marked the session as routed but the provider cannot be read."""
+
+
+def found_flag(args: Sequence[str], flags: Sequence[str]) -> str | None:
+    """The first of *flags* that *args* use, also as ``--flag=value`` or ``-fvalue``."""
+    for arg in args:
+        if arg == "--":
+            break
+        # Copilot's ``-s`` takes no value, so its CLI reads ``-sr`` as ``-s -r``.
+        arg = re.sub(r"^-s+r", "-r", arg)
+        for flag in flags:
+            if arg == flag or arg.startswith(f"{flag}=" if flag.startswith("--") else flag):
+                return flag
+    return None
 
 
 def copilot_route(

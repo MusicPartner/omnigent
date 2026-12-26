@@ -83,6 +83,7 @@ _TOPIC_OWNERS = {
     "windows_copilot_gateway": "windows",
     "acp_launch_settings": "host_discovery",
     "acp_readiness": "host_discovery",
+    "acp_identity": "host_discovery",
     "harness_startup_copilot": "copilot",
     "host_frames": "harness_versions",
     "copilot_inventory": "copilot",
@@ -229,6 +230,7 @@ FEATURES: tuple[ForkFeature, ...] = (
         title="Host-discovered harnesses and models",
         upstream_pr=True,
         paths=(
+            "omnigent/_fork/acp_identity.py",
             "omnigent/_fork/acp_launch_settings.py",
             "omnigent/_fork/acp_readiness.py",
             "omnigent/_fork/host_inventory.py",
@@ -434,6 +436,8 @@ FEATURES: tuple[ForkFeature, ...] = (
             # Shared by features 2 and 11: the route contract, the model rules, and the
             # handoff codec that stays until the Copilot SDK 2 adapter replaces it.
             "omnigent/gateway_models.py",
+            # Which built-in agent an ACP entry is; every feature with rules per agent asks it.
+            "omnigent/acp_builtin_agents.py",
             # The Copilot harness, the policy hook and outbound privacy act on this one agent.
             "omnigent/inner/copilot_cli_agent.py",
             "omnigent/inner/copilot_provider.py",

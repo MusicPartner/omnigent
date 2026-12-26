@@ -119,7 +119,7 @@ def test_vscodes_launcher_is_not_the_program_of_any_agent(
     monkeypatch.setenv("PATH", str(launcher))
     _configure(tmp_path, "copilot --acp")
 
-    assert _acp_map()["acp:agent-0"] == "binary-missing"
+    assert _acp_map()["acp:copilot-cli"] == "binary-missing"
     assert harness_install.harness_cli_binary("acp:copilot-cli") is None
     assert harness_report.harness_cli_version_probe("acp:copilot-cli") == (False, None)
 

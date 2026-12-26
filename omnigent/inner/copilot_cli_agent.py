@@ -6,23 +6,17 @@ them imports another for it.
 
 from __future__ import annotations
 
-import os
-import shlex
 from typing import Any
+
+from omnigent.acp_builtin_agents import COPILOT_CLI, builtin_started_by
 
 COPILOT_PRIVACY_ENV = {"COPILOT_TELEMETRY_DISABLED": "true"}
 
 
 def is_copilot_command(command: str) -> bool:
     """Whether *command* launches the Copilot CLI, e.g. ``copilot --acp``."""
-    try:
-        argv = shlex.split(command, posix=os.name != "nt")
-    except ValueError:
-        return False
-    if not argv:
-        return False
-    name = argv[0].strip("\"'").replace("\\", "/").rsplit("/", 1)[-1].lower()
-    return name in ("copilot", "copilot.exe", "copilot.cmd", "copilot.bat")
+    start = builtin_started_by(command)
+    return start is not None and start[0] is COPILOT_CLI
 
 
 def drives_copilot_cli(executor: Any) -> bool:

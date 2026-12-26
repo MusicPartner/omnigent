@@ -247,3 +247,18 @@ async def test_live_effort_updates_keep_the_picker_model_scope(monkeypatch, cura
             if row.supportedReasoningEfforts
         } == ({rows[index]["id"]: [value]} if not curated or index == 0 else {})
     assert published.call_count == 3
+
+
+@pytest.mark.parametrize(
+    ("harness", "session"),
+    [("acp:copilot-cli-review", "acp:copilot-cli"), ("acp:other", "acp")],
+)
+def test_a_copilot_entry_with_other_arguments_is_a_copilot_session(
+    harness: str, session: str
+) -> None:
+    from omnigent._fork.copilot_acp_effort import session_harness_name
+    from omnigent.util.reasoning_effort import efforts_for_harness
+
+    assert session_harness_name(harness) == session
+    copilot = efforts_for_harness("acp:copilot-cli")
+    assert (efforts_for_harness(harness) == copilot) is (session == "acp:copilot-cli")

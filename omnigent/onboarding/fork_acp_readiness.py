@@ -130,8 +130,8 @@ def acp_start(harness: str) -> AcpStart:
     if agents is None:
         return AcpStart(False, reason="the ACP agents in that machine's config cannot be read")
     built_in = harness_install.harness_install_spec(harness)
-    # Without a config, only a built-in agent resolves.
-    agent = agents.get(harness) or acp_auth.resolve_acp_agent(harness.removeprefix(ACP_PREFIX), {})
+    # Also a built-in agent without an entry, and an id an entry had before.
+    agent = agents.get(harness) or acp_auth.resolve_acp_agent(harness.removeprefix(ACP_PREFIX))
     if agent is None:
         return AcpStart(HARNESS_BINARY_MISSING if built_in else False)
     try:

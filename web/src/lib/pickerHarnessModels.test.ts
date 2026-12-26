@@ -148,6 +148,7 @@ describe("a project's Copilot connection", () => {
     { harness: "copilot-native", config: bound, native: ["openai:gpt-5"], acp: [] },
     { harness: "copilot-native", config: {}, native: undefined, acp: [] },
     { harness: "acp:copilot-cli", config: bound, native: undefined, acp: ["openai:gpt-5"] },
+    { harness: "acp:copilot-cli-review", config: bound, native: undefined, acp: ["openai:gpt-5"] },
   ])("gives $harness its models: $native / $acp", ({ harness, config, native, acp }) => {
     const { result } = renderHook(
       () =>

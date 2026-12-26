@@ -38,7 +38,9 @@ from typing import TYPE_CHECKING, Any, Literal, LiteralString, TypeGuard, cast
 
 from fastapi import Request
 
+from omnigent.acp_builtin_agents import builtin_acp_harness, builtin_started_by
 from omnigent.errors import HarnessConfigurationError
+from omnigent.inner.copilot_provider import COPILOT_REFUSED_FLAGS, found_flag
 from omnigent.server.feature_flags import Feature
 
 if TYPE_CHECKING:
@@ -84,30 +86,8 @@ _PROVIDER_HARNESSES: dict[str, HarnessFamily] = {
 
 # The CLI flags that pick a model account of the harness's own.
 _SELECTOR_FLAGS = {"codex": ("--profile", "-p"), "claude": ("--settings",)}
-# The CLI flags an enforced connection refuses. Copilot's can open a session on another
-# host, which the connection's environment does not reach, or pick another login. Its server
-# lets every program on this machine open sessions, and those do not use the connection.
-_REFUSED_FLAGS = {
-    **_SELECTOR_FLAGS,
-    "copilot": (
-        "--connect",
-        "--cloud",
-        "--environment",
-        "--ahp",
-        "--host-ahp",
-        "--host-environment",
-        "--remote",
-        "--resume",
-        "--continue",
-        "-r",
-        "--session-id",
-        "--auth-token-env",
-        "--config-dir",
-        "--server",
-        "--headless",
-        "--ui-server",
-    ),
-}
+# The CLI flags an enforced connection refuses.
+_REFUSED_FLAGS = {**_SELECTOR_FLAGS, "copilot": COPILOT_REFUSED_FLAGS}
 # What a stored binding without a managed connection names, by family.
 _HOST_REFERENCE = {
     "codex": "a Codex profile",
@@ -191,7 +171,7 @@ def harness_family(harness: str | None) -> HarnessFamily | None:
     :param harness: A harness name or alias, e.g. ``"claude-native"``, ``"claude"``
         or ``"github-copilot"``.
     """
-    harness = _resolved_harness(harness)
+    harness = builtin_acp_harness(harness) or _resolved_harness(harness)
     if harness is None:
         return None
     return (
@@ -205,14 +185,20 @@ def namespaced_harness(harness: str | None, executor: object | None) -> str | No
     """Restore the ``acp:<slug>`` id that canonicalizing a spec's harness drops.
 
     The connection family of an ACP agent depends on its slug, e.g.
-    ``acp:copilot-cli``; the canonical harness is just ``acp``.
+    ``acp:copilot-cli``; the canonical harness is just ``acp``. An agent embedded in
+    the spec is what its command starts, whatever slug the spec declares.
 
     :param harness: The session's harness, canonical or not.
     :param executor: The agent spec's executor, or ``None``.
     """
-    if harness != "acp":
+    if harness is None or harness.partition(":")[0] != "acp":
         return harness
     config = getattr(executor, "config", None)
+    if isinstance(config, dict) and isinstance(agent := config.get("acp_agent"), dict):
+        start = builtin_started_by(str(agent.get("command")))
+        return f"acp:{start[0].slug}" if start else "acp"
+    if harness != "acp":
+        return harness
     declared = config.get("harness") if isinstance(config, dict) else None
     return declared if isinstance(declared, str) and declared.startswith("acp:") else harness
 
@@ -501,19 +487,6 @@ def merge_claude_settings(
     return result
 
 
-def _found_flag(args: Sequence[str], flags: Sequence[str]) -> str | None:
-    """The first of *flags* that *args* use, also as ``--flag=value`` or ``-fvalue``."""
-    for arg in args:
-        if arg == "--":
-            break
-        # Copilot's ``-s`` takes no value, so its CLI reads ``-sr`` as ``-s -r``.
-        arg = re.sub(r"^-s+r", "-r", arg)
-        for flag in flags:
-            if arg == flag or arg.startswith(f"{flag}=" if flag.startswith("--") else flag):
-                return flag
-    return None
-
-
 #: Session label naming the harness family whose project connection routes the session.
 PROJECT_CONNECTION_LABEL_KEY = "omnigent.project_connection"
 #: Session label holding why the session does not run on its project's connection.
@@ -654,7 +627,7 @@ def require_applicable_connection(
             "project's settings, or remove the stored one."
         )
     if harness in _NATIVE_HARNESSES:
-        flag = _found_flag(launch_args or [], _REFUSED_FLAGS[connection.family])
+        flag = found_flag(launch_args or [], _REFUSED_FLAGS[connection.family])
         if flag is not None:
             raise ProjectConnectionError(
                 f"The session's launch arguments select their own {flag}, which "

@@ -21,6 +21,7 @@ import {
 } from "@/lib/composerModelLabel";
 import { effortLevelsForFamily } from "@/lib/sessionCapabilities";
 import { forkAcpEffortLevels } from "@/lib/forkHarnessRows";
+import { builtinHarness } from "@/lib/harnessRows";
 import type { NativeModelOption } from "@/lib/types";
 
 type PickerAgent = Pick<AvailableAgent, "harness" | "mine">;
@@ -163,7 +164,8 @@ export function usePickerHarnessModels(
   const harness = pickerModelHarness(agent);
   const enabled = hostListsModels(host, harness);
   const connected = useConnectionsEnabled();
-  const family = connected && !agent?.mine ? projectFamilies[agent?.harness ?? ""] : undefined;
+  const family =
+    connected && !agent?.mine ? projectFamilies[builtinHarness(agent?.harness ?? "")] : undefined;
   const managed = useManagedConnections(
     Boolean(family && readProjectConnection(config, family)?.connectionId),
   );
@@ -197,7 +199,7 @@ export function usePickerHarnessModels(
     copilot: harness === null && family === "copilot" ? project : undefined,
     loading: project ? managed.isLoading : harness !== null && isLoading,
     effortOptions: pickerHarnessEffortOptions(
-      harness ? families[harness] : null,
+      harness ? families[builtinHarness(harness)] : null,
       project ?? hostModels,
       pickedModel || null,
     ),
