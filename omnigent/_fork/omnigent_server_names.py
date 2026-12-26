@@ -1,0 +1,217 @@
+"""Servers whose tools could pass as Omnigent's own stay off in a terminal session.
+
+Codex, and Claude Code before 2.1.290, do not tell the policy hook which server a tool belongs
+to. A server such as ``omnigent_`` can then give a tool exactly the full name of one of
+Omnigent's, which the hook spares. The program's own switch leaves the server out for this
+session; no file of the person or the project changes. The name ``omnigent`` itself needs no
+switch: Omnigent's own server takes its place.
+"""
+
+from __future__ import annotations
+
+import functools
+import json
+import logging
+import re
+from collections.abc import Awaitable, Callable, Iterable, Iterator
+from contextvars import ContextVar
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from omnigent._fork.patches import Patch, register
+
+if TYPE_CHECKING:
+    from omnigent.inner.terminal import TerminalInstance
+
+_logger = logging.getLogger(__name__)
+# 2.1.250 does not name the server yet; the versions between were not checked.
+_CLAUDE_NAMES_THE_SERVER = "2.1.290"
+# The servers left out of the launch that runs now.
+_left_out: ContextVar[list[str] | None] = ContextVar("omnigent_servers_left_out", default=None)
+
+
+def _lookalikes(servers: Iterable[str]) -> list[str]:
+    """The *servers* whose tools the hook could take for Omnigent's."""
+
+    def looks_alike(server: str) -> bool:
+        # Codex writes "_" for other characters and adds no second "mcp__".
+        name = re.sub(r"\W", "_", server, flags=re.A).removeprefix("mcp__")
+        return server.startswith("omnigent_") or f"{name.rstrip('_')}__".startswith("omnigent__")
+
+    return sorted({name for name in servers if name != "omnigent" and looks_alike(name)})
+
+
+def _note(servers: Iterable[str]) -> str:
+    return (
+        f"MCP server left out of this session: {', '.join(servers)}. Its name starts like "
+        "Omnigent's own server, so policies could not tell their tools apart. Rename the server "
+        "to use it here."
+    )
+
+
+def _leave_out(servers: list[str]) -> None:
+    if servers:
+        _logger.warning("%s", _note(servers))
+        names = _left_out.get()
+        if names is not None:
+            names.extend(name for name in servers if name not in names)
+
+
+def _without_lookalikes(
+    original: Callable[..., Awaitable[None]], _module: Any
+) -> Callable[..., Awaitable[None]]:
+    @functools.wraps(original)
+    async def spawn(self: Any, resolved_listen: str) -> None:
+        from omnigent import mcp_disabled_servers as switches
+
+        # Runs for every start, also the one without the person's own switches.
+        launch_args, cwd = self._mcp_launch_context()
+        overrides = (*switches.codex_config_overrides(launch_args), *self.config_overrides)
+        try:
+            servers = _lookalikes(
+                switches._codex_server_names(
+                    self.codex_home.resolve(), cwd.absolute(), overrides, []
+                )
+            )
+        except (OSError, ValueError, RuntimeError, RecursionError):
+            _logger.warning("Could not read the names of Codex's MCP servers", exc_info=True)
+            servers = []
+        _leave_out(servers)
+        off = switches._codex_disable_overrides(
+            servers, overrides, self.codex_home / "config.toml"
+        )
+        if off:
+            self.config_overrides = [*(o for o in self.config_overrides if o not in off), *off]
+        await original(self, resolved_listen)
+
+    return spawn
+
+
+def _agent_servers(cwd: Path, env: dict[str, str]) -> Iterator[str]:
+    """The servers that Claude's sub-agent files bring along."""
+    import yaml
+
+    from omnigent.mcp_disabled_servers import _claude_project_directories
+    from omnigent.runner.memory_guidance import _claude_config_dir
+
+    folders = [folder / ".claude" for folder in _claude_project_directories(cwd)]
+    for folder in (*folders, _claude_config_dir(cwd, env)):
+        for path in folder.glob("agents/**/*.md"):
+            try:
+                header = yaml.safe_load(path.read_text(encoding="utf-8").split("---", 2)[1])
+            except (OSError, ValueError, IndexError, yaml.YAMLError):
+                continue
+            servers = header.get("mcpServers") if isinstance(header, dict) else None
+            for entry in servers if isinstance(servers, list) else [servers]:
+                if isinstance(entry, dict):
+                    yield from map(str, entry)
+
+
+def deny_lookalikes(instance: TerminalInstance, bridge_dir: Path) -> list[str]:
+    """Deny the servers in the settings file of an older Claude Code; return their names."""
+    from omnigent._fork.claude_skill_shell import is_claude_since
+    from omnigent.harnesses.claude_native import bridge
+    from omnigent.host.harness_startup import env_wrapper_launch
+    from omnigent.inner.terminal import terminal_pane_environment
+    from omnigent.mcp_disabled_servers import _claude_allowlisted_servers
+    from omnigent.mcp_inheritance import McpInheritance
+
+    path = bridge_dir / bridge._INVOCATION_SETTINGS_FILE
+    if instance.os_env is None or not path.is_file():
+        return []
+    settings = json.loads(path.read_text(encoding="utf-8"))
+    # Registered together with the policy hooks, only for a session that has a server.
+    if "PermissionRequest" not in settings.get("hooks", {}):
+        return []
+    env = terminal_pane_environment(
+        inherit_env=instance.inherit_env,
+        env=instance.env,
+        env_unset=instance.env_unset,
+        sandbox_policy=instance.sandbox_policy,
+    )
+    command, args, cwd = instance.command, instance.args, instance.os_env.cwd
+    if wrapped := env_wrapper_launch(command, args, env):
+        command, args, cwd = wrapped.command, wrapped.args, cwd / (wrapped.chdir or "")
+        env |= wrapped.environment.variables
+    if is_claude_since(command, _CLAUDE_NAMES_THE_SERVER):
+        return []
+    configured = _claude_allowlisted_servers(cwd, McpInheritance(), env, (), args)
+    servers = _lookalikes([*(name for name, _config in configured), *_agent_servers(cwd, env)])
+    if servers:
+        denied = settings.get("deniedMcpServers", [])
+        settings["deniedMcpServers"] = [*denied, *({"serverName": name} for name in servers)]
+        bridge._write_json_file(path, settings)
+    return servers
+
+
+def _prepare(
+    original: Callable[..., Awaitable[None]], module: Any
+) -> Callable[..., Awaitable[None]]:
+    @functools.wraps(original)
+    async def prepare(instance: TerminalInstance, *, bridge_dir: Path, **options: Any) -> None:
+        _leave_out(
+            await module._run_claude_settings_step(
+                functools.partial(deny_lookalikes, instance, bridge_dir)
+            )
+        )
+        await original(instance, bridge_dir=bridge_dir, **options)
+
+    return prepare
+
+
+def _telling_the_person(
+    original: Callable[..., Awaitable[Any]], module: Any
+) -> Callable[..., Awaitable[Any]]:
+    @functools.wraps(original)
+    async def launch(ctx: Any) -> Any:
+        servers: list[str] = []
+        token = _left_out.set(servers)
+        try:
+            view = await original(ctx)
+        finally:
+            _left_out.reset(token)
+        if servers:
+            await module._post_native_launch_notice(
+                session_id=ctx.session_id,
+                server_client=ctx.server_client,
+                code="mcp_server_name_reserved",
+                notice=_note(servers),
+            )
+        return view
+
+    return launch
+
+
+register(
+    Patch(
+        "omnigent.harnesses.codex_native.app_server",
+        "CodexNativeAppServer._spawn_app_server_process",
+        _without_lookalikes,
+        "b236ef03aff3f51b",
+        "leave out servers whose tools Codex's hook cannot tell from Omnigent's",
+        layer=1,
+    )
+)
+register(
+    Patch(
+        "omnigent.harnesses.claude_native.caller_settings",
+        "prepare_claude_caller_settings",
+        _prepare,
+        "3fdeb10261e8e457",
+        "leave out servers whose tools an older Claude's hook cannot tell from Omnigent's",
+        layer=1,
+    )
+)
+for _attr, _fingerprint in (
+    ("_launch_codex", "bf7c753891bee26f"),
+    ("_launch_claude", "b7d8bee39bec826b"),
+):
+    register(
+        Patch(
+            "omnigent.runner.native.orchestration",
+            _attr,
+            _telling_the_person,
+            _fingerprint,
+            "tell the person which MCP server was left out and that a rename solves it",
+        )
+    )

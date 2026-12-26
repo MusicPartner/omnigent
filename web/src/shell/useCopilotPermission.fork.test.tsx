@@ -37,7 +37,7 @@ describe("Session launch permissions", () => {
     expect(screen.getByRole("status").textContent).toBe('{"permission_mode":"assisted"}');
     rerender(<Picker harness={harness === "copilot" ? "acp:copilot-cli" : "copilot"} />);
     expect(screen.getByRole("status").textContent).toBe('{"permission_mode":"manual"}');
-    for (const unsupported of ["codex-native", "acp", "acp:", "other"]) {
+    for (const unsupported of ["codex-native", "copilot-native", "acp", "acp:", "other"]) {
       rerender(<Picker harness={unsupported} />);
       expect(screen.getByRole("status").textContent).toBe("{}");
     }

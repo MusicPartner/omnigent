@@ -1,6 +1,6 @@
 // The credential card on the Copilot and ACP harness pages.
 
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -165,6 +165,8 @@ const LOCAL_MODEL = {
   auth_type: "no_key",
 };
 
+const APPS_SENTENCE = "Signed in to GitHub as example-user (Copilot's sign-in file apps.json).";
+
 function host(overrides: Partial<Host>): Host {
   return {
     host_id: "h1",
@@ -189,7 +191,7 @@ describe("Copilot SDK page", () => {
     renderAt("/settings/harnesses/copilot");
     openSettingsTab();
 
-    expect(screen.getByText("Signed in to GitHub as example-user (apps.json).")).toBeTruthy();
+    expect(screen.getByText(APPS_SENTENCE)).toBeTruthy();
     expect(
       screen.getByText(
         "Copilot has 1 model of its own: Local model · openai · localhost (does not require an API key).",
@@ -223,7 +225,7 @@ describe("Copilot SDK page", () => {
     renderAt("/settings/harnesses/copilot");
     openSettingsTab();
 
-    expect(screen.getByText("Signed in to GitHub through GH_TOKEN.")).toBeTruthy();
+    expect(screen.getByText("Signed in to GitHub (environment variable GH_TOKEN).")).toBeTruthy();
   });
 
   it("reports no GitHub sign-in neutrally and explains when one is needed", () => {
@@ -302,8 +304,146 @@ describe("Copilot CLI page", () => {
     renderAt("/settings/harnesses/acp:copilot-cli");
     openSettingsTab();
 
-    expect(screen.getByText("Signed in to GitHub as example-user (apps.json).")).toBeTruthy();
+    expect(screen.getByText(APPS_SENTENCE)).toBeTruthy();
     expect(screen.queryByText(/model connections/i)).toBeNull();
+  });
+});
+
+// The terminal reads the SDK's account; the ACP agent's is reported under its own id, also for
+// a person's entry that starts the same program with other arguments.
+describe.each([
+  ["copilot", "copilot"],
+  ["copilot-native", "copilot"],
+  ["acp:copilot-cli", "acp:copilot-cli"],
+  ["acp:copilot-cli--review", "acp:copilot-cli"],
+])("the %s account line", (harness, accountKey) => {
+  const SECOND_STORE = {
+    ...STORE_SIGN_IN,
+    id: "github:credential-store:second-login",
+    label: "GitHub account second-login",
+    auth_type: "credential store, passthrough cannot use it, used by sessions",
+  };
+
+  function withRows(...rows: (typeof APPS_SIGN_IN)[]) {
+    hosts = [
+      host({
+        configured_harnesses: { [harness]: true },
+        harness_accounts: { [accountKey]: providersAccount(...rows) },
+      }),
+    ];
+  }
+
+  const card = () => screen.getByTestId(`harness-card-${harness}`);
+
+  it.each([
+    ["one login in two places", [APPS_SIGN_IN, STORE_SIGN_IN], "GitHub account example-user"],
+    ["an environment token", [ENV_SIGN_IN], "GitHub token from the environment"],
+    [
+      "an account and a model of its own",
+      [APPS_SIGN_IN, LOCAL_MODEL],
+      "GitHub account example-user (1 model of its own)",
+    ],
+  ])("names %s once on the card, with nothing more to list", (_case, rows, label) => {
+    withRows(...rows);
+    renderAt("/settings/harnesses");
+
+    expect(within(card()).getByText("Configured").parentElement).toHaveTextContent(
+      `Configured · ${label}`,
+    );
+    expect(within(card()).queryByRole("button", { name: /more/ })).toBeNull();
+  });
+
+  const BOTH = [
+    "second-login · credential store · used",
+    "example-user · credential store, Copilot's sign-in file apps.json",
+  ];
+
+  it.each([
+    ["keyboard focus", (more: HTMLElement) => fireEvent.focus(more)],
+    ["hover", (more: HTMLElement) => fireEvent.pointerMove(more, { pointerType: "mouse" })],
+    [
+      "a tap",
+      (more: HTMLElement) => {
+        fireEvent.pointerDown(more, { pointerType: "touch" });
+        fireEvent.click(more);
+      },
+    ],
+  ])("lists both accounts in a tooltip on %s, staying on the grid", async (_way, open) => {
+    withRows(APPS_SIGN_IN, SECOND_STORE, STORE_SIGN_IN);
+    renderAt("/settings/harnesses");
+
+    expect(within(card()).getByText("Configured").parentElement).toHaveTextContent(
+      "Configured · GitHub account second-login +1 more",
+    );
+    open(within(card()).getByRole("button", { name: "+1 more account" }));
+
+    const tooltip = await screen.findByRole("tooltip", {}, { timeout: 3000 });
+    expect(
+      within(tooltip)
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual(BOTH);
+    // The click did not follow the card's link.
+    expect(screen.getByTestId(`harness-card-${harness}`)).toBeTruthy();
+  });
+
+  it("closes the list on a second tap, staying on the grid", async () => {
+    withRows(APPS_SIGN_IN, SECOND_STORE);
+    renderAt("/settings/harnesses");
+    const more = within(card()).getByRole("button", { name: "+1 more account" });
+    const tap = () => {
+      fireEvent.pointerDown(more, { pointerType: "touch" });
+      fireEvent.pointerUp(more, { pointerType: "touch" });
+      fireEvent.click(more);
+    };
+
+    tap();
+    await screen.findByRole("tooltip", {}, { timeout: 3000 });
+    tap();
+
+    await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
+    expect(card()).toBeTruthy();
+  });
+
+  it("never says which account is used when the host marks none", () => {
+    withRows(APPS_SIGN_IN, { ...SECOND_STORE, auth_type: STORE_SIGN_IN.auth_type });
+    renderAt(`/settings/harnesses/${harness}`);
+    openSettingsTab();
+
+    expect(screen.getByText("second-login · credential store")).toBeTruthy();
+    expect(screen.queryByText(/· used/)).toBeNull();
+  });
+
+  it("lists both accounts on its page", () => {
+    withRows(APPS_SIGN_IN, SECOND_STORE, STORE_SIGN_IN);
+    renderAt(`/settings/harnesses/${harness}`);
+    openSettingsTab();
+
+    expect(screen.getByRole("button", { name: "+1 more account" })).toBeTruthy();
+    expect(
+      screen.getByText("Signed in to GitHub as second-login (credential store)."),
+    ).toBeTruthy();
+    for (const line of BOTH) expect(screen.getByText(line)).toBeTruthy();
+  });
+
+  it.each([
+    ["an environment token", [ENV_SIGN_IN], "(environment variable GH_TOKEN)"],
+    ["one login in two places", [APPS_SIGN_IN, STORE_SIGN_IN], "(credential store, Copilot's"],
+    ["own models", [APPS_SIGN_IN, LOCAL_MODEL], "Copilot has 1 model of its own"],
+  ])("describes %s on its page", (_case, rows, text) => {
+    withRows(...rows);
+    renderAt(`/settings/harnesses/${harness}`);
+    openSettingsTab();
+
+    expect(screen.getByText(text, { exact: false })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /more/ })).toBeNull();
+  });
+
+  it("says on the card that nobody is signed in to GitHub", () => {
+    withRows(LOCAL_MODEL);
+    renderAt("/settings/harnesses");
+
+    expect(within(card()).getByText("Not signed in to GitHub")).toBeTruthy();
   });
 });
 

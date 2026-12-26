@@ -33,8 +33,8 @@ _INSTALL = "omnigent.onboarding.harness_install"
 _TERMINAL_HARNESSES = ("claude-native", "native-claude")
 
 
-def _calls_the_hook(command: str) -> bool:
-    """Whether *command* is Claude Code itself, in a version that knows the hook."""
+def is_claude_since(command: str, version: str) -> bool:
+    """Whether *command* is Claude Code itself, in *version* or later."""
     from omnigent._platform import resolve_cli_binary
     from omnigent.onboarding.harness_install import (
         _HARNESS_INSTALL,
@@ -46,7 +46,7 @@ def _calls_the_hook(command: str) -> bool:
     # A wrapper's --version need not be Claude Code's.
     if Path(command).stem != "claude" or binary is None:
         return False
-    spec = replace(_HARNESS_INSTALL[ANTHROPIC_FAMILY], min_version=_FIRST_VERSION)
+    spec = replace(_HARNESS_INSTALL[ANTHROPIC_FAMILY], min_version=version)
     return _harness_cli_version_satisfies(spec, binary)
 
 
@@ -61,7 +61,7 @@ def cover_skill_commands(bridge_dir: Path, command: str) -> None:
     # Registered together with the policy hooks, only for a session that has a server.
     if "PermissionRequest" not in settings.get("hooks", {}):
         return
-    if _calls_the_hook(command):
+    if is_claude_since(command, _FIRST_VERSION):
         hook = {
             "type": "command",
             "command": sys.executable,

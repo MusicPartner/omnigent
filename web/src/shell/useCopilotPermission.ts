@@ -33,6 +33,8 @@ export function useCopilotPermission(info: ServerInfo | "loading", harness: stri
   const [selection, setSelection] = useState<Selection | null>(null);
   if (
     !harness ||
+    // The terminal Copilot asks in its own pane and takes no mode at creation.
+    harness === "copilot-native" ||
     !isFeatureEnabled(info, "unattended_sessions") ||
     !(
       isCopilotAccountHarness(harness) ||

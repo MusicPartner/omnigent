@@ -205,11 +205,16 @@ kernel.GetStdHandle.restype = ctypes.c_void_p
 kernel.SetConsoleMode.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
 assert kernel.SetConsoleMode(kernel.GetStdHandle(-10), 0x0200)
 output = pathlib.Path(sys.argv[1])
-sys.stdout.write("\\x1b[?2004h \\u276f\\n\\u2579" + "\\u2580" * 20 + "\\n / commands")
-sys.stdout.flush()
+def show(text):
+    composer = " \\u276f " + text + "\\n\\u2579" + "\\u2580" * 20
+    sys.stdout.write("\\x1b[2J\\x1b[H\\x1b[?2004h" + composer + "\\n / commands")
+    sys.stdout.flush()
+show("")
 received = b""
 while not (b"\\x1b[201~" in received and received.endswith(b"\\r")):
     received += sys.stdin.buffer.read(1)
+    if received.endswith(b"\\x1b[201~"):
+        show("[Paste]")
 pending = output.with_suffix(".tmp")
 pending.write_text(json.dumps(received.decode("utf-8")), encoding="utf-8")
 pending.replace(output)

@@ -20,6 +20,7 @@ import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
+from omnigent._fork.omnigent_tool_names import ForeignTool
 from omnigent._fork.patches import Patch, register
 
 _logger = logging.getLogger(__name__)
@@ -27,14 +28,6 @@ _logger = logging.getLogger(__name__)
 _EXECUTOR = "omnigent.inner.claude_sdk_executor"
 # Upstream's own hooks ask the policies about these.
 _HOOKED_UPSTREAM = frozenset({"Bash", "AskUserQuestion"})
-
-
-class _ForeignTool(str):
-    """The name of a tool under Omnigent's prefix that is not Omnigent's."""
-
-    def startswith(self, *_args: object) -> bool:
-        """Fail upstream's prefix test, the only one made on the name before the policies."""
-        return False
 
 
 def _verdicts(executor: Any) -> tuple[Any, Any]:
@@ -153,8 +146,8 @@ def _sparing_own_tools_only(
     async def evaluate(self: Any, tool_name: str, tool_input: Any, **kwargs: Any) -> object:
         # No turn yet means no CLI whose call this could be.
         own = getattr(self, "_fork_own_tools", None)
-        if own is not None and tool_name not in own:
-            tool_name = _ForeignTool(tool_name)
+        if own is not None and tool_name.startswith("mcp__omnigent__") and tool_name not in own:
+            tool_name = ForeignTool(tool_name)
         return await original(self, tool_name, tool_input, **kwargs)
 
     return evaluate

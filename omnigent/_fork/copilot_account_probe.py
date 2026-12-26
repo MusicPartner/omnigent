@@ -5,6 +5,9 @@ family, reported under both keys in the ``providers`` kind. The probe reads file
 metadata, the Windows credential store's target names and environment presence flags.
 It never reads a secret, starts a CLI or makes a network call.
 
+The row a session signs in with is marked as used: a token variable that reaches the
+runner, else the credential store login the CLI used last. No other row is marked.
+
 A GitHub sign-in in ``apps.json`` or ``hosts.json`` is the one passthrough reads
 (:mod:`omnigent.runner.copilot_github_token`). A sign-in from the credential store or
 the environment is labelled as one passthrough cannot use.
@@ -36,6 +39,9 @@ _STORE_FILTER = _STORE_PREFIX + "*"
 _ERROR_NOT_FOUND = 1168
 _MAX_PROVIDERS_BYTES = 256 * 1024
 _NOT_PASSTHROUGH = "passthrough cannot use it"
+# Added to the ``auth_type`` of the row sessions sign in with: the server keeps only
+# ``id``, ``label`` and ``auth_type`` of a row (:mod:`omnigent.harness_accounts`).
+_USED_BY_SESSIONS = "used by sessions"
 # Longest name, type or login shown in a label; a providers.json name can be arbitrarily long.
 _MAX_LABEL_TEXT = 64
 
@@ -209,7 +215,11 @@ def copilot_account(
 ) -> dict[str, Any]:
     """The Copilot account of this host as a ``providers`` account. Never a secret.
 
-    :param environ: The host environment (default ``os.environ``).
+    Sessions run in the filtered runner environment, so token variables are read from
+    that one, not from the host's own.
+
+    :param environ: One environment for the host and its sessions (default: ``os.environ``
+        for the host, :func:`runner_env` for the token variables).
     :param home: The user's home directory (default ``Path.home()``).
     :param list_targets: Lists Credential Manager targets by filter (default: Windows store).
     """
@@ -229,24 +239,33 @@ def copilot_account(
                 "auth_type": sign_in.file_name,
             }
         )
-    for login in _store_logins(lister):
+    # Imported here: both load asyncio, which loading the patches must not.
+    from omnigent._fork.acp_launch_settings import runner_env
+    from omnigent.onboarding.copilot_cli_login import copilot_cli_login_user
+
+    session_env = runner_env() if environ is None else environ
+    variable = next((name for name in _TOKEN_ENV_VARS if session_env.get(name)), None)
+    # Without a token variable, the Copilot CLI signs in as the account it used last.
+    last_used = (copilot_cli_login_user() or "").casefold()
+    for login in sorted(_store_logins(lister), key=lambda name: name.casefold() != last_used):
+        auth_type = f"credential store, {_NOT_PASSTHROUGH}"
+        if variable is None and login.casefold() == last_used:
+            auth_type = f"{auth_type}, {_USED_BY_SESSIONS}"
         rows.append(
             {
                 "id": f"github:credential-store:{login}",
                 "label": f"GitHub account {_clip(login)}",
-                "auth_type": f"credential store, {_NOT_PASSTHROUGH}",
+                "auth_type": auth_type,
             }
         )
-    for variable in _TOKEN_ENV_VARS:
-        if env.get(variable):
-            rows.append(
-                {
-                    "id": f"github:env:{variable}",
-                    "label": f"GitHub sign-in ({variable})",
-                    "auth_type": f"environment, {_NOT_PASSTHROUGH}",
-                }
-            )
-            break
+    if variable is not None:
+        rows.append(
+            {
+                "id": f"github:env:{variable}",
+                "label": f"GitHub sign-in ({variable})",
+                "auth_type": f"environment, {_NOT_PASSTHROUGH}, {_USED_BY_SESSIONS}",
+            }
+        )
 
     rows.extend(_byok_rows(_providers_path(env, home_dir)))
     endpoint = env.get("COPILOT_PROVIDER_BASE_URL")
