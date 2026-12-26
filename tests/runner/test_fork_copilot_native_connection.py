@@ -19,6 +19,7 @@ import pytest
 from omnigent._fork import project_connection_copilot
 from omnigent._fork.copilot_routes import native_launch_contribution
 from omnigent.errors import OmnigentError
+from omnigent.harnesses.copilot_native.bridge import copilot_session_state_dir
 from omnigent.inner.copilot_provider import copilot_route, provider_handoff_env
 from omnigent.inner.datamodel import TerminalEnvSpec
 from omnigent.inner.terminal import terminal_pane_environment
@@ -26,6 +27,10 @@ from omnigent.project_connections import ProjectConnectionError
 from omnigent.runner import harness_connection
 from omnigent.runtime import launch_contributions
 from omnigent.runtime.launch_contributions import LaunchRequest, LaunchStage
+from omnigent.stores.conversation_store import (
+    FORK_CARRY_HISTORY_LABEL_KEY,
+    FORK_SOURCE_LABEL_KEY,
+)
 from tests._helpers.managed_route import routed_labels
 from tests.runner.test_fork_copilot_native_launch import SESSION, start  # noqa: F401
 from tests.runner.test_fork_native_connection_launch import (
@@ -281,3 +286,108 @@ async def test_a_session_without_a_connection_starts_only_where_none_is_enforced
         return
     with pytest.raises(ProjectConnectionError, match=refusal):
         await start(answers=answers, **session)
+
+
+LONG_FLAGS = (
+    "--connect",
+    "--cloud",
+    "--environment",
+    "--ahp",
+    "--resume",
+    "--session-id",
+    "--auth-token-env",
+    "--config-dir",
+)
+LEAVING = [
+    *([flag, "other"] for flag in (*LONG_FLAGS, "-r", "-sr")),
+    *([f"{flag}=other"] for flag in LONG_FLAGS),
+    *(
+        [flag]
+        for flag in (
+            "-rother",
+            "-srother",
+            "-ssrother",
+            "--connect",
+            "--cloud",
+            "--continue",
+            "-r",
+        )
+    ),
+    ["--model", "team-gpt", "--connect"],
+]
+
+
+@pytest.fixture
+def connected(monkeypatch: pytest.MonkeyPatch) -> None:
+    fetch = _serve(CASES["enforced"], monkeypatch, [])
+    monkeypatch.setattr(project_connection_copilot, "fetch_managed_connection", fetch)
+
+
+@pytest.mark.usefixtures("connected")
+@pytest.mark.parametrize("launch_args", LEAVING, ids=" ".join)
+async def test_stored_arguments_cannot_take_a_session_off_an_enforced_connection(
+    launch_args: list[str],
+    start: Callable[..., Any],  # noqa: F811
+) -> None:
+    routed = {"labels": CONN, "launch_args": launch_args, **FILED}
+    with pytest.raises(ProjectConnectionError, match="launch arguments select their own -"):
+        await start(answers={**ON, **_project()}, **routed)
+    spec = await start(answers={**ON, **_project(enforce=False)}, **routed)
+    assert spec.args[: len(launch_args)] == launch_args
+
+
+@pytest.mark.usefixtures("connected")
+@pytest.mark.parametrize(
+    ("session", "answers", "refusal"),
+    [
+        pytest.param(CHILD, {**_project(), PARENT: FILED}, "their own --connect", id="sub-agent"),
+        pytest.param(FILED, {"/v1/projects/p1": 404}, UNKNOWN, id="project-not-readable"),
+        pytest.param({}, {}, None, id="in-no-project"),
+    ],
+)
+async def test_the_project_decides_about_arguments_that_leave_the_connection(
+    session: dict[str, Any],
+    answers: dict[str, Any],
+    refusal: str | None,
+    start: Callable[..., Any],  # noqa: F811
+) -> None:
+    launch = {"labels": CONN, "answers": {**ON, **answers}, **session}
+    if refusal is None:
+        assert "--connect" in (await start(launch_args=["--connect"], **launch)).args
+    else:
+        with pytest.raises(ProjectConnectionError, match=refusal):
+            await start(launch_args=["--connect"], **launch)
+    # Without such an argument the project is not read.
+    await start(launch_args=["--model", "team-gpt"], **launch)
+
+
+@pytest.mark.usefixtures("connected")
+@pytest.mark.parametrize(
+    ("recorded", "labels", "added"),
+    [
+        pytest.param(True, {}, "--resume", id="resume"),
+        pytest.param(
+            False,
+            {FORK_SOURCE_LABEL_KEY: "conv_source", FORK_CARRY_HISTORY_LABEL_KEY: "1"},
+            "--session-id",
+            id="fork",
+        ),
+    ],
+)
+async def test_the_session_id_that_omnigent_adds_is_not_refused(
+    recorded: bool,
+    labels: dict[str, str],
+    added: str,
+    start: Callable[..., Any],  # noqa: F811
+) -> None:
+    own_id = "0b7c1f0e-0000-4000-8000-000000000001"
+    if recorded:
+        copilot_session_state_dir(own_id).mkdir(parents=True)
+    spec = await start(
+        labels={**CONN, **labels},
+        launch_args=["--model", "team-gpt"],
+        external_session_id=own_id,
+        answers={**ON, **_project()},
+        **FILED,
+    )
+    assert (added, own_id) in pairwise(spec.args)

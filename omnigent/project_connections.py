@@ -94,6 +94,7 @@ _REFUSED_FLAGS = {
         "--environment",
         "--ahp",
         "--resume",
+        "--continue",
         "-r",
         "--session-id",
         "--auth-token-env",
@@ -498,6 +499,8 @@ def _found_flag(args: Sequence[str], flags: Sequence[str]) -> str | None:
     for arg in args:
         if arg == "--":
             break
+        # Copilot's ``-s`` takes no value, so its CLI reads ``-sr`` as ``-s -r``.
+        arg = re.sub(r"^-s+r", "-r", arg)
         for flag in flags:
             if arg == flag or arg.startswith(f"{flag}=" if flag.startswith("--") else flag):
                 return flag

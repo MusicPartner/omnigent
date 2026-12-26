@@ -2,7 +2,8 @@
 
 The route is prepared at each launch, with a fresh key. A session without one runs on the
 host's own login, so its project is checked at the launch too: enforcing can be switched on,
-a session moved or its agent's harness changed after the session was created.
+a session moved or its agent's harness changed after the session was created. So are launch
+arguments that leave the connection: a session's arguments can be replaced at any time.
 """
 
 from __future__ import annotations
@@ -17,10 +18,13 @@ from omnigent._fork.copilot_native_launch import HARNESS
 from omnigent._fork.project_connection_runner import server_may_have_connections
 from omnigent.model_routes import PreparedRoute
 from omnigent.project_connections import (
+    _REFUSED_FLAGS,
     MANAGED_CONNECTION_LABEL_KEY,
     PROJECT_CONNECTION_LABEL_KEY,
     ProjectConnectionError,
+    _found_flag,
     connections_from_config,
+    require_applicable_connection,
     split_routing_label,
 )
 from omnigent.runner.harness_connection import delivered_connection, prepare_connection
@@ -49,30 +53,41 @@ async def native_copilot_route(
 
     :param session: The session as the server has it now.
     :raises ProjectConnectionError: When the connection cannot be fetched, or a session without
-        one belongs to a project that enforces it or cannot be read.
+        one, or with launch arguments that leave it, belongs to a project that enforces it or
+        cannot be read.
     """
     labels = session.get("labels") or {}
     family, _ = split_routing_label(labels.get(PROJECT_CONNECTION_LABEL_KEY))
     connection_id = labels.get(MANAGED_CONNECTION_LABEL_KEY)
-    if family == _FAMILY and connection_id:
-        route = await prepare_connection(
-            route_request(session_id, HARNESS, labels),
-            _FAMILY,
-            connection_id,
-            fetch=fetch_managed_connection,
-        )
-        delivered_connection(route, _FAMILY, connection_id)
-        return route
+    routed = family == _FAMILY and bool(connection_id)
+    # Only what the person or a client stored: Omnigent adds its own --resume at the launch.
+    launch_args = session.get("terminal_launch_args") or []
     filed = session.get("project_id") or session.get("parent_session_id")
-    if filed and await server_may_have_connections(server_client):
+    if (
+        filed
+        and (not routed or _found_flag(launch_args, _REFUSED_FLAGS[_FAMILY]))
+        and await server_may_have_connections(server_client)
+    ):
         try:
             config = await _project_config(server_client, session)
             binding = connections_from_config(config).get(_FAMILY)
         except (httpx.HTTPError, ValueError, ProjectConnectionError) as exc:
             raise ProjectConnectionError(_UNKNOWN) from exc
-        if binding is not None and binding.enforce:
+        if not routed and binding is not None and binding.enforce:
             raise ProjectConnectionError(_ENFORCED)
-    return None
+        require_applicable_connection(
+            project_config=config, harness=HARNESS, executor_auth=None, launch_args=launch_args
+        )
+    if not routed:
+        return None
+    route = await prepare_connection(
+        route_request(session_id, HARNESS, labels),
+        _FAMILY,
+        connection_id,
+        fetch=fetch_managed_connection,
+    )
+    delivered_connection(route, _FAMILY, connection_id)
+    return route
 
 
 async def _project_config(
