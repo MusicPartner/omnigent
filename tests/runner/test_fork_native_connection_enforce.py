@@ -1,0 +1,305 @@
+"""A native Claude or Codex start in a project that enforces a connection, on the runner.
+
+The runner's own launch adapter and session loaders run; the terminal behind them and the
+server's HTTP answers are fake.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import Mock
+
+import httpx
+import pytest
+
+from omnigent._fork import project_connection_enforce
+from omnigent.project_connections import ENFORCED_FAMILIES_LABEL_KEY, ProjectConnectionError
+from omnigent.runner.native import orchestration
+from omnigent.runner.session_init_protocol import (
+    SESSION_INIT_PROTOCOL_VERSION,
+    RunnerSessionInitEnvelope,
+    RunnerSessionInitSnapshot,
+)
+from omnigent.spec.types import AgentSpec, ApiKeyAuth, ExecutorSpec
+from omnigent.stores.conversation_store import (
+    FORK_CARRY_HISTORY_LABEL_KEY,
+    FORK_SOURCE_LABEL_KEY,
+)
+from tests._helpers.managed_route import routed_labels
+
+SESSION = "conv_native"
+FAMILIES = ("claude", "codex")
+FILED = {"project_id": "p1"}
+CHILD = {"parent_session_id": "conv_parent"}
+PARENT = "/v1/sessions/conv_parent"
+PROJECT = "/v1/projects/p1"
+ON = {"/v1/info": {"features": {"project_connections": True}}}
+OFF = {"/v1/info": {"features": {"project_connections": False}}}
+WITHOUT = "enforces its {family} connection, and this session was not set up to use it"
+UNREAD = "could not read whether this session's project enforces a {family}"
+
+
+@pytest.fixture(autouse=True)
+def _runner(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
+    monkeypatch.setenv("OMNIGENT_RUNNER_WORKSPACE", str(tmp_path))
+    monkeypatch.setenv("RUNNER_SERVER_URL", "http://server.example.com")
+    monkeypatch.setattr(orchestration, "_LAUNCH_CONFIG_FETCH_ATTEMPTS", 1)
+    yield
+    project_connection_enforce._last_known.clear()
+
+
+def _project(family: str, *, enforce: bool = True) -> dict[str, Any]:
+    binding = {"source": "managed", "connection_id": "0" * 32, "enforce": enforce}
+    return {PROJECT: {"config": {"connections": {family: binding}}}}
+
+
+def _routed(family: str) -> dict[str, str]:
+    return routed_labels(f"{family}+isolated", "conn-1")
+
+
+async def _start(
+    family: str,
+    monkeypatch: pytest.MonkeyPatch,
+    session: dict[str, Any],
+    *,
+    answers: dict[str, Any] | None = None,
+    envelope: bool = False,
+    auth: ApiKeyAuth | None = None,
+) -> list[str]:
+    """Start *session* as far as its terminal; returns the server paths the runner read.
+
+    :param answers: What the server answers by path: a body, a status or an error.
+    :param envelope: Hand the session over with the start instead of letting the runner read it.
+    """
+    read: list[str] = []
+    bodies = {f"/v1/sessions/{SESSION}": session, **ON, **(answers or {})}
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        read.append(request.url.path)
+        body = bodies[request.url.path]
+        if isinstance(body, Exception):
+            raise body
+        return httpx.Response(body) if isinstance(body, int) else httpx.Response(200, json=body)
+
+    async def terminal(session_id: str, *_args: Any, **launch: Any) -> Any:
+        # Upstream's launch starts with this read.
+        load = {name: launch[name] for name in ("server_client", "session_init")}
+        if family == "claude":
+            await orchestration._load_claude_launch_metadata(session_id=session_id, **load)
+        else:
+            await orchestration._codex_native_launch_config(session_id=session_id, **load)
+        return "started"
+
+    monkeypatch.setattr(orchestration, f"_auto_create_{family}_terminal", terminal)
+    init = None
+    if envelope:
+        fields: dict[str, Any] = {
+            "workspace": None,
+            "model_override": None,
+            "external_session_id": None,
+        }
+        fields |= {"reasoning_effort": None, "terminal_launch_args": None, "labels": {}}
+        fields |= {"harness_override": None, "cost_control_mode_override": None}
+        init = RunnerSessionInitEnvelope(
+            protocol_version=SESSION_INIT_PROTOCOL_VERSION,
+            server_version="test",
+            session_id=SESSION,
+            agent_id="agent",
+            snapshot=RunnerSessionInitSnapshot(
+                created_at=0, updated_at=0, **{**fields, **session}
+            ),
+        )
+    spec = AgentSpec(
+        spec_version=1,
+        name="agent",
+        executor=ExecutorSpec(type="omnigent", config={"harness": f"{family}-native"}, auth=auth),
+    )
+    async with httpx.AsyncClient(
+        base_url="http://server.example.com", transport=httpx.MockTransport(answer)
+    ) as client:
+        ctx = orchestration.NativeLaunchContext(
+            SESSION, Mock(), Mock(), server_client=client, agent_spec=spec, session_init=init
+        )
+        assert await getattr(orchestration, f"_launch_{family}")(ctx) == "started"
+    return read
+
+
+STARTS: dict[str, dict[str, Any]] = {
+    "first": {},
+    "resume": {"external_session_id": "0b7c1f0e-0000-4000-8000-000000000001"},
+    "fork": {"labels": {FORK_SOURCE_LABEL_KEY: "source", FORK_CARRY_HISTORY_LABEL_KEY: "1"}},
+    "by-another-agent": CHILD,
+}
+
+
+@pytest.mark.parametrize("family", FAMILIES)
+@pytest.mark.parametrize("name", STARTS)
+@pytest.mark.parametrize("envelope", [True, False], ids=["envelope", "read"])
+async def test_every_start_without_the_connection_is_refused_where_the_project_enforces_it(
+    envelope: bool, name: str, family: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    start = STARTS[name]
+    filed: dict[str, Any] = start if name == "by-another-agent" else {**FILED, **start}
+    enforced = f"copilot,{family}"
+    labels = start.get("labels") or {}
+    if envelope:
+        filed = {**filed, "labels": {**labels, ENFORCED_FAMILIES_LABEL_KEY: enforced}}
+        filed.pop("project_id", None)
+    server = {**_project(family), PARENT: FILED}
+    with pytest.raises(ProjectConnectionError, match=WITHOUT.format(family=family)):
+        await _start(family, monkeypatch, filed, answers=server, envelope=envelope)
+
+    # The same start with the connection does not read the project.
+    routed = {**filed, "labels": {**(filed.get("labels") or {}), **_routed(family)}}
+    read = await _start(family, monkeypatch, routed, answers=server, envelope=envelope)
+    assert read == ([] if envelope else [f"/v1/sessions/{SESSION}", "/v1/info"])
+
+
+LEAVING = {
+    "claude": [
+        (["--settings", "team.json"], "--settings"),
+        (["--settings=team.json"], "--settings"),
+        (["--model", "opus", "--cloud"], "--cloud"),
+        (["--remote=task"], "--remote"),
+        (["--teleport"], "--teleport"),
+        (["--environment", "team"], "--environment"),
+        (["--desktop"], "--desktop"),
+        # Claude Code takes this ``--`` as the prompt text and goes on reading options.
+        (["--append-system-prompt", "--", "--settings", "team.json"], "--settings"),
+    ],
+    "codex": [
+        (["--profile", "team"], "--profile"),
+        (["-pteam"], "-p"),
+        (["--oss", "--local-provider", "ollama"], "--oss"),
+        (["--cloud"], "--cloud"),
+        (["-c", "model_provider=team"], "-c model_provider"),
+        (["-cmodel_provider=team"], "-c model_provider"),
+        (["-c=model_provider=team"], "-c model_provider"),
+        (["--search", '--config=model_provider = "team"'], "-c model_provider"),
+    ],
+}
+
+
+@pytest.mark.parametrize(
+    ("family", "args", "named"),
+    [
+        pytest.param(family, args, named, id=" ".join(args))
+        for family, cases in LEAVING.items()
+        for args, named in cases
+    ],
+)
+async def test_arguments_replaced_after_creation_cannot_leave_an_enforced_connection(
+    family: str, args: list[str], named: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = {"labels": _routed(family), "terminal_launch_args": args}
+    stamped = {**session, "labels": {**_routed(family), ENFORCED_FAMILIES_LABEL_KEY: family}}
+    refusal = f"select their own {named}, which .* {family} connection. Start a new session"
+    with pytest.raises(ProjectConnectionError, match=refusal):
+        await _start(family, monkeypatch, stamped, envelope=True)
+    filed = {**FILED, **session}
+    with pytest.raises(ProjectConnectionError, match=refusal):
+        await _start(family, monkeypatch, filed, answers=_project(family))
+
+    not_enforced = _project(family, enforce=False)
+    await _start(family, monkeypatch, filed, answers=not_enforced)
+    await _start(family, monkeypatch, session, answers={})
+
+
+@pytest.mark.parametrize(
+    ("family", "args"),
+    [
+        ("claude", ["--bg", "--remote-control", "team", "--", "--settings", "text"]),
+        ("codex", ["-c", "model=team", "--local-provider", "ollama", "--", "--oss"]),
+        ("codex", ["--model", "team", "-c", 'model_providers.team.name="model_provider"']),
+    ],
+)
+async def test_arguments_that_stay_on_the_connection_start(
+    family: str, args: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    labels = {**_routed(family), ENFORCED_FAMILIES_LABEL_KEY: family}
+    session = {"labels": labels, "terminal_launch_args": args}
+    assert await _start(family, monkeypatch, session, envelope=True) == []
+
+
+@pytest.mark.parametrize("family", FAMILIES)
+@pytest.mark.parametrize(
+    ("session", "answers"),
+    [
+        pytest.param({}, {}, id="in-no-project"),
+        pytest.param(CHILD, {PARENT: {}}, id="sub-agent-in-no-project"),
+        pytest.param(FILED, _project("copilot"), id="another-family-is-enforced"),
+        pytest.param(FILED, {PROJECT: {"config": {}}}, id="none-bound"),
+        pytest.param(FILED, {**OFF, PROJECT: 404}, id="feature-off"),
+        pytest.param(FILED, {PROJECT: 503}, id="never-known-and-not-readable"),
+        pytest.param(
+            FILED, {PROJECT: {"config": {}, "shared": True}}, id="shared-with-the-caller"
+        ),
+    ],
+)
+async def test_a_session_is_left_alone_where_nothing_is_known_to_be_enforced(
+    session: dict[str, Any],
+    answers: dict[str, Any],
+    family: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await _start(family, monkeypatch, session, answers=answers)
+    if not session:
+        await _start(family, monkeypatch, session, envelope=True)
+
+
+@pytest.mark.parametrize("family", FAMILIES)
+@pytest.mark.parametrize("lost", ["project", "envelope"])
+@pytest.mark.parametrize("enforced", [True, False])
+async def test_a_start_that_cannot_read_the_project_follows_what_was_last_known(
+    enforced: bool, lost: str, family: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    known = {**_routed(family), ENFORCED_FAMILIES_LABEL_KEY: family if enforced else ""}
+    await _start(family, monkeypatch, {"labels": known}, envelope=True)
+
+    async def start() -> None:
+        if lost == "project":
+            down = httpx.ConnectError("refused")
+            await _start(family, monkeypatch, FILED, answers={PROJECT: down})
+        else:
+            unknown = {ENFORCED_FAMILIES_LABEL_KEY: "unknown"}
+            await _start(family, monkeypatch, {"labels": unknown}, envelope=True)
+
+    if enforced:
+        with pytest.raises(ProjectConnectionError, match=UNREAD.format(family=family)):
+            await start()
+        # The session was moved out of the project: nothing holds it up any more.
+        await _start(family, monkeypatch, {}, envelope=True)
+    await start()
+
+
+async def test_a_claude_session_that_cannot_be_read_does_not_fall_back_to_the_host_login(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Upstream starts Claude with defaults then, which drops the session's connection too."""
+    unreadable = {f"/v1/sessions/{SESSION}": 503}
+    await _start("claude", monkeypatch, {}, answers=unreadable)
+    known = {**_routed("claude"), ENFORCED_FAMILIES_LABEL_KEY: "claude"}
+    await _start("claude", monkeypatch, {"labels": known}, envelope=True)
+    with pytest.raises(ProjectConnectionError, match=UNREAD.format(family="claude")):
+        await _start("claude", monkeypatch, {}, answers=unreadable)
+
+
+@pytest.mark.parametrize("family", FAMILIES)
+async def test_an_agent_with_its_own_credential_still_starts(
+    family: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    auth = ApiKeyAuth(api_key="sk-fixture-agent")
+    read = await _start(family, monkeypatch, FILED, auth=auth)
+    assert read == [f"/v1/sessions/{SESSION}"]
+    stamped = {"labels": {ENFORCED_FAMILIES_LABEL_KEY: family}}
+    assert await _start(family, monkeypatch, stamped, auth=auth, envelope=True) == []
+
+
+async def test_another_harness_reading_its_session_is_not_checked() -> None:
+    async def snapshot(**_: Any) -> SimpleNamespace:
+        raise AssertionError("no request")
+
+    await project_connection_enforce.check_read_session(SESSION, FILED, snapshot)
