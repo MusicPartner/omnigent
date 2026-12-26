@@ -401,10 +401,14 @@ _LONG = "Get-ChildItem " + "x" * 400 + "; Remove-Item report.txt"
         ("Write", {"command": "Remove-Item x", "content": "hi"}, False),
         ("Bash", {"command": ["x" * 400]}, False),
         ("Write", {"content": "x" * 400}, False),
+        ("apply_patch", "x" * 400, False),
+        # Not JSON, and longer than a card carries: the cut card stays.
+        ("Bash", {"command": _LONG, "at": object()}, False),
+        ("Bash", {"command": "x" * 70_000}, False),
     ],
 )
 def test_a_card_that_cuts_a_command_carries_the_whole_call(
-    tool_name: str, tool_input: dict[str, Any], whole: bool
+    tool_name: str, tool_input: Any, whole: bool
 ) -> None:
     adapter = ExecutorAdapter(executor_factory=lambda: SimpleNamespace())
     card = adapter._permission_card(tool_name, tool_input).model_dump()

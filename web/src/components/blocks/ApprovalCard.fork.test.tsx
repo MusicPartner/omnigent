@@ -64,6 +64,7 @@ describe("ApprovalCard — a preview the server cut", () => {
     ["bare JSON", JSON.stringify({ command: COMMAND }).slice(0, 1024)],
     ["free text of exactly the cap", "y".repeat(1024)],
     ["a marked cut", `${"y".repeat(1024)} [truncated]`],
+    ["an agent's own title", `Run (all) tests(${JSON.stringify({ text: COMMAND }).slice(0, 300)})`],
   ])("says so for %s", (_label, contentPreview) => {
     render(<ApprovalCard {...props} contentPreview={contentPreview} />);
 
@@ -84,7 +85,7 @@ describe("ApprovalCard — a preview the server cut", () => {
     expect(screen.queryByTestId("approval-card-preview-cut")).toBeNull();
   });
 
-  it.each(["powershell", "PowerShell", "bash"])(
+  it.each(["powershell", "PowerShell", "bash", "Run the tests"])(
     "shows the whole %s command when the request carries the input",
     (tool) => {
       renderStreamed({
@@ -99,16 +100,16 @@ describe("ApprovalCard — a preview the server cut", () => {
     },
   );
 
-  it("keeps the preview of an uncut call that carries its input", () => {
-    const input = { command: "Get-Date" };
+  it("shows the command of an uncut call that carries its input, and its other fields", () => {
+    const input = { command: "Get-Date", description: "Read the clock" };
     renderStreamed({
       tool_name: "powershell",
       tool_input: input,
       content_preview: `powershell(${JSON.stringify(input)})`,
     });
 
-    expect(screen.queryByTestId("approval-card-command")).toBeNull();
-    expect(screen.getByText(/"command": "Get-Date"/)).toBeInTheDocument();
+    expect(screen.getByTestId("approval-card-command").textContent).toBe("Get-Date");
+    expect(screen.getByText("Read the clock")).toBeInTheDocument();
   });
 
   it("says so while Kiro has yet to confirm the answer", () => {
