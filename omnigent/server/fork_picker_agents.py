@@ -15,20 +15,16 @@ from __future__ import annotations
 import asyncio
 import functools
 import logging
-import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from omnigent.acp_builtin_agents import builtin_acp_harness
+from omnigent.acp_builtin_agents import builtin_acp_harness, is_acp_slug
 
 _logger = logging.getLogger(__name__)
 
 COPILOT_AGENT_NAME = "copilot"
 _ACP_PREFIX = "acp:"
-# What ``slugify`` can produce, bounded so a host cannot mint absurd names.
-_SLUG_PATTERN = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
-_MAX_SLUG_LENGTH = 48
 
 
 @dataclass
@@ -72,7 +68,7 @@ def advertised_acp_slugs(configured_harnesses: Mapping[str, object] | None) -> l
         if not isinstance(key, str) or not key.startswith(_ACP_PREFIX):
             continue
         slug = key[len(_ACP_PREFIX) :]
-        if len(slug) <= _MAX_SLUG_LENGTH and _SLUG_PATTERN.fullmatch(slug):
+        if is_acp_slug(slug):
             slugs.add(slug)
     return sorted(slugs)
 

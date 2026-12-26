@@ -218,7 +218,7 @@ def test_the_built_in_agent_starts_the_installed_cli(
 
 
 def test_an_entry_in_the_config_wins(windows: None, monkeypatch: pytest.MonkeyPatch) -> None:
-    entry = {"name": "Mine", "command": "/opt/mine/copilot --acp"}
+    entry = {"name": "Copilot CLI", "command": "/opt/mine/copilot --acp"}
     _config(monkeypatch, {**entry, "workspace_file_mentions": False})
     _cli(monkeypatch, "C:/copilot.exe")
     monkeypatch.setattr(fork_acp_readiness, "resolve_cli_binary", lambda name, **_kw: None)

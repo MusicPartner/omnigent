@@ -251,7 +251,7 @@ async def test_live_effort_updates_keep_the_picker_model_scope(monkeypatch, cura
 
 @pytest.mark.parametrize(
     ("harness", "session"),
-    [("acp:copilot-cli-review", "acp:copilot-cli"), ("acp:other", "acp")],
+    [("acp:copilot-cli--review", "acp:copilot-cli"), ("acp:other", "acp")],
 )
 def test_a_copilot_entry_with_other_arguments_is_a_copilot_session(
     harness: str, session: str
