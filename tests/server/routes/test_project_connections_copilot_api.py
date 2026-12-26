@@ -2,14 +2,31 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from typing import Any
+
+import httpx
+import pytest
 from fastapi import FastAPI
 
+from omnigent._fork import project_connection_copilot
 from omnigent.managed_connections import ManagedConnections
+from omnigent.project_connections import ProjectConnectionError
+from omnigent.stores.conversation_store.sqlalchemy_store import SqlAlchemyConversationStore
+from tests._helpers.managed_route import routed_labels
+from tests.runner.test_fork_copilot_native_launch import start  # noqa: F401 - fixture
+from tests.runner.test_fork_native_connection_launch import CASES, _serve
 from tests.server.routes.test_managed_connections_api import (  # noqa: F401 - fixture
     BODY,
     KEY,
     _as,
     app_and_service,
+)
+from tests.server.routes.test_project_connections_gates import (  # noqa: F401 - fixture
+    AGENT_ID,
+    CID,
+    _stored_project,
+    make_client,
 )
 
 
@@ -46,3 +63,42 @@ async def test_a_project_binds_a_copilot_connection_and_only_a_managed_one(
             json={"source": "managed", "connection_id": connection},
         )
         assert claude.status_code == 400
+
+
+@pytest.mark.parametrize("enforce", [True, False])
+async def test_arguments_patched_into_a_session_are_checked_when_it_starts(
+    enforce: bool,
+    make_client: Callable[[str, bool], httpx.AsyncClient],  # noqa: F811
+    start: Callable[..., Any],  # noqa: F811
+    db_uri: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fetch = _serve(CASES["enforced"], monkeypatch, [])
+    monkeypatch.setattr(project_connection_copilot, "fetch_managed_connection", fetch)
+    binding = {"source": "managed", "connection_id": CID, "enforce": enforce}
+
+    async with make_client("project_connections", False) as client:
+        project = _stored_project(db_uri, {"connections": {"copilot": binding}})
+        session = SqlAlchemyConversationStore(db_uri).create_conversation(
+            agent_id=AGENT_ID, project_id=project, labels=routed_labels("copilot+isolated", CID)
+        )
+
+        async def launch(launch_args: list[str]) -> Any:
+            path = f"/v1/sessions/{session.id}"
+            patched = await client.patch(path, json={"terminal_launch_args": launch_args})
+            assert patched.status_code == 200, patched.text
+            stored = (await client.get(path)).json()
+            served = ("/v1/info", f"/v1/projects/{project}")
+            return await start(
+                labels=stored["labels"],
+                launch_args=stored["terminal_launch_args"],
+                project_id=stored["project_id"],
+                answers={path: (await client.get(path)).json() for path in served},
+            )
+
+        assert "--banner" in (await launch(["--banner"])).args
+        if enforce:
+            with pytest.raises(ProjectConnectionError, match="select their own --connect"):
+                await launch(["--connect", "task-1"])
+        else:
+            assert "--connect" in (await launch(["--connect", "task-1"])).args

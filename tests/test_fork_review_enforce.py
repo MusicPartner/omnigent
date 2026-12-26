@@ -60,6 +60,8 @@ def test_an_alias_is_routed_like_its_canonical_harness(family: str, harness: str
         ("copilot-native", ["--resume=task-1"], "--resume"),
         ("copilot-native", ["-r", "task-1"], "-r"),
         ("copilot-native", ["-rtask-1"], "-r"),
+        ("copilot-native", ["-sr", "task-1"], "-r"),
+        ("copilot-native", ["-ssrtask-1"], "-r"),
         ("copilot-native", ["--session-id", "task-1"], "--session-id"),
         ("copilot-native", ["--auth-token-env=OTHER_LOGIN"], "--auth-token-env"),
         ("copilot-native", ["--config-dir", "other"], "--config-dir"),
