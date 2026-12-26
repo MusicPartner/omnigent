@@ -194,10 +194,15 @@ async def test_without_the_sdk_the_cli_lists_the_models_of_copilot_native_only(
     from omnigent.inner.acp_executor import AcpAgentConfig
 
     asked: list[str] = []
+    users: list[str | None] = []
     name = "copilot.exe"
+    monkeypatch.setattr(copilot_cli_login, "copilot_cli_login_user", lambda: "someone")
 
-    async def cli_rows(_harness: str, config: AcpAgentConfig) -> list[dict[str, object]]:
+    async def cli_rows(
+        _harness: str, config: AcpAgentConfig, *, user: str | None
+    ) -> list[dict[str, object]]:
         asked.append(config.command)
+        users.append(user)
         return [{"id": "gpt-5-mini", "model": "gpt-5-mini", "displayName": "GPT-5 mini"}]
 
     monkeypatch.delitem(sys.modules, "copilot")
@@ -215,9 +220,48 @@ async def test_without_the_sdk_the_cli_lists_the_models_of_copilot_native_only(
     )
     assert headless.status == "failed"
     assert asked == ["copilot.exe --acp --no-auto-update"]
-    name = "my-copilot.exe"
-    assert await copilot_models._cli_model_rows() is None
-    assert len(asked) == 1
+    assert users == ["someone"]
+    _cleanup_host(host)
+
+
+@pytest.mark.parametrize(
+    ("program", "reason"),
+    [
+        (None, "program was not found"),
+        ("my-copilot.exe", "not called 'copilot'"),
+        ("copilot.exe", "may not be signed in"),
+    ],
+    ids=["no-program", "other-name", "no-answer"],
+)
+async def test_without_the_sdk_copilot_native_says_why_it_has_no_models(
+    monkeypatch: pytest.MonkeyPatch, program: str | None, reason: str
+) -> None:
+    import click
+
+    from omnigent.harnesses.copilot_native import main as copilot_native
+    from omnigent.inner import acp_models
+
+    probed: list[object] = []
+
+    def resolve() -> str:
+        if program is None:
+            raise click.ClickException("not installed")
+        return program
+
+    async def no_rows(_harness: str, config: object, **_options: object) -> None:
+        probed.append(config)
+
+    monkeypatch.delitem(sys.modules, "copilot")
+    monkeypatch.setattr(copilot_models.importlib.util, "find_spec", lambda _name: None)
+    monkeypatch.setattr(acp_models, "acp_model_rows", no_rows)
+    monkeypatch.setattr(copilot_native, "resolve_copilot_executable", resolve)
+    host = _make_host_process()
+    result = await host._handle_model_options(
+        HostModelOptionsFrame(request_id="r1", harness="copilot-native")
+    )
+    assert result.status == "failed"
+    assert reason in (result.error or "")
+    assert len(probed) == (program == "copilot.exe")
     _cleanup_host(host)
 
 

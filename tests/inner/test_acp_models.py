@@ -132,6 +132,33 @@ async def test_failure_and_timeout_back_off(
     assert "hang-key" in acp_models._recent_failures
 
 
+async def test_a_new_program_or_another_user_asks_the_agent_again(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    program = tmp_path / "copilot.exe"
+    program.write_text("one")
+    user = "first"
+    probed: list[str] = []
+
+    async def probe(_config: AcpAgentConfig) -> list[dict[str, object]]:
+        probed.append(user)
+        return [{"id": user, "model": user, "displayName": user}]
+
+    monkeypatch.setattr(acp_models, "_probe", probe)
+    config = AcpAgentConfig(command=f"{program} --acp")
+
+    async def listed() -> list[str]:
+        rows = await acp_models.acp_model_rows("copilot-native", config, user=user)
+        return [str(row["id"]) for row in rows or []]
+
+    assert await listed() == await listed() == ["first"]
+    user = "second"
+    assert await listed() == ["second"]
+    program.write_text("an update")
+    assert await listed() == ["second"]
+    assert probed == ["first", "second", "second"]
+
+
 async def test_second_call_is_served_from_the_catalog(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
