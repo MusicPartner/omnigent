@@ -10,7 +10,7 @@ import string
 from pathlib import Path
 from typing import Any
 
-from omnigent._fork.patches import Patch, register, replaces_upstream
+from omnigent._fork.patches import Patch, passthrough, register, replaces_upstream
 
 _APP_SERVER = "omnigent.harnesses.codex_native.app_server"
 _EXECUTOR = "omnigent.inner.codex_executor"
@@ -48,7 +48,7 @@ def _layer_trusted(original: Any, module: Any) -> Any:
     first in sort order.
     """
     if os.name != "nt":
-        return original
+        return passthrough(original)
     fold = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
 
     def trusted(projects: Any, *candidates: Path | None) -> bool:
