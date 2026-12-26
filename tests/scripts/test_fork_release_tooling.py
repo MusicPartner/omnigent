@@ -85,6 +85,7 @@ def test_both_platforms_run_the_generated_list() -> None:
 
 def test_every_windows_test_file_runs_in_exactly_one_part() -> None:
     jobs = _load_workflow()["jobs"]
+    safe_script = (ROOT / "scripts" / "windows_safe_pytest.ps1").read_text(encoding="utf-8")
     listed = [
         *_fork_tests.fork_test_files(ROOT, _fork_tests.UPSTREAM_RELEASE),
         *_fork_tests.UPSTREAM_TESTS,
@@ -124,6 +125,9 @@ def test_every_windows_test_file_runs_in_exactly_one_part() -> None:
         assert sorted(run) == sorted(files)
         step = next(step for step in jobs[job]["steps"] if step["name"] == name)
         assert command in step["run"]
+        script = safe_script if job == "windows-seams" else step["run"]
+        assert '"@$testList"' in script
+    assert 'fork-test-files.py --shard "$Shard/$Shards" |' in safe_script
 
 
 def test_a_part_that_does_not_exist_is_refused() -> None:
