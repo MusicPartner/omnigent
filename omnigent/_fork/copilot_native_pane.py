@@ -35,9 +35,9 @@ _ENDS_WITH_MENTION = re.compile(r"[@#]\S*\s*\Z")
 # "!" runs a shell command that no hook reports, and "&" hands the prompt to GitHub's cloud
 # agent. Copilot ignores blanks in front of both, but not the mark; the paste drops controls.
 _NOT_FOR_THE_MODEL = re.compile(r"[\s\x00-\x1f]*[!&]")
-# A "!" at an empty composer also switches to shell mode, which the status line names
-# "Shell" or, in older releases, "shell".
-_SHELL_MODE = re.compile(r"(?:^|· )[Ss]hell(?: ·|\s{2}|$)")
+# A "!" typed at an empty composer opens a mode in which any text runs as such a command.
+# Backspace at the start of the text ends it and changes nothing else, in every other mode too.
+_END_SHELL_MODE = ("C-Home", "BSpace", "C-End")
 
 
 def _last_lines(pane: str, count: int) -> list[str]:
@@ -46,10 +46,6 @@ def _last_lines(pane: str, count: int) -> list[str]:
 
 def _turn_open(pane: str) -> bool:
     return any(_INTERRUPT_HINT in line for line in _last_lines(pane, 1))
-
-
-def _in_shell_mode(pane: str) -> bool:
-    return any(_SHELL_MODE.search(line) for line in _last_lines(pane, 1))
 
 
 def _composer_on_screen(pane: str) -> bool:
@@ -176,39 +172,16 @@ def _type_only_into_the_composer(original: Callable[..., Any], module: Any) -> A
             time.sleep(module._POLL_INTERVAL_S)
         return waited
 
-    def leave_shell_mode(socket_path: str, tmux_target: str) -> None:
-        """Leave the mode in which the message would run as a command past the policies."""
-        deadline = time.monotonic() + module._TMUX_READY_TIMEOUT_S
-        while _in_shell_mode(module._capture_pane(socket_path, tmux_target)):
-            if time.monotonic() >= deadline:
-                raise RuntimeError(
-                    "Your message was not sent: Copilot's terminal is in shell mode. "
-                    "Leave that mode there, then send the message again."
-                )
-            # Backspace leaves the mode once the composer is empty; each round clears a line.
-            for key in ("C-a", "C-k", "BSpace"):
-                run_tmux(socket_path, "send-keys", "-t", tmux_target, key)
-            time.sleep(module._POLL_INTERVAL_S)
-
     @functools.wraps(original)
     def run_tmux(socket_path: str, *args: str) -> None:
         content = getattr(_delivery, "content", None)
         if content is not None and args[0] in ("send-keys", "paste-buffer"):
             tmux_target = args[args.index("-t") + 1]
             waited = wait_for_composer(socket_path, tmux_target)
-            if args[0] == "paste-buffer":
-                # Here and not before the typing: a question can hide the mode until now.
-                leave_shell_mode(socket_path, tmux_target)
-            if args[-1] == "Enter" and _in_shell_mode(
-                module._capture_pane(socket_path, tmux_target)
-            ):
-                # A "!" came just before the paste. The mode ends only with an empty composer,
-                # so nothing of the message stays for a later one.
-                leave_shell_mode(socket_path, tmux_target)
-                raise RuntimeError(
-                    "Your message was not sent: shell mode was opened in Copilot's terminal "
-                    "while it was typed. Send the message again."
-                )
+            if args[-1] == "Enter":
+                # Without a look at the screen: a narrow one does not always name the mode.
+                original(socket_path, "send-keys", "-t", tmux_target, *_END_SHELL_MODE)
+                waited = wait_for_composer(socket_path, tmux_target) or waited
             if waited and args[-1] == "Enter":
                 # The question may have taken the paste; the composer must show it.
                 needle = module._submit_needle(content)
@@ -294,7 +267,8 @@ register(
         "_run_tmux",
         _type_only_into_the_composer,
         "9b1022602ba0227f",
-        "never type a message into a question, where Enter approves a command, or into shell mode",
+        "never type a message into a question, where Enter approves a command; "
+        "end shell mode before a message is submitted",
         layer=1,
     )
 )
