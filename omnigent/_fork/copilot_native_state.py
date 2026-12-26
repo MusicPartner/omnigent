@@ -218,6 +218,22 @@ def wrap_read_new_forward_events(original: Callable[..., Any], module: Any) -> C
     return read
 
 
+def wrap_write_state(
+    original: Callable[[Path, _ForwardState], bool], module: Any
+) -> Callable[[Path, _ForwardState], bool]:
+    """Leave a file that holds *state* already: an idle mirror saves at every poll."""
+
+    @functools.wraps(original)
+    def write(bridge_dir: Path, state: _ForwardState) -> bool:
+        kept = replace(state, seen_uuids=(state.seen_uuids or [])[-module._DEDUP_WINDOW :])
+        # A missing file reads as an empty state.
+        if (bridge_dir / module._STATE_FILE).exists() and module._read_state(bridge_dir) == kept:
+            return True
+        return original(bridge_dir, state)
+
+    return write
+
+
 def wrap_clear_copilot_bridge_state(
     original: Callable[..., None], module: Any
 ) -> Callable[..., None]:
@@ -284,6 +300,15 @@ register(
         wrap_read_new_forward_events,
         "942e4e34e649ccb7",
         "find the place in a recording that shrank or was resumed, and report whole turns",
+    )
+)
+register(
+    Patch(
+        _FORWARDER,
+        "_write_state",
+        wrap_write_state,
+        "b5461a2ce0e27327",
+        "do not rewrite the position file of an idle mirror",
     )
 )
 register(

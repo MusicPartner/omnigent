@@ -12,6 +12,7 @@ import json
 import os
 import shutil
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -357,6 +358,39 @@ def test_a_relaunch_of_a_long_chat_posts_nothing(mirror: _Mirror) -> None:
     )
 
     assert mirror.launch(records) == []
+
+
+@pytest.mark.parametrize(
+    ("changes", "removed", "written"),
+    [
+        pytest.param({}, False, False, id="unchanged"),
+        pytest.param({}, True, True, id="file-missing"),
+        pytest.param({"offset": 8}, False, True, id="moved"),
+        pytest.param({"input_tokens": 1}, False, True, id="counted"),
+    ],
+)
+def test_the_position_file_is_written_only_to_change_it(
+    tmp_path: Path, changes: dict[str, int], removed: bool, written: bool
+) -> None:
+    # More ids than the file keeps, as a long chat holds them in memory.
+    ids = [f"id-{at}" for at in range(forwarder._DEDUP_WINDOW + 1)]
+    state = forwarder._ForwardState(offset=7, seen_uuids=ids)
+    path = tmp_path / forwarder._STATE_FILE
+    assert forwarder._write_state(tmp_path, state)
+    os.utime(path, (0, 0))
+    if removed:
+        path.unlink()
+
+    assert forwarder._write_state(tmp_path, replace(state, **changes))
+
+    assert (path.stat().st_mtime != 0) is written
+    assert forwarder._read_state(tmp_path) == replace(state, seen_uuids=ids[1:], **changes)
+
+
+def test_an_empty_position_is_written_where_there_is_no_file(tmp_path: Path) -> None:
+    assert forwarder._write_state(tmp_path, forwarder._ForwardState(seen_uuids=[]))
+
+    assert (tmp_path / forwarder._STATE_FILE).exists()
 
 
 @pytest.mark.parametrize("cut_to_nothing_first", [False, True])
