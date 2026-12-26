@@ -28,6 +28,7 @@ import {
 import { useComposerConfigCycleHotkeys } from "@/hooks/useComposerConfigCycleHotkeys";
 import { buildFusionSections } from "@/components/composer/fusionSections";
 import { fusionOption, isFusionModelUid } from "@/lib/devinFusion";
+import { effortHeader } from "@/lib/forkCopilotNativeModel";
 import {
   compactModelTriggerLabel,
   formatStatusEffortLabel,
@@ -187,7 +188,7 @@ export const SessionHarnessPicker = memo(function SessionHarnessPicker({
     sessionId,
     harnessLabel,
     showModels,
-    showEffort,
+    showEffort: showEffort && modelPickerKind !== "copilot",
     codexModelOptions,
     effectiveModel,
     modelLabel: modelSummary,
@@ -197,7 +198,7 @@ export const SessionHarnessPicker = memo(function SessionHarnessPicker({
     showModels,
     showEffort,
   });
-  const effortLabel = showEffort && !routingOn ? formatStatusEffortLabel(selectedEffort) : null;
+  const effortLabel = summary.find((row) => row.label === "Effort")?.value ?? null;
   const label = routingOn
     ? SMART_ROUTING_LABEL
     : modelLabelLoading
@@ -348,7 +349,7 @@ export const SessionHarnessPicker = memo(function SessionHarnessPicker({
     onSelect: (effort: string) => void,
   ): ComposerConfigSection => ({
     testId: "composer-agent-efforts",
-    header: modelPickerKind === "pi" ? "Thinking level" : "Effort",
+    header: modelPickerKind === "pi" ? "Thinking level" : effortHeader(modelPickerKind),
     choices: levels.map((effort) => ({
       key: effort,
       label: formatStatusEffortLabel(effort) ?? effort,
@@ -382,7 +383,7 @@ export const SessionHarnessPicker = memo(function SessionHarnessPicker({
   const cycleModel = staged?.model ? staged.model.id : pickerSelectedModel;
   const cycleRoutingOn = routingOn && staged?.model === undefined;
   const cycleEffortLevels =
-    modelPickerKind === "codex" || modelPickerKind === "devin"
+    modelPickerKind === "codex" || modelPickerKind === "devin" || modelPickerKind === "copilot"
       ? codexEffortLevelsForModel(codexModelOptions, cycleModel)
       : availableEfforts;
   const stageModel = (
@@ -753,7 +754,7 @@ function useResolvedComposerModel(
       ? modelPickerKind === "cursor" || modelPickerKind === "kiro"
         ? sessionModelOverride
         : ["opencode", "pi", "devin", "copilot"].includes(modelPickerKind ?? "")
-          ? (sessionModelOverride ?? llmModel)
+          ? (modelPickerKind === "copilot" && llmModel) || (sessionModelOverride ?? llmModel)
           : null
       : isReportedModelPicker
         ? llmModel

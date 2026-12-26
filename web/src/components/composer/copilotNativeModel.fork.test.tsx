@@ -1,13 +1,15 @@
-// The model control of a running native Copilot session: its list, its label and a refused change.
+// The model and effort controls of a running native Copilot session: lists, label and notices.
+import { QueryClient } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useRef, useState } from "react";
+import { toast } from "sonner";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type * as AgentLabels from "@/lib/agentLabels";
 import { forkTargetCarriesHistory } from "@/lib/forkHarness";
 import type * as SessionsApi from "@/lib/sessionsApi";
 import type { NativeModelOption, Session } from "@/lib/types";
-import { useChatStore, type ConversationState } from "@/store/chatStore";
+import { initChatStore, useChatStore, type ConversationState } from "@/store/chatStore";
 import { conversationRegistry } from "@/store/conversationRegistry";
 import { SessionHarnessPicker } from "./SessionHarnessPicker";
 import { useSessionPickerInputs } from "./sessionPickerInputs";
@@ -26,9 +28,14 @@ const HOST_MODELS: NativeModelOption[] = [
     id: "model-large",
     displayName: "Large",
     isDefault: true,
-    supportedReasoningEfforts: [{ reasoningEffort: "high" }],
+    supportedReasoningEfforts: [{ reasoningEffort: "low" }, { reasoningEffort: "high" }],
   },
   { id: "model-small", displayName: "Small", supportedReasoningEfforts: [] },
+  {
+    id: "model-mini",
+    displayName: "Mini",
+    supportedReasoningEfforts: [{ reasoningEffort: "low" }],
+  },
 ];
 vi.mock("@/hooks/useHosts", () => ({
   useHosts: () => ({ data: undefined }),
@@ -37,10 +44,12 @@ vi.mock("@/hooks/useHosts", () => ({
     return { data: harness === "copilot-native" ? HOST_MODELS : undefined };
   },
 }));
+// What `/v1/harnesses` declares; an older server declares nothing for native Copilot.
+const catalog = vi.hoisted(() => ({ effortFamilies: {} as Record<string, string> }));
 vi.mock("@/lib/agentLabels", async (importOriginal) => ({
   ...(await importOriginal<typeof AgentLabels>()),
   useBrainHarnessLabels: () => ({}),
-  useHarnessEffortFamilies: () => ({}),
+  useHarnessEffortFamilies: () => catalog.effortFamilies,
   useAcpHarnessIds: () => new Set<string>(),
 }));
 
@@ -56,7 +65,9 @@ const SESSION = {
 const initialState = useChatStore.getState();
 
 beforeEach(() => {
+  catalog.effortFamilies = { "copilot-native": "copilot-acp" };
   api.updateSession.mockImplementation(async (_id, change) => ({
+    harness: "copilot-native",
     modelOverride: change.modelOverride ?? null,
     reasoningEffort: change.reasoningEffort ?? null,
   }));
@@ -67,14 +78,15 @@ afterEach(() => {
   conversationRegistry.clear();
   useChatStore.setState(initialState, true);
   api.updateSession.mockReset();
+  vi.restoreAllMocks();
 });
 
-function Picker() {
+function Picker({ sessionId }: { sessionId: string | undefined }) {
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
-  const inputs = useSessionPickerInputs(SESSION.id, SESSION);
+  const inputs = useSessionPickerInputs(sessionId, SESSION);
   const props = useSessionHarnessPickerProps({
-    sessionId: SESSION.id,
+    sessionId,
     hostId: "host-1",
     inputs,
     agentName: SESSION.agentName,
@@ -91,80 +103,158 @@ function Picker() {
   return <SessionHarnessPicker {...props} busy={busy} busyRef={busyRef} setBusy={setBusy} />;
 }
 
-function openModels(state: Partial<ConversationState>) {
+function renderPicker(state: Partial<ConversationState>, sessionId: string | undefined) {
+  const client = new QueryClient();
+  client.setQueryData(["session", SESSION.id], SESSION);
+  client.setQueryData(["harness-labels"], { effortFamilies: catalog.effortFamilies });
+  initChatStore(client);
   const entry = conversationRegistry.acquire(SESSION.id);
-  entry.setState({
-    sessionHarness: "copilot-native",
-    nativeVendorOwnsModel: true,
-    ...state,
-  });
+  entry.setState({ sessionHarness: "copilot-native", nativeVendorOwnsModel: true, ...state });
   render(
     <TooltipProvider>
-      <Picker />
+      <Picker sessionId={sessionId} />
     </TooltipProvider>,
   );
+  return entry;
+}
+
+function openModels(state: Partial<ConversationState>) {
+  const entry = renderPicker(state, SESSION.id);
   fireEvent.keyDown(screen.getByTestId("composer-config-gear"), { key: "ArrowDown" });
   fireEvent.click(screen.getByTestId("composer-agent-edit"));
   return entry;
 }
 
 const row = (id: string) => screen.getByTestId(`composer-agent-model-${id}`);
+const effortRow = (level: string) => screen.getByTestId(`composer-agent-effort-${level}`);
+const efforts = () => screen.queryByTestId("composer-agent-efforts")?.textContent ?? null;
 const summary = () => screen.getByTestId("composer-agent-model-summary");
+const chip = () => screen.getByTestId("composer-config-gear");
+const NEXT_START = "Effort (when the terminal next starts)";
 
-it("lists the host's models and offers neither an effort nor a reset", () => {
+it("lists the host's models and offers the effort for the next start, never as current", () => {
   openModels({ llmModel: "model-large", sessionReasoningEffort: "high" });
 
   expect(hostProbe.harness).toBe("copilot-native");
   expect(row("model-large")).toHaveTextContent("Large");
   expect(row("model-small")).toHaveTextContent("Small");
-  expect(summary()).toHaveTextContent("Large");
-  expect(screen.queryByTestId("composer-agent-effort-high")).toBeNull();
+  expect(efforts()).toBe(`${NEXT_START}LowHigh`);
+  expect(effortRow("high")).toHaveAttribute("aria-checked", "true");
+  expect(chip()).toHaveTextContent("Large");
+  expect(chip()).not.toHaveTextContent("High");
   expect(screen.queryByTestId("composer-agent-model-default")).toBeNull();
 });
 
+it("offers no effort where the server declares none for native Copilot", () => {
+  catalog.effortFamilies = {};
+  openModels({ llmModel: "model-large" });
+
+  expect(efforts()).toBeNull();
+});
+
 it.each([
-  { name: "nothing reported yet", state: {}, shown: "Default", current: null },
+  {
+    name: "nothing reported yet",
+    state: {},
+    shown: "Default",
+    onChip: "GitHub Copilot",
+    checked: null,
+    levels: "LowHigh",
+  },
+  {
+    name: "a pick before the first answer",
+    state: { sessionModelOverride: "model-mini" },
+    shown: "Mini",
+    checked: "model-mini",
+    levels: "Low",
+  },
   {
     name: "a model the list lacks",
     state: { llmModel: "model-other" },
     shown: "model-other",
-    current: "model-other",
+    checked: "model-other",
+    levels: null,
   },
   {
-    name: "a pick ahead of the answering model",
-    state: { sessionModelOverride: "model-small", llmModel: "model-large" },
-    shown: "Small",
-    current: null,
+    name: "another model than the pick answers",
+    state: { sessionModelOverride: "model-mini", llmModel: "model-large" },
+    shown: "Large",
+    checked: "model-mini",
+    levels: "Low",
   },
-])("names the current model: $name", ({ state, shown, current }) => {
+])("labels the answering model and checks the pick: $name", (current) => {
+  const { state, shown, onChip = shown, checked, levels } = current;
   openModels(state);
 
   expect(summary()).toHaveTextContent(shown);
-  const unknown = document.querySelector('[data-model-id="model-other"]');
-  expect(unknown?.getAttribute("data-model-id") ?? null).toBe(current);
+  expect(chip()).toHaveTextContent(onChip);
+  const marked = document.querySelector('[data-model-id][aria-checked="true"]');
+  expect(marked?.getAttribute("data-model-id") ?? null).toBe(checked);
+  // The next start launches the picked model, so its levels are the ones offered.
+  expect(efforts()).toBe(levels && `${NEXT_START}${levels}`);
 });
 
-it("saves a pick and clears an effort the new model does not offer", async () => {
+it.each([
+  {
+    pick: () => row("model-mini"),
+    change: { modelOverride: "model-mini" },
+    notice: "use model-mini with your next message",
+  },
+  {
+    pick: () => effortRow("high"),
+    change: { reasoningEffort: "high" },
+    notice: "use high effort when its terminal next starts",
+  },
+])("saves a pick and says when it applies: $notice", async ({ pick, change, notice }) => {
+  const info = vi.spyOn(toast, "info");
+  const entry = openModels({ llmModel: "model-large" });
+
+  await act(async () => fireEvent.click(pick()));
+
+  await waitFor(() => expect(info).toHaveBeenCalledWith(expect.stringContaining(notice)));
+  expect(info).toHaveBeenCalledTimes(1);
+  expect(api.updateSession).toHaveBeenCalledWith(SESSION.id, change);
+  expect(chip()).toHaveTextContent("Large");
+  // A pending change would hold back the message that is to carry it.
+  expect(entry.getState().pendingModelChange).toBeNull();
+});
+
+it("clears a saved effort that the new model does not offer", async () => {
   const entry = openModels({ llmModel: "model-large", sessionReasoningEffort: "high" });
 
   await act(async () => fireEvent.click(row("model-small")));
 
-  await waitFor(() => expect(entry.getState().sessionReasoningEffort).toBeNull());
-  expect(api.updateSession).toHaveBeenNthCalledWith(1, SESSION.id, {
-    modelOverride: "model-small",
-  });
+  await waitFor(() =>
+    expect(api.updateSession).toHaveBeenCalledWith(SESSION.id, { reasoningEffort: null }),
+  );
+  expect(entry.getState().sessionReasoningEffort).toBeNull();
   expect(entry.getState().sessionModelOverride).toBe("model-small");
-  expect(entry.getState().pendingModelChange).toBeNull();
 });
 
-it("goes back to the previous model when the change is refused", async () => {
+it("cycles the efforts of the model being staged", () => {
+  useChatStore.setState({ conversationId: SESSION.id });
+  renderPicker({ sessionModelOverride: "model-large" }, undefined);
+  const press = (code: string) =>
+    act(() => void fireEvent.keyDown(window, { code, ctrlKey: true, altKey: true }));
+
+  press("KeyM");
+  press("KeyM");
+  press("KeyE");
+
+  expect(effortRow("low")).toHaveAttribute("aria-checked", "true");
+  expect(screen.queryByTestId("composer-agent-effort-high")).toBeNull();
+});
+
+it("goes back to the previous model, without a notice, when the change is refused", async () => {
+  const info = vi.spyOn(toast, "info");
   api.updateSession.mockRejectedValue(new Error("refused"));
   const entry = openModels({ sessionModelOverride: "model-large" });
 
   await act(async () => fireEvent.click(row("model-small")));
 
   await waitFor(() => expect(entry.getState().sessionModelOverride).toBe("model-large"));
-  expect(screen.getByTestId("composer-config-gear")).toHaveTextContent("Large");
+  expect(chip()).toHaveTextContent("Large");
+  expect(info).not.toHaveBeenCalled();
 });
 
 it("is a fork target that keeps the history", () => {

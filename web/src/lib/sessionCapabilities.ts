@@ -102,7 +102,7 @@ export function supportsEffortControl(
   // its harness family has a ladder; a missing session stays fail-closed.
   return (
     session != null &&
-    wrapper == null &&
+    (wrapper == null || effortFamily === COPILOT_ACP_EFFORT_FAMILY) &&
     session.parentSessionId == null &&
     (effortFamily === COPILOT_ACP_EFFORT_FAMILY || effortLevelsForFamily(effortFamily).length > 0)
   );
