@@ -35,6 +35,7 @@ from omnigent.server.connection_session_sweep import (
     SweepResult,
     apply_connection_change,
     rebind_waiting_sessions,
+    replace_sessions_without_connection,
     sessions_on_connection,
 )
 from omnigent.server.session_orchestration import require_named_source_private
@@ -55,13 +56,12 @@ def _require_bindable(
         raise ProjectConnectionError(f"The managed connection does not allow {family} sessions")
 
 
-def _managed_binding(config: dict[str, Any] | None, family: str) -> ProjectConnection | None:
-    """The managed binding *config* has for *family*, or ``None``."""
+def _binding(config: dict[str, Any] | None, family: str) -> ProjectConnection | None:
+    """The binding *config* has for *family*, or ``None``."""
     try:
-        binding = connections_from_config(config).get(family)
+        return connections_from_config(config).get(family)
     except ProjectConnectionError:
         return None
-    return binding if binding is not None and binding.managed else None
 
 
 async def sweep_dropped_binding(
@@ -76,7 +76,8 @@ async def sweep_dropped_binding(
 ) -> SweepResult | None:
     """Restart or stop the sessions of a managed binding a change removed or replaced.
 
-    A new managed binding takes over the sessions that lost theirs earlier.
+    A new managed binding takes over the sessions that lost theirs earlier. When the family
+    becomes enforced, terminal sessions that run without the connection are marked too.
 
     :param old_config: The project's config before the change.
     :param family: The harness family whose binding changed.
@@ -85,8 +86,10 @@ async def sweep_dropped_binding(
     """
     if conversation_store is None:
         return None
-    dropped = _managed_binding(old_config, family)
-    if dropped is None:
+    dropped = _binding(old_config, family)
+    if new is not None and new.enforce and not (dropped is not None and dropped.enforce):
+        await replace_sessions_without_connection(conversation_store, project_id, family)
+    if dropped is None or not dropped.managed:
         if new is not None and new.managed:
             await rebind_waiting_sessions(conversation_store, project_store, project_id, family)
         return None
