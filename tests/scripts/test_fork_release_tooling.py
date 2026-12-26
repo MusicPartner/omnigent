@@ -75,7 +75,7 @@ def test_both_platforms_run_the_generated_list() -> None:
     safe_script = (ROOT / "scripts" / "windows_safe_pytest.ps1").read_text(encoding="utf-8")
     assert "fork-test-files.py" in safe_script
     for job, name, command in (
-        ("focused-linux", "Focused integration tests", "fork-test-files.py"),
+        ("fork-tests-linux", "Fork tests", "fork-test-files.py"),
         ("windows-seams", "Upstream-compatibility seam regressions", "windows_safe_pytest.ps1"),
     ):
         steps = {step["name"]: step for step in jobs[job]["steps"]}
