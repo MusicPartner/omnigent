@@ -4,7 +4,6 @@ import pytest
 
 from omnigent.harness_aliases import NATIVE_HARNESSES
 from omnigent.harness_availability import CODEX_CANONICAL_HARNESSES
-from omnigent.onboarding import fork_copilot_install
 from omnigent.onboarding import harness_readiness as readiness
 from omnigent.terminals import psmux
 
@@ -23,6 +22,7 @@ def test_native_terminal_supported(windows, present, expected, monkeypatch):
 @pytest.mark.parametrize("harness", sorted(NATIVE_HARNESSES))
 def test_psmux_present_native_harness_uses_normal_probes(harness, monkeypatch):
     import omnigent.harnesses.codex_native.main as codex
+    import omnigent.harnesses.copilot_native.main as copilot
 
     monkeypatch.setattr(readiness, "IS_WINDOWS", True)
     monkeypatch.setattr(readiness, "native_terminal_supported", lambda: True)
@@ -36,7 +36,7 @@ def test_psmux_present_native_harness_uses_normal_probes(harness, monkeypatch):
         {key: lambda: True for key in readiness._FAMILY_CREDENTIAL_CHECK},
     )
     monkeypatch.setattr(codex, "_codex_auth_unavailable_reason", lambda: None)
-    monkeypatch.setattr(fork_copilot_install, "copilot_cli_path", lambda: "copilot")
+    monkeypatch.setattr(copilot, "resolve_copilot_executable", lambda: "copilot")
     from omnigent.native import windows_harness_gate as gate
 
     canonical = readiness._canonical_harness(harness)
