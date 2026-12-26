@@ -197,8 +197,11 @@ async def copilot_model_listing() -> tuple[list[dict[str, object]] | None, str |
     return (list(rows) if rows else None), None
 
 
-async def _cli_model_rows() -> list[dict[str, object]] | None:
-    """The models as the CLI lists them that the terminal starts, which needs no SDK."""
+async def _cli_model_listing() -> tuple[list[dict[str, object]] | None, str | None]:
+    """The models as the CLI lists them that the terminal starts, which needs no SDK.
+
+    Returns ``(rows, None)``, or ``(None, reason)`` with a reason for the person.
+    """
     import click
 
     from omnigent.harnesses.copilot_native.main import resolve_copilot_executable
@@ -206,18 +209,30 @@ async def _cli_model_rows() -> list[dict[str, object]] | None:
     from omnigent.inner.acp_models import acp_model_rows
     from omnigent.inner.copilot_cli_agent import is_copilot_command
     from omnigent.native.shell import shell_join
+    from omnigent.onboarding.copilot_cli_login import copilot_cli_login_user
 
     try:
         executable = resolve_copilot_executable()
     except click.ClickException:
-        return None
+        return None, "No model list: the GitHub Copilot program was not found on this host."
     # An update started here would replace the CLI under running sessions.
     command = shell_join([executable, "--acp", "--no-auto-update"])
     if not is_copilot_command(command):
-        return None  # under another name the probe would run without the privacy switch
-    return await acp_model_rows(
+        # Under another name the probe would run without the privacy switch.
+        return None, (
+            "No model list: OMNIGENT_COPILOT_PATH on this host names a program that is not "
+            "called 'copilot', and Omnigent asks only that one for its models."
+        )
+    rows = await acp_model_rows(
         COPILOT_NATIVE_HARNESS,
         AcpAgentConfig(command=command, name="GitHub Copilot", omnigent_mcp=False),
+        user=copilot_cli_login_user(),
+    )
+    if rows:
+        return rows, None
+    return None, (
+        "GitHub Copilot gave no model list. It may not be signed in, or it did not start "
+        "or answer in time; the host log has the details. Run `copilot login` on this host."
     )
 
 
@@ -234,7 +249,7 @@ def wrap_handle_model_options(original: Callable[..., Awaitable[Any]]) -> Callab
             if harness in (COPILOT_HARNESS, COPILOT_NATIVE_HARNESS):  # one account, one list
                 rows, error = await copilot_model_listing()
                 if harness == COPILOT_NATIVE_HARNESS and not _sdk_installed():
-                    rows = await _cli_model_rows()
+                    rows, error = await _cli_model_listing()
                 if rows:
                     return HostModelOptionsResultFrame(
                         request_id=frame.request_id,

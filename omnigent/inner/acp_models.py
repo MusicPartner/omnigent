@@ -4,7 +4,8 @@ Upstream candidate: the host answers "model options" for a configured ACP agent
 by starting it briefly, running ``initialize`` + ``session/new`` through the
 executor's own handshake, and reading the models the agent advertises (the
 ``models`` catalog or a ``model`` config option). Rows are cached in the model
-catalog store keyed by the harness key and the agent command (never secrets).
+catalog store keyed by the harness key, the agent command and program, and the
+signed-in user where the caller knows it (never secrets).
 """
 
 from __future__ import annotations
@@ -16,6 +17,8 @@ import tempfile
 import time
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
+
+from omnigent._platform import IS_WINDOWS
 
 if TYPE_CHECKING:
     from omnigent.inner.acp_executor import AcpAgentConfig
@@ -156,12 +159,22 @@ def _agent_config(harness: str) -> Any | None:
     )
 
 
+def _program(command: str) -> tuple[str, int, int] | None:
+    """The program *command* starts: an update can bring other models."""
+    from omnigent.models.model_catalog_store import binary_identity
+    from omnigent.native.shell import split_command
+
+    argv = split_command(command, windows=IS_WINDOWS)
+    return binary_identity(argv[0] if argv else None)
+
+
 async def acp_model_rows(
-    harness: str, config: AcpAgentConfig | None = None
+    harness: str, config: AcpAgentConfig | None = None, *, user: str | None = None
 ) -> list[dict[str, object]] | None:
     """Return the model rows an ``acp:<slug>`` agent advertises, or ``None``.
 
-    *config* is started instead of the agent that *harness* names.
+    *config* is started instead of the agent that *harness* names. *user* is the signed-in
+    user, whose list is kept apart from another user's.
     """
     from omnigent.models import model_catalog_store
 
@@ -171,7 +184,11 @@ async def acp_model_rows(
         if config is None:
             return None
         fingerprint = model_catalog_store.fingerprint_of(
-            harness, config.command, config.env_passthrough
+            harness,
+            config.command,
+            config.env_passthrough,
+            await asyncio.to_thread(_program, config.command),
+            user,
         )
         failed_at = _recent_failures.get(fingerprint)
         if failed_at is not None and time.monotonic() - failed_at < FAILURE_RETRY_AFTER_S:
