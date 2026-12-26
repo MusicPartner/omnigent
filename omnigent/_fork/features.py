@@ -43,6 +43,7 @@ _TOPIC_OWNERS = {
     "picker_agents": "host_discovery",
     "windows_server_sessions": "windows",
     "server_sessions": "upstream_fixes",
+    "codex_native_outage": "policy_parity",
     "codex_sdk_policy": "policy_parity",
     "acp_copilot_policy": "policy_parity",
     "copilot_cli": "copilot",
@@ -199,6 +200,7 @@ FEATURES: tuple[ForkFeature, ...] = (
         paths=(
             "omnigent/_fork/acp_copilot_policy.py",
             "omnigent/_fork/acp_question.py",
+            "omnigent/_fork/codex_native_outage.py",
             "omnigent/_fork/codex_sdk_policy.py",
             "omnigent/_fork/codex_sdk_question.py",
             "omnigent/_fork/declined_elicitations.py",
