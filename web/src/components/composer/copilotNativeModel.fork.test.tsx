@@ -6,6 +6,8 @@ import { toast } from "sonner";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type * as AgentLabels from "@/lib/agentLabels";
+import { updateSession } from "@/lib/forkCopilotNativeModel";
+import type * as Identity from "@/lib/identity";
 import { forkTargetCarriesHistory } from "@/lib/forkHarness";
 import type * as SessionsApi from "@/lib/sessionsApi";
 import type { NativeModelOption, Session } from "@/lib/types";
@@ -15,7 +17,11 @@ import { SessionHarnessPicker } from "./SessionHarnessPicker";
 import { useSessionPickerInputs } from "./sessionPickerInputs";
 import { useSessionHarnessPickerProps } from "./useSessionHarnessPickerProps";
 
-const api = vi.hoisted(() => ({ updateSession: vi.fn() }));
+const api = vi.hoisted(() => ({ updateSession: vi.fn(), authenticatedFetch: vi.fn() }));
+vi.mock("@/lib/identity", async (importOriginal) => ({
+  ...(await importOriginal<typeof Identity>()),
+  authenticatedFetch: api.authenticatedFetch,
+}));
 vi.mock("@/lib/sessionsApi", async (importOriginal) => ({
   ...(await importOriginal<typeof SessionsApi>()),
   updateSession: api.updateSession,
@@ -36,6 +42,11 @@ const HOST_MODELS: NativeModelOption[] = [
     displayName: "Mini",
     supportedReasoningEfforts: [{ reasoningEffort: "low" }],
   },
+  {
+    id: "model-max",
+    displayName: "Max",
+    supportedReasoningEfforts: [{ reasoningEffort: "low" }, { reasoningEffort: "high" }],
+  },
 ];
 vi.mock("@/hooks/useHosts", () => ({
   useHosts: () => ({ data: undefined }),
@@ -51,6 +62,8 @@ vi.mock("@/lib/agentLabels", async (importOriginal) => ({
   useBrainHarnessLabels: () => ({}),
   useHarnessEffortFamilies: () => catalog.effortFamilies,
   useAcpHarnessIds: () => new Set<string>(),
+  // Never answers: only a session whose catalog is cached may wait on it.
+  fetchHarnessCatalog: () => new Promise(() => {}),
 }));
 
 const SESSION = {
@@ -64,12 +77,14 @@ const SESSION = {
 
 const initialState = useChatStore.getState();
 
+// The session as the server holds it; each save answers with all of it.
+let saved: Partial<Session>;
+
 beforeEach(() => {
   catalog.effortFamilies = { "copilot-native": "copilot-acp" };
+  saved = { harness: "copilot-native", hostId: "host-1", codexModelOptions: HOST_MODELS };
   api.updateSession.mockImplementation(async (_id, change) => ({
-    harness: "copilot-native",
-    modelOverride: change.modelOverride ?? null,
-    reasoningEffort: change.reasoningEffort ?? null,
+    ...Object.assign(saved, change),
   }));
 });
 
@@ -78,6 +93,7 @@ afterEach(() => {
   conversationRegistry.clear();
   useChatStore.setState(initialState, true);
   api.updateSession.mockReset();
+  api.authenticatedFetch.mockReset();
   vi.restoreAllMocks();
 });
 
@@ -198,7 +214,7 @@ it.each([
   {
     pick: () => row("model-mini"),
     change: { modelOverride: "model-mini" },
-    notice: "use model-mini with your next message",
+    notice: "gets model-mini with your next message, or asks you to restart the session first",
   },
   {
     pick: () => effortRow("high"),
@@ -219,16 +235,119 @@ it.each([
   expect(entry.getState().pendingModelChange).toBeNull();
 });
 
-it("clears a saved effort that the new model does not offer", async () => {
+const cleared = [SESSION.id, { reasoningEffort: null }] as const;
+
+it.each([
+  { by: "the picker", pick: () => act(async () => fireEvent.click(row("model-small"))) },
+  {
+    by: "the /model command",
+    pick: () => act(async () => void (await useChatStore.getState().setModel("model-small"))),
+  },
+])("clears a saved effort that the model picked by $by does not offer", async ({ pick }) => {
+  saved.reasoningEffort = "high";
+  useChatStore.setState({ conversationId: SESSION.id });
   const entry = openModels({ llmModel: "model-large", sessionReasoningEffort: "high" });
 
-  await act(async () => fireEvent.click(row("model-small")));
+  await pick();
 
-  await waitFor(() =>
-    expect(api.updateSession).toHaveBeenCalledWith(SESSION.id, { reasoningEffort: null }),
+  await waitFor(() => expect(entry.getState().sessionReasoningEffort).toBeNull());
+  expect(api.updateSession).toHaveBeenCalledWith(...cleared);
+});
+
+it.each([
+  { name: "the model offers it", session: {}, model: "model-max", clears: false },
+  { name: "the model lacks it", session: {}, model: "model-mini", clears: true },
+  { name: "another harness", session: { harness: "codex-native" }, model: "model-small" },
+  { name: "the host lists the models", session: { codexModelOptions: [] }, clears: true },
+  { name: "no list to judge by", session: { codexModelOptions: [], hostId: null } },
+])("keeps a typed pick's effort only where it may: $name", async (current) => {
+  const { session, model = "model-small", clears = false } = current;
+  api.authenticatedFetch.mockResolvedValue(Response.json({ models: HOST_MODELS }));
+  Object.assign(saved, { reasoningEffort: "high" }, session);
+  renderPicker({}, SESSION.id);
+
+  await act(async () => void (await updateSession(SESSION.id, { modelOverride: model })));
+
+  expect(api.updateSession).toHaveBeenCalledTimes(clears ? 2 : 1);
+});
+
+it("leaves the effort to the newer of two model picks", async () => {
+  saved.reasoningEffort = "high";
+  const answers: (() => void)[] = [];
+  api.updateSession.mockImplementation(
+    (_id, change) =>
+      new Promise((resolve) => {
+        answers.push(() => resolve({ ...saved, ...change }));
+      }),
   );
-  expect(entry.getState().sessionReasoningEffort).toBeNull();
-  expect(entry.getState().sessionModelOverride).toBe("model-small");
+  renderPicker({}, SESSION.id);
+
+  const older = updateSession(SESSION.id, { modelOverride: "model-small" });
+  const newer = updateSession(SESSION.id, { modelOverride: "model-max" });
+  await act(async () => answers.forEach((answer) => answer()));
+  await Promise.all([older, newer]);
+
+  expect(api.updateSession).toHaveBeenCalledTimes(2);
+});
+
+it.each(["claude-native", "codex-native"])(
+  "saves the effort of %s without waiting for the harness catalog",
+  async (harness) => {
+    const client = new QueryClient();
+    const wrapper = harness === "codex-native" ? "codex-native-ui" : "claude-code-native-ui";
+    client.setQueryData(["session", SESSION.id], {
+      ...SESSION,
+      harness,
+      labels: { "omnigent.wrapper": wrapper },
+    });
+    initChatStore(client);
+    conversationRegistry.acquire(SESSION.id);
+
+    void useChatStore.getState().setEffort("high", SESSION.id);
+
+    await waitFor(() =>
+      expect(api.updateSession).toHaveBeenCalledWith(SESSION.id, { reasoningEffort: "high" }),
+    );
+  },
+);
+
+it("names the row of a picked model the list lacks after the pick", () => {
+  openModels({ sessionModelOverride: "model-gone", llmModel: "model-large" });
+
+  const marked = document.querySelector('[data-model-id="model-gone"]');
+  expect(marked).toHaveTextContent("model-gone (current)");
+  expect(marked).toHaveAttribute("aria-checked", "true");
+});
+
+it.each([["--effort", "low"], ["--reasoning-effort=low"]])(
+  "promises no effort to a session started with its own: %s",
+  async (...terminalLaunchArgs) => {
+    const info = vi.spyOn(toast, "info");
+    saved.terminalLaunchArgs = terminalLaunchArgs;
+
+    await updateSession(SESSION.id, { reasoningEffort: "high" });
+
+    expect(info).toHaveBeenCalledWith(expect.stringContaining("its own effort setting"));
+  },
+);
+
+it("keeps a staged effort while cycling to another model that offers it", async () => {
+  useChatStore.setState({ conversationId: SESSION.id });
+  renderPicker({ sessionModelOverride: "model-mini" }, undefined);
+  const press = (code: string) =>
+    act(() => void fireEvent.keyDown(window, { code, ctrlKey: true, altKey: true }));
+
+  press("KeyM");
+  press("KeyE");
+  press("KeyE");
+  expect(effortRow("high")).toHaveAttribute("aria-checked", "true");
+  press("KeyM");
+
+  // The preview applies itself after two seconds.
+  await waitFor(
+    () => expect(api.updateSession).toHaveBeenCalledWith(SESSION.id, { reasoningEffort: "high" }),
+    { timeout: 4_000 },
+  );
 });
 
 it("cycles the efforts of the model being staged", () => {

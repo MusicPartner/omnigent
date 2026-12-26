@@ -104,7 +104,7 @@ import {
   SIGN_IN_EXPIRED_CODE,
   type SessionItemsPage,
 } from "@/lib/sessionsApi";
-import { updateSessionWithNotice as updateSession } from "@/lib/forkCopilotNativeModel";
+import { nativeCodingAgentForHarness, updateSession } from "@/lib/forkCopilotNativeModel";
 import { runSessionTimerMutation, stopSupersededSessionLoop } from "@/lib/sessionTimersApi";
 import { isStaleCursorError } from "@/lib/staleCursor";
 import type {
@@ -2724,11 +2724,13 @@ const HARNESS_CATALOG_QUERY = {
 /**
  * Resolve the SDK harness's declared family from the same catalog as the picker.
  * Use cached data immediately and refresh stale entries in the background.
+ * Native harnesses keep their wrapper-label gate; no cache still awaits discovery.
  */
 async function effortFamilyForSession(
   session: { harness?: string | null } | null | undefined,
 ): Promise<string | null> {
   if (queryClient === null || !session?.harness) return null;
+  if (nativeCodingAgentForHarness(session.harness)) return null;
   let catalog: HarnessCatalog | undefined;
   try {
     catalog = await queryClient.ensureQueryData({
@@ -2751,6 +2753,7 @@ function cachedEffortFamilyForSession(
   session: { harness?: string | null } | null | undefined,
 ): string | null | undefined {
   if (queryClient === null || !session?.harness) return null;
+  if (nativeCodingAgentForHarness(session.harness)) return null;
   const catalog = queryClient.getQueryData<HarnessCatalog>(HARNESS_CATALOG_QUERY.queryKey);
   if (catalog === undefined) {
     void queryClient.prefetchQuery(HARNESS_CATALOG_QUERY);

@@ -62,12 +62,7 @@ export function effortLevelsForFamily(family: string | null | undefined): readon
  *
  * :param session: Session or sidebar row carrying labels. ``null`` or missing
  *     labels fail closed.
- * :param effortFamily: The declared effort family of the session's harness,
- *     supplied only for a NON-native harness (claude-sdk, codex, …) whose
- *     effort rides the session's ``reasoning_effort`` into the SDK executor.
- *     Native harnesses keep the wrapper-label gate below and must pass
- *     ``null`` so a label-less native session does not gain a control its
- *     bridge cannot honor.
+ * :param effortFamily: The harness's declared effort family, or ``null`` if it declares none.
  * :returns: True for native sessions with Web UI effort controls, and for a
  *     top-level label-less session whose harness family has an effort ladder.
  *     cursor-native is intentionally excluded: its effort lives on the /model

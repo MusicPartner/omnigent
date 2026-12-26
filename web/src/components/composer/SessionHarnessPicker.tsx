@@ -28,7 +28,7 @@ import {
 import { useComposerConfigCycleHotkeys } from "@/hooks/useComposerConfigCycleHotkeys";
 import { buildFusionSections } from "@/components/composer/fusionSections";
 import { fusionOption, isFusionModelUid } from "@/lib/devinFusion";
-import { effortHeader } from "@/lib/forkCopilotNativeModel";
+import { copilotShownModel, effortHeader } from "@/lib/forkCopilotNativeModel";
 import {
   compactModelTriggerLabel,
   formatStatusEffortLabel,
@@ -253,9 +253,7 @@ export const SessionHarnessPicker = memo(function SessionHarnessPicker({
       selectedEffort !== null &&
       (isFusionModelUid(modelId) ||
         (nextEffort === undefined &&
-          (modelPickerKind === "codex" ||
-            modelPickerKind === "copilot" ||
-            sessionHarness === "acp:copilot-cli") &&
+          (modelPickerKind === "codex" || sessionHarness === "acp:copilot-cli") &&
           effortAfterModelChange(
             selectedEffort,
             codexEffortLevelsForModel(codexModelOptions, modelId),
@@ -331,7 +329,7 @@ export const SessionHarnessPicker = memo(function SessionHarnessPicker({
             ? [
                 {
                   key: "__current__",
-                  label: `${modelSummary ?? "Default"} (current)`,
+                  label: `${(modelPickerKind === "copilot" ? pickerSelectedModel : modelSummary) ?? "Default"} (current)`,
                   checked: !routingOn,
                   disabled: true,
                   className: "whitespace-normal break-words",
@@ -392,7 +390,7 @@ export const SessionHarnessPicker = memo(function SessionHarnessPicker({
   ) => {
     const previous = cycleDraftRef.current;
     const levels =
-      modelPickerKind === "codex" || modelPickerKind === "devin"
+      modelPickerKind === "codex" || modelPickerKind === "devin" || modelPickerKind === "copilot"
         ? codexEffortLevelsForModel(codexModelOptions, id)
         : availableEfforts;
     const effort = previous?.sessionId === conversationId ? previous.effort : undefined;
@@ -753,9 +751,9 @@ function useResolvedComposerModel(
     : nativeVendorOwnsModel
       ? modelPickerKind === "cursor" || modelPickerKind === "kiro"
         ? sessionModelOverride
-        : ["opencode", "pi", "devin", "copilot"].includes(modelPickerKind ?? "")
-          ? (modelPickerKind === "copilot" && llmModel) || (sessionModelOverride ?? llmModel)
-          : null
+        : modelPickerKind === "opencode" || modelPickerKind === "pi" || modelPickerKind === "devin"
+          ? (sessionModelOverride ?? llmModel)
+          : copilotShownModel(modelPickerKind, sessionModelOverride, llmModel)
       : isReportedModelPicker
         ? llmModel
         : (sessionModelOverride ?? llmModel);
