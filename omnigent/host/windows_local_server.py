@@ -52,12 +52,11 @@ _LOOPBACK_ADDRESSES = frozenset({"127.0.0.1", "::ffff:127.0.0.1"})
 _ANY_ADDRESSES = frozenset({"0.0.0.0", "::"})
 
 
-def _loopback_port_is_foreign(psutil: Any, port: int, host: str | None = "127.0.0.1") -> bool:
-    """Whether another account, or an unreadable process, listens on *port* of loopback *host*.
+def _loopback_listeners(psutil: Any, port: int, host: str | None = "127.0.0.1") -> set[int | None]:
+    """The processes, of any account, that can accept a connection to *port* of loopback *host*.
 
-    Windows lists every account's listeners with their process, but a normal account may not
-    read who runs another account's process. A listener on the loopback address itself takes
-    its connections before one on all addresses. A name such as localhost may also reach ::1.
+    A listener on the loopback address itself takes its connections before one on all
+    addresses. A name such as localhost may also reach ::1.
     """
     listeners = [
         (connection.laddr.ip, connection.pid)
@@ -73,11 +72,42 @@ def _loopback_port_is_foreign(psutil: Any, port: int, host: str | None = "127.0.
     pids = accepting(_LOOPBACK_ADDRESSES, _ANY_ADDRESSES)
     if host != "127.0.0.1":
         pids |= accepting(frozenset({"::1"}), frozenset({"::"}))
+    return pids
+
+
+def _run_by_this_account(psutil: Any, pids: set[int | None]) -> bool | None:
+    """``False`` when another account runs one of *pids*, ``None`` when an owner is unreadable.
+
+    A normal account may not read who runs another account's process, nor always who runs its
+    own process that was started as administrator.
+    """
+    user = psutil.Process().username()
+    answer: bool | None = True
+    for pid in pids:
+        try:
+            if pid is None:
+                answer = None
+            elif psutil.Process(pid).username() != user:
+                return False
+        except psutil.Error:
+            answer = None
+    return answer
+
+
+def _is_recorded_server(module: Any, pid: int, listeners: set[int | None]) -> bool:
+    """Whether *listeners* all belong to the process tree that the pidfile was written for.
+
+    A process that took over the pid is younger than the pidfile. The listener can be a child:
+    the python.exe of a virtual environment starts the real interpreter.
+    """
     try:
-        user = psutil.Process().username()
-        return any(pid is None or psutil.Process(pid).username() != user for pid in pids)
-    except psutil.Error:
-        return True
+        server = module.psutil.Process(pid)
+        if server.create_time() > module._LOCAL_SERVER_PID_PATH.stat().st_mtime:
+            return False
+        tree = {pid, *(child.pid for child in server.children(recursive=True))}
+    except (module.psutil.Error, OSError):
+        return False
+    return listeners <= tree
 
 
 def wrap_foreign_listener_check(
@@ -94,9 +124,10 @@ def wrap_foreign_listener_check(
         if module.os.environ.get(module._REUSE_OWNER_CHECK_ENV_VAR, "1").strip() == "0":
             return False
         url = urlsplit(server_url)
-        return url.port is not None and _loopback_port_is_foreign(
-            module.psutil, url.port, url.hostname
-        )
+        if url.port is None:
+            return False
+        listeners = _loopback_listeners(module.psutil, url.port, url.hostname)
+        return _run_by_this_account(module.psutil, listeners) is not True
 
     return local_url_has_foreign_listener
 
@@ -107,9 +138,9 @@ def wrap_listener_ownership(
     """Refuse a recorded server's port on Windows when another account listens there.
 
     *original* trusts every listener on Windows. That answer stays when nothing listens and
-    when Windows cannot list the listeners. A listener whose process this account may not read
-    counts as another account's, because another account's process looks like that. The user's
-    own server can look the same when it was started as administrator; it is then not reused.
+    when Windows cannot list the listeners. A listener whose owner cannot be read is another
+    account's or the user's own server started as administrator, so only the recorded server
+    is accepted then; any other one is ``None``, not verified.
     """
 
     @functools.wraps(original)
@@ -119,10 +150,13 @@ def wrap_listener_ownership(
         if not _platform.IS_WINDOWS:
             return original(port, pid)
         try:
-            foreign = _loopback_port_is_foreign(module.psutil, port)
+            listeners = _loopback_listeners(module.psutil, port)
         except (module.psutil.Error, OSError):
-            foreign = False
-        return False if foreign else original(port, pid)
+            return original(port, pid)
+        ours = _run_by_this_account(module.psutil, listeners)
+        if ours is None and _is_recorded_server(module, pid, listeners):
+            ours = True
+        return original(port, pid) if ours else ours
 
     return _listener_ownership
 
