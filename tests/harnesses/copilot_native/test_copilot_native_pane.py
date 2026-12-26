@@ -23,6 +23,12 @@ _IDLE_STATUS = (
 _DRAFT_STATUS = " Interactive · Manual Approval · @ files/sessions · # issues        gpt-4.1"
 _BUSY_STATUS = " ● Working · 111 B                    ctrl+c interrupt"
 _EXIT_STATUS = " ctrl+c again to exit"
+_SHELL_STATUS = (
+    " ← open sidebar · Shell · Manual Approval · / commands · esc exit shell mode   gpt-4.1"
+)
+_SHELL_DRAFT_STATUS = (
+    " Shell · Manual Approval                                               gpt-4.1"
+)
 
 
 def _composer(
@@ -328,6 +334,79 @@ def test_a_control_character_does_not_hide_a_shell_command(
     cli = _connect(monkeypatch, _IDLE)
     bridge.inject_user_message(bridge_dir, content="\x01 !whoami")
     assert [text.rstrip("\n") for text in cli.sent] == ["\u200b !whoami"]
+
+
+class _ShellMode:
+    """The CLI's shell mode: Backspace leaves it, but only from an empty composer."""
+
+    def __init__(
+        self, cli: _Cli, draft: list[str], *, name: str = "Shell", stuck: bool = False
+    ) -> None:
+        self.cli, self.draft, self.name, self.stuck = cli, draft, name, stuck
+        self.ran = False
+        cli.on_key, cli.on_paste = self.press, self.paste
+        self.show()
+
+    def show(self) -> None:
+        status = _SHELL_DRAFT_STATUS if self.draft else _SHELL_STATUS
+        status = status.replace("Shell", self.name)
+        self.cli.pane = _composer(status, draft="\n".join(self.draft))
+
+    def press(self, key: str) -> None:
+        if key != "BSpace" or self.stuck:
+            return
+        if self.draft:
+            self.draft.pop()
+            self.show()
+        else:
+            self.cli.pane = _IDLE
+
+    def paste(self) -> None:
+        self.ran = self.ran or self.cli.keys[-1] != "BSpace"
+
+
+@pytest.mark.parametrize("draft", [[], ["dir"], ["one", "two"]], ids=["empty", "line", "lines"])
+@pytest.mark.parametrize("behind_a_question", [False, True])
+@pytest.mark.parametrize("name", ["Shell", "shell"], ids=["newer-cli", "older-cli"])
+def test_a_message_leaves_the_shell_mode_a_person_opened(
+    bridge_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    draft: list[str],
+    behind_a_question: bool,
+    name: str,
+) -> None:
+    cli = _connect(monkeypatch, _COMMAND_QUESTION)
+    shell = _ShellMode(cli, list(draft), name=name)
+    if behind_a_question:
+        cli.pane = _COMMAND_QUESTION
+        answer = threading.Timer(0.3, shell.show)
+        answer.start()
+    bridge.inject_user_message(bridge_dir, content="please go on", timeout_s=0.05)
+    assert cli.sent == ["please go on"]
+    assert not shell.ran
+    assert cli.keys.count("BSpace") == len(draft) + 1
+
+
+def test_a_message_is_not_typed_into_a_shell_mode_that_stays(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(bridge, "_TMUX_READY_TIMEOUT_S", 0.05)
+    cli = _connect(monkeypatch, _IDLE)
+    _ShellMode(cli, [], stuck=True)
+    with pytest.raises(RuntimeError, match="is in shell mode"):
+        bridge.inject_user_message(bridge_dir, content="echo ran", timeout_s=0.05)
+    assert cli.sent == []
+    assert "Enter" not in cli.keys
+
+
+def test_a_normal_draft_is_cleared_without_a_backspace(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A chat line and a draft that name the shell are no shell mode.
+    chat = " $ Shell dir\n ● Interactive · Shell · done"
+    cli = _connect(monkeypatch, _composer(_DRAFT_STATUS, chat=chat, draft="Shell"))
+    bridge.inject_user_message(bridge_dir, content="please go on")
+    assert cli.keys == ["C-a", "C-k", "Enter"]
 
 
 @pytest.mark.parametrize(
