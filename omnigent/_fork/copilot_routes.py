@@ -15,11 +15,15 @@ import os
 from collections.abc import AsyncGenerator, Callable, Sequence
 from typing import Any
 
+from omnigent.acp_builtin_agents import builtin_started_by
 from omnigent.gateway_models import match_offered_model, vendor_family, wire_api_for
 from omnigent.inner.copilot_cli_agent import COPILOT_PRIVACY_ENV
 from omnigent.inner.copilot_provider import (
+    COPILOT_REFUSED_FLAGS,
     KEY_ENV,
     PROVIDER_ENV,
+    CopilotProviderError,
+    found_flag,
     provider_from_env,
     route_family,
 )
@@ -141,6 +145,13 @@ def acp_spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
     # The handoff itself never reaches the agent; the CLI gets only its own provider variables.
     remove_env_names(env, [KEY_ENV, PROVIDER_ENV])
     if route is not None:
+        start = builtin_started_by(executor._config.command)
+        if start and (flag := found_flag(start[1], COPILOT_REFUSED_FLAGS)):
+            raise CopilotProviderError(
+                f"Copilot was not started: its command has {flag}, which can take the "
+                "session off the project's connection. Remove it from the acp.agents entry "
+                "in that machine's config."
+            )
         remove_env_prefix(env, _CLI_PROVIDER_PREFIX)
         remove_env_names(env, [_CLI_PROVIDERS_CONFIG])
         model = getattr(executor, _WANTED_MODEL_ATTR, None) or route_model(route, None)

@@ -8,12 +8,13 @@ from omnigent._fork.patches import Patch, register
 from omnigent._fork.server_app import AppStores, ForkServer, ServerPart, register_server_part
 
 
-def _acp_model_options_route(server: ForkServer, app: Any, stores: AppStores) -> None:  # noqa: ARG001
+def _install(server: ForkServer, app: Any, stores: AppStores) -> None:  # noqa: ARG001
     if stores.host_store is None:
         return
-    from omnigent.server import fork_acp_model_options
+    from omnigent.server import fork_acp_model_options, fork_picker_agents
     from omnigent.server.routes import hosts
 
+    fork_picker_agents.use_app(app)
     app.include_router(
         fork_acp_model_options.build_router(
             hosts,
@@ -36,7 +37,7 @@ register_server_part(
     ServerPart(
         "host agents",
         50,
-        install=_acp_model_options_route,
+        install=_install,
         seed_host_agents=_seed_host_agents,
     )
 )
@@ -55,5 +56,22 @@ register(
         _default_agents,
         "6c71071dbc6aa4e8",
         "keep the stores for host-advertised agents and hide the old headless Copilot row",
+    )
+)
+
+
+def _agent_object(original: Any, _module: Any) -> Any:
+    from omnigent.server import fork_picker_agents
+
+    return fork_picker_agents.wrap_to_agent_object(original)
+
+
+register(
+    Patch(
+        "omnigent.server.routes.builtin_agents",
+        "_to_agent_object",
+        _agent_object,
+        "f2fdfe1f2fcabda9",
+        "open a saved default on an agent's former id as that agent",
     )
 )

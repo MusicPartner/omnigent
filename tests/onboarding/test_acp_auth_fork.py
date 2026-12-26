@@ -30,7 +30,7 @@ def test_posix_splitting_is_unchanged_off_windows(monkeypatch: pytest.MonkeyPatc
 def test_copilot_cli_agent_reports_file_mentions_by_default() -> None:
     config = {"acp": {"agents": [{"name": "GitHub Copilot CLI", "command": "copilot --acp"}]}}
 
-    assert acp_auth.acp_file_mentions_map(config) == {"acp:github-copilot-cli": True}
+    assert acp_auth.acp_file_mentions_map(config)["acp:copilot-cli"] is True
 
 
 @pytest.mark.parametrize(
@@ -40,7 +40,7 @@ def test_copilot_cli_agent_reports_file_mentions_by_default() -> None:
 def test_copilot_binary_paths_default_to_file_mentions(command: str) -> None:
     config = {"acp": {"agents": [{"name": "Copilot", "command": command}]}}
 
-    assert acp_auth.acp_file_mentions_map(config) == {"acp:copilot": True}
+    assert acp_auth.acp_file_mentions_map(config)["acp:copilot-cli"] is True
 
 
 @pytest.mark.parametrize("command", ["coder acp", "copilot-helper --acp"])
@@ -57,7 +57,8 @@ def test_explicit_config_value_overrides_the_copilot_default() -> None:
     ]
 
     assert acp_auth.acp_file_mentions_map({"acp": {"agents": agents}}) == {
-        "acp:copilot-off": False,
+        "acp:copilot-cli--copilot-off": False,
+        "acp:copilot-off": False,  # its id before the program decided it
         "acp:coder": True,
     }
 
@@ -69,7 +70,7 @@ def test_copilot_opt_out_survives_a_settings_save() -> None:
     saved = acp_auth.acp_agents_settings(entries)
 
     assert saved == {"acp": {"agents": [opted_out]}}
-    assert acp_auth.acp_file_mentions_map(saved) == {"acp:copilot": False}
+    assert acp_auth.acp_file_mentions_map(saved)["acp:copilot-cli--copilot"] is False
 
 
 def test_copilot_default_is_not_written_back_on_save() -> None:
