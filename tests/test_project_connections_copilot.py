@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 from types import SimpleNamespace
 
@@ -179,3 +180,36 @@ def test_the_picker_of_a_bound_copilot_session_lists_the_connection_models() -> 
     ]
     # An unbound session keeps the harness catalog.
     assert project_model_options(catalog, project_config={}, family="copilot") == catalog
+
+
+ENFORCED = {"connections": {"copilot": {**MANAGED, "enforce": True}}}
+
+
+@pytest.mark.parametrize(
+    ("declared", "embedded", "harness"),
+    [
+        ("acp:copilot-cli--review", None, "acp:copilot-cli--review"),
+        ("acp:mine", "copilot --acp --model x", "acp:copilot-cli"),
+        # The command runs, not the slug the spec declares, so this one is refused.
+        ("acp:copilot-cli", "other-agent acp", "acp"),
+        ("acp:copilot-acp", None, "acp:copilot-acp"),
+        # An older host names any agent so; the server cannot know its program.
+        ("acp:copilot-cli-helper", None, "acp:copilot-cli-helper"),
+    ],
+)
+@pytest.mark.parametrize("canonical", [True, False])
+def test_an_enforced_connection_follows_the_program(
+    declared: str, embedded: str | None, harness: str, canonical: bool
+) -> None:
+    executor = _spec(declared).executor
+    if embedded:
+        executor.config["acp_agent"] = {"name": "Mine", "command": embedded}
+
+    found = namespaced_harness("acp" if canonical else declared, executor)
+
+    assert found == harness
+    routed = harness in ("acp:copilot-cli", "acp:copilot-cli--review")
+    with contextlib.nullcontext() if routed else pytest.raises(ProjectConnectionError):
+        require_applicable_connection(
+            project_config=ENFORCED, harness=found, executor_auth=None, launch_args=None
+        )

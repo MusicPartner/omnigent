@@ -1452,3 +1452,15 @@ def test_the_review_environment_covers_only_harnesses_without_upstream_launch_ar
         labels = {LABEL: harness, MODE: "assisted", EXECUTION: "plan"}
         assert review_env(labels, harness) == {}
         assert review_env(labels, "acp") == {}
+
+
+def test_a_copilot_entry_with_other_arguments_gets_copilots_review_modes() -> None:
+    labels = unattended.review_labels(
+        "acp", "acp:copilot-cli--review", "allow-all", None, {}, "plan"
+    )
+
+    assert labels == {
+        unattended.LABEL: "acp:copilot-cli",
+        unattended.MODE: "allow-all",
+        unattended.EXECUTION: "plan",
+    }

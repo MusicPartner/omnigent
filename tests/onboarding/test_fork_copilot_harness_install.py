@@ -218,14 +218,14 @@ def test_the_built_in_agent_starts_the_installed_cli(
 
 
 def test_an_entry_in_the_config_wins(windows: None, monkeypatch: pytest.MonkeyPatch) -> None:
-    entry = {"name": "Copilot CLI", "command": "my-copilot --acp"}
+    entry = {"name": "Copilot CLI", "command": "/opt/mine/copilot --acp"}
     _config(monkeypatch, {**entry, "workspace_file_mentions": False})
     _cli(monkeypatch, "C:/copilot.exe")
     monkeypatch.setattr(fork_acp_readiness, "resolve_cli_binary", lambda name, **_kw: None)
 
     agent = acp_auth.resolve_acp_agent("copilot-cli")
 
-    assert agent is not None and agent.command == "my-copilot --acp"
+    assert agent is not None and agent.command == "/opt/mine/copilot --acp"
     assert leaf.fork_readiness({}) == {"acp:copilot-cli": "binary-missing"}
     assert harness_readiness.harness_is_configured("acp:copilot-cli") is False
     monkeypatch.setattr(

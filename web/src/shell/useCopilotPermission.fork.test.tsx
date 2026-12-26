@@ -24,6 +24,7 @@ describe("Session launch permissions", () => {
   it.each([
     ["copilot", COPILOT_PICKER],
     ["acp:copilot-cli", COPILOT_PICKER],
+    ["acp:copilot-cli--review", COPILOT_PICKER],
     ["claude-sdk", POLICY_PICKER],
     ["codex", POLICY_PICKER],
     ["acp:example", POLICY_PICKER],
@@ -36,7 +37,7 @@ describe("Session launch permissions", () => {
     expect(screen.getByRole("status").textContent).toBe('{"permission_mode":"assisted"}');
     rerender(<Picker harness={harness === "copilot" ? "acp:copilot-cli" : "copilot"} />);
     expect(screen.getByRole("status").textContent).toBe('{"permission_mode":"manual"}');
-    for (const unsupported of ["codex-native", "acp", "acp:", "other"]) {
+    for (const unsupported of ["codex-native", "copilot-native", "acp", "acp:", "other"]) {
       rerender(<Picker harness={unsupported} />);
       expect(screen.getByRole("status").textContent).toBe("{}");
     }

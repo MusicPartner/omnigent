@@ -1,14 +1,25 @@
-"""Readiness and install of native Copilot (``copilot-native``), the Copilot CLI's own TUI.
+"""Readiness and install of native Copilot (``copilot-native``), GitHub Copilot's own terminal.
 
-It runs the same CLI as the ``acp:copilot-cli`` agent, so both share one install key.
+It runs the same program as the ``acp:copilot-cli`` agent, so both share one install key.
+The readiness card and the start of the terminal ask that program for its version here.
 Registered through ``omnigent/_fork/copilot_native_install.py``.
 """
 
 from __future__ import annotations
 
-import click
+import re
+import subprocess
+import time
 
-from omnigent.harness_availability import HARNESS_BINARY_MISSING, HarnessAvailability
+import click
+from packaging.version import Version
+
+from omnigent.harness_availability import (
+    HARNESS_BINARY_MISSING,
+    HARNESS_CLI_UNRESPONSIVE,
+    HARNESS_VERSION_TOO_LOW,
+    HarnessAvailability,
+)
 
 COPILOT_NATIVE_HARNESS = "copilot-native"
 #: Every accepted spelling, as the readiness map lists them.
@@ -16,16 +27,100 @@ COPILOT_NATIVE_HARNESSES = frozenset(
     {COPILOT_NATIVE_HARNESS, "native-copilot", "github-copilot-native"}
 )
 
+# The first version that runs a plugin's hooks in a folder that is not trusted.
+_MIN_VERSION = "1.0.119"
+# Read after the name: a notice in the output can hold another number. A preview has a suffix.
+_VERSION_LINE = re.compile(
+    r"^GitHub Copilot CLI (\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?)\.?\s*$",
+    re.MULTILINE,
+)
+
+
+def terminal_version(program: str, timeout: float) -> str | None:
+    """Return the version the terminal starts from *program*, ``None`` when it cannot be read.
+
+    The terminal starts with ``--no-auto-update``, so a newer download beside the program
+    does not count. Answers are kept like upstream's version checks: by the file, briefly,
+    and until a readiness refresh.
+
+    :raises subprocess.TimeoutExpired: when the program does not answer in *timeout* seconds.
+    """
+    from omnigent._fork.copilot_native_launch import _NO_AUTO_UPDATE
+    from omnigent.inner._proc import run_isolated
+    from omnigent.onboarding import harness_install as install
+
+    signature = install._binary_signature(program)
+    # An entry of its own: upstream's check of the same file runs the newest download.
+    key = signature and (f"{program} {_NO_AUTO_UPDATE}", *signature[1:])
+    with install._PROBE_CACHE_LOCK:
+        cached = install._VERSION_PROBE_CACHE.get(key) if key else None
+    if cached and time.monotonic() < cached[1]:
+        return cached[0]
+    try:
+        answer = run_isolated(
+            [program, _NO_AUTO_UPDATE, "--version"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            cwd=install._cli_probe_cwd(),
+        )
+    except subprocess.TimeoutExpired:
+        raise
+    except (OSError, subprocess.SubprocessError):
+        return None
+    line = _VERSION_LINE.search(answer.stdout or "") if answer.returncode == 0 else None
+    if line is None:
+        return None
+    if key:
+        with install._PROBE_CACHE_LOCK:
+            expires = time.monotonic() + install._VERSION_PROBE_CACHE_TTL_S
+            install._VERSION_PROBE_CACHE[key] = (line[1], expires)
+    return line[1]
+
+
+def update_advice(program: str, version: str | None) -> str | None:
+    """Return what to tell the person when the terminal cannot run *version*, else ``None``."""
+    if version is not None:
+        number, _, preview = version.partition("-")
+        # A preview counts by its number; one of the minimum itself was built before it.
+        if (Version(number), not preview) >= (Version(_MIN_VERSION), True):
+            return None
+    return (
+        f"GitHub Copilot {version or '(unknown version)'} at {program} cannot send its tool calls "
+        f"to Omnigent policies; {_MIN_VERSION} or newer is needed. Update it with "
+        "'copilot --no-auto-update update', or remove OMNIGENT_COPILOT_PATH if that names this "
+        "program"
+    )
+
+
+def installed_update_advice() -> str | None:
+    """Return :func:`update_advice` for the installed program, ``None`` without an answer."""
+    from omnigent.harnesses.copilot_native.main import resolve_copilot_executable
+    from omnigent.onboarding.harness_install import READINESS_CLI_PROBE_TIMEOUT_S
+
+    try:
+        program = resolve_copilot_executable()
+        version = terminal_version(program, READINESS_CLI_PROBE_TIMEOUT_S)
+    except (click.ClickException, subprocess.TimeoutExpired):
+        return None
+    return update_advice(program, version)
+
 
 def copilot_native_availability() -> HarnessAvailability:
-    """Whether the launch finds a Copilot CLI: on ``PATH``, or named by the person.
+    """Whether the launch finds a program the terminal can run: on ``PATH``, or named.
 
     An ``acp:`` entry of the person does not count.
     """
     from omnigent.harnesses.copilot_native.main import resolve_copilot_executable
+    from omnigent.onboarding.harness_install import READINESS_CLI_PROBE_TIMEOUT_S
 
     try:
-        resolve_copilot_executable()
+        program = resolve_copilot_executable()
     except click.ClickException:
         return HARNESS_BINARY_MISSING
-    return True
+    try:
+        version = terminal_version(program, READINESS_CLI_PROBE_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        return HARNESS_CLI_UNRESPONSIVE
+    return HARNESS_VERSION_TOO_LOW if update_advice(program, version) else True

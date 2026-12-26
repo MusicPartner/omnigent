@@ -6429,24 +6429,25 @@ MARKER_ENTRIES = (
 
 
 @pytest.fixture(autouse=True)
-def _copilot_sdk_readiness_follows_stubbed_cli(
+def _copilot_readiness_follows_stubbed_cli(
     request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Make the fork's Copilot SDK checks follow the readiness tests' stubbed CLI lookup.
+    """Make the fork's Copilot checks follow the readiness tests' stubbed CLI lookup.
 
-    Those tests declare which CLIs are installed through ``shutil.which``; the fork's SDK
-    checks read the installed package and runtime cache instead, so the verdict would
-    depend on the machine.
+    Those tests declare which CLIs are installed through ``shutil.which``. The fork's SDK
+    checks read the installed package and runtime cache instead, and its native check asks
+    the program for its version, so the verdicts would depend on the machine.
     """
     if request.node.nodeid.split("::")[0] != "tests/onboarding/test_harness_readiness.py":
         return
-    from omnigent.onboarding import copilot_auth, fork_copilot_install
+    from omnigent.onboarding import copilot_auth, fork_copilot_install, fork_copilot_native
 
     def cli_installed() -> bool:
         return shutil.which("copilot") is not None
 
     monkeypatch.setattr(fork_copilot_install, "copilot_sdk_is_installed", cli_installed)
     monkeypatch.setattr(copilot_auth, "copilot_sdk_installed", cli_installed)
+    monkeypatch.setattr(fork_copilot_native, "terminal_version", lambda *_args: "1.0.129")
 
 
 # Upstream tests that compare the whole flag map the web reads with the flags they list.
@@ -7387,3 +7388,28 @@ def _host_without_npx(request: pytest.FixtureRequest, monkeypatch: pytest.Monkey
         from omnigent.onboarding import fork_acp_readiness
 
         monkeypatch.setattr(fork_acp_readiness, "resolve_cli_binary", lambda name, **_kw: None)
+
+
+# Upstream pins the ``ask`` that Codex does not honour. The fork's answer is covered by
+# tests/harnesses/codex_native/test_fork_codex_native_outage.py; these keep checking the rest.
+_CODEX_ASKS_IN_AN_OUTAGE = frozenset(
+    {
+        "tests/harnesses/codex_native/test_codex_native_hook.py::"
+        "test_pre_tool_use_fails_closed_when_verdict_unavailable",
+        "tests/native/test_native_hook_trailing_relay.py::"
+        "test_trailing_relay_without_a_direct_route_fails_closed",
+        "tests/native/test_native_hook_trailing_relay.py::"
+        "test_inbound_codex_transfer_starts_a_relay_the_hook_then_uses",
+    }
+)
+
+
+@pytest.fixture(autouse=True)
+def _codex_outage_answer_of_upstream(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if _base_nodeid(request) in _CODEX_ASKS_IN_AN_OUTAGE:
+        from omnigent.harnesses.codex_native import hook
+        from omnigent.native import native_policy_hook
+
+        monkeypatch.setattr(hook, "fail_ask_hook_output", native_policy_hook.fail_ask_hook_output)

@@ -129,9 +129,19 @@ def acp_start(harness: str) -> AcpStart:
     agents = read_acp_agents()
     if agents is None:
         return AcpStart(False, reason="the ACP agents in that machine's config cannot be read")
+    slug = harness.removeprefix(ACP_PREFIX)
     built_in = harness_install.harness_install_spec(harness)
-    # Without a config, only a built-in agent resolves.
-    agent = agents.get(harness) or acp_auth.resolve_acp_agent(harness.removeprefix(ACP_PREFIX), {})
+    # Also a built-in agent without an entry, and an id an entry had before.
+    agent = acp_auth.resolve_acp_agent(slug)
+    named = [a.name for a in agents.values() if acp_auth.slugify(a.name) == slug]
+    if agent is None and built_in and named:
+        # The entry had this id before its program decided it (``_fork/acp_identity.py``).
+        return AcpStart(
+            False,
+            reason=f"the entry {named[0]!r} in that machine's config starts another program, "
+            f"and earlier chats on {harness} ran it. Rename the entry to use {harness}, or "
+            "pick the entry itself in a new chat",
+        )
     if agent is None:
         return AcpStart(HARNESS_BINARY_MISSING if built_in else False)
     try:

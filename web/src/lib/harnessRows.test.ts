@@ -6,6 +6,7 @@ import {
   ACP_AGENT_DESCRIPTION,
   advertisedAcpSlugs,
   buildAcpHarnessRows,
+  builtinHarness,
   hostReportsHarness,
   rowUnreported,
 } from "./harnessRows";
@@ -111,5 +112,34 @@ describe("hostReportsHarness and rowUnreported", () => {
     expect(rowUnreported({ harness: "grok", kind: "acp" }, host({}))).toBe(true);
     expect(rowUnreported({ harness: "copilot", kind: "sdk" }, host({}))).toBe(true);
     expect(rowUnreported({ harness: "grok", kind: "acp" }, null)).toBe(false);
+  });
+});
+
+describe("builtinHarness", () => {
+  it.each([
+    ["acp:copilot-cli", "acp:copilot-cli"],
+    ["acp:copilot-cli--review", "acp:copilot-cli"],
+    ["acp:copilot-client", "acp:copilot-client"],
+    ["acp:copilot-cli-helper", "acp:copilot-cli-helper"],
+    ["acp:zed-agent", "acp:zed-agent"],
+    ["copilot", "copilot"],
+  ])("reads %s as %s", (harness, builtin) => {
+    expect(builtinHarness(harness)).toBe(builtin);
+  });
+
+  it("lists an entry with other arguments under the person's name", () => {
+    const rows = buildAcpHarnessRows({
+      hosts: [
+        host({
+          configured_harnesses: {
+            "acp:copilot-cli--review": true,
+            "acp:copilot-cli-unattended": true,
+          },
+        }),
+      ],
+      builtinIds: new Set(),
+      labels: {},
+    });
+    expect(rows.map((row) => row.name)).toEqual(["Review", "Copilot-cli-unattended"]);
   });
 });

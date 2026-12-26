@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from omnigent._fork.patches import Patch, register
+from omnigent.acp_builtin_agents import builtin_acp_harness
 from omnigent.inner.copilot_cli_agent import COPILOT_PRIVACY_ENV
 
 if TYPE_CHECKING:
@@ -339,7 +340,8 @@ def _with_copilot_skills(
     @functools.wraps(original)
     def resolve_harness_skills(ctx: SkillSourceContext, harness: str | None) -> list[SkillSpec]:
         # A workspace request keeps upstream's list, which the New Chat menu shows.
-        if harness not in COPILOT_INVENTORY_HARNESSES or not _is_home_scope(ctx):
+        family_id = builtin_acp_harness(harness) or harness
+        if family_id not in COPILOT_INVENTORY_HARNESSES or not _is_home_scope(ctx):
             return original(ctx, harness)
         return _copilot_skills_for(ctx)
 

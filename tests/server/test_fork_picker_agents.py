@@ -257,3 +257,96 @@ async def test_a_connecting_host_is_seeded_before_clients_are_told(
     assert seeded_when_told == [True]
     assert pushed == [registry.get(_HOST_ID)]
     await host.send_input({"type": "websocket.disconnect", "code": 1000})
+
+
+def _hello(*advertised: str, **former: str) -> SimpleNamespace:
+    ids = {old.replace("_", "-"): now for old, now in former.items()}
+    return SimpleNamespace(
+        configured_harnesses={f"acp:{slug}": True for slug in advertised}, acp_former_ids=ids
+    )
+
+
+def _row_harness(stores: SimpleNamespace, name: str) -> str:
+    row = stores.agent_store.get_by_name(name)
+    spec = stores.agent_cache.load(row.id, row.bundle_location, expand_env=True).spec
+    return spec.executor.config["harness"]
+
+
+async def test_the_row_of_a_former_id_is_hidden_and_runs_as_the_built_in(
+    stores: SimpleNamespace, app: FastAPI, client: httpx.AsyncClient
+) -> None:
+    app.state.suppressed_agent_names = _seed(stores)
+    fork_picker_agents.seed_advertised_acp_agents({"acp:copilot-acp": True})
+    old_id = stores.agent_store.get_by_name("copilot-acp").id
+    hello = _hello("copilot-cli", copilot_acp="copilot-cli")
+    app.state.host_registry = SimpleNamespace(
+        online_host_ids=lambda: ["h1"], get=lambda _id: SimpleNamespace(hello=hello)
+    )
+    fork_picker_agents.use_app(app)
+
+    await fork_picker_agents.seed_for_connection(SimpleNamespace(hello=hello))
+
+    listed = (await client.get("/v1/agents?limit=100")).json()
+    names = {agent["name"] for agent in listed["data"]}
+    assert "copilot-cli" in names and "copilot-acp" not in names
+    assert "copilot-acp" in listed["suppressed_agent_names"]
+    # A saved default opens the row by id; its name is not one of the hidden ones.
+    pinned = (await client.get(f"/v1/agents/{old_id}")).json()
+    assert (pinned["id"], pinned["name"], pinned["harness"]) == (
+        old_id,
+        "copilot-cli",
+        "acp:copilot-cli",
+    )
+    created = await client.post("/v1/sessions", json={"agent_id": old_id})
+    assert created.status_code == 201, created.text
+    session = (await client.get(f"/v1/sessions/{created.json()['id']}")).json()
+    assert (session["agent_id"], session["harness"]) == (old_id, "acp:copilot-cli")
+
+    # An older host that still advertises the id gets its row back.
+    hello = _hello("copilot-acp")
+    await fork_picker_agents.seed_for_connection(SimpleNamespace(hello=hello))
+    listed = (await client.get("/v1/agents?limit=100")).json()
+    assert "copilot-acp" in {agent["name"] for agent in listed["data"]}
+    assert _row_harness(stores, "copilot-acp") == "acp:copilot-acp"
+
+
+@pytest.mark.parametrize(
+    ("hellos", "harness", "hidden"),
+    [
+        ([_hello("copilot-cli", old="copilot-cli")], "acp:copilot-cli", True),
+        ([_hello("copilot-cli--old", old="copilot-cli--old")], "acp:copilot-cli--old", True),
+        # Another connected host still has an agent with that id.
+        ([_hello("copilot-cli", old="copilot-cli"), _hello("old")], "acp:old", False),
+        # Two hosts disagree: each resolves its own.
+        (
+            [
+                _hello("copilot-cli", old="copilot-cli"),
+                _hello("copilot-cli--old", old="copilot-cli--old"),
+            ],
+            "acp:old",
+            True,
+        ),
+        # A host can only name a built-in agent that it has.
+        ([_hello("kimi-cli", old="kimi-cli")], "acp:old", False),
+        ([_hello(old="copilot-cli")], "acp:old", False),
+        ([SimpleNamespace(configured_harnesses={"acp:copilot-cli": True})], "acp:old", False),
+    ],
+)
+def test_when_a_former_row_follows_its_entry(
+    stores: SimpleNamespace, hellos: list[SimpleNamespace], harness: str, hidden: bool
+) -> None:
+    _seed(stores)
+    fork_picker_agents.seed_advertised_acp_agents({"acp:old": True})
+
+    assert fork_picker_agents.point_former_rows(hellos) == ({"old"} if hidden else set())
+    assert _row_harness(stores, "old") == harness
+
+
+def test_a_former_id_changes_no_foreign_or_missing_row(stores: SimpleNamespace) -> None:
+    _seed(stores)
+    foreign = stores.agent_store.create(uuid.uuid4().hex, "mine", "bundle/x")
+    hello = _hello("copilot-cli", mine="copilot-cli", absent="copilot-cli", polly="copilot-cli")
+
+    assert fork_picker_agents.point_former_rows([hello]) == frozenset()
+    assert stores.agent_store.get_by_name("mine").bundle_location == foreign.bundle_location
+    assert stores.agent_store.get_by_name("absent") is None
