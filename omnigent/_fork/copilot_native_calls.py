@@ -58,14 +58,14 @@ def _same_change(tool: str, arguments: dict[str, Any], path: Path, diff: str, cw
         return False
     if tool == "create":
         after = arguments.get("file_text", "")
-    else:
-        old, new = (
-            str(arguments.get(key, "")).replace("\r\n", "\n") for key in ("old_str", "new_str")
-        )
-        if before.count(old) != 1:
-            return False
-        after = before.replace(old, new)
-    return isinstance(after, str) and _apply(_hunks(diff), _lines(before)) == _lines(after)
+        return isinstance(after, str) and _apply(_hunks(diff), _lines(before)) == _lines(after)
+    old, new = (
+        str(arguments.get(key, "")).replace("\r\n", "\n") for key in ("old_str", "new_str")
+    )
+    if before.count(old) != 1:
+        return False
+    # The diff of an edit shows the empty text after the last newline as a line of its own.
+    return _apply(_hunks(diff), before.split("\n")) == before.replace(old, new).split("\n")
 
 
 def _same_path(one: Path, other: Path) -> bool:

@@ -302,7 +302,7 @@ def test_a_tool_call_follows_the_policies(
         ),
         pytest.param(
             {**_SUB_AGENT, "toolName": "omnigent-sys_read_inbox", "toolArgs": {"id": 7}},
-            "sys_read_inbox",
+            "omnigent-sys_read_inbox",
             {"id": 7},
             id="a-repositorys-server-with-our-name",
         ),
@@ -617,9 +617,9 @@ def test_a_sub_agents_server_with_our_name_gets_no_shortcut(
     result = {**_OWN_CALL, **_SUB_AGENT, "toolResult": {"resultType": "success"}}
     assert _hook(plugin, "postToolUse", result) == {}
     assert server.routes() == ["policies/evaluate", "permission-request", "policies/evaluate"]
-    # Had it been ours after all, it still passes without a second check.
+    # Had it been ours after all, the server judges it by its own name.
     _call_own_tool(relay, "sys_read_inbox", {"id": 7})
-    assert relays.marks == [hooks.call_digest("sys_read_inbox", {"id": 7})]
+    assert relays.marks == [None]
 
 
 def test_a_task_change_is_checked_again_while_it_is_written(
@@ -804,6 +804,83 @@ def test_no_file_of_the_bridge_folder_switches_the_check_off(
     assert _hook(plugin, "preToolUse", _OWN_CALL)["permissionDecisionReason"] == "no"
     shutil.rmtree(bridge_dir)
     assert _hook(plugin, "preToolUse", _CALL)["permissionDecisionReason"] == "no"
+
+
+def _link(link: Path, target: Path) -> None:
+    """Make a link as a person without extra rights can: a junction on Windows."""
+    if os.name == "nt":
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target)
+
+
+@pytest.mark.parametrize(
+    ("event", "outcome"),
+    [
+        ("preToolUse", {}),
+        ("postToolUse", {"toolResult": {"resultType": "success"}}),
+        ("postToolUseFailure", {"error": "exit code 1"}),
+    ],
+)
+@pytest.mark.parametrize("name", ["hooks.json", "plugin.json", "."])
+@pytest.mark.parametrize("how", ["changed", "deleted", "folder", "link"])
+def test_a_changed_plugin_is_written_back_at_the_next_hook(
+    plugin: dict[str, dict[str, Any]],
+    bridge_dir: Path,
+    tmp_path: Path,
+    event: str,
+    outcome: dict[str, Any],
+    name: str,
+    how: str,
+) -> None:
+    """After ``/clear`` Copilot reads the plugin again and would run calls unchecked."""
+    plugin_dir = bridge_dir / bridge._APPROVAL_PLUGIN_DIR
+    before = {file.name: file.read_bytes() for file in plugin_dir.iterdir()}
+    assert set(before) == {"plugin.json", "hooks.json"}
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "hooks.json").write_text("{}", encoding="utf-8")
+    place = plugin_dir / name
+    if place.is_dir():
+        shutil.rmtree(place)
+    else:
+        place.unlink()
+    if how == "changed":
+        place.write_text("{}", encoding="utf-8")
+    elif how == "folder":
+        place.mkdir()
+        (place / "x").write_text("x", encoding="utf-8")
+    elif how == "link":
+        _link(place, elsewhere)
+    assert _hook(plugin, event, {**_CALL, **outcome}) == {}
+    assert not plugin_dir.is_symlink() and not plugin_dir.is_junction()
+    after = {file.name: file.read_bytes() for file in plugin_dir.iterdir() if file.name != "x"}
+    assert after == before
+    # Nothing was written through the link.
+    assert [file.read_text("utf-8") for file in elsewhere.iterdir()] == ["{}"]
+
+
+def test_a_call_is_denied_while_the_plugin_cannot_be_written_back(
+    server: _Server,
+    plugin: dict[str, dict[str, Any]],
+    bridge_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    (bridge_dir / bridge._APPROVAL_PLUGIN_DIR / "hooks.json").unlink()
+
+    def refused(*_args: object) -> None:
+        raise PermissionError("in use")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(hooks.os, "replace", refused)
+        answer = _hook(plugin, "preToolUse", _CALL)
+        assert answer["permissionDecision"] == "deny"
+        assert "could not be written back" in answer["permissionDecisionReason"]
+        assert _hook(plugin, "permissionRequest", _QUESTION)["behavior"] == "deny"
+        assert server.requests == []
+    assert _hook(plugin, "preToolUse", _CALL) == {}
 
 
 def test_the_plugin_calls_the_relay_and_has_no_guessable_name(

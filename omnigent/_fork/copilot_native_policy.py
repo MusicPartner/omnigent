@@ -194,9 +194,10 @@ def _mark_approved(original: Callable[..., Response], _module: Any) -> Any:
         body = json.loads(bytes(response.body))
         if not _is_copilot(engine.labels) or body.get("result") != "POLICY_ACTION_ALLOW":
             return response
-        return type(response)(
-            content=json.dumps({**body, "approved": True}), media_type=response.media_type
-        )
+        body["approved"] = True
+        if result.data is not None:
+            body["data"] = result.data
+        return type(response)(content=json.dumps(body), media_type=response.media_type)
 
     return native_ask_verdict_response
 

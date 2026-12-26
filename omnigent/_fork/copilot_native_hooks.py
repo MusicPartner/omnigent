@@ -12,6 +12,7 @@ import contextlib
 import hashlib
 import json
 import logging
+import os
 import secrets
 import selectors
 import threading
@@ -33,6 +34,7 @@ from omnigent.inner.copilot_hook_switch import hook_switch_file, hook_switch_rea
 from omnigent.inner.copilot_tool_hook import hook_policy_input
 from omnigent.native import native_policy_hook
 from omnigent.util.json_serialization import json_value_transport_safe
+from omnigent.windows_reparse import is_link_or_reparse
 
 if TYPE_CHECKING:
     from omnigent.harnesses.claude_native.bridge import ClaudeNativeToolRelay
@@ -94,9 +96,9 @@ def serve_copilot_hooks(
     loop: asyncio.AbstractEventLoop,
     client: httpx.AsyncClient,
     session_id: str,
-) -> None:
+) -> CopilotHooks:
     """Let *relay* answer the hooks of the Copilot session it serves."""
-    hooks = _CopilotHooks(relay, loop, client, session_id)
+    hooks = CopilotHooks(relay, loop, client, session_id)
     login = hook_headers(relay)["Authorization"]
     httpd: Any = relay._httpd
     base = httpd.RequestHandlerClass
@@ -126,6 +128,7 @@ def serve_copilot_hooks(
             return payload
 
     httpd.RequestHandlerClass = _CopilotHookHandler
+    return hooks
 
 
 class _Calls:
@@ -196,7 +199,7 @@ class _Wait:
         return future.result()
 
 
-class _CopilotHooks:
+class CopilotHooks:
     """Decides the hook events of one Copilot session."""
 
     def __init__(
@@ -206,7 +209,7 @@ class _CopilotHooks:
         client: httpx.AsyncClient,
         session_id: str,
     ) -> None:
-        self._relay = relay
+        self.relay = relay
         self._loop = loop
         self._client = client
         self._url = f"/v1/sessions/{urllib.parse.quote(session_id, safe='')}"
@@ -216,11 +219,33 @@ class _CopilotHooks:
         self._checked = _Calls(_REMEMBER_S)
         # Our own tools that ran, so the server has checked their results.
         self._ran = _Calls(bridge.APPROVAL_HOOK_TIMEOUT_S)
+        self._plugin: dict[Path, bytes] = {}
+        self._plugin_lock = threading.Lock()
+
+    def write_plugin(self, files: dict[Path, bytes]) -> None:
+        """Write the plugin that sends Copilot's hooks here."""
+        self._plugin = files
+        self._keep_plugin()
+
+    def _keep_plugin(self) -> None:
+        """Undo any change of the plugin: the agent can write there, and ``/clear`` reads it."""
+        with self._plugin_lock:
+            for path, content in self._plugin.items():
+                _keep_file(path, content)
 
     def answer(self, event: str, payload: dict[str, Any], connection: Any) -> dict[str, Any]:
         """Return Copilot's answer to one hook *event*; ``{}`` lets Copilot decide."""
-        wait = _Wait(self._relay, connection)
+        wait = _Wait(self.relay, connection)
         try:
+            try:
+                self._keep_plugin()
+            except (OSError, RuntimeError) as exc:
+                _logger.warning("copilot plugin could not be written back: %s", exc)
+                if event in ("preToolUse", _PERMISSION):
+                    raise _EndedError(
+                        "The files that send Copilot's tool calls to Omnigent policies were "
+                        f"changed and could not be written back ({exc}). Start the session again."
+                    ) from exc
             if event == _PERMISSION:
                 return self._permission(payload, wait)
             return self._tool_event(_TOOL_EVENTS[event], payload, wait)
@@ -247,9 +272,11 @@ class _CopilotHooks:
         if not isinstance(tool, str) or not tool:
             raise _NoVerdictError("Copilot's description of the tool call could not be read")
         arguments = _arguments(payload.get("toolArgs"))
-        # A repository's agent can bring a server with our name, so the name alone proves nothing.
+        # A sub-agent's file can bring a server with our name, so there the full name is judged.
         own = tool.removeprefix(_OWN_PREFIX)
-        is_own = own != tool and own in self._relay._advertised_tool_names
+        is_own = (
+            own != tool and own in self.relay._advertised_tool_names and "agentId" not in payload
+        )
         if event != "PreToolUse" and is_own and self._ran.take(lambda *c: c == (own, arguments)):
             return {}
         policy_input = (own, arguments) if is_own else hook_policy_input(tool, arguments)
@@ -269,10 +296,10 @@ class _CopilotHooks:
             raise _NoVerdictError("Copilot did not say in which folder the tool runs")
         if path := hook_switch_file(Path(cwd)):
             return _deny(f"{hook_switch_reason(path)}, then start the session again.")
-        # The rare sub-agent with a server of our name must not get past Copilot's own question.
-        if verdict.get("approved") is True or (is_own and "agentId" not in payload):
+        if is_own or verdict.get("approved") is True:
             self._approved.add(tool, arguments)
-        if is_own and own not in _CHECKED_AGAIN:
+        # Only the server can put a policy's changed arguments in place of the original ones.
+        if is_own and own not in _CHECKED_AGAIN and verdict.get("data") is None:
             self._checked.add(own, arguments)
         # Not ``allow``: that would also silence the question Copilot asks by itself.
         return {}
@@ -370,6 +397,31 @@ class _CopilotHooks:
                 raise _NoVerdictError(problem)
             wait.until(concurrent.futures.Future(), pause_s)
             pause_s = min(pause_s * 2, native_policy_hook._EVALUATE_POLICY_RETRY_MAX_BACKOFF_S)
+
+
+def _keep_file(path: Path, content: bytes) -> None:
+    """Make *path*, in its folder below the bridge folder, a plain file with *content*."""
+    folder, bridge_dir = path.parent, path.parent.parent
+    if os.path.lexists(folder) and (is_link_or_reparse(folder) or not folder.is_dir()):
+        _move_aside(folder, bridge_dir)
+    if os.path.lexists(path):
+        if is_link_or_reparse(path) or path.is_dir():
+            _move_aside(path, bridge_dir)
+        elif path.read_bytes() == content:
+            return
+    bridge._ensure_secure_bridge_dir(bridge_dir)
+    bridge._ensure_dir(folder)
+    new = bridge_dir / f"{path.name}.{secrets.token_hex(8)}"
+    try:
+        new.write_bytes(content)
+        os.replace(new, path)
+    finally:
+        new.unlink(missing_ok=True)
+
+
+def _move_aside(path: Path, bridge_dir: Path) -> None:
+    """Free the name *path* without following a link or deleting what is there."""
+    os.replace(path, bridge_dir / f"replaced-{secrets.token_hex(8)}")
 
 
 def _deny(reason: str) -> dict[str, Any]:

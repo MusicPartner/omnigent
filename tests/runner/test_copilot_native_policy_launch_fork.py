@@ -164,7 +164,7 @@ async def test_a_relay_that_does_not_answer_is_refused(
     def broken(*_args: Any) -> None:
         raise ValueError("broken")
 
-    monkeypatch.setattr(copilot_native_hooks._CopilotHooks, "answer", broken)
+    monkeypatch.setattr(copilot_native_hooks.CopilotHooks, "answer", broken)
     await _refused(launch, "does not answer")
 
 
