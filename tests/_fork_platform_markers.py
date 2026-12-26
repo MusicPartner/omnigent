@@ -6429,24 +6429,25 @@ MARKER_ENTRIES = (
 
 
 @pytest.fixture(autouse=True)
-def _copilot_sdk_readiness_follows_stubbed_cli(
+def _copilot_readiness_follows_stubbed_cli(
     request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Make the fork's Copilot SDK checks follow the readiness tests' stubbed CLI lookup.
+    """Make the fork's Copilot checks follow the readiness tests' stubbed CLI lookup.
 
-    Those tests declare which CLIs are installed through ``shutil.which``; the fork's SDK
-    checks read the installed package and runtime cache instead, so the verdict would
-    depend on the machine.
+    Those tests declare which CLIs are installed through ``shutil.which``. The fork's SDK
+    checks read the installed package and runtime cache instead, and its native check asks
+    the program for its version, so the verdicts would depend on the machine.
     """
     if request.node.nodeid.split("::")[0] != "tests/onboarding/test_harness_readiness.py":
         return
-    from omnigent.onboarding import copilot_auth, fork_copilot_install
+    from omnigent.onboarding import copilot_auth, fork_copilot_install, fork_copilot_native
 
     def cli_installed() -> bool:
         return shutil.which("copilot") is not None
 
     monkeypatch.setattr(fork_copilot_install, "copilot_sdk_is_installed", cli_installed)
     monkeypatch.setattr(copilot_auth, "copilot_sdk_installed", cli_installed)
+    monkeypatch.setattr(fork_copilot_native, "terminal_version", lambda *_args: "1.0.129")
 
 
 # Upstream tests that compare the whole flag map the web reads with the flags they list.
