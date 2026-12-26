@@ -11,6 +11,7 @@ import contextlib
 import json
 import os
 import shutil
+import tracemalloc
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -19,7 +20,12 @@ from typing import Any
 import httpx
 import pytest
 
-from omnigent._fork.copilot_native_state import wrap_read_new_forward_events
+from omnigent._fork.copilot_native_state import (
+    _lines,
+    _posted_before,
+    wrap_read_new_forward_events,
+)
+from omnigent._fork.copilot_native_subagents import _Subagents
 from omnigent.harnesses.copilot_native import forwarder
 from omnigent.server.routes._sessions.helpers import _EXTERNAL_RESPONSE_ID_MAX_LEN
 from tests._helpers.polling import poll_until_async
@@ -358,6 +364,59 @@ def test_a_relaunch_of_a_long_chat_posts_nothing(mirror: _Mirror) -> None:
     )
 
     assert mirror.launch(records) == []
+
+
+_MAIN = b'{"id": "a", "data": "' + b"x" * 300 + b'"}\n'
+_SUB = b'{"id": "b", "agentId": "s"}\n'
+
+
+@pytest.mark.parametrize(
+    ("content", "start", "stop", "ids"),
+    [
+        pytest.param(b"", 0, None, [], id="empty"),
+        pytest.param(_MAIN + _SUB[:-1], 0, None, ["a"], id="half-written"),
+        pytest.param(_MAIN + b"junk\n" + _SUB, 0, None, ["a", None, "b"], id="no-record"),
+        pytest.param(_MAIN + _SUB, len(_MAIN), None, ["b"], id="from-a-position"),
+        pytest.param(_MAIN + _SUB, 0, len(_MAIN), ["a"], id="up-to-a-position"),
+        pytest.param(_SUB, len(_MAIN), None, [], id="shrunk"),
+    ],
+)
+def test_a_recording_is_read_line_by_line(
+    tmp_path: Path, content: bytes, start: int, stop: int | None, ids: list[str | None]
+) -> None:
+    events_file = tmp_path / "events.jsonl"
+    events_file.write_bytes(content)
+
+    lines = list(_lines(events_file, start, stop=stop, sub_agents=True))
+
+    assert [record and record["id"] for _, _, record in lines] == ids
+    assert [tail for _, tail, _ in lines] == [content[start:end][-256:] for end, _, _ in lines]
+
+
+def test_a_launch_does_not_load_the_recording(tmp_path: Path) -> None:
+    events_file = tmp_path / "events.jsonl"
+    record = {"type": "tool.execution_complete", "id": "a", "data": {"result": "x" * 10_000}}
+    events_file.write_bytes((json.dumps(record).encode() + b"\n") * 500)
+    subagents = _Subagents(
+        forwarder,
+        session_id="conv_1",
+        bridge_dir=tmp_path / "bridge",
+        agent_name="copilot",
+        events_file=events_file,
+    )
+
+    tracemalloc.start()
+    try:
+        _posted_before(forwarder, events_file)
+        # A reader that knows the posted ids only, as after a restart of the runner.
+        _, end, _ = forwarder._read_new_forward_events(events_file, 0, {"a"}, "copilot", "")
+        asyncio.run(subagents.collect())
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert end == events_file.stat().st_size
+    assert peak < end / 5
 
 
 @pytest.mark.parametrize(
