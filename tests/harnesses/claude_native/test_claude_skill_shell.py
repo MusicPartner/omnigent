@@ -223,6 +223,20 @@ def test_the_host_starts_no_claude_code_older_than_the_minimum(
 
 
 @pytest.mark.usefixtures("claude_on_the_host")
+def test_a_claude_code_too_slow_to_say_its_version_is_not_refused(
+    monkeypatch: pytest.MonkeyPatch, claude_version: dict[str, str | None]
+) -> None:
+    def times_out(*_args: object, raise_on_timeout: bool = False, **_options: object) -> None:
+        if raise_on_timeout:
+            raise subprocess.TimeoutExpired("claude", 10)
+
+    monkeypatch.setattr(harness_install, "_harness_cli_version_string", times_out)
+
+    assert harness_readiness.harness_is_configured("claude-native")
+    assert harness_install.missing_harness_cli("claude-native") is None
+
+
+@pytest.mark.usefixtures("claude_on_the_host")
 def test_the_claude_sdk_is_not_held_to_the_terminals_minimum(
     claude_version: dict[str, str | None],
 ) -> None:
