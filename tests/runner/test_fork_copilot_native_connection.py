@@ -313,6 +313,9 @@ LEAVING = [
             "--continue",
             "--remote",
             "--host-ahp",
+            "--server",
+            "--headless",
+            "--ui-server",
             "-r",
         )
     ),

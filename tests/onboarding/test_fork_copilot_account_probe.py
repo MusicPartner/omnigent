@@ -36,8 +36,9 @@ def _no_store(_name_filter: str) -> list[str]:
 
 @pytest.fixture(autouse=True)
 def _own_copilot_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """No test reads the ``config.json`` of the person running the tests."""
+    """No test reads the settings of the person running the tests."""
     monkeypatch.setenv("COPILOT_HOME", str(tmp_path / "copilot-home"))
+    monkeypatch.setenv("OMNIGENT_CONFIG_HOME", str(tmp_path / "omnigent-home"))
 
 
 def _used(providers: list[dict[str, str]]) -> list[str]:
@@ -204,10 +205,12 @@ def _two_logins(_name_filter: str) -> list[str]:
     return _TWO_LOGINS
 
 
-def _last_used(tmp_path: Path, login: str) -> None:
+def _last_used(tmp_path: Path, login: str, github: str = "github.com") -> None:
     home = tmp_path / "copilot-home"
     home.mkdir(exist_ok=True)
-    _write_json(home / "config.json", {"lastLoggedInUser": {"login": login}})
+    _write_json(
+        home / "config.json", {"lastLoggedInUser": {"host": f"https://{github}", "login": login}}
+    )
 
 
 def test_the_account_the_cli_used_last_is_listed_first_and_marked(tmp_path: Path) -> None:
@@ -222,9 +225,12 @@ def test_the_account_the_cli_used_last_is_listed_first_and_marked(tmp_path: Path
     assert _used(providers) == ["github:credential-store:Other-User"]
 
 
-@pytest.mark.parametrize("last_used", [None, "someone-else"])
+@pytest.mark.parametrize(
+    "last_used",
+    [None, ("someone-else", "github.com"), ("octo-cat", "github.example.com")],
+)
 def test_no_row_is_marked_when_the_used_account_is_unknown(
-    tmp_path: Path, last_used: str | None
+    tmp_path: Path, last_used: tuple | None
 ) -> None:
     xdg = tmp_path / "xdg"
     _write_json(
@@ -232,7 +238,7 @@ def test_no_row_is_marked_when_the_used_account_is_unknown(
         {"github.com:Iv1.example": {"user": "octo-cat", "oauth_token": SECRET_TOKEN}},
     )
     if last_used:
-        _last_used(tmp_path, last_used)
+        _last_used(tmp_path, *last_used)
 
     providers = _account(
         environ={"XDG_CONFIG_HOME": str(xdg)}, home=tmp_path, list_targets=_two_logins
@@ -634,3 +640,84 @@ def test_long_provider_name_type_and_login_are_clipped(tmp_path: Path) -> None:
     assert byok.startswith(f"{'n' * 61}... · {'t' * 61}...")
     assert all(len(label) < 200 for label in labels)
     assert SECRET_TOKEN not in json.dumps(rows)
+
+
+def _copilot_setting(tmp_path: Path, **block: str) -> None:
+    home = tmp_path / "omnigent-home"
+    home.mkdir(exist_ok=True)
+    _write_json(home / "config.yaml", {"copilot": block})
+
+
+@pytest.mark.parametrize(
+    ("block", "environ", "source"),
+    [
+        ({"github_token": SECRET_TOKEN}, {}, "in the config file"),
+        ({"github_token_ref": "keychain:copilot"}, {}, "in the secret store"),
+        ({"github_token_ref": "keychain:absent"}, {}, None),
+        (
+            {"github_token_ref": "env:EXAMPLE_TOKEN"},
+            {"EXAMPLE_TOKEN": SECRET_TOKEN},
+            "from an environment variable",
+        ),
+        ({"github_token_ref": "env:EXAMPLE_TOKEN"}, {}, None),
+        (
+            {"github_token": "${EXAMPLE_TOKEN}"},
+            {"EXAMPLE_TOKEN": SECRET_TOKEN},
+            "from an environment variable",
+        ),
+        ({"github_token": "$EXAMPLE_TOKEN"}, {}, None),
+        ({}, {}, None),
+    ],
+)
+def test_a_stored_setup_token_reports_only_how_it_is_stored(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    block: dict[str, str],
+    environ: dict[str, str],
+    source: str | None,
+) -> None:
+    from omnigent.onboarding import secrets
+
+    monkeypatch.setattr(
+        secrets, "load_secret", lambda name: SECRET_TOKEN if name == "copilot" else None
+    )
+    _copilot_setting(tmp_path, **block)
+    caplog.set_level("DEBUG")
+
+    account = probe.copilot_account(
+        environ=environ, home=tmp_path, list_targets=_no_store, with_setup_token=True
+    )
+    # What the server stores and answers to the web.
+    answered = normalize_harness_accounts({"copilot": account})
+
+    assert account["providers"] == (
+        []
+        if source is None
+        else [
+            {
+                "id": "github:setup-token",
+                "label": "GitHub token stored by omnigent setup",
+                "auth_type": source,
+            }
+        ]
+    )
+    for text in (json.dumps(account), json.dumps(answered), caplog.text):
+        assert SECRET_TOKEN not in text
+        assert "EXAMPLE_TOKEN" not in text
+
+
+def test_only_the_harness_without_a_terminal_reports_the_setup_token(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("USERPROFILE", "HOME", "XDG_CONFIG_HOME", "LOCALAPPDATA"):
+        monkeypatch.setenv(name, str(tmp_path))
+    monkeypatch.setattr(probe, "windows_credential_targets", _no_store)
+    _copilot_setting(tmp_path, github_token=SECRET_TOKEN)
+
+    def ids(harness: str) -> list[str]:
+        account = harness_accounts.probe_harness_account(harness)
+        return [row["id"] for row in account["providers"] if row["id"].startswith("github:s")]
+
+    assert ids("copilot") == ["github:setup-token"]
+    assert ids("acp:copilot-cli") == []

@@ -32,7 +32,8 @@ KEY_ENV = "OMNIGENT_MANAGED_CONNECTION_KEY"
 OPENAI_FAMILY = "openai"
 _ROUTE_SOURCE = "managed-connection"
 # Copilot CLI flags that can open a session on another host, which the connection's
-# environment does not reach, or pick another login.
+# environment does not reach, or pick another login. Its server lets every program on this
+# machine open sessions, and those do not use the connection.
 COPILOT_REFUSED_FLAGS = (
     "--connect",
     "--cloud",
@@ -47,6 +48,9 @@ COPILOT_REFUSED_FLAGS = (
     "--session-id",
     "--auth-token-env",
     "--config-dir",
+    "--server",
+    "--headless",
+    "--ui-server",
 )
 # The harness reads these to build its Databricks gateway or model provider transport.
 _TRANSPORT_ENVS = (

@@ -186,10 +186,17 @@ def redact_token_text(text: object) -> str:
     return _TOKEN_LIKE.sub("[redacted]", str(text))[:_MAX_DETAIL]
 
 
-def copilot_cli_login_user() -> str | None:
-    """Return the login name ``copilot login`` last used, or ``None``."""
+def copilot_cli_login_user(host: str | None = None) -> str | None:
+    """Return the login name ``copilot login`` last used, or ``None``.
+
+    With *host*, only a login on that GitHub host counts.
+    """
     user = _read_config().get("lastLoggedInUser")
-    login = user.get("login") if isinstance(user, dict) else None
+    if not isinstance(user, dict):
+        return None
+    if host is not None and _bare_host(user.get("host")) != _bare_host(host):
+        return None
+    login = user.get("login")
     return login if isinstance(login, str) and login else None
 
 

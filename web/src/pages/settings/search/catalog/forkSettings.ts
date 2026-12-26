@@ -76,6 +76,34 @@ export const HARNESS_VERSION_ENTRIES = harnessEntryFamily({
 
 export type HarnessVersionEntry = ReturnType<typeof HARNESS_VERSION_ENTRIES.entry>;
 
+/** "+N more" on each Copilot harness's account line: every GitHub account of the machine. */
+export const COPILOT_ACCOUNTS_ENTRIES = harnessEntryFamily({
+  key: "copilot-accounts",
+  members: ["copilot-native", "copilot", "acp:copilot-cli"] as const,
+  build: (harness) => {
+    const name = harnessName(harness);
+    return settingsEntry({
+      id: `harness-${harness}-accounts`,
+      section: "harnesses",
+      label: `${name} accounts`,
+      description: `The GitHub accounts ${name} finds on a machine, and which one it uses.`,
+      keywords: ["harness", "github", "sign-in", "account"],
+      parts: { all: "All accounts" },
+      nameTemplates: {
+        all: {
+          before: "+",
+          after: " more accounts",
+          variants: { one: { before: "+", after: " more account" } },
+        },
+      },
+      presence: { all: { states: ["several accounts"] } },
+      revealedBy: `harness-${harness}`,
+    });
+  },
+});
+
+export type CopilotAccountsEntry = ReturnType<typeof COPILOT_ACCOUNTS_ENTRIES.entry>;
+
 /** The Admin page's group of central settings; stands in for a setting this server doesn't offer. */
 export const CENTRAL_SETTINGS_ENTRY = settingsEntry({
   id: "central-settings",
@@ -371,6 +399,7 @@ export const MODEL_CONNECTIONS_ENTRY = settingsEntry({
 export const FORK_SETTINGS: readonly SettingsEntry[] = [
   HARNESS_UPDATE_CHECK_ENTRY,
   ...HARNESS_VERSION_ENTRIES.entries,
+  ...COPILOT_ACCOUNTS_ENTRIES.entries,
   CENTRAL_SETTINGS_ENTRY,
   ...CENTRAL_SETTING_ENTRIES.entries,
   MODEL_CONNECTIONS_ENTRY,
