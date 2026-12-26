@@ -6,17 +6,28 @@
  * apps.json or hosts.json, so only that row means passthrough can use the machine's sign-in.
  */
 import type { HarnessAccount, HarnessAccountProvider } from "@/hooks/useHosts";
-import type { HarnessRow } from "@/lib/harnessRows";
+import { builtinHarness, type HarnessRow } from "@/lib/harnessRows";
 
-/** The harnesses whose account is the Copilot family's: the Copilot SDK and the Copilot CLI. */
+const COPILOT_HARNESSES: ReadonlySet<string> = new Set([
+  "copilot",
+  "copilot-native",
+  "acp:copilot-cli",
+]);
+
+/**
+ * The Copilot family, which shares one account: the SDK, the terminal, the built-in ACP agent
+ * and a person's own entry for the same program with other arguments.
+ */
 export function isCopilotAccountHarness(harness: string): boolean {
-  return harness === "copilot" || harness === "acp:copilot-cli";
+  return COPILOT_HARNESSES.has(builtinHarness(harness));
 }
 
 const PASSTHROUGH_FILES = ["apps.json", "hosts.json"] as const;
 const GITHUB_PREFIX = "github:";
 const GITHUB_ACCOUNT_LABEL = "GitHub account ";
 export const COPILOT_LOGIN_COMMAND = "copilot login";
+// The host's mark, in `auth_type`, on the row its sessions sign in with.
+const USED_BY_SESSIONS = "used by sessions";
 const AUTH_TYPE_TEXT: Readonly<Record<string, string>> = {
   no_key: "does not require an API key",
   api_key: "API key set",
@@ -25,10 +36,21 @@ const AUTH_TYPE_TEXT: Readonly<Record<string, string>> = {
 
 /** The GitHub sign-in a host reports, by whether passthrough can use it. */
 export type GitHubSignIn =
-  | { kind: "passthrough"; file: string; login: string | null }
-  | { kind: "credential-store"; login: string | null }
+  | { kind: "passthrough" }
+  | { kind: "credential-store" }
   | { kind: "environment"; variable: string }
   | { kind: "none" };
+
+/** One GitHub account of a machine, however many places hold its sign-in. */
+export interface CopilotAccount {
+  /** `null` where no source records it, as for an environment token. */
+  login: string | null;
+  environment: boolean;
+  /** The host marked it as the one its sessions sign in with. */
+  used: boolean;
+  /** Where its sign-ins are, the one the Copilot program reads first. */
+  sources: string[];
+}
 
 /** A status shown in place of "Configured". */
 export interface SignInStatus {
@@ -61,51 +83,92 @@ export function copilotProviders(
 
 /** The GitHub sign-in among the probe's rows. Passthrough's file wins over other sign-ins. */
 export function githubSignIn(providers: readonly HarnessAccountProvider[]): GitHubSignIn {
-  for (const file of PASSTHROUGH_FILES) {
-    const row = providers.find((provider) => provider.id === `${GITHUB_PREFIX}${file}`);
-    if (row) return { kind: "passthrough", file, login: loginOf(row.label) };
+  const ids = providers.map((provider) => provider.id);
+  if (PASSTHROUGH_FILES.some((file) => ids.includes(`${GITHUB_PREFIX}${file}`))) {
+    return { kind: "passthrough" };
   }
-  const stored = providers.find((provider) =>
-    provider.id.startsWith(`${GITHUB_PREFIX}credential-store:`),
-  );
-  if (stored) return { kind: "credential-store", login: loginOf(stored.label) };
+  if (ids.some((id) => id.startsWith(`${GITHUB_PREFIX}credential-store:`))) {
+    return { kind: "credential-store" };
+  }
   const envPrefix = `${GITHUB_PREFIX}env:`;
-  const environment = providers.find((provider) => provider.id.startsWith(envPrefix));
+  const environment = ids.find((id) => id.startsWith(envPrefix));
   if (environment) {
-    return { kind: "environment", variable: environment.id.slice(envPrefix.length) };
+    return { kind: "environment", variable: environment.slice(envPrefix.length) };
   }
   return { kind: "none" };
+}
+
+// The order for rows without the host's mark. An older host sends none and reads token variables
+// from its own environment, which its sessions don't get by default, so the credential store
+// comes first. The Copilot program does not read the sign-in file.
+function sourceOf(id: string): { rank: number; environment: boolean; text: string } {
+  const source = id.slice(GITHUB_PREFIX.length);
+  if (source.startsWith("credential-store:")) {
+    return { rank: 0, environment: false, text: "credential store" };
+  }
+  if (source.startsWith("env:")) {
+    const text = `environment variable ${source.slice("env:".length)}`;
+    return { rank: 1, environment: true, text };
+  }
+  return { rank: 2, environment: false, text: `Copilot's sign-in file ${source}` };
+}
+
+/** The machine's GitHub accounts, each once; the first is the one the card names. */
+export function copilotAccounts(providers: readonly HarnessAccountProvider[]): CopilotAccount[] {
+  const signIns = providers
+    .filter((provider) => provider.id.startsWith(GITHUB_PREFIX))
+    .map((provider) => ({
+      login: loginOf(provider.label),
+      used: provider.auth_type.split(", ").includes(USED_BY_SESSIONS),
+      ...sourceOf(provider.id),
+    }))
+    .sort((a, b) => Number(b.used) - Number(a.used) || a.rank - b.rank);
+  const accounts: CopilotAccount[] = [];
+  for (const { login, used, environment, text } of signIns) {
+    // GitHub logins ignore case.
+    const key = login?.toLowerCase();
+    const known = key
+      ? accounts.find((account) => account.login?.toLowerCase() === key)
+      : undefined;
+    if (known) known.sources.push(text);
+    else accounts.push({ login, environment, used, sources: [text] });
+  }
+  // A sign-in file without a login is not one more account beside the others.
+  const identified = accounts.filter((account) => account.login !== null || account.environment);
+  return identified.length > 0 ? identified : accounts;
+}
+
+/** One account in the list of all of them, e.g. "octocat · credential store · used". */
+export function copilotAccountText(account: CopilotAccount): string {
+  const name = account.login ?? (account.environment ? "GitHub token" : "GitHub account");
+  return `${name} · ${account.sources.join(", ")}${account.used ? " · used" : ""}`;
 }
 
 // The grid card's status line is one short label; a long login is cut to keep the title on one line.
 const CARD_LOGIN_MAX = 32;
 
 /**
- * The Harnesses card's value for a Copilot harness with a GitHub sign-in: the one passthrough can
- * use first, the count of other distinct logins, and the number of models. An
- * environment token is named by its kind; the detail page names its variable.
- * `undefined` when the machine has no sign-in: the status line says so.
+ * The card's account line in parts: the account it names, all accounts, and the
+ * number of models of its own. An environment token is named by its kind; the list names its
+ * variable. `undefined` when the machine has no sign-in: the status line says so.
  */
+export function copilotAccountLine(providers: readonly HarnessAccountProvider[]) {
+  const accounts = copilotAccounts(providers);
+  if (accounts.length === 0) return undefined;
+  const [named] = accounts;
+  let head = named.login ? `GitHub account ${shortLogin(named.login)}` : "GitHub account";
+  if (named.environment) head = "GitHub token from the environment";
+  const count = providers.filter((provider) => !provider.id.startsWith(GITHUB_PREFIX)).length;
+  const models = count > 0 ? ` (${count} ${count === 1 ? "model" : "models"} of its own)` : "";
+  return { head, accounts, models };
+}
+
+/** The account line as plain text, with "+N more" for the other accounts. */
 export function copilotCardLabel(providers: readonly HarnessAccountProvider[]): string | undefined {
-  const signIns = providers.filter((provider) => provider.id.startsWith(GITHUB_PREFIX));
-  if (signIns.length === 0) return undefined;
-  const passthrough = PASSTHROUGH_FILES.map((file) =>
-    signIns.find((provider) => provider.id === `${GITHUB_PREFIX}${file}`),
-  ).find((row) => row !== undefined);
-  const primary = passthrough ?? signIns[0];
-  const primaryLogin = loginOf(primary.label);
-  const others = new Set(
-    signIns
-      .map((provider) => loginOf(provider.label))
-      .filter((login): login is string => login !== null && login !== primaryLogin),
-  );
-  let head = primaryLogin ? `GitHub account ${shortLogin(primaryLogin)}` : "GitHub account";
-  if (primary.id.startsWith(`${GITHUB_PREFIX}env:`)) head = "GitHub token from the environment";
-  if (others.size > 0) head += ` +${others.size} more`;
-  const ownModels = providers.length - signIns.length;
-  return ownModels > 0
-    ? `${head} (${ownModels} ${ownModels === 1 ? "model" : "models"} of its own)`
-    : head;
+  const line = copilotAccountLine(providers);
+  if (!line) return undefined;
+  const more = line.accounts.length > 1 ? ` +${line.accounts.length - 1} more` : "";
+  return `${line.head}${more}${line.models}`;
 }
 
 function shortLogin(login: string): string {
@@ -139,20 +202,14 @@ export function copilotSignInStatus(
   return isCopilotAccountHarness(harness) ? accountSignInStatus(account) : null;
 }
 
-function signInSentence(sign: Exclude<GitHubSignIn, { kind: "none" }>): string {
-  switch (sign.kind) {
-    case "passthrough":
-      return `Signed in to GitHub${sign.login ? ` as ${sign.login}` : ""} (${sign.file}).`;
-    case "credential-store":
-      return `Signed in to GitHub${sign.login ? ` as ${sign.login}` : ""} (credential store).`;
-    case "environment":
-      return `Signed in to GitHub through ${sign.variable}.`;
-  }
+function signInSentence({ login, sources }: CopilotAccount): string {
+  return `Signed in to GitHub${login ? ` as ${login}` : ""} (${sources.join(", ")}).`;
 }
 
 /**
- * The Copilot card: the GitHub sign-in in words, and Copilot's own models. A machine with no
- * sign-in, or an older host that reports no `providers` account, says so instead of "Configured".
+ * The Copilot card: the GitHub sign-in in words, every account when there are several, and
+ * Copilot's own models. A machine with no sign-in, or an older host that reports no `providers`
+ * account, says so instead of "Configured".
  */
 export function copilotCredentialCopy(
   account: HarnessAccount | undefined,
@@ -169,16 +226,17 @@ export function copilotCredentialCopy(
       status,
     };
   }
-  const sign = githubSignIn(providers);
+  const accounts = copilotAccounts(providers);
+  const signedIn = accounts.length > 0;
+  const others = accounts.length > 1 ? accounts.map(copilotAccountText) : [];
   const ownModels = copilotOwnModels(providers);
   return {
     label,
-    description:
-      sign.kind === "none"
-        ? "Not signed in to GitHub. Sign-in is only needed for Copilot's GitHub models and connections that use your own sign-in. To sign in, run"
-        : signInSentence(sign),
-    ...(sign.kind === "none" ? { command: COPILOT_LOGIN_COMMAND } : {}),
-    details: ownModels === null ? [] : [ownModels],
+    description: signedIn
+      ? signInSentence(accounts[0])
+      : "Not signed in to GitHub. Sign-in is only needed for Copilot's GitHub models and connections that use your own sign-in. To sign in, run",
+    ...(signedIn ? {} : { command: COPILOT_LOGIN_COMMAND }),
+    details: ownModels === null ? others : [...others, ownModels],
     status,
   };
 }

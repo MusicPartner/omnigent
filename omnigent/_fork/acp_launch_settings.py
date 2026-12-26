@@ -6,12 +6,12 @@ from __future__ import annotations
 
 import functools
 import os
-import re
 import shutil
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any, Literal
 
 from omnigent._fork.patches import Patch, register
+from omnigent.acp_builtin_agents import is_acp_slug
 
 if TYPE_CHECKING:
     from pydantic import SerializerFunctionWrapHandler
@@ -21,14 +21,7 @@ if TYPE_CHECKING:
 ACP_HARNESS_PREFIX = "acp:"
 VALUE_NOT_SHOWN = "(value not shown)"
 ACP_OMNIGENT_MCP_SERVER = "omnigent"
-# What ``slugify`` can produce, bounded so a host cannot mint absurd names.
-_SLUG_PATTERN = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
-_MAX_SLUG_LENGTH = 48
 _UNSUPPORTED_MESSAGE = "launch settings are not reported for this harness"
-
-
-def is_acp_slug(slug: str) -> bool:
-    return len(slug) <= _MAX_SLUG_LENGTH and _SLUG_PATTERN.fullmatch(slug) is not None
 
 
 class AcpLaunchSettingsHarnesses(frozenset[str]):

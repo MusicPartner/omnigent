@@ -14,9 +14,19 @@ import { settingsControlProps } from "./search/settingsControl";
 import type { HarnessVersions } from "@/hooks/useHarnessReport";
 import type { HarnessVersionView } from "@/lib/harnessReport";
 import { HarnessVersionFooter } from "./HarnessVersionInfo";
-import { buildAcpHarnessRows, rowUnreported, type HarnessRow } from "@/lib/harnessRows";
+import {
+  buildAcpHarnessRows,
+  builtinHarness,
+  rowUnreported,
+  type HarnessRow,
+} from "@/lib/harnessRows";
 import { FORK_ACP_ALWAYS_IDS, FORK_ACP_DISPLAY_NAMES, FORK_GRID_ROWS } from "@/lib/forkHarnessRows";
-import { copilotSignInStatus, type SignInStatus } from "@/lib/forkCopilotAccount";
+import {
+  copilotProviders,
+  copilotSignInStatus,
+  isCopilotAccountHarness,
+  type SignInStatus,
+} from "@/lib/forkCopilotAccount";
 
 const CLI = "acp:copilot-cli";
 
@@ -41,13 +51,17 @@ export function forkStatusText(
   if (entry.kind === "acp" && status.reason === "needs-auth") {
     return <span className="text-xs text-amber-600 dark:text-amber-500">Not signed in</span>;
   }
-  if (status.ready && entry.kind !== "native") {
+  // The terminal Copilot is a native row with the same account line as the other two.
+  const copilot = isCopilotAccountHarness(entry.harness);
+  if (status.ready && (entry.kind !== "native" || copilot)) {
     const account = host?.harness_accounts?.[harnessAccountKey(entry.harness)];
     const ownSignIn = enhanced ? copilotSignInStatus(entry.harness, account) : null;
+    const gateway = host?.gateway_inference?.[entry.harness] === true;
     return (
       <ForkHarnessReadyStatus
         signIn={signIn === undefined ? ownSignIn : signIn}
         credential={credential}
+        providers={copilot && !gateway ? copilotProviders(account) : null}
       />
     );
   }
@@ -75,7 +89,7 @@ export function useHarnessRows(
         }).map((row) => ({
           ...row,
           description:
-            row.harness === CLI
+            builtinHarness(row.harness) === CLI
               ? FORK_HARNESS_DESCRIPTIONS[CLI]
               : "Policies check only what this agent asks permission for.",
         })),

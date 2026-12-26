@@ -1,0 +1,181 @@
+"""Policies judge the shell commands that Claude Code runs while it loads a skill."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import tempfile
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from unittest.mock import AsyncMock
+
+import pytest
+
+from omnigent._fork.claude_skill_shell import cover_skill_commands
+from omnigent.harnesses.claude_native import bridge, caller_settings
+from tests.harnesses.claude_native.test_caller_settings import _instance, validator  # noqa: F401
+
+_COMMAND = "git push --force"
+_PAYLOAD = {
+    "hook_event_name": "PreSkillShellCommand",
+    "tool_name": "Bash",
+    "tool_input": {"command": _COMMAND},
+    "command_name": "x",
+}
+
+
+@pytest.fixture
+def bridge_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """A bridge folder where the hook's own process also looks for it."""
+    root = tmp_path / bridge._BRIDGE_ROOT.relative_to(bridge._TRUSTED_PARENT)
+    monkeypatch.setattr(bridge, "_TRUSTED_PARENT", tmp_path)
+    monkeypatch.setattr(bridge, "_BRIDGE_ROOT", root)
+    return bridge.prepare_bridge_dir("conv_abc", bridge_id="bridge_skill", workspace=tmp_path)
+
+
+@pytest.fixture
+def claude_version(monkeypatch: pytest.MonkeyPatch) -> dict[str, str | None]:
+    """What ``claude --version`` reports."""
+    reported: dict[str, str | None] = {"version": "2.1.332"}
+    monkeypatch.setattr("omnigent._platform.resolve_cli_binary", lambda command: command)
+    monkeypatch.setattr(
+        "omnigent.onboarding.harness_install._harness_cli_version_string",
+        lambda *_args, **_options: reported["version"],
+    )
+    return reported
+
+
+def _settings(bridge_dir: Path, server: str | None = "http://127.0.0.1:9") -> Path:
+    bridge.augment_claude_args((), bridge_dir=bridge_dir, ap_server_url=server)
+    return bridge_dir / bridge._INVOCATION_SETTINGS_FILE
+
+
+@pytest.mark.parametrize(
+    ("status", "verdict", "reason"),
+    [
+        (200, {"result": "POLICY_ACTION_ALLOW"}, None),
+        (200, {"result": "POLICY_ACTION_DENY", "reason": "no force push"}, "no force push"),
+        # The server holds an ask until a person answers; one that still arrives is a denial.
+        (200, {"result": "POLICY_ACTION_ASK", "reason": "needs approval"}, "needs approval"),
+        (404, {}, "Omnigent policy evaluation unavailable"),
+    ],
+    ids=["allow", "deny", "ask", "unavailable"],
+)
+def test_the_registered_hook_answers_with_the_policy_verdict(
+    bridge_dir: Path,
+    claude_version: dict[str, str | None],
+    status: int,
+    verdict: dict[str, str],
+    reason: str | None,
+) -> None:
+    asked: list[dict] = []
+
+    class PolicyServer(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            asked.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            body = json.dumps(verdict).encode()
+            self.send_response(status)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_args: object) -> None:
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), PolicyServer) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        path = _settings(bridge_dir, f"http://127.0.0.1:{server.server_address[1]}")
+        cover_skill_commands(bridge_dir, "claude")
+        [group] = json.loads(path.read_text("utf-8"))["hooks"]["PreSkillShellCommand"]
+        [hook] = group["hooks"]
+        # This process's temp folder is not the bridge's, as Claude's need not be.
+        assert not bridge_dir.is_relative_to(Path(tempfile.gettempdir()) / bridge_dir.parts[-3])
+        result = subprocess.run(
+            [hook["command"], *hook["args"]],
+            input=json.dumps(_PAYLOAD),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=60,
+        )
+        server.shutdown()
+
+    assert result.returncode == 0, result.stderr
+    assert hook["onFailure"] == "block"
+    event = asked[0]["event"]
+    assert event["type"] == "PHASE_TOOL_CALL"
+    assert (event["data"]["name"], event["data"]["arguments"]) == ("Bash", {"command": _COMMAND})
+    if reason is None:
+        assert result.stdout == ""
+    else:
+        answer = json.loads(result.stdout)["hookSpecificOutput"]
+        assert answer["permissionDecision"] == "deny"
+        assert reason in answer["permissionDecisionReason"]
+
+
+@pytest.mark.parametrize(
+    ("command", "version", "covered_by"),
+    [
+        ("claude", "2.1.332", "hook"),
+        ("C:/tools/claude.exe", "2.1.358", "hook"),
+        ("claude", "2.1.331", "setting"),
+        ("claude", None, "setting"),
+        ("company-wrapper", "9.0.0", "setting"),
+    ],
+)
+def test_an_older_claude_gets_the_setting_and_never_the_unknown_hook(
+    bridge_dir: Path,
+    claude_version: dict[str, str | None],
+    command: str,
+    version: str | None,
+    covered_by: str,
+) -> None:
+    claude_version["version"] = version
+    path = _settings(bridge_dir)
+    before = json.loads(path.read_text("utf-8"))
+
+    cover_skill_commands(bridge_dir, command)
+
+    after = json.loads(path.read_text("utf-8"))
+    assert ("PreSkillShellCommand" in after["hooks"]) is (covered_by == "hook")
+    assert (after.pop("disableSkillShellExecution", False)) is (covered_by == "setting")
+    after["hooks"].pop("PreSkillShellCommand", None)
+    assert after == before
+
+
+def test_a_session_without_policies_keeps_its_settings(
+    bridge_dir: Path, claude_version: dict[str, str | None]
+) -> None:
+    claude_version["version"] = "2.1.161"
+    path = _settings(bridge_dir, server=None)
+    before = path.read_bytes()
+
+    cover_skill_commands(bridge_dir, "claude")
+
+    assert path.read_bytes() == before
+
+
+@pytest.mark.asyncio
+async def test_a_persons_own_hooks_stay_beside_the_policy_hook(
+    validator: AsyncMock,  # noqa: F811
+    bridge_dir: Path,
+    claude_version: dict[str, str | None],
+    tmp_path: Path,
+) -> None:
+    own = {"matcher": "Bash", "hooks": [{"type": "command", "command": "own-check"}]}
+    path = _settings(bridge_dir)
+    caller = json.dumps({"hooks": {"PreSkillShellCommand": [own]}})
+    # The form ``omnigent claude`` starts with a configured provider.
+    wrapper = ["-u", "ANTHROPIC_API_KEY", "claude"]
+    instance = _instance(tmp_path, [*wrapper, "--settings", caller, "--settings", str(path)])
+    instance.command = "env"
+
+    await caller_settings.prepare_claude_caller_settings(
+        instance, bridge_dir=bridge_dir, args_start=len(wrapper), selected_command="claude"
+    )
+
+    merged = json.loads((instance.private_dir / "claude-caller-settings.json").read_text("utf-8"))
+    policy = json.loads(path.read_text("utf-8"))["hooks"]["PreSkillShellCommand"]
+    assert merged["hooks"]["PreSkillShellCommand"] == [own, *policy]
+    validator.assert_awaited_once()

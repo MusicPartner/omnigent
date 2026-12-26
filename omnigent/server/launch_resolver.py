@@ -49,7 +49,7 @@ def canonical_harness_override(value: str) -> str:
         )
     # The runner owns ACP configuration; the server only validates its syntax.
     namespaced_acp = value.startswith("acp:")
-    if namespaced_acp and not re.fullmatch(r"acp:[a-z0-9]+(?:-[a-z0-9]+)*", value):
+    if namespaced_acp and not re.fullmatch(r"acp:[a-z0-9]+(?:--?[a-z0-9]+)*", value):
         raise OmnigentError(
             f"invalid harness_override: invalid ACP agent identifier {value!r}",
             code=ErrorCode.INVALID_INPUT,

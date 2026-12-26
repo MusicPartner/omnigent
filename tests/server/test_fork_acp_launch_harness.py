@@ -7,6 +7,7 @@ frames.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -18,6 +19,7 @@ import yaml
 from fastapi import FastAPI
 
 from omnigent._fork import patches
+from omnigent.errors import OmnigentError
 from omnigent.harness_availability import HarnessAvailability
 from omnigent.host.frames import (
     HostHelloFrame,
@@ -30,15 +32,19 @@ from omnigent.runner import app as runner_app
 from omnigent.runner import subagent_work
 from omnigent.runner.tool_dispatch import execute_tool
 from omnigent.runtime.agent_cache import AgentCache
+from omnigent.server.agent_config import edit_agent_bundle
 from omnigent.server.app import create_app
 from omnigent.server.auth import RESERVED_USER_LOCAL
+from omnigent.server.launch_resolver import canonical_harness_override
 from omnigent.server.routes import sessions
+from omnigent.server.schemas import AgentConfigPatch
 from omnigent.spec.types import AgentSpec, ExecutorSpec, ToolsConfig
 from omnigent.stores.agent_store.sqlalchemy_store import SqlAlchemyAgentStore
 from omnigent.stores.artifact_store.local import LocalArtifactStore
 from omnigent.stores.conversation_store.sqlalchemy_store import SqlAlchemyConversationStore
 from omnigent.stores.file_store.sqlalchemy_store import SqlAlchemyFileStore
 from omnigent.stores.host_store import HostStore
+from tests._helpers.session import bundle_files
 from tests.server.helpers import build_agent_bundle, create_test_agent
 
 patches.install()
@@ -305,3 +311,17 @@ def test_an_older_host_accepts_the_full_id(monkeypatch: pytest.MonkeyPatch) -> N
     }
     assert binding_for_harness(config, "acp:my-agent") == binding_for_harness(config, "acp")
     assert binding_for_harness(config, "acp") is not None
+
+
+@pytest.mark.parametrize(
+    ("harness", "accepted"), [("acp:copilot-cli--review", True), ("acp:copilot-cli---x", False)]
+)
+def test_the_server_accepts_the_id_of_a_variant(harness: str, accepted: bool) -> None:
+    config = b"spec_version: 1\nname: example\nexecutor:\n  config:\n    harness: claude-sdk\n"
+    with contextlib.nullcontext() if accepted else pytest.raises(OmnigentError):
+        assert canonical_harness_override(harness) == harness
+    with contextlib.nullcontext() if accepted else pytest.raises(OmnigentError):
+        _, spec = edit_agent_bundle(
+            bundle_files({"config.yaml": config}), AgentConfigPatch(harness=harness)
+        )
+        assert spec.executor.config["harness"] == harness

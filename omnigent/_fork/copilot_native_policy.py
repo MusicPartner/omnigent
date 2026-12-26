@@ -6,7 +6,6 @@ import contextlib
 import dataclasses
 import functools
 import json
-import os
 import re
 import subprocess
 from collections.abc import Awaitable, Callable
@@ -23,11 +22,11 @@ if TYPE_CHECKING:
 
 # Copilot drops a hook that calls this machine over plain HTTP, and runs the call, without it.
 _ALLOW_LOCAL_HOOKS = "COPILOT_HOOK_ALLOW_LOCALHOST"
-# The first version that runs a plugin's hooks in a folder that is not trusted.
-_MIN_VERSION = "1.0.119"
-# Read after the name: a notice in the output can hold another number.
-_VERSION_LINE = re.compile(r"^GitHub Copilot CLI (\d+\.\d+\.\d+(?:-\d+)?)\.?\s*$", re.MULTILINE)
-_FOLDER_OPTION = re.compile(r"-[A-Za-z]*?C=?(.*)", re.DOTALL)
+# Copilot joins short options ("-sC x"). Those named here take the rest as their value, so the
+# "C" of "-nCat" belongs to a name; an unknown letter counts as one without a value.
+_JOINED = r"-[^-=inprCw]*"
+_FOLDER_OPTION = re.compile(rf"{_JOINED}C=?(.*)", re.DOTALL)
+_WORKTREE_OPTION = re.compile(rf"--worktree(=.*)?|{_JOINED}w.*", re.DOTALL)
 _PROBE_TIMEOUT_S = 10.0
 _VERSION_TIMEOUT_S = 30.0
 _CHECKED_QUERY = "copilot_checked_call"
@@ -111,14 +110,15 @@ def _with_working_hooks(session_id: str, spec: TerminalEnvSpec) -> TerminalEnvSp
     relay = relay_of(bridge_dir)
     if relay is None or not _relay_answers(relay):
         raise _refusal(
-            "The part of Omnigent that checks Copilot's tool calls against policies does not "
-            "answer. Start the session again; if that does not help, restart the Omnigent host."
+            "The part of Omnigent that checks GitHub Copilot's tool calls against policies does "
+            "not answer. Start the session again; if that does not help, restart the Omnigent "
+            "host."
         )
     plugin_dir = bridge_dir / bridge._APPROVAL_PLUGIN_DIR
     if str(plugin_dir) not in spec.args:
         raise _refusal(
-            f"{plugin_dir} could not be written, so Copilot's tool calls would skip Omnigent "
-            "policies. Check that the folder is writable, then start the session again."
+            f"{plugin_dir} could not be written, so GitHub Copilot's tool calls would skip "
+            "Omnigent policies. Check that the folder is writable, then start the session again."
         )
     workspace = Path(spec.os_env.cwd)
     folder = _start_folder(spec.args)
@@ -133,56 +133,28 @@ def _with_working_hooks(session_id: str, spec: TerminalEnvSpec) -> TerminalEnvSp
     )
 
 
-def _started_version(spec: TerminalEnvSpec) -> str | None:
-    """Return the version the terminal of *spec* runs, or ``None`` when it cannot be read.
-
-    One program can hold two: its own, and a newer download that it starts unless the
-    launch says ``--no-auto-update``. So the question is asked as the launch is made.
-    """
-    from omnigent._fork.copilot_native_launch import _NO_AUTO_UPDATE
-    from omnigent.inner._proc import run_isolated
-    from omnigent.inner.secret_env import remove_env_names
-    from omnigent.onboarding import harness_install
-
-    assert spec.command
-    env = {**os.environ, **spec.env}
-    remove_env_names(env, spec.env_unset)
-    flags = [arg for arg in spec.args if arg == _NO_AUTO_UPDATE]
-    try:
-        answer = run_isolated(
-            [spec.command, *flags, "--version"],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            timeout=_VERSION_TIMEOUT_S,
-            env=env,
-            cwd=harness_install._cli_probe_cwd(),
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if answer.returncode != 0:
-        return None
-    line = _VERSION_LINE.search(answer.stdout or "")
-    return line[1] if line else None
-
-
 def _require_http_hooks(spec: TerminalEnvSpec) -> None:
-    from packaging.version import Version
+    from omnigent.onboarding.fork_copilot_native import terminal_version, update_advice
 
     if any(argument.partition("=")[0] == "--prefer-version" for argument in spec.args):
         raise _refusal(
-            "Copilot's argument --prefer-version starts a version that Omnigent cannot check for "
-            "support of its policies. Remove it from the session's arguments, then start the "
-            "session again."
+            "GitHub Copilot's argument --prefer-version starts a version that Omnigent cannot "
+            "check for support of its policies. Remove it from the session's arguments, then "
+            "start the session again."
         )
-    version = _started_version(spec)
-    if version is None or Version(version) < Version(_MIN_VERSION):
+    assert spec.command
+    try:
+        version = terminal_version(spec.command, _VERSION_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        # A slow program is not an old one, so this does not ask for an update.
         raise _refusal(
-            f"Copilot CLI {version or '(unknown version)'} at {spec.command} cannot send its tool "
-            f"calls to Omnigent policies; {_MIN_VERSION} or newer is needed. Update it with "
-            "'copilot --no-auto-update update', or remove OMNIGENT_COPILOT_PATH if that names "
-            "this program, then start the session again."
-        )
+            f"GitHub Copilot at {spec.command} did not report its version within "
+            f"{_VERSION_TIMEOUT_S:.0f} seconds, so Omnigent cannot tell whether its policies "
+            "would apply. Start the session again; if this repeats, run 'copilot --version' on "
+            "the host and see what holds it up."
+        ) from None
+    if advice := update_advice(spec.command, version):
+        raise _refusal(f"{advice}, then start the session again.")
 
 
 def _relay_answers(relay: Any) -> bool:
@@ -208,11 +180,11 @@ def _start_folder(args: list[str]) -> str | None:
     """Return the folder the person's arguments start Copilot in, ``None`` for the session's."""
     folder = None
     for index, argument in enumerate(args):
-        if argument.partition("=")[0] == "--worktree":
+        if _WORKTREE_OPTION.fullmatch(argument):
             raise _refusal(
-                "Copilot's argument --worktree opens a folder that Omnigent cannot check for "
-                "files that switch off policies. Remove it from the session's arguments and "
-                "choose a worktree when you create the session."
+                "GitHub Copilot's argument --worktree (-w) opens a folder that Omnigent cannot "
+                "check for files that switch off policies. Remove it from the session's arguments "
+                "and choose a worktree when you create the session."
             )
         if match := _FOLDER_OPTION.fullmatch(argument):
             folder = match[1] or "".join(args[index + 1 : index + 2])

@@ -177,7 +177,9 @@ export function useDetails(
     : canSetup
       ? (forkCopy?.status ?? null)
       : null;
-  return { entry, host, acp, signIn, missingExecutable, forkCopy, account };
+  // Fork rows and the terminal Copilot show the fork's credential card.
+  const forkPanel = entry.kind !== "native" || forkCopy !== null;
+  return { entry, host, acp, signIn, missingExecutable, forkCopy, account, forkPanel };
 }
 
 /** What the page's native Credential card would show, for the fork rows' card to start from. */

@@ -8,11 +8,13 @@ the update action is offered only for a row :func:`build_harness_report` marks
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 
+from omnigent.acp_builtin_agents import builtin_acp_harness
 from omnigent.harness_install_spec import HarnessInstallSpec, LatestVersionSource
 from omnigent.harness_versions import (
     LATEST_VERSION_MAX_WORKERS,
@@ -26,6 +28,7 @@ from omnigent.harness_versions import (
     latest_versions_by_source,
 )
 from omnigent.onboarding import harness_install
+from omnigent.onboarding.acp_auth import AcpAgentEntry
 from omnigent.onboarding.fork_acp_readiness import (
     ACP_PREFIX,
     acp_start,
@@ -105,6 +108,7 @@ def harness_install_key_for(harness: str) -> str | None:
     :returns: The install-spec key, e.g. ``"anthropic"``, or ``None`` when the
         identifier maps to no install spec.
     """
+    harness = builtin_acp_harness(harness) or harness
     key = harness_install._UI_INSTALLABLE_HARNESS_TO_KEY.get(harness)
     key = key or harness_install._all_harness_name_to_key().get(harness)
     if key is None and harness in harness_install._all_harness_install():
@@ -175,12 +179,22 @@ def _probe_harness(key: str, spec: HarnessInstallSpec) -> _ProbedHarness:
     )
 
 
+def _agent_spec(
+    key: str, agent: AcpAgentEntry, installs: Mapping[str, HarnessInstallSpec]
+) -> HarnessInstallSpec:
+    """Return what an ACP agent installs: the built-in agent's program, or its own command."""
+    if built_in := installs.get(builtin_acp_harness(key) or ""):
+        return replace(built_in, display=agent.name)
+    return HarnessInstallSpec(agent.name, agent.command, None)
+
+
 def _probe_all() -> list[_ProbedHarness]:
     """Probe every harness with a bounded pool, so hung CLIs do not run back to back."""
     agents = read_acp_agents() or {}
+    installs = _all_harness_install()
     specs = {
-        **{key: HarnessInstallSpec(a.name, a.command, None) for key, a in agents.items()},
-        **_all_harness_install(),
+        **{key: _agent_spec(key, a, installs) for key, a in agents.items()},
+        **installs,
     }
     keys = sorted(specs)
     with ThreadPoolExecutor(
