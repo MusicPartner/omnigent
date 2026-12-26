@@ -10,7 +10,10 @@ made deterministic.
 [CmdletBinding()]
 param(
     [switch]$CollectOnly,
-    [switch]$StableOnly
+    [switch]$StableOnly,
+    # Run one of several parts of the stable subset, split by file.
+    [int]$Shard = 1,
+    [int]$Shards = 1
 )
 
 $ErrorActionPreference = 'Stop'
@@ -44,7 +47,7 @@ if ($CollectOnly) {
 }
 
 $testList = New-TemporaryFile
-& uv run python .github/scripts/ci/fork-test-files.py | Set-Content -Encoding ascii $testList
+& uv run python .github/scripts/ci/fork-test-files.py --shard "$Shard/$Shards" | Set-Content -Encoding ascii $testList
 if ($LASTEXITCODE -ne 0) { throw 'Could not list the fork test files' }
 
 Invoke-Step "stable Windows unit subset" @(

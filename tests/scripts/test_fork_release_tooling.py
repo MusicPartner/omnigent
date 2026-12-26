@@ -83,6 +83,56 @@ def test_both_platforms_run_the_generated_list() -> None:
         assert steps["Check out repo"]["with"]["fetch-depth"] == "0"
 
 
+def test_every_windows_test_file_runs_in_exactly_one_part() -> None:
+    jobs = _load_workflow()["jobs"]
+    listed = [
+        *_fork_tests.fork_test_files(ROOT, _fork_tests.UPSTREAM_RELEASE),
+        *_fork_tests.UPSTREAM_TESTS,
+    ]
+    folders = ["tests/inner", "tests/runtime/harnesses"]
+    swept = _fork_tests.folder_files(ROOT, folders)
+
+    def seam_part(shard: int, shards: int) -> list[str]:
+        return _fork_tests.shard_files(listed, shard, shards)
+
+    def broader_part(shard: int, shards: int) -> list[str]:
+        targets = _fork_tests.folder_shard_arguments(ROOT, folders, shard, shards)
+        assert targets[: len(folders)] == folders
+        ignored = {target.removeprefix("--ignore=") for target in targets[len(folders) :]}
+        return [path for path in swept if path not in ignored]
+
+    for job, name, files, part, command in (
+        (
+            "windows-seams",
+            "Upstream-compatibility seam regressions",
+            listed,
+            seam_part,
+            "-Shard ${{ matrix.shard }} -Shards ${{ strategy.job-total }}",
+        ),
+        (
+            "windows-broader",
+            "Broader Windows unit sweep",
+            swept,
+            broader_part,
+            '--shard "${{ matrix.shard }}/${{ strategy.job-total }}" ' + " ".join(folders),
+        ),
+    ):
+        shards = [int(shard) for shard in jobs[job]["strategy"]["matrix"]["shard"]]
+        assert shards == list(range(1, len(shards) + 1))
+        run = [path for shard in shards for path in part(shard, len(shards))]
+        assert len(set(files)) == len(files)
+        assert sorted(run) == sorted(files)
+        step = next(step for step in jobs[job]["steps"] if step["name"] == name)
+        assert command in step["run"]
+
+
+def test_a_part_that_does_not_exist_is_refused() -> None:
+    """An empty list would make pytest run the whole suite."""
+    for shard, shards in ((0, 2), (3, 2), (3, 3)):
+        with pytest.raises(ValueError):
+            _fork_tests.shard_files(["tests/test_a.py", "tests/test_b.py"], shard, shards)
+
+
 def test_windows_status_fallback_gate_runs_after_psmux_installation() -> None:
     workflow = _load_workflow()
     steps = workflow["jobs"]["windows-native"]["steps"]

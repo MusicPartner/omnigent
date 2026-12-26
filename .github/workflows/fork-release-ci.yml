@@ -517,13 +517,17 @@ jobs:
           tests/harnesses/claude_native/forwarder
           -n 4 --reruns 0 --timeout=60 -p no:cacheprovider -q -ra
 
+  # The fork's own tests on Windows, over an hour in one job, in shards by file.
   windows-seams:
-    name: Native Windows seam regressions
+    name: Native Windows seam regressions (${{ matrix.shard }}/${{ strategy.job-total }})
     needs: terminal-preparation-contracts
     if: ${{ !inputs.build_only && !cancelled() && (needs.terminal-preparation-contracts.result == 'success' || needs.terminal-preparation-contracts.result == 'skipped') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
     runs-on: windows-2025
-    # 39 min at 0.26 RC.1 scope; the RC.2 tests pushed it past 40.
-    timeout-minutes: 90
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     env:
       OMNIGENT_SKIP_WEB_UI: "true"
       PSMUX_VERSION: "3.4.0"
@@ -583,14 +587,18 @@ jobs:
 
       - name: Upstream-compatibility seam regressions
         shell: pwsh
-        run: .\scripts\windows_safe_pytest.ps1 -StableOnly
+        run: .\scripts\windows_safe_pytest.ps1 -StableOnly -Shard ${{ matrix.shard }} -Shards ${{ strategy.job-total }}
 
   windows-broader:
-    name: Native Windows broader sweep
+    name: Native Windows broader sweep (${{ matrix.shard }}/${{ strategy.job-total }})
     needs: terminal-preparation-contracts
     if: ${{ !inputs.build_only && !cancelled() && (needs.terminal-preparation-contracts.result == 'success' || needs.terminal-preparation-contracts.result == 'skipped') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
     runs-on: windows-2025
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     env:
       OMNIGENT_SKIP_WEB_UI: "true"
       PSMUX_VERSION: "3.4.0"
@@ -648,15 +656,17 @@ jobs:
 
       # Exercise the full selection with native memory diagnostics.
       - name: Broader Windows unit sweep
+        shell: pwsh
         env:
           PYTHONMALLOC: debug
-        # -u: piped stdout is block-buffered; flush so the log shows progress during the sweep.
-        run: >-
-          uv run python -X dev -u -m pytest tests/inner tests/runtime/harnesses
-          -m "not posix_only"
-          -p no:cacheprovider -vv --tb=short -ra
-          -o console_output_style=classic
-          --junitxml=broader-windows.xml
+        run: |
+          $testList = Join-Path $env:RUNNER_TEMP 'broader-tests.txt'
+          uv run python .github/scripts/ci/fork-test-files.py --shard "${{ matrix.shard }}/${{ strategy.job-total }}" tests/inner tests/runtime/harnesses |
+            Set-Content -Encoding ascii $testList
+          if ($LASTEXITCODE -ne 0) { throw 'Could not list the test files' }
+          # -u: piped stdout is block-buffered; flush so the log shows progress during the sweep.
+          uv run python -X dev -u -m pytest "@$testList" -m "not posix_only" `
+            -p no:cacheprovider -vv --tb=short -ra -o console_output_style=classic --junitxml=broader-windows.xml
 
       # Print the result and every failure in the log, even when the sweep step failed or hung.
       - name: Broader Windows sweep summary
@@ -667,7 +677,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: broader-windows-${{ github.sha }}
+          name: broader-windows-${{ matrix.shard }}-${{ github.sha }}
           path: broader-windows.xml
           if-no-files-found: warn
           retention-days: 30
