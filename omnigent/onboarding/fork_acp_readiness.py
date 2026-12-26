@@ -83,7 +83,7 @@ def resolve_acp_command(command: str) -> tuple[list[str], str | None]:
         its program is a batch file and cmd.exe would change an argument or run part of it.
     """
     argv = split_command(command, windows=_platform.IS_WINDOWS)
-    if argv and os.path.dirname(argv[0]) and not Path(argv[0]).is_absolute():
+    if argv and os.path.dirname(argv[0]) and not Path(argv[0]).root:
         # The host and the session look it up in different folders, and the session's is the
         # workspace.
         raise ValueError("its program is a relative path; use a full path or a name on PATH")
