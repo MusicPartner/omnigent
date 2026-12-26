@@ -44,6 +44,10 @@ SUBMIT_PENDING_SECONDS = 15.0
 ACCEPTED_PENDING_SECONDS = 60.0
 # Assistant stop reasons that end a turn.
 _FINAL_STOP_REASONS = frozenset({"end_turn", "stop_sequence", "max_tokens", "refusal"})
+# How the records of a command typed into Claude's prompt start.
+_COMMAND_TAGS = ("<command-name>", "<command-message>")
+_COMMAND_OUTPUT_TAGS = ("<local-command-stdout>", "<local-command-stderr>")
+_COMMAND_CAVEAT_TAG = "<local-command-caveat>"
 
 
 class TurnState(Enum):
@@ -94,10 +98,47 @@ def _classify(record: dict[str, object]) -> TurnState | None:
     if record.get("isCompactSummary") is True:
         # Claude also compacts an idle session, where nothing answers the summary.
         return TurnState.SETTLING
-    text = "".join(str(block.get("text", "")) for block in blocks if block.get("type") == "text")
-    if text.startswith("[Request interrupted"):
+    if _text(record).startswith("[Request interrupted"):
         return TurnState.ENDED
     return TurnState.OPEN
+
+
+def _text(record: dict[str, object]) -> str:
+    """The text of a user record, or of a ``local_command`` system record."""
+    message = record.get("message")
+    content = message.get("content") if isinstance(message, dict) else record.get("content")
+    if isinstance(content, str):
+        return content.lstrip()
+    return "".join(str(b.get("text", "")) for b in _blocks(record) if b.get("type") == "text")
+
+
+def _last_state(lines: list[str]) -> TurnState | None:
+    """Classify the last conversation record, looking past commands Claude ran itself.
+
+    ``/mcp`` and the like leave a caveat, a command and an output record that no model
+    answers. A command without output is a skill, which starts a turn.
+    """
+    output_follows = False
+    for line in reversed(lines):
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError:
+            continue  # a record still being written
+        if not isinstance(record, dict) or record.get("isSidechain") is True:
+            continue
+        if record.get("type") in {"user", "system"}:
+            text = _text(record)
+            if text.startswith(_COMMAND_OUTPUT_TAGS):
+                output_follows = True
+                continue
+            if text.startswith(_COMMAND_CAVEAT_TAG):
+                continue
+            if output_follows and text.startswith(_COMMAND_TAGS):
+                output_follows = False
+                continue
+        if (state := _classify(record)) is not None:
+            return state
+    return None
 
 
 def transcript_turn_state(path: Path) -> TurnState:
@@ -113,13 +154,8 @@ def transcript_turn_state(path: Path) -> TurnState:
             lines, whole_file = _read_tail(path, size)
         except OSError:
             return TurnState.UNKNOWN
-        for line in reversed(lines):
-            try:
-                record = json.loads(line)
-            except json.JSONDecodeError:
-                continue  # a record still being written
-            if isinstance(record, dict) and (state := _classify(record)) is not None:
-                return state
+        if (state := _last_state(lines)) is not None:
+            return state
         if whole_file or size >= _MAX_TAIL_BYTES:
             return TurnState.UNKNOWN
         size *= 4

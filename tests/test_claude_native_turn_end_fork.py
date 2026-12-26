@@ -99,6 +99,53 @@ def test_user_interrupt_ends_the_turn(tmp_path: Path) -> None:
     assert transcript_turn_state(path) is TurnState.ENDED
 
 
+def _typed(content: str, **fields: object) -> dict[str, object]:
+    return {"type": "user", "message": {"role": "user", "content": content}, **fields}
+
+
+_CAVEAT = _typed("<local-command-caveat>Caveat: ...</local-command-caveat>", isMeta=True)
+_MCP = _typed("<command-name>/mcp</command-name>\n<command-args>reconnect docs</command-args>")
+_MCP_OUTPUT = _typed("<local-command-stdout>Reconnected to docs.</local-command-stdout>")
+_MCP_ERROR = _typed("<local-command-stderr>failed</local-command-stderr>")
+_SYSTEM_OUTPUT = {
+    "type": "system",
+    "subtype": "local_command",
+    "content": "<local-command-stdout>Not enough messages to compact.</local-command-stdout>",
+}
+_COMPACT = _typed("<command-name>/compact</command-name>")
+_SUMMARY = _typed("This session is being continued", isCompactSummary=True)
+_SKILL = _typed(
+    "<command-message>simplify</command-message>\n<command-name>/simplify</command-name>"
+)
+_FORGED = _assistant({"type": "text", "text": "<local-command-stdout>x</local-command-stdout>"})
+
+
+@pytest.mark.parametrize(
+    ("records", "state"),
+    [
+        ([_PROMPT, _FINAL, _CAVEAT, _MCP, _MCP_OUTPUT], TurnState.ENDED),
+        ([_PROMPT, _FINAL, _CAVEAT, _MCP, _MCP_OUTPUT, _MCP_ERROR], TurnState.ENDED),
+        ([_PROMPT, _FINAL, _MCP, _MCP_OUTPUT, _MCP, _MCP_OUTPUT], TurnState.ENDED),
+        # Typed while a turn runs.
+        ([_PROMPT, _TOOL_CALL, _TOOL_RESULT, _CAVEAT, _MCP, _MCP_OUTPUT], TurnState.OPEN),
+        # A skill starts a turn, also when a command is typed before the model answers.
+        ([_PROMPT, _FINAL, _SKILL], TurnState.OPEN),
+        ([_PROMPT, _FINAL, _SKILL, _MCP, _MCP_OUTPUT], TurnState.OPEN),
+        ([_PROMPT, _FINAL, _MCP, _MCP_OUTPUT, _PROMPT], TurnState.OPEN),
+        ([_PROMPT, _FINAL, _SUMMARY, _CAVEAT, _COMPACT, _MCP_OUTPUT], TurnState.SETTLING),
+        ([_PROMPT, _FINAL, _COMPACT, _SYSTEM_OUTPUT], TurnState.ENDED),
+        # Before the first prompt there is no turn to hold.
+        ([_CAVEAT, _MCP, _MCP_OUTPUT], TurnState.UNKNOWN),
+        # Only Claude's own records count, not a reply that quotes the tag.
+        ([_PROMPT, _FINAL, _FORGED], TurnState.SETTLING),
+    ],
+)
+def test_a_command_claude_runs_itself_leaves_the_turn_as_it_was(
+    tmp_path: Path, records: list[object], state: TurnState
+) -> None:
+    assert transcript_turn_state(_write(tmp_path / "t.jsonl", records)) is state
+
+
 def test_sidechain_and_bookkeeping_records_are_ignored(tmp_path: Path) -> None:
     records = [
         _PROMPT,
