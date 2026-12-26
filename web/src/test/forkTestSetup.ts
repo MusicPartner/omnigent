@@ -99,10 +99,20 @@ if (expect.getState().testPath?.includes("settingsPageAudit")) {
 // dialog's run settings also cover agents, models and sandboxes, so they run against upstream's
 // launch args; the New Chat tests only expect the missing flag and are skipped.
 if (/(ForkSession|WorkflowSession)Dialog\.test\.tsx$/.test(expect.getState().testPath ?? "")) {
-  vi.doMock("@/lib/forkClaudeLaunchArgs", () => ({
-    claudeForkLaunchArgs: (mode: string, picked: boolean) =>
-      picked ? (mode === "default" ? [] : ["--permission-mode", mode]) : undefined,
-  }));
+  vi.doMock("@/lib/forkClaudeLaunchArgs", async () => {
+    const { useMemo } = await import("react");
+    return {
+      useClaudeArgs: (
+        mode: string,
+        touched: { permission: boolean },
+        remembered: object | undefined,
+      ) =>
+        useMemo(() => {
+          if (!touched.permission && !remembered) return undefined;
+          return mode === "default" ? [] : ["--permission-mode", mode];
+        }, [mode, touched.permission, remembered]),
+    };
+  });
 }
 const REPLACED_TESTS = new Set([
   "omits terminal_launch_args when the permission mode is left on Default",

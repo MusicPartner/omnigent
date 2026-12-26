@@ -77,7 +77,7 @@ import {
   CLAUDE_NATIVE_PERMISSION_MODES,
   claudePermissionModeFromSession,
 } from "@/lib/claudePermissionMode";
-import { claudeForkLaunchArgs } from "@/lib/forkClaudeLaunchArgs";
+import { useClaudeArgs } from "@/lib/forkClaudeLaunchArgs";
 import {
   AGY_NATIVE_DEFAULT_SKIP_MODE,
   AGY_NATIVE_SKIP_MODES,
@@ -593,10 +593,11 @@ export function useForkRunConfig({
     if (!modelOptions.some((m) => m.id === model)) setModel(MODEL_SELECT_DEFAULT);
   }, [cursorTarget, touched.model, modelsLoading, model, modelOptions]);
 
+  const claudeArgs = useClaudeArgs(permission, touched, remembered, sourceSession, targetAgent);
   // Report the ready-to-send value on every change. Each field is included
   // ONLY when its control was touched (see `touched` above); an untouched
   // section therefore emits `{}` and the server inherits/resets as it would
-  // for a fork that sent no run-config at all. Claude Code's Manual is the exception.
+  // for a fork that sent no run-config at all.
   useEffect(() => {
     const value: ForkRunConfigValue = {};
     if (showModel && (touched.model || reportAll)) {
@@ -608,8 +609,7 @@ export function useForkRunConfig({
       value.reasoningEffort = selectedEffort === EFFORT_SELECT_NONE ? "default" : selectedEffort;
     }
     if (hasPermission) {
-      const args = claudeForkLaunchArgs(permission, touched.permission || reportAll, sourceSession);
-      if (args) value.terminalLaunchArgs = args;
+      if (claudeArgs) value.terminalLaunchArgs = claudeArgs;
     } else if (hasApproval && (touched.mode || reportAll)) {
       if (isCodex && mode === CODEX_NATIVE_BYPASS_APPROVAL_VALUE) {
         // Bypass is a LABEL, not launch args: clear any preset flags and set
@@ -641,7 +641,7 @@ export function useForkRunConfig({
     mode,
     touched,
     reportAll,
-    sourceSession,
+    claudeArgs,
     onChange,
   ]);
 

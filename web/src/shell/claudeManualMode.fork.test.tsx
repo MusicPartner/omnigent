@@ -1,5 +1,6 @@
 // "Manual" must reach Claude Code as `--permission-mode default`: with no flag it starts in the
-// person's `defaultMode`, or its own `auto`. These read the two dialogs' real request bodies.
+// person's `defaultMode`, or its own `auto`. An agent file's own mode still beats an untouched
+// picker. These read the two dialogs' real request bodies.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type * as SandboxModelOptionsModule from "@/hooks/useSandboxModelOptions";
 import type * as UseConversationsModule from "@/hooks/useConversations";
@@ -100,7 +101,16 @@ const CODEX = testAgent("ag_codex", "codex-native-ui", {
   display_name: "Codex",
   harness: "codex-native",
 });
+// Any other Claude agent: its file may name a `permission_mode`, which the web can't see. Each
+// New Chat case takes an ID of its own, because a pick is remembered by agent.
+const custom = (id: string) => testAgent(id, "reviewer", { harness: "claude-native" });
 const flag = (mode: string) => ["--permission-mode", mode];
+
+function offer(...agents: (typeof CLAUDE)[]) {
+  vi.mocked(useAvailableAgents).mockReturnValue({
+    data: agents,
+  } as ReturnType<typeof useAvailableAgents>);
+}
 
 function renderWithProviders(ui: ReactNode) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -127,14 +137,27 @@ beforeEach(() => {
   vi.mocked(authenticatedFetch)
     .mockReset()
     .mockResolvedValue({ ok: true, json: async () => ({ id: "conv_new" }) } as Response);
-  vi.mocked(useAvailableAgents).mockReturnValue({
-    data: [CLAUDE, CODEX],
-  } as ReturnType<typeof useAvailableAgents>);
+  offer(CLAUDE, CODEX);
   resetLandingDraft();
   localStorage.clear();
   localStorage.setItem("omnigent:recent-workspaces", JSON.stringify({ host_1: ["/work/repo"] }));
 });
 afterEach(cleanup);
+
+/** Creates a session in New Chat after picking `picks` in turn; answers the sent body. */
+async function createdBody(picks: string[] = []): Promise<Record<string, unknown>> {
+  renderWithProviders(<NewChatLandingScreen />);
+  const chip = await screen.findByTestId("new-chat-landing-permission-chip");
+  await waitFor(() => expect(chip).toBeEnabled());
+  for (const mode of picks) {
+    fireEvent.pointerDown(chip, { button: 0 });
+    fireEvent.click(screen.getByTestId(`new-chat-landing-permission-option-${mode}`));
+  }
+  fireEvent.change(screen.getByTestId("new-chat-landing-input"), { target: { value: "ship it" } });
+  await waitFor(() => expect(screen.getByTestId("new-chat-landing-submit")).toBeEnabled());
+  fireEvent.click(screen.getByTestId("new-chat-landing-submit"));
+  return postedBody("/v1/sessions");
+}
 
 describe("New Chat with Claude Code", () => {
   it.each<[string, string | null, string]>([
@@ -145,20 +168,28 @@ describe("New Chat with Claude Code", () => {
       value,
     ]),
   ])("sends the mode for %s", async (_name, pick, sent) => {
-    renderWithProviders(<NewChatLandingScreen />);
-    const chip = await screen.findByTestId("new-chat-landing-permission-chip");
-    await waitFor(() => expect(chip).toBeEnabled());
-    if (pick !== null) {
-      fireEvent.pointerDown(chip, { button: 0 });
-      fireEvent.click(screen.getByTestId(`new-chat-landing-permission-option-${pick}`));
-    }
-    fireEvent.change(screen.getByTestId("new-chat-landing-input"), {
-      target: { value: "ship it" },
-    });
-    await waitFor(() => expect(screen.getByTestId("new-chat-landing-submit")).toBeEnabled());
-    fireEvent.click(screen.getByTestId("new-chat-landing-submit"));
+    const body = await createdBody(pick === null ? [] : [pick]);
+    expect(body.terminal_launch_args).toEqual(flag(sent));
+  });
+});
 
-    expect((await postedBody("/v1/sessions")).terminal_launch_args).toEqual(flag(sent));
+describe("New Chat with an agent whose file the web can't see", () => {
+  // The server adds the flag to this pair, unless the agent file names a mode.
+  it("leaves an untouched picker to the server", async () => {
+    offer(custom("ag_untouched"));
+    const body = await createdBody();
+    expect(body).toHaveProperty("terminal_launch_args", null);
+    expect(body.automatic_approval).toBe(false);
+  });
+
+  it.each([
+    ["Manual", "ag_manual", ["plan", "default"], "default"],
+    ["Plan", "ag_plan", ["plan"], "plan"],
+  ])("sends a picked %s over the file's mode", async (_name, id, picks, sent) => {
+    offer(custom(id));
+    const body = await createdBody(picks);
+    expect(body.terminal_launch_args).toEqual(flag(sent));
+    expect(body).not.toHaveProperty("automatic_approval");
   });
 });
 
@@ -173,6 +204,7 @@ async function forkedArgs(
   >);
   const session = {
     id: "conv_src",
+    agentName: agent.name,
     harness: agent.harness,
     labels: { ...nativeWrapperLabelsForAgent(agent), ...source.labels },
     terminalLaunchArgs: source.args ?? null,
@@ -183,7 +215,7 @@ async function forkedArgs(
     error: null,
   } as unknown as ReturnType<typeof useSession>);
   renderWithProviders(<ForkSessionDialog sourceSessionId="conv_src" open onOpenChange={vi.fn()} />);
-  if (agent !== CLAUDE) {
+  if (agent === CODEX) {
     fireEvent.click(screen.getByTestId("fork-session-agent-select"));
     fireEvent.click(screen.getByTestId(`fork-session-agent-option-${CLAUDE.id}`));
   }
@@ -207,8 +239,15 @@ describe("forking into Claude Code", () => {
     ["another agent's session", { agent: CODEX }, flag("default")],
     // The server copies a same-agent source's own args.
     ["a session launched in Plan", { args: flag("plan") }, undefined],
+    ["an agent with a file of its own", { agent: custom("ag_review") }, undefined],
+    ["that agent's session in Plan", { agent: custom("ag_review"), args: flag("plan") }, undefined],
   ])("sends what an untouched picker shows for %s", async (_name, source, sent) => {
     expect(await forkedArgs(source)).toEqual(sent);
+  });
+
+  it("sends a picked Manual over the mode of such an agent's session", async () => {
+    const source = { agent: custom("ag_review"), args: flag("plan") };
+    expect(await forkedArgs(source, ["Plan", "Manual"])).toEqual(flag("default"));
   });
 
   // The server refuses any flag here and asks for approval itself.
