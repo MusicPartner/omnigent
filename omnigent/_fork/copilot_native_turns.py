@@ -236,9 +236,9 @@ def _run_turn(original: Callable[..., Any], module: Any) -> Callable[..., Any]:
     import asyncio
 
     from omnigent.harnesses.cursor_native.bridge import clear_fork_preamble, read_fork_preamble
+    from omnigent.inner.executor import InjectionDeliveryAmbiguous
 
-    @functools.wraps(original)
-    async def run_turn(
+    async def deliver(
         self: Any, messages: list[Any], tools: list[Any], system_prompt: str, config: Any = None
     ) -> AsyncIterator[Any]:
         bridge_dir = self._bridge_dir
@@ -284,6 +284,14 @@ def _run_turn(original: Callable[..., Any], module: Any) -> Callable[..., Any]:
                     clear_fork_preamble(bridge_dir)
         for event in events:
             yield event
+
+    @functools.wraps(original)
+    async def run_turn(self: Any, *args: Any, **options: Any) -> AsyncIterator[Any]:
+        try:
+            async for event in deliver(self, *args, **options):
+                yield event
+        except InjectionDeliveryAmbiguous as error:
+            yield module.ExecutorError(message=str(error))
 
     return run_turn
 

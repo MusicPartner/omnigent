@@ -27,6 +27,7 @@ from omnigent._fork import copilot_native_hooks as hooks
 from omnigent._fork import copilot_native_modes
 from omnigent._fork.copilot_native_approvals import hooks_of
 from omnigent._fork.copilot_native_modes import Modes
+from omnigent._fork.copilot_native_open_calls import no_calls_yet, no_question_can_come
 from omnigent.harnesses.claude_native import bridge as relay_bridge
 from omnigent.harnesses.copilot_native import bridge
 from omnigent.harnesses.cursor_native import bridge as cursor_bridge
@@ -446,6 +447,17 @@ def test_an_own_fault_is_an_http_error(
 
     monkeypatch.setattr(hooks, "_Wait", fault)
     assert _send(plugin, event, _CALL).status_code == 500
+
+
+def test_a_message_learns_from_the_hooks_which_calls_are_open(
+    server: _Server, plugin: dict[str, dict[str, Any]], bridge_dir: Path
+) -> None:
+    no_calls_yet(bridge_dir)
+    call = {**_CALL, "toolCallId": "call_1"}
+    _hook(plugin, "preToolUse", call)
+    assert not no_question_can_come(bridge_dir, 60.0)
+    _hook(plugin, "postToolUse", {**call, "toolResult": {"textResultForLlm": "done"}})
+    assert no_question_can_come(bridge_dir, 60.0)
 
 
 def test_a_request_without_the_token_is_refused(

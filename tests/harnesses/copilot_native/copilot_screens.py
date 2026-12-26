@@ -264,6 +264,34 @@ x
         None,
         False,
     ),
+    "queued-message": (
+        """\
+ ◉ Searched *.0 in .
+Queued (1) ctrl+q to manage
+ └ STEER now
+ ~\AppData\Local\Temp\PATH\ws
+╻▄{44}
+┃
+╹▀{44}
+ ◉ Working · 22 B ctrl+c interrupt
+""",
+        "",
+        True,
+    ),
+    "list-of-queued-messages": (
+        """\
+│ ─{56} │
+│ 1 item queued {44}│
+│ {58}│
+│ ▸  1  interactive  ssecond steer {25}│
+│ {58}│
+│ ↑/↓ move · space grab · enter edit · x delete · r repeat │
+│ · s send now · esc close {33}│
+╰─{58}╯
+""",
+        None,
+        False,
+    ),
 }
 
 CAPTURED = {

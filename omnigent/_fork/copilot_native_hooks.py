@@ -29,6 +29,7 @@ import httpx
 
 from omnigent._fork.copilot_native_calls import same_call
 from omnigent._fork.copilot_native_modes import Modes, left_to_copilot, recorded_modes
+from omnigent._fork.copilot_native_open_calls import answering
 from omnigent._fork.copilot_native_questions import ASK_USER_TOOL, ask_person
 from omnigent._fork.copilot_native_review import EXIT_PLAN_TOOL, LeftoverQuestions, accept_plan
 from omnigent.harnesses.copilot_native import bridge
@@ -123,8 +124,10 @@ def serve_copilot_hooks(
                 self.send_error(HTTPStatus.UNAUTHORIZED)
                 return
             try:
-                answer = hooks.answer(event, self._read_json_body() or {}, self.connection)
-                self._send_json(answer)
+                body = self._read_json_body() or {}
+                answer = hooks.answer(event, body, self.connection)
+                with answering(relay._bridge_dir, event, body, answer):
+                    self._send_json(answer)
             except (_CallerLeftError, ConnectionError):
                 self.close_connection = True
             except Exception:

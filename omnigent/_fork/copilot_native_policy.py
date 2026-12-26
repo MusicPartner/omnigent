@@ -134,6 +134,7 @@ def _with_working_hooks(
     """Return *spec* as it must start, or raise when tool calls would skip the policies."""
     from omnigent._fork.copilot_native_approvals import hooks_of
     from omnigent._fork.copilot_native_modes import with_modes
+    from omnigent._fork.copilot_native_queue import queue_env
     from omnigent.harnesses.copilot_native import bridge
     from omnigent.inner.copilot_hook_switch import hook_switch_file, hook_switch_reason
     from omnigent.inner.datamodel import OSEnvSpec
@@ -166,7 +167,7 @@ def _with_working_hooks(
         spec,
         # A resumed session would otherwise open in the folder it was last in, unchecked.
         args=[*spec.args, *(() if folder is not None else ("-C", str(workspace)))],
-        env={**spec.env, _ALLOW_LOCAL_HOOKS: "1"},
+        env={**spec.env, **queue_env(bridge_dir, spec.env), _ALLOW_LOCAL_HOOKS: "1"},
         env_unset=[name for name in spec.env_unset if name.upper() != _ALLOW_LOCAL_HOOKS],
     )
 

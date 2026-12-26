@@ -13,11 +13,13 @@ import re
 import secrets
 import threading
 import time
+from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from omnigent._fork.copilot_native_queue import Terminal, list_is_open, send_into_turn
 from omnigent._fork.copilot_native_state import PLAIN_TEXT_MARK
 from omnigent._fork.patches import Patch, register, replaces_upstream
 
@@ -32,18 +34,20 @@ _SETTLE_SLICE_S = 5.0
 _COMPOSER_MAX_LINES = 10
 # Stop runs in the runner and typing in the harness process; this file joins them.
 _STOP_FILE = "stop"
-# The CLI lists files while the last word is a mention, and that list takes the Enter.
-_ENDS_WITH_MENTION = re.compile(r"[@#]\S*\s*\Z")
 # "!" runs a shell command that no hook reports, and "&" hands the prompt to GitHub's cloud
 # agent. Copilot ignores blanks in front of both, but not the mark; the paste drops controls.
 _NOT_FOR_THE_MODEL = re.compile(r"[\s\x00-\x1f]*[!&]")
 # A "!" typed at an empty composer opens a mode in which any text runs as such a command.
 # Backspace at the start of the text ends it and changes nothing else, in every other mode too.
 # A question can open after any look, and Enter would be its "yes". No question takes Ctrl+Q:
-# it submits the composer, and during a turn Copilot sends that message when the turn ends.
+# it submits the composer, and during a turn it queues the message.
 _SUBMIT = ("C-Home", "BSpace", "C-q")
 _CLEAR_LINE = ("C-End", "C-a", "C-k", "BSpace")
 _COMPOSER_S = 10.0
+_SUBMIT_TRIES = 6
+_QUEUE_CLOSES_S = 5.0
+# How long a slow screen may still show what a key has closed.
+_SCREEN_S = 1.5
 _QUESTION_BOX = re.compile(r"^(?:[^│┃\n]*[│┃])?╭", re.MULTILINE)
 # The end of the question's box, and what a person's own status line adds.
 _MOST_LINES_UNDER_A_HINT = 10
@@ -127,10 +131,22 @@ def _plain_text(above: list[str]) -> str | None:
     return None
 
 
+def _typed(pane: str) -> str | None:
+    """Return what the composer holds, ``"?"`` when nobody can tell or it lacks the keys."""
+    composer = _composer(pane)
+    if composer is None:
+        return None
+    return composer.text if composer.text is not None and composer.has_the_keys else "?"
+
+
 def _turn_open(pane: str) -> bool:
     composer = _composer(pane)
     status = composer.status if composer else "".join(_last_lines(pane, 1))
     return _INTERRUPT_HINT in status
+
+
+def _shows_the_queue(pane: str) -> bool:
+    return not _QUESTION_HINT.search(pane) and _composer(pane) is None and list_is_open(pane)
 
 
 def _question_open(pane: str, module: Any) -> bool:
@@ -176,6 +192,15 @@ def _stop_turn(original: Callable[..., Any], module: Any) -> Any:
         terminal = (info["socket_path"], info["tmux_target"])
         with lock:
             pane = module._capture_pane(*terminal)
+            # Ctrl+C only closes the list of queued messages; a message on its way does that.
+            closes_until = time.monotonic() + _QUEUE_CLOSES_S
+            while _shows_the_queue(pane) and time.monotonic() < closes_until:
+                time.sleep(module._POLL_INTERVAL_S)
+                pane = module._capture_pane(*terminal)
+            if _shows_the_queue(pane):
+                module._run_tmux(terminal[0], "send-keys", "-t", terminal[1], "Escape")
+                time.sleep(module._POLL_INTERVAL_S)
+                pane = module._capture_pane(*terminal)
             if not pane:
                 raise RuntimeError("the copilot terminal cannot be read; nothing was stopped")
             # An unchanged pane means the CLI has not read the previous Ctrl+C yet.
@@ -195,6 +220,8 @@ def _stop_turn(original: Callable[..., Any], module: Any) -> Any:
 
 # The text the current thread is typing into a composer.
 _delivery = threading.local()
+# Held by whoever types into a session's terminal.
+_typing: defaultdict[Path, threading.RLock] = defaultdict(threading.RLock)
 # The last Stop before a message began to wait for the composer.
 _stop_before_wait: dict[Path, str] = {}
 
@@ -208,13 +235,20 @@ def _mark_delivery(original: Callable[..., Any], module: Any) -> Any:
         if stop_before is None:
             stop_before = _last_stop(bridge_dir)
 
-        if _ENDS_WITH_MENTION.search(content):
-            content = content.rstrip() + " "
         if _NOT_FOR_THE_MODEL.match(content):
             content = PLAIN_TEXT_MARK + content
-        _delivery.content = content
+        _delivery.content, _delivery.bridge_dir = content, bridge_dir
         try:
-            original(bridge_dir, content=content, **options)
+            # An earlier message can still be on its way through the list of queued ones.
+            if not _typing[bridge_dir].acquire(timeout=module._TMUX_READY_TIMEOUT_S):
+                raise RuntimeError(
+                    "Your message was not sent: Copilot's terminal is busy with an earlier "
+                    "message. Look there, then send the message again."
+                )
+            try:
+                original(bridge_dir, content=content, **options)
+            finally:
+                _typing[bridge_dir].release()
         finally:
             del _delivery.content
         if not opens_turn:
@@ -258,6 +292,9 @@ def _type_only_into_the_composer(original: Callable[..., Any], module: Any) -> A
                 raise not_sent("Copilot's terminal shows no input box. Check it")
             if composer:
                 original(socket_path, "send-keys", "-t", tmux_target, "Right")
+            elif _shows_the_queue(pane):
+                original(socket_path, "send-keys", "-t", tmux_target, "Escape")
+                time.sleep(_SCREEN_S)
             else:
                 questioned = questioned or bool(pane.strip())
             time.sleep(module._POLL_INTERVAL_S)
@@ -289,27 +326,47 @@ def _type_only_into_the_composer(original: Callable[..., Any], module: Any) -> A
 
     def submit(socket_path: str, tmux_target: str, composer: _Composer, content: str) -> None:
         """Submit the composer, again when a question took the keys."""
-        deadline = time.monotonic() + _COMPOSER_S
+        for _ in range(_SUBMIT_TRIES):
+            if submitted(socket_path, tmux_target, composer, content):
+                break
+        else:
+            raise not_sent("Copilot's composer still holds it. Check its terminal")
+        if _INTERRUPT_HINT in composer.status and not content.startswith("/"):
+            terminal = Terminal(
+                look=lambda: module._capture_pane(socket_path, tmux_target),
+                press=lambda *keys: original(socket_path, "send-keys", "-t", tmux_target, *keys),
+                typed=_typed,
+                shows_the_list=_shows_the_queue,
+                typing=_typing[_delivery.bridge_dir],
+            )
+            send_into_turn(_delivery.bridge_dir, terminal)
+
+    def submitted(socket_path: str, tmux_target: str, composer: _Composer, content: str) -> bool:
+        """Press the keys once; return whether the composer has let go of its text."""
+        original(socket_path, "send-keys", "-t", tmux_target, *_SUBMIT)
+        # In an empty composer the key opens the queue, so a slow screen gets its time.
+        again_at = time.monotonic() + _SCREEN_S
         while True:
-            original(socket_path, "send-keys", "-t", tmux_target, *_SUBMIT)
-            if content.startswith("/"):
-                asked, after = False, _composer(module._capture_pane(socket_path, tmux_target))
-                if after is None:
-                    return  # the command opened a page of its own
-            else:
+            pane = module._capture_pane(socket_path, tmux_target)
+            if _shows_the_queue(pane):
+                return True
+            asked, after = False, _composer(pane)
+            if after is None and content.startswith("/"):
+                return True  # the command opened a page of its own
+            if after is None or not after.has_the_keys:
                 try:
                     after, asked = wait_for_composer(socket_path, tmux_target)
                 except RuntimeError as error:
-                    raise RuntimeError(
+                    from omnigent.inner.executor import InjectionDeliveryAmbiguous
+
+                    raise InjectionDeliveryAmbiguous(
                         "Your message may not have been sent: Copilot's terminal waits for an "
                         "answer or shows another page. Look there before you send it again."
                     ) from error
             if after.text is None or after.text != composer.text:
-                return
-            if asked:
-                deadline = time.monotonic() + _COMPOSER_S
-            elif time.monotonic() >= deadline:
-                raise not_sent("Copilot's composer still holds it. Check its terminal")
+                return True
+            if asked or time.monotonic() >= again_at:
+                return False
             time.sleep(module._POLL_INTERVAL_S)
 
     @functools.wraps(original)
@@ -401,7 +458,7 @@ register(
         "inject_user_message",
         _mark_delivery,
         "26785a364678cd3b",
-        "stop the turn of a message that was stopped while it was typed; end a mention; "
+        "stop the turn of a message that was stopped while it was typed; "
         "send text that starts with ! or & to the model",
     )
 )
@@ -411,8 +468,8 @@ register(
         "_run_tmux",
         _type_only_into_the_composer,
         "9b1022602ba0227f",
-        "never answer a question with a message: submit with a key no question takes; "
-        "end shell mode before a message is submitted",
+        "never answer a question with a message: submit with a key no question takes, then "
+        "send it into the running turn; end shell mode before a message is submitted",
         layer=1,
     )
 )

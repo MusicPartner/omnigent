@@ -23,7 +23,12 @@ from omnigent.harness_capabilities import ForkHistory
 from omnigent.harnesses.copilot_native import bridge, forwarder
 from omnigent.inner import copilot_native_executor as cne
 from omnigent.inner.copilot_provider import copilot_route
-from omnigent.inner.executor import ExecutorConfig, ExecutorError, TurnComplete
+from omnigent.inner.executor import (
+    ExecutorConfig,
+    ExecutorError,
+    InjectionDeliveryAmbiguous,
+    TurnComplete,
+)
 from omnigent.runner.native import orchestration
 from omnigent.server.routes._sessions import common
 from omnigent.server.routes._sessions.helpers import _parse_external_conversation_item
@@ -239,6 +244,20 @@ async def test_the_first_message_of_a_launch_does_not_wait_for_a_record(copilot:
     # Now there are records, and they say that Copilot did not take the model.
     assert isinstance(await copilot.say("again", "unknown"), ExecutorError)
     assert copilot.sent == ["/model unknown", "hi", "/model unknown"]
+
+
+async def test_a_first_message_that_may_have_arrived_is_reported(
+    copilot: _Copilot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unsure(*_args: object, **_options: object) -> None:
+        raise InjectionDeliveryAmbiguous("Your message may not have been sent")
+
+    await copilot.launch("m1")
+    monkeypatch.setattr(cne, "inject_user_message", unsure)
+    for model in (None, "m1"):
+        failed = await copilot.say("hi", model)
+        assert isinstance(failed, ExecutorError)
+        assert failed.message == "Your message may not have been sent"
 
 
 async def test_a_change_that_never_reached_the_terminal_is_sent_again(copilot: _Copilot) -> None:
