@@ -6450,6 +6450,17 @@ def _copilot_readiness_follows_stubbed_cli(
     monkeypatch.setattr(fork_copilot_native, "terminal_version", lambda *_args: "1.0.129")
 
 
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    MarkerEntry(
+        "tests/onboarding/test_harness_install.py::"
+        "test_versioned_specs_declare_bounds[anthropic-2.1.161-None]",
+        "skip",
+        "deliberate on every OS: the fork raises the oldest supported Claude Code to 2.1.332 "
+        "(covered by tests/harnesses/claude_native/test_claude_skill_shell.py)",
+    ),
+)
+
 # Upstream tests that compare the whole flag map the web reads with the flags they list.
 _UPSTREAM_FLAG_MAP_TESTS = frozenset(
     {
