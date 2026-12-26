@@ -506,16 +506,23 @@ PROJECT_CONNECTION_NOTE_LABEL_KEY = "omnigent.project_connection_note"
 #: Label the server adds to a session's init envelope only: the families its project enforces.
 ENFORCED_FAMILIES_LABEL_KEY = "omnigent.project_connection_enforced"
 
+#: Claude Code's provider switches: one that is on sends every request to that provider's
+#: own ``*_BASE_URL``, which Claude Code reads only then.
+CLAUDE_PROVIDER_SWITCHES = (
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
+    "CLAUDE_CODE_USE_FOUNDRY",
+    "CLAUDE_CODE_USE_ANTHROPIC_AWS",
+    "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
+    "CLAUDE_CODE_USE_MANTLE",
+)
+
 #: Claude Code endpoint and provider switches: any of them sends a session's
 #: requests, and its connection's key, somewhere other than the connection says.
 CLAUDE_ENDPOINT_ENV = (
     "ANTHROPIC_BASE_URL",
     "ANTHROPIC_CUSTOM_HEADERS",
-    "CLAUDE_CODE_USE_BEDROCK",
-    "CLAUDE_CODE_USE_VERTEX",
-    "CLAUDE_CODE_USE_FOUNDRY",
-    "CLAUDE_CODE_USE_ANTHROPIC_AWS",
-    "CLAUDE_CODE_USE_MANTLE",
+    *CLAUDE_PROVIDER_SWITCHES,
 )
 
 # Model credentials and endpoints the harness would otherwise pick up from its
@@ -624,9 +631,11 @@ def refused_launch_argument(family: str, launch_args: Sequence[str]) -> str | No
     if flag is None and family == "codex":
         from omnigent.harnesses.codex_native.launch_args import codex_config_overrides
 
-        overrides = codex_config_overrides(launch_args)
-        if any(override.partition("=")[0].strip() == "model_provider" for override in overrides):
-            return "-c model_provider"
+        for override in codex_config_overrides(launch_args):
+            key = override.partition("=")[0].strip()
+            # Older Codex versions take the provider from the profile this key names.
+            if key in ("model_provider", "profile"):
+                return f"-c {key}"
     return flag
 
 

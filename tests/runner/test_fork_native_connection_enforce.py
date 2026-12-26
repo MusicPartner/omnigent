@@ -15,7 +15,7 @@ from unittest.mock import Mock
 import httpx
 import pytest
 
-from omnigent._fork import project_connection_enforce
+from omnigent._fork import omnigent_server_names, project_connection_enforce
 from omnigent.project_connections import ENFORCED_FAMILIES_LABEL_KEY, ProjectConnectionError
 from omnigent.runner.native import orchestration
 from omnigent.runner.session_init_protocol import (
@@ -158,6 +158,38 @@ async def test_every_start_without_the_connection_is_refused_where_the_project_e
     assert read == ([] if envelope else [f"/v1/sessions/{SESSION}", "/v1/info"])
 
 
+@pytest.mark.parametrize("family", FAMILIES)
+@pytest.mark.parametrize("envelope", [True, False], ids=["envelope", "read"])
+async def test_a_refused_start_leaves_out_no_server_and_tells_nobody(
+    envelope: bool, family: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    done: list[str] = []
+    reader = {"claude": "_load_claude_launch_metadata", "codex": "_codex_native_launch_config"}
+    read_session = getattr(orchestration, reader[family])
+
+    async def read_then_leave_out(**session: Any) -> Any:
+        found = await read_session(**session)
+        done.append("left out")
+        omnigent_server_names._leave_out(["omnigent_"])
+        return found
+
+    async def notice(**sent: Any) -> None:
+        done.append(sent["code"])
+
+    monkeypatch.setattr(orchestration, reader[family], read_then_leave_out)
+    monkeypatch.setattr(orchestration, "_post_native_launch_notice", notice)
+    stamp = {ENFORCED_FAMILIES_LABEL_KEY: family} if envelope else {}
+    server = _project(family)
+    with pytest.raises(ProjectConnectionError, match=WITHOUT.format(family=family)):
+        filed = {**FILED, "labels": stamp}
+        await _start(family, monkeypatch, filed, answers=server, envelope=envelope)
+    assert done == []
+
+    routed = {**FILED, "labels": {**stamp, **_routed(family)}}
+    await _start(family, monkeypatch, routed, answers=server, envelope=envelope)
+    assert done == ["left out", "mcp_server_name_reserved"]
+
+
 LEAVING = {
     "claude": [
         (["--settings", "team.json"], "--settings"),
@@ -179,6 +211,7 @@ LEAVING = {
         (["-cmodel_provider=team"], "-c model_provider"),
         (["-c=model_provider=team"], "-c model_provider"),
         (["--search", '--config=model_provider = "team"'], "-c model_provider"),
+        (["-c", "profile=team"], "-c profile"),
     ],
 }
 
@@ -214,6 +247,7 @@ async def test_arguments_replaced_after_creation_cannot_leave_an_enforced_connec
         ("claude", ["--bg", "--remote-control", "team", "--", "--settings", "text"]),
         ("codex", ["-c", "model=team", "--local-provider", "ollama", "--", "--oss"]),
         ("codex", ["--model", "team", "-c", 'model_providers.team.name="model_provider"']),
+        ("codex", ["-c", 'profiles.team.model="profile"']),
     ],
 )
 async def test_arguments_that_stay_on_the_connection_start(

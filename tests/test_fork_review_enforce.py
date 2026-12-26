@@ -70,6 +70,7 @@ def test_an_alias_is_routed_like_its_canonical_harness(family: str, harness: str
         ("codex-native", ["-p", "team"], "-p"),
         ("codex-native", ["--oss"], "--oss"),
         ("codex-native", ["-c", "model_provider=team"], "-c model_provider"),
+        ("codex-native", ["-c", "profile=team"], "-c profile"),
         ("claude-native", ["--settings", "team.json"], "--settings"),
         ("claude-native", ["--teleport=task-1"], "--teleport"),
     ],
