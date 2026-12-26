@@ -30,6 +30,10 @@ export const COPILOT_LOGIN_COMMAND = "copilot login";
 const USED_BY_SESSIONS = "used by sessions";
 // A token `omnigent setup` stored: sessions of the harness without a terminal take it first.
 const SETUP_TOKEN_ID = "github:setup-token";
+// The host's note on a marked row that sessions without a terminal don't take.
+const NOT_WITHOUT_TERMINAL = "not without a terminal";
+// How the host names a setup token that was written into the settings by hand.
+const HAND_WRITTEN = "in the config file";
 const AUTH_TYPE_TEXT: Readonly<Record<string, string>> = {
   no_key: "does not require an API key",
   api_key: "API key set",
@@ -48,6 +52,8 @@ export interface CopilotAccount {
   /** `null` where no source records it, as for a token. */
   login: string | null;
   token: "environment" | "setup" | null;
+  /** The host's name for a token from omnigent's settings. */
+  title?: string;
   /** The host marked it as the one its sessions sign in with. */
   used: boolean;
   /** Passthrough's sign-in file holds it, so a connection that passes the login through sends it. */
@@ -84,24 +90,24 @@ function isUsed(provider: HarnessAccountProvider): boolean {
 }
 
 /**
- * The rows as sessions of *harness* see them. The stored setup token exists only for the
- * harness without a terminal, where it replaces whichever sign-in the host marked.
+ * The rows as sessions of *harness* see them. Only the harness without a terminal takes a token
+ * from omnigent's settings, in place of whichever sign-in the host marked, and may not take that
+ * one at all.
  */
 function rowsFor(
   providers: readonly HarnessAccountProvider[],
   harness: string | undefined,
 ): HarnessAccountProvider[] {
   const others = providers.filter((provider) => provider.id !== SETUP_TOKEN_ID);
+  if (harness !== "copilot") return others;
   const setup = providers.find((provider) => provider.id === SETUP_TOKEN_ID);
-  if (!setup || harness !== "copilot") return others;
-  const unmarked = others.map((provider) => ({
-    ...provider,
-    auth_type: provider.auth_type
-      .split(", ")
-      .filter((part) => part !== USED_BY_SESSIONS)
-      .join(", "),
-  }));
-  return [{ ...setup, auth_type: `${setup.auth_type}, ${USED_BY_SESSIONS}` }, ...unmarked];
+  const rows = others.map((provider) => {
+    const parts = provider.auth_type.split(", ");
+    if (!setup && !parts.includes(NOT_WITHOUT_TERMINAL)) return provider;
+    return { ...provider, auth_type: parts.filter((part) => part !== USED_BY_SESSIONS).join(", ") };
+  });
+  if (!setup) return rows;
+  return [{ ...setup, auth_type: `${setup.auth_type}, ${USED_BY_SESSIONS}` }, ...rows];
 }
 
 /**
@@ -142,16 +148,16 @@ function signInOf(provider: HarnessAccountProvider) {
     login: loginOf(provider.label),
     used: isUsed(provider),
     token: null as CopilotAccount["token"],
+    title: undefined as string | undefined,
     signInFile: false,
   };
   if (provider.id === SETUP_TOKEN_ID) {
     const stored = provider.auth_type.split(", ")[0];
-    return {
-      ...signIn,
-      token: "setup" as const,
-      rank: 0,
-      text: `stored by omnigent setup ${stored}`,
-    };
+    const text =
+      stored === HAND_WRITTEN
+        ? "set in omnigent's config file"
+        : `stored by omnigent setup ${stored}`;
+    return { ...signIn, token: "setup" as const, title: provider.label, rank: 0, text };
   }
   if (source.startsWith("credential-store:")) {
     return { ...signIn, rank: 0, text: "credential store" };
@@ -170,7 +176,7 @@ export function copilotAccounts(providers: readonly HarnessAccountProvider[]): C
     .map(signInOf)
     .sort((a, b) => Number(b.used) - Number(a.used) || a.rank - b.rank);
   const accounts: CopilotAccount[] = [];
-  for (const { login, used, token, signInFile, text } of signIns) {
+  for (const { login, used, token, title, signInFile, text } of signIns) {
     // GitHub logins ignore case.
     const key = login?.toLowerCase();
     const known = key
@@ -179,7 +185,7 @@ export function copilotAccounts(providers: readonly HarnessAccountProvider[]): C
     if (known) {
       known.sources.push(text);
       known.signInFile ||= signInFile;
-    } else accounts.push({ login, token, used, signInFile, sources: [text] });
+    } else accounts.push({ login, token, title, used, signInFile, sources: [text] });
   }
   // With a connection that passes the login through, sessions get the sign-in file's token.
   if (accounts.some((account) => account.signInFile)) {
@@ -216,7 +222,7 @@ export function copilotAccountLine(providers: readonly HarnessAccountProvider[])
   const [named] = accounts;
   let head = named.login ? `GitHub account ${shortLogin(named.login)}` : "GitHub account";
   if (named.token === "environment") head = "GitHub token from the environment";
-  if (named.token === "setup") head = "GitHub token stored by omnigent setup";
+  if (named.title) head = named.title;
   const count = providers.filter((provider) => !provider.id.startsWith(GITHUB_PREFIX)).length;
   const models = count > 0 ? ` (${count} ${count === 1 ? "model" : "models"} of its own)` : "";
   return { head, accounts, models };
