@@ -16,6 +16,8 @@ import httpx
 import pytest
 
 from omnigent._fork import omnigent_server_names, project_connection_enforce
+from omnigent.harnesses.claude_native import bridge as claude_bridge
+from omnigent.harnesses.codex_native import bridge as codex_bridge
 from omnigent.project_connections import ENFORCED_FAMILIES_LABEL_KEY, ProjectConnectionError
 from omnigent.runner.native import orchestration
 from omnigent.runner.session_init_protocol import (
@@ -68,13 +70,17 @@ async def _start(
     answers: dict[str, Any] | None = None,
     envelope: bool = False,
     auth: ApiKeyAuth | None = None,
+    upstream: bool = False,
+    asked: list[str] | None = None,
 ) -> list[str]:
     """Start *session* as far as its terminal; returns the server paths the runner read.
 
     :param answers: What the server answers by path: a body, a status or an error.
     :param envelope: Hand the session over with the start instead of letting the runner read it.
+    :param asked: Receives the paths too, for a start that is refused.
+    :param upstream: Run upstream's own launch, not a stand-in for it.
     """
-    read: list[str] = []
+    read: list[str] = [] if asked is None else asked
     bodies = {f"/v1/sessions/{SESSION}": session, **ON, **(answers or {})}
 
     def answer(request: httpx.Request) -> httpx.Response:
@@ -93,7 +99,8 @@ async def _start(
             await orchestration._codex_native_launch_config(session_id=session_id, **load)
         return "started"
 
-    monkeypatch.setattr(orchestration, f"_auto_create_{family}_terminal", terminal)
+    if not upstream:
+        monkeypatch.setattr(orchestration, f"_auto_create_{family}_terminal", terminal)
     init = None
     if envelope:
         fields: dict[str, Any] = {
@@ -156,6 +163,28 @@ async def test_every_start_without_the_connection_is_refused_where_the_project_e
     routed = {**filed, "labels": {**(filed.get("labels") or {}), **_routed(family)}}
     read = await _start(family, monkeypatch, routed, answers=server, envelope=envelope)
     assert read == ([] if envelope else [f"/v1/sessions/{SESSION}", "/v1/info"])
+
+
+@pytest.mark.parametrize("family", FAMILIES)
+async def test_a_refused_start_keeps_the_state_of_the_session_before_it(
+    family: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    package = {"claude": claude_bridge, "codex": codex_bridge}[family]
+    monkeypatch.setattr(package, "_BRIDGE_ROOT", tmp_path / "bridges")
+    if family == "claude":
+        monkeypatch.setattr(claude_bridge, "_TRUSTED_PARENT", tmp_path)
+        folder = claude_bridge.prepare_bridge_dir(SESSION, bridge_id=SESSION, workspace=tmp_path)
+    else:
+        folder = codex_bridge.prepare_bridge_dir(SESSION)
+    (folder / package._STATE_FILE).write_text("before", encoding="utf-8")
+    asked: list[str] = []
+    server = {**_project(family), f"/v1/sessions/{SESSION}/labels": {"labels": {}}}
+
+    with pytest.raises(ProjectConnectionError, match=WITHOUT.format(family=family)):
+        await _start(family, monkeypatch, FILED, answers=server, upstream=True, asked=asked)
+
+    assert (folder / package._STATE_FILE).read_text(encoding="utf-8") == "before"
+    assert asked == [f"/v1/sessions/{SESSION}", "/v1/info", PROJECT]
 
 
 @pytest.mark.parametrize("family", FAMILIES)

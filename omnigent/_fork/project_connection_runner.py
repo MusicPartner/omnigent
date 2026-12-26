@@ -92,10 +92,13 @@ class _SessionReader:
 
 def wrap_load_legacy_claude_launch_metadata(original: Any, _module: Any) -> Any:
     """Check a Claude start read without an envelope, and drop routing the server has off."""
-    from omnigent._fork.project_connection_enforce import check_read_session
+    from omnigent._fork.project_connection_enforce import check_read_session, starting
 
     @functools.wraps(original)
     async def load(server_client: Any, session_id: str, *args: Any, **kwargs: Any) -> Any:
+        start = starting.get()
+        if start is not None and start.claude_metadata is not None:
+            return start.claude_metadata  # the start runs on what was checked
         reader = _SessionReader(server_client)
         metadata = await original(reader, session_id, *args, **kwargs)
         await check_read_session(session_id, reader.session, server_client)
