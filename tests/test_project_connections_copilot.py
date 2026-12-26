@@ -188,11 +188,13 @@ ENFORCED = {"connections": {"copilot": {**MANAGED, "enforce": True}}}
 @pytest.mark.parametrize(
     ("declared", "embedded", "harness"),
     [
-        ("acp:copilot-cli-review", None, "acp:copilot-cli-review"),
+        ("acp:copilot-cli--review", None, "acp:copilot-cli--review"),
         ("acp:mine", "copilot --acp --model x", "acp:copilot-cli"),
         # The command runs, not the slug the spec declares, so this one is refused.
         ("acp:copilot-cli", "other-agent acp", "acp"),
         ("acp:copilot-acp", None, "acp:copilot-acp"),
+        # An older host names any agent so; the server cannot know its program.
+        ("acp:copilot-cli-helper", None, "acp:copilot-cli-helper"),
     ],
 )
 @pytest.mark.parametrize("canonical", [True, False])
@@ -206,7 +208,7 @@ def test_an_enforced_connection_follows_the_program(
     found = namespaced_harness("acp" if canonical else declared, executor)
 
     assert found == harness
-    routed = harness.startswith("acp:copilot-cli")
+    routed = harness in ("acp:copilot-cli", "acp:copilot-cli--review")
     with contextlib.nullcontext() if routed else pytest.raises(ProjectConnectionError):
         require_applicable_connection(
             project_config=ENFORCED, harness=found, executor_auth=None, launch_args=None

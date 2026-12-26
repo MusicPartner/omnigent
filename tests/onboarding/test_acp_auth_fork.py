@@ -57,7 +57,7 @@ def test_explicit_config_value_overrides_the_copilot_default() -> None:
     ]
 
     assert acp_auth.acp_file_mentions_map({"acp": {"agents": agents}}) == {
-        "acp:copilot-cli": False,
+        "acp:copilot-cli--copilot-off": False,
         "acp:copilot-off": False,  # its id before the program decided it
         "acp:coder": True,
     }
@@ -70,7 +70,7 @@ def test_copilot_opt_out_survives_a_settings_save() -> None:
     saved = acp_auth.acp_agents_settings(entries)
 
     assert saved == {"acp": {"agents": [opted_out]}}
-    assert acp_auth.acp_file_mentions_map(saved)["acp:copilot-cli"] is False
+    assert acp_auth.acp_file_mentions_map(saved)["acp:copilot-cli--copilot"] is False
 
 
 def test_copilot_default_is_not_written_back_on_save() -> None:

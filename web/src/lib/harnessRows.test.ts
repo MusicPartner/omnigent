@@ -118,8 +118,9 @@ describe("hostReportsHarness and rowUnreported", () => {
 describe("builtinHarness", () => {
   it.each([
     ["acp:copilot-cli", "acp:copilot-cli"],
-    ["acp:copilot-cli-review", "acp:copilot-cli"],
+    ["acp:copilot-cli--review", "acp:copilot-cli"],
     ["acp:copilot-client", "acp:copilot-client"],
+    ["acp:copilot-cli-helper", "acp:copilot-cli-helper"],
     ["acp:zed-agent", "acp:zed-agent"],
     ["copilot", "copilot"],
   ])("reads %s as %s", (harness, builtin) => {
@@ -128,10 +129,17 @@ describe("builtinHarness", () => {
 
   it("lists an entry with other arguments under the person's name", () => {
     const rows = buildAcpHarnessRows({
-      hosts: [host({ configured_harnesses: { "acp:copilot-cli-review": true } })],
+      hosts: [
+        host({
+          configured_harnesses: {
+            "acp:copilot-cli--review": true,
+            "acp:copilot-cli-unattended": true,
+          },
+        }),
+      ],
       builtinIds: new Set(),
       labels: {},
     });
-    expect(rows.map((row) => row.name)).toEqual(["Review"]);
+    expect(rows.map((row) => row.name)).toEqual(["Review", "Copilot-cli-unattended"]);
   });
 });

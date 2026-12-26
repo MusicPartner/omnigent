@@ -154,10 +154,10 @@ it("shows three Copilots, and a fourth only for an entry with other arguments", 
 
   cleanup();
   hosts = [
-    { ...CLI_ONLY, configured_harnesses: { ...configured, "acp:copilot-cli-review": true } },
+    { ...CLI_ONLY, configured_harnesses: { ...configured, "acp:copilot-cli--review": true } },
   ];
   renderAt("/settings/harnesses");
-  expect(cards()).toEqual([...three, "harness-card-acp:copilot-cli-review"]);
+  expect(cards()).toEqual([...three, "harness-card-acp:copilot-cli--review"]);
 });
 
 describe("Copilot SDK page", () => {
