@@ -294,7 +294,7 @@ async def test_a_repository_whose_files_get_past_the_hook_is_refused(
     await _refused(launch, str(file.resolve()), remedy)
 
 
-@pytest.mark.parametrize("form", ["-C {}", "-C{}", "-C={}"])
+@pytest.mark.parametrize("form", ["-C {}", "-C{}", "-C={}", "-sC {}", "-sC{}"])
 async def test_the_folder_of_the_persons_arguments_is_checked(launch: _Launch, form: str) -> None:
     launch.arguments = form.format("other").split()
     settings = launch.workspace / "other" / ".github" / "copilot" / "settings.json"
@@ -305,10 +305,32 @@ async def test_the_folder_of_the_persons_arguments_is_checked(launch: _Launch, f
     await _refused(launch, str(settings))
 
 
-@pytest.mark.parametrize("argument", ["--worktree", "--worktree=feature"])
+@pytest.mark.parametrize(
+    "argument",
+    [
+        "--worktree",
+        "--worktree=x",
+        "-w",
+        "-wname",
+        "-w=name",
+        "-sw",
+        "-swname",
+        "-ssw=name",
+        "-wC",
+    ],
+)
 async def test_a_worktree_of_copilots_own_is_refused(launch: _Launch, argument: str) -> None:
     launch.arguments = [argument]
     await _refused(launch, "--worktree")
+
+
+@pytest.mark.parametrize("argument", ["-nCow", "-iCheck the wiring", "-sn=C w", "--name=C-w"])
+async def test_the_value_of_a_short_option_is_no_folder_and_no_worktree(
+    launch: _Launch, argument: str
+) -> None:
+    launch.arguments = [argument]
+    spec = await launch()
+    assert spec.args[-2:] == ["-C", str(launch.workspace)]
 
 
 async def test_a_hook_that_cannot_be_written_is_refused(

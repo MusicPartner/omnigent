@@ -85,7 +85,8 @@ _PROVIDER_HARNESSES: dict[str, HarnessFamily] = {
 # The CLI flags that pick a model account of the harness's own.
 _SELECTOR_FLAGS = {"codex": ("--profile", "-p"), "claude": ("--settings",)}
 # The CLI flags an enforced connection refuses. Copilot's can open a session on another
-# host, which the connection's environment does not reach, or pick another login.
+# host, which the connection's environment does not reach, or pick another login. Its server
+# lets every program on this machine open sessions, and those do not use the connection.
 _REFUSED_FLAGS = {
     **_SELECTOR_FLAGS,
     "copilot": (
@@ -102,6 +103,9 @@ _REFUSED_FLAGS = {
         "--session-id",
         "--auth-token-env",
         "--config-dir",
+        "--server",
+        "--headless",
+        "--ui-server",
     ),
 }
 # What a stored binding without a managed connection names, by family.
