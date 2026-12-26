@@ -2,7 +2,7 @@
 import type * as PathModule from "node:path";
 import type * as VmModule from "node:vm";
 import type * as UserEventModule from "@testing-library/user-event";
-import { expect, vi } from "vitest";
+import { beforeEach, expect, vi } from "vitest";
 
 import type * as SettingsCatalogModule from "@/pages/settings/search/catalog";
 
@@ -93,6 +93,24 @@ if (expect.getState().testPath?.includes("settingsPageAudit")) {
     };
   });
 }
+
+// The fork names Claude Code's Manual mode where upstream sends no flag, which
+// `claudeManualMode.fork.test.tsx` checks. Upstream's tests of the dialogs that share the fork
+// dialog's run settings also cover agents, models and sandboxes, so they run against upstream's
+// launch args; the New Chat tests only expect the missing flag and are skipped.
+if (/(ForkSession|WorkflowSession)Dialog\.test\.tsx$/.test(expect.getState().testPath ?? "")) {
+  vi.doMock("@/lib/forkClaudeLaunchArgs", () => ({
+    claudeForkLaunchArgs: (mode: string, picked: boolean) =>
+      picked ? (mode === "default" ? [] : ["--permission-mode", mode]) : undefined,
+  }));
+}
+const REPLACED_TESTS = new Set([
+  "omits terminal_launch_args when the permission mode is left on Default",
+  "omits terminal_launch_args when permission mode is left at default for claude-native",
+]);
+beforeEach(({ task, skip }) => {
+  if (REPLACED_TESTS.has(task.name)) skip();
+});
 
 // jsdom names `process.platform` in the user agent: `win32` matches none of the platforms the app
 // labels, and upstream's tests expect the label CI's Linux gives.
