@@ -21,6 +21,7 @@ import dataclasses
 import functools
 import os
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from enum import StrEnum
 from types import MappingProxyType
@@ -137,6 +138,9 @@ class SessionLaunchState:
 
 # custom-lint: disable-next=workspace-scoped-cache -- session ids are unique per runner
 _sessions: dict[str, SessionLaunchState] = {}
+#: The session's route while its spawn environment is built, for a builder that would
+#: otherwise read the host's own provider setup.
+building_route: ContextVar[PreparedRoute | None] = ContextVar("building_route", default=None)
 
 
 def note_session_labels(session_id: str, labels: Mapping[str, str] | None) -> None:
@@ -246,6 +250,10 @@ def forget_session(session_id: str) -> None:
 
 _registered: list[LaunchContributor] = []
 _frozen: tuple[LaunchContributor, ...] | None = None
+
+
+#: Given a harness and an agent spec: does the session's credential replace the host's stored key?
+replaces_stored_key: list[Callable[[str, Any], bool]] = []
 
 
 def register_launch_contributor(contributor: LaunchContributor) -> None:
@@ -411,7 +419,12 @@ def wrap_build_spawn_env(original: Callable[..., Any]) -> Callable[..., Any]:
 
     @functools.wraps(original)
     def build(spec: AgentSpec, harness: str, *args: Any, **kwargs: Any) -> dict[str, str] | None:
-        env = original(spec, harness, *args, **kwargs)
+        state = _sessions.get(kwargs.get("session_id") or "")
+        token = building_route.set(state.route if state else None)
+        try:
+            env = original(spec, harness, *args, **kwargs)
+        finally:
+            building_route.reset(token)
         if env is None:
             return None
         executor = getattr(spec, "executor", None)

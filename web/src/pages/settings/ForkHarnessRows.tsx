@@ -135,7 +135,7 @@ export function HarnessCardFrame({
   status,
   statusId,
   descriptionId,
-  children: body,
+  children,
 }: {
   entry: HarnessRow;
   host: Host | null;
@@ -152,6 +152,13 @@ export function HarnessCardFrame({
     version && !rowUnreported(entry, host) ? (
       <HarnessVersionFooter version={version} entry={versionEntry} />
     ) : null;
+  const refusal = version?.row.cannot_start;
+  const body = (
+    <>
+      {children}
+      {refusal && <p className="text-xs text-muted-foreground">Can’t start: {refusal}</p>}
+    </>
+  );
   const className =
     "flex flex-col gap-2 rounded-xl border border-border bg-card p-4 transition-colors";
   // The grid cell wraps the card so search can reveal it; the card still fills the cell's height.

@@ -1,0 +1,37 @@
+// Tells a cut `content_preview` from a whole one; no field of the request says so.
+
+// The server's cap in code points; free text cut there carries no other trace.
+const PREVIEW_CHARS = 1024;
+// The `ToolName(` the permission hooks write ahead of a call's input.
+const CALL_PREFIX = /^[A-Za-z_][\w.-]*\(/;
+// The start of a JSON object or list as the server writes it.
+const JSON_START = /^(\{"|\[[["{])/;
+
+/** Whether the server cut the preview, so the card shows only part of the request. */
+export function previewWasCut(contentPreview: string): boolean {
+  const text = contentPreview.trim();
+  // The policy engine marks its own cuts.
+  if (text.endsWith(" [truncated]")) return true;
+  const call = CALL_PREFIX.exec(text);
+  const body = call ? text.slice(call[0].length).replace(/\)$/, "") : text;
+  if (!JSON_START.test(body)) return [...contentPreview].length === PREVIEW_CHARS;
+  try {
+    JSON.parse(body);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * The preview to read a shell command from: a cut one gives way to the whole call, in the
+ * `Bash(...)` shape the command reader takes, when the request carries its input.
+ */
+export function wholeCallPreview(
+  contentPreview: string,
+  toolInput: Record<string, unknown> | undefined,
+): string {
+  return toolInput && previewWasCut(contentPreview)
+    ? `Bash(${JSON.stringify(toolInput)})`
+    : contentPreview;
+}

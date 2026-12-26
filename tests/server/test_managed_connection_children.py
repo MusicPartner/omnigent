@@ -12,6 +12,7 @@ from omnigent.project_connection_models import narrow_model_options_for_project
 from omnigent.project_connections import (
     MANAGED_CONNECTION_LABEL_KEY,
     PROJECT_CONNECTION_LABEL_KEY,
+    PROJECT_CONNECTION_NOTE_LABEL_KEY,
     apply_project_connection_at_create,
     session_project_id,
 )
@@ -203,4 +204,4 @@ async def test_a_connection_change_reaches_the_children(
     for session_id in sessions:
         # Not enforced, so each runs on without the connection instead of being stopped.
         conv = world.sessions.get_conversation(session_id)
-        assert conv is not None and set(conv.labels) == set()
+        assert conv is not None and set(conv.labels) == {PROJECT_CONNECTION_NOTE_LABEL_KEY}

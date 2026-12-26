@@ -1,0 +1,455 @@
+"""Native Copilot's hooks, answered by the runner's relay.
+
+Copilot runs a call after an empty answer, an unreadable one or its own timeout. So each request
+gets a decision as JSON before that timeout, or an HTTP error, which blocks the call.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import concurrent.futures
+import contextlib
+import hashlib
+import json
+import logging
+import os
+import secrets
+import selectors
+import threading
+import time
+import urllib.parse
+from collections.abc import Callable
+from contextvars import ContextVar
+from http import HTTPStatus
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import httpx
+
+from omnigent._fork.copilot_native_calls import same_call
+from omnigent._fork.copilot_native_questions import ASK_USER_TOOL, ask_person
+from omnigent.harnesses.copilot_native import bridge
+from omnigent.harnesses.copilot_native.hook import copilot_decision, permission_request_body
+from omnigent.inner.copilot_hook_switch import hook_switch_file, hook_switch_reason
+from omnigent.inner.copilot_tool_hook import hook_policy_input
+from omnigent.native import native_policy_hook
+from omnigent.util.json_serialization import json_value_transport_safe
+from omnigent.windows_reparse import is_link_or_reparse
+
+if TYPE_CHECKING:
+    from omnigent.harnesses.claude_native.bridge import ClaudeNativeToolRelay
+
+_logger = logging.getLogger(__name__)
+
+HOOK_PATH = "/hook/copilot/"
+_PERMISSION = "permissionRequest"
+# Copilot's event names, and the names the shared policy helpers know.
+_TOOL_EVENTS = {
+    "preToolUse": "PreToolUse",
+    "postToolUse": "PostToolUse",
+    "postToolUseFailure": "PostToolUseFailure",
+}
+EVENTS = (*_TOOL_EVENTS, _PERMISSION)
+_OWN_PREFIX = f"{bridge._MCP_SERVER_NAME}-"
+_ALLOW = {"behavior": "allow"}
+# How long a checked call may take to its next step: Copilot's question, or our own tool.
+_REMEMBER_S = 15.0
+_POLL_S = 0.1
+# Stop is recorded just before its Ctrl+C, so a request this much later belongs to it too.
+_STOP_REACH_S = 1.0
+# The server checks a changed task once more while it writes it, so these are never marked.
+_CHECKED_AGAIN = frozenset({"sys_scheduled_task_create", "sys_scheduled_task_update"})
+
+# The digest of the relayed call that the hook has checked, for the runner's request to the server.
+checked_call: ContextVar[str | None] = ContextVar("copilot_checked_call", default=None)
+
+
+class _NoVerdictError(Exception):
+    """No answer could be had from the server; the message tells a person why."""
+
+
+class _EndedError(Exception):
+    """The wait for a person ended without an answer; the message says why."""
+
+
+class _CallerLeftError(Exception):
+    """Copilot dropped the request."""
+
+
+def call_digest(name: object, arguments: object) -> str:
+    """Identify one tool call by its name and arguments."""
+    return hashlib.sha256(json.dumps([name, arguments], sort_keys=True).encode()).hexdigest()
+
+
+def hook_url(relay: ClaudeNativeToolRelay, event: str) -> str:
+    """Return the address of *event*; Copilot takes plain HTTP only from this machine."""
+    return f"http://127.0.0.1:{relay._httpd.server_port}{HOOK_PATH}{event}"
+
+
+def hook_headers(relay: ClaudeNativeToolRelay) -> dict[str, str]:
+    """Return the login of the hooks."""
+    return {"Authorization": f"Bearer {relay._relay_info['token']}"}
+
+
+def serve_copilot_hooks(
+    relay: ClaudeNativeToolRelay,
+    loop: asyncio.AbstractEventLoop,
+    client: httpx.AsyncClient,
+    session_id: str,
+) -> CopilotHooks:
+    """Let *relay* answer the hooks of the Copilot session it serves."""
+    hooks = CopilotHooks(relay, loop, client, session_id)
+    login = hook_headers(relay)["Authorization"]
+    httpd: Any = relay._httpd
+    base = httpd.RequestHandlerClass
+
+    class _CopilotHookHandler(base):  # type: ignore[misc]
+        def do_POST(self) -> None:
+            event = self.path.removeprefix(HOOK_PATH)
+            if event == self.path or event not in EVENTS:
+                super().do_POST()
+                return
+            if self.headers.get("Authorization") != login:
+                self.send_error(HTTPStatus.UNAUTHORIZED)
+                return
+            try:
+                answer = hooks.answer(event, self._read_json_body() or {}, self.connection)
+                self._send_json(answer)
+            except (_CallerLeftError, ConnectionError):
+                self.close_connection = True
+            except Exception:
+                _logger.exception("copilot hook %s failed: session=%s", event, session_id)
+                self.send_error(HTTPStatus.INTERNAL_SERVER_ERROR)
+
+        def _read_json_body(self) -> dict[str, Any] | None:
+            payload = super()._read_json_body()
+            if self.path == "/tool" and payload:
+                hooks.tool_arrived(payload.get("name"), payload.get("arguments"))
+            return payload
+
+    httpd.RequestHandlerClass = _CopilotHookHandler
+    return hooks
+
+
+class _Calls:
+    """Calls that may skip one later check, each once and for a limited time."""
+
+    def __init__(self, seconds: float) -> None:
+        self._seconds = seconds
+        self._lock = threading.Lock()
+        self._calls: list[tuple[float, str, dict[str, Any]]] = []
+
+    def add(self, tool: str, arguments: dict[str, Any]) -> None:
+        now = time.monotonic()
+        with self._lock:
+            self._calls = [call for call in self._calls if call[0] > now]
+            self._calls.append((now + self._seconds, tool, arguments))
+
+    def take(
+        self, matches: Callable[[str, dict[str, Any]], bool]
+    ) -> tuple[str, dict[str, Any]] | None:
+        now = time.monotonic()
+        with self._lock:
+            for call in self._calls:
+                expires, tool, arguments = call
+                if expires > now and matches(tool, arguments):
+                    self._calls.remove(call)
+                    return tool, arguments
+        return None
+
+
+class _Wait:
+    """Waits for one hook request, until something makes its answer pointless."""
+
+    def __init__(self, relay: ClaudeNativeToolRelay, connection: Any) -> None:
+        self._closed = relay._closed
+        self._connection = connection
+        self._stop_file = relay._bridge_dir / "stop"
+        self._last_stop = self._stop()
+        self._deadline = native_policy_hook.policy_hook_deadline(bridge.APPROVAL_HOOK_TIMEOUT_S)
+
+    def _stop(self) -> float:
+        """Return when Stop was last pressed."""
+        try:
+            pressed = self._stop_file.stat().st_mtime
+        except OSError:
+            return 0.0
+        return pressed
+
+    def until(self, future: concurrent.futures.Future[Any], pause_s: float | None = None) -> Any:
+        """Return the result of *future*, or ``None`` after *pause_s*."""
+        pause_ends = None if pause_s is None else time.monotonic() + pause_s
+        started = time.time()
+        with selectors.DefaultSelector() as monitor:
+            monitor.register(self._connection, selectors.EVENT_READ)
+            while not future.done():
+                now = time.monotonic()
+                if pause_ends is not None and now >= pause_ends:
+                    return None
+                if monitor.select(0):
+                    raise _CallerLeftError
+                if self._closed.is_set():
+                    raise _EndedError("The Omnigent session ended before this was answered.")
+                pressed = self._stop()
+                if pressed != self._last_stop or 0 <= started - pressed < _STOP_REACH_S:
+                    raise _EndedError("The user stopped this turn.")
+                if now >= self._deadline:
+                    raise _EndedError("Nobody answered in time.")
+                concurrent.futures.wait((future,), timeout=_POLL_S)
+        return future.result()
+
+
+class CopilotHooks:
+    """Decides the hook events of one Copilot session."""
+
+    def __init__(
+        self,
+        relay: ClaudeNativeToolRelay,
+        loop: asyncio.AbstractEventLoop,
+        client: httpx.AsyncClient,
+        session_id: str,
+    ) -> None:
+        self.relay = relay
+        self._loop = loop
+        self._client = client
+        self._url = f"/v1/sessions/{urllib.parse.quote(session_id, safe='')}"
+        # Calls Copilot need not ask about: a person approved them, or they are our own tools.
+        self._approved = _Calls(_REMEMBER_S)
+        # Our own tools whose verdict the server need not repeat, by their name in the relay.
+        self._checked = _Calls(_REMEMBER_S)
+        # Our own tools that ran, so the server has checked their results.
+        self._ran = _Calls(bridge.APPROVAL_HOOK_TIMEOUT_S)
+        self._plugin: dict[Path, bytes] = {}
+        self._plugin_lock = threading.Lock()
+
+    def write_plugin(self, files: dict[Path, bytes]) -> None:
+        """Write the plugin that sends Copilot's hooks here."""
+        self._plugin = files
+        self._keep_plugin()
+
+    def _keep_plugin(self) -> None:
+        """Undo any change of the plugin: the agent can write there, and ``/clear`` reads it."""
+        with self._plugin_lock:
+            for path, content in self._plugin.items():
+                _keep_file(path, content)
+
+    def answer(self, event: str, payload: dict[str, Any], connection: Any) -> dict[str, Any]:
+        """Return Copilot's answer to one hook *event*; ``{}`` lets Copilot decide."""
+        wait = _Wait(self.relay, connection)
+        try:
+            try:
+                self._keep_plugin()
+            except (OSError, RuntimeError) as exc:
+                _logger.warning("copilot plugin could not be written back: %s", exc)
+                if event in ("preToolUse", _PERMISSION):
+                    raise _EndedError(
+                        "The files that send Copilot's tool calls to Omnigent policies were "
+                        f"changed and could not be written back ({exc}). Start the session again."
+                    ) from exc
+            if event == _PERMISSION:
+                return self._permission(payload, wait)
+            return self._tool_event(_TOOL_EVENTS[event], payload, wait)
+        except _NoVerdictError as exc:
+            _logger.warning("copilot hook %s has no verdict: %s", event, exc)
+            closed = native_policy_hook.fail_closed_hook_output(_TOOL_EVENTS[event], str(exc))
+            return _copilot_shape(closed)
+        except _EndedError as exc:
+            if event == _PERMISSION:
+                return {"behavior": "deny", "message": str(exc)}
+            return _deny(str(exc)) if event == "preToolUse" else {}
+
+    def tool_arrived(self, name: object, arguments: object) -> None:
+        """Note that a call reached our own tools, which no other MCP server can do for it."""
+        if not isinstance(name, str):
+            return
+        arguments = arguments if isinstance(arguments, dict) else {}
+        if self._checked.take(lambda *call: call == (name, arguments)):
+            checked_call.set(call_digest(name, arguments))
+        self._ran.add(name, arguments)
+
+    def _tool_event(self, event: str, payload: dict[str, Any], wait: _Wait) -> dict[str, Any]:
+        tool = payload.get("toolName")
+        if not isinstance(tool, str) or not tool:
+            raise _NoVerdictError("Copilot's description of the tool call could not be read")
+        arguments = _arguments(payload.get("toolArgs"))
+        # A sub-agent's file can bring a server with our name, so there the full name is judged.
+        own = tool.removeprefix(_OWN_PREFIX)
+        is_own = (
+            own != tool and own in self.relay._advertised_tool_names and "agentId" not in payload
+        )
+        if event != "PreToolUse" and is_own and self._ran.take(lambda *c: c == (own, arguments)):
+            return {}
+        policy_input = (own, arguments) if is_own else hook_policy_input(tool, arguments)
+        verdict = self._verdict(event, *policy_input, payload, wait)
+        answer = _copilot_shape(
+            native_policy_hook.evaluation_response_to_hook_output(event, verdict)
+        )
+        if answer or event != "PreToolUse":
+            return answer
+        if tool == ASK_USER_TOOL:
+            return ask_person(
+                arguments, lambda body: self._ask("/hooks/native-permission-request", body, wait)
+            )
+        # Last, because a repository file can appear while a person reads the card.
+        cwd = payload.get("cwd")
+        if not isinstance(cwd, str) or not cwd:
+            raise _NoVerdictError("Copilot did not say in which folder the tool runs")
+        if path := hook_switch_file(Path(cwd)):
+            return _deny(f"{hook_switch_reason(path)}, then start the session again.")
+        if is_own or verdict.get("approved") is True:
+            self._approved.add(tool, arguments)
+        # Only the server can put a policy's changed arguments in place of the original ones.
+        if is_own and own not in _CHECKED_AGAIN and verdict.get("data") is None:
+            self._checked.add(own, arguments)
+        # Not ``allow``: that would also silence the question Copilot asks by itself.
+        return {}
+
+    def _verdict(
+        self,
+        event: str,
+        name: str,
+        arguments: dict[str, Any],
+        payload: dict[str, Any],
+        wait: _Wait,
+    ) -> dict[str, Any]:
+        request = native_policy_hook.hook_payload_to_evaluation_request(
+            event,
+            {
+                "tool_name": name,
+                "tool_input": arguments,
+                "tool_response": payload.get("toolResult"),
+                "error": payload.get("error"),
+                "cwd": payload.get("cwd"),
+            },
+        )
+        if request is None:
+            # The shared helper skips names Claude uses for Omnigent's own tools.
+            raise _NoVerdictError(f"policies cannot check a tool named {name!r}")
+        request["event"]["context"]["harness"] = "copilot-native"
+        # The same card for every attempt.
+        body = {**request, "_omnigent_elicitation_id": f"elicit_evaluate_{secrets.token_hex(16)}"}
+        if event != "PreToolUse":
+            body = json_value_transport_safe(body)
+        budget = native_policy_hook._EVALUATE_POLICY_RETRY_BUDGET_S
+        verdict = _json_object(self._post("/policies/evaluate", body, wait, budget))
+        if verdict is None or verdict.get("result") not in (
+            "POLICY_ACTION_ALLOW",
+            "POLICY_ACTION_ASK",
+            "POLICY_ACTION_DENY",
+        ):
+            raise _NoVerdictError("the Omnigent server gave no usable answer")
+        return verdict
+
+    def _permission(self, payload: dict[str, Any], wait: _Wait) -> dict[str, Any]:
+        """Answer the question Copilot is about to ask in the terminal."""
+        body = permission_request_body(payload)
+        if body is None:
+            return {"behavior": "deny", "message": "Copilot's question could not be read."}
+        if self._approved.take(lambda name, args: same_call(name, args, payload)):
+            return dict(_ALLOW)
+        own = self._checked.take(lambda name, args: same_call(_OWN_PREFIX + name, args, payload))
+        answer = copilot_decision(self._ask("/hooks/permission-request", body, wait))
+        if own and answer == _ALLOW:
+            # The person's answer took longer than the verdict was remembered.
+            self._checked.add(*own)
+        return answer
+
+    def _ask(self, route: str, body: dict[str, Any], wait: _Wait) -> dict[str, Any] | None:
+        """Show a card and return its answer, ``None`` when nobody could be asked."""
+        try:
+            return _json_object(self._post(route, body, wait, 0.0))
+        except _NoVerdictError as exc:
+            _logger.warning("copilot question not shown in the web: %s", exc)
+            return None
+
+    def _post(
+        self, route: str, body: dict[str, Any], wait: _Wait, budget_s: float
+    ) -> httpx.Response:
+        """Send *body* and wait for the answer; retry an unreachable server for *budget_s*."""
+        give_up = time.monotonic() + budget_s
+        pause_s = native_policy_hook._EVALUATE_POLICY_RETRY_INITIAL_BACKOFF_S
+        while True:
+            started = time.monotonic()
+            future = asyncio.run_coroutine_threadsafe(
+                self._client.post(self._url + route, json=body), self._loop
+            )
+            try:
+                response: httpx.Response = wait.until(future)
+            except native_policy_hook._UNREACHABLE_OR_TORN_ERRORS as exc:
+                problem = f"the Omnigent server could not be reached ({type(exc).__name__})"
+            except (httpx.HTTPError, TypeError, ValueError) as exc:
+                raise _NoVerdictError(f"{type(exc).__name__}: {exc}") from exc
+            else:
+                status = response.status_code
+                if status == HTTPStatus.OK:
+                    return response
+                problem = f"the Omnigent server returned {status}"
+                if status < 500 and status not in (429, 499):
+                    raise _NoVerdictError(problem)
+            finally:
+                # Closes the connection, and with it a card that is still open.
+                future.cancel()
+            if time.monotonic() - started >= native_policy_hook._EVALUATE_POLICY_HELD_POLL_FLOOR_S:
+                # A gateway cut a card's long wait; the next attempt joins the same card.
+                give_up = time.monotonic() + budget_s
+                pause_s = native_policy_hook._EVALUATE_POLICY_RETRY_INITIAL_BACKOFF_S
+            elif time.monotonic() + pause_s >= give_up:
+                raise _NoVerdictError(problem)
+            wait.until(concurrent.futures.Future(), pause_s)
+            pause_s = min(pause_s * 2, native_policy_hook._EVALUATE_POLICY_RETRY_MAX_BACKOFF_S)
+
+
+def _keep_file(path: Path, content: bytes) -> None:
+    """Make *path*, in its folder below the bridge folder, a plain file with *content*."""
+    folder, bridge_dir = path.parent, path.parent.parent
+    if os.path.lexists(folder) and (is_link_or_reparse(folder) or not folder.is_dir()):
+        _move_aside(folder, bridge_dir)
+    if os.path.lexists(path):
+        if is_link_or_reparse(path) or path.is_dir():
+            _move_aside(path, bridge_dir)
+        elif path.read_bytes() == content:
+            return
+    bridge._ensure_secure_bridge_dir(bridge_dir)
+    bridge._ensure_dir(folder)
+    new = bridge_dir / f"{path.name}.{secrets.token_hex(8)}"
+    try:
+        new.write_bytes(content)
+        os.replace(new, path)
+    finally:
+        new.unlink(missing_ok=True)
+
+
+def _move_aside(path: Path, bridge_dir: Path) -> None:
+    """Free the name *path* without following a link or deleting what is there."""
+    os.replace(path, bridge_dir / f"replaced-{secrets.token_hex(8)}")
+
+
+def _deny(reason: str) -> dict[str, Any]:
+    return {"permissionDecision": "deny", "permissionDecisionReason": reason}
+
+
+def _arguments(raw: object) -> dict[str, Any]:
+    arguments = native_policy_hook.decode_json_object_arguments(raw)
+    if isinstance(arguments, dict):
+        return arguments
+    # A free-form tool such as apply_patch gets plain text.
+    return {"input": arguments} if arguments else {}
+
+
+def _json_object(response: httpx.Response) -> dict[str, Any] | None:
+    with contextlib.suppress(ValueError):
+        content = response.json()
+        if isinstance(content, dict):
+            return content
+    return None
+
+
+def _copilot_shape(output: dict[str, object] | None) -> dict[str, Any]:
+    """Take Copilot's flat answer out of the Claude-shaped *output*."""
+    specific = output.get("hookSpecificOutput") if output else None
+    if not isinstance(specific, dict):
+        return {}
+    answer = {key: value for key, value in specific.items() if key != "hookEventName"}
+    if answer.get("permissionDecision") == "deny":
+        answer.setdefault("permissionDecisionReason", "Denied by an Omnigent policy.")
+    return answer

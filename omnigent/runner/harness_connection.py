@@ -30,9 +30,11 @@ whose server does not say, or cannot be asked, counts as enforced.
 
 from __future__ import annotations
 
+import functools
 import logging
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING
 
 from omnigent.gateway_models import models_for_family
 from omnigent.harness_plugins import model_env_keys
@@ -63,7 +65,16 @@ from omnigent.runner.managed_connection_delivery import (
     fetch_managed_connection,
     host_network_env,
 )
-from omnigent.runtime.launch_contributions import LaunchContribution, LaunchRequest
+from omnigent.runtime.launch_contributions import (
+    LaunchContribution,
+    LaunchRequest,
+    LaunchStage,
+    building_route,
+)
+
+if TYPE_CHECKING:
+    from omnigent.onboarding.provider_config import ProviderEntry
+    from omnigent.spec.types import AgentSpec
 
 _logger = logging.getLogger(__name__)
 
@@ -320,6 +331,36 @@ def _conflict(explicit: str, *, enforced: bool) -> ProjectConnectionError:
         f"{explicit} conflicts with the project's managed connection, {reason}. Remove it, or "
         f"{remedy}, then start the session again.{note} The session was not started."
     )
+
+
+def copilot_connection_applies(spec: AgentSpec) -> bool:
+    """Whether the Copilot spawn being built runs on its session's connection.
+
+    The host's own Copilot setup (provider and stored token) is then not used. An
+    unenforced connection gives way to named model access.
+    """
+    route = building_route.get()
+    managed = route.detail if route is not None and route.family == "copilot" else None
+    if not isinstance(managed, _Managed):
+        return False
+    request = LaunchRequest(LaunchStage.WORKER_SPAWN, "copilot", "copilot", None, None, spec=spec)
+    return managed.enforced or _explicit_choice(request) is None
+
+
+def wrap_copilot_provider(
+    original: Callable[[AgentSpec], ProviderEntry | None],
+) -> Callable[[AgentSpec], ProviderEntry | None]:
+    """Let a session's Copilot connection stand in for the provider the host is set to use.
+
+    The host's provider would otherwise be read, and could refuse the spawn, before the
+    handoff replaces it.
+    """
+
+    @functools.wraps(original)
+    def provider(spec: AgentSpec) -> ProviderEntry | None:
+        return None if copilot_connection_applies(spec) else original(spec)
+
+    return provider
 
 
 def spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:

@@ -146,7 +146,8 @@ async def test_effort_follows_warm_model_switch_and_resets(monkeypatch, command)
     monkeypatch.setattr(executor, "_send", send)
     is_copilot = command.startswith("copilot")
     for model_override, requested, error, levels in [
-        ("auto", "high", "Available levels: none (no selectable effort levels)", []),
+        # A model without levels keeps its own effort, also after a switch from one with levels.
+        ("auto", "high", None, []),
         ("example-model", "high", "Copilot reported 'medium'", []),
         ("example-model", "high", None, ["medium", "high"]),
         ("example-model", "high", None, ["medium", "high"]),
@@ -154,6 +155,7 @@ async def test_effort_follows_warm_model_switch_and_resets(monkeypatch, command)
         ("example-model", None, None, ["medium", "high"]),
         ("other-model", None, None, ["low"]),
         ("auto", None, None, []),
+        ("auto", "high", None, []),
     ]:
         config = ExecutorConfig(model=model_override, extra={"reasoning_effort": requested})
         events = [
@@ -182,6 +184,7 @@ async def test_effort_follows_warm_model_switch_and_resets(monkeypatch, command)
 
     if is_copilot:
         assert calls == [
+            ("prompt", "medium"),
             ("model", "example-model"),
             ("reasoning_effort", "high"),
             ("reasoning_effort", "high"),
@@ -192,7 +195,7 @@ async def test_effort_follows_warm_model_switch_and_resets(monkeypatch, command)
             ("model", "other-model"),
             ("prompt", "medium"),
             ("model", "auto"),
-            ("prompt", "medium"),
+            *[("prompt", "medium")] * 2,
         ]
     else:
         assert calls == [
@@ -202,7 +205,7 @@ async def test_effort_follows_warm_model_switch_and_resets(monkeypatch, command)
             ("legacy_model", "other-model"),
             ("prompt", "medium"),
             ("legacy_model", "auto"),
-            ("prompt", "medium"),
+            *[("prompt", "medium")] * 2,
         ]
 
 

@@ -19,6 +19,7 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from omnigent.errors import ErrorCode, OmnigentError
+from omnigent.runtime.launch_contributions import replaces_stored_key
 
 # ``$VAR`` and ``${VAR}``, the forms upstream's unresolved-reference check knows.
 _REFERENCE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)")
@@ -181,6 +182,8 @@ def require_harness_key(spec: Any, harness: str) -> str | None:
         return None
     stored_ref = _stored_key_refs().get(harness)
     if auth is not None or stored_ref is None:
+        return None
+    if any(replaced(harness, spec) for replaced in replaces_stored_key):
         return None
     ref = stored_ref()
     if ref is None or (not ref.startswith("keychain:") and not stored_keys_fail_closed()):

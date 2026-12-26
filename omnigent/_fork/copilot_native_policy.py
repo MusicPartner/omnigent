@@ -1,171 +1,81 @@
-"""Omnigent policies for every tool call of native Copilot, and no terminal without them."""
+"""No native Copilot terminal without Omnigent's policies, and one verdict for each tool call."""
 
 from __future__ import annotations
 
+import contextlib
+import dataclasses
 import functools
 import json
-import time
+import re
 from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from omnigent._fork.patches import Patch, register
 
 if TYPE_CHECKING:
-    from fastapi import Response
+    from fastapi import Request, Response
 
-_ALLOW = {"permissionDecision": "allow"}
-# Set on the server's ALLOW when a person approved the call.
-_APPROVED = "approved"
+    from omnigent.inner.datamodel import TerminalEnvSpec
 
+# Copilot drops a hook that calls this machine over plain HTTP, and runs the call, without it.
+_ALLOW_LOCAL_HOOKS = "COPILOT_HOOK_ALLOW_LOCALHOST"
+# The first version that runs a plugin's hooks in a folder that is not trusted.
+_MIN_VERSION = "1.0.119"
+_FOLDER_OPTION = re.compile(r"-[A-Za-z]*?C=?(.*)", re.DOTALL)
+_PROBE_TIMEOUT_S = 10.0
+_CHECKED_QUERY = "copilot_checked_call"
 
-class _NoVerdictError(Exception):
-    """No policy verdict could be had; the message tells a person why."""
-
-
-def hook_answer(bridge_dir: Path, payload: dict[str, Any]) -> dict[str, object] | None:
-    """Return Copilot's answer to one tool event, or ``None`` to leave the call to Copilot.
-
-    Anything that is not clearly a tool's result counts as a call, and a call without a
-    verdict is denied. The keys that tell them apart come from Copilot, not from the model.
-    """
-    from omnigent._fork.copilot_native_questions import ASK_USER_TOOL, ask_person
-    from omnigent.native.native_policy_hook import fail_closed_hook_output
-
-    started_at = time.time()
-    if "toolResult" in payload:
-        event = "PostToolUse"
-    else:
-        event = "PostToolUseFailure" if "error" in payload else "PreToolUse"
-    try:
-        verdict = _verdict(bridge_dir, event, payload)
-        if (event, payload["toolName"]) == ("PreToolUse", ASK_USER_TOOL) and (
-            verdict in (None, _ALLOW)
-        ):
-            return ask_person(bridge_dir, payload.get("toolArgs"), started_at)
-        return verdict
-    except _NoVerdictError as exc:
-        detail = str(exc)
-    except Exception as exc:  # noqa: BLE001 - an error here must not let the call run
-        detail = f"the policy check failed ({type(exc).__name__}: {exc})"
-    return _copilot_shape(fail_closed_hook_output(event, detail))
+# The request whose tool call the hook of native Copilot may have checked already.
+_marked_request: ContextVar[Request | None] = ContextVar("copilot_marked_request", default=None)
 
 
-def _verdict(bridge_dir: Path, event: str, payload: dict[str, Any]) -> dict[str, object] | None:
-    from omnigent.harnesses.copilot_native.bridge import APPROVAL_HOOK_TIMEOUT_S
-    from omnigent.inner.copilot_tool_hook import hook_policy_input
-    from omnigent.native.native_policy_hook import (
-        decode_json_object_arguments,
-        evaluation_response_to_hook_output,
-        hook_payload_to_evaluation_request,
-        policy_hook_deadline,
-        post_evaluate_with_retry,
-        read_relay_policy_config,
-        relay_policy_evaluate_url,
-    )
-
-    tool = payload.get("toolName")
-    if not isinstance(tool, str) or not tool:
-        raise _NoVerdictError("Copilot's description of the tool call could not be read")
-    relay = read_relay_policy_config(bridge_dir)
-    if relay is None:
-        raise _NoVerdictError(
-            "this session is not connected to Omnigent yet; try again in a moment, and "
-            "restart the session if that does not help"
-        )
-    relay_url, relay_token, _session_id = relay
-    if tool in _relay_tools(bridge_dir):
-        return dict(_ALLOW) if event == "PreToolUse" else None
-
-    arguments = decode_json_object_arguments(payload.get("toolArgs"))
-    if arguments is not None and not isinstance(arguments, dict):
-        # A free-form tool such as apply_patch gets plain text.
-        arguments = {"input": arguments}
-    name, arguments = hook_policy_input(tool, arguments)
-    request = hook_payload_to_evaluation_request(
-        event,
-        {
-            "tool_name": name,
-            "tool_input": arguments,
-            "tool_response": payload.get("toolResult"),
-            "error": payload.get("error"),
-            "cwd": payload.get("cwd"),
-        },
-    )
-    if request is None:
-        # The shared helper skips names Claude uses for Omnigent's own tools.
-        raise _NoVerdictError(f"policies cannot check a tool named {tool!r}")
-    request["event"]["context"]["harness"] = "copilot-native"
-    response, error = post_evaluate_with_retry(
-        relay_policy_evaluate_url(relay_url),
-        {"Content-Type": "application/json", "Authorization": f"Bearer {relay_token}"},
-        request,
-        float(APPROVAL_HOOK_TIMEOUT_S),
-        "copilot policy hook",
-        absolute_deadline=policy_hook_deadline(APPROVAL_HOOK_TIMEOUT_S),
-    )
-    if response is None:
-        raise _NoVerdictError(error)
-    try:
-        verdict = response.json()
-    except ValueError:
-        verdict = None
-    if not isinstance(verdict, dict) or verdict.get("result") not in (
-        "POLICY_ACTION_ALLOW",
-        "POLICY_ACTION_ASK",
-        "POLICY_ACTION_DENY",
-    ):
-        raise _NoVerdictError("the Omnigent server gave no usable answer")
-    output = _copilot_shape(evaluation_response_to_hook_output(event, verdict))
-    if output is None and event == "PreToolUse" and verdict.get(_APPROVED) is True:
-        return dict(_ALLOW)
-    return output
-
-
-def _relay_tools(bridge_dir: Path) -> set[str]:
-    """Copilot's names for Omnigent's own tools, which the relay checks when they run.
-
-    Only exact names: another MCP server's name may start with ours.
-    """
-    from omnigent.harnesses.copilot_native.bridge import _MCP_SERVER_NAME
-    from omnigent.native.native_policy_hook import _TOOL_RELAY_FILE
-
-    relay = json.loads((bridge_dir / _TOOL_RELAY_FILE).read_text(encoding="utf-8"))
-    return {f"{_MCP_SERVER_NAME}-{tool['name']}" for tool in relay.get("tools", ())}
-
-
-def _copilot_shape(output: dict[str, object] | None) -> dict[str, object] | None:
-    """Take Copilot's flat answer out of the Claude-shaped *output*."""
-    specific = output.get("hookSpecificOutput") if output else None
-    if not isinstance(specific, dict):
-        return None
-    answer = {key: value for key, value in specific.items() if key != "hookEventName"}
-    if answer.get("permissionDecision") == "deny":
-        answer.setdefault("permissionDecisionReason", "Denied by an Omnigent policy.")
-    return answer
-
-
-def _mark_approved(original: Callable[..., Response], _module: Any) -> Any:
-    """Tell a person's approval from a plain ALLOW, after which Copilot may still ask."""
+def _relay_before_terminal(original: Callable[..., Awaitable[Any]], _module: Any) -> Any:
+    """Start the relay first: the hooks need its address, and a call must find it running."""
 
     @functools.wraps(original)
-    def native_ask_verdict_response(
-        phase: Any, result: Any, engine: Any, **options: Any
-    ) -> Response:
-        from omnigent._wrapper_labels import COPILOT_NATIVE_WRAPPER_VALUE, WRAPPER_LABEL_KEY
+    async def create(
+        session_id: str,
+        resource_registry: Any,
+        *args: Any,
+        ensure_comment_relay: Any = None,
+        **options: Any,
+    ) -> Any:
+        import asyncio
 
-        response = original(phase, result, engine, **options)
-        body = json.loads(bytes(response.body))
-        if (
-            engine.labels.get(WRAPPER_LABEL_KEY) != COPILOT_NATIVE_WRAPPER_VALUE
-            or body.get("result") != "POLICY_ACTION_ALLOW"
-        ):
-            return response
-        return type(response)(
-            content=json.dumps({**body, _APPROVED: True}), media_type=response.media_type
+        from omnigent.harnesses.copilot_native import bridge
+
+        bridge_dir = bridge.bridge_dir_for_session_id(session_id)
+        await asyncio.to_thread(_end_orphan, session_id, bridge_dir, resource_registry)
+        if ensure_comment_relay is not None and options.get("server_client") is not None:
+            bridge.prepare_bridge_files(bridge_dir)
+            await ensure_comment_relay(
+                session_id, explicit_bridge_dir=bridge_dir, await_notify=False
+            )
+        return await original(
+            session_id,
+            resource_registry,
+            *args,
+            ensure_comment_relay=ensure_comment_relay,
+            **options,
         )
 
-    return native_ask_verdict_response
+    return create
+
+
+def _end_orphan(session_id: str, bridge_dir: Path, resource_registry: Any) -> None:
+    """End the terminal a runner left behind; its relay is gone, so its calls are blocked."""
+    from omnigent.harnesses.copilot_native import bridge
+
+    terminals = resource_registry.terminal_registry
+    current = terminals.get(session_id, "copilot", "main") if terminals is not None else None
+    if (current is not None and current.running) or bridge.read_tmux_info(bridge_dir) is None:
+        return
+    with contextlib.suppress(OSError, RuntimeError):
+        bridge.kill_session(bridge_dir)
+    with contextlib.suppress(OSError):
+        (bridge_dir / bridge._TMUX_FILE).unlink()
 
 
 def _refuse_without_hook(original: Callable[..., Awaitable[Any]], module: Any) -> Any:
@@ -176,32 +86,213 @@ def _refuse_without_hook(original: Callable[..., Awaitable[Any]], module: Any) -
         if options.get("resource_role") == module.COPILOT_NATIVE_TERMINAL_ROLE:
             import asyncio
 
-            await asyncio.to_thread(_require_hook, session_id, spec.args, spec.os_env.cwd)
+            spec = await asyncio.to_thread(_with_working_hooks, session_id, spec)
         return await original(self, session_id, terminal_name, session_key, spec, **options)
 
     return launch_required_terminal
 
 
-def _require_hook(session_id: str, args: list[str], workspace: str) -> None:
-    """Raise unless Copilot, started with *args*, sends its tool calls to the policies."""
-    from omnigent.errors import ErrorCode, OmnigentError
+def _with_working_hooks(session_id: str, spec: TerminalEnvSpec) -> TerminalEnvSpec:
+    """Return *spec* as it must start, or raise when tool calls would skip the policies."""
+    from omnigent._fork.copilot_native_approvals import relay_of
     from omnigent.harnesses.copilot_native import bridge
     from omnigent.inner.copilot_hook_switch import hook_switch_file, hook_switch_reason
+    from omnigent.inner.datamodel import OSEnvSpec
 
-    plugin_dir = bridge.bridge_dir_for_session_id(session_id) / bridge._APPROVAL_PLUGIN_DIR
-    if str(plugin_dir) not in args:
-        raise OmnigentError(
+    # The launch of native Copilot always sets these.
+    assert spec.command and isinstance(spec.os_env, OSEnvSpec) and spec.os_env.cwd
+    _require_http_hooks(spec.command)
+    bridge_dir = bridge.bridge_dir_for_session_id(session_id)
+    relay = relay_of(bridge_dir)
+    if relay is None or not _relay_answers(relay):
+        raise _refusal(
+            "The part of Omnigent that checks Copilot's tool calls against policies does not "
+            "answer. Start the session again; if that does not help, restart the Omnigent host."
+        )
+    plugin_dir = bridge_dir / bridge._APPROVAL_PLUGIN_DIR
+    if str(plugin_dir) not in spec.args:
+        raise _refusal(
             f"{plugin_dir} could not be written, so Copilot's tool calls would skip Omnigent "
-            "policies. Check that the folder is writable, then start the session again.",
-            code=ErrorCode.HARNESS_NOT_CONFIGURED,
+            "policies. Check that the folder is writable, then start the session again."
         )
-    if path := hook_switch_file(Path(workspace)):
-        raise OmnigentError(
-            f"{hook_switch_reason(path)}, then start the session again.",
-            code=ErrorCode.HARNESS_NOT_CONFIGURED,
+    workspace = Path(spec.os_env.cwd)
+    folder = _start_folder(spec.args)
+    for path in filter(None, map(hook_switch_file, {workspace, workspace / (folder or "")})):
+        raise _refusal(f"{hook_switch_reason(path)}, then start the session again.")
+    return dataclasses.replace(
+        spec,
+        # A resumed session would otherwise open in the folder it was last in, unchecked.
+        args=[*spec.args, *(() if folder is not None else ("-C", str(workspace)))],
+        env={**spec.env, _ALLOW_LOCAL_HOOKS: "1"},
+        env_unset=[name for name in spec.env_unset if name.upper() != _ALLOW_LOCAL_HOOKS],
+    )
+
+
+def _require_http_hooks(command: str) -> None:
+    from packaging.version import Version
+
+    from omnigent.onboarding import harness_install
+    from omnigent.onboarding.fork_copilot_install import copilot_cli_install_spec
+
+    version = harness_install._harness_cli_version_string(copilot_cli_install_spec(), command)
+    if version is None or Version(version) < Version(_MIN_VERSION):
+        raise _refusal(
+            f"Copilot CLI {version or '(unknown version)'} cannot send its tool calls to Omnigent "
+            f"policies. Update it to {_MIN_VERSION} or newer with 'copilot update', then start "
+            "the session again."
         )
 
 
+def _relay_answers(relay: Any) -> bool:
+    """Send one hook request as Copilot does; without a tool's name the answer is a denial."""
+    import httpx
+
+    from omnigent._fork.copilot_native_hooks import hook_headers, hook_url
+
+    try:
+        response = httpx.post(
+            hook_url(relay, "preToolUse"),
+            headers=hook_headers(relay),
+            json={},
+            timeout=_PROBE_TIMEOUT_S,
+            trust_env=False,
+        )
+        return bool(response.json()["permissionDecision"] == "deny")
+    except (httpx.HTTPError, KeyError, TypeError, ValueError):
+        return False
+
+
+def _start_folder(args: list[str]) -> str | None:
+    """Return the folder the person's arguments start Copilot in, ``None`` for the session's."""
+    folder = None
+    for index, argument in enumerate(args):
+        if argument.partition("=")[0] == "--worktree":
+            raise _refusal(
+                "Copilot's argument --worktree opens a folder that Omnigent cannot check for "
+                "files that switch off policies. Remove it from the session's arguments and "
+                "choose a worktree when you create the session."
+            )
+        if match := _FOLDER_OPTION.fullmatch(argument):
+            folder = match[1] or "".join(args[index + 1 : index + 2])
+    return folder
+
+
+def _refusal(message: str) -> Exception:
+    from omnigent.errors import ErrorCode, OmnigentError
+
+    return OmnigentError(message, code=ErrorCode.HARNESS_NOT_CONFIGURED)
+
+
+def _mark_approved(original: Callable[..., Response], _module: Any) -> Any:
+    """Tell a person's approval from a plain ALLOW, after which Copilot may still ask."""
+
+    @functools.wraps(original)
+    def native_ask_verdict_response(
+        phase: Any, result: Any, engine: Any, **options: Any
+    ) -> Response:
+        response = original(phase, result, engine, **options)
+        body = json.loads(bytes(response.body))
+        if not _is_copilot(engine.labels) or body.get("result") != "POLICY_ACTION_ALLOW":
+            return response
+        body["approved"] = True
+        if result.data is not None:
+            body["data"] = result.data
+        return type(response)(content=json.dumps(body), media_type=response.media_type)
+
+    return native_ask_verdict_response
+
+
+def _is_copilot(labels: Any) -> bool:
+    from omnigent._wrapper_labels import COPILOT_NATIVE_WRAPPER_VALUE, WRAPPER_LABEL_KEY
+
+    return bool(labels.get(WRAPPER_LABEL_KEY) == COPILOT_NATIVE_WRAPPER_VALUE)
+
+
+def _mark_checked_call(original: Callable[..., str], _module: Any) -> Any:
+    @functools.wraps(original)
+    def mcp_url(self: Any) -> str:
+        from omnigent._fork.copilot_native_hooks import checked_call
+
+        digest = checked_call.get()
+        return original(self) + (f"?{_CHECKED_QUERY}={digest}" if digest else "")
+
+    return mcp_url
+
+
+def _remember_marked_request(original: Callable[..., Awaitable[Any]], _module: Any) -> Any:
+    @functools.wraps(original)
+    async def handle_mcp_tools_call(
+        *args: Any, request: Request | None = None, **options: Any
+    ) -> Any:
+        marked = request is not None and _CHECKED_QUERY in request.query_params
+        token = _marked_request.set(request if marked else None)
+        try:
+            return await original(*args, request=request, **options)
+        finally:
+            _marked_request.reset(token)
+
+    return handle_mcp_tools_call
+
+
+def _one_verdict(original: Callable[..., Awaitable[Any]], module: Any) -> Any:
+    """Accept the verdict the hook got for this very call, when the session's runner says so."""
+
+    @functools.wraps(original)
+    async def evaluate_policy_with_fresh_engine(
+        session_id: str, spec: Any, conversation_store: Any, conv: Any, ctx: Any
+    ) -> Any:
+        request = _marked_request.get()
+        if request is None or not _has_verdict(request, conv, ctx):
+            return await original(session_id, spec, conversation_store, conv, ctx)
+        import asyncio
+
+        from omnigent.policies.types import PolicyAction, PolicyResult
+
+        async with module._policy_evaluation_lock(session_id):
+            engine = await asyncio.to_thread(
+                module._build_policy_engine_for_context,
+                spec,
+                session_id,
+                conversation_store,
+                conv,
+                ctx,
+            )
+        return engine, PolicyResult(action=PolicyAction.ALLOW)
+
+    return evaluate_policy_with_fresh_engine
+
+
+def _has_verdict(request: Request, conv: Any, ctx: Any) -> bool:
+    from omnigent._fork.copilot_native_hooks import call_digest
+    from omnigent.policies.types import Phase
+    from omnigent.server.mcp_identity import runner_authorized
+
+    if ctx.phase != Phase.TOOL_CALL or not _is_copilot(conv.labels):
+        return False
+    digest = call_digest(ctx.content["name"], ctx.content["arguments"])
+    return request.query_params[_CHECKED_QUERY] == digest and runner_authorized(
+        request, conv, bound_only=True
+    )
+
+
+register(
+    Patch(
+        "omnigent.runner.native.orchestration",
+        "_auto_create_copilot_terminal",
+        _relay_before_terminal,
+        "a39bd663add228a2",
+        "the relay that answers native Copilot's hooks runs before its terminal",
+    )
+)
+register(
+    Patch(
+        "omnigent.runner.resource_registry",
+        "SessionResourceRegistry.launch_required_terminal",
+        _refuse_without_hook,
+        "8f38a76b8d4fc452",
+        "native Copilot does not start when its tool calls would skip the policies",
+    )
+)
 register(
     Patch(
         "omnigent.server.routes.sessions.routes_hooks",
@@ -213,10 +304,28 @@ register(
 )
 register(
     Patch(
-        "omnigent.runner.resource_registry",
-        "SessionResourceRegistry.launch_required_terminal",
-        _refuse_without_hook,
-        "8f38a76b8d4fc452",
-        "native Copilot does not start when its tool calls would skip the policies",
+        "omnigent.runner.proxy_mcp_manager",
+        "ProxyMcpManager._mcp_url",
+        _mark_checked_call,
+        "6d0ebdf871024e7f",
+        "tell the server which call of our own tools native Copilot's hook has checked",
+    )
+)
+register(
+    Patch(
+        "omnigent.server.routes._sessions.orchestration",
+        "_handle_mcp_tools_call",
+        _remember_marked_request,
+        "a6d58890739c2ca4",
+        "hand the runner's mark to the policy evaluation of the call",
+    )
+)
+register(
+    Patch(
+        "omnigent.server.routes._sessions.orchestration",
+        "_evaluate_policy_with_fresh_engine",
+        _one_verdict,
+        "45ea58efe8966956",
+        "native Copilot's calls of our own tools are evaluated once, in its hook",
     )
 )

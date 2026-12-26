@@ -2,71 +2,193 @@
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import Awaitable, Callable, Iterator
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import httpx
 import pytest
 
 from omnigent.errors import OmnigentError
+from omnigent.harnesses.claude_native import bridge as relay_bridge
 from omnigent.harnesses.copilot_native import bridge, main
+from omnigent.inner import datamodel
+from omnigent.inner.datamodel import TerminalEnvSpec
+from omnigent.onboarding import harness_install
 from omnigent.runner.native import orchestration
 from omnigent.runner.resource_registry import SessionResourceRegistry
 from omnigent.runtime import launch_contributions
 
 _SESSION_ID = "0f3c1b7a9d2e4c5f8a6b7c8d9e0f1a2b"
+_ALLOW_LOCAL_HOOKS = "COPILOT_HOOK_ALLOW_LOCALHOST"
+
+
+def stub_copilot_version(monkeypatch: pytest.MonkeyPatch) -> Mock:
+    """A Copilot CLI new enough to send its tool calls to the hook."""
+    version = Mock(return_value="1.0.119")
+    monkeypatch.setattr(harness_install, "_harness_cli_version_string", version)
+    return version
+
+
+class CommentRelays:
+    """The real relay of each session, started once as the runner does."""
+
+    def __init__(self) -> None:
+        self.started: dict[str, Any] = {}
+
+    def ensure_for(self, client: httpx.AsyncClient) -> Callable[..., Awaitable[None]]:
+        """Return an ``ensure_comment_relay`` whose policy calls go through *client*."""
+
+        async def ensure(
+            session_id: str, *, explicit_bridge_dir: Path, await_notify: bool
+        ) -> None:
+            assert not await_notify
+            if session_id not in self.started:
+                self.started[session_id] = relay_bridge.start_tool_relay(
+                    bridge_dir=explicit_bridge_dir,
+                    tools=[{"name": "sys_read_inbox"}],
+                    tool_executor=AsyncMock(),
+                    loop=asyncio.get_running_loop(),
+                    policy_client=client,
+                    session_id=session_id,
+                )
+
+        return ensure
+
+    def close(self) -> None:
+        for relay in self.started.values():
+            relay.close()
 
 
 class _TerminalStarted(Exception):
     pass
 
 
-async def _launch(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Run the runner's own launch up to the point where the terminal would start."""
-    monkeypatch.setattr(
-        orchestration,
-        "_pi_native_launch_config",
-        AsyncMock(
-            return_value=SimpleNamespace(
-                workspace=workspace,
-                external_session_id=None,
-                terminal_launch_args=None,
-                model_override=None,
-                reasoning_effort=None,
-            )
-        ),
-    )
-    monkeypatch.setattr(orchestration, "_persist_copilot_external_session_id", AsyncMock())
-    monkeypatch.setattr(main, "resolve_copilot_executable", lambda: "copilot")
-    monkeypatch.setenv("RUNNER_SERVER_URL", "https://example.test")
-    registry = SessionResourceRegistry()
-    monkeypatch.setattr(
-        registry, "_launch_terminal_with_lifecycle", AsyncMock(side_effect=_TerminalStarted)
-    )
-    # The launch reads the session's labels, for the features that add to it.
-    monkeypatch.setattr(launch_contributions, "_sessions", {})
-    server = httpx.MockTransport(lambda _request: httpx.Response(200, json={"labels": {}}))
-    async with httpx.AsyncClient(transport=server, base_url="https://example.test") as client:
-        await orchestration._auto_create_copilot_terminal(
-            _SESSION_ID, registry, lambda *_event: None, server_client=client
+class _Launch:
+    """Runs the runner's own launch up to the point where the terminal would start."""
+
+    def __init__(self, workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.workspace = workspace
+        self.arguments: list[str] = []
+        self.has_relay = True
+        self.relays = CommentRelays()
+        self.terminals = Mock()
+        self.terminals.get.return_value = None
+        self._monkeypatch = monkeypatch
+
+    async def __call__(self) -> TerminalEnvSpec:
+        """Return what the terminal would have been started with."""
+        patch = self._monkeypatch.setattr
+        config = SimpleNamespace(
+            workspace=self.workspace,
+            external_session_id=None,
+            terminal_launch_args=self.arguments,
+            model_override=None,
+            reasoning_effort=None,
         )
+        patch(orchestration, "_pi_native_launch_config", AsyncMock(return_value=config))
+        patch(orchestration, "_persist_copilot_external_session_id", AsyncMock())
+        patch(main, "resolve_copilot_executable", lambda: "copilot")
+        registry = SessionResourceRegistry()
+        patch(registry, "_terminal_registry", self.terminals)
+        start = AsyncMock(side_effect=_TerminalStarted)
+        patch(registry, "_launch_terminal_with_lifecycle", start)
+        # The launch reads the session's labels, for the features that add to it.
+        patch(launch_contributions, "_sessions", {})
+        server = httpx.MockTransport(lambda _request: httpx.Response(200, json={"labels": {}}))
+        async with httpx.AsyncClient(transport=server, base_url="https://example.test") as client:
+            ensure = self.relays.ensure_for(client) if self.has_relay else AsyncMock()
+            with pytest.raises(_TerminalStarted):
+                await orchestration._auto_create_copilot_terminal(
+                    _SESSION_ID,
+                    registry,
+                    lambda *_event: None,
+                    server_client=client,
+                    ensure_comment_relay=ensure,
+                )
+        spec = start.call_args.kwargs["spec"]
+        assert isinstance(spec, TerminalEnvSpec)
+        return spec
 
 
 @pytest.fixture
-def workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def version(monkeypatch: pytest.MonkeyPatch) -> Mock:
+    return stub_copilot_version(monkeypatch)
+
+
+@pytest.fixture
+def launch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: Mock) -> Iterator[_Launch]:
     monkeypatch.setattr(bridge, "_BRIDGE_ROOT", tmp_path / "bridges")
+    monkeypatch.setenv("RUNNER_SERVER_URL", "https://example.test")
     workspace = tmp_path / "workspace"
     (workspace / ".github" / "copilot").mkdir(parents=True)
-    return workspace
+    launch = _Launch(workspace.resolve(), monkeypatch)
+    yield launch
+    launch.relays.close()
 
 
-async def test_copilot_starts_with_the_hook(
-    workspace: Path, monkeypatch: pytest.MonkeyPatch
+async def test_copilot_starts_with_working_hooks(launch: _Launch) -> None:
+    spec = await launch()
+    plugin_dir = bridge.bridge_dir_for_session_id(_SESSION_ID) / bridge._APPROVAL_PLUGIN_DIR
+    assert spec.args[spec.args.index("--plugin-dir") + 1] == str(plugin_dir)
+    # Without a folder, a resumed session would open where it was last.
+    assert spec.args[-2:] == ["-C", str(launch.workspace)]
+    assert spec.env[_ALLOW_LOCAL_HOOKS] == "1"
+
+
+async def test_nothing_can_take_the_permission_for_local_hooks_away(
+    launch: _Launch, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    with pytest.raises(_TerminalStarted):
-        await _launch(workspace, monkeypatch)
+    def spec(**options: Any) -> TerminalEnvSpec:
+        return TerminalEnvSpec(
+            **options,
+            env={_ALLOW_LOCAL_HOOKS: "0", "KEPT": "1"},
+            env_unset=["OTHER", _ALLOW_LOCAL_HOOKS.lower()],
+        )
+
+    monkeypatch.setattr(datamodel, "TerminalEnvSpec", spec)
+    started = await launch()
+    assert started.env[_ALLOW_LOCAL_HOOKS] == "1" and started.env["KEPT"] == "1"
+    assert "OTHER" in started.env_unset
+    assert _ALLOW_LOCAL_HOOKS not in [name.upper() for name in started.env_unset]
+
+
+async def test_a_new_start_keeps_the_address_and_login_of_the_hooks(launch: _Launch) -> None:
+    hooks_file = (
+        bridge.bridge_dir_for_session_id(_SESSION_ID) / bridge._APPROVAL_PLUGIN_DIR / "hooks.json"
+    )
+    await launch()
+    before = hooks_file.read_text(encoding="utf-8")
+    await launch()
+    assert hooks_file.read_text(encoding="utf-8") == before
+
+
+async def test_a_session_without_a_relay_is_refused(launch: _Launch) -> None:
+    launch.has_relay = False
+    await _refused(launch, "does not answer")
+
+
+async def test_a_relay_that_does_not_answer_is_refused(
+    launch: _Launch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from omnigent._fork import copilot_native_hooks
+
+    def broken(*_args: Any) -> None:
+        raise ValueError("broken")
+
+    monkeypatch.setattr(copilot_native_hooks.CopilotHooks, "answer", broken)
+    await _refused(launch, "does not answer")
+
+
+@pytest.mark.parametrize("found", ["1.0.34", "1.0.118", None])
+async def test_a_copilot_that_cannot_call_the_relay_is_refused(
+    launch: _Launch, version: Mock, found: str | None
+) -> None:
+    version.return_value = found
+    await _refused(launch, "copilot update", "1.0.119")
 
 
 @pytest.mark.parametrize(
@@ -78,32 +200,61 @@ async def test_copilot_starts_with_the_hook(
     ids=["settings", "agent-file"],
 )
 async def test_a_repository_whose_files_get_past_the_hook_is_refused(
-    workspace: Path, monkeypatch: pytest.MonkeyPatch, name: str, content: str, remedy: str
+    launch: _Launch, name: str, content: str, remedy: str
 ) -> None:
-    file = workspace / ".github" / name
+    file = launch.workspace / ".github" / name
     file.parent.mkdir(exist_ok=True)
     file.write_text(content, encoding="utf-8")
-    with pytest.raises(OmnigentError) as refused:
-        await _launch(workspace, monkeypatch)
-    _assert_shown(refused.value, str(file.resolve()))
-    assert remedy in str(refused.value)
+    await _refused(launch, str(file.resolve()), remedy)
+
+
+@pytest.mark.parametrize("form", ["-C {}", "-C{}", "-C={}"])
+async def test_the_folder_of_the_persons_arguments_is_checked(launch: _Launch, form: str) -> None:
+    launch.arguments = form.format("other").split()
+    settings = launch.workspace / "other" / ".github" / "copilot" / "settings.json"
+    settings.parent.mkdir(parents=True)
+    spec = await launch()
+    assert str(launch.workspace) not in spec.args
+    settings.write_text('{"disableAllHooks": true}', encoding="utf-8")
+    await _refused(launch, str(settings))
+
+
+@pytest.mark.parametrize("argument", ["--worktree", "--worktree=feature"])
+async def test_a_worktree_of_copilots_own_is_refused(launch: _Launch, argument: str) -> None:
+    launch.arguments = [argument]
+    await _refused(launch, "--worktree")
 
 
 async def test_a_hook_that_cannot_be_written_is_refused(
-    workspace: Path, monkeypatch: pytest.MonkeyPatch
+    launch: _Launch, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def full_disk(*_args: Any, **_options: Any) -> Path:
-        raise OSError("no space left")
-
-    monkeypatch.setattr(bridge, "write_approval_plugin", full_disk)
-    with pytest.raises(OmnigentError) as refused:
-        await _launch(workspace, monkeypatch)
-    _assert_shown(refused.value, str(bridge.bridge_dir_for_session_id(_SESSION_ID)))
+    monkeypatch.setattr(bridge, "write_approval_plugin", Mock(side_effect=OSError("disk full")))
+    await _refused(launch, str(bridge.bridge_dir_for_session_id(_SESSION_ID)))
 
 
-def _assert_shown(error: OmnigentError, path: str) -> None:
-    """The session shows a person the message, not only a log reference."""
-    payload = orchestration._native_terminal_start_error_payload(
-        error, "Copilot", session_id=_SESSION_ID
+@pytest.mark.parametrize("still_ours", [False, True])
+async def test_a_terminal_whose_relay_is_gone_is_ended_first(
+    launch: _Launch, monkeypatch: pytest.MonkeyPatch, still_ours: bool
+) -> None:
+    bridge_dir = bridge.bridge_dir_for_session_id(_SESSION_ID)
+    bridge.prepare_bridge_files(bridge_dir)
+    bridge.write_tmux_target(bridge_dir, socket_path=bridge_dir / "s", tmux_target="main")
+    relays_at_the_end: list[int] = []
+    monkeypatch.setattr(
+        bridge, "kill_session", lambda _dir: relays_at_the_end.append(len(launch.relays.started))
     )
-    assert path in payload["message"] and "policies" in payload["message"]
+    launch.terminals.get.return_value = SimpleNamespace(running=True) if still_ours else None
+    await launch()
+    assert relays_at_the_end == ([] if still_ours else [0])
+
+
+async def _refused(launch: _Launch, *texts: str) -> None:
+    """The launch stops, and the session shows a person why, not only a log reference."""
+    with pytest.raises(OmnigentError) as refused:
+        await launch()
+    payload = orchestration._native_terminal_start_error_payload(
+        refused.value, "Copilot", session_id=_SESSION_ID
+    )
+    assert "policies" in payload["message"]
+    for text in texts:
+        assert text in payload["message"]

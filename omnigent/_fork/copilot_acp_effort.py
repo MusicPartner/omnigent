@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from types import ModuleType
@@ -12,6 +13,8 @@ from omnigent._fork.patches import Patch, register
 if TYPE_CHECKING:
     from omnigent.inner.acp_executor import AcpExecutor
     from omnigent.inner.executor import ExecutorConfig, ExecutorError
+
+logger = logging.getLogger(__name__)
 
 _HARNESS = "acp:copilot-cli"
 _LEVELS = frozenset({"none", "low", "medium", "high", "xhigh", "max"})
@@ -194,13 +197,18 @@ async def apply_effort(
 
     option = state.option
     levels = _offered_levels(option)
-    if effort is not None and effort not in levels:
-        offered = ", ".join(levels) or "none (no selectable effort levels)"
-        raise ValueError(
-            f"This model does not offer reasoning effort {effort!r}. Available levels: {offered}."
-        )
-    if option.get("type") != "select":
+    if not levels:
+        # The session keeps its effort when it moves to a model that has none to choose.
+        if effort is not None:
+            logger.info(
+                "model %s has no effort levels; %r not sent", executor._active_model, effort
+            )
         return
+    if effort is not None and effort not in levels:
+        raise ValueError(
+            f"This model does not offer reasoning effort {effort!r}. "
+            f"Available levels: {', '.join(levels)}."
+        )
     current = option.get("currentValue")
     if not isinstance(current, str):
         return

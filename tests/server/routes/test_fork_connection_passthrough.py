@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import MagicMock
 
 import httpx
 import pytest
 from fastapi import FastAPI
 
+from omnigent._fork import project_connection_refusal
 from omnigent.gateway_discovery import GatewayPolicy
 from omnigent.gateway_models import (
     AUTH_SUBSCRIPTION,
@@ -29,6 +31,7 @@ from omnigent.managed_connections import (
 from omnigent.project_connections import (
     MANAGED_CONNECTION_LABEL_KEY,
     PROJECT_CONNECTION_LABEL_KEY,
+    PROJECT_CONNECTION_NOTE_LABEL_KEY,
 )
 from omnigent.server.managed_connection_broker import resolve_managed_connection
 from omnigent.server.routes import sessions as sessions_facade
@@ -65,7 +68,12 @@ def _create(service: ManagedConnections, **fields: Any) -> ManagedConnection:
 
 
 def _session(
-    service: ManagedConnections, db_uri: str, *, project_id: str, connection_id: str, family: str
+    service: ManagedConnections,
+    db_uri: str,
+    *,
+    project_id: str | None,
+    connection_id: str,
+    family: str,
 ) -> str:
     """An idle session of alice, routed for *family* through the connection."""
     assert service.session_store is not None
@@ -573,6 +581,166 @@ async def test_a_failed_native_start_stays_on_the_session_as_last_task_error(
     assert (last["code"], last["message"]) == (error.code, error.message)
     # The server's ensure path runs the wrapper.
     assert hasattr(orchestration._persist_native_terminal_failure, "__wrapped__")
+
+
+# -- a refused key is named on the session --------------------------------------------
+
+
+async def _turn_ends(service: ManagedConnections, session: str, error: tuple[str, str] | None):
+    """What the server stores when a turn fails with *error*, or starts when there is none."""
+    detail = orchestration.ErrorDetail(code=error[0], message=error[1]) if error else None
+    await orchestration._persist_session_status_error_labels(
+        session, detail, service.session_store
+    )
+    assert service.session_store is not None
+    return service.session_store.get_conversation(session).labels
+
+
+@pytest.mark.parametrize(
+    ("code", "message", "refused"),
+    [
+        (
+            "codex_reauth_required",
+            "Unauthorized. If this looks like an auth issue, running `codex login` may help.",
+            True,
+        ),
+        (
+            "claude_sdk_auth_failed",
+            "Claude SDK provider authentication failed (authentication_failed, status=401). "
+            "Sign in with `claude auth login`.",
+            True,
+        ),
+        ("native_turn_error", "Invalid API key · Please run /login", True),
+        ("executor_error", "gateway returned 401 Unauthorized (auth likely expired)", True),
+        ("native_turn_error", "Check your COPILOT_PROVIDER_API_KEY.", True),
+        ("native_turn_error", "API Error: 500 upstream failed", False),
+        (
+            "claude_sdk_auth_failed",
+            "Claude SDK provider authentication failed (unknown, status=403).",
+            False,
+        ),
+        ("claude_sdk_auth_failed", "Not logged in. Check your gateway auth.", True),
+        (
+            "native_turn_error",
+            "Claude Code ended the turn with an API error (authentication_failed).",
+            True,
+        ),
+        # A failed turn's message can be the assistant's reply or a tool's failure.
+        ("native_turn_error", "The endpoint returns HTTP 401 for valid users.", False),
+        ("native_turn_error", "The weather MCP server returned HTTP 401", False),
+        ("native_turn_error", "git push: authentication failed", False),
+        ("codex_reauth_required", "403 Forbidden", False),
+    ],
+    ids=[
+        "codex",
+        "claude-sdk",
+        "claude-native",
+        "codex-sdk",
+        "copilot",
+        "500",
+        "403",
+        "claude-sdk-no-status",
+        "claude-category",
+        "reply",
+        "mcp",
+        "git",
+        "codex-403",
+    ],
+)
+async def test_a_refused_key_is_named_on_the_session_until_the_next_turn(
+    app_and_service: tuple[FastAPI, ManagedConnections],  # noqa: F811
+    db_uri: str,
+    code: str,
+    message: str,
+    refused: bool,
+) -> None:
+    _, service = app_and_service
+    connection = _create(service, passthrough_families=None, passthrough_key=None, models=[])
+    session = _session(
+        service, db_uri, project_id=None, connection_id=connection.id, family="claude"
+    )
+
+    note = (await _turn_ends(service, session, (code, message))).get(
+        PROJECT_CONNECTION_NOTE_LABEL_KEY
+    )
+
+    if not refused:
+        assert note is None
+        return
+    assert note is not None and "refused the key" in note and f"'{connection.name}'" in note
+    assert "Its owner can change the key" in note
+    assert KEY not in note and "gateway.example.com" not in note
+    assert PROJECT_CONNECTION_NOTE_LABEL_KEY not in await _turn_ends(service, session, None)
+
+
+@pytest.mark.parametrize(
+    ("fields", "said"),
+    [
+        (
+            {"shared": True, "passthrough_families": None, "passthrough_key": None},
+            "An administrator",
+        ),
+        ({}, "or your own sign-in"),
+    ],
+    ids=["shared", "passthrough"],
+)
+async def test_the_refused_key_note_says_who_can_act_and_fits_the_label(
+    app_and_service: tuple[FastAPI, ManagedConnections],  # noqa: F811
+    db_uri: str,
+    fields: dict[str, Any],
+    said: str,
+) -> None:
+    _, service = app_and_service
+    connection = _create(service, name="n" * 100, **fields)
+    session = _session(
+        service, db_uri, project_id=None, connection_id=connection.id, family="claude"
+    )
+
+    labels = await _turn_ends(service, session, ("native_turn_error", "API Error: 401"))
+
+    note = labels[PROJECT_CONNECTION_NOTE_LABEL_KEY]
+    assert said in note and note.endswith(".") and len(note) <= 256
+
+
+async def test_the_refused_key_note_does_not_replace_another_note(
+    app_and_service: tuple[FastAPI, ManagedConnections],  # noqa: F811
+    db_uri: str,
+) -> None:
+    _, service = app_and_service
+    connection = _create(service, passthrough_families=None, passthrough_key=None, models=[])
+    session = _session(
+        service, db_uri, project_id=None, connection_id=connection.id, family="claude"
+    )
+    assert service.session_store is not None
+    service.session_store.set_labels(session, {PROJECT_CONNECTION_NOTE_LABEL_KEY: "kept"})
+
+    for error in (("native_turn_error", "API Error: 401"), None):
+        labels = await _turn_ends(service, session, error)
+        assert labels[PROJECT_CONNECTION_NOTE_LABEL_KEY] == "kept"
+
+
+def test_a_turn_start_reads_only_the_note() -> None:
+    asked: list[tuple[str, ...]] = []
+    store = SimpleNamespace(get_labels=lambda _, keys: asked.append(keys) or {})
+
+    project_connection_refusal._note_refused_key(MagicMock(), store, "conv_1", None)
+
+    assert asked == [(PROJECT_CONNECTION_NOTE_LABEL_KEY,)]
+
+
+async def test_a_session_without_a_connection_gets_no_refused_key_note(
+    app_and_service: tuple[FastAPI, ManagedConnections],  # noqa: F811
+) -> None:
+    _, service = app_and_service
+    store = service.session_store
+    assert store is not None
+    session = store.create_conversation(workspace="/work").id
+
+    assert PROJECT_CONNECTION_NOTE_LABEL_KEY not in await _turn_ends(
+        service, session, ("native_turn_error", "API Error: 401")
+    )
+    store.set_labels(session, {PROJECT_CONNECTION_NOTE_LABEL_KEY: "kept"})
+    assert (await _turn_ends(service, session, None))[PROJECT_CONNECTION_NOTE_LABEL_KEY] == "kept"
 
 
 def test_copilot_on_a_passthrough_key_needs_a_listed_model(

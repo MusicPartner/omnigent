@@ -836,7 +836,8 @@ def register_hooks_routes(
             and tool_input
         ):
             extras["file_edit"] = {"tool_name": tool_name, "tool_input": tool_input}
-        if is_claude:
+        # Copilot too: its card reads a long ``powershell`` command from it.
+        if is_claude or hook_vendor == "copilot":
             whole_tool_input = _claude_native_whole_tool_input(extras, tool_input)
             if whole_tool_input is not None:
                 extras["tool_input"] = whole_tool_input

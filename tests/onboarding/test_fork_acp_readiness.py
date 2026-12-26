@@ -19,16 +19,18 @@ import yaml
 from omnigent import _platform
 from omnigent._fork import patches
 from omnigent.host import connect
-from omnigent.inner import acp_models, copilot_cli_modes
+from omnigent.inner import acp_models
 from omnigent.inner.acp_executor import AcpAgentConfig, AcpExecutor
 from omnigent.inner.copilot_cli_agent import is_copilot_command
 from omnigent.onboarding import (
     fork_acp_readiness,
     fork_copilot_install,
+    fork_harness_cli,
     harness_install,
     harness_readiness,
     harness_report,
 )
+from omnigent.windows_exec import NO_CWD_SEARCH
 from tests._helpers.polling import poll_until
 
 patches.install()
@@ -200,6 +202,24 @@ def test_the_report_shows_the_version_of_every_configured_agent(
     assert rows["acp:copilot-cli"].installed_version == "1.2.3"
 
 
+@_windows_only
+def test_a_version_check_runs_no_program_from_the_current_folder(
+    tmp_path: Path, bin_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # An npm shim starts a bare ``node``, which cmd looks for in the current folder first.
+    _install(bin_dir, "node", _PRINTS_A_VERSION)
+    (bin_dir / "example-agent.cmd").write_text("@node %*\n", encoding="utf-8")
+    current = tmp_path / "workspace"
+    current.mkdir()
+    (current / "node.cmd").write_text("@echo 9.9.9\n", encoding="utf-8")
+    _configure(tmp_path, "example-agent")
+    monkeypatch.chdir(current)
+    # Agent shells set this, which hides a check that does not set it itself.
+    monkeypatch.delenv(NO_CWD_SEARCH, raising=False)
+
+    assert _report()["acp:agent-0"].installed_version == "4.5.6"
+
+
 def test_a_program_that_ignores_the_version_flag_is_stopped(
     tmp_path: Path, bin_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -339,21 +359,6 @@ def test_a_program_planted_in_the_workspace_is_not_started(
     assert executor._initialized
 
 
-@_windows_only
-def test_copilots_version_check_does_not_run_a_planted_runtime(
-    tmp_path: Path, bin_dir: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    runtime = _install(bin_dir, "example-runtime", "print('GitHub Copilot CLI 1.2.3.')")
-    program = bin_dir / "copilot.cmd"
-    program.write_text(f"@{runtime.stem} %*\n", encoding="utf-8")
-    workspace = tmp_path / "workspace"
-    workspace.mkdir()
-    (workspace / runtime.name).write_text("@exit 1\n", encoding="utf-8")
-    monkeypatch.chdir(workspace)
-
-    copilot_cli_modes.check_version(str(program))
-
-
 def test_the_built_in_copilot_agent_starts_by_its_full_path(bin_dir: Path) -> None:
     _install(bin_dir, "copilot", _ANSWERS)
     agent = fork_copilot_install.default_copilot_cli_agent()
@@ -361,3 +366,93 @@ def test_the_built_in_copilot_agent_starts_by_its_full_path(bin_dir: Path) -> No
     assert agent is not None
     assert is_copilot_command(agent.command)
     assert _started_with(agent.command) == ["--acp"]
+
+
+@_windows_only
+@pytest.mark.parametrize("folder", ["R&D", "n(1)", "a^b", "100%"])
+def test_the_built_in_copilot_agent_is_not_ready_where_its_batch_file_cannot_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, folder: str
+) -> None:
+    (tmp_path / folder).mkdir()
+    _install(tmp_path / folder, "copilot", _ANSWERS)
+    monkeypatch.setenv("PATH", str(tmp_path / folder))
+    agent = fork_copilot_install.default_copilot_cli_agent()
+
+    assert agent is not None
+    with pytest.raises(ValueError, match="batch file"):
+        _started_with(agent.command)
+    assert _acp_map()["acp:copilot-cli"] is False
+    assert harness_readiness.harness_is_configured("acp:copilot-cli") is False
+    assert "batch file" in (_report()["acp:copilot-cli"].cannot_start or "")
+
+
+def test_the_version_of_a_runner_is_not_the_version_of_its_agent(
+    tmp_path: Path, bin_dir: Path
+) -> None:
+    commands = ("npx -y agent", "uvx agent", "python3.12 -m agent", "node agent.js")
+    for command in commands:
+        _install(bin_dir, command.split()[0], "print('9.9.9')")
+    _install(bin_dir, "nodegent")
+    _configure(tmp_path, *commands, "nodegent")
+
+    rows = _report()
+
+    for i in range(len(commands)):
+        assert _acp_map()[f"acp:agent-{i}"] is True
+        row = rows[f"acp:agent-{i}"]
+        assert (row.status, row.installed_version) == ("unknown", None)
+    assert rows[f"acp:agent-{len(commands)}"].installed_version == "4.5.6"
+
+
+def test_a_relative_program_path_is_unconfigured_wherever_it_is_looked_up(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    (tmp_path / "tools").mkdir()
+    program = _install(tmp_path / "tools", "example-agent", _ANSWERS)
+    monkeypatch.chdir(tmp_path)
+    command = f'"{os.path.join("tools", program.name)}" --token=example-secret'
+    _configure(tmp_path, command)
+
+    assert _acp_map()["acp:agent-0"] is False
+    assert "relative path" in (_report()["acp:agent-0"].cannot_start or "")
+    assert "relative path" in harness_install.harness_setup_hint("acp:agent-0")
+    assert "'Agent 0' cannot start: its program is a relative path" in caplog.text
+    assert "example-secret" not in caplog.text
+    if os.name == "nt":
+        with pytest.raises(ValueError, match="relative path"):
+            _started_with(command)
+
+
+def test_a_launch_with_an_inference_binding_also_finds_a_missing_program(
+    tmp_path: Path, bin_dir: Path
+) -> None:
+    _install(bin_dir, "example-agent")
+    _configure(tmp_path, "example-agent", "other-agent")
+
+    assert harness_install.missing_harness_cli("acp:agent-0") is None
+    # A sub-agent can bring its own command under a name the config does not list.
+    assert harness_install.missing_harness_cli("acp:not-in-the-config") is None
+    missing = harness_install.missing_harness_cli("acp:agent-1")
+    assert missing is not None
+    assert missing.install_hint == "its program is not installed on that machine"
+    assert harness_install.harness_setup_hint("acp:agent-1") == missing.install_hint
+
+
+@pytest.mark.parametrize("stream", ["stdout", "stderr"])
+def test_a_version_check_reads_a_limited_amount_of_endless_output(
+    tmp_path: Path, bin_dir: Path, monkeypatch: pytest.MonkeyPatch, stream: str
+) -> None:
+    kept: list[bytearray] = []
+    read = fork_harness_cli._read_and_close
+    monkeypatch.setattr(
+        fork_harness_cli,
+        "_read_and_close",
+        lambda pipe_fd, output: (kept.append(output), read(pipe_fd, output)),
+    )
+    _install(bin_dir, "example-agent", f"import sys\nwhile True: sys.{stream}.write('x' * 65536)")
+    _configure(tmp_path, "example-agent")
+
+    row = _report()["acp:agent-0"]
+
+    assert (row.status, row.installed_version) == ("unknown", None)
+    assert 0 < max(map(len, kept)) < 2 * fork_harness_cli._MAX_PROBE_OUTPUT_BYTES

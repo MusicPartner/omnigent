@@ -75,6 +75,7 @@ import { askUserQuestionSignature } from "@/lib/askUserQuestionDrafts";
 import { splitSentSessionMentions } from "@/lib/composerMentions";
 import { isNativePolicyName, nativeCodingAgentForPolicyName } from "@/lib/nativeCodingAgents";
 import { type BashCommandSubject, bashCommandOf } from "@/lib/approvalSubject";
+import { previewWasCut, wholeCallPreview } from "@/lib/forkPreviewCut";
 import { formatPreview } from "@/lib/previewFormat";
 import type { RenderItem } from "@/lib/renderItems";
 import { Link, useLocation } from "@/lib/routing";
@@ -112,6 +113,7 @@ const QUESTION_TITLES = [
   ["cursor_", "Cursor has questions"],
   ["pi_", "Pi needs your input"],
   ["devin_", "Devin needs your input"],
+  ["copilot_", "Copilot needs your input"],
 ] as const;
 
 // A workflow question comes from whichever harness runs the workflow; its
@@ -440,7 +442,7 @@ interface ApprovalCardProps {
    * plan-review actions. Optional/null for other elicitations.
    */
   exitPlanMode?: Record<string, unknown> | null;
-  /** The full file-edit tool call; when it describes a change, the card shows it as a diff. */
+  /** The whole tool call of a file edit, shown as a diff, or of a shell command. */
   fileEdit?: FileEditRequest | null;
   /** Working directory the gated tool runs in, when the producer sent one. */
   cwd?: string | null;
@@ -687,7 +689,11 @@ export function ApprovalCard({
   // approvals get a dedicated command render below, so showing the
   // transport JSON would expose unrelated ids and duplicate details.
   // A Bash prompt shows its command as text with real line breaks, not as the JSON preview.
-  const shellCommand = useMemo(() => bashCommandOf(contentPreview), [contentPreview]);
+  // A cut shell call of any tool name shows the same way when its whole input came along.
+  const shellCommand = useMemo(
+    () => bashCommandOf(wholeCallPreview(contentPreview, fileEdit?.toolInput)),
+    [contentPreview, fileEdit],
+  );
   const formattedPreview =
     isAskUserQuestion ||
     isExitPlanMode ||
@@ -697,6 +703,12 @@ export function ApprovalCard({
     fileEditDiff !== null
       ? ""
       : formatPreview(contentPreview);
+  const cutNote =
+    formattedPreview && previewWasCut(contentPreview) ? (
+      <span data-testid="approval-card-preview-cut" className="text-muted-foreground">
+        The request was cut off, so part of it isn&apos;t shown here.
+      </span>
+    ) : null;
   const execPolicyAmendment =
     codexCommand?.execPolicyAmendment && codexCommand.execPolicyAmendment.length > 0
       ? codexCommand.execPolicyAmendment
@@ -954,6 +966,7 @@ export function ApprovalCard({
               {formattedPreview}
             </pre>
           )}
+          {cutNote}
           {fileEditDiff && fileEdit && (
             <FileEditApproval diff={fileEditDiff} toolInput={fileEdit.toolInput} />
           )}
@@ -1283,6 +1296,7 @@ export function ApprovalCard({
                 </pre>
               )
             )}
+            {shellCommand === null && cutNote}
             {cwd && <WorkingDirectory cwd={cwd} />}
             {fileEditDiff && fileEdit && (
               <FileEditApproval diff={fileEditDiff} toolInput={fileEdit.toolInput} />

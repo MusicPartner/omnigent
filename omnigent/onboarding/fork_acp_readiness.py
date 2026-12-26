@@ -12,10 +12,12 @@ import os
 import re
 import shutil
 from pathlib import Path
+from typing import NamedTuple
 
 from omnigent import _platform
 from omnigent._platform import resolve_cli_binary
 from omnigent.harness_availability import HARNESS_BINARY_MISSING, HarnessAvailability
+from omnigent.harness_install_spec import HarnessInstallSpec
 from omnigent.native.shell import split_command
 from omnigent.onboarding import acp_auth, harness_install, provider_config
 from omnigent.windows_exec import is_batch_file
@@ -29,6 +31,11 @@ _STARTED_BY_WINDOWS = frozenset({".exe", ".com", ".cmd", ".bat"})
 # What cmd.exe acts on in a batch file's command line. Parentheses only count without a space:
 # Python quotes an argument that has one, as in ``C:\Program Files (x86)``.
 _CHANGED_BY_CMD = re.compile(r'["%!^&|<>\r\n]|^[^ \t]*[()][^ \t]*$')
+# Package runners, interpreters and shells, also with a version (``python3.12``).
+_RUNNER = re.compile(
+    r"(npx|npm|pnpm|pnpx|yarn|bunx?|node|deno|tsx|uvx?|pipx?|pythonw?|pypy|py|ruby|java|dotnet"
+    r"|docker|podman|cmd|powershell|pwsh|(ba|da|z|fi)?sh|env|wsl)[\d.]*"
+)
 # Config file versions and reasons already logged; the readiness checks repeat every few seconds.
 _logged: set[tuple[tuple[str, int, int] | None, str]] = set()
 
@@ -72,10 +79,14 @@ def resolve_acp_command(command: str) -> tuple[list[str], str | None]:
     A name the system would not find itself (a ``.cmd``, or a program in an install folder off
     ``PATH``) becomes the full path. A path, a full file name or a missing program stays.
 
-    :raises ValueError: when the command cannot be split, or its program is a batch file and
-        cmd.exe would change an argument or run part of it as a command.
+    :raises ValueError: when the command cannot be split, its program is a relative path, or
+        its program is a batch file and cmd.exe would change an argument or run part of it.
     """
     argv = split_command(command, windows=_platform.IS_WINDOWS)
+    if argv and os.path.dirname(argv[0]) and not Path(argv[0]).is_absolute():
+        # The host and the session look it up in different folders, and the session's is the
+        # workspace.
+        raise ValueError("its program is a relative path; use a full path or a name on PATH")
     program = resolve_cli_binary(argv[0], which=which_program) if argv else None
     # PATHEXT can also list scripts (``.JS``, ``.PY``), which only a shell can start.
     if program is None or (
@@ -101,25 +112,60 @@ def acp_program(command: str) -> str | None:
     return resolve_acp_command(command)[1]
 
 
-def acp_availability(harness: str) -> HarnessAvailability:
-    """Return whether the agent behind ``acp:<slug>`` can start here.
+class AcpStart(NamedTuple):
+    """Whether an agent can start here, its program, and why not in words for the user."""
 
-    An agent the config does not list is a built-in one when it has an install spec.
+    state: HarnessAvailability
+    program: str | None = None
+    reason: str | None = None
 
-    :returns: ``True``, ``"binary-missing"``, or ``False`` when it is not configured or its
-        command cannot be started as written.
+
+def acp_start(harness: str) -> AcpStart:
+    """Check the agent behind ``acp:<slug>``, configured or built in.
+
+    The state is ``True``, ``"binary-missing"``, or ``False`` when the agent is not configured
+    or its command cannot be started as written.
     """
     agents = read_acp_agents()
     if agents is None:
-        return False
-    if agent := agents.get(harness):
-        try:
-            program = acp_program(agent.command)
-        except ValueError as exc:
-            _log_once(f"The ACP agent {agent.name!r} cannot start: {exc}")
-            return False
-    elif harness_install.harness_install_spec(harness) is not None:
-        program = harness_install.harness_cli_binary(harness)
-    else:
-        return False
-    return program is not None or HARNESS_BINARY_MISSING
+        return AcpStart(False, reason="the ACP agents in that machine's config cannot be read")
+    built_in = harness_install.harness_install_spec(harness)
+    # Without a config, only a built-in agent resolves.
+    agent = agents.get(harness) or acp_auth.resolve_acp_agent(harness.removeprefix(ACP_PREFIX), {})
+    if agent is None:
+        return AcpStart(HARNESS_BINARY_MISSING if built_in else False)
+    try:
+        program = acp_program(agent.command)
+    except ValueError as exc:
+        _log_once(f"The ACP agent {agent.name!r} cannot start: {exc}")
+        return AcpStart(False, reason=str(exc))
+    if program is None:
+        missing = None if built_in else "its program is not installed on that machine"
+        return AcpStart(HARNESS_BINARY_MISSING, reason=missing)
+    return AcpStart(True, program)
+
+
+def acp_availability(harness: str) -> HarnessAvailability:
+    """Return the state of :func:`acp_start`."""
+    return acp_start(harness).state
+
+
+def missing_acp_program(harness: str) -> HarnessInstallSpec | None:
+    """Return what to install before ``acp:<slug>`` can start, or ``None`` when it can.
+
+    An agent this host does not know also returns ``None``: a sub-agent's spec can hold its
+    command, and this check sees only the id.
+    """
+    start = acp_start(harness)
+    if start.state is True:
+        return None
+    if built_in := harness_install.harness_install_spec(harness):
+        return built_in
+    if start.reason is None:
+        return None
+    return HarnessInstallSpec(harness, harness, None, install_hint=start.reason)
+
+
+def starts_another_program(program: str) -> bool:
+    """Whether *program* only runs the agent its arguments name, so its version is not theirs."""
+    return _RUNNER.fullmatch(Path(program).stem.lower()) is not None
