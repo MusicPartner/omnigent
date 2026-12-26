@@ -102,7 +102,7 @@ def test_setup_steps_offer_the_cli_install_from_a_server_on_any_platform(
     monkeypatch.setattr(_platform, "IS_WINDOWS", is_windows)
     steps = install.ui_setup_steps("acp:copilot-cli")
     assert [(s.kind, s.title, s.action) for s in steps] == [
-        ("install", "Install GitHub Copilot CLI", "install")
+        ("install", "Install GitHub Copilot", "install")
     ]
 
 
@@ -205,7 +205,7 @@ def test_the_built_in_agent_starts_the_installed_cli(
     agent = acp_auth.resolve_acp_agent("copilot-cli")
 
     assert agent is not None
-    assert agent.name == "Copilot-ACP"
+    assert agent.name == "Copilot ACP"
     assert split_command(agent.command, windows=os.name == "nt") == [
         "/opt/Git Hub/copilot.exe",
         "--acp",

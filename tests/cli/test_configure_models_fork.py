@@ -43,7 +43,7 @@ def _copilot_row(monkeypatch, *, gh_token, copilot_login, stored_token=False):
     "gh_token,copilot_login,stored_token,status,description",
     [
         (True, False, False, "GitHub CLI login", ""),
-        (False, True, False, "Copilot CLI login", ""),
+        (False, True, False, "GitHub Copilot login", ""),
         (False, False, False, "Not configured", "Open to add the GitHub token."),
         (True, True, True, "GitHub token", ""),
     ],

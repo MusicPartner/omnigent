@@ -74,7 +74,7 @@ def copilot_login_credential(host: str | None = None) -> str | None:
     from omnigent.onboarding.copilot_auth import gh_cli_github_token
 
     if IS_WINDOWS and copilot_cli_login_present(host):
-        return "Copilot CLI login"
+        return "GitHub Copilot login"
     if gh_cli_github_token(host) is not None:
         return "GitHub CLI login"
     return None
