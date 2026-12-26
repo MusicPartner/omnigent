@@ -182,6 +182,24 @@ def test_credential_store_sign_ins_are_named_and_marked_as_not_for_passthrough(
     ]
 
 
+def test_the_account_the_cli_used_last_is_listed_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_json(tmp_path / "config.json", {"lastLoggedInUser": {"login": "other-user"}})
+    monkeypatch.setenv("COPILOT_HOME", str(tmp_path))
+    targets = [
+        "https://github.com:octo-cat.copilot-cli",
+        "https://github.com:other-user.copilot-cli",
+    ]
+
+    providers = _account(environ={}, home=tmp_path, list_targets=lambda _filter: targets)
+
+    assert [row["label"] for row in providers["providers"]] == [
+        "GitHub account other-user",
+        "GitHub account octo-cat",
+    ]
+
+
 def test_a_credential_store_error_reads_as_no_sign_in(tmp_path: Path) -> None:
     def failing(_name_filter: str) -> list[str]:
         raise OSError(5, "access denied")

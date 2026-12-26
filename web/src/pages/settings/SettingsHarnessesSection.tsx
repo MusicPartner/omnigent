@@ -1180,7 +1180,7 @@ function CredentialCard({
   action?: { label: string; onClick: () => void; control: SettingsControlProps };
 }) {
   const card = { label, description, ready, warning, showStatus, statusLabel, action };
-  if (details.entry.kind !== "native") return <Details.CredentialPanel {...card} {...details} />;
+  if (details.forkPanel) return <Details.CredentialPanel {...card} {...details} />;
   const body = (
     <>
       <span

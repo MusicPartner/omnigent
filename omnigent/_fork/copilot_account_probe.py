@@ -229,7 +229,12 @@ def copilot_account(
                 "auth_type": sign_in.file_name,
             }
         )
-    for login in _store_logins(lister):
+    # Imported here: it loads asyncio, which loading the patches must not.
+    from omnigent.onboarding.copilot_cli_login import copilot_cli_login_user
+
+    # The Copilot CLI signs in as the account it used last: that one is reported first.
+    last_used = copilot_cli_login_user()
+    for login in sorted(_store_logins(lister), key=lambda name: name != last_used):
         rows.append(
             {
                 "id": f"github:credential-store:{login}",
