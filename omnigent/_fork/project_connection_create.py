@@ -18,6 +18,7 @@ from typing import Any
 
 from omnigent.errors import ErrorCode, OmnigentError
 from omnigent.project_connections import (
+    ENFORCED_FAMILIES_LABEL_KEY,
     MANAGED_CONNECTION_LABEL_KEY,
     PROJECT_CONNECTION_LABEL_KEY,
     PROJECT_CONNECTION_NOTE_LABEL_KEY,
@@ -36,7 +37,12 @@ _logger = logging.getLogger(__name__)
 #: Labels the server writes for a routed session; a run copied from a source
 #: session takes them from its own project, never from the source.
 ROUTING_LABEL_KEYS = frozenset(
-    {PROJECT_CONNECTION_LABEL_KEY, MANAGED_CONNECTION_LABEL_KEY, PROJECT_CONNECTION_NOTE_LABEL_KEY}
+    {
+        PROJECT_CONNECTION_LABEL_KEY,
+        MANAGED_CONNECTION_LABEL_KEY,
+        PROJECT_CONNECTION_NOTE_LABEL_KEY,
+        ENFORCED_FAMILIES_LABEL_KEY,
+    }
 )
 
 

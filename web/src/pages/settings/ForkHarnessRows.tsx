@@ -61,7 +61,8 @@ export function forkStatusText(
       <ForkHarnessReadyStatus
         signIn={signIn === undefined ? ownSignIn : signIn}
         credential={credential}
-        providers={copilot && !gateway ? copilotProviders(account) : null}
+        providers={copilot && !gateway ? copilotProviders(account, entry.harness) : null}
+        accountsEntry={harnessRowEntries(entry).accounts}
       />
     );
   }

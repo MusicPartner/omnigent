@@ -86,8 +86,20 @@ _PROVIDER_HARNESSES: dict[str, HarnessFamily] = {
 
 # The CLI flags that pick a model account of the harness's own.
 _SELECTOR_FLAGS = {"codex": ("--profile", "-p"), "claude": ("--settings",)}
-# The CLI flags an enforced connection refuses.
-_REFUSED_FLAGS = {**_SELECTOR_FLAGS, "copilot": COPILOT_REFUSED_FLAGS}
+# The CLI flags an enforced connection refuses: another account or provider, or a session
+# that runs in the vendor's cloud or desktop app on the person's own login.
+_REFUSED_FLAGS = {
+    "codex": (*_SELECTOR_FLAGS["codex"], "--oss", "--cloud"),
+    "claude": (
+        *_SELECTOR_FLAGS["claude"],
+        "--cloud",
+        "--remote",
+        "--teleport",
+        "--environment",
+        "--desktop",
+    ),
+    "copilot": COPILOT_REFUSED_FLAGS,
+}
 # What a stored binding without a managed connection names, by family.
 _HOST_REFERENCE = {
     "codex": "a Codex profile",
@@ -491,15 +503,26 @@ def merge_claude_settings(
 PROJECT_CONNECTION_LABEL_KEY = "omnigent.project_connection"
 #: Session label holding why the session does not run on its project's connection.
 PROJECT_CONNECTION_NOTE_LABEL_KEY = "omnigent.project_connection_note"
+#: Label the server adds to a session's init envelope only: the families its project enforces.
+ENFORCED_FAMILIES_LABEL_KEY = "omnigent.project_connection_enforced"
+
+#: Claude Code's provider switches: one that is on sends every request to that provider's
+#: own ``*_BASE_URL``, which Claude Code reads only then.
+CLAUDE_PROVIDER_SWITCHES = (
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
+    "CLAUDE_CODE_USE_FOUNDRY",
+    "CLAUDE_CODE_USE_ANTHROPIC_AWS",
+    "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
+    "CLAUDE_CODE_USE_MANTLE",
+)
 
 #: Claude Code endpoint and provider switches: any of them sends a session's
 #: requests, and its connection's key, somewhere other than the connection says.
 CLAUDE_ENDPOINT_ENV = (
     "ANTHROPIC_BASE_URL",
     "ANTHROPIC_CUSTOM_HEADERS",
-    "CLAUDE_CODE_USE_BEDROCK",
-    "CLAUDE_CODE_USE_VERTEX",
-    "CLAUDE_CODE_USE_FOUNDRY",
+    *CLAUDE_PROVIDER_SWITCHES,
 )
 
 # Model credentials and endpoints the harness would otherwise pick up from its
@@ -589,6 +612,46 @@ def split_routing_label(label_value: str | None) -> tuple[str | None, bool]:
     return family, suffix == _ISOLATED_SUFFIX.lstrip("+")
 
 
+def refused_launch_argument(family: str, launch_args: Sequence[str]) -> str | None:
+    """The first of *launch_args* that takes a native session off its enforced connection.
+
+    :param launch_args: What a person or agent supplied, without Omnigent's own arguments.
+    :returns: The argument as the message names it, e.g. ``"--oss"``, or ``None``.
+    """
+    if family == "claude":
+        from omnigent.harnesses.claude_native.caller_settings import _CLAUDE_REQUIRED_VALUE_FLAGS
+
+        # Claude Code reads a ``--`` after such an option as its value, not as the end of options.
+        launch_args = [
+            arg
+            for before, arg in zip(("", *launch_args), launch_args, strict=False)
+            if arg != "--" or before not in _CLAUDE_REQUIRED_VALUE_FLAGS
+        ]
+    flag = found_flag(launch_args, _REFUSED_FLAGS[family])
+    if flag is None and family == "codex":
+        from omnigent.harnesses.codex_native.launch_args import codex_config_overrides
+
+        for override in codex_config_overrides(launch_args):
+            key = override.partition("=")[0].strip()
+            # Older Codex versions take the provider from the profile this key names.
+            if key in ("model_provider", "profile"):
+                return f"-c {key}"
+    return flag
+
+
+def refuse_launch_arguments(family: str, launch_args: Sequence[str]) -> None:
+    """Refuse *launch_args* that leave the project's enforced *family* connection.
+
+    :raises ProjectConnectionError: Naming the argument.
+    """
+    argument = refused_launch_argument(family, launch_args)
+    if argument is not None:
+        raise ProjectConnectionError(
+            f"The session's launch arguments select their own {argument}, which "
+            f"conflicts with the project's enforced {family} connection."
+        )
+
+
 def require_applicable_connection(
     *,
     project_config: Mapping[str, Any] | None,
@@ -601,7 +664,8 @@ def require_applicable_connection(
     The agent's explicit ``executor.auth`` wins over the connection.
     A harness with no connection of its own family is left alone. Under
     ``enforce`` the session refuses to start when the connection cannot route it,
-    or when the caller's launch args select a profile, settings file, login or remote session.
+    or when the caller's launch args select a profile, provider, settings file, login or
+    remote session.
 
     :param project_config: The project's ``config`` object.
     :param harness: The session's harness, e.g. ``"codex-native"``.
@@ -627,12 +691,7 @@ def require_applicable_connection(
             "project's settings, or remove the stored one."
         )
     if harness in _NATIVE_HARNESSES:
-        flag = found_flag(launch_args or [], _REFUSED_FLAGS[connection.family])
-        if flag is not None:
-            raise ProjectConnectionError(
-                f"The session's launch arguments select their own {flag}, which "
-                f"conflicts with the project's enforced {connection.family} connection."
-            )
+        refuse_launch_arguments(connection.family, launch_args or [])
 
 
 def _refuse_unroutable_harness(

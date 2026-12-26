@@ -152,6 +152,102 @@ describe("copilotCardLabel", () => {
   });
 });
 
+describe("a connection that sends another sign-in than the used one", () => {
+  const second = {
+    ...STORE_SIGN_IN,
+    id: "github:credential-store:second-login",
+    label: "GitHub account second-login",
+  };
+  const lines = (...rows: (typeof APPS_SIGN_IN)[]) => copilotAccounts(rows).map(copilotAccountText);
+
+  it("says the used account is used without a connection", () => {
+    expect(lines(APPS_SIGN_IN, used(second))).toEqual([
+      "second-login · credential store · used without a connection",
+      "example-user · Copilot's sign-in file apps.json",
+    ]);
+  });
+
+  it("changes nothing when both are the same account", () => {
+    expect(lines(APPS_SIGN_IN, used(STORE_SIGN_IN), second)).toEqual([
+      "example-user · credential store, Copilot's sign-in file apps.json · used",
+      "second-login · credential store",
+    ]);
+  });
+
+  it("says so for a sign-in file or a token whose account is unknown", () => {
+    const unnamed = { ...APPS_SIGN_IN, label: "GitHub sign-in" };
+    expect(lines(unnamed, used(STORE_SIGN_IN), second)[0]).toBe(
+      "example-user · credential store · used without a connection",
+    );
+    expect(lines(APPS_SIGN_IN, used(ENV_SIGN_IN))[0]).toBe(
+      "GitHub token · environment variable GH_TOKEN · used without a connection",
+    );
+  });
+});
+
+describe("a token stored by omnigent setup", () => {
+  const SETUP = {
+    id: "github:setup-token",
+    label: "GitHub token stored by omnigent setup",
+    auth_type: "in the secret store",
+  };
+  const rows = [used(STORE_SIGN_IN), SETUP];
+
+  it("is what the harness without a terminal signs in with", () => {
+    const copy = copilotCredentialCopy(providers(...rows), "my-laptop", "copilot");
+    expect(copy.description).toBe(
+      "Signed in to GitHub (stored by omnigent setup in the secret store).",
+    );
+    expect(copy.details).toEqual([
+      "GitHub token · stored by omnigent setup in the secret store · used",
+      "example-user · credential store",
+    ]);
+    expect(copilotCardLabel(rows, "copilot")).toBe("GitHub token stored by omnigent setup +1 more");
+  });
+
+  it.each(["copilot-native", "acp:copilot-cli", undefined])(
+    "is not shown for %s, which keeps the login",
+    (harness) => {
+      expect(copilotCardLabel(rows, harness)).toBe("GitHub account example-user");
+    },
+  );
+
+  it("says a hand-written token is set in the config file, not stored by setup", () => {
+    const written = {
+      ...SETUP,
+      label: "GitHub token set in omnigent's config file",
+      auth_type: "in the config file",
+    };
+    const copy = copilotCredentialCopy(providers(written), "my-laptop", "copilot");
+    expect(copy.description).toBe("Signed in to GitHub (set in omnigent's config file).");
+    expect(copilotCardLabel([written], "copilot")).toBe(
+      "GitHub token set in omnigent's config file",
+    );
+  });
+
+  it("counts as signed in only where sessions take it", () => {
+    expect(copilotSignInStatus("copilot", providers(SETUP))).toBeNull();
+    expect(copilotSignInStatus("copilot-native", providers(SETUP))?.text).toBe(
+      "Not signed in to GitHub",
+    );
+  });
+});
+
+describe("a sign-in that sessions without a terminal don't take", () => {
+  const ignored = used({ ...STORE_SIGN_IN, auth_type: "credential store" });
+  const rows = [{ ...ignored, auth_type: `${ignored.auth_type}, not without a terminal` }];
+  const lines = (harness: string) =>
+    copilotCredentialCopy(providers(...rows, ENV_SIGN_IN), "my-laptop", harness).details;
+
+  it("is not said to be used there", () => {
+    expect(lines("copilot").join()).not.toContain("used");
+  });
+
+  it("stays marked for the terminal", () => {
+    expect(lines("copilot-native")[0]).toBe("example-user · credential store · used");
+  });
+});
+
 describe("copilotAccounts", () => {
   it.each([
     [
@@ -163,7 +259,7 @@ describe("copilotAccounts", () => {
       "two logins and an environment token",
       [APPS_SIGN_IN, { ...STORE_SIGN_IN, label: "GitHub account second-login" }, used(ENV_SIGN_IN)],
       [
-        "GitHub token · environment variable GH_TOKEN · used",
+        "GitHub token · environment variable GH_TOKEN · used without a connection",
         "second-login · credential store",
         "example-user · Copilot's sign-in file apps.json",
       ],
@@ -255,7 +351,7 @@ describe("copilotCredentialCopy", () => {
     const copy = copilotCredentialCopy(providers(APPS_SIGN_IN, second), "my-laptop");
     expect(copy.description).toBe("Signed in to GitHub as second-login (credential store).");
     expect(copy.details).toEqual([
-      "second-login · credential store · used",
+      "second-login · credential store · used without a connection",
       "example-user · Copilot's sign-in file apps.json",
     ]);
   });

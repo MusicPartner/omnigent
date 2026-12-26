@@ -505,7 +505,7 @@ function configuredAccountLabel(host: Host | null, harness: string): string | un
   const account = host?.harness_accounts?.[harnessAccountKey(harness)];
   if (!account) return undefined;
   if (account.kind === "providers") {
-    if (isCopilotAccountHarness(harness)) return copilotCardLabel(account.providers ?? []);
+    if (isCopilotAccountHarness(harness)) return copilotCardLabel(account.providers ?? [], harness);
     const labels = (account.providers ?? []).map((provider) => provider.label);
     return labels.length > 0 ? labels.join(", ") : undefined;
   }
