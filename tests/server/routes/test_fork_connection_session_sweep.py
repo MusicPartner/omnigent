@@ -3,11 +3,17 @@
 from __future__ import annotations
 
 import asyncio
+from typing import Any
 
 import httpx
 import pytest
 from fastapi import FastAPI
 
+from omnigent._wrapper_labels import (
+    CLAUDE_NATIVE_WRAPPER_VALUE,
+    CODEX_NATIVE_WRAPPER_VALUE,
+    WRAPPER_LABEL_KEY,
+)
 from omnigent.db.utils import builtin_agent_id
 from omnigent.managed_connections import ManagedConnections
 from omnigent.project_binding import PROJECT_CONNECTION_NOTE_LABEL_KEY
@@ -859,3 +865,68 @@ async def test_a_key_of_several_families_lists_the_sessions_once(
     assert lists == [connection]
     assert ended_runners == [session]
     assert changed.json()["sessions"]["restarted"] == 1
+
+
+@pytest.mark.parametrize("route", ["family", "project"])
+async def test_a_project_that_starts_to_enforce_replaces_the_runners_without_the_connection(
+    app_and_service: tuple[FastAPI, ManagedConnections],  # noqa: F811
+    ended_runners: list[str],
+    db_uri: str,
+    route: str,
+) -> None:
+    """Those terminals run on the host's own login until a new runner checks the project."""
+    app, service = app_and_service
+    app.state.host_registry = object()
+    store = service.session_store
+    assert store is not None
+    async with _as(app, "alice") as alice:
+        connection = (
+            await alice.post("/v1/managed-connections", json={**BODY, "harnesses": ["claude"]})
+        ).json()["id"]
+        project = await _bound_project(alice, connection, enforce=False)
+        routed = _session(
+            service, db_uri, owner="alice", project_id=project, connection_id=connection
+        )
+        store.set_labels(routed, {WRAPPER_LABEL_KEY: CLAUDE_NATIVE_WRAPPER_VALUE})
+
+        def without(labels: dict[str, str], **filed: Any) -> str:
+            created = store.create_conversation(
+                host_id=HOST, workspace="/work", runner_id="runner-2", labels=labels, **filed
+            )
+            return created.id
+
+        claude = {WRAPPER_LABEL_KEY: CLAUDE_NATIVE_WRAPPER_VALUE}
+        terminal = without(claude, project_id=project)
+        child = without(claude, parent_conversation_id=terminal)
+        others = [
+            routed,
+            without({WRAPPER_LABEL_KEY: CODEX_NATIVE_WRAPPER_VALUE}, project_id=project),
+            without({}, project_id=project),
+            without(claude),
+        ]
+
+        async def bind(enforce: bool) -> None:
+            managed = {"source": "managed", "connection_id": connection, "enforce": enforce}
+            if route == "family":
+                url, body = f"/v1/projects/{project}/connections/claude", managed
+                answer = await alice.put(url, json=body)
+            else:
+                config = {"connections": {"claude": managed}}
+                answer = await alice.patch(f"/v1/projects/{project}", json={"config": config})
+            assert answer.status_code == 200, answer.text
+
+        def marked() -> list[str]:
+            found = store.get_conversations([terminal, child, *others]).values()
+            return [row.id for row in found if STALE_RUNNER_LABEL in row.labels]
+
+        await bind(False)
+        assert marked() == []
+        await bind(True)
+        assert sorted(marked()) == sorted([terminal, child])
+
+        # Saving the enforced connection again does not replace the runners again.
+        for session in (terminal, child):
+            store.delete_label(session, STALE_RUNNER_LABEL)
+        await bind(True)
+        assert marked() == []
+    assert ended_runners == []  # a turn in progress is not cut off
