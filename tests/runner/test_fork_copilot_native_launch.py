@@ -7,6 +7,7 @@ registry; only the server's HTTP answers and the terminal behind the registry ar
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Mapping
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, Mock
@@ -17,7 +18,11 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from omnigent import harness_plugins
-from omnigent._fork import copilot_native_launch
+from omnigent._fork import copilot_native_launch, copilot_native_modes, copilot_native_policy
+from omnigent._fork.copilot_modes import EXECUTION, LABEL, MODE
+from omnigent._fork.copilot_native_approvals import hooks_of
+from omnigent._fork.copilot_native_modes import Modes
+from omnigent.errors import OmnigentError
 from omnigent.harness_capabilities import Elicitation, ForkHistory
 from omnigent.harnesses.copilot_native import bridge, main
 from omnigent.inner import terminal
@@ -229,6 +234,78 @@ async def test_the_persons_own_no_auto_update_is_not_repeated(start: Callable[..
     assert spec.args.count("--no-auto-update") == 1
 
 
+def _chosen(permission: str, execution: str) -> dict[str, str]:
+    return {LABEL: "copilot-native", MODE: permission, EXECUTION: execution}
+
+
+@pytest.mark.parametrize("execution", ["agent", "plan"])
+async def test_every_launch_starts_in_the_mode_the_server_has_now(
+    start: Callable[..., Any], monkeypatch: pytest.MonkeyPatch, execution: str
+) -> None:
+    stub_copilot_version(monkeypatch).return_value = "1.0.129"
+    folder = bridge.bridge_dir_for_session_id(SESSION)
+    # The second launch resumes a session whose loose mode was switched off meanwhile.
+    for permission in ("allow-all", "manual"):
+        spec = await start(labels=_chosen(permission, execution))
+        mode = spec.args[spec.args.index("--mode") :][:4]
+        shown = "plan" if execution == "plan" else "interactive"
+        assert mode == ["--mode", shown, "-i", f"/permissions {permission}"]
+        assert hooks_of(folder).modes == Modes(permission, execution)
+        assert set(CLEARED) <= set(spec.env_unset)
+    spec = await start()
+    assert "--mode" not in spec.args and hooks_of(folder).modes is None
+
+
+async def test_a_mode_the_installed_copilot_does_not_know_is_refused(
+    start: Callable[..., Any],
+) -> None:
+    with pytest.raises(OmnigentError, match=r"1\.0\.119 does not know .* allow-all"):
+        await start(labels=_chosen("allow-all", "agent"))
+    assert "--mode" not in (await start(labels=_chosen("manual", "agent"))).args
+
+
+@pytest.mark.parametrize("confirmed", [True, False])
+@pytest.mark.parametrize("running", [True, False])
+async def test_a_terminal_whose_mode_is_not_confirmed_is_closed_before_any_message(
+    monkeypatch: pytest.MonkeyPatch, running: bool, confirmed: bool
+) -> None:
+    spec = TerminalEnvSpec(command="copilot", args=["-i", "/permissions assisted"])
+    monkeypatch.setattr(copilot_native_policy, "_with_working_hooks", lambda *_args: spec)
+    confirm = Mock(side_effect=None if confirmed else OmnigentError("not confirmed"))
+    monkeypatch.setattr(copilot_native_modes, "confirm_modes", confirm)
+    terminal = Mock(running=True, socket_path="socket", tmux_target="main")
+    terminals = Mock()
+    terminals.get.side_effect = [terminal if running else None, terminal]
+    registry = Mock(terminal_registry=terminals, close_terminal=AsyncMock())
+    launch = copilot_native_policy._refuse_without_hook(
+        AsyncMock(return_value=Mock(id="t1")), Mock(COPILOT_NATIVE_TERMINAL_ROLE="copilot")
+    )
+    session = copilot_native_launch.NativeLaunch({"labels": _chosen("assisted", "agent")})
+    token = copilot_native_launch.current_launch.set(session)
+    try:
+        with pytest.raises(OmnigentError) if not (running or confirmed) else nullcontext():
+            await launch(registry, SESSION, "copilot", "main", spec, resource_role="copilot")
+    finally:
+        copilot_native_launch.current_launch.reset(token)
+    # A terminal that already ran keeps what the person set in it.
+    assert confirm.called is not running
+    assert registry.close_terminal.called is not (running or confirmed)
+
+
+def test_the_web_learns_the_modes_of_every_copilot_and_gets_no_new_picker_row() -> None:
+    app = FastAPI()
+    app.include_router(create_harnesses_router(), prefix="/v1")
+    rows = {row["id"]: row for row in TestClient(app).get("/v1/harnesses").json()["data"]}
+    for harness in ("copilot", "copilot-native", "acp:copilot-cli"):
+        capabilities = rows[harness]["capabilities"]
+        assert capabilities["permission_modes"] == ["manual", "assisted", "allow-all"]
+        assert capabilities["execution_modes"] == ["agent", "plan", "autopilot"]
+    assert "label" not in rows["copilot-native"]
+    assert not any(
+        "permission_modes" in rows[other].get("capabilities", {}) for other in ("codex",)
+    )
+
+
 @pytest.mark.parametrize("role", [CLAUDE_NATIVE_TERMINAL_ROLE, CODEX_NATIVE_TERMINAL_ROLE, None])
 async def test_another_terminal_launches_exactly_as_it_was_built(role: str | None) -> None:
     registry, launch = _registry()
@@ -270,6 +347,7 @@ def test_a_replaced_capability_reaches_the_harness_route_and_the_carry_history_s
 
     assert answer["factory_role_modes"]["copilot-native"] == "ask"
     (row,) = [row for row in answer["data"] if row["id"] == "copilot-native"]
+    assert row["label"] == "Copilot"
     assert row["capabilities"]["elicitation"] == "none"
     assert {"copilot-native", "native-copilot"} <= common._fork_history_harness_ids(
         ForkHistory.REBUILD

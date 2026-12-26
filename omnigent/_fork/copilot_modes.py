@@ -20,6 +20,11 @@ logger = logging.getLogger(__name__)
 
 PERMISSION_MODES = ("manual", "assisted", "allow-all")
 EXECUTION_MODES = ("agent", "plan", "autopilot")
+# The labels that hold a session's choice. Only the server sets them.
+LABEL = "omnigent.unattended_harness"
+# Keep the persisted key for mixed-version sessions. Only Copilot forwards it to a CLI.
+MODE = "omnigent.copilot_permission_mode"
+EXECUTION = "omnigent.copilot_execution_mode"
 # Set at spawn for a session enrolled in the modes; blank for every other Copilot session.
 EXECUTION_ENV = "HARNESS_COPILOT_EXECUTION_MODE"
 # Slash commands that change what a session may do; a turn must not start with one.
