@@ -94,6 +94,7 @@ _REFUSED_FLAGS = {
         "--environment",
         "--ahp",
         "--resume",
+        "--continue",
         "-r",
         "--session-id",
         "--auth-token-env",

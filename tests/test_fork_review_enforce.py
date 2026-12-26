@@ -58,6 +58,7 @@ def test_an_alias_is_routed_like_its_canonical_harness(family: str, harness: str
         ("copilot-native", ["--environment", CID], "--environment"),
         ("copilot-native", ["--ahp=https://host.example.com"], "--ahp"),
         ("copilot-native", ["--resume=task-1"], "--resume"),
+        ("copilot-native", ["--continue"], "--continue"),
         ("copilot-native", ["-r", "task-1"], "-r"),
         ("copilot-native", ["-rtask-1"], "-r"),
         ("copilot-native", ["-sr", "task-1"], "-r"),

@@ -301,7 +301,18 @@ LONG_FLAGS = (
 LEAVING = [
     *([flag, "other"] for flag in (*LONG_FLAGS, "-r", "-sr")),
     *([f"{flag}=other"] for flag in LONG_FLAGS),
-    *([flag] for flag in ("-rother", "-srother", "-ssrother", "--connect", "--cloud", "-r")),
+    *(
+        [flag]
+        for flag in (
+            "-rother",
+            "-srother",
+            "-ssrother",
+            "--connect",
+            "--cloud",
+            "--continue",
+            "-r",
+        )
+    ),
     ["--model", "team-gpt", "--connect"],
 ]
 
