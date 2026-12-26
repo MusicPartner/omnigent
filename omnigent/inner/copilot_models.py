@@ -26,6 +26,8 @@ from omnigent._platform import IS_WINDOWS
 _logger = logging.getLogger(__name__)
 
 COPILOT_HARNESS = "copilot"
+COPILOT_NATIVE_HARNESS = "copilot-native"
+_COPILOT_CLI_AGENT = "acp:copilot-cli"
 LIST_MODELS_TIMEOUT_S = 20.0
 # A failed listing is answered from memory for this long; a new credential kind probes at once.
 FAILURE_RETRY_AFTER_S = 60.0
@@ -58,6 +60,10 @@ def _account_key(kind: str, token: str | None) -> str:
 
         return copilot_cli_login_user() or ""
     return ""
+
+
+def _sdk_installed() -> bool:
+    return "copilot" in sys.modules or importlib.util.find_spec("copilot") is not None
 
 
 def _sdk_version() -> str:
@@ -156,7 +162,7 @@ async def copilot_model_listing() -> tuple[list[dict[str, object]] | None, str |
     from omnigent.models import model_catalog_store
 
     # Without the optional SDK the harness itself is unavailable; answer as before, quietly.
-    if "copilot" not in sys.modules and importlib.util.find_spec("copilot") is None:
+    if not _sdk_installed():
         return None, None
     kind = "unknown"
     fingerprint: str | None = None
@@ -202,8 +208,13 @@ def wrap_handle_model_options(original: Callable[..., Awaitable[Any]]) -> Callab
             from omnigent.host.connect import HostModelOptionsResultFrame
 
             harness = canonicalize_harness(frame.harness) or frame.harness
-            if harness in (COPILOT_HARNESS, "copilot-native"):  # one account, one list
+            if harness in (COPILOT_HARNESS, COPILOT_NATIVE_HARNESS):  # one account, one list
                 rows, error = await copilot_model_listing()
+                if harness == COPILOT_NATIVE_HARNESS and not _sdk_installed():
+                    # The terminal needs only the CLI, which lists the same models itself.
+                    from omnigent.inner.acp_models import acp_model_rows
+
+                    rows = await acp_model_rows(_COPILOT_CLI_AGENT)
                 if rows:
                     return HostModelOptionsResultFrame(
                         request_id=frame.request_id,

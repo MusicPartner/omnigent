@@ -186,6 +186,34 @@ async def test_handler_serves_the_same_rows_for_copilot_native() -> None:
     _cleanup_host(host)
 
 
+async def test_without_the_sdk_the_cli_lists_the_models_of_copilot_native_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from omnigent.inner import acp_models
+
+    asked: list[str] = []
+
+    async def cli_rows(harness: str) -> list[dict[str, object]]:
+        asked.append(harness)
+        return [{"id": "gpt-5-mini", "model": "gpt-5-mini", "displayName": "GPT-5 mini"}]
+
+    monkeypatch.delitem(sys.modules, "copilot")
+    monkeypatch.setattr(copilot_models.importlib.util, "find_spec", lambda _name: None)
+    monkeypatch.setattr(acp_models, "acp_model_rows", cli_rows)
+    host = _make_host_process()
+    native = await host._handle_model_options(
+        HostModelOptionsFrame(request_id="r1", harness="copilot-native")
+    )
+    assert native.status == "ok"
+    assert native.routable_models == ["gpt-5-mini"]
+    headless = await host._handle_model_options(
+        HostModelOptionsFrame(request_id="r2", harness="copilot")
+    )
+    assert headless.status == "failed"
+    assert asked == ["acp:copilot-cli"]
+    _cleanup_host(host)
+
+
 async def test_rejected_credential_fails_with_the_reason(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
