@@ -14,6 +14,7 @@ import pytest
 
 from omnigent._fork import copilot_native_pane
 from omnigent.harnesses.copilot_native import bridge
+from tests.harnesses.copilot_native.copilot_screens import CAPTURED
 
 _BLOCK_EDGE = "╹" + "▀" * 60
 _RULE = "─" * 60
@@ -26,9 +27,19 @@ _EXIT_STATUS = " ctrl+c again to exit"
 
 
 def _composer(
-    status: str, *, chat: str = " ● done", draft: str = "", edge: str = _BLOCK_EDGE
+    status: str,
+    *,
+    chat: str = " ● done",
+    draft: str = "",
+    edge: str = _BLOCK_EDGE,
+    mark: str = "❯",
 ) -> str:
-    return f"{chat}\n{_RULE}\n❯ {draft}\n{edge}\n{status}\n"
+    lines = draft.split("\n")
+    if edge == _RULE:
+        text = "\n  ".join(lines)
+        return f"{chat}\n{_RULE}\n{mark} {text}\n{_RULE}\n{status}\n"
+    text = "\n".join(f"┃ {line}" for line in lines)
+    return f"{chat}\n╻{'▄' * 39}\n{text}\n{edge}\n{status}\n"
 
 
 def _beside_a_sidebar(pane: str, width: int, status: str) -> str:
@@ -38,6 +49,7 @@ def _beside_a_sidebar(pane: str, width: int, status: str) -> str:
 
 
 _IDLE = _composer(_IDLE_STATUS)
+_PLAIN_IDLE = _composer(_IDLE_STATUS, edge=_RULE)
 _BUSY = _composer(_BUSY_STATUS)
 _DRAFT = _composer(_DRAFT_STATUS, draft="half a sentence")
 _EXIT_ARMED = _composer(_EXIT_STATUS)
@@ -89,6 +101,9 @@ _ASK_USER_FORM = f"""\
 │
 │ ↑↓ select · enter submit · esc cancel
 ╰{_RULE}╯"""
+# What a person's own status line can add under Copilot's, or under a question.
+_OWN_LINES = f"╭─ main │ b\n{_RULE}\nx"
+_STOPPABLE = ("own-line-turn", "question-own-line", "question-own-line-with-a-rule")
 # A full-screen picker: a rule above its key hints, but no composer.
 _PICKER = (
     f" Select a model\n ❯ gpt-4.1\n{_RULE}\n ↑/↓ to navigate · enter to select · esc to cancel"
@@ -110,6 +125,7 @@ class _Cli:
         self.draft = ""
         self.cursor = 0
         self.status: str | None = None
+        self.edge = _BLOCK_EDGE
         self.shell_mode = self.ran_a_command = False
         # The sidebar's width, and the status line while it is open and while it has the keys.
         self.sidebar: tuple[int, str, str] | None = None
@@ -156,7 +172,8 @@ class _Cli:
     def show(self) -> None:
         status = self.status or (_DRAFT_STATUS if self.draft else _IDLE_STATUS)
         empty = "Execute shell command" if self.shell_mode else ""
-        self.pane = _composer(status, draft=self.draft or empty)
+        mark = "!" if self.shell_mode else "❯"
+        self.pane = _composer(status, draft=self.draft or empty, edge=self.edge, mark=mark)
         if self.sidebar:
             width, opened, focused = self.sidebar
             self.pane = _beside_a_sidebar(
@@ -239,6 +256,8 @@ def _connect(monkeypatch: pytest.MonkeyPatch, pane: str) -> _Cli:
     import subprocess
 
     cli = _Cli(pane)
+    if pane == _PLAIN_IDLE:
+        cli.edge = _RULE
     if pane == _DRAFT:
         cli.type("half a sentence")
     monkeypatch.setattr(subprocess, "run", cli.run)
@@ -258,6 +277,8 @@ def _connect(monkeypatch: pytest.MonkeyPatch, pane: str) -> _Cli:
         (f" ● Confirm folder trust\n{_COMMAND_QUESTION}", ["C-c"]),
         (_TRUST_QUESTION, []),
         (_NARROW_TRUST_QUESTION, []),
+        *((CAPTURED[name][0], ["C-c"]) for name in _STOPPABLE),
+        (f"{_TRUST_QUESTION}\n{_OWN_LINES}", []),
         (_IDLE, []),
         (_DRAFT, []),
         (_EXIT_ARMED, []),
@@ -275,6 +296,8 @@ def _connect(monkeypatch: pytest.MonkeyPatch, pane: str) -> _Cli:
         "question-chat-quotes-trust",
         "trust",
         "trust-narrow",
+        *_STOPPABLE,
+        "trust-own-lines",
         "idle",
         "draft",
         "exit-armed",
@@ -342,11 +365,13 @@ def test_kill_session_ends_the_terminal(bridge_dir: Path, monkeypatch: pytest.Mo
 
 @pytest.mark.parametrize(
     "pane",
-    [_IDLE, _DRAFT, _BUSY, _EXIT_ARMED, _composer(_IDLE_STATUS, edge=_RULE)],
+    [_IDLE, _DRAFT, _BUSY, _EXIT_ARMED, _PLAIN_IDLE],
     ids=["idle", "draft", "turn", "exit-armed", "plain-edge"],
 )
 @pytest.mark.parametrize(
-    "content", ["please go on", "\n".join(["line"] * 14)], ids=["short", "long"]
+    "content",
+    ["please go on", "\n".join(["line"] * 14), "a\n ▄▄▄▄", "❯", f"a\n{_RULE}", "┃ a │ b"],
+    ids=["short", "long", "blocks", "mark", "rule", "borders"],
 )
 def test_a_message_reaches_the_composer(
     bridge_dir: Path, monkeypatch: pytest.MonkeyPatch, pane: str, content: str
@@ -505,24 +530,32 @@ _SIDEBARS = [
         " enter · x close · n new    │ → focus timeline" + " " * 16 + "gpt-4.1",
     ),
 ]
-_EDGES = {"colors": ("╻" + "▄" * 39, "┃", _BLOCK_EDGE), "plain": (_RULE, "❯", _RULE)}
 
 
-@pytest.mark.parametrize("edges", _EDGES.values(), ids=_EDGES)
-@pytest.mark.parametrize("sidebar", _SIDEBARS)
-@pytest.mark.parametrize("draft", ["", "draft\nmore"], ids=["empty", "draft"])
-def test_only_the_composer_beside_a_sidebar_is_read(
-    sidebar: tuple[int, str, str], edges: tuple[str, str, str], draft: str
+@pytest.mark.parametrize(("pane", "text", "has_the_keys"), CAPTURED.values(), ids=CAPTURED)
+def test_a_captured_screen_is_read(pane: str, text: str | None, has_the_keys: bool) -> None:
+    composer = copilot_native_pane._composer(pane)
+    assert copilot_native_pane._question_open(pane, bridge) == (text is None)
+    if text is None:
+        assert composer is None
+    else:
+        assert composer is not None
+        assert (composer.text, composer.has_the_keys) == (text, has_the_keys)
+        assert copilot_native_pane._turn_open(pane) == ("Working" in pane)
+
+
+def test_a_message_arrives_in_a_composer_drawn_in_an_unknown_form(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    top, mark, bottom = edges
-    text = "\n".join(f"{mark} {line}".rstrip() for line in draft.split("\n"))
-    width, *statuses = sidebar
-    for status, keys_in_sidebar in zip(statuses, (False, True), strict=True):
-        pane = _beside_a_sidebar(f" ● done\n{top}\n{text}\n{bottom}\n\n", width, status)
-        assert copilot_native_pane._composer_on_screen(pane)
-        assert copilot_native_pane._draft(pane) == draft
-        assert copilot_native_pane._keys_in_sidebar(pane) == keys_in_sidebar
-    assert not copilot_native_pane._keys_in_sidebar(_IDLE)
+    cli = _connect(monkeypatch, _IDLE)
+    cli.type("a draft")
+    capture = cli.capture
+    cli.capture = lambda *target: capture(*target).replace("╻", "?")  # type: ignore[method-assign]
+    composer = copilot_native_pane._composer(cli.capture("", ""))
+    assert composer is not None
+    assert composer.text is None
+    bridge.inject_user_message(bridge_dir, content="please go on")
+    assert cli.sent == ["please go on"]
 
 
 @pytest.mark.parametrize("sidebar", _SIDEBARS)
@@ -625,15 +658,25 @@ def test_a_failed_look_is_no_question(bridge_dir: Path, monkeypatch: pytest.Monk
 
 @pytest.mark.parametrize(
     "question",
-    [_COMMAND_QUESTION, _HOOK_QUESTION, _ASK_USER_FORM, _TRUST_QUESTION, _PICKER, "Loading"],
-    ids=["command", "hook", "ask-user", "trust", "picker", "no-composer-yet"],
+    [
+        _COMMAND_QUESTION,
+        _HOOK_QUESTION,
+        _ASK_USER_FORM,
+        _TRUST_QUESTION,
+        _PICKER,
+        "Loading",
+        # Enter there would approve the command: a rule under the question is no composer.
+        f"{_COMMAND_QUESTION}\n{_OWN_LINES}",
+        _beside_a_sidebar(f"{_COMMAND_QUESTION}\n\n", 36, " " * 36 + "│"),
+    ],
+    ids=["command", "hook", "ask-user", "trust", "picker", "none", "own-lines", "sidebar"],
 )
 def test_a_message_never_answers_a_question(
     bridge_dir: Path, monkeypatch: pytest.MonkeyPatch, question: str
 ) -> None:
     monkeypatch.setattr(bridge, "_TMUX_READY_TIMEOUT_S", 0.05)
     cli = _connect(monkeypatch, question)
-    with pytest.raises(RuntimeError, match="Copilot waits for an answer in its terminal"):
+    with pytest.raises(RuntimeError, match="not sent: Copilot"):
         bridge.inject_user_message(bridge_dir, content="please do NOT run it", timeout_s=0.05)
     assert cli.keys == []
     assert not cli.approved
