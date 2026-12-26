@@ -7,6 +7,7 @@ import {
   advertisedAcpSlugs,
   buildAcpHarnessRows,
   builtinHarness,
+  harnessKind,
   hostReportsHarness,
   rowUnreported,
 } from "./harnessRows";
@@ -141,5 +142,32 @@ describe("builtinHarness", () => {
       labels: {},
     });
     expect(rows.map((row) => row.name)).toEqual(["Review", "Copilot-cli-unattended"]);
+  });
+});
+
+describe("harnessKind", () => {
+  it.each([
+    ["claude-native", "native"],
+    ["native-codex", "native"],
+    ["copilot-native", "native"],
+    ["claude-sdk", "sdk"],
+    ["openai-agents", "sdk"],
+    ["codex", "sdk"],
+    ["copilot", "sdk"],
+    ["acp", "acp"],
+    ["grok", "acp"],
+    ["acp:copilot-cli", "acp"],
+    ["acp:copilot-cli--work", "acp"],
+    ["acp:my-agent", "acp"],
+    ["hermes", undefined],
+    ["openapi", undefined],
+  ])("reads %s as %s", (harness, kind) => {
+    expect(harnessKind(harness)).toBe(kind);
+  });
+
+  it("takes what /v1/harnesses declares for an id it does not know", () => {
+    const catalog = { labels: { hermes: "Hermes" }, acpHarnesses: new Set(["jcode"]) };
+    expect(harnessKind("hermes", catalog)).toBe("sdk");
+    expect(harnessKind("jcode", catalog)).toBe("acp");
   });
 });
