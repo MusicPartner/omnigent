@@ -28,7 +28,7 @@ describe.each([
     ["openapi", null],
   ])("marks %s with %s", (harness, expected) => {
     render(<Icon agent={{ name: "some-agent", harness }} />);
-    expect(mark()?.textContent ?? null).toBe(expected);
+    expect(mark()?.getAttribute("data-mark") ?? null).toBe(expected);
   });
 
   it.each(["polly", "debby", "nessie"])("leaves the bundle agent %s unmarked", (name) => {
@@ -49,11 +49,24 @@ it.each([
   },
 );
 
-it("shows a dot with a tooltip on a small icon", async () => {
+it.each(["size-4", "size-2.5"])(
+  "names the kind of a %s icon without adding text a list searches",
+  (className) => {
+    render(
+      <button type="button">
+        <ComposerAgentIcon agent={{ name: "x", harness: "copilot" }} className={className} />
+        Reviewer
+      </button>,
+    );
+    const option = screen.getByRole("button", { name: /^SDK ?Reviewer$/ });
+    expect(option.textContent).toBe("Reviewer");
+  },
+);
+
+it("shows a dot with a tooltip on a small icon, hoverable where its place is not", async () => {
   render(<ComposerAgentIcon agent={{ name: "x", harness: "copilot" }} className="size-2.5" />);
   const dot = mark()!;
-  expect(dot.firstChild).toHaveClass("sr-only");
-  expect(dot).toHaveTextContent("SDK");
+  expect(dot).toHaveClass("pointer-events-auto", "z-[1]");
 
   await userEvent.hover(dot);
 
@@ -86,7 +99,7 @@ it("asks the harness catalog only for an id it does not know itself", async () =
   );
 
   await vi.waitFor(() =>
-    expect(screen.getAllByTestId("harness-kind-mark").map((m) => m.textContent)).toEqual([
+    expect(screen.getAllByTestId("harness-kind-mark").map((m) => m.dataset.mark)).toEqual([
       "SDK",
       "ACP",
     ]),

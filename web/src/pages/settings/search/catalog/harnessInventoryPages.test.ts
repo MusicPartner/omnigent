@@ -117,8 +117,8 @@ describe("Plugin search results", () => {
       ["GitHub Copilot", "copilot-native"],
       ["Cursor", "cursor-native"],
       ["Pi", "pi-native"],
-      ["GitHub Copilot SDK", "/settings/harnesses/copilot"],
-      ["GitHub Copilot ACP", "/settings/harnesses/acp%3Acopilot-cli"],
+      ["GitHub Copilot (SDK)", "/settings/harnesses/copilot"],
+      ["Copilot ACP", "/settings/harnesses/acp%3Acopilot-cli"],
     ]);
   });
 });

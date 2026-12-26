@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 
+import { composerHarnessLabel } from "@/components/composer/sessionPickerInputs";
 import { fetchHarnessCatalog } from "@/lib/agentLabels";
 import { harnessTextName } from "@/lib/forkHarnessNames";
 import { NATIVE_CODING_AGENTS } from "@/lib/nativeCodingAgents";
@@ -12,6 +13,15 @@ it.each([
   ["acp:copilot-cli", "Copilot ACP"],
 ] as const)("names %s %s where only text shows", (harness, name) => {
   expect(harnessTextName(harness)).toBe(name);
+});
+
+it("puts an own agent's bracketed harness label in one pair of brackets", () => {
+  const labels = { copilot: harnessTextName("copilot"), codex: "Codex" };
+
+  expect(composerHarnessLabel(null, "Reviewer", "copilot", labels)).toBe(
+    "Reviewer (GitHub Copilot, SDK)",
+  );
+  expect(composerHarnessLabel(null, "Reviewer", "codex", labels)).toBe("Reviewer (Codex)");
 });
 
 it("names the terminal Copilot as the native registry does", () => {

@@ -49,20 +49,25 @@ function KindIcon({
   // a name that already says the kind is not read twice.
   const spoken = (kind === "acp" && labels[harness]) || capitalizeAgentName(agentName);
   const named = new RegExp(`\\b${mark}\\b`).test(spoken);
+  // The mark holds no text node: a list such as a select searches its options' text. A screen
+  // reader gets the kind from the label.
   const icon = (
     <span className="relative inline-flex shrink-0" data-harness-kind={kind}>
       <Glyph {...props} />
       <span
         data-testid="harness-kind-mark"
+        data-mark={mark}
+        // Written out: the Settings source guard reads a computed role as a control.
+        role="img"
+        aria-label={mark}
         aria-hidden={named || undefined}
         className={
           small
-            ? "absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full bg-foreground ring-1 ring-background"
-            : "pointer-events-none absolute -right-1.5 -bottom-1 rounded-sm bg-background px-px text-[7px]/[8px] font-semibold text-foreground ring-1 ring-border"
+            ? // Above a row's link overlay and inside an unclickable badge, so it can be hovered.
+              "pointer-events-auto absolute -right-0.5 -bottom-0.5 z-[1] size-1.5 rounded-full bg-foreground ring-1 ring-background"
+            : "pointer-events-none absolute -right-1.5 -bottom-1 rounded-sm bg-background px-px text-[7px]/[8px] font-semibold text-foreground ring-1 ring-border before:content-[attr(data-mark)]"
         }
-      >
-        <span className={small ? "sr-only" : undefined}>{mark}</span>
-      </span>
+      />
     </span>
   );
   if (!small) return icon;

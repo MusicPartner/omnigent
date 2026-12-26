@@ -48,9 +48,10 @@ export function harnessKind(
     acpHarnesses,
   }: { labels?: Readonly<Record<string, string>>; acpHarnesses?: ReadonlySet<string> } = {},
 ): HarnessRow["kind"] | undefined {
-  if (/^native-|-native$/.test(harness)) return "native";
+  // ACP first: an agent a person named "... Native" is `acp:...-native`.
   if (harness === "acp" || acpHarnesses?.has(harness) || isAcpHarnessAgent({ harness }))
     return "acp";
+  if (/^native-|-native$/.test(harness)) return "native";
   if (Object.hasOwn(labels, harness) || harnessFamily(harness)) return "sdk";
   return undefined;
 }

@@ -159,6 +159,8 @@ describe("harnessKind", () => {
     ["acp:copilot-cli", "acp"],
     ["acp:copilot-cli--work", "acp"],
     ["acp:my-agent", "acp"],
+    ["acp:my-native", "acp"],
+    ["acp:copilot-cli--native", "acp"],
     ["hermes", undefined],
     ["openapi", undefined],
   ])("reads %s as %s", (harness, kind) => {
