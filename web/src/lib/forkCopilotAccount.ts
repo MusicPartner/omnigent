@@ -6,11 +6,11 @@
  * apps.json or hosts.json, so only that row means passthrough can use the machine's sign-in.
  */
 import type { HarnessAccount, HarnessAccountProvider } from "@/hooks/useHosts";
-import type { HarnessRow } from "@/lib/harnessRows";
+import { builtinHarness, type HarnessRow } from "@/lib/harnessRows";
 
 /** The harnesses whose account is the Copilot family's: the Copilot SDK and the Copilot CLI. */
 export function isCopilotAccountHarness(harness: string): boolean {
-  return harness === "copilot" || harness === "acp:copilot-cli";
+  return harness === "copilot" || builtinHarness(harness) === "acp:copilot-cli";
 }
 
 const PASSTHROUGH_FILES = ["apps.json", "hosts.json"] as const;

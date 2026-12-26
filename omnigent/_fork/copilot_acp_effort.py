@@ -9,6 +9,7 @@ from types import ModuleType
 from typing import TYPE_CHECKING, Any
 
 from omnigent._fork.patches import Patch, register
+from omnigent.acp_builtin_agents import COPILOT_CLI, builtin_acp_harness
 
 if TYPE_CHECKING:
     from omnigent.inner.acp_executor import AcpExecutor
@@ -16,7 +17,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-_HARNESS = "acp:copilot-cli"
+_HARNESS = f"acp:{COPILOT_CLI.slug}"
 _LEVELS = frozenset({"none", "low", "medium", "high", "xhigh", "max"})
 _OPTION = "reasoning_effort"
 _ROW_EFFORTS = "supportedReasoningEfforts"
@@ -25,7 +26,7 @@ _ROW_EFFORTS = "supportedReasoningEfforts"
 def session_harness_name(harness: str) -> str:
     from omnigent.harness_aliases import canonicalize_harness
 
-    return harness if harness == _HARNESS else canonicalize_harness(harness) or harness
+    return builtin_acp_harness(harness) or canonicalize_harness(harness) or harness
 
 
 def _effort_option(options: object) -> dict[str, Any]:
@@ -124,7 +125,7 @@ def _fetch_model_options(original: Callable, module: ModuleType):
 
 def _efforts(original: Callable[[str | None], frozenset[str] | None], _module: ModuleType):
     def efforts(harness: str | None) -> frozenset[str] | None:
-        return _LEVELS if harness == _HARNESS else original(harness)
+        return _LEVELS if builtin_acp_harness(harness) == _HARNESS else original(harness)
 
     return efforts
 

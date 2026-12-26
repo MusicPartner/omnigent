@@ -17,15 +17,16 @@ from omnigent._fork.acp_launch_settings import (
     runner_env,
 )
 from omnigent._fork.patches import Patch, register
+from omnigent.acp_builtin_agents import COPILOT_CLI
 
 if TYPE_CHECKING:
     from omnigent.host.harness_startup import HarnessStartup
 
 COPILOT_SDK_HARNESS = "copilot"
-COPILOT_ACP_HARNESS = "acp:copilot-cli"
+COPILOT_ACP_HARNESS = f"acp:{COPILOT_CLI.slug}"
 COPILOT_STARTUP_HARNESSES = frozenset({COPILOT_SDK_HARNESS, COPILOT_ACP_HARNESS})
 
-_DEFAULT_ACP_ARGV = ("copilot", "--acp")
+_DEFAULT_ACP_ARGV = (COPILOT_CLI.program, *COPILOT_CLI.args)
 # The SDK package's name; reported as the command while the SDK is not installed.
 _SDK_DISTRIBUTION = "microsoft-copilot-sdk"
 _SDK_RUNTIME_ENV = "COPILOT_CLI_PATH"

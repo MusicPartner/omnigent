@@ -9,6 +9,19 @@ const MAX_SLUG_LENGTH = 48;
 
 export const ACP_AGENT_DESCRIPTION = "An agent that runs over the Agent Client Protocol (ACP).";
 
+/** Built-in ACP agents; the rule is in `omnigent/acp_builtin_agents.py`. */
+const BUILTIN_ACP_HARNESSES = ["acp:copilot-cli"] as const;
+
+/**
+ * The built-in agent an ACP id is, or is a variant of (`acp:copilot-cli-<name>`: the same
+ * program with other arguments). Any other id is returned as it is.
+ */
+export function builtinHarness(harness: string): string {
+  return (
+    BUILTIN_ACP_HARNESSES.find((id) => harness === id || harness.startsWith(`${id}-`)) ?? harness
+  );
+}
+
 /** One harness row: its readiness key on a host, and the text its card and page show. */
 export interface HarnessRow {
   /** The readiness and install key, such as `claude-native`, `grok` or `acp:<slug>`. */
