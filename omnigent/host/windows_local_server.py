@@ -79,9 +79,13 @@ def _run_by_this_account(psutil: Any, pids: set[int | None]) -> bool | None:
     """``False`` when another account runs one of *pids*, ``None`` when an owner is unreadable.
 
     A normal account may not read who runs another account's process, nor always who runs its
-    own process that was started as administrator.
+    own process that was started as administrator. Without its domain, a domain account may
+    not even read its own name.
     """
-    user = psutil.Process().username()
+    try:
+        user = psutil.Process().username()
+    except (psutil.Error, OSError):
+        return None
     answer: bool | None = True
     for pid in pids:
         try:
@@ -89,7 +93,7 @@ def _run_by_this_account(psutil: Any, pids: set[int | None]) -> bool | None:
                 answer = None
             elif psutil.Process(pid).username() != user:
                 return False
-        except psutil.Error:
+        except (psutil.Error, OSError):
             answer = None
     return answer
 

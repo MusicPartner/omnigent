@@ -157,6 +157,27 @@ def test_an_unreadable_listener_must_be_the_recorded_server(
     assert [refusal in record.getMessage() for record in caplog.records] == [True] * bool(refusal)
 
 
+@pytest.mark.parametrize("error", [psutil.AccessDenied(), OSError(1789, "no domain")])
+def test_the_recorded_server_is_reused_when_the_own_account_has_no_readable_name(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, error: Exception
+) -> None:
+    def username() -> str:
+        raise error
+
+    _write_pidfile(monkeypatch, tmp_path / "local_server.pid", _CREATED + 5)
+    for listener, reused in ((51, True), (2, False)):
+        _listen(monkeypatch, ("127.0.0.1", 8123, listener))
+        others = local_server.psutil.Process
+        monkeypatch.setattr(
+            local_server.psutil,
+            "Process",
+            lambda pid=None, others=others: (
+                others(pid) if pid else SimpleNamespace(username=username)
+            ),
+        )
+        assert local_server._reused_server_listener_is_ours(8123, 50) is reused
+
+
 def test_no_second_server_starts_beside_one_run_as_administrator(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
