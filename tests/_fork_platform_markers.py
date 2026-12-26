@@ -11,13 +11,14 @@ import contextlib
 import functools
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
 import types
-from collections.abc import Generator, Iterator
+from collections.abc import Callable, Generator, Iterator
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
@@ -6450,6 +6451,17 @@ def _copilot_readiness_follows_stubbed_cli(
     monkeypatch.setattr(fork_copilot_native, "terminal_version", lambda *_args: "1.0.129")
 
 
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    MarkerEntry(
+        "tests/onboarding/test_harness_install.py::"
+        "test_versioned_specs_declare_bounds[anthropic-2.1.161-None]",
+        "skip",
+        "deliberate on every OS: the fork raises the oldest supported Claude Code to 2.1.332 "
+        "(covered by tests/harnesses/claude_native/test_claude_skill_shell.py)",
+    ),
+)
+
 # Upstream tests that compare the whole flag map the web reads with the flags they list.
 _UPSTREAM_FLAG_MAP_TESTS = frozenset(
     {
@@ -7358,13 +7370,15 @@ MARKER_ENTRIES = (
 
 # These modules compare whole readiness or file-mention maps of a host without the Copilot CLI;
 # a Windows host, or one with the CLI, adds the built-in agent to them. Their other ACP agents
-# are made-up names that upstream reports as ready, so their programs count as installed.
+# are made-up names that upstream reports as ready, so their programs count as installed. Some
+# stub ``shutil.which`` with one argument, which the fork's own search cannot call.
 _WITHOUT_COPILOT_CLI_MODULES = frozenset(
     {
         "tests/onboarding/test_acp_auth.py",
         "tests/onboarding/test_acp_auth_fork.py",
         "tests/onboarding/test_fork_copilot_install_p80.py",
         "tests/onboarding/test_harness_readiness.py",
+        "tests/onboarding/test_native_harnesses_windows_unavailable.py",
         "tests/test_harness_readiness.py",
     }
 )
@@ -7378,6 +7392,7 @@ def _host_without_the_copilot_cli(
         from omnigent.onboarding import fork_acp_readiness, fork_copilot_install
 
         monkeypatch.setattr(fork_copilot_install, "offers_copilot_cli", lambda: False)
+        monkeypatch.setattr(fork_copilot_install, "copilot_cli_path", lambda path=None: None)
         monkeypatch.setattr(fork_acp_readiness, "acp_program", lambda command: command)
 
 
@@ -7442,3 +7457,39 @@ def _cold_resume_stand_in_answers_its_version(
         return start(root, **options)
 
     monkeypatch.setattr(request.module, "server_runner", start_with_version)
+
+
+# Upstream E2E files that start Claude Code through a host with a stand-in older than the fork
+# accepts: each names the stand-in, a script or the function that writes it.
+_OLD_CLAUDE_STAND_INS = {
+    "tests/e2e/test_claude_native_remote_attach_runner_offline_e2e.py": "_claude_stub",
+    "tests/e2e_ui/start_session/test_claude_preview_session_config_parity.py": "_CLAUDE_STUB",
+    "tests/e2e_ui/start_session/test_native_picker_cli_parity.py": "_CLAUDE_STUB",
+}
+_STAND_IN_VERSION = re.compile(r"\d+\.\d+\.\d+(?= \(Claude Code\))")
+
+
+def _reporting_the_minimum(stand_in: str | Callable[[Path], None]) -> object:
+    """Return *stand_in* answering ``--version`` with the oldest Claude Code the fork starts."""
+    from omnigent._fork.claude_skill_shell import _FIRST_VERSION
+
+    if isinstance(stand_in, str):
+        return _STAND_IN_VERSION.sub(_FIRST_VERSION, stand_in)
+
+    def write(path: Path) -> None:
+        stand_in(path)
+        path.write_text(_reporting_the_minimum(path.read_text()))
+
+    return write
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _old_claude_stand_ins_report_the_minimum(request: pytest.FixtureRequest) -> Iterator[None]:
+    # Module scope: it is set up before the module's host rigs write their stand-in.
+    name = _OLD_CLAUDE_STAND_INS.get(request.node.nodeid.replace("\\", "/"))
+    if name is None:
+        yield
+        return
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(request.module, name, _reporting_the_minimum(getattr(request.module, name)))
+        yield

@@ -11,7 +11,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from packaging.version import Version
 
+from omnigent._fork.claude_skill_shell import _FIRST_VERSION
 from tests import _fork_platform_markers as registry
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -316,6 +318,42 @@ def test_short_tmp_parent_replacement_is_created_and_removed() -> None:
     with pytest.raises(StopIteration):
         next(fixture)
     assert not parent.exists()
+
+
+@pytest.mark.parametrize("target", sorted(registry._OLD_CLAUDE_STAND_INS))
+def test_every_old_claude_stand_in_is_still_there_and_old(target: str) -> None:
+    name = registry._OLD_CLAUDE_STAND_INS[target]
+    path = REPO_ROOT / target
+    assert name in path.read_text(encoding="utf-8"), f"stand-in is gone: {target}::{name}"
+    (version,) = registry._STAND_IN_VERSION.findall(path.read_text(encoding="utf-8"))
+    assert Version(version) < Version(_FIRST_VERSION), f"{target} no longer needs the fixture"
+
+
+def test_an_old_claude_stand_in_reports_the_minimum(tmp_path: Path) -> None:
+    old = 'echo "2.1.296 (Claude Code)"  # since 2.1.200\n'
+    new = f'echo "{_FIRST_VERSION} (Claude Code)"  # since 2.1.200\n'
+    assert registry._reporting_the_minimum(old) == new
+
+    write = registry._reporting_the_minimum(lambda path: path.write_text(old))
+    write(tmp_path / "claude")
+    assert (tmp_path / "claude").read_text() == new
+
+
+def test_only_a_listed_module_has_its_stand_in_replaced() -> None:
+    fixture = registry._old_claude_stand_ins_report_the_minimum.__wrapped__
+    old = 'print("2.1.236 (Claude Code)")'
+    listed = "tests/e2e_ui/start_session/test_native_picker_cli_parity.py"
+
+    for nodeid, expected in (
+        (listed, f'print("{_FIRST_VERSION} (Claude Code)")'),
+        ("tests/e2e/test_unlisted.py", old),
+    ):
+        module = SimpleNamespace(_CLAUDE_STUB=old)
+        steps = fixture(SimpleNamespace(node=SimpleNamespace(nodeid=nodeid), module=module))
+        next(steps)
+        assert expected == module._CLAUDE_STUB
+        next(steps, None)
+        assert old == module._CLAUDE_STUB
 
 
 def test_the_openapi_comparison_hides_only_what_the_fork_changes() -> None:
