@@ -3,10 +3,13 @@
 The Copilot SDK (``copilot``) and the Copilot CLI (``acp:copilot-cli``) share one account
 family, reported under both keys in the ``providers`` kind. The probe reads file
 metadata, the Windows credential store's target names and environment presence flags.
-It never reads a secret, starts a CLI or makes a network call.
+It starts no CLI and makes no network call. The one secret it resolves is a ``keychain:``
+token that ``omnigent setup`` stored, to see that it is there; the value is dropped.
 
 The row a session signs in with is marked as used: a token variable that reaches the
-runner, else the credential store login the CLI used last. No other row is marked.
+runner, else the github.com login the CLI used last. No other row is marked. A token that
+``omnigent setup`` stored is a row of its own, for the harness without a terminal only: it
+overrides both there. The row says how it is stored, never the reference or the token.
 
 A GitHub sign-in in ``apps.json`` or ``hosts.json`` is the one passthrough reads
 (:mod:`omnigent.runner.copilot_github_token`). A sign-in from the credential store or
@@ -19,6 +22,7 @@ import functools
 import json
 import logging
 import os
+import re
 import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -26,6 +30,7 @@ from typing import Any, cast
 from urllib.parse import urlsplit
 
 from omnigent._fork.patches import Patch, register
+from omnigent.errors import OmnigentError
 from omnigent.runner.copilot_github_token import find_copilot_sign_in
 
 _logger = logging.getLogger(__name__)
@@ -42,8 +47,12 @@ _NOT_PASSTHROUGH = "passthrough cannot use it"
 # Added to the ``auth_type`` of the row sessions sign in with: the server keeps only
 # ``id``, ``label`` and ``auth_type`` of a row (:mod:`omnigent.harness_accounts`).
 _USED_BY_SESSIONS = "used by sessions"
+_SETUP_TOKEN_ID = "github:setup-token"
 # Longest name, type or login shown in a label; a providers.json name can be arbitrarily long.
 _MAX_LABEL_TEXT = 64
+
+# "$NAME" or "${NAME}" in an inline token setting.
+_ENV_REFERENCE = re.compile(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?")
 
 TargetLister = Callable[[str], list[str]]
 
@@ -207,11 +216,46 @@ def _byok_rows(path: Path) -> list[dict[str, str]]:
     return rows
 
 
+def _setup_token_source(session_env: Mapping[str, str]) -> str | None:
+    """How ``omnigent setup`` stored a token that sessions resolve, or ``None``.
+
+    Only the kind of source leaves this function: the reference can be the token itself, so
+    neither it nor an error about it is reported or logged.
+    """
+    from omnigent.onboarding.copilot_auth import (
+        copilot_github_token_configured,
+        copilot_github_token_ref,
+    )
+    from omnigent.util.env_credentials import env_names_with_omnigent_prefix
+
+    try:
+        ref = copilot_github_token_ref()
+        if ref is None:
+            return None
+        if ref.startswith("keychain:"):
+            return "in the secret store" if copilot_github_token_configured() else None
+    except (OSError, ValueError, OmnigentError) as exc:
+        _logger.debug("Stored Copilot token not checked: %s", type(exc).__name__)
+        return None
+    if ref.startswith("env:"):
+        names = [ref[len("env:") :]]
+    else:
+        names = _ENV_REFERENCE.findall(ref)
+    if not names:
+        return "in the config file"
+    resolves = all(
+        any(session_env.get(alias) for alias in env_names_with_omnigent_prefix(name))
+        for name in names
+    )
+    return "from an environment variable" if resolves else None
+
+
 def copilot_account(
     *,
     environ: Mapping[str, str] | None = None,
     home: Path | None = None,
     list_targets: TargetLister | None = None,
+    with_setup_token: bool = False,
 ) -> dict[str, Any]:
     """The Copilot account of this host as a ``providers`` account. Never a secret.
 
@@ -222,6 +266,7 @@ def copilot_account(
         for the host, :func:`runner_env` for the token variables).
     :param home: The user's home directory (default ``Path.home()``).
     :param list_targets: Lists Credential Manager targets by filter (default: Windows store).
+    :param with_setup_token: Also report a token ``omnigent setup`` stored.
     """
     env: Mapping[str, str] = os.environ if environ is None else environ
     home_dir = Path.home() if home is None else home
@@ -246,7 +291,7 @@ def copilot_account(
     session_env = runner_env() if environ is None else environ
     variable = next((name for name in _TOKEN_ENV_VARS if session_env.get(name)), None)
     # Without a token variable, the Copilot CLI signs in as the account it used last.
-    last_used = (copilot_cli_login_user() or "").casefold()
+    last_used = (copilot_cli_login_user("github.com") or "").casefold()
     for login in sorted(_store_logins(lister), key=lambda name: name.casefold() != last_used):
         auth_type = f"credential store, {_NOT_PASSTHROUGH}"
         if variable is None and login.casefold() == last_used:
@@ -264,6 +309,16 @@ def copilot_account(
                 "id": f"github:env:{variable}",
                 "label": f"GitHub sign-in ({variable})",
                 "auth_type": f"environment, {_NOT_PASSTHROUGH}, {_USED_BY_SESSIONS}",
+            }
+        )
+
+    source = _setup_token_source(session_env) if with_setup_token else None
+    if source is not None:
+        rows.append(
+            {
+                "id": _SETUP_TOKEN_ID,
+                "label": "GitHub token stored by omnigent setup",
+                "auth_type": source,
             }
         )
 
@@ -286,7 +341,7 @@ def _with_copilot_account(original: Callable[..., Any], _module: object) -> obje
     def probe_harness_account(harness: str, *args: Any, **kwargs: Any) -> Any:
         if harness not in COPILOT_ACCOUNT_HARNESSES:
             return original(harness, *args, **kwargs)
-        return copilot_account()
+        return copilot_account(with_setup_token=harness == "copilot")
 
     return probe_harness_account
 
