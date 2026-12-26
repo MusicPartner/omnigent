@@ -16,6 +16,7 @@ from unittest.mock import AsyncMock
 import claude_agent_sdk as sdk
 import pytest
 
+from omnigent._fork.claude_sdk_policy import _sparing_own_tools_only
 from omnigent.inner.claude_sdk_executor import ClaudeSDKExecutor
 from omnigent.inner.executor import ToolCallComplete, ToolCallStatus
 from tests._helpers.mcp_disabled_servers import isolate_claude_settings
@@ -234,3 +235,18 @@ async def test_a_call_the_policies_cannot_judge_is_denied(failure: str) -> None:
         getattr(executor, broken).side_effect = RuntimeError("unavailable")
     payload = "invalid" if failure == "payload" else {"tool_name": ALLOWED, "tool_input": {}}
     assert _denied(await _run_hooks(options, payload))
+
+
+async def test_only_a_name_with_omnigents_prefix_is_marked_as_foreign() -> None:
+    """Any other name keeps its own ``startswith`` for whoever reads it next."""
+    seen: list[str] = []
+
+    async def original(_self: object, tool_name: str, _tool_input: object) -> None:
+        seen.append(tool_name)
+
+    evaluate = _sparing_own_tools_only(original, None)
+    executor = SimpleNamespace(_fork_own_tools={OWN_FULL})
+    for name in (ALLOWED, OWN_FULL, "mcp__omnigent__github__list"):
+        await evaluate(executor, name, {})
+
+    assert [name.startswith("mcp__") for name in seen] == [True, True, False]

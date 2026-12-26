@@ -19,6 +19,7 @@ from omnigent.harnesses.copilot_native import main
 from omnigent.host import connect
 from omnigent.host.frames import HostInstallHarnessFrame
 from omnigent.inner.datamodel import TerminalEnvSpec
+from omnigent.native import windows_harness_gate
 from omnigent.onboarding import acp_auth, fork_copilot_native, harness_readiness, harness_report
 from omnigent.onboarding import fork_copilot_install as cli
 from omnigent.onboarding import harness_install as install
@@ -28,6 +29,7 @@ from omnigent.onboarding.fork_copilot_native import (
     terminal_version,
 )
 from omnigent.onboarding.harness_report import harness_install_key_for
+from omnigent.terminals import psmux
 
 patches.install()
 
@@ -181,19 +183,53 @@ def test_a_version_is_kept_until_the_file_the_time_or_a_refresh_changes(
 ) -> None:
     program = tmp_path / "copilot.exe"
     program.write_bytes(b"old")
-    answer = _program_answers(monkeypatch, _named("1.0.81"))
+    answer = _program_answers(monkeypatch, _named("1.0.129"))
 
     def probes_after_two_questions() -> int:
-        assert terminal_version(str(program), 1) == terminal_version(str(program), 1) == "1.0.81"
+        assert terminal_version(str(program), 1) == terminal_version(str(program), 1) == "1.0.129"
         return answer.call_count
 
     assert probes_after_two_questions() == 1
     program.write_bytes(b"newer")
     assert probes_after_two_questions() == 2
     install.invalidate_harness_probe_caches()
+    assert probes_after_two_questions() == 3
     # An npm launcher stays the same file through an update, so an answer also expires.
     monkeypatch.setattr(install, "_VERSION_PROBE_CACHE_TTL_S", -1)
-    assert probes_after_two_questions() == 4
+    program.write_bytes(b"newest")
+    assert probes_after_two_questions() == 5
+
+
+def test_a_change_behind_an_unchanged_launcher_reaches_the_start_and_the_card(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    program = tmp_path / "copilot.cmd"
+    program.write_bytes(b"launcher")
+    _resolve_to(monkeypatch, str(program))
+    _program_answers(monkeypatch, _named("1.0.129"))
+    assert copilot_native_availability() is True
+
+    _program_answers(monkeypatch, _named("1.0.81"))
+    assert "GitHub Copilot 1.0.81 at " in (_start_refusal(str(program)) or "")
+    assert copilot_native_availability() == "version-too-low"
+
+    # The update that the refusal asked for counts at once.
+    _program_answers(monkeypatch, _named("1.0.129"))
+    assert copilot_native_availability() is True
+    assert fork_copilot_native.installed_update_advice() is None
+
+
+def test_a_host_without_psmux_hears_of_psmux_before_the_old_program(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _resolve_to(monkeypatch, "/opt/copilot")
+    _program_answers(monkeypatch, _named("1.0.81"))
+    monkeypatch.setattr(windows_harness_gate, "IS_WINDOWS", True)
+    monkeypatch.setattr(psmux, "native_terminal_supported", lambda: False)
+
+    hint = install.harness_setup_hint("copilot-native")
+
+    assert "psmux was not found" in hint and "1.0.119" not in hint
 
 
 @pytest.mark.parametrize("found", ["1.0.81", "1.0.129"], ids=["old", "new"])
@@ -209,6 +245,9 @@ def test_the_host_the_card_and_the_update_button_give_the_start_s_advice(
     monkeypatch.setattr(connect, "harness_cli_version", lambda _key: (found, None))
     monkeypatch.setattr(connect, "gateway_inference_map", dict)
     host = SimpleNamespace(_fresh_harness_state=lambda: ({}, {}))
+    monkeypatch.setattr(
+        harness_readiness, "native_harness_terminal_supported", lambda _harness: True
+    )
 
     hint = install.harness_setup_hint("copilot-native")
     row = harness_report._probe_harness(cli.COPILOT_CLI_KEY, cli.copilot_cli_install_spec())

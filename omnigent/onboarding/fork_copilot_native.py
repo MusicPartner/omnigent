@@ -36,13 +36,15 @@ _VERSION_LINE = re.compile(
 )
 
 
-def terminal_version(program: str, timeout: float) -> str | None:
+def terminal_version(program: str, timeout: float, *, reuse: bool = True) -> str | None:
     """Return the version the terminal starts from *program*, ``None`` when it cannot be read.
 
     The terminal starts with ``--no-auto-update``, so a newer download beside the program
-    does not count. Answers are kept like upstream's version checks: by the file, briefly,
-    and until a readiness refresh.
+    does not count. A supported answer is kept like upstream's version checks: by the file,
+    briefly, and until a readiness refresh.
 
+    :param reuse: ``False`` asks the program itself. A launcher can stay the same file
+        through a change of version, so a start never takes a kept answer.
     :raises subprocess.TimeoutExpired: when the program does not answer in *timeout* seconds.
     """
     from omnigent._fork.copilot_native_launch import _NO_AUTO_UPDATE
@@ -53,7 +55,7 @@ def terminal_version(program: str, timeout: float) -> str | None:
     # An entry of its own: upstream's check of the same file runs the newest download.
     key = signature and (f"{program} {_NO_AUTO_UPDATE}", *signature[1:])
     with install._PROBE_CACHE_LOCK:
-        cached = install._VERSION_PROBE_CACHE.get(key) if key else None
+        cached = install._VERSION_PROBE_CACHE.get(key) if key and reuse else None
     if cached and time.monotonic() < cached[1]:
         return cached[0]
     try:
@@ -70,13 +72,16 @@ def terminal_version(program: str, timeout: float) -> str | None:
     except (OSError, subprocess.SubprocessError):
         return None
     line = _VERSION_LINE.search(answer.stdout or "") if answer.returncode == 0 else None
-    if line is None:
-        return None
+    version = line[1] if line else None
     if key:
         with install._PROBE_CACHE_LOCK:
-            expires = time.monotonic() + install._VERSION_PROBE_CACHE_TTL_S
-            install._VERSION_PROBE_CACHE[key] = (line[1], expires)
-    return line[1]
+            # A refusal is not kept, so it ends with the update that it asks for.
+            if version is None or update_advice(program, version):
+                install._VERSION_PROBE_CACHE.pop(key, None)
+            else:
+                expires = time.monotonic() + install._VERSION_PROBE_CACHE_TTL_S
+                install._VERSION_PROBE_CACHE[key] = (version, expires)
+    return version
 
 
 def update_advice(program: str, version: str | None) -> str | None:
