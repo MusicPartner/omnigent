@@ -40,11 +40,26 @@ _NOT_FOR_THE_MODEL = re.compile(r"[\s\x00-\x1f]*[!&]")
 # Enter works there as well, but behind a backslash it is only a line break.
 _SUBMIT = ("C-Home", "BSpace", "Enter")
 _CLEAR_LINE = ("C-End", "C-a", "C-k", "BSpace")
-_CLEAR_S = 5.0
+_COMPOSER_S = 10.0
+_SIDEBAR_EDGE = "│"
 
 
 def _last_lines(pane: str, count: int) -> list[str]:
     return [line.strip() for line in pane.splitlines() if line.strip()][-count:]
+
+
+def _main_lines(pane: str) -> list[str]:
+    """Return the lines of *pane* without Copilot's sidebar, which also crosses the status line."""
+    lines = [line for line in pane.splitlines() if line.strip()]
+    if lines and _SIDEBAR_EDGE in lines[-1]:
+        lines = [line.partition(_SIDEBAR_EDGE)[2] for line in lines]
+    return [line.strip() for line in lines if line.strip()]
+
+
+def _keys_in_sidebar(pane: str) -> bool:
+    """Return whether keys go to the sidebar: its key hints stand in the status line then."""
+    hints, edge, _ = "".join(_last_lines(pane, 1)).partition(_SIDEBAR_EDGE)
+    return bool(edge and hints.strip())
 
 
 def _turn_open(pane: str) -> bool:
@@ -52,11 +67,11 @@ def _turn_open(pane: str) -> bool:
 
 
 def _composer_on_screen(pane: str) -> bool:
-    """Return whether keys reach the composer: its lower edge stands on the status line.
+    """Return whether the composer is shown: its lower edge stands on the status line.
 
     The edge is a block line or, in terminals with fewer colors, a plain rule.
     """
-    lines = _last_lines(pane, 2)
+    lines = _main_lines(pane)[-2:]
     if len(lines) < 2 or any(hint in lines[1] for hint in _QUESTION_HINTS):
         return False
     return "╹▀▀▀" in lines[0] or set(lines[0]) == {"─"}
@@ -65,7 +80,7 @@ def _composer_on_screen(pane: str) -> bool:
 def _draft(pane: str) -> str:
     """Return the text between the edges of the composer that *pane* shows."""
     text: list[str] = []
-    for line in reversed(_last_lines(pane, len(pane))[:-2]):
+    for line in reversed(_main_lines(pane)[:-2]):
         if "▄▄▄" in line or set(line) == {"─"}:
             break
         text.append(line.lstrip("┃❯ "))
@@ -171,31 +186,51 @@ def _mark_delivery(original: Callable[..., Any], module: Any) -> Any:
 
 
 def _type_only_into_the_composer(original: Callable[..., Any], module: Any) -> Any:
+    def not_sent(reason: str) -> RuntimeError:
+        return RuntimeError(f"Your message was not sent: {reason}, then send the message again.")
+
     def wait_for_composer(socket_path: str, tmux_target: str) -> tuple[str, bool]:
         """Return the screen, and whether a question held it before; raise when it stays."""
         deadline = time.monotonic() + module._TMUX_READY_TIMEOUT_S
         questioned = False
-        while not _composer_on_screen(pane := module._capture_pane(socket_path, tmux_target)):
+        while True:
+            pane = module._capture_pane(socket_path, tmux_target)
+            shown = _composer_on_screen(pane)
+            if shown and not _keys_in_sidebar(pane):
+                return pane, questioned
             if time.monotonic() >= deadline:
-                raise RuntimeError(
-                    "Your message was not sent: Copilot waits for an answer in its terminal. "
-                    "Answer there, then send the message again."
-                    if pane.strip()
-                    else "Your message was not sent: Copilot's terminal could not be read. "
-                    "Send the message again."
-                )
-            questioned = questioned or bool(pane.strip())
+                if shown:
+                    raise not_sent("Copilot's sidebar has the keys. Press Right in its terminal")
+                if pane.strip():
+                    raise not_sent("Copilot waits for an answer in its terminal. Answer there")
+                raise not_sent("Copilot's terminal could not be read. Check that it still runs")
+            if shown:
+                original(socket_path, "send-keys", "-t", tmux_target, "Right")
+            else:
+                questioned = questioned or bool(pane.strip())
             time.sleep(module._POLL_INTERVAL_S)
-        return pane, questioned
 
     def clear_composer(socket_path: str, tmux_target: str) -> None:
         """Remove every line that a person, or a message that was not sent, left behind."""
-        deadline = time.monotonic() + _CLEAR_S
-        while time.monotonic() < deadline:
-            if not _draft(wait_for_composer(socket_path, tmux_target)[0]):
-                return
+        deadline = time.monotonic() + _COMPOSER_S
+        while _draft(wait_for_composer(socket_path, tmux_target)[0]):
+            if time.monotonic() >= deadline:
+                raise not_sent("the text in Copilot's composer could not be removed. Remove it")
             keys = _CLEAR_LINE * _COMPOSER_MAX_LINES
             original(socket_path, "send-keys", "-t", tmux_target, *keys)
+            time.sleep(module._POLL_INTERVAL_S)
+
+    def wait_for_paste(socket_path: str, tmux_target: str) -> tuple[str, bool]:
+        """Return as ``wait_for_composer`` does; raise when no text arrives in the composer."""
+        deadline = time.monotonic() + _COMPOSER_S
+        questioned = False
+        while True:
+            pane, asked = wait_for_composer(socket_path, tmux_target)
+            questioned = questioned or asked
+            if _draft(pane) or questioned:
+                return pane, questioned
+            if time.monotonic() >= deadline:
+                raise not_sent("Copilot's composer did not take it. Check its terminal")
             time.sleep(module._POLL_INTERVAL_S)
 
     @functools.wraps(original)
@@ -205,8 +240,10 @@ def _type_only_into_the_composer(original: Callable[..., Any], module: Any) -> A
             tmux_target = args[args.index("-t") + 1]
             if args[0] == "paste-buffer":
                 clear_composer(socket_path, tmux_target)
-            pane, questioned = wait_for_composer(socket_path, tmux_target)
-            if args[-1] == "Enter":
+            elif args[-1] != "Enter":
+                wait_for_composer(socket_path, tmux_target)
+            else:
+                pane, questioned = wait_for_paste(socket_path, tmux_target)
                 # The question may have taken the paste; the composer must show it.
                 needle = module._submit_needle(content)
                 if questioned and (not needle or needle not in pane):

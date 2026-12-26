@@ -31,6 +31,12 @@ def _composer(
     return f"{chat}\n{_RULE}\n❯ {draft}\n{edge}\n{status}\n"
 
 
+def _beside_a_sidebar(pane: str, width: int, status: str) -> str:
+    """Put Copilot's sidebar in front of *pane*, whose last line becomes *status*."""
+    lines = [f"{' a session'.ljust(width)}│{line}" for line in pane.splitlines()[:-1]]
+    return "\n".join([*lines, status]) + "\n"
+
+
 _IDLE = _composer(_IDLE_STATUS)
 _BUSY = _composer(_BUSY_STATUS)
 _DRAFT = _composer(_DRAFT_STATUS, draft="half a sentence")
@@ -105,6 +111,9 @@ class _Cli:
         self.cursor = 0
         self.status: str | None = None
         self.shell_mode = self.ran_a_command = False
+        # The sidebar's width, and the status line while it is open and while it has the keys.
+        self.sidebar: tuple[int, str, str] | None = None
+        self.keys_in_sidebar = self.opened_a_session = self.stuck = False
         self.sent: list[str] = []
         self.frozen = False
         self.on_paste: Callable[[], None] = lambda: None
@@ -136,7 +145,7 @@ class _Cli:
         elif command == "load-buffer":
             self._buffer = Path(key).read_text(encoding="utf-8")[:-1]
         elif command == "paste-buffer":
-            if "❯ 1. Yes" not in self.pane:
+            if "❯ 1. Yes" not in self.pane and not self.keys_in_sidebar:
                 self.type(self._buffer)
             self.on_paste()
         elif command == "send-keys":
@@ -148,6 +157,11 @@ class _Cli:
         status = self.status or (_DRAFT_STATUS if self.draft else _IDLE_STATUS)
         empty = "Execute shell command" if self.shell_mode else ""
         self.pane = _composer(status, draft=self.draft or empty)
+        if self.sidebar:
+            width, opened, focused = self.sidebar
+            self.pane = _beside_a_sidebar(
+                self.pane, width, focused if self.keys_in_sidebar else opened
+            )
 
     def type(self, text: str) -> None:
         self.draft = self.draft[: self.cursor] + text + self.draft[self.cursor :]
@@ -175,9 +189,13 @@ class _Cli:
     def press(self, key: str) -> None:
         self.on_key(key)
         self.keys.append(key)
-        if self.frozen:
+        if self.frozen or (self.stuck and key != "Enter"):
             return
-        if key == "Enter":
+        if self.keys_in_sidebar:
+            self.opened_a_session = self.opened_a_session or key == "Enter"
+            self.keys_in_sidebar = key != "Right"
+            self.show()
+        elif key == "Enter":
             if "❯ 1. Yes" in self.pane:
                 self.approved = True
             elif self.draft[: self.cursor].endswith("\\"):
@@ -221,6 +239,8 @@ def _connect(monkeypatch: pytest.MonkeyPatch, pane: str) -> _Cli:
     import subprocess
 
     cli = _Cli(pane)
+    if pane == _DRAFT:
+        cli.type("half a sentence")
     monkeypatch.setattr(subprocess, "run", cli.run)
     return cli
 
@@ -460,6 +480,108 @@ def test_nothing_of_a_draft_goes_along_with_a_message(
     bridge.inject_user_message(bridge_dir, content="please go on")
     assert cli.sent == ["please go on"]
     assert not cli.ran_a_command
+
+
+# Captured from Copilot 1.0.129 at 120, 100 (without colors) and 70 columns.
+_SIDEBARS = [
+    (
+        36,
+        " " * 36 + "│ ← use sidebar · → close sidebar · ? sidebar help" + " " * 26 + "gpt-4.1",
+        " ↑/↓ · enter open · x close · n new │ → focus timeline · ? sidebar help      gpt-4.1",
+    ),
+    (
+        36,
+        " " * 36 + "│ Interactive · Manual Approval · @ files/sessions · # issues      gpt-4.1",
+        " ↑/↓ · enter open · x close · n new │ ◎ Working ctrl+c interrupt             gpt-4.1",
+    ),
+    (
+        30,
+        " " * 30 + "│ ← use sidebar · → close sidebar · ? sidebar help" + " " * 12 + "gpt-4.1",
+        " enter · x close · n new      │ ○ Working ctrl+c interrupt",
+    ),
+    (
+        28,
+        " " * 28 + "│ ← use sidebar · → close sidebar gpt-4.1",
+        " enter · x close · n new    │ → focus timeline" + " " * 16 + "gpt-4.1",
+    ),
+]
+_EDGES = {"colors": ("╻" + "▄" * 39, "┃", _BLOCK_EDGE), "plain": (_RULE, "❯", _RULE)}
+
+
+@pytest.mark.parametrize("edges", _EDGES.values(), ids=_EDGES)
+@pytest.mark.parametrize("sidebar", _SIDEBARS)
+@pytest.mark.parametrize("draft", ["", "draft\nmore"], ids=["empty", "draft"])
+def test_only_the_composer_beside_a_sidebar_is_read(
+    sidebar: tuple[int, str, str], edges: tuple[str, str, str], draft: str
+) -> None:
+    top, mark, bottom = edges
+    text = "\n".join(f"{mark} {line}".rstrip() for line in draft.split("\n"))
+    width, *statuses = sidebar
+    for status, keys_in_sidebar in zip(statuses, (False, True), strict=True):
+        pane = _beside_a_sidebar(f" ● done\n{top}\n{text}\n{bottom}\n\n", width, status)
+        assert copilot_native_pane._composer_on_screen(pane)
+        assert copilot_native_pane._draft(pane) == draft
+        assert copilot_native_pane._keys_in_sidebar(pane) == keys_in_sidebar
+    assert not copilot_native_pane._keys_in_sidebar(_IDLE)
+
+
+@pytest.mark.parametrize("sidebar", _SIDEBARS)
+@pytest.mark.parametrize("keys_in_sidebar", [False, True])
+def test_a_message_arrives_while_the_sidebar_is_open(
+    bridge_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    sidebar: tuple[int, str, str],
+    keys_in_sidebar: bool,
+) -> None:
+    cli = _connect(monkeypatch, _IDLE)
+    cli.sidebar, cli.keys_in_sidebar = sidebar, keys_in_sidebar
+    cli.show()
+    bridge.inject_user_message(bridge_dir, content="please go on")
+    assert cli.sent == ["please go on"]
+    assert not cli.opened_a_session
+    # An empty composer is not cleared, and Right would close a sidebar without the keys.
+    assert cli.keys.count("C-End") == 0
+    assert cli.keys.count("Right") == keys_in_sidebar
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ({"keys_in_sidebar": True, "frozen": True}, "sidebar has the keys"),
+        ({"draft": "left behind", "stuck": True}, "could not be removed"),
+    ],
+    ids=["keys-stay-in-the-sidebar", "draft-stays"],
+)
+def test_a_message_that_would_not_arrive_alone_is_not_sent(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch, change: dict[str, object], reason: str
+) -> None:
+    monkeypatch.setattr(bridge, "_TMUX_READY_TIMEOUT_S", 0.05)
+    monkeypatch.setattr(copilot_native_pane, "_COMPOSER_S", 0.05)
+    cli = _connect(monkeypatch, _IDLE)
+    cli.sidebar = _SIDEBARS[0]
+    for name, value in change.items():
+        setattr(cli, name, value)
+    cli.show()
+    with pytest.raises(RuntimeError, match=f"not sent: .*{reason}"):
+        bridge.inject_user_message(bridge_dir, content="please go on", timeout_s=0.05)
+    assert "Enter" not in cli.keys
+    assert cli.sent == []
+
+
+def test_a_paste_that_went_elsewhere_is_not_reported_as_sent(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(copilot_native_pane, "_COMPOSER_S", 0.05)
+    cli = _connect(monkeypatch, _IDLE)
+
+    def lose() -> None:
+        cli.draft, cli.cursor = "", 0
+        cli.show()
+
+    cli.on_paste = lose
+    with pytest.raises(RuntimeError, match=r"not sent: .*did not take it"):
+        bridge.inject_user_message(bridge_dir, content="please go on")
+    assert "Enter" not in cli.keys
 
 
 def _fail_captures(cli: _Cli, count: int) -> None:
