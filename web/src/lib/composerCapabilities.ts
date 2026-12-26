@@ -22,7 +22,16 @@ const PI_NATIVE_EFFORT_LEVELS = [
 ] as const;
 
 export type NativeModelPickerKind =
-  "claude" | "codex" | "cursor" | "kiro" | "opencode" | "pi" | "devin" | "acp" | "configured";
+  | "claude"
+  | "codex"
+  | "cursor"
+  | "kiro"
+  | "opencode"
+  | "pi"
+  | "devin"
+  | "copilot"
+  | "acp"
+  | "configured";
 
 /** Preserve inherited effort; clear an explicit choice that the new model cannot use. */
 export function effortAfterModelChange(
@@ -43,7 +52,7 @@ export function selectedModelForPicker(
     const model = reportedModel || requestedModel;
     return model ? (findModelLabelOption(options, model)?.id ?? model) : null;
   }
-  return requestedModel ?? (kind === "configured" ? reportedModel : null);
+  return requestedModel ?? (kind === "configured" || kind === "copilot" ? reportedModel : null);
 }
 
 const NO_ACP_HARNESS_IDS: ReadonlySet<string> = new Set<string>();
@@ -146,6 +155,8 @@ export function modelPickerKindForConv(
       // Like opencode/pi: Devin mirrors its live model into ``model_override``
       // (the executor types ``/model`` when a routed model changes).
       return "devin";
+    case "copilot-native-ui":
+      return "copilot";
     case "pi-native-ui":
       // Pi applies switches through setModel and mirrors /model picks to model_override.
       return "pi";

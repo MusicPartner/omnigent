@@ -252,7 +252,9 @@ export const SessionHarnessPicker = memo(function SessionHarnessPicker({
       selectedEffort !== null &&
       (isFusionModelUid(modelId) ||
         (nextEffort === undefined &&
-          (modelPickerKind === "codex" || sessionHarness === "acp:copilot-cli") &&
+          (modelPickerKind === "codex" ||
+            modelPickerKind === "copilot" ||
+            sessionHarness === "acp:copilot-cli") &&
           effortAfterModelChange(
             selectedEffort,
             codexEffortLevelsForModel(codexModelOptions, modelId),
@@ -720,6 +722,7 @@ function useResolvedComposerModel(
     modelPickerKind === "pi" ||
     modelPickerKind === "opencode" ||
     modelPickerKind === "devin" ||
+    modelPickerKind === "copilot" ||
     modelPickerKind === "acp" ||
     modelPickerKind === "configured";
   const modelOptions: readonly {
@@ -749,7 +752,7 @@ function useResolvedComposerModel(
     : nativeVendorOwnsModel
       ? modelPickerKind === "cursor" || modelPickerKind === "kiro"
         ? sessionModelOverride
-        : modelPickerKind === "opencode" || modelPickerKind === "pi" || modelPickerKind === "devin"
+        : ["opencode", "pi", "devin", "copilot"].includes(modelPickerKind ?? "")
           ? (sessionModelOverride ?? llmModel)
           : null
       : isReportedModelPicker

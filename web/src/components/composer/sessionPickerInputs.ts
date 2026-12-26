@@ -201,6 +201,7 @@ const HOST_PROBE_HARNESS: Partial<Record<NativeModelPickerKind, string>> = {
   codex: "codex-native",
   claude: "claude-native",
   devin: "devin-native",
+  copilot: "copilot-native",
 };
 
 /**
@@ -290,7 +291,8 @@ export function useSessionPickerInputs(
     effortLevels,
     showEffort,
     codexModelOptions,
-    modelLabelOptions: sessionModelOptions,
+    // Native Copilot lists the host's models, so their names label its model too.
+    modelLabelOptions: modelPickerKind === "copilot" ? codexModelOptions : sessionModelOptions,
     modelsFromLaunchPreview,
     inferenceConfigured: session?.inferenceConfigured,
     inferenceError: session?.inferenceError,
