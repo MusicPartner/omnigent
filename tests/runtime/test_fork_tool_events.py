@@ -11,6 +11,7 @@ import pytest
 from omnigent import _platform
 from omnigent.inner.windows_tool_dialect import WindowsShellDialect
 from omnigent.runtime import tool_events
+from omnigent.runtime.harnesses._executor_adapter import ExecutorAdapter
 from omnigent.runtime.tool_events import (
     AskDisposition,
     BridgePort,
@@ -385,3 +386,32 @@ def test_windows_names_shell_calls_powershell(
 ) -> None:
     monkeypatch.setattr(_platform, "IS_WINDOWS", is_windows)
     assert WindowsShellDialect().normalise(event, call).name == expected
+
+
+_LONG = "Get-ChildItem " + "x" * 400 + "; Remove-Item report.txt"
+
+
+@pytest.mark.parametrize(
+    ("tool_name", "tool_input", "whole"),
+    [
+        ("Bash", {"command": _LONG, "description": "List"}, True),  # Claude SDK
+        ("apply_patch", {"command": _LONG}, True),  # Codex SDK
+        ("shell", {"kind": "shell", "fullCommandText": _LONG, "command": _LONG}, True),  # Copilot
+        # The web shows a call named like an edit tool as a diff, which leaves out the command.
+        ("Write", {"command": "Remove-Item x", "content": "hi"}, False),
+        ("Bash", {"command": ["x" * 400]}, False),
+        ("Write", {"content": "x" * 400}, False),
+        ("apply_patch", "x" * 400, False),
+        # Not JSON, and longer than a card carries: the cut card stays.
+        ("Bash", {"command": _LONG, "at": object()}, False),
+        ("Bash", {"command": "x" * 70_000}, False),
+    ],
+)
+def test_a_card_that_cuts_a_command_carries_the_whole_call(
+    tool_name: str, tool_input: Any, whole: bool
+) -> None:
+    adapter = ExecutorAdapter(executor_factory=lambda: SimpleNamespace())
+    card = adapter._permission_card(tool_name, tool_input).model_dump()
+    assert len(card["content_preview"]) <= len(tool_name) + 302
+    extras = {key: card[key] for key in ("tool_name", "tool_input") if key in card}
+    assert extras == ({"tool_name": tool_name, "tool_input": tool_input} if whole else {})

@@ -1,18 +1,32 @@
-"""A quiet pane before the first message is pasted must not end the turn (W-203)."""
+"""When a Claude terminal's idle and running reports reach the server.
+
+A quiet pane before the first message is pasted must not end the turn, and an unchanged
+"busy" after the Stop hook must not start one.
+"""
 
 from __future__ import annotations
 
 import asyncio
+import json
+import os
+import time
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
 from omnigent._fork import claude_native_turn_end as turn_end
 from omnigent._fork.claude_native_turn_end import ClaudeIdleHold
-from omnigent.harnesses.claude_native import bridge
+from omnigent.harnesses.claude_native import bridge, forwarder
+from omnigent.harnesses.claude_native.program_status import ClaudeProgramStatusPoller
+from omnigent.harnesses.claude_native.status_file import SessionStatusPoller
 from omnigent.runner.app import _session_event_queues_ref
-from omnigent.runner.resource_registry import CLAUDE_NATIVE_TERMINAL_ROLE
+from omnigent.runner.resource_registry import (
+    CLAUDE_NATIVE_TERMINAL_ROLE,
+    SessionResourceRegistry,
+)
 from tests._helpers.polling import poll_until_async
 from tests.runner.conftest import _drain_session_event_queue
 from tests.runner.test_claude_lifecycle_telemetry import (  # noqa: F401
@@ -20,6 +34,7 @@ from tests.runner.test_claude_lifecycle_telemetry import (  # noqa: F401
     _Launch,
     launch,
 )
+from tests.runner.test_resource_registry import _observe_native_with_real_poller
 
 
 def _statuses() -> list[object]:
@@ -116,3 +131,211 @@ def test_idle_hold_gives_up_after_the_maximum_hold(monkeypatch: pytest.MonkeyPat
     assert hold.holds("idle", None, None, True, None)
     clock[0] += turn_end.MAX_HOLD_SECONDS
     assert not hold.holds("idle", None, None, True, None)
+
+
+_PROMPT = {"type": "user", "message": {"content": "go"}}
+_TOOL_RESULT = {"type": "user", "message": {"content": [{"type": "tool_result"}]}}
+_FINAL = {"type": "assistant", "message": {"content": [], "stop_reason": "end_turn"}}
+
+
+class _WorkingClaude:
+    """A Claude terminal under a real poller whose status file says it works."""
+
+    def __init__(self, tick: Callable[[], None], statuses: list[str], status_file: Path) -> None:
+        self._tick = tick
+        self.statuses = statuses
+        self._status_file = status_file
+        self._modified = 1_000_000_000_000_000_000
+        self.transcript = status_file.parent / "transcript.jsonl"
+
+    def report(self, status: str, **fields: str) -> None:
+        record = {"pid": 123, "sessionId": "claude", "kind": "interactive", "status": status}
+        self._status_file.write_text(json.dumps({**record, **fields}), encoding="utf-8")
+        self._modified += 1_000_000_000
+        os.utime(self._status_file, ns=(self._modified, self._modified))
+
+    def record(self, *records: object) -> None:
+        with self.transcript.open("a", encoding="utf-8") as handle:
+            handle.write("".join(json.dumps(record) + "\n" for record in records))
+
+    def hook(self, name: str) -> None:
+        bridge.record_hook_event(
+            bridge.bridge_dir_for_conversation_id(_SESSION),
+            {
+                "hook_event_name": name,
+                "session_id": "claude",
+                "transcript_path": str(self.transcript),
+            },
+        )
+
+    def stop(self, registry: SessionResourceRegistry) -> None:
+        """The turn's last record, then the Stop hook, whose idle reaches the server."""
+        self.record(_FINAL)
+        self.hook("Stop")
+        registry.note_external_session_status(_SESSION, "idle")
+
+    async def tick(self) -> None:
+        self._tick()
+        await asyncio.sleep(0)
+
+    async def tick_until_running_again(self) -> None:
+        def reached() -> bool:
+            self._tick()
+            return self.statuses == ["running", "running"]
+
+        await poll_until_async(reached, interval_s=0.01)
+
+
+async def _working_claude(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[_WorkingClaude, SessionResourceRegistry]:
+    monkeypatch.setattr(turn_end, "REPLAY_RECHECK_SECONDS", 0.01)
+    monkeypatch.setattr(turn_end, "REPLAY_RECHECK_SLOW_SECONDS", 0.01)
+    tick, statuses, registry, status_file = await _observe_native_with_real_poller(
+        tmp_path, monkeypatch, _SESSION
+    )
+    claude = _WorkingClaude(tick, statuses, status_file)
+    claude.record(_PROMPT)
+    claude.hook("UserPromptSubmit")
+    claude.report("busy")
+    await claude.tick()
+    assert statuses == ["running"]
+    return claude, registry
+
+
+async def test_a_finished_turn_is_not_running_again_while_claude_still_says_busy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    claude, registry = await _working_claude(tmp_path, monkeypatch)
+    claude.stop(registry)
+
+    for _ in range(5):  # the rechecks read the same "busy" again
+        await claude.tick()
+        await asyncio.sleep(0.02)
+    assert claude.statuses == ["running"]
+    assert not registry.session_turn_is_active(_SESSION)
+
+    claude.report("idle")
+    await claude.tick()
+    assert claude.statuses == ["running"]  # the hook's idle already reached the server
+    claude.report("busy")
+    await claude.tick()
+    assert claude.statuses == ["running", "running"]
+
+
+def _tool_still_runs(claude: _WorkingClaude, registry: SessionResourceRegistry) -> None:
+    claude.record(_TOOL_RESULT)
+
+
+def _message_is_pending(claude: _WorkingClaude, registry: SessionResourceRegistry) -> None:
+    turn_end.note_prompt_submitted(
+        str(bridge.bridge_dir_for_conversation_id(_SESSION)), claude.transcript
+    )
+
+
+def _tunnel_reconnects(claude: _WorkingClaude, registry: SessionResourceRegistry) -> None:
+    registry.resync_session_statuses()
+
+
+def _dialog_is_open(claude: _WorkingClaude, registry: SessionResourceRegistry) -> None:
+    claude.report("waiting", waitingFor="dialog open")
+
+
+def _queued_compact_starts(claude: _WorkingClaude, registry: SessionResourceRegistry) -> None:
+    claude.hook("PreCompact")  # the transcript shows nothing until the summary is written
+
+
+@pytest.mark.parametrize(
+    "still_working",
+    [
+        _tool_still_runs,
+        _message_is_pending,
+        _tunnel_reconnects,
+        _dialog_is_open,
+        _queued_compact_starts,
+    ],
+)
+async def test_claude_that_works_after_a_stop_shows_running(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    still_working: Callable[[_WorkingClaude, SessionResourceRegistry], None],
+) -> None:
+    claude, registry = await _working_claude(tmp_path, monkeypatch)
+    claude.stop(registry)
+    still_working(claude, registry)
+    await claude.tick()
+    turn_end.clear_prompt_submitted(str(bridge.bridge_dir_for_conversation_id(_SESSION)))
+    assert claude.statuses == ["running", "running"]
+    assert registry.session_turn_is_active(_SESSION)
+
+
+@pytest.mark.parametrize("quiet_for", [0.0, 3600.0])
+async def test_claude_that_goes_on_by_itself_shows_running_once_its_prompt_is_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, quiet_for: float
+) -> None:
+    """A message was queued, or another Stop hook ran for long and then blocked the stop."""
+    claude, registry = await _working_claude(tmp_path, monkeypatch)
+    claude.stop(registry)
+    written = time.time() - quiet_for
+    os.utime(claude.transcript, (written, written))
+    for _ in range(3):
+        await claude.tick()
+        await asyncio.sleep(0.02)
+    assert claude.statuses == ["running"]
+
+    claude.record(_PROMPT)
+    await claude.tick_until_running_again()
+    assert registry.session_turn_is_active(_SESSION)
+
+
+async def test_a_background_command_that_wakes_claude_shows_running(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    claude, registry = await _working_claude(tmp_path, monkeypatch)
+    claude.stop(registry)
+    claude.report("shell")
+    await claude.tick()
+    assert claude.statuses == ["running"]
+
+    claude.report("busy")  # the transcript does not show the new prompt yet
+    await claude.tick()
+    assert claude.statuses == ["running", "running"]
+
+
+@pytest.mark.parametrize(
+    ("age", "delay"),
+    [(0.0, turn_end.REPLAY_RECHECK_SECONDS), (3600.0, turn_end.REPLAY_RECHECK_SLOW_SECONDS)],
+)
+def test_a_quiet_transcript_is_read_again_less_often(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, age: float, delay: float
+) -> None:
+    transcript = tmp_path / "t.jsonl"
+    transcript.write_text(json.dumps(_FINAL) + "\n", encoding="utf-8")
+    written = time.time() - age
+    os.utime(transcript, (written, written))
+    monkeypatch.setattr(bridge, "read_transcript_path", lambda bridge_dir: transcript)
+    monkeypatch.setattr(forwarder, "_last_observer_hook_name", lambda bridge_dir: "Stop")
+    scheduled: list[object] = []
+    loop = SimpleNamespace(call_later=lambda *call: scheduled.append(call))
+    poller = object()
+    registry = SimpleNamespace(
+        _published_status_edge=lambda session_id: ("idle", None),
+        _status_pollers={_SESSION: poller},
+    )
+    hold = ClaudeIdleHold(registry, _SESSION, loop, CLAUDE_NATIVE_TERMINAL_ROLE, print)
+
+    assert hold.holds("running", None, None, True, 3)
+    assert scheduled == [(delay, turn_end._read_again, poller)]
+
+
+@pytest.mark.parametrize("with_osc", [False, True])
+def test_reading_again_requests_what_a_resync_requests(with_osc: bool) -> None:
+    def requested(ask: Callable[[Any], None]) -> list[bool]:
+        file = SessionStatusPoller(
+            on_status=print, pane_pid_getter=lambda: None, session_id_getter=lambda: None
+        )
+        poller = ClaudeProgramStatusPoller(SimpleNamespace(), file, print) if with_osc else file
+        ask(poller)
+        return [source._resync_requested for source in (poller, file)]
+
+    assert requested(turn_end._read_again) == requested(lambda poller: poller.resync())

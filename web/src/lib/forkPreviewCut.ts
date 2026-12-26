@@ -2,8 +2,8 @@
 
 // The server's cap in code points; free text cut there carries no other trace.
 const PREVIEW_CHARS = 1024;
-// The `ToolName(` the permission hooks write ahead of a call's input.
-const CALL_PREFIX = /^[A-Za-z_][\w.-]*\(/;
+// The `ToolName(` written ahead of a call's input; an ACP agent's own title can be any text.
+const CALL_PREFIX = /^[\s\S]*?\((?=\{"|\[["[{])/;
 // The start of a JSON object or list as the server writes it.
 const JSON_START = /^(\{"|\[[["{])/;
 
@@ -12,7 +12,7 @@ export function previewWasCut(contentPreview: string): boolean {
   const text = contentPreview.trim();
   // The policy engine marks its own cuts.
   if (text.endsWith(" [truncated]")) return true;
-  const call = CALL_PREFIX.exec(text);
+  const call = JSON_START.test(text) ? null : CALL_PREFIX.exec(text);
   const body = call ? text.slice(call[0].length).replace(/\)$/, "") : text;
   if (!JSON_START.test(body)) return [...contentPreview].length === PREVIEW_CHARS;
   try {
@@ -24,14 +24,14 @@ export function previewWasCut(contentPreview: string): boolean {
 }
 
 /**
- * The preview to read a shell command from: a cut one gives way to the whole call, in the
- * `Bash(...)` shape the command reader takes, when the request carries its input.
+ * The preview to read a shell command from: the whole call, in the `Bash(...)` shape the
+ * command reader takes, when the request carries an input with a command.
  */
 export function wholeCallPreview(
   contentPreview: string,
   toolInput: Record<string, unknown> | undefined,
 ): string {
-  return toolInput && previewWasCut(contentPreview)
+  return typeof toolInput?.command === "string"
     ? `Bash(${JSON.stringify(toolInput)})`
     : contentPreview;
 }
