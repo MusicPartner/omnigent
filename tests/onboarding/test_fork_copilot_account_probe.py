@@ -663,7 +663,7 @@ def _copilot_setting(tmp_path: Path, **block: str) -> None:
         (
             {"github_token": "${EXAMPLE_TOKEN}"},
             {"EXAMPLE_TOKEN": SECRET_TOKEN},
-            "from an environment variable",
+            "in the config file",
         ),
         ({"github_token": "$EXAMPLE_TOKEN"}, {}, None),
         ({}, {}, None),
@@ -686,7 +686,7 @@ def test_a_stored_setup_token_reports_only_how_it_is_stored(
     caplog.set_level("DEBUG")
 
     account = probe.copilot_account(
-        environ=environ, home=tmp_path, list_targets=_no_store, with_setup_token=True
+        environ=environ, home=tmp_path, list_targets=_no_store, without_terminal=True
     )
     # What the server stores and answers to the web.
     answered = normalize_harness_accounts({"copilot": account})
@@ -697,7 +697,9 @@ def test_a_stored_setup_token_reports_only_how_it_is_stored(
         else [
             {
                 "id": "github:setup-token",
-                "label": "GitHub token stored by omnigent setup",
+                "label": "GitHub token set in omnigent's config file"
+                if source == "in the config file"
+                else "GitHub token stored by omnigent setup",
                 "auth_type": source,
             }
         ]
@@ -721,3 +723,105 @@ def test_only_the_harness_without_a_terminal_reports_the_setup_token(
 
     assert ids("copilot") == ["github:setup-token"]
     assert ids("acp:copilot-cli") == []
+
+
+class _StoreError(Exception):
+    """A credential store's own error type, such as ``pywintypes.error``."""
+
+
+def test_a_credential_store_error_keeps_every_other_sign_in(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from omnigent.onboarding import secrets
+
+    def failing(_name: str) -> str:
+        raise _StoreError(1312, SECRET_TOKEN)
+
+    monkeypatch.setattr(secrets, "load_secret", failing)
+    _copilot_setting(tmp_path, github_token_ref="keychain:copilot")
+    caplog.set_level("DEBUG")
+
+    providers = probe.copilot_account(
+        environ={}, home=tmp_path, list_targets=_two_logins, without_terminal=True
+    )["providers"]
+
+    assert [row["id"] for row in providers] == [
+        "github:credential-store:octo-cat",
+        "github:credential-store:Other-User",
+    ]
+    assert "_StoreError" in caplog.text
+    assert SECRET_TOKEN not in caplog.text
+
+
+def _without_terminal(tmp_path: Path, environ: dict[str, str]) -> list[dict[str, str]]:
+    return probe.copilot_account(
+        environ=environ, home=tmp_path, list_targets=_two_logins, without_terminal=True
+    )["providers"]
+
+
+def _not_taken(providers: list[dict[str, str]]) -> list[str]:
+    return [
+        row["id"] for row in providers if "not without a terminal" in row["auth_type"].split(", ")
+    ]
+
+
+@pytest.mark.parametrize("backend", ["provider", "databricks"])
+@pytest.mark.parametrize(
+    ("environ", "marked"),
+    [
+        ({}, "github:credential-store:octo-cat"),
+        ({"GH_TOKEN": SECRET_ENV_TOKEN}, "github:env:GH_TOKEN"),
+    ],
+)
+def test_a_model_provider_backend_uses_no_github_sign_in_without_a_terminal(
+    tmp_path: Path, backend: str, environ: dict[str, str], marked: str
+) -> None:
+    _last_used(tmp_path, "octo-cat")
+    _copilot_setting(tmp_path, backend=backend, github_token=SECRET_TOKEN)
+
+    providers = _without_terminal(tmp_path, environ)
+
+    assert "github:setup-token" not in [row["id"] for row in providers]
+    assert _not_taken(providers) == [marked]
+    # The terminal keeps its mark.
+    assert _used(providers) == [marked]
+
+
+@pytest.mark.parametrize(
+    ("github_host", "environ", "not_taken"),
+    [
+        ("github.example.com", {}, ["github:credential-store:octo-cat"]),
+        (None, {"COPILOT_GH_HOST": "github.example.com"}, ["github:credential-store:octo-cat"]),
+        ("https://GitHub.com/", {}, []),
+        # A token variable is the token for whichever host is configured.
+        ("github.example.com", {"GH_TOKEN": SECRET_ENV_TOKEN}, []),
+    ],
+)
+def test_an_enterprise_host_does_not_take_the_github_com_login(
+    tmp_path: Path, github_host: str | None, environ: dict[str, str], not_taken: list[str]
+) -> None:
+    _last_used(tmp_path, "octo-cat")
+    if github_host:
+        _copilot_setting(tmp_path, github_host=github_host)
+
+    assert _not_taken(_without_terminal(tmp_path, environ)) == not_taken
+
+
+@pytest.mark.parametrize(
+    ("block", "environ", "listed"),
+    [
+        ({"github_token_ref": "env:GH_TOKEN"}, {}, False),
+        ({"github_token": "$GH_TOKEN"}, {}, False),
+        # Another variable than the listed one is another token.
+        ({"github_token_ref": "env:GITHUB_TOKEN"}, {"GITHUB_TOKEN": SECRET_TOKEN}, True),
+    ],
+)
+def test_a_stored_reference_to_the_listed_variable_is_not_a_second_account(
+    tmp_path: Path, block: dict[str, str], environ: dict[str, str], listed: bool
+) -> None:
+    _copilot_setting(tmp_path, **block)
+
+    providers = _without_terminal(tmp_path, {"GH_TOKEN": SECRET_ENV_TOKEN, **environ})
+
+    assert ("github:setup-token" in [row["id"] for row in providers]) is listed
+    assert "github:env:GH_TOKEN" in _used(providers)

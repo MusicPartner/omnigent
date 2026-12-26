@@ -212,11 +212,39 @@ describe("a token stored by omnigent setup", () => {
     },
   );
 
+  it("says a hand-written token is set in the config file, not stored by setup", () => {
+    const written = {
+      ...SETUP,
+      label: "GitHub token set in omnigent's config file",
+      auth_type: "in the config file",
+    };
+    const copy = copilotCredentialCopy(providers(written), "my-laptop", "copilot");
+    expect(copy.description).toBe("Signed in to GitHub (set in omnigent's config file).");
+    expect(copilotCardLabel([written], "copilot")).toBe(
+      "GitHub token set in omnigent's config file",
+    );
+  });
+
   it("counts as signed in only where sessions take it", () => {
     expect(copilotSignInStatus("copilot", providers(SETUP))).toBeNull();
     expect(copilotSignInStatus("copilot-native", providers(SETUP))?.text).toBe(
       "Not signed in to GitHub",
     );
+  });
+});
+
+describe("a sign-in that sessions without a terminal don't take", () => {
+  const ignored = used({ ...STORE_SIGN_IN, auth_type: "credential store" });
+  const rows = [{ ...ignored, auth_type: `${ignored.auth_type}, not without a terminal` }];
+  const lines = (harness: string) =>
+    copilotCredentialCopy(providers(...rows, ENV_SIGN_IN), "my-laptop", harness).details;
+
+  it("is not said to be used there", () => {
+    expect(lines("copilot").join()).not.toContain("used");
+  });
+
+  it("stays marked for the terminal", () => {
+    expect(lines("copilot-native")[0]).toBe("example-user · credential store · used");
   });
 });
 
