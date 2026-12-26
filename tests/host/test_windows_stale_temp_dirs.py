@@ -38,12 +38,13 @@ def test_old_dirs_of_dead_runners_are_removed_and_other_dirs_stay(tmp_path: Path
     specs = _make_dir(tmp_path, "runner-specs-runner_dead-ab12cd34", mtime=_OLD)
     osenv = _make_dir(tmp_path, "omnigent-osenv-ab12cd34", mtime=_OLD)
     skills = _make_dir(tmp_path, "omnigent-codex-skills-ab12cd34", mtime=_OLD)
+    policy = _make_dir(tmp_path, "omnigent-copilot-policy-ab12cd34", mtime=_OLD)
     unrelated = _make_dir(tmp_path, "other-tool-ab12cd34", mtime=_OLD)
     (tmp_path / "omnigent-osenv-file").write_text("x", encoding="utf-8")
 
-    assert _run(tmp_path, _process("python.exe", "-m", "something_else")) == 3
+    assert _run(tmp_path, _process("python.exe", "-m", "something_else")) == 4
 
-    assert not (specs.exists() or osenv.exists() or skills.exists())
+    assert not (specs.exists() or osenv.exists() or skills.exists() or policy.exists())
     assert unrelated.exists()
     assert (tmp_path / "omnigent-osenv-file").exists()
 
@@ -65,16 +66,18 @@ def test_a_dir_named_by_a_live_process_is_kept(tmp_path: Path) -> None:
     by_cmdline = _make_dir(tmp_path, "omnigent-osenv-cmd", mtime=_OLD)
     by_environ = _make_dir(tmp_path, "omnigent-codex-skills-env", mtime=_OLD)
     unused = _make_dir(tmp_path, "omnigent-osenv-unused", mtime=_OLD)
+    plugin = _make_dir(tmp_path, "omnigent-copilot-policy-in_use", mtime=_OLD)
 
     removed = _run(
         tmp_path,
         # A short 8.3 temp path still names the unique directory.
         _process("helper.exe", "--config-file", f"C:\\Temp\\{by_cmdline.name}\\cfg.json"),
         _process("codex.exe", environ={"CODEX_HOME": str(by_environ).upper()}),
+        _process("copilot.exe", "--acp", "--plugin-dir", str(plugin)),
     )
 
     assert removed == 1
-    assert by_cmdline.exists() and by_environ.exists()
+    assert by_cmdline.exists() and by_environ.exists() and plugin.exists()
     assert not unused.exists()
 
 

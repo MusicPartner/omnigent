@@ -2,7 +2,8 @@
 
 A runner that was killed (host crash, forced stop, reboot) never runs its own cleanup, so
 its spec cache (``runner-specs-<runner id>-*``), sandbox scratch (``omnigent-osenv-*``),
-Codex skill bundles and terminal dirs stay in the temp folder, and a Codex bridge dir can
+Codex skill bundles, Copilot policy plugins and terminal dirs stay in the temp folder, and a
+Codex bridge dir can
 be left holding only ``owner.pid`` after a partial delete. A Copilot bridge dir without a
 read position is such a leftover too; one that has it belongs to a session that can resume.
 
@@ -31,7 +32,12 @@ SWEEP_INTERVAL_S = 3600.0
 
 _RUNNER_SPECS_PREFIX = "runner-specs-"
 # Directories no runner marks with an owner; a process that uses one names it.
-_UNOWNED_PREFIXES = ("omnigent-osenv-", "omnigent-codex-skills-", "host-skill-bundle-")
+_UNOWNED_PREFIXES = (
+    "omnigent-osenv-",
+    "omnigent-codex-skills-",
+    "omnigent-copilot-policy-",
+    "host-skill-bundle-",
+)
 _TERMINAL_PREFIX = "omnigent-terminal-"
 
 
