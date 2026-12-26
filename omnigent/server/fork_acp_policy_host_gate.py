@@ -47,7 +47,7 @@ def launch_refusal(
         return None
     return payload.get("request_id"), (
         f"Host {host_id!r} runs an Omnigent version that cannot apply this server's "
-        "acp_policy.all_tools setting, so an ACP agent such as the Copilot CLI would skip "
+        "acp_policy.all_tools setting, so an ACP agent such as Copilot ACP would skip "
         "policy checks there. Upgrade Omnigent on that host, then try again."
     )
 

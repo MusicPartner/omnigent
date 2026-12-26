@@ -59,11 +59,11 @@ describe("harnessRowEntries", () => {
 
 describe("Copilot harness entries", () => {
   it.each([
-    { harness: "copilot", key: "copilot", name: "GitHub Copilot SDK", action: "Reconfigure" },
+    { harness: "copilot", key: "copilot", name: "GitHub Copilot (SDK)", action: "Reconfigure" },
     {
       harness: "acp:copilot-cli",
       key: "acp-copilot-cli",
-      name: "GitHub Copilot ACP",
+      name: "Copilot ACP",
       action: "Show sign-in steps",
     },
     {
@@ -117,8 +117,8 @@ describe("Plugin search results", () => {
       ["GitHub Copilot", "copilot-native"],
       ["Cursor", "cursor-native"],
       ["Pi", "pi-native"],
-      ["GitHub Copilot SDK", "/settings/harnesses/copilot"],
-      ["GitHub Copilot ACP", "/settings/harnesses/acp%3Acopilot-cli"],
+      ["GitHub Copilot (SDK)", "/settings/harnesses/copilot"],
+      ["Copilot ACP", "/settings/harnesses/acp%3Acopilot-cli"],
     ]);
   });
 });

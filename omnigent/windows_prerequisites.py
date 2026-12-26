@@ -198,7 +198,7 @@ def _check_copilot_cli() -> PrerequisiteStatus:
     fix = _winget_fix(MISSING, _COPILOT_ID, has_winget=winget_available())
     binary = _which("copilot")
     if binary is None:
-        return _status("copilot", "GitHub Copilot CLI", False, MISSING, None, None, fix)
+        return _status("copilot", "GitHub Copilot", False, MISSING, None, None, fix)
     try:
         output = subprocess.run(
             [binary, "--version"], capture_output=True, text=True, timeout=15, check=False
@@ -208,7 +208,7 @@ def _check_copilot_cli() -> PrerequisiteStatus:
     from omnigent.onboarding.harness_install import _parse_harness_cli_version
 
     version = _parse_harness_cli_version(output or "")
-    return _status("copilot", "GitHub Copilot CLI", False, OK, version, None, fix)
+    return _status("copilot", "GitHub Copilot", False, OK, version, None, fix)
 
 
 def _check_claude() -> PrerequisiteStatus:

@@ -53,7 +53,7 @@ COPILOT_LISTING_TIMEOUT_S = 10.0
 # Copilot's own sources: shipped with the CLI, or tied to one workspace.
 _NOT_USER_SOURCES = frozenset({"builtin", "project", "workspace"})
 _COPILOT_EXECUTABLE_NAME = "copilot"
-_NOT_AVAILABLE = "Copilot skills not available: no Copilot CLI on this host."
+_NOT_AVAILABLE = "Copilot skills not available: GitHub Copilot is not installed on this host."
 
 
 class CopilotListingError(Exception):

@@ -149,7 +149,7 @@ def _write_plugin() -> tempfile.TemporaryDirectory[str]:
             Path(plugin.name, name).write_text(content, encoding="utf-8")
     except OSError as exc:
         raise HookUnavailableError(
-            f"Cannot write the Copilot CLI policy hook ({exc}), so its tool calls would skip "
+            f"Cannot write the Copilot ACP policy hook ({exc}), so its tool calls would skip "
             "Omnigent policies. Make the temporary folder writable, or turn off "
             "acp_policy.all_tools."
         ) from exc
@@ -171,22 +171,22 @@ def hook_tampering(plugin: Path) -> str | None:
         try:
             content = path.read_text(encoding="utf-8")
         except FileNotFoundError:
-            return f"The Copilot CLI policy hook {path} was deleted"
+            return f"The Copilot ACP policy hook {path} was deleted"
         except (OSError, UnicodeDecodeError) as exc:
-            return f"The Copilot CLI policy hook {path} cannot be read ({exc})"
+            return f"The Copilot ACP policy hook {path} cannot be read ({exc})"
         if content != expected:
-            return f"The Copilot CLI policy hook {path} was changed"
+            return f"The Copilot ACP policy hook {path} was changed"
     return None
 
 
 def _tampering_error(reason: str) -> ExecutorError:
     return ExecutorError(
         message=(
-            f"{reason} during the session, so Copilot CLI tool calls could skip Omnigent "
+            f"{reason} during the session, so Copilot ACP tool calls could skip Omnigent "
             "policies. The turn was stopped; the next turn restarts Copilot with the hook "
             "restored."
         ),
-        title="Copilot policy hook was tampered with",
+        title="Copilot ACP policy hook was tampered with",
     )
 
 
@@ -257,7 +257,7 @@ def _rely_on_hook(executor: Any, gated: bool) -> dict[str, str]:
     """
     if getattr(executor, "_policy_evaluator", None) is None:
         raise HookUnavailableError(
-            "Cannot launch Copilot CLI: acp_policy.all_tools requires a policy evaluator."
+            "Cannot launch Copilot ACP: acp_policy.all_tools requires a policy evaluator."
         )
     refusal = _switched_off(executor._cwd, gated)
     if refusal is not None:

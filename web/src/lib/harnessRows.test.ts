@@ -7,6 +7,7 @@ import {
   advertisedAcpSlugs,
   buildAcpHarnessRows,
   builtinHarness,
+  harnessKind,
   hostReportsHarness,
   rowUnreported,
 } from "./harnessRows";
@@ -57,7 +58,7 @@ describe("buildAcpHarnessRows", () => {
       labels: { grok: "Grok Build", jcode: "Jcode" },
     });
     expect(rows.map((row) => [row.harness, row.name, row.kind])).toEqual([
-      ["acp:copilot-cli", "Copilot-ACP", "acp"],
+      ["acp:copilot-cli", "Copilot ACP", "acp"],
       ["acp:kilo-code", "Kilo-code", "acp"],
       ["grok", "Grok Build", "acp"],
       ["jcode", "Jcode", "acp"],
@@ -79,9 +80,9 @@ describe("buildAcpHarnessRows", () => {
       hosts: [host({ configured_harnesses: { "acp:copilot-cli": true } })],
       builtinIds: new Set(),
       labels: {},
-      displayNames: { "acp:copilot-cli": "GitHub Copilot CLI" },
+      displayNames: { "acp:copilot-cli": "Copilot ACP" },
     });
-    expect(rows[0]?.name).toBe("GitHub Copilot CLI");
+    expect(rows[0]?.name).toBe("Copilot ACP");
   });
 
   it("drops a builtin id that is spelled as an acp key, which the host lists separately", () => {
@@ -141,5 +142,34 @@ describe("builtinHarness", () => {
       labels: {},
     });
     expect(rows.map((row) => row.name)).toEqual(["Review", "Copilot-cli-unattended"]);
+  });
+});
+
+describe("harnessKind", () => {
+  it.each([
+    ["claude-native", "native"],
+    ["native-codex", "native"],
+    ["copilot-native", "native"],
+    ["claude-sdk", "sdk"],
+    ["openai-agents", "sdk"],
+    ["codex", "sdk"],
+    ["copilot", "sdk"],
+    ["acp", "acp"],
+    ["grok", "acp"],
+    ["acp:copilot-cli", "acp"],
+    ["acp:copilot-cli--work", "acp"],
+    ["acp:my-agent", "acp"],
+    ["acp:my-native", "acp"],
+    ["acp:copilot-cli--native", "acp"],
+    ["hermes", undefined],
+    ["openapi", undefined],
+  ])("reads %s as %s", (harness, kind) => {
+    expect(harnessKind(harness)).toBe(kind);
+  });
+
+  it("takes what /v1/harnesses declares for an id it does not know", () => {
+    const catalog = { labels: { hermes: "Hermes" }, acpHarnesses: new Set(["jcode"]) };
+    expect(harnessKind("hermes", catalog)).toBe("sdk");
+    expect(harnessKind("jcode", catalog)).toBe("acp");
   });
 });

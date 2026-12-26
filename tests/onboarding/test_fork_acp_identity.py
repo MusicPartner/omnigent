@@ -47,10 +47,7 @@ def _slugs(*agents: tuple[str, str]) -> list[str]:
         "/opt/gh/copilot --acp",
         '"C:/Program Files/gh/copilot.cmd" --acp',
         "'C:/Program Files/gh/Copilot.EXE' \"--acp\"",
-        pytest.param(
-            r"C:\Tools\copilot.cmd --acp",
-            marks=pytest.mark.skipif(os.name != "nt", reason="backslashes are Windows paths"),
-        ),
+        r"C:\Tools\copilot.cmd --acp",
     ],
 )
 def test_the_built_ins_command_is_the_built_in_under_any_name(command: str) -> None:

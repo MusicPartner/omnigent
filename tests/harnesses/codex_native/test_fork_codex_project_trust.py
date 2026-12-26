@@ -206,10 +206,13 @@ def test_a_server_the_person_switched_off_stays_off(project: Path, executor: Any
 
 
 def test_linux_and_macos_keep_upstreams_reader(monkeypatch: pytest.MonkeyPatch) -> None:
-    def upstream() -> None: ...
+    def upstream(*args: object) -> tuple[object, ...]:
+        return args
 
     with monkeypatch.context() as patch:
         patch.setattr(os, "name", "posix")
         reader = windows_codex._layer_trusted(upstream, None)
 
-    assert reader is upstream
+    # A wrapper of its own: the patch counts as installed on every platform.
+    assert reader is not upstream
+    assert reader({"/work": {}}, None) == ({"/work": {}}, None)

@@ -18,9 +18,10 @@ import sys
 import threading
 import time
 from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from omnigent._fork.patches import Patch, register
 
@@ -34,6 +35,8 @@ _logger = logging.getLogger(__name__)
 _FIRST_VERSION = "2.1.332"
 _INSTALL = "omnigent.onboarding.harness_install"
 _TERMINAL_HARNESSES = ("claude-native", "native-claude")
+# Why the launch that runs now has these commands switched off, for the person to read.
+_switched_off: ContextVar[list[str] | None] = ContextVar("claude_skill_shell_off", default=None)
 
 
 def is_claude_since(command: str, version: str) -> bool:
@@ -97,17 +100,21 @@ def _is_script(binary: str) -> bool:
         return True
 
 
-def cover_skill_commands(bridge_dir: Path, command: str) -> None:
-    """Add the hook, or the setting for an older *command*, to the session's settings file."""
+def cover_skill_commands(bridge_dir: Path, command: str) -> str | None:
+    """Add the hook, or the setting for an older *command*, to the session's settings file.
+
+    :returns: What to tell the person when the setting switched these commands off.
+    """
     from omnigent.harnesses.claude_native import bridge
 
     path = bridge_dir / bridge._INVOCATION_SETTINGS_FILE
     if not path.is_file():
-        return
+        return None
     settings = json.loads(path.read_text(encoding="utf-8"))
     # Registered together with the policy hooks, only for a session that has a server.
     if "PermissionRequest" not in settings.get("hooks", {}):
-        return
+        return None
+    notice = None
     if is_claude_since(command, _FIRST_VERSION):
         hook = {
             "type": "command",
@@ -120,14 +127,17 @@ def cover_skill_commands(bridge_dir: Path, command: str) -> None:
         }
         settings["hooks"]["PreSkillShellCommand"] = [{"hooks": [hook]}]
     else:
-        _logger.warning(
-            "Shell commands inside skills and own commands are off in this session: %s is not "
-            "Claude Code %s or later, so policies could not check them",
-            command,
-            _FIRST_VERSION,
+        notice = (
+            "Shell commands inside skills and own commands are off in this session, because "
+            f"policies could not check them: {Path(command).name} did not show in time that it "
+            f"is Claude Code {_FIRST_VERSION} or later. If Claude Code was only slow, restart "
+            "the session's terminal in a minute. A program that starts Claude Code for you "
+            "cannot show it: use Claude Code itself."
         )
+        _logger.warning("%s", notice)
         settings["disableSkillShellExecution"] = True
     bridge._write_json_file(path, settings)
+    return notice
 
 
 def _install_specs(
@@ -184,12 +194,38 @@ def _prepare(
         wrapped = env_wrapper_launch(instance.command, instance.args, instance.env)
         command = wrapped.command if wrapped else instance.command
         # Before the caller's own settings are merged in, so both keep their hooks.
-        await module._run_claude_settings_step(
+        notice = await module._run_claude_settings_step(
             functools.partial(cover_skill_commands, bridge_dir, command)
         )
+        notices = _switched_off.get()
+        if notice and notices is not None:
+            notices.append(notice)
         await original(instance, bridge_dir=bridge_dir, **options)
 
     return prepare
+
+
+def _telling_the_person(
+    original: Callable[[Any], Awaitable[Any]], module: Any
+) -> Callable[[Any], Awaitable[Any]]:
+    @functools.wraps(original)
+    async def launch(ctx: Any) -> Any:
+        notices: list[str] = []
+        token = _switched_off.set(notices)
+        try:
+            view = await original(ctx)
+        finally:
+            _switched_off.reset(token)
+        if notices:
+            await module._post_native_launch_notice(
+                session_id=ctx.session_id,
+                server_client=ctx.server_client,
+                code="claude_skill_shell_off",
+                notice=notices[0],
+            )
+        return view
+
+    return launch
 
 
 register(
@@ -199,6 +235,17 @@ register(
         _prepare,
         "3fdeb10261e8e457",
         "let policies judge the shell commands that a skill runs while it loads",
+    )
+)
+register(
+    Patch(
+        "omnigent.runner.native.orchestration",
+        "_launch_claude",
+        _telling_the_person,
+        "b7d8bee39bec826b",
+        "tell the person that shell commands inside skills are off",
+        # Between omnigent_server_names and the check of an enforced connection.
+        layer=1,
     )
 )
 register(

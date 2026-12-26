@@ -722,7 +722,7 @@ def _refuse_unroutable_harness(
         raise ProjectConnectionError(
             f"The project enforces its {', '.join(enforced)} connection, and this ACP agent "
             "is not one that takes a managed connection (use acp:copilot-cli for Copilot "
-            "CLI), so it could run on the host's own login."
+            "ACP), so it could run on the host's own login."
         )
 
 

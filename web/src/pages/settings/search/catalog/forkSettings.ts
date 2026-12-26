@@ -172,7 +172,7 @@ const CENTRAL_SETTINGS = {
     value_type: "bool",
     description:
       "Stop Omnigent usage telemetry and update checks on every host, and Claude Code, Codex and " +
-      "Copilot CLI telemetry and self-update traffic in every runner.",
+      "GitHub Copilot telemetry and self-update traffic in every runner.",
   },
   acp_policy_all_tools: {
     title: "Copilot ACP tool calls to policies",
