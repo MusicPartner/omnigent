@@ -309,11 +309,13 @@ describe("Copilot CLI page", () => {
   });
 });
 
-// The terminal reads the SDK's account; the ACP agent's is reported under its own id.
+// The terminal reads the SDK's account; the ACP agent's is reported under its own id, also for
+// a person's entry that starts the same program with other arguments.
 describe.each([
   ["copilot", "copilot"],
   ["copilot-native", "copilot"],
   ["acp:copilot-cli", "acp:copilot-cli"],
+  ["acp:copilot-cli-review", "acp:copilot-cli"],
 ])("the %s account line", (harness, accountKey) => {
   const SECOND_STORE = {
     ...STORE_SIGN_IN,

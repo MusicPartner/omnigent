@@ -1,6 +1,7 @@
 // The Copilot family's place in the host inventory. The Copilot SDK and the Copilot CLI, in
 // the terminal or over ACP, read one `~/.copilot`, so their ids belong to the `copilot` family.
 
+import { builtinHarness } from "@/lib/harnessRows";
 import type { InventoryHarness } from "./useHarnessInventory";
 
 /** Every harness id whose page shows a family's inventory. */
@@ -15,7 +16,8 @@ const INVENTORY_PAGE_HARNESS_IDS: Record<InventoryHarness, readonly string[]> = 
 /** The family whose inventory a harness's page shows; undefined for a harness without one. */
 export function harnessInventoryFamily(harness: string): InventoryHarness | undefined {
   const families = Object.keys(INVENTORY_PAGE_HARNESS_IDS) as InventoryHarness[];
-  return families.find((family) => INVENTORY_PAGE_HARNESS_IDS[family].includes(harness));
+  const id = builtinHarness(harness);
+  return families.find((family) => INVENTORY_PAGE_HARNESS_IDS[family].includes(id));
 }
 
 /** Whether a family's plugins come from the plugins endpoint, which carries their metadata. */

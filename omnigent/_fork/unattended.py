@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 from omnigent._fork.copilot_modes import EXECUTION_ENV, EXECUTION_MODES, PERMISSION_MODES
 from omnigent._fork.patches import Patch, register
+from omnigent.acp_builtin_agents import builtin_acp_harness
 from omnigent.runtime.launch_contributions import (
     LaunchContribution,
     LaunchContributor,
@@ -119,7 +120,7 @@ def review_labels(
     if harness in ("claude-native", "codex-native"):
         return {LABEL: harness}
     if harness == "acp":
-        harness = raw_harness
+        harness = builtin_acp_harness(raw_harness) or raw_harness
     if execution_mode is not None and (
         harness not in COPILOT or execution_mode not in EXECUTION_MODES
     ):
@@ -147,8 +148,11 @@ def _keep_spec_mode(spec: AgentSpec, labels: Mapping[str, str]) -> None:
     from omnigent.errors import ErrorCode, OmnigentError
 
     own = spec.executor.config.get("permission_mode")
+    harness = spec.executor.config.get("harness")
     # Both Copilot harnesses read this key; a mode for another harness says nothing here.
-    if labels.get(LABEL) not in COPILOT or spec.executor.config.get("harness") not in COPILOT:
+    if labels.get(LABEL) not in COPILOT or (
+        (builtin_acp_harness(harness) or harness) not in COPILOT
+    ):
         return
     if own in _NO_SPEC_MODE:
         return

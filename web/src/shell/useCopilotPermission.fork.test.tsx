@@ -24,6 +24,7 @@ describe("Session launch permissions", () => {
   it.each([
     ["copilot", COPILOT_PICKER],
     ["acp:copilot-cli", COPILOT_PICKER],
+    ["acp:copilot-cli-review", COPILOT_PICKER],
     ["claude-sdk", POLICY_PICKER],
     ["codex", POLICY_PICKER],
     ["acp:example", POLICY_PICKER],

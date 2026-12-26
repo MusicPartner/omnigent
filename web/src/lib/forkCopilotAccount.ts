@@ -6,7 +6,7 @@
  * apps.json or hosts.json, so only that row means passthrough can use the machine's sign-in.
  */
 import type { HarnessAccount, HarnessAccountProvider } from "@/hooks/useHosts";
-import type { HarnessRow } from "@/lib/harnessRows";
+import { builtinHarness, type HarnessRow } from "@/lib/harnessRows";
 
 const COPILOT_HARNESSES: ReadonlySet<string> = new Set([
   "copilot",
@@ -14,9 +14,12 @@ const COPILOT_HARNESSES: ReadonlySet<string> = new Set([
   "acp:copilot-cli",
 ]);
 
-/** The Copilot family: the SDK, the terminal and the ACP agent, which share one account. */
+/**
+ * The Copilot family, which shares one account: the SDK, the terminal, the built-in ACP agent
+ * and a person's own entry for the same program with other arguments.
+ */
 export function isCopilotAccountHarness(harness: string): boolean {
-  return COPILOT_HARNESSES.has(harness);
+  return COPILOT_HARNESSES.has(builtinHarness(harness));
 }
 
 const PASSTHROUGH_FILES = ["apps.json", "hosts.json"] as const;

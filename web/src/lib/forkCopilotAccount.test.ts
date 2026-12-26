@@ -44,6 +44,8 @@ describe("isCopilotAccountHarness", () => {
     expect(isCopilotAccountHarness("copilot")).toBe(true);
     expect(isCopilotAccountHarness("copilot-native")).toBe(true);
     expect(isCopilotAccountHarness("acp:copilot-cli")).toBe(true);
+    expect(isCopilotAccountHarness("acp:copilot-cli-review")).toBe(true);
+    expect(isCopilotAccountHarness("acp:copilot-client")).toBe(false);
     expect(isCopilotAccountHarness("claude-native")).toBe(false);
     expect(isCopilotAccountHarness("grok")).toBe(false);
   });

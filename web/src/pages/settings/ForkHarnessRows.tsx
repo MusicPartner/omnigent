@@ -14,7 +14,12 @@ import { settingsControlProps } from "./search/settingsControl";
 import type { HarnessVersions } from "@/hooks/useHarnessReport";
 import type { HarnessVersionView } from "@/lib/harnessReport";
 import { HarnessVersionFooter } from "./HarnessVersionInfo";
-import { buildAcpHarnessRows, rowUnreported, type HarnessRow } from "@/lib/harnessRows";
+import {
+  buildAcpHarnessRows,
+  builtinHarness,
+  rowUnreported,
+  type HarnessRow,
+} from "@/lib/harnessRows";
 import { FORK_ACP_ALWAYS_IDS, FORK_ACP_DISPLAY_NAMES, FORK_GRID_ROWS } from "@/lib/forkHarnessRows";
 import {
   copilotProviders,
@@ -84,7 +89,7 @@ export function useHarnessRows(
         }).map((row) => ({
           ...row,
           description:
-            row.harness === CLI
+            builtinHarness(row.harness) === CLI
               ? FORK_HARNESS_DESCRIPTIONS[CLI]
               : "Policies check only what this agent asks permission for.",
         })),

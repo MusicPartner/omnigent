@@ -469,3 +469,17 @@ def test_the_model_matches_the_connection_under_another_spelling() -> None:
         == "github-copilot:claude-sonnet-5-5"
     )
     assert route_model(route, "gpt-9") == "gpt-9"
+
+
+@pytest.mark.parametrize("args", ["--cloud", "--resume=abc", "-s --config-dir /tmp/other"])
+def test_a_routed_copilot_cli_agent_refuses_arguments_that_leave_the_connection(
+    monkeypatch: pytest.MonkeyPatch, args: str
+) -> None:
+    command = f"copilot --acp {args}"
+    monkeypatch.delenv(PROVIDER_ENV, raising=False)
+    assert _acp(command, {"PATH": "/bin"}) == {"PATH": "/bin"}
+
+    for name, value in _handoff().items():
+        monkeypatch.setenv(name, value)
+    with pytest.raises(copilot_provider.CopilotProviderError, match="project's connection"):
+        _acp(command, {"PATH": "/bin"})
