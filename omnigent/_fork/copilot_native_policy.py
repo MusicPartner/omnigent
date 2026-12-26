@@ -25,6 +25,8 @@ if TYPE_CHECKING:
 _ALLOW_LOCAL_HOOKS = "COPILOT_HOOK_ALLOW_LOCALHOST"
 # The first version that runs a plugin's hooks in a folder that is not trusted.
 _MIN_VERSION = "1.0.119"
+# Read after the name: a notice in the output can hold another number.
+_VERSION_LINE = re.compile(r"^GitHub Copilot CLI (\d+\.\d+\.\d+(?:-\d+)?)\.?\s*$", re.MULTILINE)
 _FOLDER_OPTION = re.compile(r"-[A-Za-z]*?C=?(.*)", re.DOTALL)
 _PROBE_TIMEOUT_S = 10.0
 _VERSION_TIMEOUT_S = 30.0
@@ -160,19 +162,26 @@ def _started_version(spec: TerminalEnvSpec) -> str | None:
         return None
     if answer.returncode != 0:
         return None
-    return harness_install._parse_harness_cli_version(answer.stdout or "")
+    line = _VERSION_LINE.search(answer.stdout or "")
+    return line[1] if line else None
 
 
 def _require_http_hooks(spec: TerminalEnvSpec) -> None:
     from packaging.version import Version
 
+    if any(argument.partition("=")[0] == "--prefer-version" for argument in spec.args):
+        raise _refusal(
+            "Copilot's argument --prefer-version starts a version that Omnigent cannot check for "
+            "support of its policies. Remove it from the session's arguments, then start the "
+            "session again."
+        )
     version = _started_version(spec)
     if version is None or Version(version) < Version(_MIN_VERSION):
         raise _refusal(
             f"Copilot CLI {version or '(unknown version)'} at {spec.command} cannot send its tool "
             f"calls to Omnigent policies; {_MIN_VERSION} or newer is needed. Update it with "
-            "'copilot update', or remove OMNIGENT_COPILOT_PATH if that names this program, then "
-            "start the session again."
+            "'copilot --no-auto-update update', or remove OMNIGENT_COPILOT_PATH if that names "
+            "this program, then start the session again."
         )
 
 

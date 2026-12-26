@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import subprocess
 from collections.abc import Awaitable, Callable, Iterator
 from pathlib import Path
 from types import SimpleNamespace
@@ -189,7 +190,46 @@ async def test_a_copilot_that_cannot_call_the_relay_is_refused(
     launch: _Launch, version: Mock, found: str | None
 ) -> None:
     version.return_value = found
-    await _refused(launch, found or "unknown version", "at copilot ", "copilot update", "1.0.119")
+    await _refused(
+        launch,
+        found or "unknown version",
+        "at copilot ",
+        "copilot --no-auto-update update",
+        "1.0.119",
+    )
+
+
+@pytest.mark.parametrize(
+    "arguments", [["--prefer-version", "1.0.81"], ["--prefer-version=1.0.81"]]
+)
+async def test_an_argument_that_picks_another_version_is_refused(
+    launch: _Launch, arguments: list[str]
+) -> None:
+    launch.arguments = arguments
+    await _refused(launch, "--prefer-version")
+
+
+@pytest.mark.parametrize(
+    ("output", "found"),
+    [
+        ("GitHub Copilot CLI 1.0.129.\nRun 'copilot update' to check for updates.\n", "1.0.129"),
+        ("GitHub Copilot CLI 1.0.129-5.\n", "1.0.129-5"),
+        ("Update 1.0.200 available\nGitHub Copilot CLI 1.0.81.\n", "1.0.81"),
+        ("GitHub Copilot CLI 1.0.129-5.Run", None),
+        ("1.0.129\n", None),
+        ("", None),
+    ],
+)
+def test_only_the_number_after_the_name_is_the_version(
+    monkeypatch: pytest.MonkeyPatch, output: str, found: str | None
+) -> None:
+    answer = subprocess.CompletedProcess([], 0, output, "")
+    monkeypatch.setattr("omnigent.inner._proc.run_isolated", lambda *_args, **_options: answer)
+    spec = TerminalEnvSpec(command="copilot")
+    assert copilot_native_policy._started_version(spec) == found
+    if found is None:
+        with pytest.raises(OmnigentError, match="unknown version"):
+            copilot_native_policy._require_http_hooks(spec)
 
 
 def _program_with_a_newer_download(folder: Path, *, exit_code: int = 0) -> Path:
