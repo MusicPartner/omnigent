@@ -39,7 +39,7 @@ _ITEMS = re.compile(r"(\d+) items? queued")
 _POLL_S = 0.1
 # A look at the screen starts a program, so without news they are this far apart.
 _LOOK_S = 1.0
-# The queue is gone when the screen shows none for so long.
+# A message has left the queue when the screen shows a shorter one for so long.
 _GONE_S = 1.5
 # How long a slow screen may still show what a key has changed.
 _SCREEN_S = 1.5
@@ -83,13 +83,20 @@ class _Sender:
 
     bridge_dir: Path
     terminal: Terminal
-    messages: int = 1
+    # The queue from its head: whether each entry is a message to send into the turn. The
+    # others are a person's own, commands, and what the list could not send.
+    ours: list[bool] = field(default_factory=list, init=False)
     calls_seen: float = field(default=0.0, init=False)
+
+    def add(self, waiting: int) -> None:
+        """Note a message that was just queued behind *waiting* others."""
+        del self.ours[waiting:]
+        self.ours += [False] * (waiting - len(self.ours)) + [True]
 
     def run(self) -> None:
         try:
             with announced(self.bridge_dir, MESSAGE_WAITS) as renew:
-                self._until_the_queue_is_empty(renew)
+                self._until_none_is_left(renew)
         except Exception:  # the messages stay in Copilot's queue, for the end of the turn
             _logger.exception("could not send a queued message into the turn")
         finally:
@@ -97,10 +104,9 @@ class _Sender:
                 if _senders.get(self.bridge_dir) is self:
                     del _senders[self.bridge_dir]
 
-    def _until_the_queue_is_empty(self, renew: Callable[[], None]) -> None:
-        seen_at = time.monotonic()
+    def _until_none_is_left(self, renew: Callable[[], None]) -> None:
+        as_known_at = time.monotonic()
         composer_since: float | None = None
-        known = self.messages
         unread = 0
         while unread < _UNREAD:
             pane = self.terminal.look()
@@ -113,21 +119,20 @@ class _Sender:
             else:
                 composer_since = composer_since or now
                 queued = _queued(pane)
-                if queued:
-                    seen_at = now
-                elif now - seen_at > _GONE_S:
-                    with _starting:
-                        if self.messages == known:
-                            del _senders[self.bridge_dir]
-                            return
-                    # Another one was queued just now.
-                    known, seen_at = self.messages, now
-                # A person's draft would go along, and their own queued message is not ours.
-                if text == "" and 0 < queued <= self.messages:
+                with _starting:
+                    if queued >= len(self.ours):
+                        as_known_at = now
+                        self.ours += [False] * (queued - len(self.ours))
+                    elif now - as_known_at > _GONE_S:
+                        # Copilot sent the first ones by itself, or a Stop dropped them all.
+                        del self.ours[: len(self.ours) - queued]
+                    if not any(self.ours):
+                        del _senders[self.bridge_dir]
+                        return
+                if self._can_send(pane):
                     renew()
                     if self._send(now - composer_since):
-                        composer_since = None
-                        known = self.messages
+                        composer_since, as_known_at = None, time.monotonic()
                         continue
             self._sleep_until_news()
 
@@ -140,35 +145,42 @@ class _Sender:
                 return
             time.sleep(_POLL_S)
 
+    def _can_send(self, pane: str) -> bool:
+        """Return whether a message is at the head of the queue, and no draft would go along."""
+        return self.ours[0] and _queued(pane) == len(self.ours) and self.terminal.typed(pane) == ""
+
     def _send(self, composer_for_s: float) -> bool:
         """Send the messages when no question can come; return whether the list was opened."""
         if not no_question_can_come(self.bridge_dir, composer_for_s):
             return False
         with self.terminal.typing, announced(self.bridge_dir, LIST_IS_OPEN) as renew:
             # Again, now that the relay holds every answer that a question could follow.
-            pane = self.terminal.look()
-            queued = _queued(pane)
-            if (
-                self.terminal.typed(pane) != ""
-                or not 0 < queued <= self.messages
-                or not no_question_can_come(self.bridge_dir, composer_for_s)
+            if not self._can_send(self.terminal.look()) or not no_question_can_come(
+                self.bridge_dir, composer_for_s
             ):
                 return False
-            self._through_the_list(renew)
+            messages = [*self.ours, False].index(False)
+            others = len(self.ours) - messages
+            left = max(0, self._through_the_list(renew, others) - others)
             with _starting:
-                self.messages -= queued
+                # After a list that sent nothing, they wait for the end of the turn.
+                self.ours[:messages] = [left < messages] * min(left, messages)
             return True
 
-    def _through_the_list(self, renew: Callable[[], None]) -> None:
-        """Open the list, send what it holds and close it."""
+    def _through_the_list(self, renew: Callable[[], None], others: int) -> int:
+        """Open the list, send all but the last *others* and close it; return how many are left.
+
+        It pauses the queue and every hook, so it closes too when its key sends nothing.
+        """
         terminal = self.terminal
-        opened = closed = False
+        opened = False
         tries = 0
         items = -1
+        closing = False
         # A second Escape at the composer would stop the turn, so a slow screen gets its time.
         next_key = 0.0
         unread = 0
-        while unread < _UNREAD:
+        while unread < _UNREAD and tries <= 2 * _TRIES:
             pane = terminal.look()
             unread = 0 if pane.strip() else unread + 1
             text = terminal.typed(pane)
@@ -177,22 +189,27 @@ class _Sender:
                 renew()
             ready = time.monotonic() >= next_key
             if text is not None:
-                if closed or text or not _queued(pane) or (ready and tries == _TRIES):
-                    return
-                if ready and not opened:
+                if opened or text or not _queued(pane) or (ready and tries == _TRIES):
+                    return _queued(pane)
+                if ready:
                     terminal.press("C-q")
                     tries += 1
                     next_key = time.monotonic() + _SCREEN_S
             elif shows_the_list:
-                opened = True
+                if not opened:
+                    opened, tries = True, 0
                 found = _ITEMS.search(pane)
-                left = int(found[1]) if found else 0
-                if ready or (left != items and not closed):
+                # The lowest terminals do not show the count.
+                left = int(found[1]) if found else others + 1
+                if ready or (left != items and not closing):
+                    tries = tries + 1 if left == items else 1
                     items = left
-                    closed = left <= 1
-                    terminal.press(*(("s", "Escape") if closed else ("s",)))
+                    send = left > others and tries <= _TRIES
+                    closing = left <= others + 1 or not send
+                    terminal.press(*(("s",) if send else ()), *(("Escape",) if closing else ()))
                     next_key = time.monotonic() + _SCREEN_S
             time.sleep(_POLL_S / 2)
+        return items
 
 
 def _queued(pane: str) -> int:
@@ -204,11 +221,15 @@ _starting = threading.Lock()
 _senders: dict[Path, _Sender] = {}
 
 
-def send_into_turn(bridge_dir: Path, terminal: Terminal) -> None:
-    """Send the message just queued into the running turn, as soon as no question can come."""
+def send_into_turn(bridge_dir: Path, terminal: Terminal, before: str) -> None:
+    """Send the message just queued into the running turn, as soon as no question can come.
+
+    :param before: The screen from before it was queued.
+    """
     with _starting:
         if sender := _senders.get(bridge_dir):
-            sender.messages += 1
+            sender.add(_queued(before))
             return
         sender = _senders[bridge_dir] = _Sender(bridge_dir, terminal)
+        sender.add(_queued(before))
     threading.Thread(target=sender.run, daemon=True, name="copilot-queue").start()

@@ -64,7 +64,7 @@ class _Copilot:
         self.sent: list[str] = []
         self.keys: list[str] = []
         self.draft = ""
-        self.list_open = self.question = self.declined = False
+        self.list_open = self.question = self.declined = self.low = False
         self.stray_escapes = 0
         # How many looks still show the screen from before a key.
         self.slow = self._stale = 0
@@ -74,6 +74,8 @@ class _Copilot:
     def _now(self) -> str:
         if self.question:
             return _QUESTION
+        if self.list_open and self.low:
+            return _LOWEST_LIST
         if self.list_open:
             count = len(self.queue)
             items = (
@@ -99,7 +101,9 @@ class _Copilot:
             if self.question:
                 self.declined = self.declined or key == "Escape"
             elif self.list_open and key == "s" and self.queue:
-                self.sent.append(self.queue.pop(0))
+                # A command is only marked to run next, and stays.
+                if not self.queue[0].startswith("/"):
+                    self.sent.append(self.queue.pop(0))
             elif self.list_open and key == "Escape":
                 self.list_open = False
             elif key == "Escape":
@@ -110,6 +114,13 @@ class _Copilot:
 
     def terminal(self) -> queue.Terminal:
         return queue.Terminal(self.look, self.press, _typed, _shows_the_queue, self.typing)
+
+
+def _send(bridge_dir: Path, copilot: _Copilot, waiting: int | None = None) -> None:
+    """Report the last queued message, with *waiting* others before it."""
+    count = len(copilot.queue) - 1 if waiting is None else waiting
+    before = _QUEUED.format(count=count, draft="") if count else ""
+    queue.send_into_turn(bridge_dir, copilot.terminal(), before)
 
 
 @pytest.fixture(autouse=True)
@@ -176,7 +187,7 @@ def test_the_queue_is_read(screen: str, waiting: int, is_list: bool) -> None:
 def test_a_message_goes_into_the_turn_between_two_calls(bridge_dir: Path, slow: int) -> None:
     copilot = _Copilot("go on")
     copilot.slow = slow
-    queue.send_into_turn(bridge_dir, copilot.terminal())
+    _send(bridge_dir, copilot)
     _until(lambda: not queue._senders)
     assert copilot.sent == ["go on"]
     # A second Escape at the composer would end the turn.
@@ -185,11 +196,13 @@ def test_a_message_goes_into_the_turn_between_two_calls(bridge_dir: Path, slow: 
     assert not (bridge_dir / open_calls.LIST_IS_OPEN).exists()
 
 
-def test_several_messages_keep_their_order(bridge_dir: Path) -> None:
+@pytest.mark.parametrize("low", [False, True])
+def test_several_messages_keep_their_order(bridge_dir: Path, low: bool) -> None:
     copilot = _Copilot("one", "two", "three")
+    copilot.low = low
     with copilot.typing:
-        for _ in range(3):
-            queue.send_into_turn(bridge_dir, copilot.terminal())
+        for waiting in range(3):
+            _send(bridge_dir, copilot, waiting)
     _until(lambda: not queue._senders)
     assert copilot.sent == ["one", "two", "three"]
     assert not copilot.list_open
@@ -204,7 +217,7 @@ def test_a_message_waits_for_the_question_behind_a_long_command(
     for call_id in ("1", "2"):
         _hook(bridge_dir, "preToolUse", "powershell", call_id)
         _hook(bridge_dir, "permissionRequest", "powershell")
-    queue.send_into_turn(bridge_dir, copilot.terminal())
+    _send(bridge_dir, copilot)
     _stays(lambda: copilot.keys == [], 1.3)
     _hook(bridge_dir, "postToolUse", "powershell", "1")
     _stays(lambda: copilot.keys == [], 0.1)
@@ -271,7 +284,7 @@ def test_unknown_calls_leave_the_message_in_the_queue(tmp_path: Path, content: s
         (tmp_path / "open-calls.json").write_text(content, encoding="utf-8")
     _hook(tmp_path, "postToolUse", "powershell", "1")
     copilot = _Copilot("go on")
-    queue.send_into_turn(tmp_path, copilot.terminal())
+    _send(tmp_path, copilot)
     _stays(lambda: copilot.keys == [], 0.15)
     # The end of the turn, or a Stop, empties the queue.
     copilot.queue.clear()
@@ -284,8 +297,90 @@ def test_unknown_calls_leave_the_message_in_the_queue(tmp_path: Path, content: s
 def test_what_a_person_typed_stays(bridge_dir: Path, queued: list[str], draft: str) -> None:
     copilot = _Copilot(*queued)
     copilot.draft = draft
-    queue.send_into_turn(bridge_dir, copilot.terminal())
+    _send(bridge_dir, copilot)
     _stays(lambda: not copilot.keys and not copilot.sent, 0.15)
+    copilot.queue.clear()
+
+
+@pytest.mark.parametrize("own", ["the person's own", "/rename abc"])
+def test_what_is_queued_behind_a_message_is_not_sent_with_it(bridge_dir: Path, own: str) -> None:
+    copilot = _Copilot("go on", own, "and then")
+    with copilot.typing:
+        _send(bridge_dir, copilot, 0)
+        _send(bridge_dir, copilot)
+    _until(lambda: copilot.sent == ["go on"] and not copilot.list_open)
+    _stays(lambda: copilot.queue == [own, "and then"] and not copilot.list_open, 0.2)
+    # The turn ends, and Copilot sends the next one by itself.
+    copilot.queue.pop(0)
+    _until(lambda: not queue._senders)
+    assert (copilot.sent, copilot.queue) == (["go on", "and then"], [])
+
+
+def test_messages_that_copilot_sent_by_itself_are_not_counted(bridge_dir: Path) -> None:
+    copilot = _Copilot("one", "two")
+    copilot.draft = "keeps the list closed"
+    _send(bridge_dir, copilot, 0)
+    _send(bridge_dir, copilot, 1)
+    sender = queue._senders[bridge_dir]
+    copilot.queue.pop(0)
+    _until(lambda: sender.ours == [True])
+    copilot.queue.append("the person's own")
+    copilot.draft = ""
+    _until(lambda: not queue._senders)
+    assert (copilot.sent, copilot.queue) == (["two"], ["the person's own"])
+
+
+@pytest.mark.parametrize("behind", [[], ["go on"]], ids=["alone", "with-another"])
+def test_a_list_that_sends_nothing_is_closed(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch, behind: list[str]
+) -> None:
+    monkeypatch.setattr(queue, "_SCREEN_S", 0.05)
+    # It took the place of a message between two looks.
+    copilot = _Copilot("/rename abc", *behind)
+    with copilot.typing:
+        for waiting in range(len(copilot.queue)):
+            _send(bridge_dir, copilot, waiting)
+    _until(lambda: not queue._senders)
+    assert (copilot.sent, copilot.list_open, copilot.stray_escapes) == ([], False, 0)
+    assert copilot.keys.count("s") <= queue._TRIES
+    # Not again: the list pauses the queue, and the message goes out when the turn ends.
+    assert copilot.keys.count("C-q") == 1
+    assert copilot.typing.acquire(timeout=1)
+    copilot.typing.release()
+
+
+def test_a_list_that_a_person_closes_keeps_nothing_waiting(bridge_dir: Path) -> None:
+    copilot = _Copilot("one", "two")
+    press = copilot.press
+
+    def close(*keys: str) -> None:
+        press(*keys)
+        copilot.list_open = copilot.list_open and "s" not in keys
+
+    copilot.press = close  # type: ignore[method-assign]
+    with copilot.typing:
+        for waiting in range(2):
+            _send(bridge_dir, copilot, waiting)
+    _until(lambda: not queue._senders)
+    assert (copilot.sent, copilot.queue, copilot.stray_escapes) == (["one", "two"], [], 0)
+
+
+def test_a_list_that_no_key_closes_holds_nothing_for_ever(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(queue, "_SCREEN_S", 0.01)
+    copilot = _Copilot("go on")
+    press = copilot.press
+
+    def ignore(*keys: str) -> None:
+        if not copilot.list_open:
+            press(*keys)
+
+    copilot.press = ignore  # type: ignore[method-assign]
+    _send(bridge_dir, copilot)
+    _until(lambda: copilot.list_open)
+    _until(lambda: not (bridge_dir / open_calls.LIST_IS_OPEN).exists())
+    copilot.list_open = False
     copilot.queue.clear()
 
 
@@ -300,7 +395,7 @@ def test_a_question_over_the_list_gets_no_escape(bridge_dir: Path) -> None:
             threading.Timer(0.1, setattr, (copilot, "question", False)).start()
 
     copilot.press = ask_first  # type: ignore[method-assign]
-    queue.send_into_turn(bridge_dir, copilot.terminal())
+    _send(bridge_dir, copilot)
     _until(lambda: not queue._senders)
     assert (copilot.sent, copilot.declined, copilot.list_open) == (["go on"], False, False)
 
@@ -315,7 +410,7 @@ def test_a_failed_look_does_not_leave_the_list_open(bridge_dir: Path) -> None:
         return "" if copilot.list_open and failed < 5 else look()
 
     copilot.look = sometimes  # type: ignore[method-assign]
-    queue.send_into_turn(bridge_dir, copilot.terminal())
+    _send(bridge_dir, copilot)
     _until(lambda: not queue._senders)
     assert (copilot.sent, copilot.list_open) == (["go on"], False)
 

@@ -32,6 +32,8 @@ _STOP_CONFIRM_S = 2.0
 _TURN_OPENS_S = 5.0
 _SETTLE_SLICE_S = 5.0
 _COMPOSER_MAX_LINES = 10
+# What the composer shows of a longer paste.
+_COLLAPSED = re.compile(r"\[Paste\s+#\d+\s+-\s+\d+\s+lines\]")
 # Stop runs in the runner and typing in the harness process; this file joins them.
 _STOP_FILE = "stop"
 # "!" runs a shell command that no hook reports, and "&" hands the prompt to GitHub's cloud
@@ -61,6 +63,12 @@ _PLAIN_EDGE = re.compile(r"(?:[^│┃]*[│┃])?(─{3,})")
 
 def _last_lines(pane: str, count: int) -> list[str]:
     return [line.strip() for line in pane.splitlines() if line.strip()][-count:]
+
+
+_ASKED_WHILE_TYPED = (
+    "Your message was not sent: Copilot asked a question while it was typed. "
+    "Send the message again."
+)
 
 
 class _PasteLostError(RuntimeError):
@@ -319,14 +327,16 @@ def _type_only_into_the_composer(original: Callable[..., Any], module: Any) -> A
                 return  # nothing on the screen tells when it is empty
 
     def wait_for_paste(socket_path: str, tmux_target: str) -> tuple[_Composer, bool]:
-        """Return as ``wait_for_composer`` does; raise when the composer stays empty."""
+        """Return as ``wait_for_composer`` does; raise when the message is not in the composer."""
         deadline = time.monotonic() + _COMPOSER_S
         questioned = False
         while True:
             composer, asked = wait_for_composer(socket_path, tmux_target)
             questioned = questioned or asked
-            if composer.text != "" or questioned:
+            if composer.text != "":
                 return composer, questioned
+            if questioned:
+                raise _PasteLostError(_ASKED_WHILE_TYPED)
             if time.monotonic() >= deadline:
                 reason = "Copilot's composer did not take it. Check its terminal"
                 raise _PasteLostError(*not_sent(reason).args)
@@ -347,7 +357,7 @@ def _type_only_into_the_composer(original: Callable[..., Any], module: Any) -> A
                 shows_the_list=_shows_the_queue,
                 typing=_typing[_delivery.bridge_dir],
             )
-            send_into_turn(_delivery.bridge_dir, terminal)
+            send_into_turn(_delivery.bridge_dir, terminal, composer.screen)
 
     def submitted(socket_path: str, tmux_target: str, composer: _Composer, content: str) -> bool:
         """Press the keys once; return whether the composer has let go of its text."""
@@ -384,20 +394,22 @@ def _type_only_into_the_composer(original: Callable[..., Any], module: Any) -> A
             tmux_target = args[args.index("-t") + 1]
             if args[0] == "paste-buffer":
                 clear_composer(socket_path, tmux_target)
-            elif args[-1] != "Enter":
+                original(socket_path, *args)
+                # At once, so that a question which took the paste is still seen.
+                _delivery.questioned = wait_for_paste(socket_path, tmux_target)[1]
+                return
+            if args[-1] != "Enter":
                 wait_for_composer(socket_path, tmux_target)
             else:
                 composer, questioned = wait_for_paste(socket_path, tmux_target)
                 # The question may have taken the paste; the composer must show it.
                 needle = module._submit_needle(content)
-                if questioned and (
-                    composer.text == "" or not needle or needle not in composer.screen
+                if (questioned or _delivery.questioned) and not (
+                    needle in composer.screen
+                    if needle
+                    else _COLLAPSED.fullmatch(composer.text or "")
                 ):
-                    lost = _PasteLostError if composer.text == "" else RuntimeError
-                    raise lost(
-                        "Your message was not sent: Copilot asked a question while it was "
-                        "typed. Send the message again."
-                    )
+                    raise RuntimeError(_ASKED_WHILE_TYPED)
                 submit(socket_path, tmux_target, composer, content)
                 return
         original(socket_path, *args)

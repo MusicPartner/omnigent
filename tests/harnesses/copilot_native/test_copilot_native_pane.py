@@ -180,7 +180,9 @@ class _Cli:
         status = self.status or (_DRAFT_STATUS if self.draft else _IDLE_STATUS)
         empty = "Execute shell command" if self.shell_mode else ""
         mark = "!" if self.shell_mode else "❯"
-        self.pane = _composer(status, draft=self.draft or empty, edge=self.edge, mark=mark)
+        lines = self.draft.count("\n") + 1
+        shown = f"[Paste #1 - {lines} lines]" if lines > 10 else self.draft
+        self.pane = _composer(status, draft=shown or empty, edge=self.edge, mark=mark)
         if self.sidebar:
             width, opened, focused = self.sidebar
             self.pane = _beside_a_sidebar(
@@ -641,6 +643,49 @@ def test_a_message_whose_paste_met_a_question_is_typed_again(
     assert not cli.approved
 
 
+@pytest.mark.parametrize("content", ["please go on", "\n".join(["line"] * 14)])
+def test_only_the_message_itself_is_sent_after_a_question(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch, content: str
+) -> None:
+    cli = _connect(monkeypatch, _IDLE)
+
+    def ask() -> None:
+        cli.pane = _COMMAND_QUESTION
+
+        def answer_and_type() -> None:
+            cli.on_capture = lambda: None
+            cli.draft, cli.cursor = "mine", 4
+            threading.Timer(0.1, cli.show).start()
+
+        cli.on_capture = answer_and_type
+
+    cli.on_paste = ask
+    with pytest.raises(RuntimeError, match="asked a question while it was typed"):
+        bridge.inject_user_message(bridge_dir, content=content)
+    assert (cli.sent, cli.approved) == ([], False)
+
+
+def test_a_paste_that_a_question_took_is_not_waited_for(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The wait for the text on the screen is long, and the question is gone by its end.
+    monkeypatch.setattr(bridge, "_PASTE_COMMIT_TIMEOUT_S", 30)
+    monkeypatch.setattr(copilot_native_pane, "_COMPOSER_S", 30)
+    cli = _connect(monkeypatch, _IDLE)
+
+    def ask() -> None:
+        cli.on_paste = lambda: None
+        cli.draft, cli.cursor, cli.pane = "", 0, _COMMAND_QUESTION
+        looks = iter(range(3))
+        cli.on_capture = lambda: None if next(looks, None) is not None else cli.show()
+
+    cli.on_paste = ask
+    began = time.monotonic()
+    bridge.inject_user_message(bridge_dir, content="please go on", opens_turn=False)
+    assert cli.sent == ["please go on"]
+    assert time.monotonic() - began < 15
+
+
 def test_a_paste_that_went_elsewhere_is_not_reported_as_sent(
     bridge_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -739,10 +784,11 @@ def test_a_message_waits_until_the_question_is_answered(
     [
         ("please go on", True, None),
         ("please go on", False, "asked a question while it was typed"),
-        ("\n".join(["line"] * 14), True, "asked a question while it was typed"),
+        ("\n".join(["line"] * 14), True, None),
+        ("\n".join(["line"] * 14), False, "asked a question while it was typed"),
         ("please go on", None, "Copilot waits for an answer in its terminal"),
     ],
-    ids=["draft-kept", "paste-lost", "long-paste-unknown", "never-answered"],
+    ids=["draft-kept", "paste-lost", "long-draft-kept", "long-paste-lost", "never-answered"],
 )
 def test_a_question_that_opens_after_the_paste_gets_no_enter(
     bridge_dir: Path,
@@ -856,7 +902,7 @@ def test_a_message_during_a_turn_is_sent_into_it(
     cli.status = _BUSY_STATUS if pane == _BUSY else None
     sent: list[Path] = []
     monkeypatch.setattr(
-        copilot_native_pane, "send_into_turn", lambda folder, _terminal: sent.append(folder)
+        copilot_native_pane, "send_into_turn", lambda folder, *_args: sent.append(folder)
     )
     bridge.inject_user_message(bridge_dir, content=content)
     assert cli.sent == [content]
