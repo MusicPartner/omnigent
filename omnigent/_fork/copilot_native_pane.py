@@ -63,6 +63,10 @@ def _last_lines(pane: str, count: int) -> list[str]:
     return [line.strip() for line in pane.splitlines() if line.strip()][-count:]
 
 
+class _PasteLostError(RuntimeError):
+    """A question took the paste: nothing of the message is in the composer."""
+
+
 @dataclass(frozen=True)
 class _Composer:
     """The composer on a screen.
@@ -246,7 +250,10 @@ def _mark_delivery(original: Callable[..., Any], module: Any) -> Any:
                     "message. Look there, then send the message again."
                 )
             try:
-                original(bridge_dir, content=content, **options)
+                try:
+                    original(bridge_dir, content=content, **options)
+                except _PasteLostError:
+                    original(bridge_dir, content=content, **options)
             finally:
                 _typing[bridge_dir].release()
         finally:
@@ -321,7 +328,8 @@ def _type_only_into_the_composer(original: Callable[..., Any], module: Any) -> A
             if composer.text != "" or questioned:
                 return composer, questioned
             if time.monotonic() >= deadline:
-                raise not_sent("Copilot's composer did not take it. Check its terminal")
+                reason = "Copilot's composer did not take it. Check its terminal"
+                raise _PasteLostError(*not_sent(reason).args)
             time.sleep(module._POLL_INTERVAL_S)
 
     def submit(socket_path: str, tmux_target: str, composer: _Composer, content: str) -> None:
@@ -385,7 +393,8 @@ def _type_only_into_the_composer(original: Callable[..., Any], module: Any) -> A
                 if questioned and (
                     composer.text == "" or not needle or needle not in composer.screen
                 ):
-                    raise RuntimeError(
+                    lost = _PasteLostError if composer.text == "" else RuntimeError
+                    raise lost(
                         "Your message was not sent: Copilot asked a question while it was "
                         "typed. Send the message again."
                     )

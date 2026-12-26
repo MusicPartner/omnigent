@@ -615,6 +615,32 @@ def test_a_message_that_would_not_arrive_alone_is_not_sent(
     assert cli.sent == []
 
 
+@pytest.mark.parametrize("seen", [False, True])
+def test_a_message_whose_paste_met_a_question_is_typed_again(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch, seen: bool
+) -> None:
+    monkeypatch.setattr(copilot_native_pane, "_COMPOSER_S", 0.05)
+    cli = _connect(monkeypatch, _IDLE)
+
+    def lose() -> None:
+        cli.on_paste = lambda: None
+        cli.draft, cli.cursor = "", 0
+        cli.show()
+        if seen:
+            composer, cli.pane = cli.pane, _COMMAND_QUESTION
+
+            def answer_soon() -> None:
+                cli.on_capture = lambda: None
+                threading.Timer(0.1, setattr, (cli, "pane", composer)).start()
+
+            cli.on_capture = answer_soon
+
+    cli.on_paste = lose
+    bridge.inject_user_message(bridge_dir, content="please go on")
+    assert cli.sent == ["please go on"]
+    assert not cli.approved
+
+
 def test_a_paste_that_went_elsewhere_is_not_reported_as_sent(
     bridge_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
