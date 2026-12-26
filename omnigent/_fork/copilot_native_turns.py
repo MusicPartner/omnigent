@@ -16,14 +16,15 @@ import logging
 import re
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from omnigent._fork.copilot_native_launch import HARNESS, replace_capabilities
-from omnigent._fork.copilot_native_pane import _last_stop, _stop_before_wait, _turn_open
+from omnigent._fork.copilot_native_launch import HARNESS, current_launch, replace_capabilities
+from omnigent._fork.copilot_native_pane import _last_stop, _stop_before_wait, _stoppable
 from omnigent._fork.copilot_native_state import _read_bytes, _records
 from omnigent._fork.patches import Patch, register
+from omnigent.gateway_models import match_offered_model
 from omnigent.harness_capabilities import ForkHistory
 from omnigent.windows_file_locks import (
     wrap_retry_on_sharing_violation,
@@ -40,7 +41,8 @@ _LAUNCH_FILE = "copilot_launch.json"
 _CONFIRM_S = 10.0
 # How long a message waits for the open turn to end, so that the switch can happen.
 _HOLD_S = 8 * 60.0
-_POLL_S = 0.2
+_POLL_S = 1.0
+_NOT_APPLIED = "model_change_not_applied"
 # Copilot replaces a text of about 20 KB with a file reference the model may not open.
 _MAX_MESSAGE_BYTES = 18_000
 _MIN_HISTORY_BYTES = 1_000
@@ -60,6 +62,7 @@ class _Launch:
     :param events_file: Its recording, which an earlier launch can have begun.
     :param start: The size of the recording at the launch.
     :param unconfirmed: The size of the recording when Copilot had not confirmed *pick*.
+    :param offered: The managed connection's models (``native_offered_models``), if it has one.
     """
 
     pick: str
@@ -67,6 +70,7 @@ class _Launch:
     events_file: str
     start: int
     unconfirmed: int | None = None
+    offered: list[dict[str, Any]] = field(default_factory=list)
 
 
 def _write_launch(bridge_dir: Path, launch: _Launch) -> None:
@@ -119,13 +123,27 @@ def _changes_to(change: dict[str, Any], model: str) -> bool:
     return model in (change["newModel"], f"{change.get('providerId')}/{change['newModel']}")
 
 
+def _offered(launch: _Launch, model: str) -> dict[str, Any]:
+    """Return the connection's entry for *model*, which can be an alias, as the launch does.
+
+    What a model that is not listed needs is unknown here, so only a launch can set it up.
+    """
+    if not launch.offered:
+        return {"id": model, "restart": False}
+    return match_offered_model(launch.offered, model) or {"id": model, "restart": True}
+
+
 async def _switch_model(module: Any, bridge_dir: Path, model: str, stop_before: str) -> str | None:
     """Switch Copilot to *model*; return why the message must not follow, if it must not."""
     import asyncio
 
+    from omnigent.harnesses.copilot_native import bridge
+
     launch = _read_launch(bridge_dir)
     if launch is None:
         return None
+    offered = _offered(launch, model)
+    model = offered["id"]
     if _changes_to(await asyncio.to_thread(_current, launch), model):
         settled = replace(launch, pick=model, unconfirmed=None)
         if settled != launch:
@@ -139,18 +157,27 @@ async def _switch_model(module: Any, bridge_dir: Path, model: str, stop_before: 
         return None
 
     sent_at = _size(launch.events_file)
+    if offered["restart"]:
+        _write_launch(bridge_dir, replace(launch, pick=model, unconfirmed=sent_at))
+        return (
+            f"Copilot was started with other connection settings than {model} needs, so your "
+            f"message was not sent. Restart the session to use {model}, or pick another model."
+        )
+    # A turn that has just begun can have no records yet.
+    pane = await asyncio.to_thread(bridge.capture_copilot_pane, bridge_dir)
+    working = _stoppable(pane or "", bridge)
     try:
         await asyncio.to_thread(
             module.inject_user_message, bridge_dir, content=f"/model {model}", opens_turn=False
         )
     except RuntimeError as exc:
         return module.describe_exception(exc)
-    if sent_at <= launch.start:
+    if sent_at <= launch.start and not working:
         # The first message brings the first records, so it cannot wait for one. If they show
         # another model, the mirror says so and the next message tries again.
         confirmed, unconfirmed = True, launch.start
     else:
-        confirmed = await _confirmed(launch, sent_at, bridge_dir, stop_before)
+        confirmed = await _confirmed(launch, model, sent_at, bridge_dir, stop_before)
         unconfirmed = None if confirmed else _size(launch.events_file)
     # A restart during the wait has left its own.
     if _read_launch(bridge_dir) == launch:
@@ -164,12 +191,14 @@ async def _switch_model(module: Any, bridge_dir: Path, model: str, stop_before: 
         return None
     return (
         f"Copilot did not confirm the change to {model}, so your message was not sent. Send it "
-        f"again to try once more, or pick another model. After a restart Copilot uses {model}."
+        "again to try once more, or pick another model."
     )
 
 
-async def _confirmed(launch: _Launch, sent_at: int, bridge_dir: Path, stop_before: str) -> bool:
-    """Wait until Copilot records a ``/model`` behind *sent_at*; an open turn delays it."""
+async def _confirmed(
+    launch: _Launch, model: str, sent_at: int, bridge_dir: Path, stop_before: str
+) -> bool:
+    """Wait until Copilot records *model* behind *sent_at*; a turn or its question delays it."""
     import asyncio
 
     from omnigent.harnesses.copilot_native import bridge
@@ -178,10 +207,10 @@ async def _confirmed(launch: _Launch, sent_at: int, bridge_dir: Path, stop_befor
     deadline = time.monotonic() + _CONFIRM_S
     while time.monotonic() < deadline and _last_stop(bridge_dir) == stop_before:
         changes = await asyncio.to_thread(_model_changes, launch, sent_at)
-        if any(change.get("source") == "model_command" for change in changes):
+        if any(_changes_to(change, model) for change in changes):
             return True
         pane = await asyncio.to_thread(bridge.capture_copilot_pane, bridge_dir)
-        if _turn_open(pane or ""):
+        if _stoppable(pane or "", bridge):
             deadline = min(limit, time.monotonic() + _CONFIRM_S)
         await asyncio.sleep(_POLL_S)
     return False
@@ -233,7 +262,12 @@ def _run_turn(original: Callable[..., Any], module: Any) -> Callable[..., Any]:
                 failure = await _switch_model(module, bridge_dir, model, stop_before)
             if failure is not None:
                 events = [
-                    module.ExecutorError(message=failure, preserve_session=True, undelivered=True)
+                    module.ExecutorError(
+                        message=failure,
+                        preserve_session=True,
+                        code=_NOT_APPLIED,
+                        undelivered=True,
+                    )
                 ]
             else:
                 text = module._latest_user_text(messages, bridge_dir) if history else ""
@@ -282,9 +316,16 @@ def _launch_config(original: Callable[..., Any], module: Any) -> Callable[..., A
         )
         pick = config.model_override or ""
         # Empty when a launch argument names another model.
-        from_pick = copilot_model_effort_args(
-            config.terminal_launch_args or [], model=pick, reasoning_effort=None
-        )
+        args = config.terminal_launch_args or []
+        from_pick = copilot_model_effort_args(args, model=pick, reasoning_effort=None)
+        launching = current_launch.get(None)
+        route = launching.route if launching is not None else None
+        offered = []
+        if route is not None:
+            from omnigent._fork.copilot_routes import native_offered_models, route_model
+
+            offered = native_offered_models(route, [*args, *from_pick])
+            pick = (route_model(route, pick) or pick) if pick else ""
         _write_launch(
             bridge_dir,
             _Launch(
@@ -292,6 +333,7 @@ def _launch_config(original: Callable[..., Any], module: Any) -> Callable[..., A
                 model=pick if from_pick else "",
                 events_file=str(events_file),
                 start=_size(str(events_file)),
+                offered=offered,
             ),
         )
         # Copilot starts a recording with the first message, so with one the history was sent.
@@ -332,19 +374,22 @@ def _event_to_item(original: Callable[..., Any], module: Any) -> Callable[..., A
     return event_to_item
 
 
-def _other_model_notice(module: Any, uuid: str, current: str, pick: str) -> Any:
-    """Say in the chat that Copilot uses *current* although *pick* is chosen in the web."""
+def _other_model_notice(module: Any, uuid: str, current: str, launch: _Launch) -> Any:
+    """Say in the chat that Copilot uses *current* although another model is chosen in the web."""
+    pick = launch.pick
+    restart = _offered(launch, pick)["restart"]
+    remedy = "restart the session" if restart else f"enter /model {pick} in the terminal"
     return module._MirrorItem(
         uuid=uuid,
         item_type="error",
         item_data={
             "source": "execution",
-            "code": "model_change_not_applied",
+            "code": _NOT_APPLIED,
             "level": "info",
             "message": (
                 f"Copilot is using {current}, not {pick}, which is chosen in the web: either its "
                 f"model was set in the terminal, or it did not accept {pick}. To use {pick}, "
-                f"enter /model {pick} in the terminal."
+                f"{remedy}."
             ),
         },
         response_id=f"copilot:{uuid}",
@@ -381,8 +426,10 @@ def _post_usage(
                 budget_s=module._POST_TIMEOUT_S,
             )
             response.raise_for_status()
-            if launch.pick and current["newModel"] and not _changes_to(current, launch.pick):
-                notice = _other_model_notice(module, usage.uuid, current["newModel"], launch.pick)
+            # An answer can be mirrored after the switch that followed it.
+            answered = current["newModel"].endswith(usage.model)
+            if launch.pick and answered and not _changes_to(current, launch.pick):
+                notice = _other_model_notice(module, usage.uuid, current["newModel"], launch)
                 await module._post_conversation_item(client, session_id=session_id, item=notice)
         except httpx.HTTPError:
             # Raising would hold the whole mirror back; the next answer reports it again.

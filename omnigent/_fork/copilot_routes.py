@@ -12,7 +12,7 @@ import dataclasses
 import functools
 import logging
 import os
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Callable, Sequence
 from typing import Any
 
 from omnigent.gateway_models import match_offered_model, vendor_family, wire_api_for
@@ -146,6 +146,38 @@ def acp_spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
     return env_replacement(before, env)
 
 
+def _launch_model(route: PreparedRoute, args: Sequence[str]) -> tuple[str | None, str | None]:
+    """Return the model *args* name and the route's model for it.
+
+    The CLI runs the last ``--model``, which also outranks ``COPILOT_MODEL``.
+    """
+    requested = None
+    for index, arg in enumerate(args):
+        if arg == "--model":
+            requested = next(iter(args[index + 1 :]), None)
+        elif arg.startswith("--model="):
+            requested = arg.removeprefix("--model=")
+    return requested, route_model(route, requested)
+
+
+def native_offered_models(route: PreparedRoute, args: Sequence[str]) -> list[dict[str, Any]]:
+    """List the route's models and whether a session launched with *args* must restart for each.
+
+    The CLI keeps the API, prompt limit and image setting of the model it was launched with.
+    """
+    if route.own_login:
+        return []
+
+    def settings(model: str | None) -> dict[str, str]:
+        return {**cli_provider_env(route, model), "COPILOT_MODEL": ""}
+
+    launched = settings(_launch_model(route, args)[1])
+    return [
+        {"id": name, "default": info.default, "restart": settings(name) != launched}
+        for name, info in route.models.items()
+    ]
+
+
 def native_launch_contribution(request: LaunchRequest) -> LaunchContribution | None:
     """Point a native Copilot terminal at the session's route, when it has one.
 
@@ -156,14 +188,7 @@ def native_launch_contribution(request: LaunchRequest) -> LaunchContribution | N
     route = provider_from_env(request.env or {})
     if route is None:
         return None
-    # The CLI runs the last ``--model``, which also outranks ``COPILOT_MODEL``.
-    requested = None
-    for index, arg in enumerate(request.args):
-        if arg == "--model":
-            requested = next(iter(request.args[index + 1 :]), None)
-        elif arg.startswith("--model="):
-            requested = arg.removeprefix("--model=")
-    model = route_model(route, requested)
+    requested, model = _launch_model(route, request.args)
     inherited = [*os.environ, *(request.env or {})]
     return LaunchContribution(
         env=cli_provider_env(route, model),

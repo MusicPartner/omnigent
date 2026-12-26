@@ -17,10 +17,12 @@ import pytest
 
 from omnigent._fork import copilot_native_pane as pane
 from omnigent._fork import copilot_native_turns as turns
+from omnigent._fork.copilot_native_launch import NativeLaunch, current_launch
 from omnigent.entities.conversation import Conversation, ErrorData
 from omnigent.harness_capabilities import ForkHistory
 from omnigent.harnesses.copilot_native import bridge, forwarder
 from omnigent.inner import copilot_native_executor as cne
+from omnigent.inner.copilot_provider import copilot_route
 from omnigent.inner.executor import ExecutorConfig, ExecutorError, TurnComplete
 from omnigent.runner.native import orchestration
 from omnigent.server.routes._sessions import common
@@ -31,6 +33,7 @@ from omnigent.stores.conversation_store import FORK_CARRY_HISTORY_LABEL_KEY
 
 SESSION = "conv_copilot"
 _BUSY = "❯ \n ● Working · 111 B          ctrl+c interrupt"
+_QUESTION = "╭───\n│ Run it?\n│ enter to select · esc to cancel\n╰───"
 _EARLIER = [
     {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Plan A?"}]},
     {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "Yes."}]},
@@ -48,7 +51,11 @@ class _Copilot:
         )
         self.sent: list[str] = []
         self.stops_known: list[str | None] = []
+        self.model = ""
+        self.ran: list[tuple[str, str]] = []
         self.busy_polls = 0
+        self.busy_pane = _BUSY
+        self.writes_late = False
         self.fails = False
         self._queued: list[str] = []
         self._unwritten: list[str] = []
@@ -62,6 +69,7 @@ class _Copilot:
         args: list[str] | None = None,
         fork: bool = False,
         items: list[Any] | None = None,
+        connection: tuple[dict[str, Any], ...] | None = None,
     ) -> None:
         """(Re)launch as the runner does; ``items=None`` makes the history unreadable."""
 
@@ -77,9 +85,14 @@ class _Copilot:
         async with httpx.AsyncClient(
             transport=httpx.MockTransport(answer), base_url="http://server.example.com"
         ) as client:
-            await orchestration._pi_native_launch_config(
-                session_id=SESSION, server_client=client, harness="copilot-native"
-            )
+            route = copilot_route("https://gateway.example.com", "secret", connection or ())
+            token = current_launch.set(NativeLaunch({}, route if connection else None))
+            try:
+                await orchestration._pi_native_launch_config(
+                    session_id=SESSION, server_client=client, harness="copilot-native"
+                )
+            finally:
+                current_launch.reset(token)
         self._started = False
         self._unwritten = []
         self.changes_model(args[-1] if args else model or "default", source="startup")
@@ -88,13 +101,14 @@ class _Copilot:
         self._unwritten.append(json.dumps({"type": kind, "data": data, "id": "r"}) + "\n")
         # Copilot writes nothing before the first message of a launch.
         self._started = self._started or kind == "user.message"
-        if self._started:
+        if self._started and not self.writes_late:
             self.events_file.parent.mkdir(parents=True, exist_ok=True)
             with open(self.events_file, "a", encoding="utf-8") as log:
                 log.writelines(self._unwritten)
             self._unwritten = []
 
     def changes_model(self, model: str, source: str = "model_picker") -> None:
+        self.model = model
         self.record("session.model_change", newModel=model, providerId="own", source=source)
 
     def inject(self, bridge_dir: Path, *, content: str, opens_turn: bool = True) -> None:
@@ -105,6 +119,7 @@ class _Copilot:
         self.sent.append(content)
         self.stops_known.append(pane._stop_before_wait.pop(bridge_dir, None))
         if opens_turn:
+            self.ran.append((content, self.model))
             self.record("user.message", content=content)
         elif self.busy_polls:
             self._queued.append(content)
@@ -119,7 +134,10 @@ class _Copilot:
     def pane(self, bridge_dir: Path) -> str:
         if self.busy_polls:
             self.busy_polls -= 1
-            return _BUSY
+            if self.writes_late:
+                self.writes_late = False
+                self.record("assistant.turn_start")
+            return self.busy_pane
         while self._queued:
             self._switch(self._queued.pop())
         return "❯ \n Interactive · Manual Approval · / commands"
@@ -204,6 +222,8 @@ async def test_a_message_is_held_back_until_its_model_or_one_from_the_terminal_i
         refused = await copilot.say("hi", "unknown")
         assert isinstance(refused, ExecutorError)
         assert "did not confirm the change to unknown" in refused.message
+        assert "restart" not in refused.message.lower()
+        assert refused.code == "model_change_not_applied"
         # The server keeps an undelivered message in the chat, and the executor lives on.
         assert (refused.undelivered, refused.preserve_session) == (True, True)
     assert copilot.sent == ["first", "/model unknown", "/model unknown"]
@@ -239,7 +259,7 @@ async def test_a_message_stopped_while_it_waits_for_the_change_is_not_sent(
     await copilot.say("first", "m1")
     copilot.busy_polls = 1_000_000
     held = asyncio.create_task(copilot.say("hi", "m2"))
-    while copilot.busy_polls == 1_000_000:
+    while not copilot._queued:
         await asyncio.sleep(0.001)
     copilot.stop()
     stopped = await held
@@ -254,7 +274,7 @@ async def test_a_restart_during_the_wait_starts_the_new_launch_afresh(copilot: _
     await copilot.say("one", "m2")
     copilot.busy_polls = 1_000_000
     held = asyncio.create_task(copilot.say("two", "m3"))
-    while copilot.busy_polls == 1_000_000:
+    while not copilot._queued:
         await asyncio.sleep(0.001)
     await copilot.launch("m1")
     copilot.stop()
@@ -278,14 +298,26 @@ async def test_a_stop_before_the_typing_is_left_to_the_delivery(
     assert copilot.stops_known == [""]
 
 
+async def test_a_second_message_waits_for_its_own_model_before_the_first_record(
+    copilot: _Copilot,
+) -> None:
+    await copilot.launch("m1")
+    copilot.writes_late = True
+    await copilot.say("one", "m2")
+    copilot.busy_polls = 5
+    assert isinstance(await copilot.say("two", "m3"), TurnComplete)
+    assert copilot.ran == [("one", "m2"), ("two", "m3")]
+
+
+@pytest.mark.parametrize("screen", [_BUSY, _QUESTION], ids=["working", "asking"])
 async def test_during_a_turn_the_message_waits_for_the_change_and_keeps_its_place(
-    copilot: _Copilot, monkeypatch: pytest.MonkeyPatch
+    screen: str, copilot: _Copilot, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # The turn outlasts the time an idle Copilot gets to confirm.
     monkeypatch.setattr(turns, "_POLL_S", 0.01)
     await copilot.launch("m1")
     await copilot.say("zero", "m1")
-    copilot.busy_polls = 30
+    copilot.busy_polls, copilot.busy_pane = 30, screen
     first = asyncio.create_task(copilot.say("first", "m2"))
     while len(copilot.sent) < 2:
         await asyncio.sleep(0.001)
@@ -439,6 +471,67 @@ async def test_the_web_shows_the_model_that_answered(copilot: _Copilot) -> None:
     await copilot.say("hi", "m2")
     await web.answered("m2")
     assert (web.models, web.notices) == (["m1", "m2"], [])
+
+
+async def test_an_answer_mirrored_after_the_next_switch_is_no_other_model(
+    copilot: _Copilot,
+) -> None:
+    web = _Web()
+    await copilot.launch("m1")
+    await copilot.say("hi", "m1")
+    # The switch for the next message, which the executor has not seen confirmed yet.
+    copilot.changes_model("own/m2", source="model_command")
+    await web.answered("m1")
+    await copilot.say("hi", "own/m2")
+    await web.answered("m2")
+    assert (web.models, web.notices) == (["m1", "m2"], [])
+
+
+_CONNECTION = (
+    {"id": "openai:gpt-a", "wire_api": "responses", "default": True},
+    {"id": "openai:gpt-b", "wire_api": "responses"},
+    {"id": "openai:gpt-long", "wire_api": "responses", "context_window": 400_000},
+    {"id": "openai:gpt-image", "wire_api": "responses", "vision": True},
+    {"id": "anthropic:claude-opus-9", "wire_api": "chat"},
+)
+
+
+@pytest.mark.parametrize(
+    ("picked", "model", "restart"),
+    [
+        ("openai:gpt-b", "openai:gpt-b", False),
+        ("gpt-b", "openai:gpt-b", False),
+        ("openai:gpt-long", "openai:gpt-long", True),
+        ("openai:gpt-image", "openai:gpt-image", True),
+        ("opus", "anthropic:claude-opus-9", True),
+        ("not-listed", "not-listed", True),
+    ],
+)
+async def test_a_connection_model_that_needs_other_settings_waits_for_a_restart(
+    picked: str, model: str, restart: bool, copilot: _Copilot
+) -> None:
+    await copilot.launch("gpt-a", connection=_CONNECTION)
+    assert isinstance(await copilot.say("one", "gpt-a"), TurnComplete)
+    second = await copilot.say("two", picked)
+    if not restart:
+        assert copilot.sent == ["one", f"/model {model}", "two"]
+        return
+    assert isinstance(second, ExecutorError)
+    assert second.undelivered and f"Restart the session to use {model}" in second.message
+    assert "secret" not in (copilot.bridge_dir / turns._LAUNCH_FILE).read_text(encoding="utf-8")
+    await copilot.say("three", "gpt-a")
+    await copilot.launch(picked, connection=_CONNECTION)
+    assert isinstance(await copilot.say("four", picked), TurnComplete)
+    assert copilot.sent == ["one", "three", "four"]
+
+
+async def test_a_model_set_in_the_terminal_ends_the_wait_for_a_restart(copilot: _Copilot) -> None:
+    await copilot.launch("gpt-a", connection=_CONNECTION)
+    await copilot.say("one", "gpt-a")
+    assert isinstance(await copilot.say("two", "opus"), ExecutorError)
+    copilot.changes_model("openai:gpt-b")
+    assert isinstance(await copilot.say("two", "opus"), TurnComplete)
+    assert copilot.sent == ["one", "two"]
 
 
 async def test_the_chat_says_once_that_another_model_than_the_chosen_one_answers(
