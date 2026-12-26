@@ -250,10 +250,56 @@ jobs:
           tests/inner/test_native_attachments.py
           tests/scripts/test_install_windows_bundle_ps1.py
 
-      - name: Focused integration tests
+  # The fork's own tests, about 30 minutes in one job, in shards by file.
+  fork-tests-linux:
+    name: Fork tests on Linux (${{ matrix.shard }}/${{ strategy.job-total }})
+    needs: terminal-preparation-contracts
+    if: ${{ !inputs.build_only && !cancelled() && (needs.terminal-preparation-contracts.result == 'success' || needs.terminal-preparation-contracts.result == 'skipped') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    env:
+      OMNIGENT_SKIP_WEB_UI: "true"
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          # fork-test-files.py compares with the upstream commit the fork builds on.
+          fetch-depth: 0
+
+      - name: Set up uv
+        uses: ./.github/actions/setup-uv
+        with:
+          enable-cache: true
+
+      - name: Install Linux sandbox and terminal test prerequisites
         run: |
-          uv run --no-sync python .github/scripts/ci/fork-test-files.py > "$RUNNER_TEMP/fork-tests.txt"
-          uv run pytest -q -p no:cacheprovider "@$RUNNER_TEMP/fork-tests.txt" tests/harnesses/claude_native/test_claude_native_bridge.py
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap tmux ripgrep
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Install focused test and lint dependencies
+        # --extra copilot: the Copilot mode tests need the SDK types (they skip without it).
+        run: uv sync --locked --group dev --extra tracing --extra copilot
+
+      - name: Set up pnpm
+        uses: ./.github/actions/setup-pnpm
+
+      - name: Install desktop test runtime dependencies without Electron
+        run: pnpm install --frozen-lockfile --prod --ignore-scripts --filter omnigent-desktop-electron
+
+      - name: Fork tests
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ strategy.job-total }}
+        run: |
+          uv run --no-sync python .github/scripts/ci/fork-test-files.py > "$RUNNER_TEMP/all.txt"
+          echo tests/harnesses/claude_native/test_claude_native_bridge.py >> "$RUNNER_TEMP/all.txt"
+          awk -v shard="$SHARD" -v shards="$SHARDS" 'NR % shards == shard % shards' "$RUNNER_TEMP/all.txt" > "$RUNNER_TEMP/fork-tests.txt"
+          uv run pytest -q -p no:cacheprovider "@$RUNNER_TEMP/fork-tests.txt"
 
   windows-native:
     name: Native Windows compatibility
@@ -655,8 +701,8 @@ jobs:
 
   build-windows-artifact:
     name: Build and install Windows artifact (omni.exe)
-    needs: [focused-linux, windows-native, windows-seams, windows-broader, web-unit]
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && (inputs.build_only || (needs.focused-linux.result == 'success' && needs.windows-native.result == 'success' && needs.windows-seams.result == 'success' && needs.windows-broader.result == 'success' && needs.web-unit.result == 'success')) }}
+    needs: [focused-linux, fork-tests-linux, windows-native, windows-seams, windows-broader, web-unit]
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && (inputs.build_only || (needs.focused-linux.result == 'success' && needs.fork-tests-linux.result == 'success' && needs.windows-native.result == 'success' && needs.windows-seams.result == 'success' && needs.windows-broader.result == 'success' && needs.web-unit.result == 'success')) }}
     runs-on: windows-2025
     timeout-minutes: 40
     steps:
@@ -856,8 +902,8 @@ jobs:
 
   build-windows-desktop-artifact:
     name: Build Windows desktop artifact (Electron ZIP)
-    needs: [focused-linux, windows-native, windows-seams, windows-broader, web-unit]
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && (inputs.build_only || (needs.focused-linux.result == 'success' && needs.windows-native.result == 'success' && needs.windows-seams.result == 'success' && needs.windows-broader.result == 'success' && needs.web-unit.result == 'success')) }}
+    needs: [focused-linux, fork-tests-linux, windows-native, windows-seams, windows-broader, web-unit]
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && (inputs.build_only || (needs.focused-linux.result == 'success' && needs.fork-tests-linux.result == 'success' && needs.windows-native.result == 'success' && needs.windows-seams.result == 'success' && needs.windows-broader.result == 'success' && needs.web-unit.result == 'success')) }}
     runs-on: windows-2025
     timeout-minutes: 45
     env:
