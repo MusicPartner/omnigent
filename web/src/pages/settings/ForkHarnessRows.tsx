@@ -62,6 +62,7 @@ export function forkStatusText(
         signIn={signIn === undefined ? ownSignIn : signIn}
         credential={credential}
         providers={copilot && !gateway ? copilotProviders(account, entry.harness) : null}
+        accountsEntry={harnessRowEntries(entry).accounts}
       />
     );
   }

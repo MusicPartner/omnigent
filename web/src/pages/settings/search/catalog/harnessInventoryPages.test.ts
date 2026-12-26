@@ -104,6 +104,25 @@ describe("Copilot harness entries", () => {
   });
 });
 
+describe("Plugin search results", () => {
+  // What tests/e2e_ui/appearance/test_settings_search.py counts in the browser. The terminal
+  // Copilot loads the plugins of the same COPILOT_HOME as the other two.
+  it("has one Plugin row for each harness with plugins, on that harness's page", () => {
+    const rows = SETTINGS_ENTRIES.filter(
+      (entry) => entry.section === "harnesses" && entry.label === "Plugin",
+    );
+    expect(rows.map((entry) => [entry.page, entry.harness ?? entry.path])).toEqual([
+      ["Claude Code", "claude-native"],
+      ["Codex", "codex-native"],
+      ["GitHub Copilot", "copilot-native"],
+      ["Cursor", "cursor-native"],
+      ["Pi", "pi-native"],
+      ["GitHub Copilot SDK", "/settings/harnesses/copilot"],
+      ["GitHub Copilot ACP", "/settings/harnesses/acp%3Acopilot-cli"],
+    ]);
+  });
+});
+
 describe("registered harness entries", () => {
   it("keeps every harness entry id unique and free of the hash separator", () => {
     const ids = HARNESS_SETTINGS.map((entry) => entry.id);
