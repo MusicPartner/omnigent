@@ -6,7 +6,9 @@ import contextlib
 import dataclasses
 import functools
 import json
+import os
 import re
+import subprocess
 from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
 from pathlib import Path
@@ -25,6 +27,7 @@ _ALLOW_LOCAL_HOOKS = "COPILOT_HOOK_ALLOW_LOCALHOST"
 _MIN_VERSION = "1.0.119"
 _FOLDER_OPTION = re.compile(r"-[A-Za-z]*?C=?(.*)", re.DOTALL)
 _PROBE_TIMEOUT_S = 10.0
+_VERSION_TIMEOUT_S = 30.0
 _CHECKED_QUERY = "copilot_checked_call"
 
 # The request whose tool call the hook of native Copilot may have checked already.
@@ -101,7 +104,7 @@ def _with_working_hooks(session_id: str, spec: TerminalEnvSpec) -> TerminalEnvSp
 
     # The launch of native Copilot always sets these.
     assert spec.command and isinstance(spec.os_env, OSEnvSpec) and spec.os_env.cwd
-    _require_http_hooks(spec.command)
+    _require_http_hooks(spec)
     bridge_dir = bridge.bridge_dir_for_session_id(session_id)
     relay = relay_of(bridge_dir)
     if relay is None or not _relay_answers(relay):
@@ -128,18 +131,48 @@ def _with_working_hooks(session_id: str, spec: TerminalEnvSpec) -> TerminalEnvSp
     )
 
 
-def _require_http_hooks(command: str) -> None:
+def _started_version(spec: TerminalEnvSpec) -> str | None:
+    """Return the version the terminal of *spec* runs, or ``None`` when it cannot be read.
+
+    One program can hold two: its own, and a newer download that it starts unless the
+    launch says ``--no-auto-update``. So the question is asked as the launch is made.
+    """
+    from omnigent._fork.copilot_native_launch import _NO_AUTO_UPDATE
+    from omnigent.inner._proc import run_isolated
+    from omnigent.inner.secret_env import remove_env_names
+    from omnigent.onboarding import harness_install
+
+    assert spec.command
+    env = {**os.environ, **spec.env}
+    remove_env_names(env, spec.env_unset)
+    flags = [arg for arg in spec.args if arg == _NO_AUTO_UPDATE]
+    try:
+        answer = run_isolated(
+            [spec.command, *flags, "--version"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=_VERSION_TIMEOUT_S,
+            env=env,
+            cwd=harness_install._cli_probe_cwd(),
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if answer.returncode != 0:
+        return None
+    return harness_install._parse_harness_cli_version(answer.stdout or "")
+
+
+def _require_http_hooks(spec: TerminalEnvSpec) -> None:
     from packaging.version import Version
 
-    from omnigent.onboarding import harness_install
-    from omnigent.onboarding.fork_copilot_install import copilot_cli_install_spec
-
-    version = harness_install._harness_cli_version_string(copilot_cli_install_spec(), command)
+    version = _started_version(spec)
     if version is None or Version(version) < Version(_MIN_VERSION):
         raise _refusal(
-            f"Copilot CLI {version or '(unknown version)'} cannot send its tool calls to Omnigent "
-            f"policies. Update it to {_MIN_VERSION} or newer with 'copilot update', then start "
-            "the session again."
+            f"Copilot CLI {version or '(unknown version)'} at {spec.command} cannot send its tool "
+            f"calls to Omnigent policies; {_MIN_VERSION} or newer is needed. Update it with "
+            "'copilot update', or remove OMNIGENT_COPILOT_PATH if that names this program, then "
+            "start the session again."
         )
 
 

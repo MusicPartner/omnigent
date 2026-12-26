@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from collections.abc import Awaitable, Callable, Iterator
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,12 +13,12 @@ from unittest.mock import AsyncMock, Mock
 import httpx
 import pytest
 
+from omnigent._fork import copilot_native_policy
 from omnigent.errors import OmnigentError
 from omnigent.harnesses.claude_native import bridge as relay_bridge
 from omnigent.harnesses.copilot_native import bridge, main
 from omnigent.inner import datamodel
 from omnigent.inner.datamodel import TerminalEnvSpec
-from omnigent.onboarding import harness_install
 from omnigent.runner.native import orchestration
 from omnigent.runner.resource_registry import SessionResourceRegistry
 from omnigent.runtime import launch_contributions
@@ -29,7 +30,7 @@ _ALLOW_LOCAL_HOOKS = "COPILOT_HOOK_ALLOW_LOCALHOST"
 def stub_copilot_version(monkeypatch: pytest.MonkeyPatch) -> Mock:
     """A Copilot CLI new enough to send its tool calls to the hook."""
     version = Mock(return_value="1.0.119")
-    monkeypatch.setattr(harness_install, "_harness_cli_version_string", version)
+    monkeypatch.setattr(copilot_native_policy, "_started_version", version)
     return version
 
 
@@ -188,7 +189,52 @@ async def test_a_copilot_that_cannot_call_the_relay_is_refused(
     launch: _Launch, version: Mock, found: str | None
 ) -> None:
     version.return_value = found
-    await _refused(launch, "copilot update", "1.0.119")
+    await _refused(launch, found or "unknown version", "at copilot ", "copilot update", "1.0.119")
+
+
+def _program_with_a_newer_download(folder: Path, *, exit_code: int = 0) -> Path:
+    """A Copilot that holds 1.0.81 and starts its download unless told not to."""
+    if os.name == "nt":
+        program = folder / "copilot.cmd"
+        program.write_text(
+            '@echo off\r\nset v=1.0.129\r\nif "%COPILOT_AUTO_UPDATE%"=="false" set v=1.0.81\r\n'
+            'if "%1"=="--no-auto-update" set v=1.0.81\r\n'
+            f"echo GitHub Copilot CLI %v%.\r\nexit /b {exit_code}\r\n"
+        )
+    else:
+        program = folder / "copilot"
+        program.write_text(
+            '#!/bin/sh\nv=1.0.129\n[ "$COPILOT_AUTO_UPDATE" = false ] && v=1.0.81\n'
+            '[ "$1" = --no-auto-update ] && v=1.0.81\n'
+            f'echo "GitHub Copilot CLI $v."\nexit {exit_code}\n'
+        )
+        program.chmod(0o755)
+    return program
+
+
+@pytest.mark.parametrize(
+    ("args", "env", "unset", "found"),
+    [
+        (["--no-auto-update"], {}, [], "1.0.81"),
+        ([], {}, [], "1.0.129"),
+        ([], {"COPILOT_AUTO_UPDATE": "false"}, [], "1.0.81"),
+        ([], {"COPILOT_AUTO_UPDATE": "false"}, ["COPILOT_AUTO_UPDATE"], "1.0.129"),
+    ],
+    ids=["flag", "download", "variable", "variable-removed"],
+)
+def test_the_version_is_the_one_the_terminal_starts(
+    tmp_path: Path, args: list[str], env: dict[str, str], unset: list[str], found: str
+) -> None:
+    command = str(_program_with_a_newer_download(tmp_path))
+    spec = TerminalEnvSpec(command=command, args=[*args, "-C", "x"], env=env, env_unset=unset)
+    assert copilot_native_policy._started_version(spec) == found
+
+
+def test_a_version_that_cannot_be_read_is_unknown(tmp_path: Path) -> None:
+    failing = str(_program_with_a_newer_download(tmp_path, exit_code=1))
+    assert copilot_native_policy._started_version(TerminalEnvSpec(command=failing)) is None
+    missing = str(tmp_path / "missing")
+    assert copilot_native_policy._started_version(TerminalEnvSpec(command=missing)) is None
 
 
 @pytest.mark.parametrize(
