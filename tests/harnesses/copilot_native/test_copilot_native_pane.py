@@ -23,12 +23,6 @@ _IDLE_STATUS = (
 _DRAFT_STATUS = " Interactive · Manual Approval · @ files/sessions · # issues        gpt-4.1"
 _BUSY_STATUS = " ● Working · 111 B                    ctrl+c interrupt"
 _EXIT_STATUS = " ctrl+c again to exit"
-_SHELL_STATUS = (
-    " ← open sidebar · Shell · Manual Approval · / commands · esc exit shell mode   gpt-4.1"
-)
-_SHELL_DRAFT_STATUS = (
-    " Shell · Manual Approval                                               gpt-4.1"
-)
 
 
 def _composer(
@@ -143,7 +137,8 @@ class _Cli:
                 self.pane = _composer(_DRAFT_STATUS, draft=self.draft)
             self.on_paste()
         elif command == "send-keys":
-            self.press(key)
+            for name in argv[6:]:
+                self.press(name)
         return subprocess.CompletedProcess(argv, 0, stdout, "")
 
     def press(self, key: str) -> None:
@@ -336,93 +331,96 @@ def test_a_control_character_does_not_hide_a_shell_command(
     assert [text.rstrip("\n") for text in cli.sent] == ["\u200b !whoami"]
 
 
-class _ShellMode:
-    """The CLI's shell mode: Backspace leaves it, but only from an empty composer."""
+# Captured from Copilot 1.0.129: columns, status line, and whether shell mode is on.
+_SCREENS = [
+    (45, "Shell · Manual Approval  · esc exit gpt-4.1", True),
+    (45, "Interactive · Manual Approval · / … gpt-4.1", False),
+    (45, "◉ Working ctrl+c interrupt", True),
+    (45, "◎ Working ctrl+c interrupt", False),
+    (78, "Shell · Manual Approval · / commands           · esc exit shell mode gpt-4.1", True),
+    (78, "Interactive · Manual Approval · / commands · ? help · tab next tab   gpt-4.1", False),
+    (78, "● Working ctrl+c interrupt", True),
+    (78, "○ Working ctrl+c interrupt", False),
+    (80, "← open sidebar · Shell · Manual Approval · / co… · esc exit shell mode gpt-4.1", True),
+    (80, "← open sidebar · Interactive · Manual Approval · / commands            gpt-4.1", False),
+    (80, "Shell · Manual Approval · ◉ Working ctrl+c interrupt                   gpt-4.1", True),
+    (80, "◉ Working ctrl+c interrupt                                             gpt-4.1", False),
+    (
+        120,
+        "← open sidebar · Shell · Manual Approval · / commands · ? help · tab next tab"
+        " · esc exit shell mode" + " " * 12 + "gpt-4.1",
+        True,
+    ),
+    (
+        120,
+        "← open sidebar · Interactive · Manual Approval · / commands · ? help · tab next tab"
+        + " " * 28
+        + "gpt-4.1",
+        False,
+    ),
+    (
+        120,
+        "Shell · Manual Approval · ◉ Working ctrl+c interrupt" + " " * 59 + "gpt-4.1",
+        True,
+    ),
+    (
+        120,
+        "◎ Working ctrl+c interrupt" + " " * 85 + "gpt-4.1",
+        False,
+    ),
+]
 
-    def __init__(
-        self, cli: _Cli, draft: list[str], *, name: str = "Shell", stuck: bool = False
-    ) -> None:
-        self.cli, self.draft, self.name, self.stuck = cli, draft, name, stuck
-        self.ran = False
-        cli.on_key, cli.on_paste = self.press, self.paste
-        self.show()
+
+class _ShellMode:
+    """Shell mode as the CLI has it: Backspace ends it, but only at the start of the text."""
+
+    def __init__(self, cli: _Cli, status: str, *, on: bool) -> None:
+        self.cli, self.status, self.on = cli, status, on
+        self.at_start = self.ran = False
+        cli.on_key, cli.on_paste = self.press, self.show
 
     def show(self) -> None:
-        status = _SHELL_DRAFT_STATUS if self.draft else _SHELL_STATUS
-        status = status.replace("Shell", self.name)
-        self.cli.pane = _composer(status, draft="\n".join(self.draft))
+        self.cli.pane = _composer(self.status, draft=self.cli.draft)
 
     def press(self, key: str) -> None:
-        if key != "BSpace" or self.stuck:
-            return
-        if self.draft:
-            self.draft.pop()
-            self.show()
-        else:
-            self.cli.pane = _IDLE
-
-    def paste(self) -> None:
-        self.ran = self.ran or self.cli.keys[-1] != "BSpace"
+        if key == "BSpace" and self.at_start:
+            self.on = False
+        self.ran = self.ran or (key == "Enter" and self.on)
+        self.at_start = key == "C-Home"
 
 
-@pytest.mark.parametrize("draft", [[], ["dir"], ["one", "two"]], ids=["empty", "line", "lines"])
-@pytest.mark.parametrize("behind_a_question", [False, True])
-@pytest.mark.parametrize("name", ["Shell", "shell"], ids=["newer-cli", "older-cli"])
-def test_a_message_leaves_the_shell_mode_a_person_opened(
+@pytest.mark.parametrize(("columns", "status", "shell_mode"), _SCREENS)
+@pytest.mark.parametrize(
+    "content",
+    ["please go on", "wow! go on!", "one\ntwo\nthree", "Skriv på svenska: åäö"],
+    ids=["text", "exclamation", "lines", "swedish"],
+)
+def test_a_message_never_runs_as_a_shell_command(
     bridge_dir: Path,
     monkeypatch: pytest.MonkeyPatch,
-    draft: list[str],
-    behind_a_question: bool,
-    name: str,
+    columns: int,
+    status: str,
+    shell_mode: bool,
+    content: str,
 ) -> None:
-    cli = _connect(monkeypatch, _COMMAND_QUESTION)
-    shell = _ShellMode(cli, list(draft), name=name)
-    if behind_a_question:
-        cli.pane = _COMMAND_QUESTION
-        answer = threading.Timer(0.3, shell.show)
-        answer.start()
-    bridge.inject_user_message(bridge_dir, content="please go on", timeout_s=0.05)
-    assert cli.sent == ["please go on"]
+    assert len(status) <= columns
+    cli = _connect(monkeypatch, _composer(status))
+    shell = _ShellMode(cli, status, on=shell_mode)
+    bridge.inject_user_message(bridge_dir, content=content, timeout_s=0.05)
+    assert cli.sent == [content]
     assert not shell.ran
-    assert cli.keys.count("BSpace") == len(draft) + 1
 
 
-def test_a_message_is_not_typed_into_a_shell_mode_that_stays(
+def test_a_message_is_not_sent_when_the_terminal_cannot_be_read(
     bridge_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(bridge, "_TMUX_READY_TIMEOUT_S", 0.05)
     cli = _connect(monkeypatch, _IDLE)
-    _ShellMode(cli, [], stuck=True)
-    with pytest.raises(RuntimeError, match="is in shell mode"):
-        bridge.inject_user_message(bridge_dir, content="echo ran", timeout_s=0.05)
-    assert cli.sent == []
+    # The captures fail from the last look before Enter on.
+    cli.on_key = lambda key: setattr(cli, "pane", "" if key == "C-End" else cli.pane)
+    with pytest.raises(RuntimeError, match="was not sent"):
+        bridge.inject_user_message(bridge_dir, content="please go on", timeout_s=0.05)
     assert "Enter" not in cli.keys
-
-
-@pytest.mark.parametrize("content", ["echo ran", "echo ran\necho again"], ids=["line", "lines"])
-def test_a_message_pasted_into_a_new_shell_mode_is_taken_back(
-    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch, content: str
-) -> None:
-    cli = _connect(monkeypatch, _IDLE)
-    shells: list[_ShellMode] = []
-    cli.on_paste = lambda: shells.append(_ShellMode(cli, content.splitlines()))
-    with pytest.raises(RuntimeError, match="shell mode was opened"):
-        bridge.inject_user_message(bridge_dir, content=content)
-    assert "Enter" not in cli.keys
-    assert shells[0].draft == []
-    assert cli.pane == _IDLE
-    bridge.inject_user_message(bridge_dir, content="please go on")
-    assert cli.sent == ["please go on"]
-
-
-def test_a_normal_draft_is_cleared_without_a_backspace(
-    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # A chat line and a draft that name the shell are no shell mode.
-    chat = " $ Shell dir\n ● Interactive · Shell · done"
-    cli = _connect(monkeypatch, _composer(_DRAFT_STATUS, chat=chat, draft="Shell"))
-    bridge.inject_user_message(bridge_dir, content="please go on")
-    assert cli.keys == ["C-a", "C-k", "Enter"]
 
 
 @pytest.mark.parametrize(
