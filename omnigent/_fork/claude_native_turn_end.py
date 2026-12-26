@@ -42,6 +42,10 @@ SUBMIT_PENDING_SECONDS = 15.0
 # Same, counted from the runner accepting the message: a cold start can take 10-20 s
 # before the message is pasted.
 ACCEPTED_PENDING_SECONDS = 60.0
+# How often, and for how long after the last transcript write, a finished turn's "working"
+# is read again: Claude may go on by itself before its transcript shows the new prompt.
+REPLAY_RECHECK_SECONDS = 1.0
+REPLAY_RECHECK_WINDOW_SECONDS = 15.0
 # Assistant stop reasons that end a turn.
 _FINAL_STOP_REASONS = frozenset({"end_turn", "stop_sequence", "max_tokens", "refusal"})
 # How the records of a command typed into Claude's prompt start.
@@ -353,6 +357,12 @@ class ClaudeIdleHold:
         replay_activity_epoch: int | None,
     ) -> bool:
         """Return whether to drop this report; a held ``idle`` is published again later."""
+        if (
+            (status, blocked_on) == ("running", None)
+            and replay_activity_epoch is not None
+            and self._repeats_ended_turn()
+        ):
+            return True
         if status != "idle":
             self._token += 1
             self._since = None
@@ -363,6 +373,40 @@ class ClaudeIdleHold:
             return False
         return self._still_working(blocked_on, observation, submit_only=not record_activity)
 
+    def _transcript(self) -> tuple[str, Path | None]:
+        """The session's submit key and transcript path."""
+        from omnigent.harnesses.claude_native.bridge import (
+            bridge_dir_for_conversation_id,
+            read_transcript_path,
+        )
+
+        bridge_dir = bridge_dir_for_conversation_id(self._session_id)
+        return str(bridge_dir), read_transcript_path(bridge_dir)
+
+    def _repeats_ended_turn(self) -> bool:
+        """Whether an unchanged ``working`` is only the turn that the Stop hook just ended.
+
+        Claude runs the hook before it reports done. After a reconnect no idle is published,
+        so the replay then passes.
+        """
+        if self._registry._published_status_edge(self._session_id) != ("idle", None):
+            return False
+        try:
+            key, transcript = self._transcript()
+            if (
+                transcript is None
+                or prompt_submit_pending(key, transcript)
+                or transcript_turn_state(transcript) is not TurnState.ENDED
+            ):
+                return False
+            age = time.time() - transcript.stat().st_mtime
+        except Exception:  # noqa: BLE001 - unreadable evidence never drops the status
+            return False
+        poller = self._registry._status_pollers.get(self._session_id)
+        if poller is not None and age < REPLAY_RECHECK_WINDOW_SECONDS:
+            self._loop.call_later(REPLAY_RECHECK_SECONDS, poller.resync)
+        return True
+
     def _still_working(
         self,
         blocked_on: str | None,
@@ -370,11 +414,6 @@ class ClaudeIdleHold:
         *,
         submit_only: bool,
     ) -> bool:
-        from omnigent.harnesses.claude_native.bridge import (
-            bridge_dir_for_conversation_id,
-            read_transcript_path,
-        )
-
         now = time.monotonic()
         since = self._since
         if not self._registry.session_turn_is_active(self._session_id) or (
@@ -383,12 +422,11 @@ class ClaudeIdleHold:
             self._since = None
             return False
         try:
-            bridge_dir = bridge_dir_for_conversation_id(self._session_id)
-            transcript = read_transcript_path(bridge_dir)
+            key, transcript = self._transcript()
             holding = (
-                prompt_submit_pending(str(bridge_dir), transcript)
+                prompt_submit_pending(key, transcript)
                 if submit_only
-                else should_hold_idle(transcript, submit_key=str(bridge_dir))
+                else should_hold_idle(transcript, submit_key=key)
             )
         except Exception:  # noqa: BLE001 - unreadable evidence never holds the status
             holding = False
