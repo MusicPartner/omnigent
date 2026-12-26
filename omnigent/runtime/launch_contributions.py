@@ -252,6 +252,10 @@ _registered: list[LaunchContributor] = []
 _frozen: tuple[LaunchContributor, ...] | None = None
 
 
+#: Given a harness and an agent spec: does the session's credential replace the host's stored key?
+replaces_stored_key: list[Callable[[str, Any], bool]] = []
+
+
 def register_launch_contributor(contributor: LaunchContributor) -> None:
     """Add *contributor*; every feature registers before the first composition."""
     if _frozen is not None:

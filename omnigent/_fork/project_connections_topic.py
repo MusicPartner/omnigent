@@ -8,6 +8,7 @@ from typing import Any
 
 from omnigent._fork.patches import Patch, register
 from omnigent._fork.server_app import AppStores, ForkServer, ServerPart, register_server_part
+from omnigent.runtime.launch_contributions import replaces_stored_key
 from omnigent.server.feature_flags import Feature
 
 
@@ -313,6 +314,17 @@ register(
         "a key the gateway refused is named in a note on the session",
     )
 )
+
+
+def _connection_replaces_key(harness: str, spec: Any) -> bool:
+    if harness != "copilot":
+        return False
+    from omnigent.runner.harness_connection import copilot_connection_applies
+
+    return copilot_connection_applies(spec)
+
+
+replaces_stored_key.append(_connection_replaces_key)
 
 
 def _copilot_provider(original: Any, _module: Any) -> Any:
