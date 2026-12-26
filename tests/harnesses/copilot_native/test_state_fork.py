@@ -20,6 +20,7 @@ from typing import Any
 import httpx
 import pytest
 
+from omnigent._fork import copilot_native_state
 from omnigent._fork.copilot_native_state import (
     _lines,
     _posted_before,
@@ -583,3 +584,44 @@ def test_an_equally_long_new_message_survives_a_refused_post(tmp_path: Path) -> 
     assert refused[1] == offset
     assert [action.uuid for action in again[0]] == ["copilot:aa-1:withdrawn", "bb-0", "bb-1"]
     assert again == refused
+
+
+def test_a_recording_cut_during_a_full_read_loses_no_message(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    events_file = tmp_path / "events.jsonl"
+    kept, withdrawn, new = _turn("kept"), _turn("withdrawn"), _turn("new")
+    events_file.write_bytes(b"".join(kept + withdrawn))
+    seen = {f"{name}-{at}" for name in ("kept", "withdrawn") for at in range(2)}
+    lines, passes = copilot_native_state._lines, iter(range(1000))
+
+    def cut_before_the_second_pass(*args: Any, **options: Any) -> Any:
+        if next(passes) == 1:
+            events_file.write_bytes(b"".join(kept + new))
+        return lines(*args, **options)
+
+    monkeypatch.setattr(copilot_native_state, "_lines", cut_before_the_second_pass)
+    read, offset, text, posted = forwarder._read_new_forward_events, 0, "", []
+    for _ in range(3):
+        actions, offset, text = read(events_file, offset, seen, "copilot", text)
+        posted += [action.uuid for action in actions]
+        seen |= {action.uuid for action in actions}
+    assert "new-0" in posted
+
+
+def test_a_message_written_during_the_first_read_is_not_taken_as_posted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    events_file = tmp_path / "events.jsonl"
+    events_file.write_bytes(b"".join(_turn("old")))
+    usage = forwarder._event_to_usage
+
+    def write_and_read(record: dict[str, Any]) -> Any:
+        with open(events_file, "ab") as log:
+            log.write(b"".join(_turn("new")))
+        monkeypatch.setattr(forwarder, "_event_to_usage", usage)
+        return usage(record)
+
+    monkeypatch.setattr(forwarder, "_event_to_usage", write_and_read)
+    state = copilot_native_state._posted_before(forwarder, events_file)
+    assert state.seen_uuids == ["old-0", "old-1"]

@@ -227,13 +227,14 @@ def wrap_read_new_forward_events(original: Callable[..., Any], module: Any) -> C
             ):
                 start, turn = offset, replace(before)
             else:
-                posted = (
-                    end
-                    for end, _, record in _lines(events_file)
-                    if record is not None and record["id"] in seen
-                )
-                start, turn = max(posted, default=0), _Turn()
+                start, tail, turn = 0, b"", _Turn()
+                for end, last, record in _lines(events_file):
+                    if record is not None and record["id"] in seen:
+                        start, tail = end, last
                 _follow_all(module, turn, _lines(events_file, stop=start), {}, agent_name)
+                if turn.tail != tail:
+                    # The file was cut between the two passes: the next poll reads it again.
+                    return [], offset, last_assistant_text
                 if before is not None and before.response_id not in ("", turn.response_id):
                     # The open turn was withdrawn and leaves no record of its end.
                     uuid = f"{before.response_id}:withdrawn"
@@ -299,7 +300,8 @@ def _posted_before(module: Any, events_file: Path) -> _ForwardState:
     # The state file keeps no more ids than this.
     posted: deque[str] = deque(maxlen=module._DEDUP_WINDOW)
     try:
-        for _, _, record in _lines(events_file):
+        # What Copilot adds from now on is new, not posted.
+        for _, _, record in _lines(events_file, stop=events_file.stat().st_size):
             if record is None:
                 continue
             posted.append(record["id"])
