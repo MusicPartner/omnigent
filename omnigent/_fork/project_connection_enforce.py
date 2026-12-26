@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import functools
 import logging
 import urllib.parse
@@ -45,8 +46,18 @@ _READ_TIMEOUT_S = 10.0
 #: The label's value when the server could not read the project.
 _UNREAD = "unknown"
 
-#: The family of the native start in progress, for the loader that reads its session.
-_starting: ContextVar[str | None] = ContextVar("project_connection_starting", default=None)
+
+@dataclasses.dataclass
+class _Start:
+    """A native start, for the loader that reads its session."""
+
+    family: str
+    #: What a Claude start without an envelope read, and checked, before it changed anything.
+    claude_metadata: Any = None
+
+
+#: The native start in progress.
+starting: ContextVar[_Start | None] = ContextVar("project_connection_starting", default=None)
 #: Whether the project enforced the family when a start of the session last found out.
 _last_known: dict[tuple[str, str], bool] = {}
 
@@ -207,9 +218,10 @@ async def check_read_session(
     :param session: The server's answer, or ``None`` when the session could not be read.
     :raises ProjectConnectionError: When the start would leave an enforced connection.
     """
-    family = _starting.get()
-    if family is None:
+    start = starting.get()
+    if start is None:
         return
+    family = start.family
     if session is None:
         _check(family, session_id, {}, None)
     elif session.get("project_id") or session.get("parent_session_id"):
@@ -223,7 +235,7 @@ async def check_read_session(
         _check(family, session_id, session, enforced)
 
 
-def wrap_native_launch(family: str, original: Any) -> Any:
+def wrap_native_launch(family: str, original: Any, module: Any) -> Any:
     """Check each terminal start of *family*, on both ways a start learns its session."""
 
     @functools.wraps(original)
@@ -239,10 +251,16 @@ def wrap_native_launch(family: str, original: Any) -> Any:
                 _check(family, ctx.session_id, session, enforced)
             else:  # the session left its project, or the server has the feature off
                 _last_known.pop((ctx.session_id, family), None)
-        token = _starting.set(family)
+        start = _Start(family)
+        token = starting.set(start)
         try:
+            if family == "claude" and ctx.session_init is None and ctx.server_client is not None:
+                # Upstream loads the session after it has reset the bridge; a refusal comes first.
+                start.claude_metadata = await module._load_legacy_claude_launch_metadata(
+                    ctx.server_client, ctx.session_id
+                )
             return await original(ctx)
         finally:
-            _starting.reset(token)
+            starting.reset(token)
 
     return launch

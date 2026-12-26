@@ -286,20 +286,20 @@ register(
 )
 
 
-def _launch_claude(original: Any, _module: Any) -> Any:
+def _launch_claude(original: Any, module: Any) -> Any:
     from omnigent._fork import project_connection_enforce
 
-    return project_connection_enforce.wrap_native_launch("claude", original)
+    return project_connection_enforce.wrap_native_launch("claude", original, module)
 
 
-def _launch_codex(original: Any, _module: Any) -> Any:
+def _launch_codex(original: Any, module: Any) -> Any:
     from omnigent._fork import project_connection_enforce
 
-    return project_connection_enforce.wrap_native_launch("codex", original)
+    return project_connection_enforce.wrap_native_launch("codex", original, module)
 
 
-# Outside the wrap of omnigent_server_names, so this check runs first: a refused start
-# switches off no MCP server and tells nobody that one was left out.
+# Outside the wraps of omnigent_server_names and claude_skill_shell, so this check runs first:
+# a refused start switches nothing off and tells nobody that it did.
 register(
     Patch(
         _NATIVE_ORCHESTRATION,
