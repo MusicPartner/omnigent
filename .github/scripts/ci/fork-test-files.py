@@ -44,6 +44,8 @@ UPSTREAM_TESTS = (
     "tests/host/test_daemon_lifecycle.py",
     "tests/host/test_disk_status.py",
     "tests/native/test_native_resume_backup.py",
+    "tests/onboarding/test_harness_readiness.py",
+    "tests/onboarding/test_native_harnesses_windows_unavailable.py",
     "tests/repl/test_tmux_pane.py",
     "tests/runner/test_environment_filesystem.py",
     "tests/runner/test_routing.py",
