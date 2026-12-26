@@ -264,7 +264,7 @@ async def test_a_message_stopped_while_it_waits_for_the_change_is_not_sent(
     copilot.stop()
     stopped = await held
     assert isinstance(stopped, ExecutorError)
-    assert stopped.undelivered and "You stopped Copilot" in stopped.message
+    assert stopped.undelivered and "You stopped GitHub Copilot" in stopped.message
     assert isinstance(await copilot.say("hi", "m2"), TurnComplete)
     assert copilot.sent == ["first", "/model m2", "/model m2", "hi"]
 
@@ -552,7 +552,7 @@ async def test_the_chat_says_once_that_another_model_than_the_chosen_one_answers
     for _ in range(2):
         await copilot.say("hi", "m1")
         await web.answered("m3")
-    assert (web.models, web.notices) == (["m3"], ["Copilot is using m3"])
+    assert (web.models, web.notices) == (["m3"], ["GitHub Copilot is using m3"])
 
 
 @pytest.mark.parametrize(
@@ -568,7 +568,7 @@ async def test_the_chat_says_when_a_launch_did_not_get_the_chosen_model(
     await copilot.say("hi", picked)
     await web.answered(current)
     assert copilot.sent[-1] == "hi"
-    assert (web.models, web.notices) == ([current], [f"Copilot is using {current}"])
+    assert (web.models, web.notices) == ([current], [f"GitHub Copilot is using {current}"])
 
 
 @pytest.mark.parametrize(

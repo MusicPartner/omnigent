@@ -156,8 +156,9 @@ async def _switch_model(module: Any, bridge_dir: Path, model: str, stop_before: 
         # The CLI has no ``/model`` while it runs on a provider of ours.
         _write_launch(bridge_dir, replace(launch, pick=model, unconfirmed=sent_at))
         return (
-            "On a project connection Copilot changes its model only at a start, so your message "
-            f"was not sent. Restart the session to use {model}, or pick the previous model again."
+            "On a project connection GitHub Copilot changes its model only at a start, so your "
+            f"message was not sent. Restart the session to use {model}, or pick the previous "
+            "model again."
         )
     # A turn that has just begun can have no records yet.
     pane = await asyncio.to_thread(bridge.capture_copilot_pane, bridge_dir)
@@ -180,14 +181,14 @@ async def _switch_model(module: Any, bridge_dir: Path, model: str, stop_before: 
         _write_launch(bridge_dir, replace(launch, pick=model, unconfirmed=unconfirmed))
     if _last_stop(bridge_dir) != stop_before:
         return (
-            f"You stopped Copilot while your message waited for the change to {model}, so it was "
-            "not sent. Send it again if you still want it."
+            f"You stopped GitHub Copilot while your message waited for the change to {model}, so "
+            "it was not sent. Send it again if you still want it."
         )
     if confirmed:
         return None
     return (
-        f"Copilot did not confirm the change to {model}, so your message was not sent. Send it "
-        "again to try once more, or pick another model."
+        f"GitHub Copilot did not confirm the change to {model}, so your message was not sent. "
+        "Send it again to try once more, or pick another model."
     )
 
 
@@ -386,9 +387,9 @@ def _other_model_notice(module: Any, uuid: str, current: str, launch: _Launch) -
             "code": _NOT_APPLIED,
             "level": "info",
             "message": (
-                f"Copilot is using {current}, not {pick}, which is chosen in the web: either its "
-                f"model was set in the terminal, or it did not accept {pick}. To use {pick}, "
-                f"{remedy}."
+                f"GitHub Copilot is using {current}, not {pick}, which is chosen in the web: "
+                f"either its model was set in the terminal, or it did not accept {pick}. To use "
+                f"{pick}, {remedy}."
             ),
         },
         response_id=f"copilot:{uuid}",

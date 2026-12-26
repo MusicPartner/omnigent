@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import os
-import subprocess
 from collections.abc import Awaitable, Callable, Iterator
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,12 +12,12 @@ from unittest.mock import AsyncMock, Mock
 import httpx
 import pytest
 
-from omnigent._fork import copilot_native_policy
 from omnigent.errors import OmnigentError
 from omnigent.harnesses.claude_native import bridge as relay_bridge
 from omnigent.harnesses.copilot_native import bridge, main
 from omnigent.inner import datamodel
 from omnigent.inner.datamodel import TerminalEnvSpec
+from omnigent.onboarding import fork_copilot_native
 from omnigent.runner.native import orchestration
 from omnigent.runner.resource_registry import SessionResourceRegistry
 from omnigent.runtime import launch_contributions
@@ -29,9 +27,9 @@ _ALLOW_LOCAL_HOOKS = "COPILOT_HOOK_ALLOW_LOCALHOST"
 
 
 def stub_copilot_version(monkeypatch: pytest.MonkeyPatch) -> Mock:
-    """A Copilot CLI new enough to send its tool calls to the hook."""
+    """A GitHub Copilot new enough to send its tool calls to the hook."""
     version = Mock(return_value="1.0.119")
-    monkeypatch.setattr(copilot_native_policy, "_started_version", version)
+    monkeypatch.setattr(fork_copilot_native, "terminal_version", version)
     return version
 
 
@@ -207,74 +205,6 @@ async def test_an_argument_that_picks_another_version_is_refused(
 ) -> None:
     launch.arguments = arguments
     await _refused(launch, "--prefer-version")
-
-
-@pytest.mark.parametrize(
-    ("output", "found"),
-    [
-        ("GitHub Copilot CLI 1.0.129.\nRun 'copilot update' to check for updates.\n", "1.0.129"),
-        ("GitHub Copilot CLI 1.0.129-5.\n", "1.0.129-5"),
-        ("Update 1.0.200 available\nGitHub Copilot CLI 1.0.81.\n", "1.0.81"),
-        ("GitHub Copilot CLI 1.0.129-5.Run", None),
-        ("1.0.129\n", None),
-        ("", None),
-    ],
-)
-def test_only_the_number_after_the_name_is_the_version(
-    monkeypatch: pytest.MonkeyPatch, output: str, found: str | None
-) -> None:
-    answer = subprocess.CompletedProcess([], 0, output, "")
-    monkeypatch.setattr("omnigent.inner._proc.run_isolated", lambda *_args, **_options: answer)
-    spec = TerminalEnvSpec(command="copilot")
-    assert copilot_native_policy._started_version(spec) == found
-    if found is None:
-        with pytest.raises(OmnigentError, match="unknown version"):
-            copilot_native_policy._require_http_hooks(spec)
-
-
-def _program_with_a_newer_download(folder: Path, *, exit_code: int = 0) -> Path:
-    """A Copilot that holds 1.0.81 and starts its download unless told not to."""
-    if os.name == "nt":
-        program = folder / "copilot.cmd"
-        program.write_text(
-            '@echo off\r\nset v=1.0.129\r\nif "%COPILOT_AUTO_UPDATE%"=="false" set v=1.0.81\r\n'
-            'if "%1"=="--no-auto-update" set v=1.0.81\r\n'
-            f"echo GitHub Copilot CLI %v%.\r\nexit /b {exit_code}\r\n"
-        )
-    else:
-        program = folder / "copilot"
-        program.write_text(
-            '#!/bin/sh\nv=1.0.129\n[ "$COPILOT_AUTO_UPDATE" = false ] && v=1.0.81\n'
-            '[ "$1" = --no-auto-update ] && v=1.0.81\n'
-            f'echo "GitHub Copilot CLI $v."\nexit {exit_code}\n'
-        )
-        program.chmod(0o755)
-    return program
-
-
-@pytest.mark.parametrize(
-    ("args", "env", "unset", "found"),
-    [
-        (["--no-auto-update"], {}, [], "1.0.81"),
-        ([], {}, [], "1.0.129"),
-        ([], {"COPILOT_AUTO_UPDATE": "false"}, [], "1.0.81"),
-        ([], {"COPILOT_AUTO_UPDATE": "false"}, ["COPILOT_AUTO_UPDATE"], "1.0.129"),
-    ],
-    ids=["flag", "download", "variable", "variable-removed"],
-)
-def test_the_version_is_the_one_the_terminal_starts(
-    tmp_path: Path, args: list[str], env: dict[str, str], unset: list[str], found: str
-) -> None:
-    command = str(_program_with_a_newer_download(tmp_path))
-    spec = TerminalEnvSpec(command=command, args=[*args, "-C", "x"], env=env, env_unset=unset)
-    assert copilot_native_policy._started_version(spec) == found
-
-
-def test_a_version_that_cannot_be_read_is_unknown(tmp_path: Path) -> None:
-    failing = str(_program_with_a_newer_download(tmp_path, exit_code=1))
-    assert copilot_native_policy._started_version(TerminalEnvSpec(command=failing)) is None
-    missing = str(tmp_path / "missing")
-    assert copilot_native_policy._started_version(TerminalEnvSpec(command=missing)) is None
 
 
 @pytest.mark.parametrize(
