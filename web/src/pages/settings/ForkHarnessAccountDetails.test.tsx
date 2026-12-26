@@ -1,6 +1,6 @@
 // The credential card on the Copilot and ACP harness pages.
 
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -315,12 +315,13 @@ describe.each([
   ["copilot", "copilot"],
   ["copilot-native", "copilot"],
   ["acp:copilot-cli", "acp:copilot-cli"],
-  ["acp:copilot-cli-review", "acp:copilot-cli"],
+  ["acp:copilot-cli--review", "acp:copilot-cli"],
 ])("the %s account line", (harness, accountKey) => {
   const SECOND_STORE = {
     ...STORE_SIGN_IN,
     id: "github:credential-store:second-login",
     label: "GitHub account second-login",
+    auth_type: "credential store, passthrough cannot use it, used by sessions",
   };
 
   function withRows(...rows: (typeof APPS_SIGN_IN)[]) {
@@ -374,7 +375,7 @@ describe.each([
     expect(within(card()).getByText("Configured").parentElement).toHaveTextContent(
       "Configured · GitHub account second-login +1 more",
     );
-    open(within(card()).getByRole("button", { name: "+1 more" }));
+    open(within(card()).getByRole("button", { name: "+1 more account" }));
 
     const tooltip = await screen.findByRole("tooltip", {}, { timeout: 3000 });
     expect(
@@ -386,12 +387,39 @@ describe.each([
     expect(screen.getByTestId(`harness-card-${harness}`)).toBeTruthy();
   });
 
+  it("closes the list on a second tap, staying on the grid", async () => {
+    withRows(APPS_SIGN_IN, SECOND_STORE);
+    renderAt("/settings/harnesses");
+    const more = within(card()).getByRole("button", { name: "+1 more account" });
+    const tap = () => {
+      fireEvent.pointerDown(more, { pointerType: "touch" });
+      fireEvent.pointerUp(more, { pointerType: "touch" });
+      fireEvent.click(more);
+    };
+
+    tap();
+    await screen.findByRole("tooltip", {}, { timeout: 3000 });
+    tap();
+
+    await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
+    expect(card()).toBeTruthy();
+  });
+
+  it("never says which account is used when the host marks none", () => {
+    withRows(APPS_SIGN_IN, { ...SECOND_STORE, auth_type: STORE_SIGN_IN.auth_type });
+    renderAt(`/settings/harnesses/${harness}`);
+    openSettingsTab();
+
+    expect(screen.getByText("second-login · credential store")).toBeTruthy();
+    expect(screen.queryByText(/· used/)).toBeNull();
+  });
+
   it("lists both accounts on its page", () => {
     withRows(APPS_SIGN_IN, SECOND_STORE, STORE_SIGN_IN);
     renderAt(`/settings/harnesses/${harness}`);
     openSettingsTab();
 
-    expect(screen.getByRole("button", { name: "+1 more" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "+1 more account" })).toBeTruthy();
     expect(
       screen.getByText("Signed in to GitHub as second-login (credential store)."),
     ).toBeTruthy();

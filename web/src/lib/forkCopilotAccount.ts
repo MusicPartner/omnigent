@@ -26,6 +26,8 @@ const PASSTHROUGH_FILES = ["apps.json", "hosts.json"] as const;
 const GITHUB_PREFIX = "github:";
 const GITHUB_ACCOUNT_LABEL = "GitHub account ";
 export const COPILOT_LOGIN_COMMAND = "copilot login";
+// The host's mark, in `auth_type`, on the row its sessions sign in with.
+const USED_BY_SESSIONS = "used by sessions";
 const AUTH_TYPE_TEXT: Readonly<Record<string, string>> = {
   no_key: "does not require an API key",
   api_key: "API key set",
@@ -44,6 +46,8 @@ export interface CopilotAccount {
   /** `null` where no source records it, as for an environment token. */
   login: string | null;
   environment: boolean;
+  /** The host marked it as the one its sessions sign in with. */
+  used: boolean;
   /** Where its sign-ins are, the one the Copilot program reads first. */
   sources: string[];
 }
@@ -94,52 +98,66 @@ export function githubSignIn(providers: readonly HarnessAccountProvider[]): GitH
   return { kind: "none" };
 }
 
-// The Copilot program takes a token variable first, then its own `copilot login` entry in the
-// credential store (the host lists the last used one first). It does not read the sign-in file.
-function sourceOf(id: string): { rank: number; text: string } {
+// The order for rows without the host's mark. An older host sends none and reads token variables
+// from its own environment, which its sessions don't get by default, so the credential store
+// comes first. The Copilot program does not read the sign-in file.
+function sourceOf(id: string): { rank: number; environment: boolean; text: string } {
   const source = id.slice(GITHUB_PREFIX.length);
-  if (source.startsWith("env:")) {
-    return { rank: 0, text: `environment variable ${source.slice("env:".length)}` };
+  if (source.startsWith("credential-store:")) {
+    return { rank: 0, environment: false, text: "credential store" };
   }
-  if (source.startsWith("credential-store:")) return { rank: 1, text: "credential store" };
-  return { rank: 2, text: `Copilot's sign-in file ${source}` };
+  if (source.startsWith("env:")) {
+    const text = `environment variable ${source.slice("env:".length)}`;
+    return { rank: 1, environment: true, text };
+  }
+  return { rank: 2, environment: false, text: `Copilot's sign-in file ${source}` };
 }
 
-/** The machine's GitHub accounts, each once; the first is the one Copilot signs in with. */
+/** The machine's GitHub accounts, each once; the first is the one the card names. */
 export function copilotAccounts(providers: readonly HarnessAccountProvider[]): CopilotAccount[] {
   const signIns = providers
     .filter((provider) => provider.id.startsWith(GITHUB_PREFIX))
-    .map((provider) => ({ login: loginOf(provider.label), ...sourceOf(provider.id) }))
-    .sort((a, b) => a.rank - b.rank);
+    .map((provider) => ({
+      login: loginOf(provider.label),
+      used: provider.auth_type.split(", ").includes(USED_BY_SESSIONS),
+      ...sourceOf(provider.id),
+    }))
+    .sort((a, b) => Number(b.used) - Number(a.used) || a.rank - b.rank);
   const accounts: CopilotAccount[] = [];
-  for (const { login, rank, text } of signIns) {
-    const known = login === null ? undefined : accounts.find((account) => account.login === login);
+  for (const { login, used, environment, text } of signIns) {
+    // GitHub logins ignore case.
+    const key = login?.toLowerCase();
+    const known = key
+      ? accounts.find((account) => account.login?.toLowerCase() === key)
+      : undefined;
     if (known) known.sources.push(text);
-    else accounts.push({ login, environment: rank === 0, sources: [text] });
+    else accounts.push({ login, environment, used, sources: [text] });
   }
-  return accounts;
+  // A sign-in file without a login is not one more account beside the others.
+  const identified = accounts.filter((account) => account.login !== null || account.environment);
+  return identified.length > 0 ? identified : accounts;
 }
 
 /** One account in the list of all of them, e.g. "octocat · credential store · used". */
-export function copilotAccountText(account: CopilotAccount, used: boolean): string {
+export function copilotAccountText(account: CopilotAccount): string {
   const name = account.login ?? (account.environment ? "GitHub token" : "GitHub account");
-  return `${name} · ${account.sources.join(", ")}${used ? " · used" : ""}`;
+  return `${name} · ${account.sources.join(", ")}${account.used ? " · used" : ""}`;
 }
 
 // The grid card's status line is one short label; a long login is cut to keep the title on one line.
 const CARD_LOGIN_MAX = 32;
 
 /**
- * The card's account line in parts: the account Copilot signs in with, all accounts, and the
+ * The card's account line in parts: the account it names, all accounts, and the
  * number of models of its own. An environment token is named by its kind; the list names its
  * variable. `undefined` when the machine has no sign-in: the status line says so.
  */
 export function copilotAccountLine(providers: readonly HarnessAccountProvider[]) {
   const accounts = copilotAccounts(providers);
   if (accounts.length === 0) return undefined;
-  const [used] = accounts;
-  let head = used.login ? `GitHub account ${shortLogin(used.login)}` : "GitHub account";
-  if (used.environment) head = "GitHub token from the environment";
+  const [named] = accounts;
+  let head = named.login ? `GitHub account ${shortLogin(named.login)}` : "GitHub account";
+  if (named.environment) head = "GitHub token from the environment";
   const count = providers.filter((provider) => !provider.id.startsWith(GITHUB_PREFIX)).length;
   const models = count > 0 ? ` (${count} ${count === 1 ? "model" : "models"} of its own)` : "";
   return { head, accounts, models };
@@ -210,8 +228,7 @@ export function copilotCredentialCopy(
   }
   const accounts = copilotAccounts(providers);
   const signedIn = accounts.length > 0;
-  const others =
-    accounts.length > 1 ? accounts.map((item, index) => copilotAccountText(item, index === 0)) : [];
+  const others = accounts.length > 1 ? accounts.map(copilotAccountText) : [];
   const ownModels = copilotOwnModels(providers);
   return {
     label,

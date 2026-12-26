@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { HarnessAccountProvider } from "@/hooks/useHosts";
@@ -13,28 +13,36 @@ import {
 /** "+N more" and, on hover, focus or tap, every account with where its sign-in is. */
 function MoreAccounts({ accounts }: { accounts: readonly CopilotAccount[] }) {
   const [open, setOpen] = useState(false);
+  // Set when a tap or pen press finds the list open: that click closes it.
+  const closingTap = useRef(false);
+  const more = accounts.length - 1;
   return (
     <Tooltip open={open} onOpenChange={setOpen}>
       <TooltipTrigger asChild>
         <button
           type="button"
           className="rounded-sm underline decoration-dotted underline-offset-2 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
-          // A tap opens the list, not the page of the card around it; preventing the default
-          // also keeps the tooltip from closing on the click.
+          aria-label={`+${more} more ${more === 1 ? "account" : "accounts"}`}
+          onPointerDown={(event) => {
+            closingTap.current = open && event.pointerType !== "mouse";
+          }}
+          // A tap opens or closes the list, not the page of the card around it; preventing the
+          // default also keeps the tooltip from closing on a mouse or keyboard click.
           onClick={(event) => {
             event.preventDefault();
             event.stopPropagation();
-            setOpen(true);
+            setOpen(!closingTap.current);
+            closingTap.current = false;
           }}
         >
-          +{accounts.length - 1} more
+          +{more} more
         </button>
       </TooltipTrigger>
       {/* A portal's clicks still reach the card's link. */}
       <TooltipContent onClick={(event) => event.stopPropagation()}>
         <ul className="flex flex-col gap-1">
-          {accounts.map((account, index) => {
-            const text = copilotAccountText(account, index === 0);
+          {accounts.map((account) => {
+            const text = copilotAccountText(account);
             return <li key={text}>{text}</li>;
           })}
         </ul>

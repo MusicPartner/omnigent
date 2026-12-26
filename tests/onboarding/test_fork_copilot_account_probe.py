@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 from omnigent._fork import copilot_account_probe as probe
+from omnigent.harness_accounts import normalize_harness_accounts
 from omnigent.onboarding import harness_accounts
 
 SECRET_TOKEN = "gho_example_oauth_value_0001"
@@ -31,6 +32,17 @@ def _sign_in_dir(xdg_home: Path) -> Path:
 
 def _no_store(_name_filter: str) -> list[str]:
     return []
+
+
+@pytest.fixture(autouse=True)
+def _own_copilot_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test reads the ``config.json`` of the person running the tests."""
+    monkeypatch.setenv("COPILOT_HOME", str(tmp_path / "copilot-home"))
+
+
+def _used(providers: list[dict[str, str]]) -> list[str]:
+    """The ids of the rows marked as the ones sessions sign in with."""
+    return [row["id"] for row in providers if "used by sessions" in row["auth_type"].split(", ")]
 
 
 def _account(
@@ -182,22 +194,103 @@ def test_credential_store_sign_ins_are_named_and_marked_as_not_for_passthrough(
     ]
 
 
-def test_the_account_the_cli_used_last_is_listed_first(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _write_json(tmp_path / "config.json", {"lastLoggedInUser": {"login": "other-user"}})
-    monkeypatch.setenv("COPILOT_HOME", str(tmp_path))
-    targets = [
-        "https://github.com:octo-cat.copilot-cli",
-        "https://github.com:other-user.copilot-cli",
-    ]
+_TWO_LOGINS = [
+    "https://github.com:octo-cat.copilot-cli",
+    "https://github.com:Other-User.copilot-cli",
+]
 
-    providers = _account(environ={}, home=tmp_path, list_targets=lambda _filter: targets)
 
-    assert [row["label"] for row in providers["providers"]] == [
-        "GitHub account other-user",
+def _two_logins(_name_filter: str) -> list[str]:
+    return _TWO_LOGINS
+
+
+def _last_used(tmp_path: Path, login: str) -> None:
+    home = tmp_path / "copilot-home"
+    home.mkdir(exist_ok=True)
+    _write_json(home / "config.json", {"lastLoggedInUser": {"login": login}})
+
+
+def test_the_account_the_cli_used_last_is_listed_first_and_marked(tmp_path: Path) -> None:
+    _last_used(tmp_path, "other-user")
+
+    providers = _account(environ={}, home=tmp_path, list_targets=_two_logins)["providers"]
+
+    assert [row["label"] for row in providers] == [
+        "GitHub account Other-User",
         "GitHub account octo-cat",
     ]
+    assert _used(providers) == ["github:credential-store:Other-User"]
+
+
+@pytest.mark.parametrize("last_used", [None, "someone-else"])
+def test_no_row_is_marked_when_the_used_account_is_unknown(
+    tmp_path: Path, last_used: str | None
+) -> None:
+    xdg = tmp_path / "xdg"
+    _write_json(
+        _sign_in_dir(xdg) / "apps.json",
+        {"github.com:Iv1.example": {"user": "octo-cat", "oauth_token": SECRET_TOKEN}},
+    )
+    if last_used:
+        _last_used(tmp_path, last_used)
+
+    providers = _account(
+        environ={"XDG_CONFIG_HOME": str(xdg)}, home=tmp_path, list_targets=_two_logins
+    )["providers"]
+
+    assert len(providers) == 3
+    assert _used(providers) == []
+
+
+def test_a_token_variable_is_marked_instead_of_the_last_used_login(tmp_path: Path) -> None:
+    _last_used(tmp_path, "octo-cat")
+
+    providers = _account(
+        environ={"GH_TOKEN": SECRET_ENV_TOKEN}, home=tmp_path, list_targets=_two_logins
+    )["providers"]
+
+    assert _used(providers) == ["github:env:GH_TOKEN"]
+
+
+def test_the_mark_survives_the_server_side_normalization(tmp_path: Path) -> None:
+    _last_used(tmp_path, "octo-cat")
+    account = _account(environ={}, home=tmp_path, list_targets=_two_logins)
+
+    stored = normalize_harness_accounts({"copilot": account})
+
+    assert _used(stored["copilot"]["providers"]) == ["github:credential-store:octo-cat"]
+
+
+@pytest.mark.parametrize(
+    ("passthrough", "used"),
+    [
+        (None, ["github:credential-store:octo-cat"]),
+        ("GH_TOKEN", ["github:env:GH_TOKEN"]),
+    ],
+)
+def test_token_variables_are_read_from_the_environment_sessions_get(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, passthrough: str | None, used: list[str]
+) -> None:
+    _last_used(tmp_path, "octo-cat")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
+    for name in (
+        "COPILOT_GITHUB_TOKEN",
+        "GITHUB_TOKEN",
+        "COPILOT_PROVIDERS_CONFIG",
+        "COPILOT_PROVIDER_BASE_URL",
+        "OMNIGENT_RUNNER_ENV_PASSTHROUGH",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("GH_TOKEN", SECRET_ENV_TOKEN)
+    if passthrough:
+        monkeypatch.setenv("OMNIGENT_RUNNER_ENV_PASSTHROUGH", passthrough)
+
+    providers = probe.copilot_account(home=tmp_path, list_targets=_two_logins)["providers"]
+
+    assert _used(providers) == used
+    assert any(row["id"] == "github:env:GH_TOKEN" for row in providers) is bool(passthrough)
+    assert SECRET_ENV_TOKEN not in json.dumps(providers)
 
 
 def test_a_credential_store_error_reads_as_no_sign_in(tmp_path: Path) -> None:
@@ -221,7 +314,7 @@ def test_environment_token_is_flagged_and_the_first_variable_wins(tmp_path: Path
         {
             "id": "github:env:GH_TOKEN",
             "label": "GitHub sign-in (GH_TOKEN)",
-            "auth_type": "environment, passthrough cannot use it",
+            "auth_type": "environment, passthrough cannot use it, used by sessions",
         }
     ]
 

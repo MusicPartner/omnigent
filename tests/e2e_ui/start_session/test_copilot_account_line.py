@@ -15,16 +15,20 @@ _HOST_ID = "host_copilot"
 _HARNESSES = ("copilot-native", "copilot", "acp:copilot-cli")
 
 
-def _sign_in(source: str, login: str) -> dict[str, str]:
-    return {"id": f"github:{source}", "label": f"GitHub account {login}", "auth_type": source}
+def _sign_in(source: str, login: str, *marks: str) -> dict[str, str]:
+    return {
+        "id": f"github:{source}",
+        "label": f"GitHub account {login}",
+        "auth_type": ", ".join([source, *marks]),
+    }
 
 
-# The host lists the account the Copilot CLI used last first among its credential-store entries.
+# The host marks the account its sessions sign in with.
 _ACCOUNT = {
     "kind": "providers",
     "providers": [
         _sign_in("apps.json", "example-user"),
-        _sign_in("credential-store:second-login", "second-login"),
+        _sign_in("credential-store:second-login", "second-login", "used by sessions"),
         _sign_in("credential-store:example-user", "example-user"),
     ],
 }
@@ -83,7 +87,7 @@ def test_copilot_card_names_one_account_and_lists_both(
     expect(card).not_to_contain_text("example-user")
 
     # The click opens the list and stays on the grid, though the line sits in the card's link.
-    card.get_by_role("button", name="+1 more").click()
+    card.get_by_role("button", name="+1 more account").click()
     expect(page.get_by_role("tooltip").get_by_role("listitem")).to_have_text(
         [
             "second-login · credential store · used",

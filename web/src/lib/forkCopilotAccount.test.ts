@@ -29,6 +29,11 @@ const ENV_SIGN_IN = {
   label: "GitHub sign-in (GH_TOKEN)",
   auth_type: "environment, passthrough cannot use it",
 };
+// The row the host marks as the one its sessions sign in with.
+function used<Row extends { auth_type: string }>(row: Row): Row {
+  return { ...row, auth_type: `${row.auth_type}, used by sessions` };
+}
+
 const LOCAL_MODEL = {
   id: "byok:Local model",
   label: "Local model · openai · localhost",
@@ -77,16 +82,33 @@ describe("copilotCardLabel", () => {
     auth_type: "credential store, passthrough cannot use it",
   });
 
-  it("names the sign-in the Copilot program uses, not the sign-in file's", () => {
-    // One login in two places, another only in the credential store, which the host lists first.
-    const rows = [APPS_SIGN_IN, store("second-login"), store("example-user")];
+  it("names the marked sign-in wherever the host lists it", () => {
+    const rows = [APPS_SIGN_IN, store("example-user"), used(store("second-login"))];
     expect(copilotCardLabel(rows)).toBe("GitHub account second-login +1 more");
   });
 
-  it("puts an environment token before the signed-in account", () => {
-    expect(copilotCardLabel([APPS_SIGN_IN, STORE_SIGN_IN, ENV_SIGN_IN])).toBe(
+  it("names a marked environment token before the signed-in account", () => {
+    expect(copilotCardLabel([APPS_SIGN_IN, STORE_SIGN_IN, used(ENV_SIGN_IN)])).toBe(
       "GitHub token from the environment +1 more",
     );
+  });
+
+  it("names a credential-store login before an unmarked environment token or sign-in file", () => {
+    expect(copilotCardLabel([APPS_SIGN_IN, ENV_SIGN_IN, store("second-login")])).toBe(
+      "GitHub account second-login +2 more",
+    );
+  });
+
+  it("counts one login in another case once", () => {
+    expect(copilotCardLabel([APPS_SIGN_IN, store("Example-User")])).toBe(
+      "GitHub account Example-User",
+    );
+  });
+
+  it("does not count a sign-in file without a login beside another account", () => {
+    const unnamed = { ...APPS_SIGN_IN, label: "GitHub sign-in" };
+    expect(copilotCardLabel([unnamed, STORE_SIGN_IN])).toBe("GitHub account example-user");
+    expect(copilotCardLabel([unnamed, ENV_SIGN_IN])).toBe("GitHub token from the environment");
   });
 
   it("shows no count when every sign-in row is the same login", () => {
@@ -134,12 +156,12 @@ describe("copilotAccounts", () => {
   it.each([
     [
       "one login in two places",
-      [APPS_SIGN_IN, STORE_SIGN_IN],
+      [APPS_SIGN_IN, used(STORE_SIGN_IN)],
       ["example-user · credential store, Copilot's sign-in file apps.json · used"],
     ],
     [
       "two logins and an environment token",
-      [APPS_SIGN_IN, { ...STORE_SIGN_IN, label: "GitHub account second-login" }, ENV_SIGN_IN],
+      [APPS_SIGN_IN, { ...STORE_SIGN_IN, label: "GitHub account second-login" }, used(ENV_SIGN_IN)],
       [
         "GitHub token · environment variable GH_TOKEN · used",
         "second-login · credential store",
@@ -149,13 +171,16 @@ describe("copilotAccounts", () => {
     [
       "a sign-in file without a login",
       [{ ...APPS_SIGN_IN, label: "GitHub sign-in" }],
-      ["GitHub account · Copilot's sign-in file apps.json · used"],
+      ["GitHub account · Copilot's sign-in file apps.json"],
+    ],
+    [
+      "rows without a mark",
+      [APPS_SIGN_IN, { ...STORE_SIGN_IN, label: "GitHub account second-login" }],
+      ["second-login · credential store", "example-user · Copilot's sign-in file apps.json"],
     ],
     ["own models only", [LOCAL_MODEL], []],
   ])("lists each account once for %s", (_case, rows, lines) => {
-    expect(
-      copilotAccounts(rows).map((item, index) => copilotAccountText(item, index === 0)),
-    ).toEqual(lines);
+    expect(copilotAccounts(rows).map(copilotAccountText)).toEqual(lines);
   });
 });
 
@@ -226,7 +251,7 @@ describe("copilotCredentialCopy", () => {
   });
 
   it("lists every account beneath the one in use", () => {
-    const second = { ...STORE_SIGN_IN, label: "GitHub account second-login" };
+    const second = used({ ...STORE_SIGN_IN, label: "GitHub account second-login" });
     const copy = copilotCredentialCopy(providers(APPS_SIGN_IN, second), "my-laptop");
     expect(copy.description).toBe("Signed in to GitHub as second-login (credential store).");
     expect(copy.details).toEqual([
