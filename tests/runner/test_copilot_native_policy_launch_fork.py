@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, Mock
 import httpx
 import pytest
 
+from omnigent._fork.copilot_native_open_calls import no_question_can_come
 from omnigent.errors import OmnigentError
 from omnigent.harnesses.claude_native import bridge as relay_bridge
 from omnigent.harnesses.copilot_native import bridge, main
@@ -137,6 +138,9 @@ async def test_copilot_starts_with_working_hooks(launch: _Launch) -> None:
     # Without a folder, a resumed session would open where it was last.
     assert spec.args[-2:] == ["-C", str(launch.workspace)]
     assert spec.env[_ALLOW_LOCAL_HOOKS] == "1"
+    # A message sent during a turn needs Copilot's list of queued messages, and known calls.
+    assert spec.env["COPILOT_CLI_ENABLED_FEATURE_FLAGS"].endswith("QUEUE_MANAGER")
+    assert no_question_can_come(bridge.bridge_dir_for_session_id(_SESSION_ID), 0.0)
 
 
 async def test_nothing_can_take_the_permission_for_local_hooks_away(

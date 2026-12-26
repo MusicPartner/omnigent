@@ -5,8 +5,9 @@ tools. A server named ``omnigent__<name>``, which a project's files can bring, g
 too. The relay's file in the bridge folder lists the tools Omnigent offers in this session;
 without it every call goes to the policies.
 
-Codex does not tell its hook which server a tool belongs to, so there another server's tool
-with exactly the full name of one of Omnigent's is still spared.
+Codex does not tell its hook which server a tool belongs to, so there another server could still
+give a tool exactly the full name of one of Omnigent's; ``omnigent_server_names`` leaves such a
+server out of the session.
 """
 
 from __future__ import annotations
@@ -26,7 +27,7 @@ _PREFIX = "mcp__omnigent__"
 _HOOKS = ("omnigent.harnesses.claude_native.hook", "omnigent.harnesses.codex_native.hook")
 
 
-class _ForeignTool(str):
+class ForeignTool(str):
     """The name of a tool under Omnigent's prefix that is not Omnigent's."""
 
     def startswith(self, *_args: object) -> bool:
@@ -55,7 +56,7 @@ def _judged(payload: dict[str, Any], tools: Callable[[], Iterable[str]]) -> dict
     name = payload.get("tool_name")
     if not isinstance(name, str) or not name.startswith(_PREFIX) or _is_own(payload, tools()):
         return payload
-    return {**payload, "tool_name": _ForeignTool(name)}
+    return {**payload, "tool_name": ForeignTool(name)}
 
 
 def _offered(bridge_dir: Path) -> Iterable[str]:
