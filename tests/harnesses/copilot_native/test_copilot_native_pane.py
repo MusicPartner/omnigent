@@ -103,7 +103,12 @@ _ASK_USER_FORM = f"""\
 ╰{_RULE}╯"""
 # What a person's own status line can add under Copilot's, or under a question.
 _OWN_LINES = f"╭─ main │ b\n{_RULE}\nx"
-_STOPPABLE = ("own-line-turn", "question-own-line", "question-own-line-with-a-rule")
+_STOPPABLE = (
+    "own-line-turn",
+    "question-own-line",
+    "question-own-line-with-a-rule",
+    "question-hint-broken-behind-esc",
+)
 # A full-screen picker: a rule above its key hints, but no composer.
 _PICKER = (
     f" Select a model\n ❯ gpt-4.1\n{_RULE}\n ↑/↓ to navigate · enter to select · esc to cancel"
@@ -542,6 +547,13 @@ def test_a_captured_screen_is_read(pane: str, text: str | None, has_the_keys: bo
         assert composer is not None
         assert (composer.text, composer.has_the_keys) == (text, has_the_keys)
         assert copilot_native_pane._turn_open(pane) == ("Working" in pane)
+
+
+def test_a_blank_line_beside_the_sidebar_is_no_edge() -> None:
+    pane = _composer(_DRAFT_STATUS, draft="one\n\ntwo", edge=_RULE)
+    composer = copilot_native_pane._composer(_beside_a_sidebar(pane, 36, " " * 36 + "│ gpt-4.1"))
+    assert composer is not None
+    assert composer.text == "one\n\ntwo"
 
 
 def test_a_message_arrives_in_a_composer_drawn_in_an_unknown_form(

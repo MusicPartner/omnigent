@@ -24,7 +24,7 @@ from omnigent._fork.patches import Patch, register, replaces_upstream
 _BRIDGE = "omnigent.harnesses.copilot_native.bridge"
 _INTERRUPT_HINT = "ctrl+c interrupt"
 # A narrow terminal breaks the line inside this hint, at the border of the question.
-_QUESTION_HINT = re.compile(r"esc(?: to)?[\s│┃]+cancel")
+_QUESTION_HINT = re.compile(r"esc[\s│┃]+(?:to[\s│┃]+)?cancel")
 _TRUST_TITLE = "Confirm folder trust"
 _STOP_CONFIRM_S = 2.0
 _TURN_OPENS_S = 5.0
@@ -116,9 +116,9 @@ def _block_text(above: list[str]) -> str | None:
 def _plain_text(above: list[str]) -> str | None:
     text: list[str] = []
     for line in reversed(above):
-        if _PLAIN_EDGE.fullmatch(line):
+        if re.fullmatch("─{3,}", line):
             # The first line starts with the mark of the mode: "!" in shell mode.
-            if text and text[-1][0] in "❯!":
+            if text and text[-1].startswith(("❯", "!")):
                 text[-1] = text[-1][1:]
                 return "\n".join(line.strip() for line in reversed(text)).strip()
             break

@@ -165,6 +165,16 @@ x
         "a\n────────",
         True,
     ),
+    "typed-border-and-rule": (
+        """\
+─{120}
+❯ a│─────
+─{120}
+ Interactive · Manual Approval · @ files/sessions · # issues {52}gpt-4.1
+""",
+        "a│─────",
+        True,
+    ),
     "question": (
         """\
 │   3. No, and tell Copilot what to do differently (Esc to stop) {35}│
@@ -220,6 +230,36 @@ x
 ╭─ main │ b
 ─{6}
 x
+""",
+        None,
+        False,
+    ),
+    "question-hint-broken-behind-esc": (
+        """\
+│   2. No, and tell Copilot what to do {6}│
+│   differently (Esc to stop) {15}│
+│ {43}│
+│ ↑/↓ to navigate · enter to select · esc   │
+│ to cancel {33}│
+╰─{43}╯
+""",
+        None,
+        False,
+    ),
+    "agent-list-beside-the-sidebar-own-lines": (
+        """\
+ {36}│─{83}
+ {36}│
+ {36}│ Custom Agents
+ {36}│
+ {36}│ No custom agents found in this workspace yet.
+ {36}│
+ {36}│
+ {36}│ n new agent · ? learn more · esc cancel
+ {36}│
+ {36}│─{83}
+ {36}│LINE one
+ {36}│LINE two
 """,
         None,
         False,
