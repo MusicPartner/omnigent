@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any
 
 from omnigent import _platform
 from omnigent._platform import resolve_cli_binary
+from omnigent.acp_builtin_agents import COPILOT_CLI
 from omnigent.harness_availability import HARNESS_BINARY_MISSING
 from omnigent.harness_install_spec import HarnessInstallSpec
 from omnigent.onboarding.copilot_auth import copilot_install_command, copilot_sdk_installed
@@ -39,10 +40,10 @@ if TYPE_CHECKING:
 
 # Harness ids and install keys. ``copilot`` is also the SDK key in harness_install.
 COPILOT_SDK_KEY = "copilot"
-COPILOT_CLI_KEY = "acp:copilot-cli"
-COPILOT_CLI_SLUG = COPILOT_CLI_KEY.removeprefix("acp:")
+COPILOT_CLI_SLUG = COPILOT_CLI.slug
+COPILOT_CLI_KEY = f"acp:{COPILOT_CLI_SLUG}"
 
-_COPILOT_CLI_BINARY = "copilot"
+_COPILOT_CLI_BINARY = COPILOT_CLI.program
 _COPILOT_CLI_WINGET_ID = "GitHub.Copilot"
 _COPILOT_CLI_MANUAL_HINT = (
     "install the GitHub Copilot CLI from https://github.com/github/copilot-cli"
@@ -158,7 +159,7 @@ def default_copilot_cli_agent() -> AcpAgentEntry | None:
     return AcpAgentEntry(
         slug=COPILOT_CLI_SLUG,
         name="Copilot-ACP",
-        command=shell_join([path, "--acp"]),
+        command=shell_join([path, *COPILOT_CLI.args]),
         workspace_file_mentions=True,
     )
 

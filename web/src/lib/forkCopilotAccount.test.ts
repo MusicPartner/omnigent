@@ -41,6 +41,8 @@ describe("isCopilotAccountHarness", () => {
   it("covers the Copilot SDK and the Copilot CLI only", () => {
     expect(isCopilotAccountHarness("copilot")).toBe(true);
     expect(isCopilotAccountHarness("acp:copilot-cli")).toBe(true);
+    expect(isCopilotAccountHarness("acp:copilot-cli--review")).toBe(true);
+    expect(isCopilotAccountHarness("acp:copilot-client")).toBe(false);
     expect(isCopilotAccountHarness("claude-native")).toBe(false);
     expect(isCopilotAccountHarness("grok")).toBe(false);
   });

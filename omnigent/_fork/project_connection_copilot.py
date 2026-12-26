@@ -16,13 +16,13 @@ import httpx
 
 from omnigent._fork.copilot_native_launch import HARNESS
 from omnigent._fork.project_connection_runner import server_may_have_connections
+from omnigent.inner.copilot_provider import found_flag
 from omnigent.model_routes import PreparedRoute
 from omnigent.project_connections import (
     _REFUSED_FLAGS,
     MANAGED_CONNECTION_LABEL_KEY,
     PROJECT_CONNECTION_LABEL_KEY,
     ProjectConnectionError,
-    _found_flag,
     connections_from_config,
     require_applicable_connection,
     split_routing_label,
@@ -65,7 +65,7 @@ async def native_copilot_route(
     filed = session.get("project_id") or session.get("parent_session_id")
     if (
         filed
-        and (not routed or _found_flag(launch_args, _REFUSED_FLAGS[_FAMILY]))
+        and (not routed or found_flag(launch_args, _REFUSED_FLAGS[_FAMILY]))
         and await server_may_have_connections(server_client)
     ):
         try:

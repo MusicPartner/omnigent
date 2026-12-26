@@ -139,6 +139,27 @@ const CLI_ONLY: Host = {
   configured_harnesses: { "acp:copilot-cli": true },
 };
 
+it("shows three Copilots, and a fourth only for an entry with other arguments", () => {
+  const configured = { "copilot-native": true, copilot: true, "acp:copilot-cli": true };
+  hosts = [{ ...CLI_ONLY, configured_harnesses: configured }];
+  renderAt("/settings/harnesses");
+  const cards = () =>
+    screen.getAllByTestId(/^harness-card-.*copilot/).map((card) => card.dataset.testid);
+  const three = [
+    "harness-card-copilot-native",
+    "harness-card-copilot",
+    "harness-card-acp:copilot-cli",
+  ];
+  expect(cards()).toEqual(three);
+
+  cleanup();
+  hosts = [
+    { ...CLI_ONLY, configured_harnesses: { ...configured, "acp:copilot-cli--review": true } },
+  ];
+  renderAt("/settings/harnesses");
+  expect(cards()).toEqual([...three, "harness-card-acp:copilot-cli--review"]);
+});
+
 describe("Copilot SDK page", () => {
   it("lists its MCP servers, skills and plugins, read-only, from the Copilot configuration", () => {
     hosts = [SDK_ONLY];

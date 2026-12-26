@@ -4,6 +4,11 @@ Claude consults ``can_use_tool`` last: an allow rule in a settings file, the per
 or auto mode's safety check settles a call before it, unseen by the policies. A
 ``PreToolUse`` hook runs first and for every call. Upstream has one for Bash and one for
 ``AskUserQuestion``; this one covers the rest, such as a person's own MCP servers, the same way.
+
+Upstream spares every name under Omnigent's prefix, because the dispatch path judges Omnigent's
+own tools. A server named ``omnigent__<name>``, which a project's ``.mcp.json`` can bring, gets
+such names too, so only the names Omnigent registers are spared. For a name both have, Claude
+calls Omnigent's.
 """
 
 from __future__ import annotations
@@ -11,7 +16,8 @@ from __future__ import annotations
 import functools
 import json
 import logging
-from collections.abc import Awaitable, Callable
+import re
+from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
 from omnigent._fork.patches import Patch, register
@@ -21,6 +27,14 @@ _logger = logging.getLogger(__name__)
 _EXECUTOR = "omnigent.inner.claude_sdk_executor"
 # Upstream's own hooks ask the policies about these.
 _HOOKED_UPSTREAM = frozenset({"Bash", "AskUserQuestion"})
+
+
+class _ForeignTool(str):
+    """The name of a tool under Omnigent's prefix that is not Omnigent's."""
+
+    def startswith(self, *_args: object) -> bool:
+        """Fail upstream's prefix test, the only one made on the name before the policies."""
+        return False
 
 
 def _verdicts(executor: Any) -> tuple[Any, Any]:
@@ -114,6 +128,38 @@ def _reusing_verdict(
     return gate
 
 
+def _noting_own_tools(
+    original: Callable[..., AsyncIterator[Any]], _module: Any
+) -> Callable[..., AsyncIterator[Any]]:
+    """Remember the tools each turn registers; a client keeps those of the turn it started in."""
+
+    @functools.wraps(original)
+    def run_turn(self: Any, messages: Any, tools: Any, *args: Any, **kwargs: Any) -> Any:
+        own = vars(self).setdefault("_fork_own_tools", set())
+        # Claude replaces the characters it does not accept in a tool name.
+        own.update(
+            "mcp__omnigent__" + re.sub(r"[^a-zA-Z0-9_-]", "_", str(tool.get("name")))
+            for tool in tools
+        )
+        return original(self, messages, tools, *args, **kwargs)
+
+    return run_turn
+
+
+def _sparing_own_tools_only(
+    original: Callable[..., Awaitable[object]], _module: Any
+) -> Callable[..., Awaitable[object]]:
+    @functools.wraps(original)
+    async def evaluate(self: Any, tool_name: str, tool_input: Any, **kwargs: Any) -> object:
+        # No turn yet means no CLI whose call this could be.
+        own = getattr(self, "_fork_own_tools", None)
+        if own is not None and tool_name not in own:
+            tool_name = _ForeignTool(tool_name)
+        return await original(self, tool_name, tool_input, **kwargs)
+
+    return evaluate
+
+
 register(
     Patch(
         _EXECUTOR,
@@ -131,5 +177,23 @@ register(
         _reusing_verdict,
         "9fa490207f46dc92",
         "judge a call once when Claude also asks for permission",
+    )
+)
+register(
+    Patch(
+        _EXECUTOR,
+        "ClaudeSDKExecutor.run_turn",
+        _noting_own_tools,
+        "109adfb82d7e6957",
+        "know the exact names of Omnigent's own tools",
+    )
+)
+register(
+    Patch(
+        _EXECUTOR,
+        "ClaudeSDKExecutor._evaluate_tool_call_policy",
+        _sparing_own_tools_only,
+        "164b77f0199331a3",
+        "judge another server's tools that carry Omnigent's name prefix",
     )
 )
