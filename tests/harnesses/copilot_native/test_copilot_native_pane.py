@@ -418,6 +418,16 @@ def test_a_control_character_does_not_hide_a_shell_command(
     assert [text.rstrip("\n") for text in cli.sent] == ["\u200b !whoami"]
 
 
+@pytest.mark.parametrize("content", ["/autopilot on", " \n/AUTOPILOT fix the bug"])
+def test_a_command_with_a_question_only_the_terminal_shows_is_not_sent(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch, content: str
+) -> None:
+    cli = _connect(monkeypatch, _IDLE)
+    with pytest.raises(RuntimeError, match=r"was not sent: /autopilot .* Type it there"):
+        bridge.inject_user_message(bridge_dir, content=content)
+    assert cli.sent == []
+
+
 # Captured from Copilot 1.0.129: columns, status line, and whether shell mode is on.
 _SCREENS = [
     (45, "Shell · Manual Approval  · esc exit gpt-4.1", True),

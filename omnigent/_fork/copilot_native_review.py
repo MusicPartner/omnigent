@@ -3,6 +3,10 @@
 In the assisted mode Copilot's own review comes after the ``permissionRequest`` hook, and what it
 does not clear becomes a question in the terminal. A finished plan is one too. Both get a web
 card; its answer is a key press, as for the other terminals that ask only on their screen.
+
+The agent writes part of that screen: a file, a command, a path, a plan. So the screen never
+chooses the key, it can only hold one back. Escape refuses every question, and in each question
+that is approved here the first row is "Yes", for this one time.
 """
 
 from __future__ import annotations
@@ -30,9 +34,17 @@ _POLL_S = 0.5
 _REVIEW_S = 180.0
 _KEY_S = 10.0
 _NEEDLE_CHARS = 60
-# Never the row that goes on in autopilot: the person chose the mode at the start.
-_ACCEPT_PLAN = r"(\d)\. Accept plan and continue in Interactive"
-_YES, _NO = r"(\d)\. Yes\s*[│┃]", r"(\d)\. No\b"
+_FIRST_ROW, _REFUSE = "1", "Escape"
+# Copilot takes no "Yes" to a long command before its end was on the screen.
+_MORE_TO_VIEW = re.compile(r"pgdn/spacetoviewbeforeapproving|view\d+moretoapprove")
+_PAGES = ("NPage",) * 5
+# The marked row, without its blanks. "Yes, and ..." is never the first one.
+_YES = re.compile(r"1\.Yes(?!,)")
+_ACCEPT_PLAN = re.compile(r"1\.AcceptplanandcontinueinInteractive")
+# The questions whose first row is "Yes". The others, as those of extensions, are only refused.
+_APPROVABLE = frozenset({"commands", "write", "mcp", "path", "url"})
+# Copilot shows the questions of tools first, then these; those of one kind in the log's order.
+_SHOWN_LATER = {"hook": 1, "path": 2, "url": 3}
 
 
 def _compact(text: str) -> str:
@@ -40,22 +52,38 @@ def _compact(text: str) -> str:
     return re.sub(r"[\s│┃]+", "", text)
 
 
-def _press(bridge_dir: Path, row: str, shown: str = "") -> bool:
-    """Press the number of *row* once the screen has it, under a question that shows *shown*."""
+def _press_first_row(
+    bridge_dir: Path, row: re.Pattern[str], subject: str, ready: Callable[[], bool]
+) -> bool:
+    """Press ``1`` once Copilot marks *row* in the question on *subject*; tell whether it did."""
+    start, end = _compact(subject)[:_NEEDLE_CHARS], _compact(subject)[-_NEEDLE_CHARS:]
     deadline = time.monotonic() + _KEY_S
     while time.monotonic() < deadline:
         pane = bridge.capture_copilot_pane(bridge_dir) or ""
-        found = re.search(row, pane)
-        if found and shown in _compact(pane):
-            bridge.send_copilot_pane_keys(bridge_dir, found[1])
-            return True
+        text = _compact(pane)
+        if row.match(_compact(pane.rpartition("❯")[2])) and _asks(pane) and ready():
+            if _MORE_TO_VIEW.search(text):
+                bridge.send_copilot_pane_keys(bridge_dir, *_PAGES)
+            elif start in text or end in text:
+                bridge.send_copilot_pane_keys(bridge_dir, _FIRST_ROW)
+                return True
         time.sleep(_POLL_S)
     return False
 
 
-def accept_plan(bridge_dir: Path) -> None:
-    """Accept the plan Copilot is about to show, and go on in its normal mode."""
-    threading.Thread(target=_press, args=(bridge_dir, _ACCEPT_PLAN), daemon=True).start()
+def _asks(pane: str) -> bool:
+    """Whether a question holds the screen, and not the chat, which can look like one."""
+    from omnigent._fork.copilot_native_pane import _question_open
+
+    return _question_open(pane, bridge)
+
+
+def interactive_plan(arguments: dict[str, Any]) -> dict[str, Any]:
+    """Return a plan's *arguments* so that the first row of its menu is the normal mode.
+
+    The agent could recommend autopilot there, but the person chose the mode at the start.
+    """
+    return {**arguments, "actions": ["interactive"], "recommendedAction": "interactive"}
 
 
 def _described(request: dict[str, Any]) -> tuple[dict[str, Any], str]:
@@ -99,6 +127,26 @@ class LeftoverQuestions:
         self._until = 0.0
         self._running = False
 
+    def accept_plan(self, events_file: Path) -> None:
+        """Accept the plan Copilot is about to show, and go on in its normal mode."""
+        start = events_file.stat().st_size
+        threading.Thread(target=self._accept_plan, args=(events_file, start), daemon=True).start()
+
+    def _accept_plan(self, events_file: Path, start: int) -> None:
+        bridge_dir = self._relay._bridge_dir
+        # The same key would approve a call that Copilot asks about at this moment.
+        if _press_first_row(
+            bridge_dir, _ACCEPT_PLAN, "", lambda: not _open_questions(events_file, start)
+        ):
+            return
+        # A person may have answered in the terminal, and Escape would stop the turn that runs.
+        if _asks(bridge.capture_copilot_pane(bridge_dir) or ""):
+            bridge.send_copilot_pane_keys(bridge_dir, _REFUSE)
+            self._tell(
+                "Your approval of the plan could not be passed on to GitHub Copilot's terminal, "
+                "so the turn was ended."
+            )
+
     def expect(self, events_file: Path) -> None:
         """Watch for a question, now that Copilot reviews a call."""
         with self._lock:
@@ -111,55 +159,95 @@ class LeftoverQuestions:
 
     def _watch(self, events_file: Path, start: int) -> None:
         while not self._relay._closed.is_set():
-            question = _first_open(events_file, start)
-            if question is not None:
+            questions = _open_questions(events_file, start)
+            if questions:
                 try:
-                    self._answer(question, events_file, start)
+                    self._answer(questions[0], events_file, start)
                 except Exception:
                     _logger.exception("copilot question could not be answered from the web")
-                    bridge.inject_interrupt(self._relay._bridge_dir)
             with self._lock:
-                if question is None and time.monotonic() >= self._until:
+                if not questions and time.monotonic() >= self._until:
                     self._running = False
                     return
             time.sleep(_POLL_S)
 
     def _answer(self, question: dict[str, Any], events_file: Path, start: int) -> None:
-        def gone() -> bool:
-            first = _first_open(events_file, start)
-            return first is None or first["requestId"] != question["requestId"]
+        bridge_dir, request_id = self._relay._bridge_dir, question["requestId"]
+
+        def on_screen() -> bool:
+            questions = _open_questions(events_file, start)
+            return bool(questions) and questions[0]["requestId"] == request_id
+
+        def outcome() -> str | None:
+            """Return how the question ended by Copilot's log, ``None`` when it stays open."""
+            deadline = time.monotonic() + _KEY_S
+            while time.monotonic() < deadline:
+                for record in log_records(events_file, start, _COMPLETED):
+                    if record["data"]["requestId"] == request_id:
+                        return str((record["data"].get("result") or {}).get("kind"))
+                time.sleep(_POLL_S)
+            return None
 
         # In autopilot Copilot refuses it at once by itself.
         time.sleep(_POLL_S)
-        if gone():
+        if not on_screen():
             return
         request, subject = _described(question["permissionRequest"])
-        approved, unanswered = self._ask(request, gone)
-        if gone():
+        try:
+            approved, unanswered = self._ask(request, lambda: not on_screen())
+        except Exception:
+            _logger.exception("copilot question could not be shown in the web")
+            approved, unanswered = False, "Its approval request could not be shown."
+        if approved:
+            passed_on = (
+                bool(subject.strip())
+                and _approvable(question)
+                and _press_first_row(bridge_dir, _YES, subject, on_screen)
+                and outcome() is not None
+            )
+            if passed_on:
+                return
+            unanswered = "The answer could not be passed on to its terminal."
+        # Answered in the terminal, or behind another question: that one gets its card first.
+        if not on_screen():
             return
-        shown = _compact(subject)[:_NEEDLE_CHARS]
-        pressed = bool(shown) and _press(self._relay._bridge_dir, _YES if approved else _NO, shown)
-        deadline = time.monotonic() + _KEY_S
-        while pressed and not gone() and time.monotonic() < deadline:
-            time.sleep(_POLL_S)
-        if not gone():
-            bridge.inject_interrupt(self._relay._bridge_dir)
-            unanswered = unanswered or "The answer could not be passed on to its terminal."
-        if unanswered:
+        bridge.send_copilot_pane_keys(bridge_dir, _REFUSE)
+        ended = outcome()
+        if ended is None:
+            bridge.inject_interrupt(bridge_dir)
+            ended = outcome()
+        refused = ended is not None and ended.startswith(("denied", "cancelled"))
+        if unanswered or not refused:
+            result = (
+                "The call did not run and the turn ended."
+                if refused
+                else "It is not known whether the call ran. Look at GitHub Copilot's terminal."
+            )
             self._tell(
-                f"GitHub Copilot's review did not clear a call ({subject}). {unanswered} The call "
-                "did not run and the turn ended."
+                f"GitHub Copilot's review did not clear a call ({subject}). "
+                f"{unanswered or 'You refused it.'} {result}"
             )
 
 
-def _first_open(events_file: Path, start: int) -> dict[str, Any] | None:
-    """Return the oldest unanswered question behind *start*: the one on the screen."""
+def _approvable(question: dict[str, Any]) -> bool:
+    """Whether the first row of *question* allows this one call and nothing else."""
+    request, prompt = question["permissionRequest"], question.get("promptRequest") or {}
+    # For a call that leaves the sandbox the first row can open a folder for good.
+    leaves_sandbox = request.get("requestSandboxBypass") or prompt.get("requestSandboxBypass")
+    return prompt.get("kind") in _APPROVABLE and not leaves_sandbox
+
+
+def _open_questions(events_file: Path, start: int) -> list[dict[str, Any]]:
+    """Return the unanswered questions behind *start*, the one on the screen first."""
     completed: set[str] = set()
-    oldest = None
+    questions: list[dict[str, Any]] = []
     for record in log_records(events_file, start, _REQUESTED, _COMPLETED):
         data = record["data"]
         if record["type"] == _COMPLETED:
             completed.add(data["requestId"])
         elif data["requestId"] not in completed:
-            oldest = data
-    return oldest
+            questions.insert(0, data)
+    return sorted(
+        questions,
+        key=lambda data: _SHOWN_LATER.get((data.get("promptRequest") or {}).get("kind", ""), 0),
+    )

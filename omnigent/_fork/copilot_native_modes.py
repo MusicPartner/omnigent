@@ -28,8 +28,10 @@ from omnigent._fork.copilot_native_launch import HARNESS, _not_supported
 if TYPE_CHECKING:
     from omnigent.inner.datamodel import TerminalEnvSpec
 
-# They would answer Copilot's questions, or take the place of its first input.
-_CONFLICTING = ("--allow-", "--yolo", "-i", "--interactive", "-p", "--prompt")
+# They would answer Copilot's questions or choose another mode.
+_OTHER_MODE = ("--allow-", "--yolo", "--autopilot", "--plan", "--mode=")
+# They would take the place of its first input.
+_OTHER_INPUT = ("-i", "--interactive", "-p", "--prompt")
 _CONFIRM_S = 90.0
 _POLL_S = 0.3
 # The first records are written while the first message is already on its way.
@@ -68,7 +70,9 @@ def with_modes(spec: TerminalEnvSpec, modes: Modes, version: str) -> TerminalEnv
 
     from omnigent.inner.copilot_cli_modes import _MIN_VERSION
 
-    if conflict := next((arg for arg in spec.args if arg.startswith(_CONFLICTING)), None):
+    # The "=" tells "--mode" from "--model".
+    conflicts = (arg for arg in spec.args if f"{arg}=".startswith(_OTHER_MODE + _OTHER_INPUT))
+    if conflict := next(conflicts, None):
         raise _not_supported(
             f"GitHub Copilot's argument {conflict} cannot be combined with the permission mode "
             "chosen for this session. Remove it, then start the session again."

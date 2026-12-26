@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from omnigent._fork.copilot_modes import prompt_head
 from omnigent._fork.copilot_native_state import PLAIN_TEXT_MARK
 from omnigent._fork.patches import Patch, register, replaces_upstream
 
@@ -207,6 +208,11 @@ def _mark_delivery(original: Callable[..., Any], module: Any) -> Any:
         if stop_before is None:
             stop_before = _last_stop(bridge_dir)
 
+        if prompt_head(content).startswith("/autopilot"):
+            raise RuntimeError(
+                "Your message was not sent: /autopilot asks a question that only Copilot's "
+                "terminal shows. Type it there, or choose Autopilot for a new session."
+            )
         if _ENDS_WITH_MENTION.search(content):
             content = content.rstrip() + " "
         if _NOT_FOR_THE_MODEL.match(content):
