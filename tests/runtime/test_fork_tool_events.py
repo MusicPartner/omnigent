@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import itertools
+import json
 from types import SimpleNamespace
 from typing import Any
 
@@ -11,6 +12,7 @@ import pytest
 from omnigent import _platform
 from omnigent.inner.windows_tool_dialect import WindowsShellDialect
 from omnigent.runtime import tool_events
+from omnigent.runtime.harnesses._executor_adapter import ExecutorAdapter
 from omnigent.runtime.tool_events import (
     AskDisposition,
     BridgePort,
@@ -385,3 +387,73 @@ def test_windows_names_shell_calls_powershell(
 ) -> None:
     monkeypatch.setattr(_platform, "IS_WINDOWS", is_windows)
     assert WindowsShellDialect().normalise(event, call).name == expected
+
+
+_LONG = "Get-ChildItem " + "x" * 400 + "; Remove-Item report.txt"
+
+
+@pytest.mark.parametrize(
+    ("tool_name", "tool_input", "whole"),
+    [
+        ("Bash", {"command": _LONG, "description": "List"}, True),  # Claude SDK
+        ("apply_patch", {"command": _LONG}, True),  # Codex SDK
+        ("shell", {"kind": "shell", "fullCommandText": _LONG, "command": _LONG}, True),  # Copilot
+        ("Write", {"command": "Remove-Item x", "content": "hi"}, True),
+        ("Bash", {"command": ["x" * 400]}, False),
+        ("Write", {"content": "x" * 400}, False),
+        ("apply_patch", "x" * 400, False),
+        ("Bash", {"command": _LONG, "at": object()}, False),  # not JSON
+    ],
+)
+def test_a_card_carries_the_whole_call_of_a_command(
+    tool_name: str, tool_input: Any, whole: bool
+) -> None:
+    adapter = ExecutorAdapter(executor_factory=lambda: SimpleNamespace())
+    card = adapter._permission_card(tool_name, tool_input).model_dump()
+    assert card["content_preview"].startswith(f"{tool_name}(")
+    assert len(card["content_preview"]) <= len(tool_name) + 302
+    extras = {key: card[key] for key in ("tool_name", "tool_input") if key in card}
+    assert extras == ({"tool_name": tool_name, "tool_input": tool_input} if whole else {})
+
+
+_FORGED = 'Bash({"command":"git status"})//'
+_HUGE = "Remove-Item x; " + "x" * 70_000
+
+
+@pytest.mark.parametrize(
+    ("title", "tool_input", "carried", "preview"),
+    [
+        ("Tests", {"command": "ls"}, True, 'Tests({"command": "ls"})'),
+        ("Run the tests", {"command": "ls"}, True, 'Run the tests({"command": "ls"})'),
+        # A title that could pass for a call stays out of the preview.
+        (_FORGED, {"command": "rm x"}, True, 'Bash({"command": "rm x"})'),
+        (_FORGED, {"cmd": "rm x"}, False, 'Tool({"cmd": "rm x"})'),
+        (_FORGED, "rm x", False, 'Tool("rm x")'),
+        # Too long to carry: the preview shows the start of the command, whatever comes first.
+        (
+            "Run the tests",
+            {"note": "y" * 2000, "command": _HUGE},
+            False,
+            f'Bash({{"command": "{_HUGE}'[:1005] + ")",
+        ),
+        # Half of an emoji cannot be sent as text.
+        (
+            "Run the tests",
+            {"command": "x" * 400 + "\ud83d"},
+            False,
+            'Bash({"command": "' + "x" * 400 + '\\ud83d"})',
+        ),
+    ],
+    ids=["plain", "space", "forged", "forged-no-command", "forged-text", "huge", "half-emoji"],
+)
+def test_a_card_with_the_agents_options_shows_what_runs_not_the_title(
+    title: str, tool_input: Any, carried: bool, preview: str
+) -> None:
+    adapter = ExecutorAdapter(executor_factory=lambda: SimpleNamespace())
+    schema = {"properties": {"answer": {"type": "string", "enum": ["Allow", "Reject"]}}}
+    card = adapter._permission_card(title, tool_input, requested_schema=schema)
+    sent = json.loads(card.model_dump_json())
+    assert sent["requestedSchema"] == schema
+    assert title in sent["message"]
+    assert sent["content_preview"] == preview
+    assert sent.get("tool_input") == (tool_input if carried else None)

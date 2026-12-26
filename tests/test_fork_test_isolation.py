@@ -9,6 +9,7 @@ import pytest
 from omnigent import cli, config
 from omnigent.host import identity
 from omnigent.inner import codex_executor
+from omnigent.onboarding import provider_config
 from omnigent.spec import skill_sources
 from tests import _fork_platform_markers as markers
 
@@ -71,6 +72,7 @@ def test_the_real_config_is_never_a_tests_config(
     monkeypatch.delenv("OMNIGENT_CONFIG_HOME", raising=False)
     assert cli._effective_global_config_path() == markers._SCRATCH_CONFIG
     assert config.global_config_path() == identity.global_config_path() == markers._SCRATCH_CONFIG
+    assert provider_config._config_path() == str(markers._SCRATCH_CONFIG)
 
     # A fake home set after omnigent was imported has its own config.
     monkeypatch.setattr(Path, "home", lambda: tmp_path)

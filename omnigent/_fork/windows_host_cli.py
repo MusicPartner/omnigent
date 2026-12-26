@@ -85,6 +85,12 @@ def _foreign_listener(original: Any, module: Any) -> Any:
     return windows_local_server.wrap_foreign_listener_check(module, original)
 
 
+def _listener_ownership(original: Any, module: Any) -> Any:
+    from omnigent.host import windows_local_server
+
+    return windows_local_server.wrap_listener_ownership(module, original)
+
+
 def _stop_server_and_daemon(original: Any, module: Any) -> Any:
     from omnigent.host import windows_local_server
 
@@ -191,6 +197,15 @@ register(
         _foreign_listener,
         "c87d9627b813c25a",
         "read the owner of a local server's listener on Windows",
+    )
+)
+register(
+    Patch(
+        _LOCAL_SERVER,
+        "_listener_ownership",
+        _listener_ownership,
+        "e5510075317b3229",
+        "do not reuse a recorded port that another Windows account listens on",
     )
 )
 register(

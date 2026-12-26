@@ -1,9 +1,70 @@
-"""Register the harnesses' tool vocabularies for :mod:`omnigent.runtime.tool_events`."""
+"""Register the harnesses' tool vocabularies for :mod:`omnigent.runtime.tool_events`.
+
+Also lets an approval card carry the whole command it asks about.
+"""
 
 from __future__ import annotations
 
+import functools
+import json
+from collections.abc import Callable
+from typing import Any
+
+from omnigent._fork.patches import Patch, register
 from omnigent.inner.tool_vocabularies import VOCABULARIES
 from omnigent.runtime.tool_events import register_vocabulary
 
+# Longest call, in characters of JSON, that a card carries whole.
+_MAX_WHOLE_CALL_CHARS = 64 * 1024
+# What a preview written here shows of a call.
+_PREVIEW_CHARS = 1000
+
 for _vocabulary in VOCABULARIES:
     register_vocabulary(_vocabulary)
+
+
+def _whole_command_card(original: Callable[..., Any], _module: Any) -> Callable[..., Any]:
+    """Send the input of a call with a command, so its card shows that command.
+
+    The web reads the command from the input, or else from a ``Bash(...)`` preview. An ACP
+    agent writes the tool name itself, so a name that could pass for a call is left out of
+    the preview; the card's message still shows it.
+    """
+
+    @functools.wraps(original)
+    def _permission_card(
+        self: Any, tool_name: str, tool_input: dict[str, Any], **options: Any
+    ) -> Any:
+        card = original(self, tool_name, tool_input, **options)
+        # Codex may send a freeform tool's text instead of an object.
+        command = tool_input.get("command") if isinstance(tool_input, dict) else None
+        has_command = isinstance(command, str)
+        try:
+            # The command goes first, so that a cut preview still shows it.
+            whole = json.dumps(
+                {"command": command, **tool_input} if has_command else tool_input,
+                ensure_ascii=False,
+            )
+        except (TypeError, ValueError):
+            return card
+        # A lone surrogate cannot be sent as text, but its JSON escape can.
+        sent = whole.encode(errors="backslashreplace").decode()
+        fits = has_command and sent == whole and len(whole) <= _MAX_WHOLE_CALL_CHARS
+        update: dict[str, Any] = {"tool_name": tool_name, "tool_input": tool_input} if fits else {}
+        if "(" in tool_name or (has_command and not fits):
+            shown_as = "Bash" if has_command else "Tool"
+            update["content_preview"] = f"{shown_as}({sent[:_PREVIEW_CHARS]})"
+        return card.model_copy(update=update)
+
+    return _permission_card
+
+
+register(
+    Patch(
+        "omnigent.runtime.harnesses._executor_adapter",
+        "ExecutorAdapter._permission_card",
+        _whole_command_card,
+        "1a1d7f22f9d8156b",
+        "show a person the whole command they approve",
+    )
+)
