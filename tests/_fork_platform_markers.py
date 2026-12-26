@@ -11,13 +11,14 @@ import contextlib
 import functools
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
 import types
-from collections.abc import Generator, Iterator
+from collections.abc import Callable, Generator, Iterator
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
@@ -7456,3 +7457,39 @@ def _cold_resume_stand_in_answers_its_version(
         return start(root, **options)
 
     monkeypatch.setattr(request.module, "server_runner", start_with_version)
+
+
+# Upstream E2E files that start Claude Code through a host with a stand-in older than the fork
+# accepts: each names the stand-in, a script or the function that writes it.
+_OLD_CLAUDE_STAND_INS = {
+    "tests/e2e/test_claude_native_remote_attach_runner_offline_e2e.py": "_claude_stub",
+    "tests/e2e_ui/start_session/test_claude_preview_session_config_parity.py": "_CLAUDE_STUB",
+    "tests/e2e_ui/start_session/test_native_picker_cli_parity.py": "_CLAUDE_STUB",
+}
+_STAND_IN_VERSION = re.compile(r"\d+\.\d+\.\d+(?= \(Claude Code\))")
+
+
+def _reporting_the_minimum(stand_in: str | Callable[[Path], None]) -> object:
+    """Return *stand_in* answering ``--version`` with the oldest Claude Code the fork starts."""
+    from omnigent._fork.claude_skill_shell import _FIRST_VERSION
+
+    if isinstance(stand_in, str):
+        return _STAND_IN_VERSION.sub(_FIRST_VERSION, stand_in)
+
+    def write(path: Path) -> None:
+        stand_in(path)
+        path.write_text(_reporting_the_minimum(path.read_text()))
+
+    return write
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _old_claude_stand_ins_report_the_minimum(request: pytest.FixtureRequest) -> Iterator[None]:
+    # Module scope: it is set up before the module's host rigs write their stand-in.
+    name = _OLD_CLAUDE_STAND_INS.get(request.node.nodeid.replace("\\", "/"))
+    if name is None:
+        yield
+        return
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(request.module, name, _reporting_the_minimum(getattr(request.module, name)))
+        yield
