@@ -68,7 +68,7 @@ class McpCommandReply:
 
     @property
     def reconnected(self) -> bool:
-        return self.text.startswith("Successfully reconnected to ")
+        return self.text.startswith(("Successfully reconnected to ", "Reconnected to "))
 
 
 def validate_mcp_server_name(name: str) -> str:

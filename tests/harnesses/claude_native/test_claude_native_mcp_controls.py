@@ -218,8 +218,9 @@ def _bridge_with_transcript(tmp_path: Path) -> tuple[Path, Path]:
     return bridge_dir, transcript
 
 
+@pytest.mark.parametrize("reply_text", ["Successfully reconnected to docs", "Reconnected to docs"])
 def test_run_mcp_command_types_the_inline_command_and_returns_claudes_reply(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reply_text: str
 ) -> None:
     bridge_dir, transcript = _bridge_with_transcript(tmp_path)
     typed: list[dict[str, Any]] = []
@@ -230,7 +231,7 @@ def test_run_mcp_command_types_the_inline_command_and_returns_claudes_reply(
         _append(
             transcript,
             _command_record("reconnect docs"),
-            _stdout_record("Successfully reconnected to docs"),
+            _stdout_record(reply_text),
         )
 
     monkeypatch.setattr(mcp_controls, "inject_slash_command", fake_inject)
