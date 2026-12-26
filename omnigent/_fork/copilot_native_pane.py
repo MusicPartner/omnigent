@@ -37,7 +37,10 @@ _ENDS_WITH_MENTION = re.compile(r"[@#]\S*\s*\Z")
 _NOT_FOR_THE_MODEL = re.compile(r"[\s\x00-\x1f]*[!&]")
 # A "!" typed at an empty composer opens a mode in which any text runs as such a command.
 # Backspace at the start of the text ends it and changes nothing else, in every other mode too.
-_END_SHELL_MODE = ("C-Home", "BSpace", "C-End")
+# Enter works there as well, but behind a backslash it is only a line break.
+_SUBMIT = ("C-Home", "BSpace", "Enter")
+_CLEAR_LINE = ("C-End", "C-a", "C-k", "BSpace")
+_CLEAR_S = 5.0
 
 
 def _last_lines(pane: str, count: int) -> list[str]:
@@ -57,6 +60,16 @@ def _composer_on_screen(pane: str) -> bool:
     if len(lines) < 2 or any(hint in lines[1] for hint in _QUESTION_HINTS):
         return False
     return "╹▀▀▀" in lines[0] or set(lines[0]) == {"─"}
+
+
+def _draft(pane: str) -> str:
+    """Return the text between the edges of the composer that *pane* shows."""
+    text: list[str] = []
+    for line in reversed(_last_lines(pane, len(pane))[:-2]):
+        if "▄▄▄" in line or set(line) == {"─"}:
+            break
+        text.append(line.lstrip("┃❯ "))
+    return "\n".join(reversed(text)).strip()
 
 
 def _question_open(pane: str, module: Any) -> bool:
@@ -158,38 +171,50 @@ def _mark_delivery(original: Callable[..., Any], module: Any) -> Any:
 
 
 def _type_only_into_the_composer(original: Callable[..., Any], module: Any) -> Any:
-    def wait_for_composer(socket_path: str, tmux_target: str) -> bool:
-        """Return whether a question held the screen; raise when it stays."""
+    def wait_for_composer(socket_path: str, tmux_target: str) -> tuple[str, bool]:
+        """Return the screen, and whether a question held it before; raise when it stays."""
         deadline = time.monotonic() + module._TMUX_READY_TIMEOUT_S
-        waited = False
-        while not _composer_on_screen(module._capture_pane(socket_path, tmux_target)):
+        questioned = False
+        while not _composer_on_screen(pane := module._capture_pane(socket_path, tmux_target)):
             if time.monotonic() >= deadline:
                 raise RuntimeError(
                     "Your message was not sent: Copilot waits for an answer in its terminal. "
                     "Answer there, then send the message again."
+                    if pane.strip()
+                    else "Your message was not sent: Copilot's terminal could not be read. "
+                    "Send the message again."
                 )
-            waited = True
+            questioned = questioned or bool(pane.strip())
             time.sleep(module._POLL_INTERVAL_S)
-        return waited
+        return pane, questioned
+
+    def clear_composer(socket_path: str, tmux_target: str) -> None:
+        """Remove every line that a person, or a message that was not sent, left behind."""
+        deadline = time.monotonic() + _CLEAR_S
+        while time.monotonic() < deadline:
+            if not _draft(wait_for_composer(socket_path, tmux_target)[0]):
+                return
+            keys = _CLEAR_LINE * _COMPOSER_MAX_LINES
+            original(socket_path, "send-keys", "-t", tmux_target, *keys)
+            time.sleep(module._POLL_INTERVAL_S)
 
     @functools.wraps(original)
     def run_tmux(socket_path: str, *args: str) -> None:
         content = getattr(_delivery, "content", None)
         if content is not None and args[0] in ("send-keys", "paste-buffer"):
             tmux_target = args[args.index("-t") + 1]
-            waited = wait_for_composer(socket_path, tmux_target)
+            if args[0] == "paste-buffer":
+                clear_composer(socket_path, tmux_target)
+            pane, questioned = wait_for_composer(socket_path, tmux_target)
             if args[-1] == "Enter":
-                # Without a look at the screen: a narrow one does not always name the mode.
-                original(socket_path, "send-keys", "-t", tmux_target, *_END_SHELL_MODE)
-                waited = wait_for_composer(socket_path, tmux_target) or waited
-            if waited and args[-1] == "Enter":
                 # The question may have taken the paste; the composer must show it.
                 needle = module._submit_needle(content)
-                if not needle or needle not in module._capture_pane(socket_path, tmux_target):
+                if questioned and (not needle or needle not in pane):
                     raise RuntimeError(
                         "Your message was not sent: Copilot asked a question while it was "
                         "typed. Send the message again."
                     )
+                args = (*args[:-1], *_SUBMIT)
         original(socket_path, *args)
 
     return run_tmux
