@@ -211,7 +211,7 @@ def show(text):
     sys.stdout.flush()
 show("")
 received = b""
-while not (b"\\x1b[201~" in received and received.endswith(b"\\r")):
+while not (b"\\x1b[201~" in received and received.endswith(b"\\x11")):
     received += sys.stdin.buffer.read(1)
     if received.endswith(b"\\x1b[201~"):
         show("[Paste]")

@@ -39,8 +39,9 @@ _ENDS_WITH_MENTION = re.compile(r"[@#]\S*\s*\Z")
 _NOT_FOR_THE_MODEL = re.compile(r"[\s\x00-\x1f]*[!&]")
 # A "!" typed at an empty composer opens a mode in which any text runs as such a command.
 # Backspace at the start of the text ends it and changes nothing else, in every other mode too.
-# Enter works there as well, but behind a backslash it is only a line break.
-_SUBMIT = ("C-Home", "BSpace", "Enter")
+# A question can open after any look, and Enter would be its "yes". No question takes Ctrl+Q:
+# it submits the composer, and during a turn Copilot sends that message when the turn ends.
+_SUBMIT = ("C-Home", "BSpace", "C-q")
 _CLEAR_LINE = ("C-End", "C-a", "C-k", "BSpace")
 _COMPOSER_S = 10.0
 _QUESTION_BOX = re.compile(r"^(?:[^│┃\n]*[│┃])?╭", re.MULTILINE)
@@ -286,6 +287,31 @@ def _type_only_into_the_composer(original: Callable[..., Any], module: Any) -> A
                 raise not_sent("Copilot's composer did not take it. Check its terminal")
             time.sleep(module._POLL_INTERVAL_S)
 
+    def submit(socket_path: str, tmux_target: str, composer: _Composer, content: str) -> None:
+        """Submit the composer, again when a question took the keys."""
+        deadline = time.monotonic() + _COMPOSER_S
+        while True:
+            original(socket_path, "send-keys", "-t", tmux_target, *_SUBMIT)
+            if content.startswith("/"):
+                asked, after = False, _composer(module._capture_pane(socket_path, tmux_target))
+                if after is None:
+                    return  # the command opened a page of its own
+            else:
+                try:
+                    after, asked = wait_for_composer(socket_path, tmux_target)
+                except RuntimeError as error:
+                    raise RuntimeError(
+                        "Your message may not have been sent: Copilot's terminal waits for an "
+                        "answer or shows another page. Look there before you send it again."
+                    ) from error
+            if after.text is None or after.text != composer.text:
+                return
+            if asked:
+                deadline = time.monotonic() + _COMPOSER_S
+            elif time.monotonic() >= deadline:
+                raise not_sent("Copilot's composer still holds it. Check its terminal")
+            time.sleep(module._POLL_INTERVAL_S)
+
     @functools.wraps(original)
     def run_tmux(socket_path: str, *args: str) -> None:
         content = getattr(_delivery, "content", None)
@@ -299,12 +325,15 @@ def _type_only_into_the_composer(original: Callable[..., Any], module: Any) -> A
                 composer, questioned = wait_for_paste(socket_path, tmux_target)
                 # The question may have taken the paste; the composer must show it.
                 needle = module._submit_needle(content)
-                if questioned and (not needle or needle not in composer.screen):
+                if questioned and (
+                    composer.text == "" or not needle or needle not in composer.screen
+                ):
                     raise RuntimeError(
                         "Your message was not sent: Copilot asked a question while it was "
                         "typed. Send the message again."
                     )
-                args = (*args[:-1], *_SUBMIT)
+                submit(socket_path, tmux_target, composer, content)
+                return
         original(socket_path, *args)
 
     return run_tmux
@@ -382,7 +411,7 @@ register(
         "_run_tmux",
         _type_only_into_the_composer,
         "9b1022602ba0227f",
-        "never type a message into a question, where Enter approves a command; "
+        "never answer a question with a message: submit with a key no question takes; "
         "end shell mode before a message is submitted",
         layer=1,
     )

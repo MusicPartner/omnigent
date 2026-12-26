@@ -118,8 +118,9 @@ _PICKER = (
 class _Cli:
     """A CLI whose Ctrl+C stops a turn, arms the exit when idle, and then quits.
 
-    Enter in a question approves its command, as in the real one. The composer has a cursor:
-    Enter behind a backslash is a line break, and Backspace at the start ends shell mode.
+    Enter in a question approves its command, and Ctrl+Q does nothing there, as in the real
+    one. Ctrl+Q submits the composer, which has a cursor: Backspace at the start of the text
+    ends shell mode.
     """
 
     def __init__(self, pane: str) -> None:
@@ -211,19 +212,16 @@ class _Cli:
     def press(self, key: str) -> None:
         self.on_key(key)
         self.keys.append(key)
-        if self.frozen or (self.stuck and key != "Enter"):
+        if self.frozen or (self.stuck and key != "C-q"):
             return
         if self.keys_in_sidebar:
             self.opened_a_session = self.opened_a_session or key == "Enter"
             self.keys_in_sidebar = key != "Right"
             self.show()
-        elif key == "Enter":
-            if "❯ 1. Yes" in self.pane:
-                self.approved = True
-            elif self.draft[: self.cursor].endswith("\\"):
-                self.press("BSpace")
-                self.type("\n")
-            elif (
+        elif key == "Enter" and "❯ 1. Yes" in self.pane:
+            self.approved = True
+        elif key == "C-q" and "❯ 1. Yes" not in self.pane:
+            if (
                 self.file_list
                 and self.cursor == len(self.draft)
                 and self.draft.split()[-1][0] in "@#"
@@ -609,7 +607,7 @@ def test_a_message_that_would_not_arrive_alone_is_not_sent(
     cli.show()
     with pytest.raises(RuntimeError, match=f"not sent: .*{reason}"):
         bridge.inject_user_message(bridge_dir, content="please go on", timeout_s=0.05)
-    assert "Enter" not in cli.keys
+    assert "C-q" not in cli.keys
     assert cli.sent == []
 
 
@@ -626,7 +624,7 @@ def test_a_paste_that_went_elsewhere_is_not_reported_as_sent(
     cli.on_paste = lose
     with pytest.raises(RuntimeError, match=r"not sent: .*did not take it"):
         bridge.inject_user_message(bridge_dir, content="please go on")
-    assert "Enter" not in cli.keys
+    assert "C-q" not in cli.keys
 
 
 def _fail_captures(cli: _Cli, count: int) -> None:
@@ -654,7 +652,7 @@ def test_a_message_that_was_not_sent_goes_out_once_when_sent_again(
     _fail_captures(cli, 10**9)
     with pytest.raises(RuntimeError, match="could not be read"):
         bridge.inject_user_message(bridge_dir, content=content)
-    assert "Enter" not in cli.keys
+    assert "C-q" not in cli.keys
     cli.capture = readable  # type: ignore[method-assign]
     bridge.inject_user_message(bridge_dir, content=content)
     assert cli.sent == [content]
@@ -746,8 +744,62 @@ def test_a_question_that_opens_after_the_paste_gets_no_enter(
         with pytest.raises(RuntimeError, match=error):
             bridge.inject_user_message(bridge_dir, content=content)
         assert cli.sent == []
-        assert "Enter" not in cli.keys
+        assert "C-q" not in cli.keys
     assert not cli.approved
+
+
+@pytest.mark.parametrize("key", ["C-Home", "BSpace", "C-q"])
+def test_a_question_that_opens_behind_the_last_look_is_not_answered(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch, key: str
+) -> None:
+    cli = _connect(monkeypatch, _IDLE)
+
+    def ask(pressed: str) -> None:
+        if pressed == key and cli.draft:
+            cli.on_key = lambda _key: None
+            composer, cli.pane = cli.pane, _COMMAND_QUESTION
+
+            def answer_soon() -> None:
+                cli.on_capture = lambda: None
+                threading.Timer(0.2, setattr, (cli, "pane", composer)).start()
+
+            cli.on_capture = answer_soon
+
+    cli.on_key = ask
+    bridge.inject_user_message(bridge_dir, content="please do NOT run it")
+    assert not cli.approved
+    assert cli.sent == ["please do NOT run it"]
+
+
+def test_a_question_that_nobody_answers_is_reported(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(bridge, "_TMUX_READY_TIMEOUT_S", 0.05)
+    cli = _connect(monkeypatch, _IDLE)
+
+    def ask(pressed: str) -> None:
+        if pressed == "C-Home":
+            cli.pane = _COMMAND_QUESTION
+
+    cli.on_key = ask
+    with pytest.raises(RuntimeError, match=r"may not have been sent: .*waits for an answer"):
+        bridge.inject_user_message(bridge_dir, content="please go on")
+    assert not cli.approved
+    assert cli.sent == []
+
+
+def test_a_command_that_opens_a_page_is_not_waited_for(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cli = _connect(monkeypatch, _IDLE)
+
+    def open_page() -> None:
+        if cli.sent:
+            cli.pane = _PICKER
+
+    cli.on_capture = open_page
+    bridge.inject_user_message(bridge_dir, content="/model", opens_turn=False)
+    assert cli.sent == ["/model"]
 
 
 def _stop(bridge_dir: Path) -> None:
@@ -759,7 +811,7 @@ def _stop(bridge_dir: Path) -> None:
 
 @pytest.mark.parametrize("pane", [_IDLE, _BUSY], ids=["idle", "during-a-turn"])
 @pytest.mark.parametrize("clicks", [1, 5])
-@pytest.mark.parametrize("key", ["C-a", "C-k", "paste", "Enter"])
+@pytest.mark.parametrize("key", ["C-a", "C-k", "paste", "C-q"])
 def test_a_stop_while_a_message_is_typed_is_kept(
     bridge_dir: Path, monkeypatch: pytest.MonkeyPatch, pane: str, clicks: int, key: str
 ) -> None:
