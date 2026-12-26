@@ -294,6 +294,25 @@ def test_a_message_reaches_the_composer(
 
 
 @pytest.mark.parametrize(
+    ("content", "typed"),
+    [
+        ("!whoami", "\u200b!whoami"),
+        (" \n !whoami", "\u200b \n !whoami"),
+        ("& fix the bug", "\u200b& fix the bug"),
+        ("/compact", "/compact"),
+        ("wow!", "wow!"),
+    ],
+)
+def test_a_message_is_no_shell_command_and_no_cloud_task(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch, content: str, typed: str
+) -> None:
+    cli = _connect(monkeypatch, _IDLE)
+    bridge.inject_user_message(bridge_dir, content=content)
+    assert [text.rstrip("\n") for text in cli.sent] == [typed]
+    assert bridge._submit_needle(typed) == bridge._submit_needle(content)
+
+
+@pytest.mark.parametrize(
     "question",
     [_COMMAND_QUESTION, _HOOK_QUESTION, _ASK_USER_FORM, _TRUST_QUESTION, _PICKER, "Loading"],
     ids=["command", "hook", "ask-user", "trust", "picker", "no-composer-yet"],

@@ -490,3 +490,7 @@ def test_an_equally_long_new_message_survives_a_refused_post(tmp_path: Path) -> 
     assert refused[1] == offset
     assert [action.uuid for action in again[0]] == ["copilot:aa-1:withdrawn", "bb-0", "bb-1"]
     assert again == refused
+
+
+def test_a_marked_message_is_mirrored_as_it_was_sent(mirror: _Mirror) -> None:
+    assert mirror.launch(_turn("\u200b \n!whoami"))[0] == ("user", "!whoami")

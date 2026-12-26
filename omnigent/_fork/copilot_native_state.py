@@ -168,6 +168,19 @@ def _end(turn: _Turn, post: list[Any]) -> list[Any]:
     return post
 
 
+# Goes in front of a web message that Copilot would not send to its model; see the pane module.
+PLAIN_TEXT_MARK = "\u200b"
+
+
+def _without_mark(action: _ForwardAction) -> _ForwardAction:
+    """Give a message back as it was sent, because the server finds it by its text."""
+    data = getattr(action, "item_data", {})
+    if data.get("role") == "user":
+        for part in data["content"]:
+            part["text"] = part["text"].removeprefix(PLAIN_TEXT_MARK).lstrip()
+    return action
+
+
 def wrap_read_new_forward_events(original: Callable[..., Any], module: Any) -> Callable[..., Any]:
     """Read from behind the last posted record, and report turns instead of model calls."""
     # Per recording, the turn at the offsets the caller can ask for next: the new one, or
@@ -206,7 +219,7 @@ def wrap_read_new_forward_events(original: Callable[..., Any], module: Any) -> C
             fresh = _read_bytes(events_file, start, end - start)
         except OSError:
             return [], offset, last_assistant_text
-        mirrored = {action.uuid: action for action in actions}
+        mirrored = {action.uuid: _without_mark(action) for action in actions}
         new = [record for _, record in _records(fresh, start)]
         post += _follow_all(module, turn, new, mirrored, agent_name)
         post = [action for action in post if action.uuid not in seen]

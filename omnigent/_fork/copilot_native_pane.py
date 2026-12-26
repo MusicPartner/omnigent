@@ -17,6 +17,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from omnigent._fork.copilot_native_state import PLAIN_TEXT_MARK
 from omnigent._fork.patches import Patch, register, replaces_upstream
 
 _BRIDGE = "omnigent.harnesses.copilot_native.bridge"
@@ -31,6 +32,9 @@ _COMPOSER_MAX_LINES = 10
 _STOP_FILE = "stop"
 # The CLI lists files while the last word is a mention, and that list takes the Enter.
 _ENDS_WITH_MENTION = re.compile(r"[@#]\S*\s*\Z")
+# "!" runs a shell command that no hook reports, and "&" hands the prompt to GitHub's cloud
+# agent. Copilot ignores blanks in front of both, but not the mark.
+_NOT_FOR_THE_MODEL = re.compile(r"\s*[!&]")
 
 
 def _last_lines(pane: str, count: int) -> list[str]:
@@ -125,6 +129,8 @@ def _mark_delivery(original: Callable[..., Any], module: Any) -> Any:
 
         if _ENDS_WITH_MENTION.search(content):
             content = content.rstrip() + " "
+        if _NOT_FOR_THE_MODEL.match(content):
+            content = PLAIN_TEXT_MARK + content
         _delivery.content = content
         try:
             original(bridge_dir, content=content, **options)
@@ -198,7 +204,9 @@ def _needle_unless_collapsed(original: Callable[..., Any], module: Any) -> Any: 
     @functools.wraps(original)
     def submit_needle(content: str) -> str:
         # The composer shows a longer paste as one placeholder, never as its text.
-        return "" if len(content.splitlines()) > _COMPOSER_MAX_LINES else original(content)
+        if len(content.splitlines()) > _COMPOSER_MAX_LINES:
+            return ""
+        return original(content.removeprefix(PLAIN_TEXT_MARK))
 
     return submit_needle
 
@@ -238,7 +246,8 @@ register(
         "inject_user_message",
         _mark_delivery,
         "26785a364678cd3b",
-        "stop the turn of a message that was stopped while it was typed; end a mention",
+        "stop the turn of a message that was stopped while it was typed; end a mention; "
+        "send text that starts with ! or & to the model",
     )
 )
 register(

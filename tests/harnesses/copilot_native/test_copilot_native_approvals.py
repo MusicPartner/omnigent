@@ -250,6 +250,19 @@ def _call_own_tool(relay: Any, name: str, arguments: dict[str, Any]) -> None:
             {"permissionDecision": "deny", "permissionDecisionReason": "Nicht erlaubt, Å"},
             id="deny",
         ),
+        # Copilot would run the original arguments.
+        *(
+            pytest.param(
+                _policy("ALLOW", data={"command": "echo ok"}, **approved),
+                {
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason": "A policy changed the arguments of this call, "
+                    "but Copilot would run the original ones.",
+                },
+                id=name,
+            )
+            for name, approved in (("changed", {}), ("changed-and-approved", {"approved": True}))
+        ),
         pytest.param(
             _policy("DENY"),
             {

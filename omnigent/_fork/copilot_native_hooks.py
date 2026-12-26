@@ -286,6 +286,11 @@ class CopilotHooks:
         )
         if answer or event != "PreToolUse":
             return answer
+        if not is_own and verdict.get("data") is not None:
+            return _deny(
+                "A policy changed the arguments of this call, but Copilot would run the original "
+                "ones."
+            )
         if tool == ASK_USER_TOOL:
             return ask_person(
                 arguments, lambda body: self._ask("/hooks/native-permission-request", body, wait)

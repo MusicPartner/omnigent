@@ -110,7 +110,7 @@ def test_workspace_file_mentions_cover_native_agents_and_claude_sdk() -> None:
     assert declared == {agent.harness for agent in native_agents()} | {"claude-sdk"}
 
 
-def test_workspace_trust_preanswered_is_declared_by_the_four_native_harnesses() -> None:
+def test_workspace_trust_preanswered_is_declared_by_the_native_harnesses_that_do_it() -> None:
     # Only harnesses whose runner answers the workspace trust prompt at launch
     # (or in the pane) may claim it; the web folder-trust notice keys off this.
     declared = {
@@ -118,7 +118,13 @@ def test_workspace_trust_preanswered_is_declared_by_the_four_native_harnesses() 
         for harness, capability in harness_capabilities().items()
         if capability.workspace_trust_preanswered
     }
-    assert declared == {"claude-native", "codex-native", "cursor-native", "kimi-native"}
+    assert declared == {
+        "claude-native",
+        "codex-native",
+        "copilot-native",
+        "cursor-native",
+        "kimi-native",
+    }
     caps = harness_capabilities()
     for harness in ("pi-native", "antigravity-native", "devin-native"):
         assert caps[harness].workspace_trust_preanswered is None, harness

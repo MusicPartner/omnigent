@@ -108,8 +108,9 @@ async def _refuse_what_would_be_ignored(
 prepare_launch(_refuse_what_would_be_ignored)
 
 
-# The ``permissionRequest`` hook of the approval plugin shows Copilot's questions as web cards.
-replace_capabilities(elicitation=Elicitation.HOOK)
+# The ``permissionRequest`` hook of the approval plugin shows Copilot's questions as web cards,
+# and upstream's bridge answers the folder-trust question with yes.
+replace_capabilities(elicitation=Elicitation.HOOK, workspace_trust_preanswered=True)
 
 
 def _contribution(request: LaunchRequest) -> LaunchContribution | None:
