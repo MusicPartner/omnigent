@@ -216,6 +216,8 @@ async function forkedArgs(
     target?: typeof CLAUDE;
     labels?: Record<string, string>;
     args?: string[];
+    /** Snapshot fields that differ from the bound agent's. */
+    snapshot?: { agentName?: string; subAgentName?: string };
   },
   picks: string[] = [],
 ): Promise<unknown> {
@@ -231,6 +233,7 @@ async function forkedArgs(
     harness: agent.harness,
     labels: { ...nativeWrapperLabelsForAgent(agent), ...source.labels },
     terminalLaunchArgs: source.args ?? null,
+    ...source.snapshot,
   };
   vi.mocked(useSession).mockReturnValue({
     session,
@@ -257,32 +260,82 @@ describe("forking into Claude Code", () => {
     expect(await forkedArgs({}, picks)).toEqual(flag(value));
   });
 
-  // The server adds the pair to a same-agent source's other args; a switch drops them all.
+  // A same-agent fork's own args travel with the mode, so creation checks all of them.
   const own = custom("ag_review");
+  const manual = flag("default");
+  // A sub-agent's snapshot names the sub-agent, not the agent the fork binds.
+  const child = { snapshot: { agentName: "reviewer", subAgentName: "reviewer" } };
+  const clone = { snapshot: { agentName: `${CLAUDE.name} (fork ag_a)` } };
   it.each([
-    ["a session without a mode", {}, flag("default")],
-    ["another agent's session", { agent: CODEX, target: CLAUDE }, flag("default")],
-    ["another agent's, into a custom one", { agent: CODEX, target: own }, flag("default")],
-    ["a custom agent's session", { agent: own }, flag("default")],
+    ["a session without a mode", {}, manual],
+    ["another agent's session", { agent: CODEX, target: CLAUDE, args: RESTRICTED }, manual],
+    ["another agent's, into a custom one", { agent: CODEX, target: own }, manual],
+    ["a custom agent's session", { agent: own }, manual],
     // The server copies a same-agent source's own args.
     ["a session launched in Plan", { args: flag("plan") }, undefined],
     ["a custom agent's session in Plan", { agent: own, args: flag("plan") }, undefined],
-    ["a restricted session", { args: RESTRICTED }, flag("default")],
+    ["a restricted session", { args: RESTRICTED }, [...RESTRICTED, ...manual]],
+    ["a clone's name", { ...clone, args: RESTRICTED }, [...RESTRICTED, ...manual]],
+    ["a sub-agent's session", { ...child, args: RESTRICTED }, undefined],
     ["a restricted session in Plan", { args: [...RESTRICTED, ...flag("plan")] }, undefined],
     // The picker reads neither one-word spelling, so the stricter modes stay.
     ["a one-word Plan", { args: [...RESTRICTED, "--permission-mode=plan"] }, undefined],
     ["a one-word Don't ask", { args: ["--permission-mode=dontAsk"] }, undefined],
-    ["a one-word Accept edits", { args: ["--permission-mode=acceptEdits"] }, flag("default")],
-    ["a skip-permissions flag", { args: ["--dangerously-skip-permissions"] }, flag("default")],
+    ["a one-word Accept edits", { args: ["--permission-mode=acceptEdits"] }, manual],
+    ["a skip-permissions flag", { args: ["--dangerously-skip-permissions"] }, manual],
+    [
+      "args ending in text",
+      { args: ["--add-dir", "/x", "--", "hi"] },
+      ["--add-dir", "/x", ...manual, "--", "hi"],
+    ],
+    // A request never repeats the option that names a conversation.
+    ["a session with a session ID", { args: ["--session-id", "abc", ...RESTRICTED] }, undefined],
+    ["a resumed session", { args: ["--resume=abc"] }, undefined],
+    ["a continued session", { args: ["-c"] }, undefined],
   ])("sends what an untouched picker shows for %s", async (_name, source, sent) => {
     expect(await forkedArgs(source)).toEqual(sent);
   });
 
   it.each([
-    ["without a mode", RESTRICTED, ["Plan"], "plan"],
-    ["with a mode", [...RESTRICTED, ...flag("plan")], ["Manual"], "default"],
-  ])("sends a pick alone for a restricted session %s", async (_name, args, picks, sent) => {
-    expect(await forkedArgs({ args }, picks)).toEqual(flag(sent));
+    ["a restricted session", { args: RESTRICTED }, ["Plan"], [...RESTRICTED, ...flag("plan")]],
+    [
+      "a restricted session in Plan",
+      { args: [...flag("plan"), ...RESTRICTED] },
+      ["Manual"],
+      [...RESTRICTED, ...manual],
+    ],
+    ["a resumed session", { args: ["--resume", "abc"] }, ["Plan"], flag("plan")],
+    ["a sub-agent's session", { ...child, args: RESTRICTED }, ["Plan"], flag("plan")],
+    ["another agent's session", { agent: CODEX, target: CLAUDE }, ["Plan"], flag("plan")],
+  ])("sends a pick for %s", async (_name, source, picks, sent) => {
+    expect(await forkedArgs(source, picks)).toEqual(sent);
+  });
+
+  // Without the source's args a sent mode would replace them.
+  it("offers no way to fork before the source has loaded", () => {
+    vi.mocked(useSessionAgent).mockReturnValue({ data: CLAUDE } as unknown as ReturnType<
+      typeof useSessionAgent
+    >);
+    vi.mocked(useSession).mockReturnValue({
+      session: null,
+      isLoading: true,
+      error: null,
+    } as unknown as ReturnType<typeof useSession>);
+    renderWithProviders(
+      <ForkSessionDialog sourceSessionId="conv_src" open onOpenChange={vi.fn()} />,
+    );
+    expect(screen.getByTestId("fork-session-unavailable")).toBeInTheDocument();
+    expect(screen.queryByTestId("fork-session-submit")).toBeNull();
+  });
+
+  it.each([
+    ["nothing for an untouched picker", false, undefined],
+    ["a pick alone, as upstream does", true, flag("default")],
+  ])("has %s while the source is not loaded", (_name, picked, sent) => {
+    const { result } = renderHook(() =>
+      useClaudeArgs("default", { permission: picked }, undefined, null, CLAUDE),
+    );
+    expect(result.current).toEqual(sent);
   });
 
   // The server refuses any flag here and asks for approval itself.

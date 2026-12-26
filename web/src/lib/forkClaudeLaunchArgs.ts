@@ -15,6 +15,9 @@ const UNTOUCHED_MANUAL_BEATS_DEFAULT_MODE = true;
 const FACTORY_ROLE_LABELS = ["omnigent.project_identity_id", "omnigent.role_approval_required"];
 const STOCK_CLAUDE_AGENT = nativeCodingAgentForHarness("claude-native")?.agentName;
 const flag = (mode: string) => ["--permission-mode", mode];
+// Options that name one Claude conversation. A fork's request never repeats them.
+const CONVERSATION_FLAG =
+  /^(--(session-id|resume|continue|from-pr|teleport|fork-session)(=|$)|-[rc])/;
 
 /** Agents whose "Manual" the person picked in New Chat, by ID. */
 const pickedInNewChat = new Set<string | null>();
@@ -47,34 +50,70 @@ export function claudeManualFields(
 
 interface ForkSource {
   agentName?: string | null;
+  subAgentName?: string | null;
   labels?: Record<string, string | null> | null;
   terminalLaunchArgs?: string[] | null;
 }
 
-function forkArgs(
+/** A session-start screen's create, which reads the agent file's mode if no args are sent. */
+function createArgs(
   mode: string,
   pickedNow: boolean,
-  remembered: { terminalLaunchArgs?: string[] } | undefined,
+  remembered: { terminalLaunchArgs?: string[] },
+  agent: { name: string } | null | undefined,
+): string[] | undefined {
+  if (mode !== CLAUDE_NATIVE_DEFAULT_PERMISSION_MODE) return flag(mode);
+  if (pickedNow || remembered.terminalLaunchArgs?.length) return flag(mode);
+  // The web can see an agent file's mode only for the stock agent.
+  const known = UNTOUCHED_MANUAL_BEATS_DEFAULT_MODE && agent && isStockClaude(agent.name);
+  return known ? flag(mode) : undefined;
+}
+
+/**
+ * A fork, which reads no agent file. The server copies a same-agent source's args only when none
+ * are sent, so a sent mode travels with all of them: creation then checks what the fork starts
+ * with. Where the whole list can't be sent, an untouched picker sends nothing.
+ */
+function forkArgs(
+  mode: string,
+  picked: boolean,
   source: ForkSource | null | undefined,
   agent: { name: string } | null | undefined,
 ): string[] | undefined {
-  if (mode !== CLAUDE_NATIVE_DEFAULT_PERMISSION_MODE) {
-    return pickedNow || remembered ? flag(mode) : undefined;
+  const manual = mode === CLAUDE_NATIVE_DEFAULT_PERMISSION_MODE;
+  const role = FACTORY_ROLE_LABELS.some((label) => label in (source?.labels ?? {}));
+  if (manual && role) return picked ? [] : undefined;
+  if (!picked && !(manual && UNTOUCHED_MANUAL_BEATS_DEFAULT_MODE)) return undefined;
+  const alone = picked ? flag(mode) : undefined;
+  // Still loading, or a sub-agent's session, whose `agentName` isn't the bound agent's.
+  if (!source?.agentName || source.subAgentName || !agent) return alone;
+  // Another agent takes none of the source's args, and a role's fork only the server's.
+  if (agentRootName(source.agentName) !== agentRootName(agent.name) || role) return flag(mode);
+  const args = source.terminalLaunchArgs ?? [];
+  if (!picked && namesStricterMode(args) && claudePermissionModeFromSession(source) !== mode) {
+    return undefined;
   }
-  const picked = pickedNow || !!remembered?.terminalLaunchArgs?.length;
-  if (FACTORY_ROLE_LABELS.some((label) => label in (source?.labels ?? {}))) {
-    return picked ? [] : undefined;
+  return args.some((arg) => CONVERSATION_FLAG.test(arg)) ? alone : withMode(args, mode);
+}
+
+/**
+ * *args* with *mode* in place of whatever mode they name. The server compares a fork's args with
+ * its source's apart from the mode, to drop the source's on another host.
+ */
+function withMode(args: string[], mode: string): string[] {
+  const end = args.includes("--") ? args.indexOf("--") : args.length;
+  const kept: string[] = [];
+  for (let i = 0; i < end; i += 1) {
+    if (args[i] === "--permission-mode") {
+      if (i + 1 < end && !args[i + 1].startsWith("-")) i += 1;
+    } else if (
+      args[i] !== "--dangerously-skip-permissions" &&
+      !args[i].startsWith("--permission-mode=")
+    ) {
+      kept.push(args[i]);
+    }
   }
-  if (picked) return flag(mode);
-  if (!UNTOUCHED_MANUAL_BEATS_DEFAULT_MODE || !agent) return undefined;
-  // A create reads the agent file's mode, which the web can see only for the stock agent.
-  if (!source) return isStockClaude(agent.name) ? flag(mode) : undefined;
-  // A fork reads no agent file. On a same-agent fork the server keeps the source's args.
-  const keepsStricter =
-    source.agentName === agent.name &&
-    namesStricterMode(source.terminalLaunchArgs ?? []) &&
-    claudePermissionModeFromSession(source) !== mode;
-  return keepsStricter ? undefined : flag(mode);
+  return [...kept, ...flag(mode), ...args.slice(end)];
 }
 
 /**
@@ -90,8 +129,8 @@ function namesStricterMode(args: string[]): boolean {
 }
 
 /**
- * The launch args the fork dialog's run settings send for Claude Code, or `undefined` to leave
- * them to the server. On a same-agent fork the server adds a sent mode to the source's args.
+ * The launch args the run settings send for Claude Code, or `undefined` to leave them to the
+ * server. Only a session-start screen passes `remembered`; the fork dialog forks `source`.
  */
 export function useClaudeArgs(
   mode: string,
@@ -100,7 +139,10 @@ export function useClaudeArgs(
   source: ForkSource | null | undefined,
   agent: { name: string } | null | undefined,
 ): string[] | undefined {
-  const key = JSON.stringify(forkArgs(mode, touched.permission, remembered, source, agent) ?? null);
+  const args = remembered
+    ? createArgs(mode, touched.permission, remembered, agent)
+    : forkArgs(mode, touched.permission, source, agent);
+  const key = JSON.stringify(args ?? null);
   // The dialog reports again when this array changes, so it changes only with its contents: the
   // agent and session objects can be new on every render.
   return useMemo(() => (JSON.parse(key) as string[] | null) ?? undefined, [key]);

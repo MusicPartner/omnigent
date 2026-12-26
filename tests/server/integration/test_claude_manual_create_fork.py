@@ -1,15 +1,21 @@
-"""How "Manual" reaches Claude Code: an untouched New Chat picker, and a fork's mode pick."""
+"""How "Manual" reaches Claude Code: an untouched New Chat picker, and a fork's launch args."""
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
 import pytest
 
+from omnigent._fork.project_connection_fork import connect_fork
 from omnigent.native.permission_modes import PERMISSION_LAUNCH_ARGS
+from omnigent.project_connections import ProjectConnectionError
+from omnigent.server.routes._sessions.helpers import _claude_args_without_permission_mode
+from omnigent.server.scheduled.source_session import copy_session
 from omnigent.stores.conversation_store.sqlalchemy_store import SqlAlchemyConversationStore
 from tests.server.helpers import create_test_agent
+from tests.test_fork_review_enforce import _config, _Flags, _Projects
 
 _UNTOUCHED = {"automatic_approval": False, "terminal_launch_args": None}
 _MANUAL = PERMISSION_LAUNCH_ARGS["claude-native"]["default"]
@@ -52,40 +58,30 @@ async def test_untouched_manual_yields_to_the_agent_file(
 
 _RESTRICTED = ["--disallowedTools", "Bash(rm:*)", "--add-dir", "/x"]
 _PLAN = ["--permission-mode", "plan"]
-_MODE_LABEL = "omnigent.claude_native.permission_mode"
 
 
 @pytest.mark.parametrize(
     ("source_args", "sent", "expected"),
     [
         # ``sent`` is what the fork dialog posts; ``None`` sends no launch args.
-        pytest.param(_RESTRICTED, _MANUAL, [*_RESTRICTED, *_MANUAL], id="untouched-no-mode"),
+        pytest.param(
+            _RESTRICTED, [*_RESTRICTED, *_MANUAL], [*_RESTRICTED, *_MANUAL], id="untouched-no-mode"
+        ),
         pytest.param(
             [*_RESTRICTED, *_PLAN], None, [*_RESTRICTED, *_PLAN], id="untouched-with-mode"
         ),
-        pytest.param(_RESTRICTED, _PLAN, [*_RESTRICTED, *_PLAN], id="picked-no-mode"),
         pytest.param(
-            [*_PLAN, *_RESTRICTED], _MANUAL, [*_RESTRICTED, *_MANUAL], id="picked-over-mode"
+            _RESTRICTED, [*_RESTRICTED, *_PLAN], [*_RESTRICTED, *_PLAN], id="picked-no-mode"
         ),
         pytest.param(
-            ["--permission-mode=plan", *_RESTRICTED],
-            _MANUAL,
+            [*_PLAN, *_RESTRICTED],
             [*_RESTRICTED, *_MANUAL],
-            id="picked-over-one-word-mode",
-        ),
-        pytest.param(
-            ["--dangerously-skip-permissions", *_RESTRICTED],
-            _MANUAL,
             [*_RESTRICTED, *_MANUAL],
-            id="picked-over-skip-flag",
-        ),
-        pytest.param([], _PLAN, _PLAN, id="source-without-args"),
-        pytest.param(
-            _RESTRICTED, ["--model", "opus"], ["--model", "opus"], id="other-args-replace"
+            id="picked-over-mode",
         ),
     ],
 )
-async def test_fork_mode_pick_keeps_the_source_arguments(
+async def test_fork_with_the_dialogs_list_keeps_the_source_arguments(
     client: httpx.AsyncClient,
     source_args: list[str],
     sent: list[str] | None,
@@ -104,42 +100,67 @@ async def test_fork_mode_pick_keeps_the_source_arguments(
     assert fork.status_code == 201, fork.text
     stored = (await client.get(f"/v1/sessions/{fork.json()['id']}")).json()
     assert stored["terminal_launch_args"] == expected
-    # The pick is still the recorded mode, which a bind to another host rebuilds from.
-    if sent in PERMISSION_LAUNCH_ARGS["claude-native"].values():
-        assert stored["labels"][_MODE_LABEL] == sent[1]
+    # A bind to another host drops args that match the source's apart from the mode.
+    assert _claude_args_without_permission_mode(
+        stored["terminal_launch_args"]
+    ) == _claude_args_without_permission_mode(source_args)
 
 
 @pytest.mark.parametrize(
-    ("labels", "source_args", "extra", "expected"),
+    "sent", [None, ["--settings", "my.json", *_MANUAL]], ids=["copied", "sent"]
+)
+async def test_a_fork_with_its_own_settings_is_still_refused_by_an_enforced_connection(
+    sent: list[str] | None,
+) -> None:
+    source = SimpleNamespace(
+        labels={}, terminal_launch_args=["--settings", "my.json"], harness_override=None
+    )
+    state = SimpleNamespace(feature_flags=_Flags())
+
+    with pytest.raises(ProjectConnectionError, match="--settings"):
+        await connect_fork(
+            request=SimpleNamespace(headers={}, app=SimpleNamespace(state=state)),
+            project_store=_Projects(_config("claude")),
+            project_id="p1",
+            user_id="alice",
+            source=source,
+            switching_agent=False,
+            base_agent=SimpleNamespace(id="agent-1", bundle_location=None),
+            agent_cache=None,
+            continuation_harness="claude-native",
+            copy_model_settings=True,
+            launch_args=(sent, sent is not None),
+            dropped_label_keys=frozenset(),
+            extra_labels={},
+        )
+
+
+@pytest.mark.parametrize(
+    ("source_args", "run_args"),
     [
-        pytest.param({}, ["--add-dir", "/x", "--", "hi"], {}, "merged", id="before-terminator"),
-        pytest.param(
-            {"omnigent.role_approval_required": "1"}, _RESTRICTED, {}, "pair", id="factory-role"
-        ),
-        pytest.param(
-            {}, _RESTRICTED, {"copy_terminal_launch_args": False}, "pair", id="agent-switch"
-        ),
-        pytest.param({}, _RESTRICTED, {"continue_source": True}, "pair", id="continuation"),
+        pytest.param(["--allowedTools", "Bash"], _MANUAL, id="claude-source"),
+        pytest.param(["--sandbox", "read-only"], _PLAN, id="codex-source-claude-task"),
+        pytest.param(["--allowedTools", "Bash"], None, id="task-without-a-mode"),
     ],
 )
-def test_store_adds_the_mode_only_to_a_plain_same_agent_fork(
-    db_uri: str,
-    labels: dict[str, str],
-    source_args: list[str],
-    extra: dict[str, Any],  # type: ignore[explicit-any]
-    expected: str,
+def test_a_scheduled_run_from_a_session_takes_none_of_its_arguments(
+    db_uri: str, source_args: list[str], run_args: list[str] | None
 ) -> None:
     store = SqlAlchemyConversationStore(db_uri)
-    source = store.create_conversation(terminal_launch_args=source_args)
-    if labels:
-        store.set_labels(source.id, labels)
+    source = store.create_conversation(agent_id=None, terminal_launch_args=source_args)
 
-    fork = store.fork_conversation(
-        source.id,
-        override_terminal_launch_args=_MANUAL,
-        override_terminal_launch_args_set=True,
-        **extra,
+    run = copy_session(
+        conversation_store=store,
+        file_store=None,
+        artifact_store=None,
+        source_id=source.id,
+        title="nightly",
+        agent_id="0" * 32,
+        created_by=None,
+        project_id=None,
+        carry_history_into_native=False,
+        terminal_launch_args=run_args,
+        override_terminal_launch_args=True,
     )
 
-    merged = ["--add-dir", "/x", *_MANUAL, "--", "hi"]
-    assert fork.terminal_launch_args == (merged if expected == "merged" else _MANUAL)
+    assert run.terminal_launch_args == run_args
