@@ -27,7 +27,11 @@ _ALLOW_LOCAL_HOOKS = "COPILOT_HOOK_ALLOW_LOCALHOST"
 _MIN_VERSION = "1.0.119"
 # Read after the name: a notice in the output can hold another number.
 _VERSION_LINE = re.compile(r"^GitHub Copilot CLI (\d+\.\d+\.\d+(?:-\d+)?)\.?\s*$", re.MULTILINE)
-_FOLDER_OPTION = re.compile(r"-[A-Za-z]*?C=?(.*)", re.DOTALL)
+# Copilot joins short options ("-sC x"). Those named here take the rest as their value, so the
+# "C" of "-nCat" belongs to a name; an unknown letter counts as one without a value.
+_JOINED = r"-[^-=inprCw]*"
+_FOLDER_OPTION = re.compile(rf"{_JOINED}C=?(.*)", re.DOTALL)
+_WORKTREE_OPTION = re.compile(rf"--worktree(=.*)?|{_JOINED}w.*", re.DOTALL)
 _PROBE_TIMEOUT_S = 10.0
 _VERSION_TIMEOUT_S = 30.0
 _CHECKED_QUERY = "copilot_checked_call"
@@ -208,9 +212,9 @@ def _start_folder(args: list[str]) -> str | None:
     """Return the folder the person's arguments start Copilot in, ``None`` for the session's."""
     folder = None
     for index, argument in enumerate(args):
-        if argument.partition("=")[0] == "--worktree":
+        if _WORKTREE_OPTION.fullmatch(argument):
             raise _refusal(
-                "Copilot's argument --worktree opens a folder that Omnigent cannot check for "
+                "Copilot's argument --worktree (-w) opens a folder that Omnigent cannot check for "
                 "files that switch off policies. Remove it from the session's arguments and "
                 "choose a worktree when you create the session."
             )

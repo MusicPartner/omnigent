@@ -92,7 +92,8 @@ _PICKER = (
 class _Cli:
     """A CLI whose Ctrl+C stops a turn, arms the exit when idle, and then quits.
 
-    Enter in a question approves its command, as in the real one.
+    Enter in a question approves its command, as in the real one. The composer has a cursor:
+    Enter behind a backslash is a line break, and Backspace at the start ends shell mode.
     """
 
     def __init__(self, pane: str) -> None:
@@ -101,6 +102,9 @@ class _Cli:
         self.approved = False
         self.quit = False
         self.draft = ""
+        self.cursor = 0
+        self.status: str | None = None
+        self.shell_mode = self.ran_a_command = False
         self.sent: list[str] = []
         self.frozen = False
         self.on_paste: Callable[[], None] = lambda: None
@@ -133,13 +137,40 @@ class _Cli:
             self._buffer = Path(key).read_text(encoding="utf-8")[:-1]
         elif command == "paste-buffer":
             if "❯ 1. Yes" not in self.pane:
-                self.draft = self._buffer
-                self.pane = _composer(_DRAFT_STATUS, draft=self.draft)
+                self.type(self._buffer)
             self.on_paste()
         elif command == "send-keys":
             for name in argv[6:]:
                 self.press(name)
         return subprocess.CompletedProcess(argv, 0, stdout, "")
+
+    def show(self) -> None:
+        status = self.status or (_DRAFT_STATUS if self.draft else _IDLE_STATUS)
+        empty = "Execute shell command" if self.shell_mode else ""
+        self.pane = _composer(status, draft=self.draft or empty)
+
+    def type(self, text: str) -> None:
+        self.draft = self.draft[: self.cursor] + text + self.draft[self.cursor :]
+        self.cursor += len(text)
+        self.show()
+
+    def _edit(self, key: str) -> None:
+        before, behind = self.draft[: self.cursor], self.draft[self.cursor :]
+        if key == "C-Home":
+            self.cursor = 0
+        elif key == "C-End":
+            self.cursor = len(self.draft)
+        elif key == "C-a":
+            self.cursor = before.rfind("\n") + 1
+        elif key == "C-k" and behind.partition("\n")[0]:
+            self.draft = before + "".join(behind.partition("\n")[1:])
+            self.show()
+        elif key == "BSpace" and before:
+            self.draft, self.cursor = before[:-1] + behind, self.cursor - 1
+            self.show()
+        elif key == "BSpace" and self.shell_mode:
+            self.shell_mode = False
+            self.show()
 
     def press(self, key: str) -> None:
         self.on_key(key)
@@ -149,17 +180,28 @@ class _Cli:
         if key == "Enter":
             if "❯ 1. Yes" in self.pane:
                 self.approved = True
-            elif self.file_list and self.draft.split()[-1][0] in "@#" and self.draft[-1] != " ":
+            elif self.draft[: self.cursor].endswith("\\"):
+                self.press("BSpace")
+                self.type("\n")
+            elif (
+                self.file_list
+                and self.cursor == len(self.draft)
+                and self.draft.split()[-1][0] in "@#"
+                and self.draft[-1] != " "
+            ):
                 self.file_list = False
             elif self.draft:
+                self.ran_a_command = self.ran_a_command or self.shell_mode
                 self.sent.append(self.draft.rstrip())
-                self.draft = ""
+                self.draft, self.cursor = "", 0
                 self.pane = _IDLE
                 self.captures_until_open = 3
         elif key == "C-c":
             self.quit = self.quit or self.pane == _EXIT_ARMED
             stops = self.pane == _BUSY or "❯ 1. Yes" in self.pane
             self.pane = _IDLE if stops else _EXIT_ARMED
+        elif "❯ 1. Yes" not in self.pane:
+            self._edit(key)
 
 
 @pytest.fixture
@@ -371,24 +413,6 @@ _SCREENS = [
 ]
 
 
-class _ShellMode:
-    """Shell mode as the CLI has it: Backspace ends it, but only at the start of the text."""
-
-    def __init__(self, cli: _Cli, status: str, *, on: bool) -> None:
-        self.cli, self.status, self.on = cli, status, on
-        self.at_start = self.ran = False
-        cli.on_key, cli.on_paste = self.press, self.show
-
-    def show(self) -> None:
-        self.cli.pane = _composer(self.status, draft=self.cli.draft)
-
-    def press(self, key: str) -> None:
-        if key == "BSpace" and self.at_start:
-            self.on = False
-        self.ran = self.ran or (key == "Enter" and self.on)
-        self.at_start = key == "C-Home"
-
-
 @pytest.mark.parametrize(("columns", "status", "shell_mode"), _SCREENS)
 @pytest.mark.parametrize(
     "content",
@@ -404,23 +428,77 @@ def test_a_message_never_runs_as_a_shell_command(
     content: str,
 ) -> None:
     assert len(status) <= columns
-    cli = _connect(monkeypatch, _composer(status))
-    shell = _ShellMode(cli, status, on=shell_mode)
+    cli = _connect(monkeypatch, _IDLE)
+    cli.status, cli.shell_mode = status, shell_mode
+    cli.show()
     bridge.inject_user_message(bridge_dir, content=content, timeout_s=0.05)
     assert cli.sent == [content]
-    assert not shell.ran
+    assert not cli.ran_a_command
 
 
-def test_a_message_is_not_sent_when_the_terminal_cannot_be_read(
-    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    "content", ["path is C:\\temp\\", "one\ntwo \\\\srv\\x\\", "\\"], ids=["path", "lines", "only"]
+)
+def test_a_message_that_ends_with_a_backslash_is_sent(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch, content: str
+) -> None:
+    cli = _connect(monkeypatch, _IDLE)
+    bridge.inject_user_message(bridge_dir, content=content)
+    bridge.inject_user_message(bridge_dir, content="next")
+    assert cli.sent == [content, "next"]
+
+
+@pytest.mark.parametrize("shell_mode", [False, True])
+@pytest.mark.parametrize("lines", [1, 2, 25])
+def test_nothing_of_a_draft_goes_along_with_a_message(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch, lines: int, shell_mode: bool
+) -> None:
+    cli = _connect(monkeypatch, _IDLE)
+    cli.shell_mode = shell_mode
+    cli.type("\n".join(["draft"] * lines))
+    cli.cursor = 0
+    bridge.inject_user_message(bridge_dir, content="please go on")
+    assert cli.sent == ["please go on"]
+    assert not cli.ran_a_command
+
+
+def _fail_captures(cli: _Cli, count: int) -> None:
+    """Let *count* looks at the terminal behind the paste fail."""
+    capture, failed = cli.capture, 0
+
+    def run(socket: str, target: str) -> str:
+        nonlocal failed
+        if cli.draft and failed < count:
+            failed += 1
+            return ""
+        return capture(socket, target)
+
+    cli.capture = run  # type: ignore[method-assign]
+
+
+@pytest.mark.parametrize("lines", [1, 2, 30])
+def test_a_message_that_was_not_sent_goes_out_once_when_sent_again(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch, lines: int
 ) -> None:
     monkeypatch.setattr(bridge, "_TMUX_READY_TIMEOUT_S", 0.05)
+    content = "\n".join(f"line {number}" for number in range(lines))
     cli = _connect(monkeypatch, _IDLE)
-    # The captures fail from the last look before Enter on.
-    cli.on_key = lambda key: setattr(cli, "pane", "" if key == "C-End" else cli.pane)
-    with pytest.raises(RuntimeError, match="was not sent"):
-        bridge.inject_user_message(bridge_dir, content="please go on", timeout_s=0.05)
+    readable = cli.capture
+    _fail_captures(cli, 10**9)
+    with pytest.raises(RuntimeError, match="could not be read"):
+        bridge.inject_user_message(bridge_dir, content=content)
     assert "Enter" not in cli.keys
+    cli.capture = readable  # type: ignore[method-assign]
+    bridge.inject_user_message(bridge_dir, content=content)
+    assert cli.sent == [content]
+
+
+def test_a_failed_look_is_no_question(bridge_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    content = "\n".join(["line"] * 30)
+    cli = _connect(monkeypatch, _IDLE)
+    _fail_captures(cli, 1)
+    bridge.inject_user_message(bridge_dir, content=content)
+    assert cli.sent == [content]
 
 
 @pytest.mark.parametrize(
