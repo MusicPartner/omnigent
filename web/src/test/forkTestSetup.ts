@@ -4,6 +4,7 @@ import type * as VmModule from "node:vm";
 import type * as UserEventModule from "@testing-library/user-event";
 import { beforeEach, expect, vi } from "vitest";
 
+import type * as ForkClaudeLaunchArgsModule from "@/lib/forkClaudeLaunchArgs";
 import type * as SettingsCatalogModule from "@/pages/settings/search/catalog";
 
 // Fixture paths start at `web/`, which `vitest --root web` doesn't make the working directory.
@@ -95,22 +96,32 @@ if (expect.getState().testPath?.includes("settingsPageAudit")) {
 }
 
 // The fork names Claude Code's Manual mode where upstream sends no flag, which
-// `claudeManualMode.fork.test.tsx` checks. Upstream's tests of the dialogs that share the fork
-// dialog's run settings also cover agents, models and sandboxes, so they run against upstream's
+// `claudeManualMode.fork.test.tsx` checks. The upstream tests below expect no flag. The dialog
+// tests among them also cover agents, models and sandboxes, so each runs against upstream's
 // launch args; the New Chat tests only expect the missing flag and are skipped.
+const UPSTREAM_LAUNCH_ARGS_TESTS = [
+  /^passes the chosen agent_id when switching agent$/,
+  /^on a cross-host fork, handles .*another harness.*s model/,
+  /^explains a failed gateway listing and still forks on Default$/,
+  /^keeps a source's saved inference settings instead of offering/,
+  /^runs in the sandbox the new-session page last used, cloning/,
+];
+let upstreamLaunchArgs = false;
 if (/(ForkSession|WorkflowSession)Dialog\.test\.tsx$/.test(expect.getState().testPath ?? "")) {
-  vi.doMock("@/lib/forkClaudeLaunchArgs", async () => {
+  vi.doMock("@/lib/forkClaudeLaunchArgs", async (importOriginal) => {
+    const fork = await importOriginal<typeof ForkClaudeLaunchArgsModule>();
     const { useMemo } = await import("react");
     return {
-      useClaudeArgs: (
-        mode: string,
-        touched: { permission: boolean },
-        remembered: object | undefined,
-      ) =>
-        useMemo(() => {
+      ...fork,
+      useClaudeArgs: (...args: Parameters<typeof fork.useClaudeArgs>) => {
+        const [mode, touched, remembered] = args;
+        const upstream = useMemo(() => {
           if (!touched.permission && !remembered) return undefined;
           return mode === "default" ? [] : ["--permission-mode", mode];
-        }, [mode, touched.permission, remembered]),
+        }, [mode, touched.permission, remembered]);
+        const named = fork.useClaudeArgs(...args);
+        return upstreamLaunchArgs ? upstream : named;
+      },
     };
   });
 }
@@ -119,6 +130,7 @@ const REPLACED_TESTS = new Set([
   "omits terminal_launch_args when permission mode is left at default for claude-native",
 ]);
 beforeEach(({ task, skip }) => {
+  upstreamLaunchArgs = UPSTREAM_LAUNCH_ARGS_TESTS.some((name) => name.test(task.name));
   if (REPLACED_TESTS.has(task.name)) skip();
 });
 

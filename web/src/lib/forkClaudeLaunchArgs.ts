@@ -67,18 +67,31 @@ function forkArgs(
   }
   if (picked) return flag(mode);
   if (!UNTOUCHED_MANUAL_BEATS_DEFAULT_MODE || !agent) return undefined;
-  // A same-agent fork copies the source's args, so a mode they name stays.
-  const copiesMode =
-    source?.agentName === agent.name &&
-    source.terminalLaunchArgs?.includes("--permission-mode") &&
+  // A create reads the agent file's mode, which the web can see only for the stock agent.
+  if (!source) return isStockClaude(agent.name) ? flag(mode) : undefined;
+  // A fork reads no agent file. On a same-agent fork the server keeps the source's args.
+  const keepsStricter =
+    source.agentName === agent.name &&
+    namesStricterMode(source.terminalLaunchArgs ?? []) &&
     claudePermissionModeFromSession(source) !== mode;
-  return isStockClaude(agent.name) && !copiesMode ? flag(mode) : undefined;
+  return keepsStricter ? undefined : flag(mode);
+}
+
+/**
+ * Whether launch args name a mode stricter than Manual, in either spelling. The picker reads only
+ * the two-word one, so an untouched "Manual" must not replace the other.
+ */
+function namesStricterMode(args: string[]): boolean {
+  return ["plan", "dontAsk"].some(
+    (mode) =>
+      args.includes(`--permission-mode=${mode}`) ||
+      args.some((arg, i) => arg === "--permission-mode" && args[i + 1] === mode),
+  );
 }
 
 /**
  * The launch args the fork dialog's run settings send for Claude Code, or `undefined` to leave
- * them to the server. An untouched Manual is sent only for the stock agent: the web can't see
- * whether another agent's file names a mode.
+ * them to the server. On a same-agent fork the server adds a sent mode to the source's args.
  */
 export function useClaudeArgs(
   mode: string,

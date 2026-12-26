@@ -90,6 +90,51 @@ def _automatic_approval_launch_args(original: Any, module: Any) -> Any:
     return launch_args
 
 
+def _fork_conversation(original: Any, module: Any) -> Any:
+    def fork_conversation(
+        store: Any, source_conversation_id: str, *args: Any, **kwargs: Any
+    ) -> Any:
+        from omnigent.factory.role_launch import role_requires_approval
+        from omnigent.native.permission_modes import PERMISSION_LAUNCH_ARGS
+        from omnigent.server.routes._sessions.helpers import _claude_args_without_permission_mode
+        from omnigent.util.claude_launch_args import without_claude_session_id_arg
+
+        # A Claude Code permission pick on a same-agent fork changes the source's mode only.
+        # Without this the pick replaces every launch arg, restrictions included.
+        mode_args: list[str] = kwargs.get("override_terminal_launch_args") or []
+        if (
+            kwargs.get("copy_terminal_launch_args", True)
+            and not kwargs.get("continue_source")
+            and mode_args in PERMISSION_LAUNCH_ARGS["claude-native"].values()
+        ):
+            source = store.get_conversation(source_conversation_id)
+            # A Factory role's fork gets the server's own safe args instead.
+            if (
+                source
+                and source.terminal_launch_args
+                and not role_requires_approval(source.labels)
+            ):
+                kept = _claude_args_without_permission_mode(
+                    without_claude_session_id_arg(source.terminal_launch_args)
+                )
+                end = kept.index("--") if "--" in kept else len(kept)
+                kwargs["override_terminal_launch_args"] = [*kept[:end], *mode_args, *kept[end:]]
+        return original(store, source_conversation_id, *args, **kwargs)
+
+    return fork_conversation
+
+
+register(
+    Patch(
+        "omnigent.stores.conversation_store.sqlalchemy_store",
+        "SqlAlchemyConversationStore.fork_conversation",
+        _fork_conversation,
+        "ab45ec6b15ecec0e",
+        "keep a Claude Code source's launch args when a fork picks a permission mode",
+    )
+)
+
+
 register(
     Patch(
         "omnigent.server.routes._sessions.orchestration",

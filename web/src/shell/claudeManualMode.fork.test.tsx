@@ -8,7 +8,7 @@ import type * as HostWorktreesModule from "@/hooks/useHostWorktrees";
 import type * as AgentLabelsModule from "@/lib/agentLabels";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router-dom";
 
@@ -19,6 +19,7 @@ import { useSession } from "@/hooks/useSession";
 import { FALLBACK_SERVER_INFO } from "@/lib/capabilities";
 import { CapabilitiesProvider } from "@/lib/CapabilitiesContext";
 import { CLAUDE_NATIVE_PERMISSION_MODES } from "@/lib/claudePermissionMode";
+import { useClaudeArgs } from "@/lib/forkClaudeLaunchArgs";
 import { authenticatedFetch } from "@/lib/identity";
 import { nativeWrapperLabelsForAgent } from "@/lib/nativeCodingAgents";
 import { testAgent } from "@/test/agentFixtures";
@@ -193,12 +194,34 @@ describe("New Chat with an agent whose file the web can't see", () => {
   });
 });
 
-/** Forks a session of `source`, picking `picks` in turn; answers the sent launch args. */
+const RESTRICTED = ["--disallowedTools", "Bash(rm:*)", "--add-dir", "/x"];
+
+describe("a session-start screen", () => {
+  // It creates a session, so the server applies the agent file's mode only if none is sent.
+  it.each([
+    ["the built-in agent", CLAUDE, flag("default")],
+    ["a custom agent", custom("ag_review"), undefined],
+  ])("sends an untouched Manual only for a file it knows: %s", (_name, agent, sent) => {
+    const { result } = renderHook(() =>
+      useClaudeArgs("default", { permission: false }, {}, null, agent),
+    );
+    expect(result.current).toEqual(sent);
+  });
+});
+
+/** Forks a session of `source` into `target`, picking `picks`; answers the sent launch args. */
 async function forkedArgs(
-  source: { agent?: typeof CLAUDE; labels?: Record<string, string>; args?: string[] },
+  source: {
+    agent?: typeof CLAUDE;
+    target?: typeof CLAUDE;
+    labels?: Record<string, string>;
+    args?: string[];
+  },
   picks: string[] = [],
 ): Promise<unknown> {
   const agent = source.agent ?? CLAUDE;
+  const target = source.target;
+  if (target) offer(agent, target);
   vi.mocked(useSessionAgent).mockReturnValue({ data: agent } as unknown as ReturnType<
     typeof useSessionAgent
   >);
@@ -215,9 +238,9 @@ async function forkedArgs(
     error: null,
   } as unknown as ReturnType<typeof useSession>);
   renderWithProviders(<ForkSessionDialog sourceSessionId="conv_src" open onOpenChange={vi.fn()} />);
-  if (agent === CODEX) {
+  if (target) {
     fireEvent.click(screen.getByTestId("fork-session-agent-select"));
-    fireEvent.click(screen.getByTestId(`fork-session-agent-option-${CLAUDE.id}`));
+    fireEvent.click(screen.getByTestId(`fork-session-agent-option-${target.id}`));
   }
   for (const name of picks) {
     fireEvent.click(screen.getByTestId("fork-session-config-permission"));
@@ -234,20 +257,32 @@ describe("forking into Claude Code", () => {
     expect(await forkedArgs({}, picks)).toEqual(flag(value));
   });
 
+  // The server adds the pair to a same-agent source's other args; a switch drops them all.
+  const own = custom("ag_review");
   it.each([
     ["a session without a mode", {}, flag("default")],
-    ["another agent's session", { agent: CODEX }, flag("default")],
+    ["another agent's session", { agent: CODEX, target: CLAUDE }, flag("default")],
+    ["another agent's, into a custom one", { agent: CODEX, target: own }, flag("default")],
+    ["a custom agent's session", { agent: own }, flag("default")],
     // The server copies a same-agent source's own args.
     ["a session launched in Plan", { args: flag("plan") }, undefined],
-    ["an agent with a file of its own", { agent: custom("ag_review") }, undefined],
-    ["that agent's session in Plan", { agent: custom("ag_review"), args: flag("plan") }, undefined],
+    ["a custom agent's session in Plan", { agent: own, args: flag("plan") }, undefined],
+    ["a restricted session", { args: RESTRICTED }, flag("default")],
+    ["a restricted session in Plan", { args: [...RESTRICTED, ...flag("plan")] }, undefined],
+    // The picker reads neither one-word spelling, so the stricter modes stay.
+    ["a one-word Plan", { args: [...RESTRICTED, "--permission-mode=plan"] }, undefined],
+    ["a one-word Don't ask", { args: ["--permission-mode=dontAsk"] }, undefined],
+    ["a one-word Accept edits", { args: ["--permission-mode=acceptEdits"] }, flag("default")],
+    ["a skip-permissions flag", { args: ["--dangerously-skip-permissions"] }, flag("default")],
   ])("sends what an untouched picker shows for %s", async (_name, source, sent) => {
     expect(await forkedArgs(source)).toEqual(sent);
   });
 
-  it("sends a picked Manual over the mode of such an agent's session", async () => {
-    const source = { agent: custom("ag_review"), args: flag("plan") };
-    expect(await forkedArgs(source, ["Plan", "Manual"])).toEqual(flag("default"));
+  it.each([
+    ["without a mode", RESTRICTED, ["Plan"], "plan"],
+    ["with a mode", [...RESTRICTED, ...flag("plan")], ["Manual"], "default"],
+  ])("sends a pick alone for a restricted session %s", async (_name, args, picks, sent) => {
+    expect(await forkedArgs({ args }, picks)).toEqual(flag(sent));
   });
 
   // The server refuses any flag here and asks for approval itself.
