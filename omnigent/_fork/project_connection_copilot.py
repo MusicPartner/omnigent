@@ -75,9 +75,12 @@ async def native_copilot_route(
             raise ProjectConnectionError(_UNKNOWN) from exc
         if not routed and binding is not None and binding.enforce:
             raise ProjectConnectionError(_ENFORCED)
-        require_applicable_connection(
-            project_config=config, harness=HARNESS, executor_auth=None, launch_args=launch_args
-        )
+        try:
+            require_applicable_connection(
+                project_config=config, harness=HARNESS, executor_auth=None, launch_args=launch_args
+            )
+        except ProjectConnectionError as exc:
+            raise ProjectConnectionError(f"{exc} Start a new session without it.") from exc
     if not routed:
         return None
     route = await prepare_connection(

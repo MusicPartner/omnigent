@@ -293,6 +293,7 @@ LONG_FLAGS = (
     "--cloud",
     "--environment",
     "--ahp",
+    "--host-environment",
     "--resume",
     "--session-id",
     "--auth-token-env",
@@ -310,6 +311,8 @@ LEAVING = [
             "--connect",
             "--cloud",
             "--continue",
+            "--remote",
+            "--host-ahp",
             "-r",
         )
     ),
