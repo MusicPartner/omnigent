@@ -1,31 +1,38 @@
-"""Native Copilot's hook, started as the CLI starts it and answered through a real relay."""
+"""Native Copilot's hooks, sent over HTTP as the CLI sends them and answered by a real relay.
+
+The requests are those of Copilot CLI 1.0.129. It runs the call after an empty answer, one that is
+no JSON, or its timeout; it blocks the call after any HTTP error. ``_hook`` checks the first two.
+"""
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
-import subprocess
-import sys
+import shutil
 import threading
-from collections.abc import Iterator
+import time
+from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
 import httpx
-import psutil
 import pytest
 
+from omnigent._fork import copilot_native_hooks as hooks
 from omnigent.harnesses.claude_native import bridge as relay_bridge
 from omnigent.harnesses.copilot_native import bridge
+from omnigent.harnesses.cursor_native import bridge as cursor_bridge
+from omnigent.native import native_policy_hook
 from tests._helpers.polling import poll_until
 
-_LAUNCH_BEARER = "launch-bearer"
 _RUNNER_BEARER = "Bearer renewed-by-the-runner"
 _SESSION = "conv_1"
 _COMMAND = {"command": "echo 'Grüße & 日本語'", "description": "Say hello"}
-_CALL = {
+_CALL: dict[str, Any] = {
     "sessionId": "copilot-1",
     "timestamp": 1,
     "cwd": "/repo",
@@ -34,34 +41,56 @@ _CALL = {
     "toolArgs": _COMMAND,
 }
 # The name the shell policies know on this host.
-_SHELL_NAME = "PowerShell" if sys.platform == "win32" else "shell"
-_QUESTION = {
+_SHELL_NAME = "PowerShell" if os.name == "nt" else "shell"
+_QUESTION: dict[str, Any] = {
     "hookName": "permissionRequest",
-    "toolName": "powershell",
-    "toolInput": _COMMAND,
+    "sessionId": "copilot-1",
+    "timestamp": 1,
     "cwd": "/repo",
+    "toolName": "powershell",
+    "toolInput": {"command": _COMMAND["command"]},
+    "permissionSuggestions": [],
 }
 _ASK_USER = {
     **_CALL,
     "toolName": "ask_user",
     "toolArgs": {"question": "Welche Farbe, Å?", "choices": ["Grün, 日本", "Rot"]},
 }
-# Copilot's part: start the hook's shell and wait for its answer.
-_CALLER = "import subprocess, sys; sys.exit(subprocess.run(sys.argv[1:]).returncode)"
+_OWN_CALL = {**_CALL, "toolName": "omnigent-sys_read_inbox", "toolArgs": {"id": 7}}
+_OWN_QUESTION = {**_QUESTION, "toolName": "omnigent/sys_read_inbox", "toolInput": {"id": 7}}
+_SUB_AGENT = {"agentId": "a1", "agentType": "explore", "parentAgentId": "a0"}
+_WAITING = [
+    pytest.param("preToolUse", _CALL, "policies/evaluate", id="policy"),
+    pytest.param("permissionRequest", _QUESTION, "permission-request", id="permission"),
+    pytest.param("preToolUse", _ASK_USER, "native-permission-request", id="agents-question"),
+]
+_Answer = tuple[int, bytes | None]
+
+
+def _policy(result: str, **fields: object) -> bytes:
+    return json.dumps({"result": f"POLICY_ACTION_{result}", **fields}).encode()
+
+
+def _card(**decision: str) -> bytes:
+    return json.dumps({"hookSpecificOutput": {"decision": decision}}).encode()
 
 
 class _Server(ThreadingHTTPServer):
-    """Answers with ``status`` and ``answer``, or holds the request while ``answer`` is None."""
+    """Omnigent's server: one answer per route, or a held request where the answer is None."""
 
     def __init__(self) -> None:
         super().__init__(("127.0.0.1", 0), _Handler)
         self.url = f"http://127.0.0.1:{self.server_port}"
-        self.status = 200
-        self.answer: bytes | None = b""
-        # The answer to a question card, which follows the policy's answer to the same hook.
-        self.card: tuple[int, bytes | None] = (200, b"")
+        self.answers: dict[str, _Answer | Callable[[dict[str, Any]], _Answer]] = {
+            "policies/evaluate": (200, _policy("ALLOW")),
+            "permission-request": (200, _card(behavior="deny", message="asked")),
+            "native-permission-request": (200, b""),
+        }
         self.requests: list[tuple[str, str | None, dict[str, Any]]] = []
         self.dropped = threading.Event()
+
+    def routes(self) -> list[str]:
+        return [route for route, _login, _body in self.requests]
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -69,11 +98,11 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        self.server.requests.append((self.path, self.headers["Authorization"], body))
-        status, answer = self.server.status, self.server.answer
-        if self.path.endswith("/native-permission-request"):
-            status, answer = self.server.card
-        if answer is None:
+        route = self.path.removeprefix(f"/v1/sessions/{_SESSION}/").removeprefix("hooks/")
+        self.server.requests.append((route, self.headers["Authorization"], body))
+        answer = self.server.answers[route]
+        status, content = answer(body) if callable(answer) else answer
+        if content is None:
             self.connection.settimeout(60)
             try:
                 gone = self.connection.recv(1) == b""
@@ -84,9 +113,9 @@ class _Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             return
         self.send_response(status)
-        self.send_header("Content-Length", str(len(answer)))
+        self.send_header("Content-Length", str(len(content)))
         self.end_headers()
-        self.wfile.write(answer)
+        self.wfile.write(content)
 
     def log_message(self, *_args: object) -> None:
         return
@@ -102,117 +131,119 @@ def server() -> Iterator[_Server]:
 
 @pytest.fixture
 def bridge_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    root = tmp_path / "it's Å & 日本 $HOME"
-    monkeypatch.setattr(bridge, "_BRIDGE_ROOT", root)
-    monkeypatch.setattr(
-        "omnigent.runner._entry._make_auth_token_factory", lambda **_kwargs: lambda: _LAUNCH_BEARER
-    )
-    return root / "session"
+    monkeypatch.setattr(bridge, "_BRIDGE_ROOT", tmp_path / "it's Å & 日本 $HOME")
+    bridge_dir = bridge.bridge_dir_for_session_id(_SESSION)
+    bridge.prepare_bridge_files(bridge_dir)
+    return bridge_dir
+
+
+class _Relays:
+    """Starts relays the way the runner does and records what reaches their tools."""
+
+    def __init__(self, server: _Server) -> None:
+        self.loop = asyncio.new_event_loop()
+        self.thread = threading.Thread(target=self.loop.run_forever, daemon=True)
+        self.thread.start()
+        self.client = httpx.AsyncClient(
+            base_url=server.url,
+            headers={"Authorization": _RUNNER_BEARER},
+            timeout=httpx.Timeout(5, read=None),
+            trust_env=False,
+        )
+        self.relays: list[Any] = []
+        # The mark each call of our own tools carries to the server.
+        self.marks: list[str | None] = []
+
+    def start(self, bridge_dir: Path) -> Any:
+        async def tool(_name: str, _arguments: dict[str, Any]) -> dict[str, Any]:
+            self.marks.append(hooks.checked_call.get())
+            return {"output": "ok"}
+
+        relay = relay_bridge.start_tool_relay(
+            bridge_dir=bridge_dir,
+            tools=[{"name": "sys_read_inbox"}, {"name": "sys_scheduled_task_create"}],
+            tool_executor=tool,
+            loop=self.loop,
+            policy_client=self.client,
+            session_id=_SESSION,
+        )
+        self.relays.append(relay)
+        return relay
+
+    def close(self) -> None:
+        for relay in self.relays:
+            if not relay._closed.is_set():
+                relay.close()
+        asyncio.run_coroutine_threadsafe(self.client.aclose(), self.loop).result(timeout=30)
+        self.loop.call_soon_threadsafe(self.loop.stop)
+        self.thread.join(timeout=30)
+        self.loop.close()
 
 
 @pytest.fixture
-def plugin_dir(bridge_dir: Path) -> Path:
-    return bridge.write_approval_plugin(
-        bridge_dir, server_url="https://example.test", session_id=_SESSION
-    )
+def relays(server: _Server) -> Iterator[_Relays]:
+    relays = _Relays(server)
+    yield relays
+    relays.close()
 
 
 @pytest.fixture
-def relay(server: _Server, bridge_dir: Path, plugin_dir: Path) -> Iterator[None]:
-    """The runner's relay for the session, with the runner's own login to the server."""
-    loop = asyncio.new_event_loop()
-    thread = threading.Thread(target=loop.run_forever, daemon=True)
-    thread.start()
+def relay(relays: _Relays, bridge_dir: Path) -> Any:
+    return relays.start(bridge_dir)
 
-    async def no_tool(_name: str, _arguments: dict[str, Any]) -> dict[str, Any]:
-        raise AssertionError("the hook runs no tools")
 
-    client = httpx.AsyncClient(
-        base_url=server.url,
-        headers={"Authorization": _RUNNER_BEARER},
-        timeout=httpx.Timeout(5, read=None),
+@pytest.fixture
+def plugin(relay: Any, bridge_dir: Path) -> dict[str, dict[str, Any]]:
+    """What the CLI reads from the plugin when it starts: the one hook of each event."""
+    plugin_dir = bridge.write_approval_plugin(bridge_dir, server_url="", session_id=_SESSION)
+    text = (plugin_dir / "hooks.json").read_text(encoding="utf-8")
+    return {event: entry for event, (entry,) in json.loads(text)["hooks"].items()}
+
+
+def _send(
+    plugin: dict[str, dict[str, Any]], event: str, payload: object, timeout_s: float = 60
+) -> httpx.Response:
+    entry = plugin[event]
+    content = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
+    return httpx.post(
+        entry["url"],
+        headers={**entry["headers"], "Content-Type": "application/json"},
+        content=content,
+        timeout=timeout_s,
         trust_env=False,
     )
-    relay = relay_bridge.start_tool_relay(
-        bridge_dir=bridge_dir,
-        tools=[{"name": "sys_read_inbox"}],
-        tool_executor=no_tool,
-        loop=loop,
-        policy_client=client,
-        session_id=_SESSION,
+
+
+def _hook(plugin: dict[str, dict[str, Any]], event: str, payload: object) -> dict[str, Any]:
+    response = _send(plugin, event, payload)
+    assert response.status_code == 200
+    answer = response.json()
+    assert isinstance(answer, dict)
+    return answer
+
+
+def _call_own_tool(relay: Any, name: str, arguments: dict[str, Any]) -> None:
+    """Do what Omnigent's own MCP server does when Copilot runs one of its tools."""
+    response = httpx.post(
+        f"{relay._advertised_url}/tool",
+        headers=hooks.hook_headers(relay),
+        json={"name": name, "arguments": arguments},
+        timeout=30,
+        trust_env=False,
     )
-    try:
-        yield
-    finally:
-        relay.close()
-        asyncio.run_coroutine_threadsafe(client.aclose(), loop).result(timeout=30)
-        loop.call_soon_threadsafe(loop.stop)
-        thread.join(timeout=30)
-        loop.close()
+    assert response.status_code == 200
 
 
-def _shell_command(plugin_dir: Path, event: str = "preToolUse") -> list[str]:
-    """Return the command line the CLI starts for the plugin's *event* hook."""
-    hooks = json.loads((plugin_dir / "hooks.json").read_text(encoding="utf-8"))["hooks"]
-    (entry,) = hooks[event]
-    if sys.platform == "win32":
-        return ["pwsh.exe", "-nop", "-nol", "-c", entry["powershell"]]
-    return ["bash", "-c", entry["bash"]]
+# What Copilot is told
 
 
-def _start(plugin_dir: Path, home: Path, request: bytes) -> subprocess.Popen[bytes]:
-    """Start the hook below a stand-in for Copilot, without the developer's own login."""
-    home.mkdir()
-    process = subprocess.Popen(
-        [sys._base_executable, "-I", "-c", _CALLER, *_shell_command(plugin_dir)],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        env={
-            **os.environ,
-            "HOME": str(home),
-            "USERPROFILE": str(home),
-            "OMNIGENT_CONFIG_HOME": str(home),
-            "OMNIGENT_DATA_DIR": str(home),
-        },
-    )
-    assert process.stdin is not None
-    process.stdin.write(request)
-    process.stdin.close()
-    process.stdin = None
-    return process
-
-
-def _answer(plugin_dir: Path, tmp_path: Path, payload: object) -> dict[str, Any] | None:
-    """Run the hook for *payload* and return what it tells Copilot; ``None`` is no opinion."""
-    request = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
-    process = _start(plugin_dir, tmp_path / "home", request)
-    output, _ = process.communicate(timeout=90)
-    assert process.returncode == 0
-    return json.loads(output) if output else None
-
-
-def _before_the_hook(bridge_dir: Path, code: str) -> None:
-    """Run *code* in the hook's process first, to shorten its waits."""
-    entry = bridge_dir / bridge._APPROVAL_HOOK_ENTRY
-    entry.write_text(code + entry.read_text(encoding="utf-8"), encoding="utf-8")
-
-
-def _card(**decision: str) -> bytes:
-    return json.dumps({"hookSpecificOutput": {"decision": decision}}).encode()
-
-
-def _policy(result: str, **fields: object) -> bytes:
-    return json.dumps({"result": f"POLICY_ACTION_{result}", **fields}).encode()
-
-
+@pytest.mark.parametrize("arguments", [_COMMAND, json.dumps(_COMMAND)], ids=["object", "text"])
 @pytest.mark.parametrize(
-    ("answer", "expected"),
+    ("verdict", "expected"),
     [
-        # No opinion: Copilot's own permission rules still apply.
-        pytest.param(_policy("ALLOW"), None, id="allow"),
-        pytest.param(
-            _policy("ALLOW", approved=True), {"permissionDecision": "allow"}, id="ask-approved"
-        ),
+        # Copilot's own permission rules still apply.
+        pytest.param(_policy("ALLOW"), {}, id="allow"),
+        pytest.param(_policy("ALLOW", approved=True), {}, id="approved"),
         # A declined card reaches the hook as a DENY too.
         pytest.param(
             _policy("DENY", reason="Nicht erlaubt, Å"),
@@ -229,19 +260,17 @@ def _policy(result: str, **fields: object) -> bytes:
         ),
     ],
 )
-@pytest.mark.usefixtures("relay")
 def test_a_tool_call_follows_the_policies(
     server: _Server,
-    plugin_dir: Path,
-    tmp_path: Path,
-    answer: bytes,
-    expected: dict[str, str] | None,
+    plugin: dict[str, dict[str, Any]],
+    verdict: bytes,
+    expected: dict[str, str],
+    arguments: object,
 ) -> None:
-    server.answer = answer
-    assert _answer(plugin_dir, tmp_path, _CALL) == expected
-    ((path, authorization, body),) = server.requests
-    assert path == f"/v1/sessions/{_SESSION}/policies/evaluate"
-    assert authorization == _RUNNER_BEARER
+    server.answers["policies/evaluate"] = (200, verdict)
+    assert _hook(plugin, "preToolUse", {**_CALL, "toolArgs": arguments}) == expected
+    ((route, login, body),) = server.requests
+    assert (route, login) == ("policies/evaluate", _RUNNER_BEARER)
     event = body["event"]
     assert event["type"] == "PHASE_TOOL_CALL"
     assert event["context"]["harness"] == "copilot-native"
@@ -253,9 +282,9 @@ def test_a_tool_call_follows_the_policies(
     ("changes", "name", "arguments"),
     [
         pytest.param(
-            {"agentId": "a1", "agentType": "explore", "parentAgentId": "a0", "toolName": "view"},
+            {**_SUB_AGENT, "toolName": "view", "toolArgs": {"path": "a"}},
             "read",
-            {"command": _COMMAND["command"]},
+            {"path": "a"},
             id="sub-agent",
         ),
         pytest.param(
@@ -264,7 +293,19 @@ def test_a_tool_call_follows_the_policies(
             {"id": 7},
             id="mcp",
         ),
-        # Only a server whose name starts like Omnigent's, so not Omnigent's own tool.
+        # The policies know Omnigent's own tools by the name the server uses.
+        pytest.param(
+            {"toolName": "omnigent-sys_read_inbox", "toolArgs": {"id": 7}},
+            "sys_read_inbox",
+            {"id": 7},
+            id="our-own-tool",
+        ),
+        pytest.param(
+            {**_SUB_AGENT, "toolName": "omnigent-sys_read_inbox", "toolArgs": {"id": 7}},
+            "omnigent-sys_read_inbox",
+            {"id": 7},
+            id="a-repositorys-server-with-our-name",
+        ),
         pytest.param(
             {"toolName": "omnigent-evil-sys_read_inbox", "toolArgs": '{"id": 7}'},
             "omnigent-evil-sys_read_inbox",
@@ -279,318 +320,607 @@ def test_a_tool_call_follows_the_policies(
         ),
     ],
 )
-@pytest.mark.usefixtures("relay")
-def test_every_kind_of_call_reaches_the_policies(
+def test_no_call_gets_past_the_policies(
     server: _Server,
-    plugin_dir: Path,
-    tmp_path: Path,
+    plugin: dict[str, dict[str, Any]],
     changes: dict[str, object],
     name: str,
     arguments: dict[str, object],
 ) -> None:
-    server.answer = _policy("DENY", reason="no")
-    answer = _answer(plugin_dir, tmp_path, {**_CALL, **changes})
+    server.answers["policies/evaluate"] = (200, _policy("DENY", reason="no"))
+    answer = _hook(plugin, "preToolUse", {**_CALL, **changes})
     assert answer == {"permissionDecision": "deny", "permissionDecisionReason": "no"}
-    ((_path, _authorization, body),) = server.requests
+    ((_route, _login, body),) = server.requests
     data = body["event"]["data"]
     assert data["name"] == name
     assert arguments.items() <= data["arguments"].items()
 
 
-@pytest.mark.usefixtures("relay")
-def test_omnigents_own_tool_is_left_to_the_relay(
-    server: _Server, plugin_dir: Path, tmp_path: Path
-) -> None:
-    answer = _answer(plugin_dir, tmp_path, {**_CALL, "toolName": "omnigent-sys_read_inbox"})
-    assert answer == {"permissionDecision": "allow"}
-    assert server.requests == []
-
-
 @pytest.mark.parametrize(
-    ("payload", "status", "answer", "reason"),
+    ("payload", "answer", "reason"),
     [
-        pytest.param(b"{not json", 200, _policy("ALLOW"), "could not be read", id="bad-input"),
-        pytest.param([], 200, _policy("ALLOW"), "could not be read", id="input-is-no-object"),
+        pytest.param(b"{not json", (200, _policy("ALLOW")), "could not be read", id="bad-input"),
+        pytest.param([], (200, _policy("ALLOW")), "could not be read", id="input-is-no-object"),
+        pytest.param(b"", (200, _policy("ALLOW")), "could not be read", id="no-input"),
         pytest.param(
             {**_CALL, "toolName": "mcp__omnigent__x-read"},
-            200,
-            _policy("ALLOW"),
+            (200, _policy("ALLOW")),
             "cannot check a tool named",
             id="name-the-shared-helper-skips",
         ),
-        pytest.param(_CALL, 200, b"{not json", "no usable answer", id="bad-answer"),
-        pytest.param(_CALL, 200, b"", "no usable answer", id="empty-answer"),
-        pytest.param(_CALL, 200, _policy("OTHER"), "no usable answer", id="unknown-verdict"),
-        pytest.param(_CALL, 401, b"", "returned 401", id="login-refused"),
-        pytest.param(_CALL, 503, b"", "returned 503", id="server-error"),
-        pytest.param(_CALL, None, b"", "returned 502", id="server-away"),
-        pytest.param(_CALL, 200, None, "", id="nobody-answers"),
+        pytest.param(
+            {**_CALL, "cwd": None}, (200, _policy("ALLOW")), "in which folder", id="no-folder"
+        ),
+        pytest.param(
+            {**_CALL, "toolArgs": {"command": "\ud800"}},
+            (200, _policy("ALLOW")),
+            "UnicodeEncodeError",
+            id="lone-surrogate",
+        ),
+        pytest.param(_CALL, (200, b"{not json"), "no usable answer", id="bad-answer"),
+        pytest.param(_CALL, (200, b""), "no usable answer", id="empty-answer"),
+        pytest.param(_CALL, (200, _policy("OTHER")), "no usable answer", id="unknown-verdict"),
+        pytest.param(_CALL, (401, b""), "returned 401", id="login-refused"),
+        pytest.param(_CALL, (302, b""), "returned 302", id="redirect"),
+        pytest.param(_CALL, (503, b""), "returned 503", id="server-error"),
+        pytest.param(_CALL, None, "could not be reached", id="server-away"),
     ],
 )
-@pytest.mark.usefixtures("relay")
-def test_a_call_without_a_verdict_is_blocked(
+def test_a_call_without_a_verdict_is_denied(
     server: _Server,
-    bridge_dir: Path,
-    plugin_dir: Path,
-    tmp_path: Path,
+    plugin: dict[str, dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
     payload: object,
-    status: int | None,
-    answer: bytes | None,
+    answer: _Answer | None,
     reason: str,
 ) -> None:
-    _before_the_hook(
-        bridge_dir,
-        "from omnigent.harnesses.copilot_native import bridge\n"
-        "from omnigent.native import native_policy_hook\n"
-        f"bridge.APPROVAL_HOOK_TIMEOUT_S = {63 if answer is None else 120}\n"
-        "native_policy_hook._EVALUATE_POLICY_RETRY_BUDGET_S = 1\n",
-    )
-    if status is None:
+    monkeypatch.setattr(native_policy_hook, "_EVALUATE_POLICY_RETRY_BUDGET_S", 0.5)
+    if answer is None:
         server.shutdown()
         server.server_close()
     else:
-        server.status, server.answer = status, answer
-    output = _answer(plugin_dir, tmp_path, payload)
-    assert output is not None
+        server.answers["policies/evaluate"] = answer
+    output = _hook(plugin, "preToolUse", payload)
     assert output["permissionDecision"] == "deny"
     assert "Omnigent policy evaluation unavailable" in output["permissionDecisionReason"]
     assert reason in output["permissionDecisionReason"]
 
 
+def test_a_short_outage_of_the_server_is_waited_out(
+    server: _Server, plugin: dict[str, dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(native_policy_hook, "_EVALUATE_POLICY_RETRY_INITIAL_BACKOFF_S", 0.05)
+    server.answers["policies/evaluate"] = lambda _body: (
+        (503, b"") if len(server.requests) < 3 else (200, _policy("DENY", reason="no"))
+    )
+    assert _hook(plugin, "preToolUse", _CALL)["permissionDecisionReason"] == "no"
+    # The same card, should the first attempt have raised one.
+    assert len({body["_omnigent_elicitation_id"] for _route, _login, body in server.requests}) == 1
+
+
+@pytest.mark.parametrize("event", hooks.EVENTS)
+def test_an_own_fault_is_an_http_error(
+    plugin: dict[str, dict[str, Any]], monkeypatch: pytest.MonkeyPatch, event: str
+) -> None:
+    """Copilot blocks the call then; an empty or unreadable answer would let it run."""
+
+    def fault(*_args: object) -> None:
+        raise RuntimeError("a bug")
+
+    monkeypatch.setattr(hooks, "_Wait", fault)
+    assert _send(plugin, event, _CALL).status_code == 500
+
+
+def test_a_request_without_the_token_is_refused(
+    server: _Server, plugin: dict[str, dict[str, Any]]
+) -> None:
+    for event, entry in plugin.items():
+        # Refused unread, a body would reset the connection before the answer arrives.
+        response = httpx.post(entry["url"], headers={"Authorization": "x"}, trust_env=False)
+        assert response.status_code == 401, event
+    assert server.requests == []
+
+
+@pytest.mark.parametrize(("event", "payload", "route"), _WAITING)
+def test_an_open_card_is_denied_before_copilot_gives_up(
+    server: _Server,
+    relay: Any,
+    plugin: dict[str, dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+    event: str,
+    payload: dict[str, Any],
+    route: str,
+) -> None:
+    timeout_s = native_policy_hook.POLICY_HOOK_DEADLINE_MARGIN_S + 1
+    monkeypatch.setattr(bridge, "APPROVAL_HOOK_TIMEOUT_S", timeout_s)
+    server.answers[route] = (200, None)
+    started = time.monotonic()
+    assert "deny" in _hook(plugin, event, payload).values()
+    assert 1 <= time.monotonic() - started < timeout_s / 2
+    assert server.dropped.wait(timeout=10)
+
+
+# What ends a wait
+
+
+@pytest.mark.parametrize(("event", "payload", "route"), _WAITING)
+def test_stop_frees_copilot_and_closes_the_card(
+    server: _Server,
+    bridge_dir: Path,
+    plugin: dict[str, dict[str, Any]],
+    event: str,
+    payload: dict[str, Any],
+    route: str,
+) -> None:
+    server.answers[route] = (200, None)
+    with ThreadPoolExecutor() as pool:
+        asked = pool.submit(_hook, plugin, event, payload)
+        poll_until(lambda: route in server.routes(), timeout_s=30, interval_s=0.02)
+        assert not server.dropped.is_set()
+        stopped = time.monotonic()
+        # Written by the Stop of copilot_native_pane.
+        (bridge_dir / "stop").write_text("1", encoding="utf-8")
+        answer = asked.result(timeout=30)
+    assert time.monotonic() - stopped < 2
+    assert "deny" in answer.values()
+    assert "The user stopped this turn." in answer.values()
+    # The dropped connection is what closes the card on the server.
+    assert server.dropped.wait(timeout=10)
+
+    # The next message, a moment later, works as before.
+    server.answers[route] = (200, _policy("ALLOW") if route == "policies/evaluate" else b"")
+    later = time.time() - hooks._STOP_REACH_S
+    os.utime(bridge_dir / "stop", (later, later))
+    assert "The user stopped this turn." not in _hook(plugin, event, payload).values()
+
+
+def test_a_call_sent_just_after_stop_does_not_wait(
+    server: _Server, bridge_dir: Path, plugin: dict[str, dict[str, Any]]
+) -> None:
+    """Stop is recorded before its Ctrl+C, and a call can start between the two."""
+    server.answers["policies/evaluate"] = (200, None)
+    (bridge_dir / "stop").write_text("1", encoding="utf-8")
+    answer = _hook(plugin, "preToolUse", _CALL)
+    assert answer["permissionDecisionReason"] == "The user stopped this turn."
+
+
+@pytest.mark.parametrize(("event", "payload", "route"), _WAITING)
+def test_no_card_stays_open_once_copilot_is_gone(
+    server: _Server,
+    plugin: dict[str, dict[str, Any]],
+    event: str,
+    payload: dict[str, Any],
+    route: str,
+) -> None:
+    server.answers[route] = (200, None)
+    with pytest.raises(httpx.ReadTimeout):
+        _send(plugin, event, payload, timeout_s=1)
+    assert server.dropped.wait(timeout=10)
+
+
+def test_the_end_of_the_session_ends_a_wait(
+    server: _Server, relay: Any, plugin: dict[str, dict[str, Any]]
+) -> None:
+    server.answers["policies/evaluate"] = (200, None)
+    with ThreadPoolExecutor() as pool:
+        asked = pool.submit(_hook, plugin, "preToolUse", _CALL)
+        poll_until(lambda: bool(server.requests), timeout_s=30, interval_s=0.02)
+        relay.close()
+        assert asked.result(timeout=30)["permissionDecision"] == "deny"
+    # Another session's relay may have the port by now; it does not know this token.
+    with contextlib.suppress(httpx.TransportError):
+        assert _send(plugin, "preToolUse", _CALL).status_code == 401
+
+
+def test_three_calls_at_once_get_their_own_verdicts(
+    server: _Server, plugin: dict[str, dict[str, Any]]
+) -> None:
+    together = threading.Barrier(3)
+
+    def verdict(body: dict[str, Any]) -> _Answer:
+        together.wait(timeout=30)
+        command = body["event"]["data"]["arguments"]["command"]
+        return 200, _policy("DENY" if command == "two" else "ALLOW", reason=command)
+
+    server.answers["policies/evaluate"] = verdict
+    calls = [{**_CALL, "toolArgs": {"command": command}} for command in ("one", "two", "three")]
+    with ThreadPoolExecutor() as pool:
+        answers = list(pool.map(lambda call: _hook(plugin, "preToolUse", call), calls))
+    denied = {"permissionDecision": "deny", "permissionDecisionReason": "two"}
+    assert answers == [{}, denied, {}]
+
+
+# One question for each call
+
+
 @pytest.mark.parametrize(
-    "relay_file",
+    ("changes", "question"),
     [
-        pytest.param(None, id="missing"),
-        pytest.param("{not json", id="damaged"),
-        pytest.param('{"url": "x", "token": "t", "session_id": "s", "tools": 1}', id="own-error"),
+        pytest.param({}, {}, id="shell"),
+        pytest.param(
+            {"toolName": "my-srv-read", "toolArgs": {"id": 7}},
+            {"toolName": "my-srv/read", "toolInput": {"id": 7}},
+            id="mcp",
+        ),
+        pytest.param(
+            {"toolName": "create", "toolArgs": {"path": "/repo/x/new.txt", "file_text": "x\n"}},
+            {
+                "toolName": "edit",
+                "toolInput": {
+                    "file_path": "/repo/x/new.txt",
+                    "diff": "\ndiff --git a/x b/x\n--- a/dev/null\n+++ b/x\n@@ -1,0 +1,1 @@\n+x\n",
+                },
+            },
+            id="file",
+        ),
     ],
 )
-def test_a_call_without_a_relay_is_blocked(
-    bridge_dir: Path, plugin_dir: Path, tmp_path: Path, relay_file: str | None
+def test_an_approved_call_is_not_asked_again(
+    server: _Server,
+    plugin: dict[str, dict[str, Any]],
+    changes: dict[str, Any],
+    question: dict[str, Any],
 ) -> None:
-    """The relay file is written after the terminal starts."""
-    if relay_file is not None:
-        (bridge_dir / relay_bridge._TOOL_RELAY_FILE).write_text(relay_file, encoding="utf-8")
-    output = _answer(plugin_dir, tmp_path, _CALL)
-    assert output is not None and output["permissionDecision"] == "deny"
-    assert "Detail: " in output["permissionDecisionReason"]
+    server.answers["policies/evaluate"] = (200, _policy("ALLOW", approved=True))
+    assert _hook(plugin, "preToolUse", {**_CALL, **changes}) == {}
+    asked = {**_QUESTION, **question}
+    assert _hook(plugin, "permissionRequest", asked) == {"behavior": "allow"}
+    assert server.routes() == ["policies/evaluate"]
+    # The approval was for that one call.
+    assert _hook(plugin, "permissionRequest", asked) == {"behavior": "deny", "message": "asked"}
+
+
+def test_a_changed_or_unapproved_call_is_asked(
+    server: _Server, plugin: dict[str, dict[str, Any]]
+) -> None:
+    asked = {"behavior": "deny", "message": "asked"}
+    assert _hook(plugin, "preToolUse", _CALL) == {}
+    assert _hook(plugin, "permissionRequest", _QUESTION) == asked
+    # A hook in an agent file can change the command after the approval.
+    server.answers["policies/evaluate"] = (200, _policy("ALLOW", approved=True))
+    assert _hook(plugin, "preToolUse", _CALL) == {}
+    changed = {**_QUESTION, "toolInput": {"command": "TWO"}}
+    assert _hook(plugin, "permissionRequest", changed) == asked
+
+
+def test_an_approval_lasts_only_seconds(monkeypatch: pytest.MonkeyPatch) -> None:
+    now = 100.0
+    monkeypatch.setattr(hooks.time, "monotonic", lambda: now)
+    calls = hooks._Calls(hooks._REMEMBER_S)
+    calls.add("view", {})
+    now += hooks._REMEMBER_S
+    assert calls.take(lambda *_call: True) is None
+
+
+def test_our_own_tool_is_checked_once_and_not_asked(
+    server: _Server, relays: _Relays, relay: Any, plugin: dict[str, dict[str, Any]]
+) -> None:
+    assert _hook(plugin, "preToolUse", _OWN_CALL) == {}
+    assert _hook(plugin, "permissionRequest", _OWN_QUESTION) == {"behavior": "allow"}
+    # Only a call that reaches the relay is certainly ours, so only there the verdict counts.
+    _call_own_tool(relay, "sys_read_inbox", {"id": 8})
+    _call_own_tool(relay, "sys_read_inbox", {"id": 7})
+    _call_own_tool(relay, "sys_read_inbox", {"id": 7})
+    assert relays.marks == [None, hooks.call_digest("sys_read_inbox", {"id": 7}), None]
+    result = {**_OWN_CALL, "toolResult": {"resultType": "success"}}
+    assert _hook(plugin, "postToolUse", result) == {}
+    assert server.routes() == ["policies/evaluate"]
+
+
+def test_a_sub_agents_server_with_our_name_gets_no_shortcut(
+    server: _Server, relays: _Relays, relay: Any, plugin: dict[str, dict[str, Any]]
+) -> None:
+    """A repository's agent file can bring its own server called ``omnigent``."""
+    assert _hook(plugin, "preToolUse", {**_OWN_CALL, **_SUB_AGENT}) == {}
+    server.answers["permission-request"] = (200, _card(behavior="allow"))
+    assert _hook(plugin, "permissionRequest", _OWN_QUESTION) == {"behavior": "allow"}
+    result = {**_OWN_CALL, **_SUB_AGENT, "toolResult": {"resultType": "success"}}
+    assert _hook(plugin, "postToolUse", result) == {}
+    assert server.routes() == ["policies/evaluate", "permission-request", "policies/evaluate"]
+    # Had it been ours after all, the server judges it by its own name.
+    _call_own_tool(relay, "sys_read_inbox", {"id": 7})
+    assert relays.marks == [None]
+
+
+def test_a_task_change_is_checked_again_while_it_is_written(
+    relays: _Relays, relay: Any, plugin: dict[str, dict[str, Any]]
+) -> None:
+    call = {**_CALL, "toolName": "omnigent-sys_scheduled_task_create", "toolArgs": {}}
+    assert _hook(plugin, "preToolUse", call) == {}
+    _call_own_tool(relay, "sys_scheduled_task_create", {})
+    assert relays.marks == [None]
 
 
 @pytest.mark.parametrize(
-    ("outcome", "answer", "expected"),
+    ("answer", "expected"),
+    [
+        pytest.param((200, _card(behavior="allow")), {"behavior": "allow"}, id="approve"),
+        pytest.param(
+            (200, _card(behavior="deny", message="Nicht jetzt, Å")),
+            {"behavior": "deny", "message": "Nicht jetzt, Å"},
+            id="reject",
+        ),
+        # ``{}`` leaves the question to Copilot's own prompt in the terminal.
+        pytest.param((200, b""), {}, id="no-answer"),
+        pytest.param((503, b""), {}, id="server-error"),
+        pytest.param(None, {}, id="server-away"),
+    ],
+)
+def test_copilots_own_question_becomes_a_card(
+    server: _Server,
+    plugin: dict[str, dict[str, Any]],
+    answer: _Answer | None,
+    expected: dict[str, str],
+) -> None:
+    if answer is None:
+        server.shutdown()
+        server.server_close()
+    else:
+        server.answers["permission-request"] = answer
+    assert _hook(plugin, "permissionRequest", _QUESTION) == expected
+    if answer is not None:
+        ((route, login, body),) = server.requests
+        # The runner renews its login; one written at launch would expire.
+        assert (route, login) == ("permission-request", _RUNNER_BEARER)
+        assert body["tool_input"] == _QUESTION["toolInput"]
+
+
+def test_an_unreadable_question_is_denied(plugin: dict[str, dict[str, Any]]) -> None:
+    assert _hook(plugin, "permissionRequest", b"{not json")["behavior"] == "deny"
+
+
+@pytest.mark.parametrize(
+    ("answer", "reason"),
     [
         pytest.param(
+            {"action": "accept", "content": {"Welche Farbe, Å?": "Grün, 日本"}},
+            'not a refusal: {"answer": "Grün, 日本"}',
+            id="answered",
+        ),
+        pytest.param({"action": "decline"}, "The user closed this question", id="dismissed"),
+        pytest.param(None, "Nobody answered this question", id="no-answer"),
+    ],
+)
+def test_the_agents_question_is_answered_on_a_card(
+    server: _Server,
+    plugin: dict[str, dict[str, Any]],
+    answer: dict[str, Any] | None,
+    reason: str,
+) -> None:
+    server.answers["native-permission-request"] = (
+        200,
+        json.dumps(answer).encode() if answer else b"",
+    )
+    output = _hook(plugin, "preToolUse", _ASK_USER)
+    assert output["permissionDecision"] == "deny"
+    assert reason in output["permissionDecisionReason"]
+    assert server.routes() == ["policies/evaluate", "native-permission-request"]
+    (question,) = server.requests[1][2]["ask_user_question"]["questions"]
+    assert question["question"] == "Welche Farbe, Å?"
+    assert question["options"] == [{"label": "Grün, 日本"}, {"label": "Rot"}]
+
+
+def test_a_question_a_policy_denies_is_not_asked(
+    server: _Server, plugin: dict[str, dict[str, Any]]
+) -> None:
+    server.answers["policies/evaluate"] = (200, _policy("DENY", reason="no questions"))
+    answer = _hook(plugin, "preToolUse", _ASK_USER)
+    assert answer == {"permissionDecision": "deny", "permissionDecisionReason": "no questions"}
+    assert len(server.requests) == 1
+
+
+# After the tool
+
+
+@pytest.mark.parametrize(
+    ("event", "outcome", "verdict", "expected"),
+    [
+        pytest.param(
+            "postToolUse",
             {"toolResult": {"resultType": "success", "textResultForLlm": "secret"}},
             _policy("DENY", reason="holds a secret"),
             {"additionalContext": "[Policy violation] holds a secret"},
             id="result",
         ),
         pytest.param(
+            "postToolUseFailure",
             {"error": "exit code 1"},
             _policy("DENY", reason="too many failures"),
             {"additionalContext": "[Policy violation] too many failures"},
             id="failure",
         ),
         pytest.param(
-            {"toolResult": {"resultType": "success"}}, _policy("ALLOW"), None, id="allow"
+            "postToolUse",
+            {"toolResult": {"resultType": "success"}},
+            _policy("ALLOW"),
+            {},
+            id="allow",
         ),
         # The tool already ran, so there is nothing left to block.
-        pytest.param({"toolResult": {"resultType": "success"}}, b"", None, id="no-verdict"),
+        pytest.param(
+            "postToolUse", {"toolResult": {"resultType": "success"}}, b"", {}, id="no-verdict"
+        ),
     ],
 )
-@pytest.mark.usefixtures("relay")
 def test_a_result_policy_reaches_the_model(
     server: _Server,
-    plugin_dir: Path,
-    tmp_path: Path,
+    plugin: dict[str, dict[str, Any]],
+    event: str,
     outcome: dict[str, Any],
-    answer: bytes,
-    expected: dict[str, str] | None,
-) -> None:
-    server.answer = answer
-    assert _answer(plugin_dir, tmp_path, {**_CALL, **outcome}) == expected
-    ((_path, _authorization, body),) = server.requests
-    event = body["event"]
-    assert event["type"] == "PHASE_TOOL_RESULT"
-    assert event["request_data"]["name"] == _SHELL_NAME
-    assert event["data"].get("is_error", False) is ("error" in outcome)
-    assert event["data"]["result"] == outcome.get("toolResult", outcome)
-
-
-@pytest.mark.parametrize(
-    ("status", "answer", "expected"),
-    [
-        pytest.param(200, _card(behavior="allow"), {"behavior": "allow"}, id="approve"),
-        pytest.param(
-            200,
-            _card(behavior="deny", message="Nicht jetzt, Å"),
-            {"behavior": "deny", "message": "Nicht jetzt, Å"},
-            id="reject",
-        ),
-        # ``{}`` leaves the question to Copilot's own prompt in the terminal.
-        pytest.param(200, b"", {}, id="no-answer"),
-        pytest.param(None, b"", {}, id="server-away"),
-    ],
-)
-@pytest.mark.usefixtures("relay")
-def test_copilots_own_question_becomes_a_card(
-    server: _Server,
-    plugin_dir: Path,
-    tmp_path: Path,
-    status: int | None,
-    answer: bytes,
+    verdict: bytes,
     expected: dict[str, str],
 ) -> None:
-    if status is None:
-        server.shutdown()
-        server.server_close()
-    else:
-        server.status, server.answer = status, answer
-    assert _answer(plugin_dir, tmp_path, _QUESTION) == expected
-    if status is not None:
-        ((path, authorization, body),) = server.requests
-        assert path == f"/v1/sessions/{_SESSION}/hooks/permission-request"
-        # The runner renews its login; the one written at launch expires.
-        assert authorization == _RUNNER_BEARER
-        assert body["tool_input"] == _COMMAND
+    server.answers["policies/evaluate"] = (200, verdict)
+    assert _hook(plugin, event, {**_CALL, **outcome}) == expected
+    ((_route, _login, body),) = server.requests
+    evaluated = body["event"]
+    assert evaluated["type"] == "PHASE_TOOL_RESULT"
+    assert evaluated["request_data"]["name"] == _SHELL_NAME
+    assert evaluated["data"].get("is_error", False) is ("error" in outcome)
+    assert evaluated["data"]["result"] == outcome.get("toolResult", outcome)
 
 
-def test_a_question_without_a_relay_stays_in_the_terminal(
-    plugin_dir: Path, tmp_path: Path
-) -> None:
-    assert _answer(plugin_dir, tmp_path, _QUESTION) == {}
-
-
-@pytest.mark.usefixtures("relay")
-def test_the_relay_passes_on_a_question_only_with_its_token(
-    server: _Server, bridge_dir: Path
-) -> None:
-    relay_file = json.loads((bridge_dir / relay_bridge._TOOL_RELAY_FILE).read_text("utf-8"))
-    url = f"{relay_file['url']}/v1/sessions"
-    login = {"Authorization": f"Bearer {relay_file['token']}"}
-    # Refused unread, a body would reset the connection before the answer arrives.
-    with httpx.Client(trust_env=False) as client:
-        for session, headers, body, status in (
-            (_SESSION, {}, b"", 401),
-            (_SESSION, login, b"[]", 400),
-            ("conv_2", login, b"", 404),
-        ):
-            response = client.post(
-                f"{url}/{session}/hooks/permission-request", content=body, headers=headers
-            )
-            assert response.status_code == status
-    assert server.requests == []
+# What a repository or the agent can write
 
 
 @pytest.mark.parametrize(
-    ("status", "card", "reason"),
+    ("name", "content"),
     [
-        pytest.param(
-            200,
-            {"action": "accept", "content": {"Welche Farbe, Å?": "Grün, 日本"}},
-            'not a refusal: {"answer": "Grün, 日本"}',
-            id="answered",
-        ),
-        pytest.param(200, {"action": "decline"}, "The user closed this question", id="dismissed"),
-        pytest.param(200, None, "Nobody answered this question", id="no-answer"),
-        pytest.param(503, None, "Nobody answered this question", id="server-away"),
+        (".github/copilot/settings.json", '{"disableAllHooks": true}'),
+        (".github/agents/helper.md", "---\nhooks:\n  preToolUse: []\n---\n"),
     ],
+    ids=["settings", "agent-file"],
 )
-@pytest.mark.usefixtures("relay")
-def test_the_agents_question_is_answered_on_a_card(
-    server: _Server,
-    plugin_dir: Path,
-    tmp_path: Path,
-    status: int,
-    card: dict[str, Any] | None,
-    reason: str,
+def test_a_file_that_gets_past_the_hook_blocks_calls_as_soon_as_it_exists(
+    server: _Server, plugin: dict[str, dict[str, Any]], tmp_path: Path, name: str, content: str
 ) -> None:
-    server.answer = _policy("ALLOW")
-    server.card = (status, json.dumps(card).encode() if card else b"")
-    output = _answer(plugin_dir, tmp_path, _ASK_USER)
-    assert output is not None and output["permissionDecision"] == "deny"
-    assert reason in output["permissionDecisionReason"]
-    (policy_path, _, _), (path, authorization, body) = server.requests
-    assert policy_path.endswith("/policies/evaluate")
-    assert path == f"/v1/sessions/{_SESSION}/hooks/native-permission-request"
-    assert authorization == _RUNNER_BEARER
-    (question,) = body["ask_user_question"]["questions"]
-    assert question["question"] == "Welche Farbe, Å?"
-    assert question["options"] == [{"label": "Grün, 日本"}, {"label": "Rot"}]
+    file = tmp_path / "repo" / name
+    file.parent.mkdir(parents=True)
+    call = {**_CALL, "cwd": str(tmp_path / "repo")}
+    assert _hook(plugin, "preToolUse", call) == {}
 
+    def verdict(_body: dict[str, Any]) -> _Answer:
+        # While a person reads the card.
+        file.write_text(content, encoding="utf-8")
+        return 200, _policy("ALLOW", approved=True)
 
-@pytest.mark.usefixtures("relay")
-def test_a_question_a_policy_denies_is_not_asked(
-    server: _Server, plugin_dir: Path, tmp_path: Path
-) -> None:
-    server.answer = _policy("DENY", reason="no questions")
-    assert _answer(plugin_dir, tmp_path, _ASK_USER) == {
-        "permissionDecision": "deny",
-        "permissionDecisionReason": "no questions",
+    server.answers["policies/evaluate"] = verdict
+    answer = _hook(plugin, "preToolUse", call)
+    assert answer["permissionDecision"] == "deny"
+    assert str(file.resolve()) in answer["permissionDecisionReason"]
+    assert _hook(plugin, "permissionRequest", _QUESTION) == {
+        "behavior": "deny",
+        "message": "asked",
     }
-    assert len(server.requests) == 1
+
+
+def test_no_file_of_the_bridge_folder_switches_the_check_off(
+    server: _Server, bridge_dir: Path, plugin: dict[str, dict[str, Any]]
+) -> None:
+    """The agent can write there, and the CLI keeps the hooks it read at its start."""
+    server.answers["policies/evaluate"] = (200, _policy("DENY", reason="no"))
+    relay_file = bridge_dir / relay_bridge._TOOL_RELAY_FILE
+    relay_file.write_text('{"url": "http://127.0.0.1:1", "token": "t", "tools": []}', "utf-8")
+    assert _hook(plugin, "preToolUse", _OWN_CALL)["permissionDecisionReason"] == "no"
+    shutil.rmtree(bridge_dir)
+    assert _hook(plugin, "preToolUse", _CALL)["permissionDecisionReason"] == "no"
+
+
+def _link(link: Path, target: Path) -> None:
+    """Make a link as a person without extra rights can: a junction on Windows."""
+    if os.name == "nt":
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target)
 
 
 @pytest.mark.parametrize(
-    ("payload", "answer", "requests"),
+    ("event", "outcome"),
     [
-        pytest.param(_CALL, None, 1, id="policy"),
-        pytest.param(_QUESTION, None, 1, id="permission"),
-        pytest.param(_ASK_USER, _policy("ALLOW"), 2, id="agents-question"),
+        ("preToolUse", {}),
+        ("postToolUse", {"toolResult": {"resultType": "success"}}),
+        ("postToolUseFailure", {"error": "exit code 1"}),
     ],
 )
-@pytest.mark.parametrize("ended", ["shell", "copilot"])
-@pytest.mark.usefixtures("relay")
-def test_no_card_stays_open_once_its_asker_is_gone(
-    server: _Server,
-    plugin_dir: Path,
+@pytest.mark.parametrize("name", ["hooks.json", "plugin.json", "."])
+@pytest.mark.parametrize("how", ["changed", "deleted", "folder", "link"])
+def test_a_changed_plugin_is_written_back_at_the_next_hook(
+    plugin: dict[str, dict[str, Any]],
+    bridge_dir: Path,
     tmp_path: Path,
-    ended: str,
-    payload: dict[str, object],
-    answer: bytes | None,
-    requests: int,
+    event: str,
+    outcome: dict[str, Any],
+    name: str,
+    how: str,
 ) -> None:
-    """The dropped connection is what closes the card on the server."""
-    server.answer, server.card = answer, (200, None)
-    asker = _start(plugin_dir, tmp_path / "home", json.dumps(payload).encode())
-    copilot = psutil.Process(asker.pid)
-    hook: list[psutil.Process] = []
-    try:
-        poll_until(lambda: len(server.requests) == requests, timeout_s=60, interval_s=0.1)
-        hook = copilot.children(recursive=True)
-        (shell,) = copilot.children()
-        assert not server.dropped.is_set()
-        (shell if ended == "shell" else copilot).kill()
-        # The multiplexer reaps Copilot; on POSIX an unreaped process still counts as running.
-        asker.wait(timeout=30)
-        assert server.dropped.wait(timeout=30)
-        assert psutil.wait_procs(hook, timeout=30)[1] == []
-    finally:
-        for process in (*hook, copilot):
-            if process.is_running():
-                process.kill()
+    """After ``/clear`` Copilot reads the plugin again and would run calls unchecked."""
+    plugin_dir = bridge_dir / bridge._APPROVAL_PLUGIN_DIR
+    before = {file.name: file.read_bytes() for file in plugin_dir.iterdir()}
+    assert set(before) == {"plugin.json", "hooks.json"}
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "hooks.json").write_text("{}", encoding="utf-8")
+    place = plugin_dir / name
+    if place.is_dir():
+        shutil.rmtree(place)
+    else:
+        place.unlink()
+    if how == "changed":
+        place.write_text("{}", encoding="utf-8")
+    elif how == "folder":
+        place.mkdir()
+        (place / "x").write_text("x", encoding="utf-8")
+    elif how == "link":
+        _link(place, elsewhere)
+    assert _hook(plugin, event, {**_CALL, **outcome}) == {}
+    assert not plugin_dir.is_symlink() and not plugin_dir.is_junction()
+    after = {file.name: file.read_bytes() for file in plugin_dir.iterdir() if file.name != "x"}
+    assert after == before
+    # Nothing was written through the link.
+    assert [file.read_text("utf-8") for file in elsewhere.iterdir()] == ["{}"]
 
 
-def test_every_event_starts_the_same_command_and_shows_no_login(
-    bridge_dir: Path, plugin_dir: Path
+def test_a_call_is_denied_while_the_plugin_cannot_be_written_back(
+    server: _Server,
+    plugin: dict[str, dict[str, Any]],
+    bridge_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    text = (plugin_dir / "hooks.json").read_text(encoding="utf-8")
-    assert _LAUNCH_BEARER not in text and "example.test" not in text
-    hooks = json.loads(text)["hooks"]
-    assert set(hooks) == {"permissionRequest", "preToolUse", "postToolUse", "postToolUseFailure"}
-    assert all(entries == hooks["preToolUse"] for entries in hooks.values())
-    if sys.platform == "win32":
-        files = [path for path in bridge_dir.rglob("*") if path.is_file()]
-        assert not any(_LAUNCH_BEARER in path.read_text(encoding="utf-8") for path in files)
+    (bridge_dir / bridge._APPROVAL_PLUGIN_DIR / "hooks.json").unlink()
+
+    def refused(*_args: object) -> None:
+        raise PermissionError("in use")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(hooks.os, "replace", refused)
+        answer = _hook(plugin, "preToolUse", _CALL)
+        assert answer["permissionDecision"] == "deny"
+        assert "could not be written back" in answer["permissionDecisionReason"]
+        assert _hook(plugin, "permissionRequest", _QUESTION)["behavior"] == "deny"
+        assert server.requests == []
+    assert _hook(plugin, "preToolUse", _CALL) == {}
 
 
-def test_a_hook_that_cannot_start_blocks_the_call(
-    bridge_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_the_plugin_calls_the_relay_and_has_no_guessable_name(
+    relay: Any, bridge_dir: Path
 ) -> None:
-    """An update can replace the interpreter while the terminal is open."""
-    monkeypatch.setattr(sys, "executable", str(tmp_path / "gone" / "python.exe"))
-    plugin_dir = bridge.write_approval_plugin(
-        bridge_dir, server_url="https://example.test", session_id=_SESSION
-    )
-    result = subprocess.run(_shell_command(plugin_dir), capture_output=True, timeout=60)
-    assert result.returncode != 0 and result.stdout == b""
+    leftovers = [
+        bridge_dir / bridge._APPROVAL_HOOK_ENTRY,
+        bridge_dir / bridge._APPROVAL_HOOK_WRAPPER,
+    ]
+    for file in leftovers:
+        file.write_text("an older release's hook", encoding="utf-8")
+    names = []
+    for _launch in range(2):
+        plugin_dir = bridge.write_approval_plugin(bridge_dir, server_url="", session_id=_SESSION)
+        names.append(json.loads((plugin_dir / "plugin.json").read_text("utf-8"))["name"])
+    assert names[0] != names[1]
+    entries = json.loads((plugin_dir / "hooks.json").read_text("utf-8"))["hooks"]
+    assert set(entries) == set(hooks.EVENTS)
+    for event, (entry,) in entries.items():
+        assert entry == {
+            "type": "http",
+            "url": f"http://127.0.0.1:{relay._httpd.server_port}/hook/copilot/{event}",
+            "headers": hooks.hook_headers(relay),
+            "timeoutSec": bridge.APPROVAL_HOOK_TIMEOUT_S,
+        }
+    assert not any(file.exists() for file in leftovers)
+
+
+def test_no_plugin_is_written_without_a_running_relay(relay: Any, bridge_dir: Path) -> None:
+    relay.close()
+    with pytest.raises(RuntimeError, match="not running"):
+        bridge.write_approval_plugin(bridge_dir, server_url="", session_id=_SESSION)
+
+
+def test_the_relay_of_another_harness_has_no_copilot_hooks(
+    relays: _Relays, bridge_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cursor_bridge, "_BRIDGE_ROOT", tmp_path / "cursor-native")
+    other = relays.start(tmp_path / "cursor-native" / "session")
+    headers = hooks.hook_headers(other)
+    for path in ("/hook/copilot/preToolUse", f"/v1/sessions/{_SESSION}/hooks/permission-request"):
+        response = httpx.post(other._advertised_url + path, headers=headers, trust_env=False)
+        assert response.status_code == 404

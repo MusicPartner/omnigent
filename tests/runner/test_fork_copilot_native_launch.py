@@ -42,6 +42,10 @@ from omnigent.server.routes._sessions import common
 from omnigent.server.routes.harnesses import create_harnesses_router
 from omnigent.spec.types import AgentSpec
 from tests._helpers.managed_route import forget_sessions
+from tests.runner.test_copilot_native_policy_launch_fork import (
+    CommentRelays,
+    stub_copilot_version,
+)
 from tests.test_outbound_privacy_fork import _set_flag
 
 SESSION = "conv_copilot"
@@ -74,6 +78,8 @@ def start(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Callable[
     monkeypatch.setenv("OMNIGENT_RUNNER_WORKSPACE", str(tmp_path))
     monkeypatch.setenv("RUNNER_SERVER_URL", "http://server.example.com")
     _set_flag(monkeypatch, enabled=False)
+    stub_copilot_version(monkeypatch)
+    relays = CommentRelays()
 
     async def run(
         *,
@@ -99,7 +105,12 @@ def start(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Callable[
         ) as client:
             try:
                 await orchestration._auto_create_copilot_terminal(
-                    SESSION, registry, Mock(), server_client=client, agent_spec=agent_spec
+                    SESSION,
+                    registry,
+                    Mock(),
+                    server_client=client,
+                    agent_spec=agent_spec,
+                    ensure_comment_relay=relays.ensure_for(client),
                 )
             except _StopAtLaunchError:
                 return launch.await_args.kwargs["spec"]
@@ -109,6 +120,7 @@ def start(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Callable[
         raise AssertionError("the launch did not reach the terminal registry")
 
     yield run
+    relays.close()
     forget_sessions()
 
 
@@ -124,7 +136,7 @@ def contribute(monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
 
 
 async def test_a_contributors_env_unset_names_and_args_reach_the_terminal(
-    start: Callable[..., Any], contribute: Callable[..., None]
+    start: Callable[..., Any], contribute: Callable[..., None], tmp_path: Path
 ) -> None:
     seen: list[LaunchRequest] = []
 
@@ -143,7 +155,9 @@ async def test_a_contributors_env_unset_names_and_args_reach_the_terminal(
     assert (seen[0].harness, seen[0].session_id) == ("copilot-native", SESSION)
     assert seen[0].args == tuple(spec.args[: len(seen[0].args)])
     assert spec.args[:2] == ["--model", "gpt-5-mini"]
-    assert spec.args[len(seen[0].args) :] == ["--no-auto-update", "--first", "value"]
+    added = ["--no-auto-update", "--first", "value"]
+    # The arguments name no folder, so the policy hook starts Copilot in the workspace.
+    assert spec.args[len(seen[0].args) :] == [*added, "-C", str(tmp_path.resolve())]
     assert (spec.env["ADDED"], spec.env["COPILOT_ALLOW_ALL"]) == ("1", "false")
     assert spec.env_unset == ["COPILOT_ASSISTED_APPROVAL", "DROPPED"]
 

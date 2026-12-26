@@ -129,6 +129,7 @@ async def test_copilot_keeps_the_runners_folders_when_a_sandbox_filters_its_envi
     launched, _ = await _launch_twice(_agent(_os_env("windows_jobobject")))
     for spec in launched:
         assert folders.items() <= spec.env.items()
+        assert spec.env["COPILOT_HOOK_ALLOW_LOCALHOST"] == "1"
 
 
 @pytest.mark.parametrize(

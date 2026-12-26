@@ -214,6 +214,8 @@ register(
         _auto_create_copilot_terminal,
         "a39bd663add228a2",
         "a native Copilot launch has the session's labels and what features prepare for it",
+        # Above the start of the relay (copilot_native_policy).
+        layer=1,
     )
 )
 register(
