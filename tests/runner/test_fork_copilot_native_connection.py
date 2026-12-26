@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +18,7 @@ import pytest
 
 from omnigent._fork import project_connection_copilot
 from omnigent._fork.copilot_routes import native_launch_contribution
+from omnigent.errors import OmnigentError
 from omnigent.inner.copilot_provider import copilot_route, provider_handoff_env
 from omnigent.inner.datamodel import TerminalEnvSpec
 from omnigent.inner.terminal import terminal_pane_environment
@@ -128,7 +130,11 @@ async def test_a_native_copilot_launch_per_kind_of_connection(
         spec = await start(labels=labels)
         assert _seen_by_copilot(spec) == expected
         assert not [arg for arg in spec.args if KEY in arg or GITHUB_TOKEN in arg]
-        assert "--model" not in spec.args
+        # A settings file in the repository would replace a model that only the variable names.
+        named = [value for arg, value in pairwise(spec.args) if arg == "--model"]
+        assert named == ([expected["COPILOT_MODEL"]] if case.routed else [])
+        pane = spec.env or {}
+        assert ("COPILOT_TELEMETRY_DISABLED" in pane) == case.routed
     assert asked == ([SERVER_URL] if case.routed and case.server_url else [])
     # The bridge folder and the Copilot home are both under this folder.
     files = [path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()]
@@ -161,6 +167,19 @@ async def test_a_chosen_model_gets_the_connections_name(
     assert spec.env["COPILOT_MODEL"] == model
     last = max(index for index, arg in enumerate(spec.args) if arg.startswith("--model"))
     assert spec.args[last + 1] == model
+
+
+@pytest.mark.parametrize("launch_args", [None, ["--model=auto"]], ids=["picked", "argument"])
+async def test_a_model_that_github_would_choose_is_refused(
+    launch_args: list[str] | None,
+    start: Callable[..., Any],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fetch = _serve(CASES["enforced"], monkeypatch, [])
+    monkeypatch.setattr(project_connection_copilot, "fetch_managed_connection", fetch)
+    picked = None if launch_args else "auto"
+    with pytest.raises(OmnigentError, match="Pick a model of the connection"):
+        await start(labels=CONN, model_override=picked, launch_args=launch_args)
 
 
 def test_a_provider_setting_of_the_terminal_itself_is_cleared() -> None:

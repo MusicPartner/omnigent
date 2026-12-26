@@ -369,6 +369,7 @@ async def test_copilot_on_passthrough_sends_the_hosts_github_token_and_the_key_a
             "COPILOT_PROVIDER_BASE_URL": f"{GATEWAY}/v1/github-copilot",
             "COPILOT_PROVIDER_API_KEY": GITHUB,
             "COPILOT_PROVIDER_WIRE_API": "responses",
+            "COPILOT_TELEMETRY_DISABLED": "true",
             "COPILOT_MODEL": model,
             "COPILOT_PROVIDER_HEADERS": "\n".join(f"{k}: {v}" for k, v in headers.items()),
         }

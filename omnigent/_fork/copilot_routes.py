@@ -16,6 +16,7 @@ from collections.abc import AsyncGenerator, Callable, Sequence
 from typing import Any
 
 from omnigent.gateway_models import match_offered_model, vendor_family, wire_api_for
+from omnigent.inner.copilot_cli_agent import COPILOT_PRIVACY_ENV
 from omnigent.inner.copilot_provider import (
     KEY_ENV,
     PROVIDER_ENV,
@@ -102,6 +103,8 @@ def cli_provider_env(route: PreparedRoute, model: str | None) -> dict[str, str]:
         "COPILOT_PROVIDER_BASE_URL": family.base_url,
         "COPILOT_PROVIDER_API_KEY": family.api_key or "",
         "COPILOT_PROVIDER_WIRE_API": route_wire_api(route, model),
+        # Copilot's telemetry can carry the text of a prompt past the connection.
+        **COPILOT_PRIVACY_ENV,
     }
     if model:
         env["COPILOT_MODEL"] = model
@@ -146,7 +149,9 @@ def acp_spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
     return env_replacement(before, env)
 
 
-def _launch_model(route: PreparedRoute, args: Sequence[str]) -> tuple[str | None, str | None]:
+def native_launch_model(
+    route: PreparedRoute, args: Sequence[str]
+) -> tuple[str | None, str | None]:
     """Return the model *args* name and the route's model for it.
 
     The CLI runs the last ``--model``, which also outranks ``COPILOT_MODEL``.
@@ -160,24 +165,6 @@ def _launch_model(route: PreparedRoute, args: Sequence[str]) -> tuple[str | None
     return requested, route_model(route, requested)
 
 
-def native_offered_models(route: PreparedRoute, args: Sequence[str]) -> list[dict[str, Any]]:
-    """List the route's models and whether a session launched with *args* must restart for each.
-
-    The CLI keeps the API, prompt limit and image setting of the model it was launched with.
-    """
-    if route.own_login:
-        return []
-
-    def settings(model: str | None) -> dict[str, str]:
-        return {**cli_provider_env(route, model), "COPILOT_MODEL": ""}
-
-    launched = settings(_launch_model(route, args)[1])
-    return [
-        {"id": name, "default": info.default, "restart": settings(name) != launched}
-        for name, info in route.models.items()
-    ]
-
-
 def native_launch_contribution(request: LaunchRequest) -> LaunchContribution | None:
     """Point a native Copilot terminal at the session's route, when it has one.
 
@@ -188,7 +175,15 @@ def native_launch_contribution(request: LaunchRequest) -> LaunchContribution | N
     route = provider_from_env(request.env or {})
     if route is None:
         return None
-    requested, model = _launch_model(route, request.args)
+    requested, model = native_launch_model(route, request.args)
+    if model == "auto" and model not in route.models:
+        from omnigent._fork.copilot_native_launch import _not_supported
+
+        raise _not_supported(
+            "Copilot was not started: its model is set to auto, which GitHub resolves for the "
+            "signed-in account and not for the project's connection. Pick a model of the "
+            "connection, then start the session again."
+        )
     inherited = [*os.environ, *(request.env or {})]
     return LaunchContribution(
         env=cli_provider_env(route, model),
@@ -201,7 +196,8 @@ def native_launch_contribution(request: LaunchRequest) -> LaunchContribution | N
                 *(name for name in inherited if name.upper().startswith(_CLI_PROVIDER_PREFIX)),
             }
         ),
-        args=("--model", model) if requested and model and model != requested else (),
+        # Always named: a settings file in the repository would replace ``COPILOT_MODEL``.
+        args=("--model", model) if model and model != requested else (),
     )
 
 

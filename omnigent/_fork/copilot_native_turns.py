@@ -16,7 +16,7 @@ import logging
 import re
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -62,7 +62,7 @@ class _Launch:
     :param events_file: Its recording, which an earlier launch can have begun.
     :param start: The size of the recording at the launch.
     :param unconfirmed: The size of the recording when Copilot had not confirmed *pick*.
-    :param offered: The managed connection's models (``native_offered_models``), if it has one.
+    :param offered: The connection's models; ``None`` without a connection.
     """
 
     pick: str
@@ -70,7 +70,7 @@ class _Launch:
     events_file: str
     start: int
     unconfirmed: int | None = None
-    offered: list[dict[str, Any]] = field(default_factory=list)
+    offered: list[dict[str, Any]] | None = None
 
 
 def _write_launch(bridge_dir: Path, launch: _Launch) -> None:
@@ -123,14 +123,10 @@ def _changes_to(change: dict[str, Any], model: str) -> bool:
     return model in (change["newModel"], f"{change.get('providerId')}/{change['newModel']}")
 
 
-def _offered(launch: _Launch, model: str) -> dict[str, Any]:
-    """Return the connection's entry for *model*, which can be an alias, as the launch does.
-
-    What a model that is not listed needs is unknown here, so only a launch can set it up.
-    """
-    if not launch.offered:
-        return {"id": model, "restart": False}
-    return match_offered_model(launch.offered, model) or {"id": model, "restart": True}
+def _offered_id(launch: _Launch, model: str) -> str:
+    """Return the connection's name for *model*, which can be an alias, as the launch does."""
+    offered = match_offered_model(launch.offered or [], model)
+    return str(offered["id"]) if offered else model
 
 
 async def _switch_model(module: Any, bridge_dir: Path, model: str, stop_before: str) -> str | None:
@@ -142,8 +138,7 @@ async def _switch_model(module: Any, bridge_dir: Path, model: str, stop_before: 
     launch = _read_launch(bridge_dir)
     if launch is None:
         return None
-    offered = _offered(launch, model)
-    model = offered["id"]
+    model = _offered_id(launch, model)
     if _changes_to(await asyncio.to_thread(_current, launch), model):
         settled = replace(launch, pick=model, unconfirmed=None)
         if settled != launch:
@@ -157,11 +152,12 @@ async def _switch_model(module: Any, bridge_dir: Path, model: str, stop_before: 
         return None
 
     sent_at = _size(launch.events_file)
-    if offered["restart"]:
+    if launch.offered is not None:
+        # The CLI has no ``/model`` while it runs on a provider of ours.
         _write_launch(bridge_dir, replace(launch, pick=model, unconfirmed=sent_at))
         return (
-            f"Copilot was started with other connection settings than {model} needs, so your "
-            f"message was not sent. Restart the session to use {model}, or pick another model."
+            "On a project connection Copilot changes its model only at a start, so your message "
+            f"was not sent. Restart the session to use {model}, or pick the previous model again."
         )
     # A turn that has just begun can have no records yet.
     pane = await asyncio.to_thread(bridge.capture_copilot_pane, bridge_dir)
@@ -320,17 +316,20 @@ def _launch_config(original: Callable[..., Any], module: Any) -> Callable[..., A
         from_pick = copilot_model_effort_args(args, model=pick, reasoning_effort=None)
         launching = current_launch.get(None)
         route = launching.route if launching is not None else None
-        offered = []
+        launched, offered = pick if from_pick else "", None
         if route is not None:
-            from omnigent._fork.copilot_routes import native_offered_models, route_model
+            from omnigent._fork.copilot_routes import native_launch_model, route_model
 
-            offered = native_offered_models(route, [*args, *from_pick])
+            launched = native_launch_model(route, [*args, *from_pick])[1] or ""
+            offered = [
+                {"id": name, "default": info.default} for name, info in route.models.items()
+            ]
             pick = (route_model(route, pick) or pick) if pick else ""
         _write_launch(
             bridge_dir,
             _Launch(
                 pick=pick,
-                model=pick if from_pick else "",
+                model=launched,
                 events_file=str(events_file),
                 start=_size(str(events_file)),
                 offered=offered,
@@ -377,8 +376,8 @@ def _event_to_item(original: Callable[..., Any], module: Any) -> Callable[..., A
 def _other_model_notice(module: Any, uuid: str, current: str, launch: _Launch) -> Any:
     """Say in the chat that Copilot uses *current* although another model is chosen in the web."""
     pick = launch.pick
-    restart = _offered(launch, pick)["restart"]
-    remedy = "restart the session" if restart else f"enter /model {pick} in the terminal"
+    on_connection = launch.offered is not None
+    remedy = "restart the session" if on_connection else f"enter /model {pick} in the terminal"
     return module._MirrorItem(
         uuid=uuid,
         item_type="error",

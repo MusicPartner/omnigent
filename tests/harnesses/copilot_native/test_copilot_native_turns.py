@@ -86,7 +86,7 @@ class _Copilot:
             transport=httpx.MockTransport(answer), base_url="http://server.example.com"
         ) as client:
             route = copilot_route("https://gateway.example.com", "secret", connection or ())
-            token = current_launch.set(NativeLaunch({}, route if connection else None))
+            token = current_launch.set(NativeLaunch({}, route if connection is not None else None))
             try:
                 await orchestration._pi_native_launch_config(
                     session_id=SESSION, server_client=client, harness="copilot-native"
@@ -490,32 +490,25 @@ async def test_an_answer_mirrored_after_the_next_switch_is_no_other_model(
 _CONNECTION = (
     {"id": "openai:gpt-a", "wire_api": "responses", "default": True},
     {"id": "openai:gpt-b", "wire_api": "responses"},
-    {"id": "openai:gpt-long", "wire_api": "responses", "context_window": 400_000},
-    {"id": "openai:gpt-image", "wire_api": "responses", "vision": True},
     {"id": "anthropic:claude-opus-9", "wire_api": "chat"},
 )
 
 
 @pytest.mark.parametrize(
-    ("picked", "model", "restart"),
+    ("picked", "model"),
     [
-        ("openai:gpt-b", "openai:gpt-b", False),
-        ("gpt-b", "openai:gpt-b", False),
-        ("openai:gpt-long", "openai:gpt-long", True),
-        ("openai:gpt-image", "openai:gpt-image", True),
-        ("opus", "anthropic:claude-opus-9", True),
-        ("not-listed", "not-listed", True),
+        ("gpt-b", "openai:gpt-b"),
+        ("opus", "anthropic:claude-opus-9"),
+        ("not-listed", "not-listed"),
     ],
 )
-async def test_a_connection_model_that_needs_other_settings_waits_for_a_restart(
-    picked: str, model: str, restart: bool, copilot: _Copilot
+async def test_another_connection_model_waits_for_a_restart(
+    picked: str, model: str, copilot: _Copilot
 ) -> None:
+    """The CLI has no ``/model`` on a provider of ours."""
     await copilot.launch("gpt-a", connection=_CONNECTION)
     assert isinstance(await copilot.say("one", "gpt-a"), TurnComplete)
     second = await copilot.say("two", picked)
-    if not restart:
-        assert copilot.sent == ["one", f"/model {model}", "two"]
-        return
     assert isinstance(second, ExecutorError)
     assert second.undelivered and f"Restart the session to use {model}" in second.message
     assert "secret" not in (copilot.bridge_dir / turns._LAUNCH_FILE).read_text(encoding="utf-8")
@@ -523,6 +516,21 @@ async def test_a_connection_model_that_needs_other_settings_waits_for_a_restart(
     await copilot.launch(picked, connection=_CONNECTION)
     assert isinstance(await copilot.say("four", picked), TurnComplete)
     assert copilot.sent == ["one", "three", "four"]
+
+
+@pytest.mark.parametrize("connection", [_CONNECTION, ()], ids=["listed", "no-models-listed"])
+async def test_the_first_message_on_a_connection_never_goes_to_the_old_model(
+    connection: tuple[dict[str, Any], ...], copilot: _Copilot
+) -> None:
+    await copilot.launch("openai:gpt-a", connection=connection)
+    assert isinstance(await copilot.say("one", "openai:gpt-b"), ExecutorError)
+    assert copilot.sent == []
+
+
+async def test_the_default_of_a_connection_can_be_picked_at_once(copilot: _Copilot) -> None:
+    await copilot.launch(None, connection=_CONNECTION)
+    assert isinstance(await copilot.say("one", "gpt-a"), TurnComplete)
+    assert copilot.sent == ["one"]
 
 
 async def test_a_model_set_in_the_terminal_ends_the_wait_for_a_restart(copilot: _Copilot) -> None:

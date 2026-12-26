@@ -118,6 +118,7 @@ def test_the_cli_environment_names_the_gateway_and_model() -> None:
         "COPILOT_PROVIDER_API_KEY": KEY,
         "COPILOT_PROVIDER_WIRE_API": "responses",
         "COPILOT_MODEL": "large",
+        "COPILOT_TELEMETRY_DISABLED": "true",
         "COPILOT_PROVIDER_MAX_PROMPT_TOKENS": "200000",
         "COPILOT_PROVIDER_VISION": "true",
     }
