@@ -13,7 +13,10 @@ import pytest
 
 from omnigent._fork.codex_native_outage import UNAVAILABLE_REASON
 from omnigent.harnesses.claude_native.bridge import _TOOL_RELAY_FILE
-from omnigent.harnesses.codex_native.app_server import _codex_policy_hooks_settings
+from omnigent.harnesses.codex_native.app_server import (
+    _codex_policy_hooks_settings,
+    _write_codex_policy_hooks_file,
+)
 from omnigent.harnesses.codex_native.bridge import write_policy_hook_config
 from omnigent.native import native_policy_hook
 from tests.harnesses.codex_native.test_codex_native_hook import (
@@ -53,6 +56,22 @@ def answer(
 
 def test_every_registered_event_is_covered(tmp_path: Path) -> None:
     assert set(_codex_policy_hooks_settings(tmp_path, None)["hooks"]) == set(_PAYLOADS)
+
+
+def test_codex_is_told_to_stop_only_a_call_whose_hook_fails(tmp_path: Path) -> None:
+    """A hook that crashes, times out or prints broken JSON gives Codex no answer at all."""
+    _write_codex_policy_hooks_file(tmp_path, tmp_path, None)
+    hooks = json.loads((tmp_path / "hooks.json").read_text(encoding="utf-8"))["hooks"]
+
+    on_failure = {
+        event: [hook.get("onFailure") for group in groups for hook in group["hooks"]]
+        for event, groups in hooks.items()
+    }
+    assert on_failure == {
+        "PreToolUse": ["block"],
+        "PostToolUse": [None, None],
+        "UserPromptSubmit": [None],
+    }
 
 
 @pytest.mark.parametrize("mode", ["connect_error", "non_2xx", "empty_body", "malformed_json"])
