@@ -218,9 +218,16 @@ def _bridge_with_transcript(tmp_path: Path) -> tuple[Path, Path]:
     return bridge_dir, transcript
 
 
-@pytest.mark.parametrize("reply_text", ["Successfully reconnected to docs", "Reconnected to docs"])
+@pytest.mark.parametrize(
+    ("reply_text", "reconnected"),
+    [
+        ("Successfully reconnected to docs", True),
+        ("Reconnected to docs", True),
+        ("docs requires authentication. Use /mcp to authenticate.", False),
+    ],
+)
 def test_run_mcp_command_types_the_inline_command_and_returns_claudes_reply(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reply_text: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reply_text: str, reconnected: bool
 ) -> None:
     bridge_dir, transcript = _bridge_with_transcript(tmp_path)
     typed: list[dict[str, Any]] = []
@@ -238,7 +245,7 @@ def test_run_mcp_command_types_the_inline_command_and_returns_claudes_reply(
     reply = run_mcp_command(
         bridge_dir, "reconnect", "docs", reply_timeout_s=2.0, ready_timeout_s=1.0
     )
-    assert reply.reconnected
+    assert (reply.text, reply.reconnected) == (reply_text, reconnected)
     assert [call["command"] for call in typed] == ["/mcp reconnect docs"]
     assert typed[0]["ready_timeout_s"] == 1.0
 
