@@ -15,7 +15,10 @@ import logging
 import tempfile
 import time
 from collections.abc import Awaitable, Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from omnigent.inner.acp_executor import AcpAgentConfig
 
 _logger = logging.getLogger(__name__)
 
@@ -153,13 +156,18 @@ def _agent_config(harness: str) -> Any | None:
     )
 
 
-async def acp_model_rows(harness: str) -> list[dict[str, object]] | None:
-    """Return the model rows an ``acp:<slug>`` agent advertises, or ``None``."""
+async def acp_model_rows(
+    harness: str, config: AcpAgentConfig | None = None
+) -> list[dict[str, object]] | None:
+    """Return the model rows an ``acp:<slug>`` agent advertises, or ``None``.
+
+    *config* is started instead of the agent that *harness* names.
+    """
     from omnigent.models import model_catalog_store
 
     fingerprint: str | None = None
     try:
-        config = _agent_config(harness)
+        config = config or _agent_config(harness)
         if config is None:
             return None
         fingerprint = model_catalog_store.fingerprint_of(

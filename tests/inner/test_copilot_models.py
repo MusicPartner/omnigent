@@ -189,17 +189,20 @@ async def test_handler_serves_the_same_rows_for_copilot_native() -> None:
 async def test_without_the_sdk_the_cli_lists_the_models_of_copilot_native_only(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from omnigent.harnesses.copilot_native import main as copilot_native
     from omnigent.inner import acp_models
+    from omnigent.inner.acp_executor import AcpAgentConfig
 
     asked: list[str] = []
 
-    async def cli_rows(harness: str) -> list[dict[str, object]]:
-        asked.append(harness)
+    async def cli_rows(_harness: str, config: AcpAgentConfig) -> list[dict[str, object]]:
+        asked.append(config.command)
         return [{"id": "gpt-5-mini", "model": "gpt-5-mini", "displayName": "GPT-5 mini"}]
 
     monkeypatch.delitem(sys.modules, "copilot")
     monkeypatch.setattr(copilot_models.importlib.util, "find_spec", lambda _name: None)
     monkeypatch.setattr(acp_models, "acp_model_rows", cli_rows)
+    monkeypatch.setattr(copilot_native, "resolve_copilot_executable", lambda: "named-copilot")
     host = _make_host_process()
     native = await host._handle_model_options(
         HostModelOptionsFrame(request_id="r1", harness="copilot-native")
@@ -210,7 +213,7 @@ async def test_without_the_sdk_the_cli_lists_the_models_of_copilot_native_only(
         HostModelOptionsFrame(request_id="r2", harness="copilot")
     )
     assert headless.status == "failed"
-    assert asked == ["acp:copilot-cli"]
+    assert asked == ["named-copilot --acp --no-auto-update"]
     _cleanup_host(host)
 
 

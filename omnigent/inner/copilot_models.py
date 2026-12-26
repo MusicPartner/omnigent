@@ -27,7 +27,6 @@ _logger = logging.getLogger(__name__)
 
 COPILOT_HARNESS = "copilot"
 COPILOT_NATIVE_HARNESS = "copilot-native"
-_COPILOT_CLI_AGENT = "acp:copilot-cli"
 LIST_MODELS_TIMEOUT_S = 20.0
 # A failed listing is answered from memory for this long; a new credential kind probes at once.
 FAILURE_RETRY_AFTER_S = 60.0
@@ -198,6 +197,27 @@ async def copilot_model_listing() -> tuple[list[dict[str, object]] | None, str |
     return (list(rows) if rows else None), None
 
 
+async def _cli_model_rows() -> list[dict[str, object]] | None:
+    """The models as the CLI lists them that the terminal starts, which needs no SDK."""
+    import click
+
+    from omnigent.harnesses.copilot_native.main import resolve_copilot_executable
+    from omnigent.inner.acp_executor import AcpAgentConfig
+    from omnigent.inner.acp_models import acp_model_rows
+    from omnigent.native.shell import shell_join
+
+    try:
+        executable = resolve_copilot_executable()
+    except click.ClickException:
+        return None
+    # An update started here would replace the CLI under running sessions.
+    command = shell_join([executable, "--acp", "--no-auto-update"])
+    return await acp_model_rows(
+        COPILOT_NATIVE_HARNESS,
+        AcpAgentConfig(command=command, name="GitHub Copilot", omnigent_mcp=False),
+    )
+
+
 def wrap_handle_model_options(original: Callable[..., Awaitable[Any]]) -> Callable[..., Any]:
     """Answer ``copilot`` model options from the account list on Windows hosts."""
 
@@ -211,10 +231,7 @@ def wrap_handle_model_options(original: Callable[..., Awaitable[Any]]) -> Callab
             if harness in (COPILOT_HARNESS, COPILOT_NATIVE_HARNESS):  # one account, one list
                 rows, error = await copilot_model_listing()
                 if harness == COPILOT_NATIVE_HARNESS and not _sdk_installed():
-                    # The terminal needs only the CLI, which lists the same models itself.
-                    from omnigent.inner.acp_models import acp_model_rows
-
-                    rows = await acp_model_rows(_COPILOT_CLI_AGENT)
+                    rows = await _cli_model_rows()
                 if rows:
                     return HostModelOptionsResultFrame(
                         request_id=frame.request_id,

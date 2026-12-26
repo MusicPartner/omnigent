@@ -322,6 +322,14 @@ def test_a_message_is_no_shell_command_and_no_cloud_task(
     assert bridge._submit_needle(typed) == bridge._submit_needle(content)
 
 
+def test_a_control_character_does_not_hide_a_shell_command(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cli = _connect(monkeypatch, _IDLE)
+    bridge.inject_user_message(bridge_dir, content="\x01 !whoami")
+    assert [text.rstrip("\n") for text in cli.sent] == ["\u200b !whoami"]
+
+
 @pytest.mark.parametrize(
     "question",
     [_COMMAND_QUESTION, _HOOK_QUESTION, _ASK_USER_FORM, _TRUST_QUESTION, _PICKER, "Loading"],

@@ -33,8 +33,8 @@ _STOP_FILE = "stop"
 # The CLI lists files while the last word is a mention, and that list takes the Enter.
 _ENDS_WITH_MENTION = re.compile(r"[@#]\S*\s*\Z")
 # "!" runs a shell command that no hook reports, and "&" hands the prompt to GitHub's cloud
-# agent. Copilot ignores blanks in front of both, but not the mark.
-_NOT_FOR_THE_MODEL = re.compile(r"\s*[!&]")
+# agent. Copilot ignores blanks in front of both, but not the mark; the paste drops controls.
+_NOT_FOR_THE_MODEL = re.compile(r"[\s\x00-\x1f]*[!&]")
 
 
 def _last_lines(pane: str, count: int) -> list[str]:
