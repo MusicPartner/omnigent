@@ -13,9 +13,11 @@ from __future__ import annotations
 import functools
 import json
 import logging
+import math
 import sys
+import threading
+import time
 from collections.abc import Awaitable, Callable
-from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -35,19 +37,63 @@ _TERMINAL_HARNESSES = ("claude-native", "native-claude")
 
 def is_claude_since(command: str, version: str) -> bool:
     """Whether *command* is Claude Code itself, in *version* or later."""
+    from packaging.version import InvalidVersion, Version
+
     from omnigent._platform import resolve_cli_binary
-    from omnigent.onboarding.harness_install import (
-        _HARNESS_INSTALL,
-        _harness_cli_version_satisfies,
-    )
-    from omnigent.onboarding.provider_config import ANTHROPIC_FAMILY
 
     binary = resolve_cli_binary(command)
     # A wrapper's --version need not be Claude Code's.
     if Path(command).stem != "claude" or binary is None:
         return False
-    spec = replace(_HARNESS_INSTALL[ANTHROPIC_FAMILY], min_version=version)
-    return _harness_cli_version_satisfies(spec, binary)
+    found = claude_version(binary)
+    try:
+        return found is not None and Version(found) >= Version(version)
+    except InvalidVersion:
+        return False
+
+
+# The real program needs at most 0.9 s, also on a machine at its limit. The start of a terminal
+# waits for the answer, and upstream's browser tests give a whole start 10 s.
+_ANSWER_TIMEOUT_S = 2.0
+_ASK_AGAIN_AFTER_S = 60.0
+# What a program file answered, and until when that counts.
+_answers: dict[tuple[str, int, int], tuple[str | None, float]] = {}
+_asking = threading.Lock()
+
+
+def claude_version(binary: str) -> str | None:
+    """The version that the Claude Code at *binary* reports, or ``None`` without a quick answer.
+
+    An unchanged program file is asked once per process. One that gave no answer may only have
+    been slow, so it is asked again after a minute.
+    """
+    from omnigent.onboarding import harness_install as install
+
+    file = install._binary_signature(binary)
+    with _asking:
+        if file in _answers and time.monotonic() < _answers[file][1]:
+            return _answers[file][0]
+        spec = install._HARNESS_INSTALL[install.ANTHROPIC_FAMILY]
+        version = install._harness_cli_version_string(spec, binary, _ANSWER_TIMEOUT_S)
+        if file is not None and version is None:
+            _answers[file] = (None, time.monotonic() + _ASK_AGAIN_AFTER_S)
+        elif file is not None and not _is_script(binary):
+            _answers[file] = (version, math.inf)
+        return version
+
+
+def _is_script(binary: str) -> bool:
+    """Whether *binary* only starts another file, which an update can change unnoticed.
+
+    Upstream keeps the answer of such a file for a minute.
+    """
+    if Path(binary).suffix.lower() in {".cmd", ".bat", ".ps1"}:
+        return True
+    try:
+        with open(binary, "rb") as file:
+            return file.read(2) == b"#!"
+    except OSError:
+        return True
 
 
 def cover_skill_commands(bridge_dir: Path, command: str) -> None:

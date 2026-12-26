@@ -7427,3 +7427,32 @@ def _codex_outage_answer_of_upstream(
         from omnigent.native import native_policy_hook
 
         monkeypatch.setattr(hook, "fail_ask_hook_output", native_policy_hook.fail_ask_hook_output)
+
+
+_COLD_RESUME_500 = (
+    "tests/e2e/test_claude_native_cold_resume_items_500_e2e.py::"
+    "test_cold_resume_resumes_history_when_large_item_page_500s"
+)
+
+
+@pytest.fixture(autouse=True)
+def _cold_resume_stand_in_answers_its_version(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Let the test's ``claude`` answer ``--version``, as upstream's other stand-ins do.
+
+    The fork asks for the version before a start. This stand-in would record the question, and
+    the test takes the first record without ``-p`` for the launch.
+    """
+    if _base_nodeid(request) != _COLD_RESUME_500:
+        return
+    start = request.module.server_runner
+
+    def start_with_version(root: Path, **options: object) -> object:
+        stub = root / "bin" / "claude"
+        answer = 'if [ "$1" = "--version" ]; then echo "2.1.332 (Claude Code)"; exit 0; fi\n'
+        shebang, script = stub.read_text().split("\n", 1)
+        stub.write_text(f"{shebang}\n{answer}{script}")
+        return start(root, **options)
+
+    monkeypatch.setattr(request.module, "server_runner", start_with_version)
