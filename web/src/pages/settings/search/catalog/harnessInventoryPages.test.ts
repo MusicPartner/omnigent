@@ -66,6 +66,12 @@ describe("Copilot harness entries", () => {
       name: "GitHub Copilot ACP",
       action: "Show sign-in steps",
     },
+    {
+      harness: "copilot-native",
+      key: "copilot-native",
+      name: "GitHub Copilot",
+      action: "Reconfigure",
+    },
   ] as const)("gives $harness its own pages", ({ harness, key, name, action }) => {
     const { card, detail, credential } = harnessRowEntries({ harness, name, description: "" });
     expect([card.id, card.label]).toEqual([`harness-${key}`, name]);

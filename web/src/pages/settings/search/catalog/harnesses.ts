@@ -273,6 +273,7 @@ export const INVENTORY_PAGE_HARNESSES = [
   "pi-native",
   "copilot",
   "acp:copilot-cli",
+  "copilot-native",
 ] as const satisfies readonly NativeHarnessId[];
 
 export type InventoryPageHarnessId = (typeof INVENTORY_PAGE_HARNESSES)[number];

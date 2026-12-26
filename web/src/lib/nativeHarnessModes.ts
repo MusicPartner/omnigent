@@ -10,6 +10,7 @@ import {
   CLAUDE_NATIVE_DEFAULT_PERMISSION_MODE,
   CLAUDE_NATIVE_PERMISSION_MODES,
 } from "@/lib/claudePermissionMode";
+import { builtinHarness } from "@/lib/harnessRows";
 
 /** One selectable mode: value + label + blurb + the CLI flags it maps to. */
 export interface NativeHarnessMode {
@@ -68,7 +69,8 @@ export function canonicalNativeHarness(harness: string): string {
 
 /** Canonical key used by host account metadata and login/logout routes. */
 export function harnessAccountKey(harness: string): string {
-  const canonical = canonicalNativeHarness(harness);
+  // A person's entry for a built-in agent's program signs in as that agent does.
+  const canonical = canonicalNativeHarness(builtinHarness(harness));
   if (canonical.endsWith("-native")) return canonical.slice(0, -"-native".length);
   if (canonical.startsWith("native-")) return canonical.slice("native-".length);
   return canonical;
