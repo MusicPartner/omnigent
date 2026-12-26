@@ -1,6 +1,8 @@
 /** Harness rows for the Settings Harnesses page: the ACP agents an online host reports. */
 import type { Host } from "@/hooks/useHosts";
-import { capitalizeAgentName } from "@/lib/agentLabels";
+import { isAcpHarnessAgent } from "@/lib/agentGrouping";
+import { BRAIN_HARNESS_LABELS, capitalizeAgentName } from "@/lib/agentLabels";
+import { harnessFamily } from "@/lib/forkHarness";
 
 const ACP_PREFIX = "acp:";
 // What the server accepts as an ACP agent name (see `advertised_acp_slugs`).
@@ -32,6 +34,26 @@ export interface HarnessRow {
   agentName: string;
   /** `native` for a built-in CLI, `sdk` for an SDK harness, `acp` for an ACP agent. */
   kind: "native" | "sdk" | "acp";
+}
+
+/**
+ * How the agent behind a harness id runs: in a terminal (`native`), without one (`sdk`) or over
+ * ACP. `labels` and `acpHarnesses` are what `/v1/harnesses` declares; `undefined` for an id
+ * neither the id itself nor they tell about.
+ */
+export function harnessKind(
+  harness: string,
+  {
+    labels = BRAIN_HARNESS_LABELS,
+    acpHarnesses,
+  }: { labels?: Readonly<Record<string, string>>; acpHarnesses?: ReadonlySet<string> } = {},
+): HarnessRow["kind"] | undefined {
+  // ACP first: an agent a person named "... Native" is `acp:...-native`.
+  if (harness === "acp" || acpHarnesses?.has(harness) || isAcpHarnessAgent({ harness }))
+    return "acp";
+  if (/^native-|-native$/.test(harness)) return "native";
+  if (Object.hasOwn(labels, harness) || harnessFamily(harness)) return "sdk";
+  return undefined;
 }
 
 /** The valid ACP slugs among a host's readiness keys, sorted. Invalid keys are ignored. */

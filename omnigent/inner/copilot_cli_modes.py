@@ -62,7 +62,7 @@ def gated(executor: Any) -> bool:
 
 
 def check_version(binary: str) -> None:
-    message = "Copilot ACP permission modes require GitHub Copilot CLI >= 1.0.129."
+    message = "Copilot ACP permission modes require GitHub Copilot 1.0.129 or newer."
     try:
         result = subprocess.run(
             [binary, "--version"], capture_output=True, text=True, timeout=15, check=True

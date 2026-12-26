@@ -166,7 +166,7 @@ describe("Copilot SDK page", () => {
     renderAt("/settings/harnesses/copilot");
 
     expect(screen.getByRole("tab", { name: "MCP servers · 1" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "GitHub Copilot SDK" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "GitHub Copilot (SDK)" })).toBeTruthy();
     expect(screen.getByRole("tab", { name: "Skills · 1" })).toBeTruthy();
     expect(screen.getByRole("tab", { name: "Plugins · 1" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "From your Copilot configuration" })).toBeTruthy();

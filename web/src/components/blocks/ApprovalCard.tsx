@@ -113,7 +113,7 @@ const QUESTION_TITLES = [
   ["cursor_", "Cursor has questions"],
   ["pi_", "Pi needs your input"],
   ["devin_", "Devin needs your input"],
-  ["copilot_", "Copilot needs your input"],
+  ["copilot_", "GitHub Copilot needs your input"],
 ] as const;
 
 // A workflow question comes from whichever harness runs the workflow; its
