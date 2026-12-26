@@ -4,7 +4,7 @@ import { capitalizeAgentName } from "@/lib/agentLabels";
 
 const ACP_PREFIX = "acp:";
 // What the server accepts as an ACP agent name (see `advertised_acp_slugs`).
-const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const SLUG_PATTERN = /^[a-z0-9]+(?:--?[a-z0-9]+)*$/;
 const MAX_SLUG_LENGTH = 48;
 
 export const ACP_AGENT_DESCRIPTION = "An agent that runs over the Agent Client Protocol (ACP).";
@@ -13,12 +13,12 @@ export const ACP_AGENT_DESCRIPTION = "An agent that runs over the Agent Client P
 const BUILTIN_ACP_HARNESSES = ["acp:copilot-cli"] as const;
 
 /**
- * The built-in agent an ACP id is, or is a variant of (`acp:copilot-cli-<name>`: the same
- * program with other arguments). Any other id is returned as it is.
+ * The built-in agent an ACP id is, or is a variant of (`acp:copilot-cli--<name>`: the same
+ * program, set up differently). Any other id is returned as it is.
  */
 export function builtinHarness(harness: string): string {
   return (
-    BUILTIN_ACP_HARNESSES.find((id) => harness === id || harness.startsWith(`${id}-`)) ?? harness
+    BUILTIN_ACP_HARNESSES.find((id) => harness === id || harness.startsWith(`${id}--`)) ?? harness
   );
 }
 

@@ -314,14 +314,14 @@ async def test_the_row_of_a_former_id_is_hidden_and_runs_as_the_built_in(
     ("hellos", "harness", "hidden"),
     [
         ([_hello("copilot-cli", old="copilot-cli")], "acp:copilot-cli", True),
-        ([_hello("copilot-cli-old", old="copilot-cli-old")], "acp:copilot-cli-old", True),
+        ([_hello("copilot-cli--old", old="copilot-cli--old")], "acp:copilot-cli--old", True),
         # Another connected host still has an agent with that id.
         ([_hello("copilot-cli", old="copilot-cli"), _hello("old")], "acp:old", False),
         # Two hosts disagree: each resolves its own.
         (
             [
                 _hello("copilot-cli", old="copilot-cli"),
-                _hello("copilot-cli-old", old="copilot-cli-old"),
+                _hello("copilot-cli--old", old="copilot-cli--old"),
             ],
             "acp:old",
             True,

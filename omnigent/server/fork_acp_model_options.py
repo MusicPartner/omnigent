@@ -9,14 +9,13 @@ cannot tell which ACP agent to probe. This adds
 
 from __future__ import annotations
 
-import re
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 
+from omnigent.acp_builtin_agents import is_acp_slug
+
 ROUTE = "/hosts/{host_id}/acp-model-options/{slug}"
-_SLUG = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
-_MAX_SLUG_LENGTH = 48
 # Above the host's ACP probe limit (acp_models.LIST_MODELS_TIMEOUT_S): a cold agent start
 # (npx, uvx) can exceed the generic route's 15 s.
 MODEL_OPTIONS_TIMEOUT_S = 35.0
@@ -77,7 +76,7 @@ def add_acp_model_options_route(
     @router.get(ROUTE)
     async def get_acp_model_options(request: Request, host_id: str, slug: str) -> Any:
         """Return the models one ACP agent advertises on the selected host."""
-        if len(slug) > _MAX_SLUG_LENGTH or not _SLUG.fullmatch(slug):
+        if not is_acp_slug(slug):
             raise HTTPException(status_code=400, detail="invalid ACP agent slug")
         _host, conn = await module._connected_owned_host(
             request=request,

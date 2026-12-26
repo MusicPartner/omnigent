@@ -199,7 +199,7 @@ def _edit_agent_bundle(bundle: bytes, patch: AgentConfigPatch | None) -> tuple[b
                 if harness not in OMNIGENT_HARNESSES:
                     raise OmnigentError("Unsupported harness", code=ErrorCode.INVALID_INPUT)
                 if patch.harness and patch.harness.startswith("acp:"):
-                    if not re.fullmatch(r"acp:[a-z0-9]+(?:-[a-z0-9]+)*", patch.harness):
+                    if not re.fullmatch(r"acp:[a-z0-9]+(?:--?[a-z0-9]+)*", patch.harness):
                         raise OmnigentError("Invalid ACP selection", code=ErrorCode.INVALID_INPUT)
                     harness = patch.harness
                 current = spec.executor.config.get("harness")

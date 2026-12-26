@@ -2,11 +2,16 @@
 
 The rule, for every agent in :data:`BUILTIN_ACP_AGENTS`:
 
-- An entry that starts the built-in's program with the built-in's arguments *is* the built-in
-  entry, whatever a person called it. The host has one of it, under the built-in's id.
-- An entry for the same program with other arguments is a variant. It stays visible under the
-  person's name, with the id ``acp:<built-in>-<name>``, so everything that belongs to the
-  program (policy hook, effort, connection, install and version state) finds it by its id.
+- An entry that starts the built-in's program to the same effect, with no settings of its own,
+  *is* the built-in entry, whatever a person called it. The host shows one of it, under the
+  built-in's id; the config keeps every entry.
+- An entry for the same program with other arguments or its own settings is a variant. It stays
+  visible under the person's name, with the id ``acp:<built-in>--<name>``. An id made from a
+  name never has two dashes in a row, so such an id proves that a host looked at the command.
+  Everything that belongs to the program (policy hook, effort, connection, install and version
+  state) finds the variant by its id.
+- An entry *named* after the built-in that starts its program sets up the built-in entry
+  itself, as it always did.
 - Any other ACP agent is generic and keeps the id of its name. It cannot use a built-in's id.
 
 The host alone knows the command, so it alone assigns ids
@@ -15,6 +20,7 @@ The host alone knows the command, so it alone assigns ids
 
 from __future__ import annotations
 
+import re
 from typing import NamedTuple
 
 from omnigent import _platform
@@ -22,6 +28,10 @@ from omnigent.native.shell import split_command
 
 _PREFIX = "acp:"
 _STARTED_BY_WINDOWS = (".exe", ".cmd", ".bat")
+VARIANT_SEPARATOR = "--"
+# The server and the web ignore a longer slug.
+MAX_ACP_SLUG_LENGTH = 48
+_SLUG_PATTERN = re.compile(r"[a-z0-9]+(?:--?[a-z0-9]+)*")
 
 
 class BuiltinAcpAgent(NamedTuple):
@@ -30,15 +40,27 @@ class BuiltinAcpAgent(NamedTuple):
     :ivar slug: The id after ``acp:``, e.g. ``"copilot-cli"``.
     :ivar program: The program's name without a folder or extension, e.g. ``"copilot"``.
     :ivar args: The arguments the built-in entry starts it with, e.g. ``("--acp",)``.
+    :ivar default_args: Arguments that only repeat a default, e.g. ``("--stdio",)``.
     """
 
     slug: str
     program: str
     args: tuple[str, ...]
+    default_args: tuple[str, ...] = ()
+
+    def is_started_by(self, args: tuple[str, ...]) -> bool:
+        """Whether *args* start the program to the same effect as the built-in entry."""
+        return tuple(arg for arg in args if arg not in self.default_args) == self.args
 
 
-COPILOT_CLI = BuiltinAcpAgent("copilot-cli", "copilot", ("--acp",))
+# ``--no-auto-update`` is not a default: the CLI then runs another version than the built-in.
+COPILOT_CLI = BuiltinAcpAgent("copilot-cli", "copilot", ("--acp",), ("--stdio",))
 BUILTIN_ACP_AGENTS = (COPILOT_CLI,)
+
+
+def is_acp_slug(slug: str) -> bool:
+    """Whether *slug* has the shape and length of an id a host assigns."""
+    return len(slug) <= MAX_ACP_SLUG_LENGTH and _SLUG_PATTERN.fullmatch(slug) is not None
 
 
 def builtin_started_by(command: str) -> tuple[BuiltinAcpAgent, tuple[str, ...]] | None:
@@ -62,10 +84,10 @@ def builtin_started_by(command: str) -> tuple[BuiltinAcpAgent, tuple[str, ...]] 
 def builtin_acp_harness(harness: str | None) -> str | None:
     """Return the id of the built-in agent *harness* is or is a variant of, else ``None``.
 
-    :param harness: A harness id, e.g. ``"acp:copilot-cli-review"``.
+    :param harness: A harness id, e.g. ``"acp:copilot-cli--review"``.
     """
     for agent in BUILTIN_ACP_AGENTS:
         built_in = f"{_PREFIX}{agent.slug}"
-        if harness == built_in or (harness or "").startswith(f"{built_in}-"):
+        if harness == built_in or (harness or "").startswith(f"{built_in}{VARIANT_SEPARATOR}"):
             return built_in
     return None
