@@ -61,19 +61,28 @@ export async function updateSession(...args: Parameters<typeof saveSession>) {
     );
   }
   if (latestModelPick.get(sessionId) === changes) {
-    await clearUnofferedEffort(sessionId, session).catch(() => {
+    const isLatest = () => latestModelPick.get(sessionId) === changes;
+    await clearUnofferedEffort(sessionId, session, isLatest).catch(() => {
       toast.error("The saved effort could not be cleared for this model.");
     });
   }
   return session;
 }
 
-async function clearUnofferedEffort(sessionId: string, session: Session): Promise<void> {
+async function clearUnofferedEffort(
+  sessionId: string,
+  session: Session,
+  isLatestModelPick: () => boolean,
+): Promise<void> {
   const effort = session.reasoningEffort;
   if (!effort) return;
   const options = await modelOptionsOf(session);
   if (options.length === 0) return;
   if (codexEffortLevelsForModel(options, session.modelOverride).includes(effort)) return;
+  // The lookup takes time: a newer model or effort pick decides instead.
+  const conversation = conversationRegistry.peek(sessionId);
+  if (!isLatestModelPick()) return;
+  if (conversation && conversation.getState().sessionReasoningEffort !== effort) return;
   await saveSession(sessionId, { reasoningEffort: null });
   // No event reports this save, so write it to the conversation; keep a newer pick.
   conversationRegistry

@@ -264,7 +264,7 @@ it.each([
   const { session, model = "model-small", clears = false } = current;
   api.authenticatedFetch.mockResolvedValue(Response.json({ models: HOST_MODELS }));
   Object.assign(saved, { reasoningEffort: "high" }, session);
-  renderPicker({}, SESSION.id);
+  renderPicker({ sessionReasoningEffort: "high" }, SESSION.id);
 
   await act(async () => void (await updateSession(SESSION.id, { modelOverride: model })));
 
@@ -280,7 +280,7 @@ it("leaves the effort to the newer of two model picks", async () => {
         answers.push(() => resolve({ ...saved, ...change }));
       }),
   );
-  renderPicker({}, SESSION.id);
+  renderPicker({ sessionReasoningEffort: "high" }, SESSION.id);
 
   const older = updateSession(SESSION.id, { modelOverride: "model-small" });
   const newer = updateSession(SESSION.id, { modelOverride: "model-max" });
@@ -288,6 +288,46 @@ it("leaves the effort to the newer of two model picks", async () => {
   await Promise.all([older, newer]);
 
   expect(api.updateSession).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  {
+    newer: "an effort pick",
+    pick: () => useChatStore.getState().setEffort("low", SESSION.id),
+    lookups: 1,
+    left: "low",
+  },
+  {
+    newer: "a model pick",
+    pick: () => useChatStore.getState().setModel("model-max", { sessionId: SESSION.id }),
+    lookups: 2,
+    left: "high",
+  },
+])("does not clear once $newer arrives while the host lists its models", async (current) => {
+  const { pick, lookups, left } = current;
+  Object.assign(saved, { reasoningEffort: "high", codexModelOptions: [] });
+  const answers: (() => void)[] = [];
+  api.authenticatedFetch.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        answers.push(() => resolve(Response.json({ models: HOST_MODELS })));
+      }),
+  );
+  const entry = renderPicker({ sessionReasoningEffort: "high" }, SESSION.id);
+
+  const older = useChatStore.getState().setModel("model-mini", { sessionId: SESSION.id });
+  await waitFor(() => expect(answers).toHaveLength(1));
+  const newer = pick();
+  await waitFor(() => expect(answers).toHaveLength(lookups));
+  await waitFor(() => expect(api.updateSession).toHaveBeenCalledTimes(2));
+  await act(async () => {
+    answers.forEach((answer) => answer());
+    await Promise.all([older, newer]);
+  });
+
+  expect(api.updateSession).not.toHaveBeenCalledWith(...cleared);
+  expect(entry.getState().sessionReasoningEffort).toBe(left);
+  expect(saved.reasoningEffort).toBe(left);
 });
 
 it.each(["claude-native", "codex-native"])(
