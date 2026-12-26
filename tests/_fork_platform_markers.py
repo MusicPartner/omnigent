@@ -4210,6 +4210,7 @@ def _keep_the_real_config_out_of_tests() -> None:
     afterwards still reads and writes the real file. Such a test now gets its fake home's config.
     """
     from omnigent import config
+    from omnigent.onboarding import provider_config
 
     original = config.global_config_path
 
@@ -4226,6 +4227,10 @@ def _keep_the_real_config_out_of_tests() -> None:
     for module in list(sys.modules.values()):
         if getattr(module, "global_config_path", None) is original:
             module.global_config_path = global_config_path  # type: ignore[attr-defined]
+
+    # The provider and ACP settings work out the same path on their own.
+    provider_path = provider_config._config_path
+    provider_config._config_path = lambda: str(global_config_path(Path(provider_path())))
 
 
 _keep_the_real_config_out_of_tests()
