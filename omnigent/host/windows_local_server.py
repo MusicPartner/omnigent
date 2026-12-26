@@ -52,26 +52,30 @@ _LOOPBACK_ADDRESSES = frozenset({"127.0.0.1", "::ffff:127.0.0.1"})
 _ANY_ADDRESSES = frozenset({"0.0.0.0", "::"})
 
 
-def _loopback_port_is_foreign(psutil: Any, port: int) -> bool:
-    """Whether another account, or an unreadable process, listens on loopback *port*.
+def _loopback_port_is_foreign(psutil: Any, port: int, host: str | None = "127.0.0.1") -> bool:
+    """Whether another account, or an unreadable process, listens on *port* of loopback *host*.
 
-    Windows lists every account's listeners with their process. A listener on the loopback
-    address itself takes its connections before one on all addresses.
+    Windows lists every account's listeners with their process, but a normal account may not
+    read who runs another account's process. A listener on the loopback address itself takes
+    its connections before one on all addresses. A name such as localhost may also reach ::1.
     """
-    exact: set[int | None] = set()
-    wildcard: set[int | None] = set()
-    for connection in psutil.net_connections(kind="tcp"):
-        if connection.status != psutil.CONN_LISTEN or connection.laddr.port != port:
-            continue
-        if connection.laddr.ip in _LOOPBACK_ADDRESSES:
-            exact.add(connection.pid)
-        elif connection.laddr.ip in _ANY_ADDRESSES:
-            wildcard.add(connection.pid)
+    listeners = [
+        (connection.laddr.ip, connection.pid)
+        for connection in psutil.net_connections(kind="tcp")
+        if connection.status == psutil.CONN_LISTEN and connection.laddr.port == port
+    ]
+
+    def accepting(exact: frozenset[str], wildcard: frozenset[str]) -> set[int | None]:
+        return {pid for ip, pid in listeners if ip in exact} or {
+            pid for ip, pid in listeners if ip in wildcard
+        }
+
+    pids = accepting(_LOOPBACK_ADDRESSES, _ANY_ADDRESSES)
+    if host != "127.0.0.1":
+        pids |= accepting(frozenset({"::1"}), frozenset({"::"}))
     try:
         user = psutil.Process().username()
-        return any(
-            pid is None or psutil.Process(pid).username() != user for pid in exact or wildcard
-        )
+        return any(pid is None or psutil.Process(pid).username() != user for pid in pids)
     except psutil.Error:
         return True
 
@@ -89,10 +93,38 @@ def wrap_foreign_listener_check(
             return original(server_url)
         if module.os.environ.get(module._REUSE_OWNER_CHECK_ENV_VAR, "1").strip() == "0":
             return False
-        port = urlsplit(server_url).port
-        return port is not None and _loopback_port_is_foreign(module.psutil, port)
+        url = urlsplit(server_url)
+        return url.port is not None and _loopback_port_is_foreign(
+            module.psutil, url.port, url.hostname
+        )
 
     return local_url_has_foreign_listener
+
+
+def wrap_listener_ownership(
+    module: Any, original: Callable[[int, int], bool | None]
+) -> Callable[[int, int], bool | None]:
+    """Refuse a recorded server's port on Windows when another account listens there.
+
+    *original* trusts every listener on Windows. That answer stays when nothing listens and
+    when Windows cannot list the listeners. A listener whose process this account may not read
+    counts as another account's, because another account's process looks like that. The user's
+    own server can look the same when it was started as administrator; it is then not reused.
+    """
+
+    @functools.wraps(original)
+    def _listener_ownership(port: int, pid: int) -> bool | None:
+        from omnigent import _platform
+
+        if not _platform.IS_WINDOWS:
+            return original(port, pid)
+        try:
+            foreign = _loopback_port_is_foreign(module.psutil, port)
+        except (module.psutil.Error, OSError):
+            foreign = False
+        return False if foreign else original(port, pid)
+
+    return _listener_ownership
 
 
 def wrap_terminate_pid(module: Any, original: Callable[..., None]) -> Callable[..., None]:
