@@ -69,8 +69,8 @@ def _task_prompt(
             except ValueError:
                 args = None  # the tool itself reports it
             if isinstance(args, dict) and isinstance(prompt := args.get("prompt"), str):
-                # A run sends the prompt without its trigger line.
-                sent = strip_trigger_header(prompt)
+                # A run sends the prompt without blanks around it and without its trigger line.
+                sent = strip_trigger_header(prompt.strip())
                 if as_text(sent) != sent:
                     arguments = json.dumps({**args, "prompt": _PREFIX + prompt})
         return await original(tool_name, arguments, **options)

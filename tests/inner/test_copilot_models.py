@@ -194,6 +194,7 @@ async def test_without_the_sdk_the_cli_lists_the_models_of_copilot_native_only(
     from omnigent.inner.acp_executor import AcpAgentConfig
 
     asked: list[str] = []
+    name = "copilot.exe"
 
     async def cli_rows(_harness: str, config: AcpAgentConfig) -> list[dict[str, object]]:
         asked.append(config.command)
@@ -202,7 +203,7 @@ async def test_without_the_sdk_the_cli_lists_the_models_of_copilot_native_only(
     monkeypatch.delitem(sys.modules, "copilot")
     monkeypatch.setattr(copilot_models.importlib.util, "find_spec", lambda _name: None)
     monkeypatch.setattr(acp_models, "acp_model_rows", cli_rows)
-    monkeypatch.setattr(copilot_native, "resolve_copilot_executable", lambda: "named-copilot")
+    monkeypatch.setattr(copilot_native, "resolve_copilot_executable", lambda: name)
     host = _make_host_process()
     native = await host._handle_model_options(
         HostModelOptionsFrame(request_id="r1", harness="copilot-native")
@@ -213,7 +214,10 @@ async def test_without_the_sdk_the_cli_lists_the_models_of_copilot_native_only(
         HostModelOptionsFrame(request_id="r2", harness="copilot")
     )
     assert headless.status == "failed"
-    assert asked == ["named-copilot --acp --no-auto-update"]
+    assert asked == ["copilot.exe --acp --no-auto-update"]
+    name = "my-copilot.exe"
+    assert await copilot_models._cli_model_rows() is None
+    assert len(asked) == 1
     _cleanup_host(host)
 
 

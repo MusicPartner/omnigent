@@ -204,6 +204,7 @@ async def _cli_model_rows() -> list[dict[str, object]] | None:
     from omnigent.harnesses.copilot_native.main import resolve_copilot_executable
     from omnigent.inner.acp_executor import AcpAgentConfig
     from omnigent.inner.acp_models import acp_model_rows
+    from omnigent.inner.copilot_cli_agent import is_copilot_command
     from omnigent.native.shell import shell_join
 
     try:
@@ -212,6 +213,8 @@ async def _cli_model_rows() -> list[dict[str, object]] | None:
         return None
     # An update started here would replace the CLI under running sessions.
     command = shell_join([executable, "--acp", "--no-auto-update"])
+    if not is_copilot_command(command):
+        return None  # under another name the probe would run without the privacy switch
     return await acp_model_rows(
         COPILOT_NATIVE_HARNESS,
         AcpAgentConfig(command=command, name="GitHub Copilot", omnigent_mcp=False),

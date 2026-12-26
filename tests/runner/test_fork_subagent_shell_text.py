@@ -71,6 +71,7 @@ async def test_the_first_message_of_a_created_child_is_text() -> None:
     [
         ("!whoami", _PREFIX + "!whoami"),
         (_TRIGGER + "!whoami", _PREFIX + _TRIGGER + "!whoami"),
+        (" " + _TRIGGER + "!whoami", _PREFIX + " " + _TRIGGER + "!whoami"),
         (_TRIGGER + "Report", _TRIGGER + "Report"),
         ("Report", "Report"),
     ],
