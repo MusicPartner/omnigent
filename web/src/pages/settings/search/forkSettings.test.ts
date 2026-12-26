@@ -42,7 +42,7 @@ describe("the fork's settings in Settings search", () => {
   it.each([
     ["Check for updates", "harnessVersions", "harness-update-check"],
     ["Codex version", "harnessVersions", "harness-codex-native-version"],
-    ["GitHub Copilot ACP version", "harnessVersions", "harness-acp-copilot-cli-version"],
+    ["Copilot ACP version", "harnessVersions", "harness-acp-copilot-cli-version"],
     ["Outbound privacy", "centralSettings", "central-setting-outbound_privacy"],
     ["Central settings", "centralSettings", "central-settings"],
     ["Model connections", "modelConnections", "model-connections"],
@@ -55,8 +55,8 @@ describe("the fork's settings in Settings search", () => {
   });
 
   it("finds the Copilot harnesses' own pages", () => {
-    expect(found("GitHub Copilot SDK", {})).toContain("harness-copilot-detail");
-    expect(found("GitHub Copilot ACP", {})).toContain("harness-acp-copilot-cli-detail");
+    expect(found("GitHub Copilot (SDK)", {})).toContain("harness-copilot-detail");
+    expect(found("Copilot ACP", {})).toContain("harness-acp-copilot-cli-detail");
   });
 
   it("leads a model connections result to that page, outside the Harnesses page", () => {

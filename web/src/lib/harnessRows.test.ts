@@ -58,7 +58,7 @@ describe("buildAcpHarnessRows", () => {
       labels: { grok: "Grok Build", jcode: "Jcode" },
     });
     expect(rows.map((row) => [row.harness, row.name, row.kind])).toEqual([
-      ["acp:copilot-cli", "Copilot-ACP", "acp"],
+      ["acp:copilot-cli", "Copilot ACP", "acp"],
       ["acp:kilo-code", "Kilo-code", "acp"],
       ["grok", "Grok Build", "acp"],
       ["jcode", "Jcode", "acp"],
@@ -80,9 +80,9 @@ describe("buildAcpHarnessRows", () => {
       hosts: [host({ configured_harnesses: { "acp:copilot-cli": true } })],
       builtinIds: new Set(),
       labels: {},
-      displayNames: { "acp:copilot-cli": "GitHub Copilot CLI" },
+      displayNames: { "acp:copilot-cli": "Copilot ACP" },
     });
-    expect(rows[0]?.name).toBe("GitHub Copilot CLI");
+    expect(rows[0]?.name).toBe("Copilot ACP");
   });
 
   it("drops a builtin id that is spelled as an acp key, which the host lists separately", () => {

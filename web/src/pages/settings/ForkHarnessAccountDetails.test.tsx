@@ -611,7 +611,7 @@ describe("Harnesses grid", () => {
     renderAt("/settings/harnesses");
 
     const cliCard = screen.getByTestId("harness-card-acp:copilot-cli");
-    expect(within(cliCard).getByText("GitHub Copilot ACP")).toBeTruthy();
+    expect(within(cliCard).getByText("Copilot ACP")).toBeTruthy();
     expect(within(cliCard).getByText("Not reported by this machine")).toBeTruthy();
     // A footer sits beside a card's link. Native Copilot runs the same CLI and shows its version.
     const footers = (harness: string) =>

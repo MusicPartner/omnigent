@@ -7,7 +7,12 @@ import { type ComponentType, type SVGProps, useContext } from "react";
 
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import type { AvailableAgent } from "@/hooks/useAvailableAgents";
-import { BRAIN_HARNESS_LABELS, useAcpHarnessIds, useHarnessLabels } from "@/lib/agentLabels";
+import {
+  BRAIN_HARNESS_LABELS,
+  capitalizeAgentName,
+  useAcpHarnessIds,
+  useHarnessLabels,
+} from "@/lib/agentLabels";
 import { harnessKind } from "@/lib/harnessRows";
 
 type Icon = ComponentType<SVGProps<SVGSVGElement>>;
@@ -19,6 +24,7 @@ const SMALL_ICON = /(^|\s)size-[0-3](\.5)?(\s|$)/;
 
 interface MarkedIconProps extends SVGProps<SVGSVGElement> {
   glyph: Icon;
+  agentName: string;
   harness: string;
 }
 
@@ -29,6 +35,7 @@ interface Catalog {
 
 function KindIcon({
   glyph: Glyph,
+  agentName,
   harness,
   labels = BRAIN_HARNESS_LABELS,
   acpHarnesses,
@@ -38,8 +45,10 @@ function KindIcon({
   if (kind !== "sdk" && kind !== "acp") return <Glyph {...props} />;
   const mark = MARKS[kind];
   const small = SMALL_ICON.test(props.className ?? "");
-  // A harness label that already names the kind is read next to the icon: don't read it twice.
-  const named = new RegExp(`\\b${mark}\\b`).test(labels[harness] ?? "");
+  // A picker reads the agent's name after the icon (an ACP agent's is its catalog label), so
+  // a name that already says the kind is not read twice.
+  const spoken = (kind === "acp" && labels[harness]) || capitalizeAgentName(agentName);
+  const named = new RegExp(`\\b${mark}\\b`).test(spoken);
   const icon = (
     <span className="relative inline-flex shrink-0" data-harness-kind={kind}>
       <Glyph {...props} />
@@ -82,19 +91,20 @@ function MarkedIcon(props: MarkedIconProps) {
 
 /** Wraps the icon lookup so every harness icon it answers carries its kind. */
 export function withKindMark(glyphFor: (agent: Agent) => Icon): (agent: Agent) => Icon {
-  // One component per glyph and harness, so a render never remounts the icon.
+  // One component per glyph, agent and harness, so a render never remounts the icon.
   const marked = new Map<Icon, Map<string, Icon>>();
   return (agent) => {
     const glyph = glyphFor(agent);
-    const { harness } = agent;
+    const { name, harness } = agent;
     // nessie is a bundle agent with its own logo, like polly and debby.
-    if (!harness || agent.name === "nessie" || harnessKind(harness) === "native") return glyph;
-    const byHarness = marked.get(glyph) ?? new Map<string, Icon>();
-    marked.set(glyph, byHarness);
-    let icon = byHarness.get(harness);
+    if (!harness || name === "nessie" || harnessKind(harness) === "native") return glyph;
+    const byAgent = marked.get(glyph) ?? new Map<string, Icon>();
+    marked.set(glyph, byAgent);
+    const key = JSON.stringify([name, harness]);
+    let icon = byAgent.get(key);
     if (!icon) {
-      icon = (props) => <MarkedIcon {...props} glyph={glyph} harness={harness} />;
-      byHarness.set(harness, icon);
+      icon = (props) => <MarkedIcon {...props} glyph={glyph} agentName={name} harness={harness} />;
+      byAgent.set(key, icon);
     }
     return icon;
   };

@@ -1,0 +1,43 @@
+import { afterEach, expect, it, vi } from "vitest";
+
+import { fetchHarnessCatalog } from "@/lib/agentLabels";
+import { harnessTextName } from "@/lib/forkHarnessNames";
+import { NATIVE_CODING_AGENTS } from "@/lib/nativeCodingAgents";
+
+afterEach(() => vi.unstubAllGlobals());
+
+it.each([
+  ["copilot-native", "GitHub Copilot"],
+  ["copilot", "GitHub Copilot (SDK)"],
+  ["acp:copilot-cli", "Copilot ACP"],
+] as const)("names %s %s where only text shows", (harness, name) => {
+  expect(harnessTextName(harness)).toBe(name);
+});
+
+it("names the terminal Copilot as the native registry does", () => {
+  const registry = NATIVE_CODING_AGENTS.find((agent) => agent.harness === "copilot-native");
+  expect(registry?.displayName).toBe(harnessTextName("copilot-native"));
+});
+
+it("replaces the catalog label of the headless Copilot and keeps a person's own entry name", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      Response.json({
+        data: [
+          { id: "copilot", label: "Copilot" },
+          { id: "acp:copilot-cli", label: "My Copilot" },
+          { id: "codex", label: "Codex" },
+        ],
+      }),
+    ),
+  );
+
+  const { labels } = await fetchHarnessCatalog();
+
+  expect(labels).toMatchObject({
+    copilot: "GitHub Copilot (SDK)",
+    "acp:copilot-cli": "My Copilot",
+    codex: "Codex",
+  });
+});

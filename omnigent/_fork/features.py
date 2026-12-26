@@ -454,6 +454,7 @@ FEATURES: tuple[ForkFeature, ...] = (
             "omnigent/windows_utf8_mode.py",
             "dev/fork/*",
             "web/src/components/ForkHarnessKindMark*",
+            "web/src/lib/forkHarnessNames*",
         ),
     ),
 )

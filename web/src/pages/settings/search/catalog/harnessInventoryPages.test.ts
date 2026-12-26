@@ -59,11 +59,11 @@ describe("harnessRowEntries", () => {
 
 describe("Copilot harness entries", () => {
   it.each([
-    { harness: "copilot", key: "copilot", name: "GitHub Copilot SDK", action: "Reconfigure" },
+    { harness: "copilot", key: "copilot", name: "GitHub Copilot (SDK)", action: "Reconfigure" },
     {
       harness: "acp:copilot-cli",
       key: "acp-copilot-cli",
-      name: "GitHub Copilot ACP",
+      name: "Copilot ACP",
       action: "Show sign-in steps",
     },
     {

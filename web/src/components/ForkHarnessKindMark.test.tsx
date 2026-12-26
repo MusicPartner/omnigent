@@ -29,7 +29,6 @@ describe.each([
   ])("marks %s with %s", (harness, expected) => {
     render(<Icon agent={{ name: "some-agent", harness }} />);
     expect(mark()?.textContent ?? null).toBe(expected);
-    expect(mark()?.getAttribute("aria-hidden") ?? null).toBeNull();
   });
 
   it.each(["polly", "debby", "nessie"])("leaves the bundle agent %s unmarked", (name) => {
@@ -38,10 +37,17 @@ describe.each([
   });
 });
 
-it("hides the mark from a screen reader when the harness label already names the kind", () => {
-  render(<ComposerAgentIcon agent={{ name: "x", harness: "claude-sdk" }} />);
-  expect(mark()).toHaveAttribute("aria-hidden", "true");
-});
+it.each([
+  ["copilot-cli", "acp:copilot-cli", "true"],
+  ["sdk-reviewer", "claude-sdk", null],
+  ["SDK reviewer", "claude-sdk", "true"],
+])(
+  "hides the mark of %s from a screen reader only if the name says it",
+  (name, harness, hidden) => {
+    render(<ComposerAgentIcon agent={{ name, harness }} />);
+    expect(mark()?.getAttribute("aria-hidden") ?? null).toBe(hidden);
+  },
+);
 
 it("shows a dot with a tooltip on a small icon", async () => {
   render(<ComposerAgentIcon agent={{ name: "x", harness: "copilot" }} className="size-2.5" />);
