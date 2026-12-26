@@ -131,30 +131,28 @@ def serve_copilot_hooks(
     return hooks
 
 
-class _Calls:
+class _Calls[Kept]:
     """Calls that may skip one later check, each once and for a limited time."""
 
     def __init__(self, seconds: float) -> None:
         self._seconds = seconds
         self._lock = threading.Lock()
-        self._calls: list[tuple[float, str, dict[str, Any]]] = []
+        self._calls: list[tuple[float, str, Kept]] = []
 
-    def add(self, tool: str, arguments: dict[str, Any]) -> None:
+    def add(self, tool: str, kept: Kept) -> None:
         now = time.monotonic()
         with self._lock:
             self._calls = [call for call in self._calls if call[0] > now]
-            self._calls.append((now + self._seconds, tool, arguments))
+            self._calls.append((now + self._seconds, tool, kept))
 
-    def take(
-        self, matches: Callable[[str, dict[str, Any]], bool]
-    ) -> tuple[str, dict[str, Any]] | None:
+    def take(self, matches: Callable[[str, Kept], bool]) -> tuple[str, Kept] | None:
         now = time.monotonic()
         with self._lock:
             for call in self._calls:
-                expires, tool, arguments = call
-                if expires > now and matches(tool, arguments):
+                expires, tool, kept = call
+                if expires > now and matches(tool, kept):
                     self._calls.remove(call)
-                    return tool, arguments
+                    return tool, kept
         return None
 
 
@@ -214,11 +212,12 @@ class CopilotHooks:
         self._client = client
         self._url = f"/v1/sessions/{urllib.parse.quote(session_id, safe='')}"
         # Calls Copilot need not ask about: a person approved them, or they are our own tools.
-        self._approved = _Calls(_REMEMBER_S)
+        self._approved: _Calls[dict[str, Any]] = _Calls(_REMEMBER_S)
         # Our own tools whose verdict the server need not repeat, by their name in the relay.
-        self._checked = _Calls(_REMEMBER_S)
-        # Our own tools that ran, so the server has checked their results.
-        self._ran = _Calls(bridge.APPROVAL_HOOK_TIMEOUT_S)
+        self._checked: _Calls[dict[str, Any]] = _Calls(_REMEMBER_S)
+        # Our own tools that ran, so the server has checked their results. Only a digest is
+        # kept: a sub-agent's calls are never taken and stay for the whole time.
+        self._ran: _Calls[str] = _Calls(bridge.APPROVAL_HOOK_TIMEOUT_S)
         self._plugin: dict[Path, bytes] = {}
         self._plugin_lock = threading.Lock()
 
@@ -263,9 +262,10 @@ class CopilotHooks:
         if not isinstance(name, str):
             return
         arguments = arguments if isinstance(arguments, dict) else {}
+        digest = call_digest(name, arguments)
         if self._checked.take(lambda *call: call == (name, arguments)):
-            checked_call.set(call_digest(name, arguments))
-        self._ran.add(name, arguments)
+            checked_call.set(digest)
+        self._ran.add(name, digest)
 
     def _tool_event(self, event: str, payload: dict[str, Any], wait: _Wait) -> dict[str, Any]:
         tool = payload.get("toolName")
@@ -277,8 +277,10 @@ class CopilotHooks:
         is_own = (
             own != tool and own in self.relay._advertised_tool_names and "agentId" not in payload
         )
-        if event != "PreToolUse" and is_own and self._ran.take(lambda *c: c == (own, arguments)):
-            return {}
+        if event != "PreToolUse" and is_own:
+            ran = (own, call_digest(own, arguments))
+            if self._ran.take(lambda *call: call == ran):
+                return {}
         policy_input = (own, arguments) if is_own else hook_policy_input(tool, arguments)
         verdict = self._verdict(event, *policy_input, payload, wait)
         answer = _copilot_shape(

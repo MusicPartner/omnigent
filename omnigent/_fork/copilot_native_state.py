@@ -11,9 +11,9 @@ from __future__ import annotations
 
 import functools
 import json
-from collections.abc import Awaitable, Callable, Collection, Mapping
+from collections import deque
+from collections.abc import Awaitable, Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
-from itertools import zip_longest
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -78,21 +78,58 @@ def _records(
     return records
 
 
+def _lines(
+    events_file: Path,
+    start: int = 0,
+    tail: bytes = b"",
+    stop: int | None = None,
+    *,
+    sub_agents: bool = False,
+) -> Iterator[tuple[int, bytes, dict[str, Any] | None]]:
+    """Read the complete lines behind *start* one at a time; a recording can be huge.
+
+    Each comes with the offset behind it, the last bytes up to there and its record, or
+    ``None``.
+
+    :param tail: The last bytes before *start*.
+    :param stop: Read no line that ends behind this offset.
+    """
+    with open(events_file, "rb") as log:
+        log.seek(start)
+        for line in log:
+            end = start + len(line)
+            if not line.endswith(b"\n") or (stop is not None and end > stop):
+                return
+            records = _records(line, start, sub_agents=sub_agents)
+            start, tail = end, (tail + line[-_TAIL_BYTES:])[-_TAIL_BYTES:]
+            yield end, tail, records[0][1] if records else None
+
+
 def _follow_all(
     module: Any,
     turn: _Turn,
-    records: list[dict[str, Any]],
+    lines: Iterable[tuple[int, bytes, dict[str, Any] | None]],
     mirrored: Mapping[str, _ForwardAction],
     agent: str,
 ) -> list[_ForwardAction]:
-    """Move *turn* past *records* and return what to post for them.
+    """Move *turn* past *lines* and return what to post for their records.
 
     :param mirrored: What upstream maps a record to, by record id.
     """
+
+    def records() -> Iterator[dict[str, Any]]:
+        for _, turn.tail, record in lines:
+            if record is not None:
+                yield record
+
     post: list[_ForwardAction] = []
-    for record, following in zip_longest(records, records[1:]):
+    found = records()
+    record = next(found, None)
+    while record is not None:
+        following = next(found, None)
         failed = following is not None and following.get("type") == "session.error"
         post += _follow(module, turn, record, failed, mirrored.get(record["id"]), agent)
+        record = following
     return post
 
 
@@ -203,12 +240,14 @@ def wrap_read_new_forward_events(original: Callable[..., Any], module: Any) -> C
             ):
                 start, turn = offset, replace(before)
             else:
-                data = _read_bytes(events_file, 0)
-                records = _records(data)
-                start = max((end for end, record in records if record["id"] in seen), default=0)
-                turn = _Turn(tail=data[max(0, start - _TAIL_BYTES) : start])
-                old = [record for end, record in records if end <= start]
-                _follow_all(module, turn, old, {}, agent_name)
+                start, tail, turn = 0, b"", _Turn()
+                for end, last, record in _lines(events_file):
+                    if record is not None and record["id"] in seen:
+                        start, tail = end, last
+                _follow_all(module, turn, _lines(events_file, stop=start), {}, agent_name)
+                if turn.tail != tail:
+                    # The file was cut between the two passes: the next poll reads it again.
+                    return [], offset, last_assistant_text
                 if before is not None and before.response_id not in ("", turn.response_id):
                     # The open turn was withdrawn and leaves no record of its end.
                     uuid = f"{before.response_id}:withdrawn"
@@ -216,19 +255,33 @@ def wrap_read_new_forward_events(original: Callable[..., Any], module: Any) -> C
             actions, end, text = original(
                 events_file, start, seen, agent_name, last_assistant_text
             )
-            fresh = _read_bytes(events_file, start, end - start)
+            mirrored = {action.uuid: _without_mark(action) for action in actions}
+            new = _lines(events_file, start, turn.tail, end)
+            post += _follow_all(module, turn, new, mirrored, agent_name)
         except OSError:
             return [], offset, last_assistant_text
-        mirrored = {action.uuid: _without_mark(action) for action in actions}
-        new = [record for _, record in _records(fresh, start)]
-        post += _follow_all(module, turn, new, mirrored, agent_name)
         post = [action for action in post if action.uuid not in seen]
-        turn.tail = (turn.tail + fresh)[-_TAIL_BYTES:]
         # A replaced turn can have the old one's size. Posting it can fail, so *before* wins.
         known[events_file] = {end: turn, offset: before} if post else {offset: before, end: turn}
         return post, end, text
 
     return read
+
+
+def wrap_write_state(
+    original: Callable[[Path, _ForwardState], bool], module: Any
+) -> Callable[[Path, _ForwardState], bool]:
+    """Leave a file that holds *state* already: an idle mirror saves at every poll."""
+
+    @functools.wraps(original)
+    def write(bridge_dir: Path, state: _ForwardState) -> bool:
+        kept = replace(state, seen_uuids=(state.seen_uuids or [])[-module._DEDUP_WINDOW :])
+        # A missing file reads as an empty state.
+        if (bridge_dir / module._STATE_FILE).exists() and module._read_state(bridge_dir) == kept:
+            return True
+        return original(bridge_dir, state)
+
+    return write
 
 
 def wrap_clear_copilot_bridge_state(
@@ -257,15 +310,20 @@ def _add_usage(state: _ForwardState, usage: _UsageRecord) -> None:
 def _posted_before(module: Any, events_file: Path) -> _ForwardState:
     """Return the position behind what *events_file* holds; the top while there is no file."""
     state = module._ForwardState(seen_uuids=[])
+    # The state file keeps no more ids than this.
+    posted: deque[str] = deque(maxlen=module._DEDUP_WINDOW)
     try:
-        records = _records(_read_bytes(events_file, 0))
+        # What Copilot adds from now on is new, not posted.
+        for _, _, record in _lines(events_file, stop=events_file.stat().st_size):
+            if record is None:
+                continue
+            posted.append(record["id"])
+            usage = module._event_to_usage(record)
+            if usage is not None:
+                _add_usage(state, usage)
     except FileNotFoundError:
         return state
-    for _, record in records:
-        state.seen_uuids.append(record["id"])
-        usage = module._event_to_usage(record)
-        if usage is not None:
-            _add_usage(state, usage)
+    state.seen_uuids = list(posted)
     return state
 
 
@@ -297,6 +355,15 @@ register(
         wrap_read_new_forward_events,
         "942e4e34e649ccb7",
         "find the place in a recording that shrank or was resumed, and report whole turns",
+    )
+)
+register(
+    Patch(
+        _FORWARDER,
+        "_write_state",
+        wrap_write_state,
+        "b5461a2ce0e27327",
+        "do not rewrite the position file of an idle mirror",
     )
 )
 register(

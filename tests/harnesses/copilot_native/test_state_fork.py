@@ -11,14 +11,22 @@ import contextlib
 import json
 import os
 import shutil
+import tracemalloc
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
 
-from omnigent._fork.copilot_native_state import wrap_read_new_forward_events
+from omnigent._fork import copilot_native_state
+from omnigent._fork.copilot_native_state import (
+    _lines,
+    _posted_before,
+    wrap_read_new_forward_events,
+)
+from omnigent._fork.copilot_native_subagents import _Subagents
 from omnigent.harnesses.copilot_native import forwarder
 from omnigent.server.routes._sessions.helpers import _EXTERNAL_RESPONSE_ID_MAX_LEN
 from tests._helpers.polling import poll_until_async
@@ -359,6 +367,92 @@ def test_a_relaunch_of_a_long_chat_posts_nothing(mirror: _Mirror) -> None:
     assert mirror.launch(records) == []
 
 
+_MAIN = b'{"id": "a", "data": "' + b"x" * 300 + b'"}\n'
+_SUB = b'{"id": "b", "agentId": "s"}\n'
+
+
+@pytest.mark.parametrize(
+    ("content", "start", "stop", "ids"),
+    [
+        pytest.param(b"", 0, None, [], id="empty"),
+        pytest.param(_MAIN + _SUB[:-1], 0, None, ["a"], id="half-written"),
+        pytest.param(_MAIN + b"junk\n" + _SUB, 0, None, ["a", None, "b"], id="no-record"),
+        pytest.param(_MAIN + _SUB, len(_MAIN), None, ["b"], id="from-a-position"),
+        pytest.param(_MAIN + _SUB, 0, len(_MAIN), ["a"], id="up-to-a-position"),
+        pytest.param(_SUB, len(_MAIN), None, [], id="shrunk"),
+    ],
+)
+def test_a_recording_is_read_line_by_line(
+    tmp_path: Path, content: bytes, start: int, stop: int | None, ids: list[str | None]
+) -> None:
+    events_file = tmp_path / "events.jsonl"
+    events_file.write_bytes(content)
+
+    lines = list(_lines(events_file, start, stop=stop, sub_agents=True))
+
+    assert [record and record["id"] for _, _, record in lines] == ids
+    assert [tail for _, tail, _ in lines] == [content[start:end][-256:] for end, _, _ in lines]
+
+
+def test_a_launch_does_not_load_the_recording(tmp_path: Path) -> None:
+    events_file = tmp_path / "events.jsonl"
+    record = {"type": "tool.execution_complete", "id": "a", "data": {"result": "x" * 10_000}}
+    events_file.write_bytes((json.dumps(record).encode() + b"\n") * 500)
+    subagents = _Subagents(
+        forwarder,
+        session_id="conv_1",
+        bridge_dir=tmp_path / "bridge",
+        agent_name="copilot",
+        events_file=events_file,
+    )
+
+    tracemalloc.start()
+    try:
+        _posted_before(forwarder, events_file)
+        # A reader that knows the posted ids only, as after a restart of the runner.
+        _, end, _ = forwarder._read_new_forward_events(events_file, 0, {"a"}, "copilot", "")
+        asyncio.run(subagents.collect())
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert end == events_file.stat().st_size
+    assert peak < end / 5
+
+
+@pytest.mark.parametrize(
+    ("changes", "removed", "written"),
+    [
+        pytest.param({}, False, False, id="unchanged"),
+        pytest.param({}, True, True, id="file-missing"),
+        pytest.param({"offset": 8}, False, True, id="moved"),
+        pytest.param({"input_tokens": 1}, False, True, id="counted"),
+    ],
+)
+def test_the_position_file_is_written_only_to_change_it(
+    tmp_path: Path, changes: dict[str, int], removed: bool, written: bool
+) -> None:
+    # More ids than the file keeps, as a long chat holds them in memory.
+    ids = [f"id-{at}" for at in range(forwarder._DEDUP_WINDOW + 1)]
+    state = forwarder._ForwardState(offset=7, seen_uuids=ids)
+    path = tmp_path / forwarder._STATE_FILE
+    assert forwarder._write_state(tmp_path, state)
+    os.utime(path, (0, 0))
+    if removed:
+        path.unlink()
+
+    assert forwarder._write_state(tmp_path, replace(state, **changes))
+
+    assert (path.stat().st_mtime != 0) is written
+    assert forwarder._read_state(tmp_path) == replace(state, seen_uuids=ids[1:], **changes)
+
+
+def test_an_empty_position_is_written_where_there_is_no_file(tmp_path: Path) -> None:
+    assert forwarder._write_state(tmp_path, forwarder._ForwardState(seen_uuids=[]))
+
+    assert (tmp_path / forwarder._STATE_FILE).exists()
+
+
 @pytest.mark.parametrize("cut_to_nothing_first", [False, True])
 def test_a_new_recording_is_read_from_the_start(
     mirror: _Mirror, cut_to_nothing_first: bool
@@ -494,3 +588,44 @@ def test_an_equally_long_new_message_survives_a_refused_post(tmp_path: Path) -> 
 
 def test_a_marked_message_is_mirrored_as_it_was_sent(mirror: _Mirror) -> None:
     assert mirror.launch(_turn("\u200b \n!whoami"))[0] == ("user", "!whoami")
+
+
+def test_a_recording_cut_during_a_full_read_loses_no_message(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    events_file = tmp_path / "events.jsonl"
+    kept, withdrawn, new = _turn("kept"), _turn("withdrawn"), _turn("new")
+    events_file.write_bytes(b"".join(kept + withdrawn))
+    seen = {f"{name}-{at}" for name in ("kept", "withdrawn") for at in range(2)}
+    lines, passes = copilot_native_state._lines, iter(range(1000))
+
+    def cut_before_the_second_pass(*args: Any, **options: Any) -> Any:
+        if next(passes) == 1:
+            events_file.write_bytes(b"".join(kept + new))
+        return lines(*args, **options)
+
+    monkeypatch.setattr(copilot_native_state, "_lines", cut_before_the_second_pass)
+    read, offset, text, posted = forwarder._read_new_forward_events, 0, "", []
+    for _ in range(3):
+        actions, offset, text = read(events_file, offset, seen, "copilot", text)
+        posted += [action.uuid for action in actions]
+        seen |= {action.uuid for action in actions}
+    assert "new-0" in posted
+
+
+def test_a_message_written_during_the_first_read_is_not_taken_as_posted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    events_file = tmp_path / "events.jsonl"
+    events_file.write_bytes(b"".join(_turn("old")))
+    usage = forwarder._event_to_usage
+
+    def write_and_read(record: dict[str, Any]) -> Any:
+        with open(events_file, "ab") as log:
+            log.write(b"".join(_turn("new")))
+        monkeypatch.setattr(forwarder, "_event_to_usage", usage)
+        return usage(record)
+
+    monkeypatch.setattr(forwarder, "_event_to_usage", write_and_read)
+    state = copilot_native_state._posted_before(forwarder, events_file)
+    assert state.seen_uuids == ["old-0", "old-1"]

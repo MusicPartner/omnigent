@@ -620,6 +620,41 @@ def test_our_own_tool_is_checked_once_and_not_asked(
     assert server.routes() == ["policies/evaluate"]
 
 
+_RAN = {"id": 7, "filter": {"from": "a", "tags": [1, 2]}}
+
+
+@pytest.mark.parametrize(
+    ("reported", "known"),
+    [
+        pytest.param({"filter": {"tags": [1, 2], "from": "a"}, "id": 7}, True, id="key-order"),
+        pytest.param({**_RAN, "id": "7"}, False, id="string-for-number"),
+        pytest.param({**_RAN, "id": 7.0}, False, id="float-for-integer"),
+        pytest.param({**_RAN, "filter": {"from": "a", "tags": [1, "2"]}}, False, id="nested"),
+        pytest.param({**_RAN, "filter": {"from": "a", "tags": [2, 1]}}, False, id="list-order"),
+    ],
+)
+def test_only_the_result_of_the_call_that_ran_is_not_checked_again(
+    server: _Server,
+    relay: Any,
+    plugin: dict[str, dict[str, Any]],
+    reported: dict[str, Any],
+    known: bool,
+) -> None:
+    _call_own_tool(relay, "sys_read_inbox", _RAN)
+    result = {**_OWN_CALL, "toolArgs": reported, "toolResult": {"resultType": "success"}}
+
+    assert _hook(plugin, "postToolUse", result) == {}
+    assert server.routes() == ([] if known else ["policies/evaluate"])
+
+
+def test_a_call_that_ran_is_kept_without_its_arguments() -> None:
+    copilot = hooks.CopilotHooks(None, None, None, _SESSION)  # type: ignore[arg-type]
+
+    copilot.tool_arrived("sys_read_inbox", {"text": "a long document"})
+
+    assert "a long document" not in repr(copilot._ran._calls)
+
+
 def test_a_sub_agents_server_with_our_name_gets_no_shortcut(
     server: _Server, relays: _Relays, relay: Any, plugin: dict[str, dict[str, Any]]
 ) -> None:

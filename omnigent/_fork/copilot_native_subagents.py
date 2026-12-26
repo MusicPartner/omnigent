@@ -18,14 +18,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from omnigent._fork.copilot_native_launch import HARNESS, replace_capabilities
-from omnigent._fork.copilot_native_state import (
-    _TAIL_BYTES,
-    _add_usage,
-    _follow,
-    _read_bytes,
-    _records,
-    _Turn,
-)
+from omnigent._fork.copilot_native_state import _add_usage, _follow, _lines, _read_bytes, _Turn
 from omnigent._fork.patches import Patch, register
 
 if TYPE_CHECKING:
@@ -135,44 +128,50 @@ class _Subagents:
     def _collect(self) -> None:
         """Queue each new record for the sub-agent it is about."""
         before: dict[str, _Child] = {}
+        rows = []
         try:
-            data = _read_bytes(self._events_file, self._offset - len(self._tail))
-            if not data.startswith(self._tail):
+            cut_at = self._offset - len(self._tail)
+            if _read_bytes(self._events_file, cut_at, len(self._tail)) != self._tail:
                 # Copilot took a turn out of the file: start again behind what was posted.
                 self._offset, self._tail = 0, b""
                 before, self._children = self._children, {}
-                data = _read_bytes(self._events_file, 0)
+            size = self._events_file.stat().st_size
+            history = self._history_up_to(size)
+            if not self._offset:
+                self._history = min(history, size)
+            # The turns that were open, until the record that started them is found again.
+            gone = {old.turn.response_id for old in before.values() if old.turn.response_id}
+            offset, tail = self._offset, self._tail
+            for end, last, record in _lines(self._events_file, offset, tail, sub_agents=True):
+                offset, tail = end, last
+                if record is None:
+                    continue
+                gone.discard(f"copilot:{record['id']}")
+                agent_id = record.get("agentId")
+                child = self._child(agent_id) if isinstance(agent_id, str) and agent_id else None
+                if child is not None and record["id"] in (child.state.seen_uuids or ()):
+                    child.posted_up_to = max(child.posted_up_to, end)
+                # The main agent's other records are not held: they can be most of the file.
+                if child is not None or record.get("type") in _STOPS_ALL:
+                    rows.append((end, record, child))
         except FileNotFoundError:
             self._history_up_to(0)
             return
         except OSError:
             return
-        history = self._history_up_to(len(data))
-        if not self._offset:
-            self._history = min(history, len(data))
-        new = data[len(self._tail) : data.rfind(b"\n") + 1]
-        rows = []
-        for end, record in _records(new, self._offset, sub_agents=True):
-            agent_id = record.get("agentId")
-            child = self._child(agent_id) if isinstance(agent_id, str) and agent_id else None
-            if child is not None and record["id"] in (child.state.seen_uuids or ()):
-                child.posted_up_to = max(child.posted_up_to, end)
-            rows.append((end, record, child))
         for end, record, child in rows:
             if child is not None:
                 child.pending.append((end > child.posted_up_to, record))
-            elif record.get("type") in _STOPS_ALL:
+            else:
                 for each in self._children.values():
                     each.pending.append((end > each.posted_up_to and each.is_shown(), record))
-        kept = {f"copilot:{record['id']}" for _, record, _ in rows}
         for agent_id, old in before.items():
-            if old.turn.response_id and old.turn.response_id not in kept:
+            if old.turn.response_id in gone:
                 # The open turn was taken out of the file and leaves no record of its end.
                 child = self._child(agent_id)
                 child.turn = old.turn
                 child.pending.appendleft((True, {"type": "abort"}))
-        self._offset += len(new)
-        self._tail = (self._tail + new)[-_TAIL_BYTES:]
+        self._offset, self._tail = offset, tail
 
     def _history_up_to(self, size: int) -> int:
         """Where the records to post begin: at *size* when no launch has saved a place yet.
