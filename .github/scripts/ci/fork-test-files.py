@@ -1,5 +1,8 @@
 """Print the test files CI runs for the fork, one per line, for ``pytest @<file>``.
 
+``--shard 2/4`` prints the second of four parts. With folders, it prints the arguments that run
+that part of those folders instead of the fork's list.
+
 These are the test files that the upstream commit this checkout builds on does not have, so a
 new fork test needs no list entry (``git add`` it first), and the upstream files named below.
 Needs the full git history: check out with ``fetch-depth: 0``.
@@ -7,6 +10,7 @@ Needs the full git history: check out with ``fetch-depth: 0``.
 
 from __future__ import annotations
 
+import argparse
 import subprocess
 from pathlib import Path
 
@@ -82,5 +86,45 @@ def fork_test_files(root: Path, base: str) -> list[str]:
     return [path for path in files if path not in NOT_RUN]
 
 
+def folder_files(root: Path, folders: list[str]) -> list[str]:
+    """Every tracked test file under ``folders``."""
+    patterns = [f":(glob){folder}/**/test_*.py" for folder in folders]
+    return _git(root, "ls-files", "--", *patterns).splitlines()
+
+
+def shard_files(files: list[str], shard: int, shards: int) -> list[str]:
+    """Part ``shard`` (from 1) of ``shards``; every file is in exactly one part."""
+    if not 1 <= shard <= shards <= len(files):
+        raise ValueError(f"no part {shard} of {shards} in {len(files)} test files")
+    return files[shard - 1 :: shards]
+
+
+def folder_shard_arguments(root: Path, folders: list[str], shard: int, shards: int) -> list[str]:
+    """Pytest arguments that run one part of ``folders``.
+
+    The folders stay the target, with the other parts ignored: pytest skips the files that cannot
+    import on Windows only when it finds them itself, not when they are named.
+    """
+    files = folder_files(root, folders)
+    own = set(shard_files(files, shard, shards))
+    return [*folders, *(f"--ignore={path}" for path in files if path not in own)]
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Print the test files CI runs for the fork.")
+    parser.add_argument("--shard", default="1/1", help="part to print, as N/TOTAL")
+    parser.add_argument(
+        "folders", nargs="*", help="split these folders instead of the fork's list"
+    )
+    arguments = parser.parse_args()
+    shard, shards = (int(number) for number in arguments.shard.split("/"))
+    if arguments.folders:
+        lines = folder_shard_arguments(ROOT, arguments.folders, shard, shards)
+    else:
+        files = [*fork_test_files(ROOT, UPSTREAM_RELEASE), *UPSTREAM_TESTS]
+        lines = shard_files(files, shard, shards)
+    print(*lines, sep="\n")
+
+
 if __name__ == "__main__":
-    print(*fork_test_files(ROOT, UPSTREAM_RELEASE), *UPSTREAM_TESTS, sep="\n")
+    main()
