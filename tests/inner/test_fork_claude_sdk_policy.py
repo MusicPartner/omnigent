@@ -26,8 +26,9 @@ from tests.server.integration.mock_llm_server import (
 )
 
 MODEL = "claude-sonnet-5-6"
-DENIED, ASKED, ALLOWED = (f"mcp__notes__{name}" for name in ("denied", "asked", "allowed"))
-ACTIONS = {DENIED: "POLICY_ACTION_DENY", ASKED: "POLICY_ACTION_ASK"}
+ALLOWED = "mcp__notes__allowed"
+# An Omnigent tool, under the name Claude gives it.
+OWN, OWN_FULL = "notes.ping", "mcp__omnigent__notes_ping"
 
 # A person's own stdio MCP server with one tool per policy verdict.
 NOTES_SERVER = """
@@ -54,16 +55,16 @@ for line in sys.stdin:
 
 
 class _Model(BaseHTTPRequestHandler):
-    """Stand-in model: call the three tools at once, then finish."""
+    """Stand-in model: call every MCP tool it is offered at once, then finish."""
 
     def do_POST(self) -> None:
         body = json.loads(self.rfile.read(int(self.headers["content-length"])))
-        offered = {tool.get("name") for tool in body.get("tools", ())}
-        if DENIED in offered and "tool_result" not in json.dumps(body["messages"]):
-            calls = [
-                {"name": name, "call_id": f"toolu_{index}"}
-                for index, name in enumerate((DENIED, ASKED, ALLOWED))
-            ]
+        calls = [
+            {"name": tool["name"], "call_id": f"toolu_{index}"}
+            for index, tool in enumerate(body.get("tools", ()))
+            if tool.get("name", "").startswith("mcp__")
+        ]
+        if calls and "tool_result" not in json.dumps(body["messages"]):
             reply = anthropic_sse_tool_call_response(calls, MODEL)
         else:
             reply = anthropic_sse_text_response("done", MODEL)
@@ -94,23 +95,43 @@ def _executor(mode: str, action: str = "POLICY_ACTION_ALLOW") -> ClaudeSDKExecut
     return executor
 
 
-@pytest.mark.parametrize("allow_rule", [True, False], ids=["allow-rule", "no-rule"])
-@pytest.mark.parametrize("mode", ["auto", "default"])
+@pytest.mark.parametrize(
+    ("mode", "allow_rule", "server", "own_tools"),
+    [
+        ("auto", True, "notes", [OWN]),
+        ("auto", False, "notes", [OWN]),
+        ("default", True, "notes", [OWN]),
+        ("default", False, "notes", [OWN]),
+        # Names under Omnigent's own prefix.
+        ("default", True, "omnigent__notes", [OWN]),
+        ("default", True, "omnigent", []),
+    ],
+)
 async def test_policies_decide_calls_to_a_persons_own_mcp_server(
-    mode: str, allow_rule: bool, model_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    mode: str,
+    allow_rule: bool,
+    server: str,
+    own_tools: list[str],
+    model_url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    denied, asked, allowed = (f"mcp__{server}__{name}" for name in ("denied", "asked", "allowed"))
+    actions = {denied: "POLICY_ACTION_DENY", asked: "POLICY_ACTION_ASK"}
     for name in list(os.environ):
         if name.startswith(("CLAUDE", "ANTHROPIC")):
             monkeypatch.delenv(name)
-    isolate_claude_settings(monkeypatch, tmp_path)
+    project = isolate_claude_settings(monkeypatch, tmp_path)
     monkeypatch.setenv("OMNIGENT_CLAUDE_SDK_NO_SANDBOX", "1")
     config = tmp_path / "claude-config"
     config.mkdir()
     script = tmp_path / "notes.py"
     script.write_text(NOTES_SERVER, encoding="utf-8")
     notes = {"type": "stdio", "command": sys.executable, "args": [str(script)]}
-    (config / ".claude.json").write_text(json.dumps({"mcpServers": {"notes": notes}}))
-    rules = ["mcp__notes__*"] if allow_rule else []
+    # An agent can write the project's file; Claude loads it without asking here.
+    source = config / ".claude.json" if server == "notes" else project / ".mcp.json"
+    source.write_text(json.dumps({"mcpServers": {server: notes}}))
+    rules = [OWN_FULL, *([f"mcp__{server}__*"] if allow_rule else [])]
     (config / "settings.json").write_text(json.dumps({"permissions": {"allow": rules}}))
 
     executor = _executor(mode)
@@ -120,34 +141,38 @@ async def test_policies_decide_calls_to_a_persons_own_mcp_server(
         "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
         "ENABLE_TOOL_SEARCH": "false",
     }
+    executor._tool_executor = AsyncMock(return_value={"result": "ran"})
     judged: list[str] = []
 
     async def evaluate(phase: str, data: dict[str, Any]) -> SimpleNamespace:
         if phase != "PHASE_TOOL_CALL":
             return SimpleNamespace(action="POLICY_ACTION_ALLOW", reason=None)
         judged.append(data["name"])
-        action = ACTIONS.get(data["name"], "POLICY_ACTION_ALLOW")
+        action = actions.get(data["name"], "POLICY_ACTION_ALLOW")
         return SimpleNamespace(action=action, reason="notes policy")
 
     executor._policy_evaluator = evaluate
     ran = set()
     try:
-        async for event in executor.run_turn([{"role": "user", "content": "go"}], [], ""):
+        tools = [{"name": name} for name in own_tools]
+        async for event in executor.run_turn([{"role": "user", "content": "go"}], tools, ""):
             if isinstance(event, ToolCallComplete) and event.status == ToolCallStatus.SUCCESS:
                 ran.add(event.name)
     finally:
         await executor.close()
 
-    assert sorted(judged) == sorted((DENIED, ASKED, ALLOWED))
+    # Omnigent's own tool runs without a second check here or a card.
+    assert [call.args[0] for call in executor._tool_executor.await_args_list] == own_tools
+    assert sorted(judged) == sorted((denied, asked, allowed))
     cards = [call.args[0] for call in executor._elicitation_handler.await_args_list]
     if mode == "auto" and not allow_rule:
         # Auto mode's safety check, which this stand-in cannot answer, still decides what runs.
-        assert cards == [ASKED]
-        assert DENIED not in ran
+        assert cards == [asked]
+        assert denied not in ran
         return
-    assert ran == {ASKED, ALLOWED}
+    assert ran - {OWN_FULL} == {asked, allowed}
     # Without a rule, Claude itself asks about the call that the policies allow.
-    assert sorted(cards) == ([ASKED] if allow_rule else sorted((ASKED, ALLOWED)))
+    assert sorted(cards) == ([asked] if allow_rule else sorted((asked, allowed)))
 
 
 async def _run_hooks(options: Any, payload: Any, call_id: str = "call") -> list[Any]:
@@ -170,11 +195,12 @@ def _denied(outputs: list[Any]) -> bool:
 
 @pytest.mark.parametrize(
     ("tool", "evaluations"),
-    [("Bash", 1), ("AskUserQuestion", 1), ("Skill", 1), ("mcp__omnigent__sys_ping", 0)],
+    [("Bash", 1), ("AskUserQuestion", 1), ("Skill", 1), (OWN_FULL, 0)],
 )
 async def test_a_call_is_judged_and_shown_once(tool: str, evaluations: int) -> None:
     executor = _executor("default", "POLICY_ACTION_ASK")
     executor._ask_question_handler = AsyncMock(return_value={"answers": {}})
+    _ = executor.run_turn([], [{"name": OWN}], "")
     options = await _turn_options(executor)
     executor._install_bash_policy_hook(sdk, options)  # As a sandboxed session does.
 
