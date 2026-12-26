@@ -122,7 +122,9 @@ _stop_before_wait: dict[Path, str] = {}
 
 def _mark_delivery(original: Callable[..., Any], module: Any) -> Any:
     @functools.wraps(original)
-    def inject_user_message(bridge_dir: Path, *, content: str, **options: Any) -> None:
+    def inject_user_message(
+        bridge_dir: Path, *, content: str, opens_turn: bool = True, **options: Any
+    ) -> None:
         stop_before = _stop_before_wait.pop(bridge_dir, None)
         if stop_before is None:
             stop_before = _last_stop(bridge_dir)
@@ -136,6 +138,8 @@ def _mark_delivery(original: Callable[..., Any], module: Any) -> Any:
             original(bridge_dir, content=content, **options)
         finally:
             del _delivery.content
+        if not opens_turn:
+            return
         # A Stop during the typing found no turn to stop: end this one as it opens. Not
         # sending would leave a queued message to the runner, which starts it again.
         deadline = time.monotonic() + _TURN_OPENS_S

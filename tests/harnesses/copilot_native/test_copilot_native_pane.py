@@ -293,6 +293,16 @@ def test_a_message_reaches_the_composer(
     assert [text.splitlines() for text in cli.sent] == [content.splitlines()]
 
 
+def test_a_command_that_opens_no_turn_is_not_waited_for(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cli = _connect(monkeypatch, _IDLE)
+    bridge.inject_user_message(bridge_dir, content="/model m2", opens_turn=False)
+    assert cli.sent == ["/model m2"]
+    # The CLI opens its turn a few looks after the Enter, and nobody looked.
+    assert cli.pane == _IDLE
+
+
 @pytest.mark.parametrize(
     ("content", "typed"),
     [
