@@ -271,6 +271,34 @@ def test_paste_keeps_the_offset_of_a_live_acceptance(tmp_path: Path) -> None:
     assert prompt_submit_pending(key, path, now=1.5) is False
 
 
+@pytest.mark.parametrize("pasted", [False, True])
+def test_a_command_ahead_of_an_accepted_message_does_not_show_it(
+    tmp_path: Path, pasted: bool
+) -> None:
+    """A routed ``/model`` or a terminal ``/mcp`` is recorded before the message is."""
+    key = str(tmp_path)
+    path = _write(tmp_path / "t.jsonl", [_PROMPT, _FINAL])
+    note_prompt_submitted(key, path, now=0.0, cap=ACCEPTED_PENDING_SECONDS)
+    _append(path, _CAVEAT, _MCP, _MCP_OUTPUT)
+    if pasted:
+        note_prompt_submitted(key, path, now=1.0)
+    assert prompt_submit_pending(key, path, now=2.0) is True
+    _append(path, _PROMPT)
+    assert prompt_submit_pending(key, path, now=3.0) is False
+
+
+def test_a_command_sent_as_the_message_shows_at_once(tmp_path: Path) -> None:
+    key = str(tmp_path)
+    path = _write(tmp_path / "t.jsonl", [_PROMPT, _FINAL])
+    note_prompt_submitted(key, path, cap=ACCEPTED_PENDING_SECONDS)
+    _append(path, _MCP, _MCP_OUTPUT)  # typed ahead of it
+    deliver = _marked_delivery(path, lambda *_args, **_kwargs: None)
+    deliver(tmp_path, "/tmp/sock", "main", text="/compact", needle="/compact")
+    assert should_hold_idle(path, submit_key=key) is True
+    _append(path, _COMPACT, _SYSTEM_OUTPUT)
+    assert should_hold_idle(path, submit_key=key) is False
+
+
 def test_other_sessions_are_not_held(tmp_path: Path) -> None:
     path = _write(tmp_path / "t.jsonl", [_PROMPT, _FINAL])
     note_prompt_submitted("a", path)

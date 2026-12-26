@@ -16,6 +16,7 @@ import asyncio
 import contextlib
 import functools
 import json
+import logging
 import os
 import threading
 import time
@@ -27,6 +28,8 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from omnigent.runner.resource_registry import SessionResourceRegistry
+
+_logger = logging.getLogger(__name__)
 
 # Bytes read from the end of the transcript; one record can be larger, so the
 # window grows until a complete record is seen or the cap is reached.
@@ -42,9 +45,11 @@ SUBMIT_PENDING_SECONDS = 15.0
 # Same, counted from the runner accepting the message: a cold start can take 10-20 s
 # before the message is pasted.
 ACCEPTED_PENDING_SECONDS = 60.0
-# How often, and for how long after the last transcript write, a finished turn's "working"
-# is read again: Claude may go on by itself before its transcript shows the new prompt.
+# How often a finished turn's "working" is read again: Claude may go on by itself before its
+# transcript shows the new prompt, or much later when another Stop hook blocks the stop.
 REPLAY_RECHECK_SECONDS = 1.0
+REPLAY_RECHECK_SLOW_SECONDS = 5.0
+# Seconds after the last transcript write from which the slow interval is enough.
 REPLAY_RECHECK_WINDOW_SECONDS = 15.0
 # Assistant stop reasons that end a turn.
 _FINAL_STOP_REASONS = frozenset({"end_turn", "stop_sequence", "max_tokens", "refusal"})
@@ -173,6 +178,8 @@ class _Submit:
     path: Path | None
     offset: int
     cap: float
+    # Where the records of a command count as the message, which is a command itself.
+    command_offset: int | None = None
 
 
 _submits: dict[str, _Submit] = {}
@@ -192,6 +199,7 @@ def note_prompt_submitted(
     *,
     now: float | None = None,
     cap: float = SUBMIT_PENDING_SECONDS,
+    is_command: bool = False,
 ) -> None:
     """Record that a message was accepted or is being submitted, before the transcript shows it.
 
@@ -202,13 +210,15 @@ def note_prompt_submitted(
     :param path: Transcript path when known; its current size marks "before the prompt".
     :param now: Monotonic clock override (tests).
     :param cap: Seconds the mark may hold idle reports, e.g. ``15.0``.
+    :param is_command: Whether the message is a command, e.g. ``/compact``. Only then do the
+        records of a command show it; else they belong to one typed ahead of the message.
     """
     at = time.monotonic() if now is None else now
     with _submits_lock:
         old = _submits.get(key)
         live = old is not None and old.path == path and at - old.at < old.cap
         offset = old.offset if old is not None and live else _size(path)
-        _submits[key] = _Submit(at, path, offset, cap)
+        _submits[key] = _Submit(at, path, offset, cap, _size(path) if is_command else None)
 
 
 def clear_prompt_submitted(key: str) -> None:
@@ -229,7 +239,11 @@ def wrap_paste_and_submit(original: Callable[..., None], bridge: Any) -> Callabl
         bridge_dir: Path, socket_path: str, tmux_target: str, **delivery: str
     ) -> None:
         key = str(bridge_dir)
-        note_prompt_submitted(key, bridge.read_transcript_path(bridge_dir))
+        note_prompt_submitted(
+            key,
+            bridge.read_transcript_path(bridge_dir),
+            is_command=delivery["text"].startswith("/"),
+        )
         try:
             original(bridge_dir, socket_path, tmux_target, **delivery)
         except BaseException:
@@ -239,8 +253,14 @@ def wrap_paste_and_submit(original: Callable[..., None], bridge: Any) -> Callabl
     return _paste_and_submit
 
 
-def _conversation_after(path: Path, offset: int) -> bool:
-    """Whether a main-conversation record was written after byte *offset*."""
+def _is_command_record(record: dict[str, object]) -> bool:
+    return record.get("type") == "user" and _text(record).startswith(
+        (*_COMMAND_TAGS, *_COMMAND_OUTPUT_TAGS, _COMMAND_CAVEAT_TAG)
+    )
+
+
+def _conversation_after(path: Path, offset: int, *, commands: bool) -> bool:
+    """Whether a prompt or reply, or with *commands* a command, was written after *offset*."""
     try:
         with path.open("rb") as handle:
             handle.seek(offset)
@@ -252,7 +272,11 @@ def _conversation_after(path: Path, offset: int) -> bool:
             record = json.loads(line)
         except json.JSONDecodeError:
             continue
-        if isinstance(record, dict) and _classify(record) is not None:
+        if (
+            isinstance(record, dict)
+            and _classify(record) is not None
+            and _is_command_record(record) is commands
+        ):
             return True
     return False
 
@@ -263,7 +287,8 @@ def prompt_submit_pending(key: str, path: Path | None, *, now: float | None = No
     Covers the first seconds of a turn: Claude reports ``idle`` before its transcript
     holds the new prompt, so the transcript still looks ended. The mark ends when the
     transcript shows a conversation record after the submit, or after
-    :data:`SUBMIT_PENDING_SECONDS` so a lost delivery cannot pin ``running``.
+    :data:`SUBMIT_PENDING_SECONDS` so a lost delivery cannot pin ``running``. A ``/model``
+    typed ahead of the message does not end it.
 
     :param key: Session key given to :func:`note_prompt_submitted`.
     :param path: Transcript path from the bridge state, or ``None`` when unknown.
@@ -274,7 +299,14 @@ def prompt_submit_pending(key: str, path: Path | None, *, now: float | None = No
     if mark is None:
         return False
     expired = (time.monotonic() if now is None else now) - mark.at >= mark.cap
-    shown = path is not None and _conversation_after(path, mark.offset if path == mark.path else 0)
+    same = path == mark.path
+    shown = path is not None and (
+        _conversation_after(path, mark.offset if same else 0, commands=False)
+        or (
+            mark.command_offset is not None
+            and _conversation_after(path, mark.command_offset if same else 0, commands=True)
+        )
+    )
     if expired or shown:
         with _submits_lock:
             if _submits.get(key) is mark:
@@ -323,6 +355,15 @@ def note_turn_started(session_id: str) -> None:
         note_prompt_submitted(
             str(bridge_dir), read_transcript_path(bridge_dir), cap=ACCEPTED_PENDING_SECONDS
         )
+
+
+def _read_again(poller: Any) -> None:
+    """Do what ``poller.resync()`` does, without its INFO line on every repeat."""
+    _logger.debug("Reading Claude's status again after its turn ended")
+    for source in (poller, getattr(poller, "_fallback", None)):
+        if source is not None:
+            with source._resync_lock:
+                source._resync_requested = True
 
 
 class ClaudeIdleHold:
@@ -387,14 +428,18 @@ class ClaudeIdleHold:
         """Whether an unchanged ``working`` is only the turn that the Stop hook just ended.
 
         Claude runs the hook before it reports done. After a reconnect no idle is published,
-        so the replay then passes.
+        so the replay then passes. So it does after a later hook, such as the one that starts
+        a queued ``/compact``. A dropped replay is read again for as long as Claude says so.
         """
+        from omnigent.harnesses.claude_native.forwarder import _last_observer_hook_name
+
         if self._registry._published_status_edge(self._session_id) != ("idle", None):
             return False
         try:
             key, transcript = self._transcript()
             if (
                 transcript is None
+                or _last_observer_hook_name(Path(key)) != "Stop"
                 or prompt_submit_pending(key, transcript)
                 or transcript_turn_state(transcript) is not TurnState.ENDED
             ):
@@ -403,8 +448,10 @@ class ClaudeIdleHold:
         except Exception:  # noqa: BLE001 - unreadable evidence never drops the status
             return False
         poller = self._registry._status_pollers.get(self._session_id)
-        if poller is not None and age < REPLAY_RECHECK_WINDOW_SECONDS:
-            self._loop.call_later(REPLAY_RECHECK_SECONDS, poller.resync)
+        if poller is not None:
+            recent = age < REPLAY_RECHECK_WINDOW_SECONDS
+            delay = REPLAY_RECHECK_SECONDS if recent else REPLAY_RECHECK_SLOW_SECONDS
+            self._loop.call_later(delay, _read_again, poller)
         return True
 
     def _still_working(
