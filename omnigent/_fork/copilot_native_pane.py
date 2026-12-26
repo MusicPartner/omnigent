@@ -199,6 +199,16 @@ def _type_only_into_the_composer(original: Callable[..., Any], module: Any) -> A
             if args[0] == "paste-buffer":
                 # Here and not before the typing: a question can hide the mode until now.
                 leave_shell_mode(socket_path, tmux_target)
+            if args[-1] == "Enter" and _in_shell_mode(
+                module._capture_pane(socket_path, tmux_target)
+            ):
+                # A "!" came just before the paste. The mode ends only with an empty composer,
+                # so nothing of the message stays for a later one.
+                leave_shell_mode(socket_path, tmux_target)
+                raise RuntimeError(
+                    "Your message was not sent: shell mode was opened in Copilot's terminal "
+                    "while it was typed. Send the message again."
+                )
             if waited and args[-1] == "Enter":
                 # The question may have taken the paste; the composer must show it.
                 needle = module._submit_needle(content)

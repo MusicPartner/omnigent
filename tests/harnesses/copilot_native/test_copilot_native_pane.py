@@ -399,6 +399,22 @@ def test_a_message_is_not_typed_into_a_shell_mode_that_stays(
     assert "Enter" not in cli.keys
 
 
+@pytest.mark.parametrize("content", ["echo ran", "echo ran\necho again"], ids=["line", "lines"])
+def test_a_message_pasted_into_a_new_shell_mode_is_taken_back(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch, content: str
+) -> None:
+    cli = _connect(monkeypatch, _IDLE)
+    shells: list[_ShellMode] = []
+    cli.on_paste = lambda: shells.append(_ShellMode(cli, content.splitlines()))
+    with pytest.raises(RuntimeError, match="shell mode was opened"):
+        bridge.inject_user_message(bridge_dir, content=content)
+    assert "Enter" not in cli.keys
+    assert shells[0].draft == []
+    assert cli.pane == _IDLE
+    bridge.inject_user_message(bridge_dir, content="please go on")
+    assert cli.sent == ["please go on"]
+
+
 def test_a_normal_draft_is_cleared_without_a_backspace(
     bridge_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
