@@ -23,6 +23,8 @@ _REGISTRY = "omnigent._fork.patches"
 _SEAMS: dict[str, Counter[str]] = {
     # Fork-owned leaf; not an upstream file.
     "terminals/windows_registry.py": Counter({"omnigent._fork.repl_terminal_log": 1}),
+    # Fork-owned leaf; it asks for the version with the flag the terminal launch adds.
+    "onboarding/fork_copilot_native.py": Counter({"omnigent._fork.copilot_native_launch": 1}),
     "cli.py": Counter({"omnigent._fork.host_workspace_path": 1}),
     # The REPL marks its requests so an unattended gate counts it as a person watching.
     "chat.py": Counter({"omnigent._fork.unattended": 1}),
