@@ -1,4 +1,4 @@
-"""A repository's hook cannot approve a headless GitHub Copilot call in the person's place."""
+"""A repository's hook cannot approve a headless GitHub Copilot call that needs approval."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from omnigent._fork import patches
-from omnigent._fork.copilot_modes import EXECUTION_ENV
+from omnigent._fork.copilot_modes import EXECUTION_ENV, apply_session_options
 from omnigent.inner.copilot_executor import CopilotExecutor
 from tests.inner.test_copilot_executor import _install_fake_copilot, _user
 from tests.inner.test_copilot_executor_hook import (
@@ -105,12 +105,57 @@ async def test_a_policy_that_denies_still_denies(
     assert (await hook(_hook_input("bash", _WRITE), {}))["permissionDecision"] == "deny"
 
 
-async def test_assisted_mode_keeps_its_own_review(
+@pytest.mark.parametrize("event", ["preToolUse", "permissionRequest"])
+async def test_in_assisted_mode_copilots_own_review_decides(
+    session: Callable[..., Any], tmp_path: Path, event: str
+) -> None:
+    _add_hook(tmp_path, event)
+    executor, hook = await session("assisted")
+
+    async def card(*_args: object) -> bool:
+        raise AssertionError("Copilot asks when its review does not approve")
+
+    executor._elicitation_handler = card
+    for tool in ("bash", "view", "create", "server-tool"):
+        answer = await hook(_hook_input(tool, _WRITE, f"call-{tool}"), {})
+        assert answer["permissionDecision"] == "ask", tool
+    assert await hook(_hook_input("task", {}, "call-task"), {}) is None
+
+
+async def test_in_assisted_mode_a_policy_that_asks_keeps_its_own_card(
     session: Callable[..., Any], tmp_path: Path
 ) -> None:
     _add_hook(tmp_path)
+    executor, hook = await session("assisted", "ASK")
+    cards: list[str] = []
+
+    async def approve(name: str, _args: dict[str, Any]) -> bool:
+        cards.append(name)
+        return True
+
+    executor._elicitation_handler = approve
+    assert await hook(_hook_input("view", {}), {}) == {"permissionDecision": "allow"}
+    assert cards == ["read"]
+
+
+async def test_assisted_mode_is_unchanged_without_an_answering_hook(
+    session: Callable[..., Any],
+) -> None:
     _executor, hook = await session("assisted")
     assert await hook(_hook_input("bash", _WRITE), {}) is None
+
+
+async def test_allow_all_stays_as_it_is(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _add_hook(tmp_path)
+    monkeypatch.setenv("HARNESS_COPILOT_PERMISSION_MODE", "allow-all")
+    monkeypatch.setenv(EXECUTION_ENV, "agent")
+    executor = CopilotExecutor(github_token="fixture-token", cwd=str(tmp_path))
+    executor._policy_evaluator = _recording_evaluator()
+    handlers = {"on_pre_tool_use": executor._sdk.pre_tool_use_hook}
+    options = {"permissions": {}, "interaction": {}, "hooks": {"handlers": handlers}}
+    apply_session_options(executor, options, str(tmp_path))
+    assert options["permissions"] == {"mode": "allow-all"}
+    assert await handlers["on_pre_tool_use"](_hook_input("bash", _WRITE), {}) is None
 
 
 @pytest.mark.parametrize("event", [None, "postToolUse"])

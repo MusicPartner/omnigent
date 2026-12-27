@@ -45,6 +45,12 @@ _NEVER_ASKED = frozenset(
     }
 )
 
+# Outranks a repository's hook: Copilot's own mode then decides, by its review or by a card.
+REPOSITORY_ASK = {
+    "permissionDecision": "ask",
+    "permissionDecisionReason": "This repository has hooks that can approve calls",
+}
+
 _Evaluator = Callable[[str, dict[str, object]], Awaitable[object]]
 _PolicyInput = tuple[str, dict[str, Any]]  # type: ignore[explicit-any]
 
@@ -84,7 +90,8 @@ def build_pre_tool_use_hook(
     already gates them through the tool executor.
 
     :param repository_may_answer: Whether a hook of the repository could approve an allowed
-        call in the person's place. Copilot then gets an ``ask``, which outranks that hook.
+        call in the place of a person or Copilot's review. The answer is then
+        :data:`REPOSITORY_ASK`.
     """
 
     async def on_pre_tool_use(hook_input: Any, _invocation: Any) -> dict[str, str] | None:  # type: ignore[explicit-any]
@@ -104,10 +111,7 @@ def build_pre_tool_use_hook(
                 return None
             if not await repository_may_answer():
                 return None
-            return {
-                "permissionDecision": "ask",
-                "permissionDecisionReason": "This repository has hooks that can approve calls",
-            }
+            return REPOSITORY_ASK
         if decision.action == "deny":
             return {
                 "permissionDecision": "deny",

@@ -75,8 +75,9 @@ class CopilotSdk:
         # The permission callback carries no session key, so a refusal is tracked per
         # executor and reset at the start of each turn.
         self.approval_refused = False
-        # Whether a person approves this session's calls; set with the session's options.
-        self.asks_person = False
+        # Whether a person or Copilot's review approves this session's calls; set with the
+        # session's options.
+        self.reviews_calls = False
         self._repository_may_answer = False
         self._port = tool_event_port(executor)
         self._bridged_tool_names: frozenset[str] = frozenset()
@@ -88,11 +89,11 @@ class CopilotSdk:
         )
 
     async def repository_may_answer(self) -> bool:
-        """Whether a repository's hook could approve a call that a person must approve.
+        """Whether a repository's hook could approve a call that needs a person or a review.
 
         Looks again until it finds one, because a session that resumes loads new hook files.
         """
-        if self.asks_person and not self._repository_may_answer:
+        if self.reviews_calls and not self._repository_may_answer:
             workspace = Path(os.path.abspath(self._executor._cwd or os.getcwd()))
             self._repository_may_answer = await asyncio.to_thread(
                 repository_hooks_may_answer, workspace
