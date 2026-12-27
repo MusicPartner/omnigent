@@ -5,6 +5,9 @@ Each is an ordinary built-in row seeded through
 ``omnigent.server.app._ensure_builtin_agent``; the web picker hides or badges it per
 host from that host's ``configured_harnesses`` (agent harness == readiness key).
 
+The rows are shared by all users, so what a person is shown is filtered by the hosts they
+own: another person's host adds nothing to it.
+
 Two rows are hidden but kept, so whatever is bound to them keeps working: the headless
 Copilot row that earlier versions seeded, and the row of an id that a host's ACP agent had
 before its id followed its program (``omnigent/acp_builtin_agents.py``).
@@ -15,11 +18,21 @@ from __future__ import annotations
 import asyncio
 import functools
 import logging
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from omnigent.acp_builtin_agents import builtin_acp_harness, is_acp_slug
+from omnigent.server.auth import RESERVED_USER_LOCAL
+
+if TYPE_CHECKING:
+    from fastapi import Request
+
+    from omnigent.entities import Agent
+    from omnigent.server.auth import AuthProvider
+    from omnigent.server.schemas import AgentDetailObject, AgentList, AgentObject
+    from omnigent.stores import ConversationStore
+    from omnigent.stores.host_store import HostStore
 
 _logger = logging.getLogger(__name__)
 
@@ -31,7 +44,8 @@ _ACP_PREFIX = "acp:"
 class _SeedContext:
     """Stores of the latest startup seeding, reused when a host advertises agents.
 
-    :ivar former: The rows of former ids, each with the slug it runs as now.
+    :ivar reserved: Names of the server's own agents, which no host adds.
+    :ivar former: The rows of former ids, each with the slugs that hosts now have for it.
     :ivar hidden: Those of them that the app hides from New Chat.
     """
 
@@ -39,8 +53,9 @@ class _SeedContext:
     artifact_store: Any
     agent_cache: Any
     allowlist: frozenset[str] | None
+    reserved: frozenset[str]
     seeded: set[str] = field(default_factory=set)
-    former: dict[str, str] = field(default_factory=dict)
+    former: dict[str, frozenset[str]] = field(default_factory=dict)
     hidden: frozenset[str] = frozenset()
 
 
@@ -93,7 +108,11 @@ def wrap_ensure_default_agents(original: Any, module: Any) -> Any:
         global _context
         suppressed = original(agent_store, artifact_store, agent_cache)
         _context = _SeedContext(
-            agent_store, artifact_store, agent_cache, module.seeded_agent_allowlist()
+            agent_store,
+            artifact_store,
+            agent_cache,
+            module.seeded_agent_allowlist(),
+            _reserved_names(module),
         )
         seeded = agent_store.get(builtin_agent_id(COPILOT_AGENT_NAME)) is not None
         if seeded and COPILOT_AGENT_NAME not in _operator_owned_names(module):
@@ -114,6 +133,7 @@ def _reserved_names(app_module: Any) -> frozenset[str]:
     names |= {
         COPILOT_AGENT_NAME,
         PROACTIVE_AGENT_NAME,
+        "genie",
         "nessie",
         app_module._DEBBY_AGENT_NAME,
         app_module._POLLY_AGENT_NAME,
@@ -121,30 +141,40 @@ def _reserved_names(app_module: Any) -> frozenset[str]:
     return frozenset(names | _operator_owned_names(app_module))
 
 
+def _is_host_agent(context: _SeedContext, agent: Agent) -> bool:
+    """Whether a host added *agent*: a built-in row on ``acp:<slug>`` the server does not own."""
+    from omnigent.db.utils import builtin_agent_id
+    from omnigent.server import app as app_module
+
+    return (
+        agent.id == builtin_agent_id(agent.name)
+        and agent.name not in context.reserved
+        and app_module._may_be_operator_acp_agent(agent, context.agent_cache)
+    )
+
+
 def seed_advertised_acp_agents(configured_harnesses: Mapping[str, object] | None) -> list[str]:
     """Ensure a picker agent for each ``acp:<slug>`` key; return the newly seeded slugs.
 
     Uses the same seeding helpers as config-defined ACP agents. Idempotent: a slug
     already seeded by this process is skipped, and an existing row is only
-    refreshed when it is itself a built-in. A no-op before startup seeding ran.
+    refreshed when a host added it. A no-op before startup seeding ran.
     """
     context = _context
     slugs = advertised_acp_slugs(configured_harnesses)
     if context is None or not slugs:
         return []
-    from omnigent.db.utils import builtin_agent_id
     from omnigent.server import app as app_module
     from omnigent.server.seeded_agents import seeded_agent_allowed
 
-    reserved = _reserved_names(app_module)
     created: list[str] = []
     for slug in slugs:
-        if slug in context.seeded or slug in reserved:
+        if slug in context.seeded or slug in context.reserved:
             continue
         if not seeded_agent_allowed(slug, context.allowlist):
             continue
         existing = context.agent_store.get_by_name(slug)
-        if existing is not None and existing.id != builtin_agent_id(slug):
+        if existing is not None and not _is_host_agent(context, existing):
             continue
         app_module._ensure_builtin_agent(
             context.agent_store,
@@ -172,7 +202,6 @@ def point_former_rows(hellos: list[Any]) -> frozenset[str]:
     context = _context
     if context is None:
         return frozenset()
-    from omnigent.db.utils import builtin_agent_id
     from omnigent.server import app as app_module
 
     advertised: set[str] = set()
@@ -183,11 +212,11 @@ def point_former_rows(hellos: list[Any]) -> frozenset[str]:
         for old, now in getattr(hello, "acp_former_ids", {}).items():
             if now in own and builtin_acp_harness(f"{_ACP_PREFIX}{now}"):
                 became.setdefault(old, set()).add(now)
-    reserved = _reserved_names(app_module) | advertised
-    for old in became.keys() - reserved:
-        slug = became[old].pop() if len(became[old]) == 1 else old
+    for old in became.keys() - context.reserved - advertised:
+        now = frozenset(became[old])
+        slug = next(iter(now)) if len(now) == 1 else old
         row = context.agent_store.get_by_name(old)
-        if row is None or row.id != builtin_agent_id(old) or context.former.get(old) == slug:
+        if row is None or not _is_host_agent(context, row) or context.former.get(old) == now:
             continue
         app_module._ensure_builtin_agent(
             context.agent_store,
@@ -196,7 +225,7 @@ def point_former_rows(hellos: list[Any]) -> frozenset[str]:
             name=old,
             bundle_bytes=app_module._build_acp_bundle(harness=f"{_ACP_PREFIX}{slug}", name=old),
         )
-        context.former[old] = slug
+        context.former[old] = now
         context.seeded.discard(old)
     return frozenset(context.former)
 
@@ -207,10 +236,138 @@ def wrap_to_agent_object(original: Any) -> Any:
     @functools.wraps(original)
     def _to_agent_object(agent: Any, *args: Any, **kwargs: Any) -> Any:
         shown = original(agent, *args, **kwargs)
-        now = _context.former.get(agent.name) if _context and shown.builtin else None
-        return shown.model_copy(update={"name": now}) if now else shown
+        now = _context.former.get(agent.name, ()) if _context and shown.builtin else ()
+        return shown.model_copy(update={"name": next(iter(now))}) if len(now) == 1 else shown
 
     return _to_agent_object
+
+
+def _names_of_other_hosts(
+    names: Iterable[str], user_id: str | None, host_store: HostStore | None
+) -> set[str]:
+    """Return those of *names*, agents that hosts added, that no host of *user_id* has.
+
+    None for the only person on a single-user server. A person's offline host still counts:
+    the picker marks its agents as not available. A removed host does not.
+    """
+    names = set(names)
+    if _context is None or user_id is None or user_id == RESERVED_USER_LOCAL or not names:
+        return set()
+    own: set[str] = set()
+    for host in host_store.list_hosts(user_id) if host_store else ():
+        own.update(advertised_acp_slugs(host.configured_harnesses))
+    former = _context.former
+    return {name for name in names if own.isdisjoint({name, *former.get(name, ())})}
+
+
+def _host_agent_names(shown: Iterable[AgentObject]) -> set[str]:
+    """Names of the agents in an API answer that hosts added; one that cannot be read counts."""
+    reserved = _context.reserved if _context else frozenset()
+    return {
+        agent.name
+        for agent in shown
+        if agent.builtin
+        and agent.name not in reserved
+        and (agent.harness or _ACP_PREFIX).startswith(_ACP_PREFIX)
+    }
+
+
+def _own_page(
+    page: AgentList,
+    user_id: str | None,
+    host_store: HostStore | None,
+    conversation_store: ConversationStore | None,
+) -> AgentList:
+    """Return *page* without the agents of other people's hosts, in its rows and hidden names.
+
+    The web also offers the agents of a person's recent chats, so a hidden agent that those
+    chats use is still named; any other hidden host agent is not.
+    """
+    from omnigent.db.utils import builtin_agent_id
+
+    if _context is None or user_id is None or user_id == RESERVED_USER_LOCAL:
+        return page
+    others = _names_of_other_hosts(_host_agent_names(page.data), user_id, host_store)
+    private = _context.hidden | others
+    used = {
+        name
+        for name in private
+        if conversation_store is not None
+        and conversation_store.list_conversations(
+            limit=1,
+            kind=None,
+            agent_id=builtin_agent_id(name),
+            owned_by=user_id,
+            include_archived=True,
+        ).data
+    }
+    return page.model_copy(
+        update={
+            "data": [agent for agent in page.data if agent.name not in others],
+            "suppressed_agent_names": sorted((set(page.suppressed_agent_names) - private) | used),
+        }
+    )
+
+
+def wrap_agents_router(original: Any) -> Any:
+    """Answer ``GET /v1/agents`` and ``GET /v1/agents/{id}`` without other people's host agents."""
+
+    @functools.wraps(original)
+    def create_builtin_agents_router(
+        *args: Any,
+        conversation_store: ConversationStore | None = None,
+        auth_provider: AuthProvider | None = None,
+        **kwargs: Any,
+    ) -> Any:
+        from omnigent.errors import ErrorCode, OmnigentError
+        from omnigent.server.routes._auth_helpers import require_user
+
+        router = original(
+            *args, conversation_store=conversation_store, auth_provider=auth_provider, **kwargs
+        )
+        routes = {route.endpoint.__name__: route for route in router.routes}
+        list_agents = routes["list_builtin_agents"].endpoint
+        get_agent = routes["get_agent"].endpoint
+
+        def caller(request: Request) -> tuple[str | None, HostStore | None]:
+            host_store = getattr(request.app.state, "host_store", None)
+            return require_user(request, auth_provider), host_store
+
+        @functools.wraps(list_agents)
+        async def list_own(request: Request, **params: Any) -> AgentList:
+            page = await list_agents(request=request, **params)
+            if params["scope"] == "user":
+                return page
+            return await asyncio.to_thread(_own_page, page, *caller(request), conversation_store)
+
+        @functools.wraps(get_agent)
+        async def get_own(request: Request, agent_id: str) -> AgentDetailObject:
+            agent = await get_agent(request=request, agent_id=agent_id)
+            names = _host_agent_names([agent])
+            if await asyncio.to_thread(_names_of_other_hosts, names, *caller(request)):
+                raise OmnigentError(f"Agent not found: {agent_id!r}", code=ErrorCode.NOT_FOUND)
+            return agent
+
+        # ``include_router`` builds the served routes from these.
+        routes["list_builtin_agents"].endpoint = list_own
+        routes["get_agent"].endpoint = get_own
+        return router
+
+    return create_builtin_agents_router
+
+
+def wrap_add_agent(original: Any) -> Any:
+    """Leave other people's host agents out of the server agents a project role can pick."""
+
+    @functools.wraps(original)
+    def _add_agent(self: Any, choice: dict[str, str], label: str, agent_id: str | None) -> None:
+        agent = self._agent(agent_id) if choice["from"] == "server" else None
+        if agent and _context and _is_host_agent(_context, agent):
+            if _names_of_other_hosts([agent.name], self.caller.user_id, self.host_store):
+                return
+        original(self, choice, label, agent_id)
+
+    return _add_agent
 
 
 async def seed_for_connection(connection: Any | None) -> None:

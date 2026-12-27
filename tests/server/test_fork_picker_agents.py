@@ -350,3 +350,172 @@ def test_a_former_id_changes_no_foreign_or_missing_row(stores: SimpleNamespace) 
     assert fork_picker_agents.point_former_rows([hello]) == frozenset()
     assert stores.agent_store.get_by_name("mine").bundle_location == foreign.bundle_location
     assert stores.agent_store.get_by_name("absent") is None
+
+
+ALICE, BOB = "alice@example.com", "bob@example.com"
+
+
+@pytest.fixture()
+def two_people(
+    stores: SimpleNamespace, auth_app: FastAPI, db_uri: str, monkeypatch: pytest.MonkeyPatch
+) -> SimpleNamespace:
+    """Alice's host has ``my-tool`` and Bob's ``bob-tool``; the server has two agents of its own.
+
+    ``left-over`` is a row from an earlier version whose host is gone.
+    """
+    entry = AcpAgentEntry(slug="house-acp", name="House", command="house --acp")
+    monkeypatch.setattr("omnigent.onboarding.acp_auth.acp_agents", lambda *a, **k: [entry])
+    _seed(stores)
+    fork_picker_agents.seed_advertised_acp_agents({"acp:left-over": True})
+    auth_app.state.suppressed_agent_names = _seed(stores)
+    stores.agent_store.create(uuid.uuid4().hex, "registered", "bundle/x")
+    hosts = auth_app.state.host_store = HostStore(db_uri)
+    ids = {}
+    for owner, slug in ((ALICE, "my-tool"), (BOB, "bob-tool")):
+        ids[owner] = uuid.uuid4().hex
+        # Every host also reports the server's agent; that does not make it a host's.
+        readiness: dict[str, bool | str] = {f"acp:{slug}": True, "acp:house-acp": True}
+        hosts.upsert_on_connect(ids[owner], "laptop", owner, configured_harnesses=readiness)
+        fork_picker_agents.seed_advertised_acp_agents(readiness)
+    return SimpleNamespace(app=auth_app, hosts=hosts, host_ids=ids)
+
+
+def _as(user: str) -> dict[str, str]:
+    return {"X-Forwarded-Email": user}
+
+
+HOST_ADDED = {"my-tool", "bob-tool", "left-over"}
+
+
+async def _offered(client: httpx.AsyncClient, user: str) -> tuple[set[str], set[str]]:
+    """Return the host-added and own agents *user* is offered, and the hidden names they read."""
+    listed = (await client.get("/v1/agents?limit=100", headers=_as(user))).json()
+    names = {agent["name"] for agent in listed["data"]}
+    assert {"house-acp", "registered", "claude-native-ui"} <= names
+    return names & HOST_ADDED, HOST_ADDED & set(listed["suppressed_agent_names"])
+
+
+async def test_a_person_is_offered_only_the_agents_of_their_own_hosts(
+    two_people: SimpleNamespace, auth_client: httpx.AsyncClient
+) -> None:
+    assert await _offered(auth_client, ALICE) == ({"my-tool"}, set())
+    assert await _offered(auth_client, BOB) == ({"bob-tool"}, set())
+
+    for name, status in (("my-tool", 200), ("bob-tool", 404), ("left-over", 404)):
+        url = f"/v1/agents/{builtin_agent_id(name)}"
+        assert (await auth_client.get(url, headers=_as(ALICE))).status_code == status, name
+
+
+async def test_an_agent_leaves_with_its_host_but_its_chats_stay(
+    two_people: SimpleNamespace, auth_client: httpx.AsyncClient
+) -> None:
+    agent_id = builtin_agent_id("my-tool")
+    created = await auth_client.post(
+        "/v1/sessions", json={"agent_id": agent_id}, headers=_as(ALICE)
+    )
+    assert created.status_code == 201, created.text
+
+    # The picker marks the agents of an offline host itself.
+    two_people.hosts.set_offline(two_people.host_ids[ALICE])
+    assert await _offered(auth_client, ALICE) == ({"my-tool"}, set())
+
+    # Named as hidden, or the web would offer it again from Alice's recent chats.
+    two_people.hosts.delete_host(two_people.host_ids[ALICE])
+    assert await _offered(auth_client, ALICE) == (set(), {"my-tool"})
+    assert await _offered(auth_client, BOB) == ({"bob-tool"}, set())
+
+    url = f"/v1/sessions/{created.json()['id']}"
+    session = await auth_client.get(url, headers=_as(ALICE))
+    assert (session.status_code, session.json()["agent_id"]) == (200, agent_id)
+    agent = await auth_client.get(f"{url}/agent", headers=_as(ALICE))
+    assert (agent.json()["name"], agent.json()["harness"]) == ("my-tool", "acp:my-tool")
+
+
+async def test_a_person_cannot_start_an_agent_on_another_persons_host(
+    two_people: SimpleNamespace, auth_client: httpx.AsyncClient
+) -> None:
+    body = {
+        "agent_id": builtin_agent_id("my-tool"),
+        "host_id": two_people.host_ids[ALICE],
+        "workspace": "/work",
+    }
+    started = await auth_client.post("/v1/sessions", json=body, headers=_as(BOB))
+    assert started.status_code in (403, 404), started.text
+
+
+async def test_the_former_id_of_another_persons_agent_is_not_named(
+    two_people: SimpleNamespace, auth_client: httpx.AsyncClient
+) -> None:
+    readiness: dict[str, bool | str] = {"acp:copilot-cli": True}
+    two_people.hosts.upsert_on_connect(
+        two_people.host_ids[ALICE], "laptop", ALICE, configured_harnesses=readiness
+    )
+    hello = _hello("copilot-cli", my_tool="copilot-cli")
+    two_people.app.state.host_registry = SimpleNamespace(
+        online_host_ids=lambda: ["h1"], get=lambda _id: SimpleNamespace(hello=hello)
+    )
+    fork_picker_agents.use_app(two_people.app)
+    await fork_picker_agents.seed_for_connection(SimpleNamespace(hello=hello))
+
+    assert await _offered(auth_client, ALICE) == (set(), set())
+    assert await _offered(auth_client, BOB) == ({"bob-tool"}, set())
+    # Alice's saved default still opens as the agent it became; Bob has no such agent.
+    url = f"/v1/agents/{builtin_agent_id('my-tool')}"
+    assert (await auth_client.get(url, headers=_as(ALICE))).json()["name"] == "copilot-cli"
+    assert (await auth_client.get(url, headers=_as(BOB))).status_code == 404
+
+
+async def test_a_single_user_server_offers_every_agent(
+    stores: SimpleNamespace, app: FastAPI, client: httpx.AsyncClient, db_uri: str
+) -> None:
+    app.state.suppressed_agent_names = _seed(stores)
+    app.state.host_store = HostStore(db_uri)
+    fork_picker_agents.seed_advertised_acp_agents({"acp:left-over": True})
+
+    listed = (await client.get("/v1/agents?limit=100")).json()
+    assert "left-over" in {agent["name"] for agent in listed["data"]}
+    url = f"/v1/agents/{builtin_agent_id('left-over')}"
+    assert (await client.get(url)).status_code == 200
+
+
+def test_a_project_role_is_offered_only_the_callers_host_agents(
+    stores: SimpleNamespace, two_people: SimpleNamespace
+) -> None:
+    offered: list[str] = []
+    add = fork_picker_agents.wrap_add_agent(
+        lambda _self, _choice, label, _agent_id: offered.append(label)
+    )
+    view = SimpleNamespace(
+        _agent=stores.agent_store.get,
+        caller=SimpleNamespace(user_id=BOB),
+        host_store=two_people.hosts,
+    )
+    for name in ("my-tool", "bob-tool", "house-acp"):
+        add(view, {"from": "server"}, name, builtin_agent_id(name))
+    # The agent a project already uses is still named.
+    add(view, {"from": "project"}, "The project's agent", builtin_agent_id("my-tool"))
+
+    assert offered == ["bob-tool", "house-acp", "The project's agent"]
+
+
+def test_a_host_cannot_take_over_a_packaged_agent_it_names(stores: SimpleNamespace) -> None:
+    """``genie`` is reserved; ``new-packaged`` is one a later upstream version adds."""
+    _seed(stores)
+    for name in ("genie", "new-packaged"):
+        server_app._ensure_builtin_agent(
+            stores.agent_store,
+            stores.artifact_store,
+            stores.agent_cache,
+            name=name,
+            bundle_bytes=server_app._build_acp_bundle(harness="claude-sdk", name=name),
+        )
+
+    assert (
+        fork_picker_agents.seed_advertised_acp_agents(
+            {"acp:genie": True, "acp:new-packaged": True}
+        )
+        == []
+    )
+    hello = _hello("copilot-cli", genie="copilot-cli", new_packaged="copilot-cli")
+    assert fork_picker_agents.point_former_rows([hello]) == frozenset()
+    assert _row_harness(stores, "genie") == _row_harness(stores, "new-packaged") == "claude-sdk"

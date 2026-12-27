@@ -75,3 +75,37 @@ register(
         "open a saved default on an agent's former id as that agent",
     )
 )
+
+
+def _agents_router(original: Any, _module: Any) -> Any:
+    from omnigent.server import fork_picker_agents
+
+    return fork_picker_agents.wrap_agents_router(original)
+
+
+register(
+    Patch(
+        "omnigent.server.routes.builtin_agents",
+        "create_builtin_agents_router",
+        _agents_router,
+        "4d27cf198aefc897",
+        "a person is not shown the agents of other people's hosts",
+    )
+)
+
+
+def _add_agent(original: Any, _module: Any) -> Any:
+    from omnigent.server import fork_picker_agents
+
+    return fork_picker_agents.wrap_add_agent(original)
+
+
+register(
+    Patch(
+        "omnigent.factory.identity_placement",
+        "PlacementChoices._add_agent",
+        _add_agent,
+        "54fd91e13a97d97e",
+        "a project role is not offered the agents of other people's hosts",
+    )
+)
