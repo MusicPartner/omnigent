@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from omnigent._fork import copilot_native_pane
+from omnigent._fork.copilot_native_open_calls import LIST_IS_OPEN, answering, no_calls_yet
 from omnigent.harnesses.copilot_native import bridge
 from omnigent.inner.executor import InjectionDeliveryAmbiguous
 from tests.harnesses.copilot_native.copilot_screens import CAPTURED
@@ -686,6 +687,32 @@ def test_a_paste_that_a_question_took_is_not_waited_for(
     assert time.monotonic() - began < 15
 
 
+@pytest.mark.parametrize(("questions", "arrives"), [(5, True), (6, False)])
+def test_a_message_is_typed_again_while_questions_keep_taking_it(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch, questions: int, arrives: bool
+) -> None:
+    cli = _connect(monkeypatch, _IDLE)
+    asked: list[str] = []
+
+    def ask() -> None:
+        if len(asked) == questions:
+            return
+        asked.append(cli.draft)
+        cli.draft, cli.cursor, cli.pane = "", 0, _COMMAND_QUESTION
+        looks = iter(range(3))
+        cli.on_capture = lambda: None if next(looks, None) is not None else cli.show()
+
+    cli.on_paste = ask
+    if arrives:
+        bridge.inject_user_message(bridge_dir, content="please go on", opens_turn=False)
+    else:
+        with pytest.raises(RuntimeError, match="asked a question while it was typed"):
+            bridge.inject_user_message(bridge_dir, content="please go on")
+    assert cli.sent == ["please go on"] * arrives
+    assert asked == ["please go on"] * questions
+    assert not cli.approved
+
+
 def test_a_paste_that_went_elsewhere_is_not_reported_as_sent(
     bridge_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -952,6 +979,7 @@ def test_stop_ends_the_turn_behind_the_list_of_queued_messages(
 def test_a_message_closes_a_list_that_was_left_open(
     bridge_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    no_calls_yet(bridge_dir)
     monkeypatch.setattr(copilot_native_pane, "_SCREEN_S", 0.01)
     cli = _connect(monkeypatch, _IDLE)
     cli.pane = CAPTURED["list-of-queued-messages"][0]
@@ -964,6 +992,50 @@ def test_a_message_closes_a_list_that_was_left_open(
     bridge.inject_user_message(bridge_dir, content="please go on")
     assert cli.sent == ["please go on"]
     assert cli.keys.count("Escape") == 1
+
+
+def test_a_list_left_open_gets_no_escape_while_a_question_can_come(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A question over the list would take the key as its no.
+    no_calls_yet(bridge_dir)
+    with answering(bridge_dir, "preToolUse", {"toolName": "ask_user", "toolCallId": "1"}, {}):
+        pass
+    monkeypatch.setattr(bridge, "_TMUX_READY_TIMEOUT_S", 0.05)
+    cli = _connect(monkeypatch, _IDLE)
+    cli.pane = CAPTURED["list-of-queued-messages"][0]
+    with pytest.raises(RuntimeError, match="list of queued messages"):
+        bridge.inject_user_message(bridge_dir, content="please go on")
+    assert "Escape" not in cli.keys
+    assert not (bridge_dir / LIST_IS_OPEN).exists()
+
+
+_LOW_SCREEN = [
+    "Queued (3) ctrl+q to manage",
+    " └ one",
+    " └ two",
+    " ~/work",
+    "╻▄▄▄▄▄▄▄▄▄▄▄▄",
+    "┃ {draft}",
+    "╹▀▀▀▀▀▀▀▀▀▀▀▀",
+]
+
+
+@pytest.mark.parametrize("cut", [6, 7], ids=["edge-gone", "status-gone"])
+@pytest.mark.parametrize("draft", ["", "half a sentence"])
+def test_a_composer_at_the_end_of_a_low_screen_is_read(cut: int, draft: str) -> None:
+    screen = "\n".join(_LOW_SCREEN[:cut]).format(draft=draft)
+    composer = copilot_native_pane._composer(screen)
+    assert composer is not None
+    assert (composer.text, composer.has_the_keys) == (draft, True)
+    # Messages wait only while a turn is open, so Stop finds it.
+    assert copilot_native_pane._stoppable(screen, bridge)
+    assert not copilot_native_pane._stoppable(screen.replace("Queued (3)", "Idle"), bridge)
+
+
+@pytest.mark.parametrize("cut", [4, 5])
+def test_a_low_screen_without_a_composer_has_none(cut: int) -> None:
+    assert copilot_native_pane._composer("\n".join(_LOW_SCREEN[:cut])) is None
 
 
 def test_a_command_that_opens_a_page_is_not_waited_for(

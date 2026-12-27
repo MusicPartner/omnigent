@@ -20,7 +20,17 @@ from pathlib import Path
 from typing import Any
 
 from omnigent._fork.copilot_native_hook_watch import refusal
-from omnigent._fork.copilot_native_queue import Terminal, list_is_open, send_into_turn
+from omnigent._fork.copilot_native_open_calls import (
+    LIST_IS_OPEN,
+    announced,
+    no_question_can_come,
+)
+from omnigent._fork.copilot_native_queue import (
+    Terminal,
+    list_is_open,
+    queued_messages,
+    send_into_turn,
+)
 from omnigent._fork.copilot_native_state import PLAIN_TEXT_MARK
 from omnigent._fork.patches import Patch, register, replaces_upstream
 
@@ -48,6 +58,9 @@ _SUBMIT = ("C-Home", "BSpace", "C-q")
 _CLEAR_LINE = ("C-End", "C-a", "C-k", "BSpace")
 _COMPOSER_S = 10.0
 _SUBMIT_TRIES = 6
+# How often a message is typed while questions keep taking it, and while it is lost unseen.
+_TYPING_TRIES = 6
+_UNSEEN_TRIES = 2
 _QUEUE_CLOSES_S = 5.0
 # How long a slow screen may still show what a key has closed.
 _SCREEN_S = 1.5
@@ -73,7 +86,14 @@ _ASKED_WHILE_TYPED = (
 
 
 class _PasteLostError(RuntimeError):
-    """A question took the paste: nothing of the message is in the composer."""
+    """Nothing of the message is in the composer, so it can be typed again.
+
+    :param asked: Whether a question was seen that took it.
+    """
+
+    def __init__(self, message: str, *, asked: bool) -> None:
+        super().__init__(message)
+        self.asked = asked
 
 
 @dataclass(frozen=True)
@@ -81,7 +101,7 @@ class _Composer:
     """The composer on a screen.
 
     :param text: What it holds; ``None`` when the screen shows it in an unknown form.
-    :param status: Copilot's own status line, under it.
+    :param status: Copilot's own status line, under it; ``""`` when the terminal is too low.
     :param has_the_keys: Whether keys reach it, and not the sidebar.
     """
 
@@ -117,6 +137,20 @@ def _composer(pane: str) -> _Composer | None:
             # first answer is yes. So a rule alone is no composer.
             if composer.text is not None or pattern is _BLOCK_EDGE:
                 return composer
+    return _cut_composer(pane, lines)
+
+
+def _cut_composer(pane: str, lines: list[str]) -> _Composer | None:
+    """Return a composer whose end queued messages have pushed off a low screen."""
+    text: list[str] = []
+    for line in reversed(lines):
+        if line.startswith("╻▄"):
+            shown = "\n".join(reversed(text)).strip()
+            return _Composer(pane, shown, status="", has_the_keys=True) if text else None
+        if line.startswith("┃"):
+            text.append(line[1:].strip())
+        elif text or not _BLOCK_EDGE.fullmatch(line):
+            return None
     return None
 
 
@@ -154,6 +188,9 @@ def _typed(pane: str) -> str | None:
 
 def _turn_open(pane: str) -> bool:
     composer = _composer(pane)
+    if composer and not composer.status:
+        # Messages wait only while a turn is open.
+        return queued_messages(pane) > 0
     status = composer.status if composer else "".join(_last_lines(pane, 1))
     return _INTERRUPT_HINT in status
 
@@ -261,10 +298,13 @@ def _mark_delivery(original: Callable[..., Any], module: Any) -> Any:
                     "message. Look there, then send the message again."
                 )
             try:
-                try:
-                    original(bridge_dir, content=content, **options)
-                except _PasteLostError:
-                    original(bridge_dir, content=content, **options)
+                for tried in range(1, _TYPING_TRIES + 1):
+                    try:
+                        original(bridge_dir, content=content, **options)
+                        break
+                    except _PasteLostError as lost:
+                        if tried >= (_TYPING_TRIES if lost.asked else _UNSEEN_TRIES):
+                            raise
             finally:
                 _typing[bridge_dir].release()
         finally:
@@ -307,15 +347,27 @@ def _type_only_into_the_composer(original: Callable[..., Any], module: Any) -> A
                     )
                 if _QUESTION_HINT.search(pane):
                     raise not_sent("Copilot waits for an answer in its terminal. Answer there")
+                if _shows_the_queue(pane):
+                    raise not_sent(
+                        "Copilot's terminal shows its list of queued messages. Close it with Esc"
+                    )
                 raise not_sent("Copilot's terminal shows no input box. Check it")
             if composer:
                 original(socket_path, "send-keys", "-t", tmux_target, "Right")
             elif _shows_the_queue(pane):
-                original(socket_path, "send-keys", "-t", tmux_target, "Escape")
-                time.sleep(_SCREEN_S)
+                close_the_queue(socket_path, tmux_target)
             else:
                 questioned = questioned or bool(pane.strip())
             time.sleep(module._POLL_INTERVAL_S)
+
+    def close_the_queue(socket_path: str, tmux_target: str) -> None:
+        """Close the list that a person left open, unless a question could take the key as no."""
+        bridge_dir = _delivery.bridge_dir
+        with announced(bridge_dir, LIST_IS_OPEN):
+            pane = module._capture_pane(socket_path, tmux_target)
+            if _shows_the_queue(pane) and no_question_can_come(bridge_dir, 0.0):
+                original(socket_path, "send-keys", "-t", tmux_target, "Escape")
+                time.sleep(_SCREEN_S)
 
     def clear_composer(socket_path: str, tmux_target: str) -> None:
         """Remove every line that a person, or a message that was not sent, left behind."""
@@ -339,10 +391,10 @@ def _type_only_into_the_composer(original: Callable[..., Any], module: Any) -> A
             if composer.text != "":
                 return composer, questioned
             if questioned:
-                raise _PasteLostError(_ASKED_WHILE_TYPED)
+                raise _PasteLostError(_ASKED_WHILE_TYPED, asked=True)
             if time.monotonic() >= deadline:
                 reason = "Copilot's composer did not take it. Check its terminal"
-                raise _PasteLostError(*not_sent(reason).args)
+                raise _PasteLostError(str(not_sent(reason)), asked=False)
             time.sleep(module._POLL_INTERVAL_S)
 
     def submit(socket_path: str, tmux_target: str, composer: _Composer, content: str) -> None:
@@ -352,7 +404,7 @@ def _type_only_into_the_composer(original: Callable[..., Any], module: Any) -> A
                 break
         else:
             raise not_sent("Copilot's composer still holds it. Check its terminal")
-        if _INTERRUPT_HINT in composer.status and not content.startswith("/"):
+        if _turn_open(composer.screen) and not content.startswith("/"):
             terminal = Terminal(
                 look=lambda: module._capture_pane(socket_path, tmux_target),
                 press=lambda *keys: original(socket_path, "send-keys", "-t", tmux_target, *keys),

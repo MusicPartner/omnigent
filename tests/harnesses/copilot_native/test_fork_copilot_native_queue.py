@@ -179,7 +179,7 @@ def bridge_dir(tmp_path: Path) -> Path:
     ids=["queued", "sidebar", "no-list", "list", "lowest", "question-quotes-the-list"],
 )
 def test_the_queue_is_read(screen: str, waiting: int, is_list: bool) -> None:
-    assert queue._queued(screen) == waiting
+    assert queue.queued_messages(screen) == waiting
     assert _shows_the_queue(screen) == is_list
 
 

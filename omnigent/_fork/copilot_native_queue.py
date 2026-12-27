@@ -118,7 +118,7 @@ class _Sender:
                 renew()
             else:
                 composer_since = composer_since or now
-                queued = _queued(pane)
+                queued = queued_messages(pane)
                 with _starting:
                     if queued >= len(self.ours):
                         as_known_at = now
@@ -147,7 +147,11 @@ class _Sender:
 
     def _can_send(self, pane: str) -> bool:
         """Return whether a message is at the head of the queue, and no draft would go along."""
-        return self.ours[0] and _queued(pane) == len(self.ours) and self.terminal.typed(pane) == ""
+        return (
+            self.ours[0]
+            and queued_messages(pane) == len(self.ours)
+            and self.terminal.typed(pane) == ""
+        )
 
     def _send(self, composer_for_s: float) -> bool:
         """Send the messages when no question can come; return whether the list was opened."""
@@ -189,8 +193,8 @@ class _Sender:
                 renew()
             ready = time.monotonic() >= next_key
             if text is not None:
-                if opened or text or not _queued(pane) or (ready and tries == _TRIES):
-                    return _queued(pane)
+                if opened or text or not queued_messages(pane) or (ready and tries == _TRIES):
+                    return queued_messages(pane)
                 if ready:
                     terminal.press("C-q")
                     tries += 1
@@ -212,7 +216,8 @@ class _Sender:
         return items
 
 
-def _queued(pane: str) -> int:
+def queued_messages(pane: str) -> int:
+    """Return how many messages *pane* shows as waiting for the turn to end."""
     found = _QUEUED.findall(pane)
     return int(found[-1]) if found else 0
 
@@ -228,8 +233,8 @@ def send_into_turn(bridge_dir: Path, terminal: Terminal, before: str) -> None:
     """
     with _starting:
         if sender := _senders.get(bridge_dir):
-            sender.add(_queued(before))
+            sender.add(queued_messages(before))
             return
         sender = _senders[bridge_dir] = _Sender(bridge_dir, terminal)
-        sender.add(_queued(before))
+        sender.add(queued_messages(before))
     threading.Thread(target=sender.run, daemon=True, name="copilot-queue").start()
