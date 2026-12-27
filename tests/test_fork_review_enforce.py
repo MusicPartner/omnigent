@@ -467,7 +467,7 @@ def _delivered() -> object:
 
 
 def test_a_claude_session_pins_proxy_and_ca_variables_to_the_host_values(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     from omnigent.runner.managed_connection_delivery import (
         NETWORK_REDIRECT_ENV,
@@ -477,6 +477,7 @@ def test_a_claude_session_pins_proxy_and_ca_variables_to_the_host_values(
     for name in NETWORK_REDIRECT_ENV:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("HTTPS_PROXY", "http://proxy.example.com:3128")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))  # no settings of the person
     pinned = claude_settings_env(_delivered())
     # A repository settings file cannot set the rest; empty means unset.
     assert pinned["HTTPS_PROXY"] == "http://proxy.example.com:3128"

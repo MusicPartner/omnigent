@@ -71,6 +71,7 @@ from omnigent.runner.managed_connection_delivery import (
     copilot_passthrough_provider,
     fetch_managed_connection,
     host_network_env,
+    person_claude_env,
 )
 from omnigent.runtime.launch_contributions import (
     LaunchContribution,
@@ -295,7 +296,11 @@ def _sdk_handoff(
             pinned.pop("ANTHROPIC_CUSTOM_HEADERS", None)
             pinned |= {"ANTHROPIC_AUTH_TOKEN": "", "ANTHROPIC_API_KEY": ""}
         else:
-            env[CLAUDE_PROVIDER_MANAGED_ENV] = "1"
+            # Claude Code then takes these from its process environment only, so they need not
+            # show on the command line, where a proxy address can hold a password.
+            env = {**person_claude_env(delivered), **env, CLAUDE_PROVIDER_MANAGED_ENV: "1"}
+            for name in NETWORK_REDIRECT_ENV:
+                pinned.pop(name)
         handoff = handoff_env("claude", env, settings_env=pinned, models=offered)
     else:
         entry = codex_model_entry(delivered, requested)
@@ -413,7 +418,8 @@ def spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
 
     Other model access that is named drops the route of a connection the project does not enforce.
 
-    Only the host operator's proxy and CA settings may reach a managed session.
+    Only the proxy and CA settings of the host's operator and of the person's own Claude
+    settings may reach a managed session.
 
     :raises ProjectConnectionError: When the session is routed but has no key, names
         model access that an enforced connection or its harness does not allow, or would
