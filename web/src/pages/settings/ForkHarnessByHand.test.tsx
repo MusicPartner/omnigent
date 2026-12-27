@@ -122,6 +122,20 @@ describe.each(["copilot-native", "acp:copilot-cli"])("the %s card", (harness) =>
   });
 });
 
+it("keeps Set up on a Linux host whose installed agent is not set up", () => {
+  hosts = [
+    host({
+      "copilot-native": true,
+      "acp:copilot-cli": false,
+      "install-by-hand:copilot-cli": false,
+    }),
+  ];
+  renderWith(<SettingsHarnessesSection />);
+
+  expect(screen.getByTestId("harness-action-acp:copilot-cli")).toBeInTheDocument();
+  expect(screen.queryByText(LINE)).not.toBeInTheDocument();
+});
+
 it("offers no update on a Linux host with an outdated program", () => {
   hosts = [
     host({

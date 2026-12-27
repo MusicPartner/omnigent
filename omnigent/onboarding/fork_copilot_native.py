@@ -101,27 +101,29 @@ def update_advice(program: str, version: str | None) -> str | None:
     )
 
 
-def installed_refusal() -> tuple[str | None, str] | None:
-    """Return the version the terminal is refused on and :func:`update_advice` for it.
+def installed_terminal() -> tuple[str | None, str | None] | None:
+    """Return the version the terminal runs and :func:`update_advice` for it.
 
-    ``None`` when the installed program can run, or gives no answer.
+    ``None`` without an installed program, ``(None, None)`` when it does not answer in time.
     """
     from omnigent.harnesses.copilot_native.main import resolve_copilot_executable
     from omnigent.onboarding.harness_install import READINESS_CLI_PROBE_TIMEOUT_S
 
     try:
         program = resolve_copilot_executable()
-        version = terminal_version(program, READINESS_CLI_PROBE_TIMEOUT_S)
-    except (click.ClickException, subprocess.TimeoutExpired):
+    except click.ClickException:
         return None
-    advice = update_advice(program, version)
-    return None if advice is None else (version, advice)
+    try:
+        version = terminal_version(program, READINESS_CLI_PROBE_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        return None, None
+    return version, update_advice(program, version)
 
 
 def installed_update_advice() -> str | None:
-    """Return the advice of :func:`installed_refusal`, ``None`` without one."""
-    refusal = installed_refusal()
-    return refusal[1] if refusal else None
+    """Return what to do when the terminal cannot run the installed program, else ``None``."""
+    terminal = installed_terminal()
+    return terminal[1] if terminal else None
 
 
 def copilot_native_availability() -> HarnessAvailability:

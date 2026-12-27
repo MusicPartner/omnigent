@@ -193,6 +193,55 @@ async def test_a_routed_copilot_sdk_session_runs_on_the_provider(
     assert kwargs["github"] == {"capi": {"enabled": False}}
 
 
+async def _routed_session(creates: list[dict[str, Any]], model: str) -> dict[str, Any]:
+    build = copilot_provider.wrap_build_copilot_executor(
+        lambda: CopilotExecutor(github_token="fixture-token")
+    )
+    config = ExecutorConfig(model=model)
+    _ = [event async for event in build().run_turn([_user("hi", "conv1")], [], "", config)]
+    (kwargs,) = creates
+    return kwargs
+
+
+async def test_a_routed_session_names_the_other_apis_provider_for_sub_agents(
+    routed_sdk_creates: list[dict[str, Any]],
+) -> None:
+    inference = (await _routed_session(routed_sdk_creates, "large"))["inference"]
+
+    wires = {named["name"]: named["wire_api"] for named in inference["providers"]}
+    assert wires == {"omnigent": "responses", "omnigent-completions": "completions"}
+    assert [f"{entry['provider']}/{entry['id']}" for entry in inference["models"]] == [
+        "omnigent/large",
+        "omnigent-completions/small",
+        "omnigent-completions/unknown",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("named", "called"),
+    [
+        ("small", "omnigent-completions/small"),
+        ("openai:small", "omnigent-completions/small"),
+        ("large", "omnigent/large"),
+        ("omnigent-completions/small", None),
+        ("another-model", None),
+        (None, None),
+    ],
+)
+async def test_a_bare_sub_agent_model_is_called_over_its_own_api(
+    routed_sdk_creates: list[dict[str, Any]], named: str | None, called: str | None
+) -> None:
+    kwargs = await _routed_session(routed_sdk_creates, "large")
+    hook = kwargs["hooks"]["handlers"]["on_pre_tool_use"]
+    arguments = {"prompt": "x"} if named is None else {"prompt": "x", "model": named}
+
+    output = await hook({"toolName": "task", "toolArgs": arguments}, {})
+
+    assert (output or {}).get("modifiedArgs") == (
+        None if called is None else {"prompt": "x", "model": called}
+    )
+
+
 async def test_a_copilot_sdk_session_keeps_its_provider_after_a_failed_turn(
     routed_sdk_creates: list[dict[str, Any]],
 ) -> None:

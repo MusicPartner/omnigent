@@ -27,9 +27,8 @@ export function byHandLine(
   if (!host || !installsByHand(harness, host)) return null;
   const state = host.configured_harnesses?.[harness as string];
   const outdated = state === "version-too-low";
-  if (!outdated && state !== undefined && state !== false && state !== "binary-missing") {
-    return null;
-  }
+  // `false` is an installed program whose agent is not set up: Set up stays.
+  if (!outdated && state !== undefined && state !== "binary-missing") return null;
   const verb = outdated ? "Update" : "Install";
   return `${verb} GitHub Copilot on ${host.name} from github.com/github/copilot-cli`;
 }

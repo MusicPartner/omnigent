@@ -190,6 +190,8 @@ class CopilotSdk:
             apply_session_options(executor, session_options, cwd)
             if provider is not None:
                 session_options = _with_byok_provider(session_options, provider, model)
+            if executor._managed_provider is not None:
+                _qualify_sub_agent_models(session_options, self.session_model)
             session = await client.create_session(**session_options)
             await verify_session_modes(executor, session)
             if state.closed:
@@ -414,6 +416,40 @@ def _with_byok_provider(
         # The SDK selects a BYOK model by its provider-qualified id, ``provider/id``.
         options["model"] = f"{_BYOK_PROVIDER_NAME}/{model}"
     return options
+
+
+def _qualify_sub_agent_models(
+    options: dict[str, Any],  # type: ignore[explicit-any]
+    resolve: Callable[[str], str | None],
+) -> None:
+    """Have a ``task`` call that names a model bare reach it over the model's own API.
+
+    The runtime sends a bare name to the session's provider, whichever API the model speaks.
+    *resolve* gives the connection's id for another spelling of a model.
+    """
+    inference = options["inference"]
+    if len(inference["providers"]) == 1:
+        return
+    qualified = {
+        entry["id"]: f"{entry['provider']}/{entry['id']}" for entry in inference["models"]
+    }
+    handlers = options["hooks"]["handlers"]
+    decide = handlers["on_pre_tool_use"]
+
+    async def on_pre_tool_use(hook_input: Any, invocation: Any) -> Any:  # type: ignore[explicit-any]
+        output = await decide(hook_input, invocation)
+        arguments = hook_input.get("toolArgs")
+        if hook_input.get("toolName") != "task" or not isinstance(arguments, dict):
+            return output
+        name = arguments.get("model")
+        if not isinstance(name, str) or not name.strip() or name in qualified.values():
+            return output
+        target = qualified.get(resolve(name))
+        if target is None:
+            return output
+        return {**(output or {}), "modifiedArgs": {**arguments, "model": target}}
+
+    options["hooks"] = {"handlers": {**handlers, "on_pre_tool_use": on_pre_tool_use}}
 
 
 def _byok_inference(provider: Mapping[str, object], model: str | None) -> dict[str, object]:

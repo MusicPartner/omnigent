@@ -270,17 +270,19 @@ def test_the_host_the_card_and_the_update_button_give_the_start_s_advice(
         assert "1.0.119" not in hint and row.cannot_start is None and button.status == "ok"
         return
     assert hint == advice
-    assert row.cannot_start == f"the GitHub Copilot terminal, because {advice}."
+    # The row is Copilot ACP's too, which starts; only the terminal's card gets the refusal.
+    assert row.cannot_start is None
+    assert row.terminal == (found, f"{advice}.")
     assert (button.status, button.error) == ("failed", f"{advice}.")
 
 
 @pytest.mark.parametrize(
-    ("found", "shown"),
-    [("1.0.81", "1.0.81"), (None, None), ("1.0.125", "1.0.129")],
-    ids=["refused", "refused-and-unread", "runs"],
+    ("found", "refused"),
+    [("1.0.81", True), (None, True), ("1.0.125", False), ("1.0.129", False)],
+    ids=["refused", "refused-and-unread", "differs", "same"],
 )
-def test_a_refused_terminal_s_version_is_the_one_shown(
-    monkeypatch: pytest.MonkeyPatch, found: str | None, shown: str | None
+def test_each_card_shows_the_version_its_harness_runs(
+    monkeypatch: pytest.MonkeyPatch, found: str | None, refused: bool
 ) -> None:
     """Copilot prints its newest download, which the terminal does not start."""
     _resolve_to(monkeypatch, "/opt/copilot")
@@ -291,10 +293,18 @@ def test_a_refused_terminal_s_version_is_the_one_shown(
     monkeypatch.setattr(
         harness_report, "_program_version", lambda _spec, _program: (True, "1.0.129")
     )
+    probed = harness_report._probe_harness(cli.COPILOT_CLI_KEY, cli.copilot_cli_install_spec())
+    monkeypatch.setattr(harness_report, "_probe_all", lambda: [probed])
 
-    row = harness_report._probe_harness(cli.COPILOT_CLI_KEY, cli.copilot_cli_install_spec())
+    (row,) = harness_report.build_harness_report()
 
-    assert row.installed_version == shown
+    assert (row.installed_version, row.cannot_start) == ("1.0.129", None)
+    if found == "1.0.129":
+        assert row.terminal is None
+        return
+    assert row.terminal is not None
+    assert row.terminal["installed_version"] == found
+    assert (row.terminal["cannot_start"] is not None) is refused
 
 
 @pytest.mark.parametrize(
