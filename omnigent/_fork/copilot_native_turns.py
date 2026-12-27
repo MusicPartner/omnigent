@@ -461,6 +461,31 @@ def _message_event(original: Callable[..., Any], module: Any) -> Callable[..., A
     return build
 
 
+def _answered_model_only(original: Callable[..., Any], module: Any) -> Callable[..., Any]:
+    """Leave the web the pick until a Copilot terminal answers: it never launched spec.model."""
+    from omnigent.harness_aliases import canonicalize_harness
+
+    # The web shows llm_model over the pick, so here it must only ever be a reported one.
+    @functools.wraps(original)
+    def model_and_window(conv: Any, spec: Any) -> tuple[str | None, int | None]:
+        model, window = original(conv, spec)
+        harness = (conv.harness_override or module._spec_harness(spec)) if model else None
+        if harness and canonicalize_harness(harness) == HARNESS:
+            return None, window
+        return model, window
+
+    return model_and_window
+
+
+register(
+    Patch(
+        "omnigent.server.routes._sessions.orchestration",
+        "_session_model_and_context_window",
+        _answered_model_only,
+        "9321e39d214208ad",
+        "show a Copilot terminal's pick until an answer reports its model",
+    )
+)
 register(
     Patch(
         "omnigent.inner.copilot_native_executor",

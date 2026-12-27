@@ -13,7 +13,11 @@ from omnigent.server.feature_flags import Feature
 
 
 def _connection_state(server: ForkServer, app: Any, stores: AppStores) -> None:
-    from omnigent._fork import project_connection_launch, project_connection_refusal
+    from omnigent._fork import (
+        project_connection_enforce,
+        project_connection_launch,
+        project_connection_refusal,
+    )
     from omnigent.gateway_discovery import gateway_policy_from_config
     from omnigent.project_connections import project_required_from_config
 
@@ -35,6 +39,7 @@ def _connection_state(server: ForkServer, app: Any, stores: AppStores) -> None:
         )
     enabled = server.feature_flags.enabled(Feature.PROJECT_CONNECTIONS)
     project_connection_launch.configure_server(enabled)
+    project_connection_enforce.configure_stores(stores.project_store, stores.conversation_store)
     project_connection_refusal.configure_key_refusal(connections if enabled else None)
 
 
@@ -189,6 +194,24 @@ register(
 )
 
 
+def _session_init_payload_with_window(original: Any, module: Any) -> Any:
+    from omnigent._fork import project_connection_enforce
+
+    return project_connection_enforce.wrap_session_init_payload_with_window(original, module)
+
+
+# Importers bind the wrapped builder: the patch applies before they import it.
+register(
+    Patch(
+        "omnigent.server.session_instructions",
+        "session_init_payload_with_window",
+        _session_init_payload_with_window,
+        "e0072f1701d8b4c7",
+        "a starting session tells the runner which connections its project enforces",
+    )
+)
+
+
 def _reject_reserved_labels(original: Any, module: Any) -> Any:
     from omnigent._fork import project_connection_create
 
@@ -259,6 +282,42 @@ register(
         _load_legacy_claude_launch_metadata,
         "c6f748666ce945ff",
         "a snapshot read ignores routing the server reports off",
+    )
+)
+
+
+def _launch_claude(original: Any, module: Any) -> Any:
+    from omnigent._fork import project_connection_enforce
+
+    return project_connection_enforce.wrap_native_launch("claude", original, module)
+
+
+def _launch_codex(original: Any, module: Any) -> Any:
+    from omnigent._fork import project_connection_enforce
+
+    return project_connection_enforce.wrap_native_launch("codex", original, module)
+
+
+# Outside the wraps of omnigent_server_names and claude_skill_shell, so this check runs first:
+# a refused start switches nothing off and tells nobody that it did.
+register(
+    Patch(
+        _NATIVE_ORCHESTRATION,
+        "_launch_claude",
+        _launch_claude,
+        "b7d8bee39bec826b",
+        "a Claude terminal does not start outside the connection its project enforces",
+        layer=2,
+    )
+)
+register(
+    Patch(
+        _NATIVE_ORCHESTRATION,
+        "_launch_codex",
+        _launch_codex,
+        "bf7c753891bee26f",
+        "a Codex terminal does not start outside the connection its project enforces",
+        layer=2,
     )
 )
 

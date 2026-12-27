@@ -14,7 +14,7 @@ export const FAMILY_LABELS: Record<ConnectionFamily, string> = {
 };
 /** What a managed connection does for Copilot, shown where Copilot can be chosen. */
 export const COPILOT_CONNECTION_NOTE =
-  "Copilot covers native Copilot, the Copilot SDK and the Copilot ACP agent: with a managed " +
+  "Copilot covers GitHub Copilot, in a terminal and without one, and Copilot ACP: with a managed " +
   "connection they send their model calls to its gateway with its key (bring your own key). " +
   "Without one they use the user's GitHub Copilot sign-in.";
 

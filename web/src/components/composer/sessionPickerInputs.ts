@@ -122,7 +122,8 @@ export function composerHarnessLabel(
   if (modelPickerKind === "devin") return "Devin";
   const display = agentName ? agentDisplayLabel(agentName) : null;
   const harness = sessionHarness ? (harnessLabels[sessionHarness] ?? null) : null;
-  if (display && harness) return `${display} (${harness})`;
+  // A label that ends in brackets, "... (SDK)", joins these brackets instead of nesting.
+  if (display && harness) return `${display} (${harness.replace(/ \((.+)\)$/, ", $1")})`;
   return display ?? harness;
 }
 

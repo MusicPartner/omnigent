@@ -45,9 +45,7 @@ COPILOT_CLI_KEY = f"acp:{COPILOT_CLI_SLUG}"
 
 _COPILOT_CLI_BINARY = COPILOT_CLI.program
 _COPILOT_CLI_WINGET_ID = "GitHub.Copilot"
-_COPILOT_CLI_MANUAL_HINT = (
-    "install the GitHub Copilot CLI from https://github.com/github/copilot-cli"
-)
+_COPILOT_CLI_MANUAL_HINT = "install GitHub Copilot from https://github.com/github/copilot-cli"
 # Both subprocesses must finish inside the server's 420 s reply window.
 _WEB_INSTALL_TIMEOUT_S = 300.0
 _WEB_RUNTIME_TIMEOUT_S = 100.0
@@ -109,14 +107,14 @@ def copilot_cli_install_spec() -> HarnessInstallSpec:
         from omnigent.windows_prerequisites import winget_argv
 
         return HarnessInstallSpec(
-            "GitHub Copilot CLI",
+            "GitHub Copilot",
             _COPILOT_CLI_BINARY,
             package=None,
             install_command=tuple(winget_argv("install", _COPILOT_CLI_WINGET_ID)),
             install_hint=f"winget install {_COPILOT_CLI_WINGET_ID}",
         )
     return HarnessInstallSpec(
-        "GitHub Copilot CLI",
+        "GitHub Copilot",
         _COPILOT_CLI_BINARY,
         package=None,
         install_hint=_COPILOT_CLI_MANUAL_HINT,
@@ -158,7 +156,7 @@ def default_copilot_cli_agent() -> AcpAgentEntry | None:
         return None
     return AcpAgentEntry(
         slug=COPILOT_CLI_SLUG,
-        name="Copilot-ACP",
+        name="Copilot ACP",
         command=shell_join([path, *COPILOT_CLI.args]),
         workspace_file_mentions=True,
     )

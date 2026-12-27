@@ -9,7 +9,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from omnigent.project_connections import ProjectConnectionError
+from omnigent.project_connections import ProjectConnectionError, ambient_credentials_to_strip
 from omnigent.runner.managed_connection_delivery import (
     CODEX_KEY_ENV,
     CODEX_PROVIDER_ID,
@@ -220,7 +220,17 @@ def test_claude_settings_env_pins_the_endpoint_and_switches_without_the_key() ->
     assert env["ANTHROPIC_BASE_URL"] == "https://gateway.example.com/v1/router"
     assert env["ANTHROPIC_MODEL"] == "main"
     assert env["ANTHROPIC_API_KEY"] == ""
-    assert env["CLAUDE_CODE_USE_BEDROCK"] == env["CLAUDE_CODE_USE_VERTEX"] == "0"
+
+
+@pytest.mark.parametrize(
+    "switch",
+    # Every provider switch in Claude Code 2.1.332, 2.1.337 and 2.1.358; each has its own base URL.
+    ["BEDROCK", "VERTEX", "FOUNDRY", "ANTHROPIC_AWS", "ANTHROPIC_GOOGLE_CLOUD", "MANTLE"],
+)
+def test_no_provider_switch_can_move_a_claude_session_off_its_connection(switch: str) -> None:
+    name = f"CLAUDE_CODE_USE_{switch}"
+    assert claude_settings_env(_connection())[name] == "0"
+    assert name in ambient_credentials_to_strip("claude")
 
 
 def test_pin_writes_the_endpoint_into_the_generated_settings_file(

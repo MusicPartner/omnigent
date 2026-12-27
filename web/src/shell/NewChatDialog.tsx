@@ -351,6 +351,7 @@ import {
   CLAUDE_NATIVE_DEFAULT_PERMISSION_MODE,
   CLAUDE_NATIVE_PERMISSION_MODES,
 } from "@/lib/claudePermissionMode";
+import { claudeManualFields, markClaudeModePick } from "@/lib/forkClaudeLaunchArgs";
 import {
   AGY_NATIVE_DEFAULT_SKIP_MODE,
   AGY_NATIVE_SKIP_MODES,
@@ -5165,6 +5166,7 @@ function NewChatLandingContent({
       return;
     }
     if (!selectedNativeHarness) return;
+    if (remember) markClaudeModePick(effectiveAgentId);
     if (supportsPermissionMode) setPermissionMode(mode);
     else if (supportsApprovalMode) {
       if (selectedNativeHarness === "codex-native") {
@@ -7490,6 +7492,7 @@ function NewChatLandingContent({
                           ?.args ?? [])
                       : undefined,
           ...copilotPermission?.createFields,
+          ...claudeManualFields(agent, permissionMode, smartRoutingHarnessSelected),
           // Smart Routing starts the routed CLI in automatic review; Manual asks the
           // server for the routed CLI's explicit manual mode.
           ...(smartRoutingHarnessSelected &&

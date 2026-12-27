@@ -354,7 +354,7 @@ describe.each([
   });
 
   const BOTH = [
-    "second-login · credential store · used",
+    "second-login · credential store · used without a connection",
     "example-user · credential store, Copilot's sign-in file apps.json",
   ];
 
@@ -412,6 +412,22 @@ describe.each([
 
     expect(screen.getByText("second-login · credential store")).toBeTruthy();
     expect(screen.queryByText(/· used/)).toBeNull();
+  });
+
+  it("shows a stored setup token only where sessions take it", () => {
+    const setup = {
+      id: "github:setup-token",
+      label: "GitHub token stored by omnigent setup",
+      auth_type: "in the secret store",
+    };
+    withRows(SECOND_STORE, setup);
+    renderAt("/settings/harnesses");
+
+    expect(within(card()).getByText("Configured").parentElement).toHaveTextContent(
+      harness === "copilot"
+        ? "Configured · GitHub token stored by omnigent setup +1 more"
+        : "Configured · GitHub account second-login",
+    );
   });
 
   it("lists both accounts on its page", () => {
@@ -611,7 +627,7 @@ describe("Harnesses grid", () => {
     renderAt("/settings/harnesses");
 
     const cliCard = screen.getByTestId("harness-card-acp:copilot-cli");
-    expect(within(cliCard).getByText("GitHub Copilot ACP")).toBeTruthy();
+    expect(within(cliCard).getByText("Copilot ACP")).toBeTruthy();
     expect(within(cliCard).getByText("Not reported by this machine")).toBeTruthy();
     // A footer sits beside a card's link. Native Copilot runs the same CLI and shows its version.
     const footers = (harness: string) =>

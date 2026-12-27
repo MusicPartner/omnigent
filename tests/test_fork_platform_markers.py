@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import copy
+import json
 import os
 import subprocess
 import sys
@@ -11,7 +12,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from packaging.version import Version
 
+from omnigent._fork.claude_skill_shell import _FIRST_VERSION
 from tests import _fork_platform_markers as registry
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -316,6 +319,93 @@ def test_short_tmp_parent_replacement_is_created_and_removed() -> None:
     with pytest.raises(StopIteration):
         next(fixture)
     assert not parent.exists()
+
+
+@pytest.mark.parametrize("target", sorted(registry._OLD_CLAUDE_STAND_INS))
+def test_every_old_claude_stand_in_is_still_there_and_old(target: str) -> None:
+    name = registry._OLD_CLAUDE_STAND_INS[target]
+    path = REPO_ROOT / target
+    assert name in path.read_text(encoding="utf-8"), f"stand-in is gone: {target}::{name}"
+    (version,) = registry._STAND_IN_VERSION.findall(path.read_text(encoding="utf-8"))
+    assert Version(version) < Version(_FIRST_VERSION), f"{target} no longer needs the fixture"
+
+
+def test_an_old_claude_stand_in_reports_the_minimum(tmp_path: Path) -> None:
+    old = 'echo "2.1.296 (Claude Code)"  # since 2.1.200\n'
+    new = f'echo "{_FIRST_VERSION} (Claude Code)"  # since 2.1.200\n'
+    assert registry._reporting_the_minimum(old) == new
+
+    write = registry._reporting_the_minimum(lambda path: path.write_text(old))
+    write(tmp_path / "claude")
+    assert (tmp_path / "claude").read_text() == new
+
+
+@pytest.mark.parametrize("target", sorted(registry._NEWER_CLAUDE_CODE))
+def test_every_newer_claude_code_expectation_names_an_upstream_test(target: str) -> None:
+    path, name = target.split("::")
+    source = (REPO_ROOT / path).read_text(encoding="utf-8")
+    assert f"def {name}(" in source, f"test is gone: {target}"
+    # The one name in the file that its adapter replaces or reads.
+    adapted = {
+        registry._expect_opus_without_the_marker: (
+            '"opus": "system.ai.claude-opus-4-8[1m]"',
+            "def native_claude_pinned_mock_session(",
+        ),
+        registry._ask_claude_for_a_million_tokens: ("    _seed_claude_first_run(work",),
+        registry._expect_the_newer_reconnect_wording: ("Reconnect failed: Failed to reconnect ",),
+    }
+    for text in adapted[registry._NEWER_CLAUDE_CODE[target]]:
+        assert text in source, f"{path} no longer has {text}"
+
+
+def test_the_newer_claude_code_expectations(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pins = {"opus": "system.ai.claude-opus-4-8[1m]", "sonnet": "claude-sonnet-4-20250514[1m]"}
+    started: list[str] = []
+    checked: list[str] = []
+    module = SimpleNamespace(
+        _PINNED_CLAUDE_MODELS=pins,
+        _seed_claude_first_run=lambda claude_dir, _workspace: claude_dir.mkdir(),
+        expect=lambda _actual: SimpleNamespace(
+            to_contain_text=lambda expected: checked.append(expected), to_be_visible="passed on"
+        ),
+    )
+    request = SimpleNamespace(module=module, getfixturevalue=started.append)
+
+    registry._expect_opus_without_the_marker(request, monkeypatch)
+    assert started == ["native_claude_pinned_mock_session"]
+    assert pins == {
+        "opus": "system.ai.claude-opus-4-8",
+        "sonnet": "claude-sonnet-4-20250514[1m]",
+    }
+
+    registry._ask_claude_for_a_million_tokens(request, monkeypatch)
+    module._seed_claude_first_run(tmp_path / "claude", tmp_path)
+    settings = json.loads((tmp_path / "claude" / "settings.json").read_text())
+    assert settings == {"env": {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "1000000"}}
+
+    registry._expect_the_newer_reconnect_wording(request, monkeypatch)
+    module.expect(None).to_contain_text("Reconnect failed: Failed to reconnect to broken")
+    assert checked == ["Reconnect failed: Couldn't reconnect to broken"]
+    assert module.expect(None).to_be_visible == "passed on"
+
+
+def test_only_a_listed_module_has_its_stand_in_replaced() -> None:
+    fixture = registry._old_claude_stand_ins_report_the_minimum.__wrapped__
+    old = 'print("2.1.236 (Claude Code)")'
+    listed = "tests/e2e_ui/start_session/test_native_picker_cli_parity.py"
+
+    for nodeid, expected in (
+        (listed, f'print("{_FIRST_VERSION} (Claude Code)")'),
+        ("tests/e2e/test_unlisted.py", old),
+    ):
+        module = SimpleNamespace(_CLAUDE_STUB=old)
+        steps = fixture(SimpleNamespace(node=SimpleNamespace(nodeid=nodeid), module=module))
+        next(steps)
+        assert expected == module._CLAUDE_STUB
+        next(steps, None)
+        assert old == module._CLAUDE_STUB
 
 
 def test_the_openapi_comparison_hides_only_what_the_fork_changes() -> None:

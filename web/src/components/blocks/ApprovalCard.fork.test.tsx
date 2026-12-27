@@ -171,6 +171,6 @@ describe("ApprovalCard — Copilot's questions", () => {
       />,
     );
 
-    expect(screen.getByText("Copilot needs your input")).toBeInTheDocument();
+    expect(screen.getByText("GitHub Copilot needs your input")).toBeInTheDocument();
   });
 });

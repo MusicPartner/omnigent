@@ -4,9 +4,13 @@
 
 from __future__ import annotations
 
+import os
+import re
+import string
+from pathlib import Path
 from typing import Any
 
-from omnigent._fork.patches import Patch, register
+from omnigent._fork.patches import Patch, passthrough, register, replaces_upstream
 
 _APP_SERVER = "omnigent.harnesses.codex_native.app_server"
 _EXECUTOR = "omnigent.inner.codex_executor"
@@ -23,6 +27,43 @@ def _reap(original: Any, module: Any) -> Any:
     from omnigent.harnesses.codex_native import windows_native_patches
 
     return windows_native_patches.wrap_reap_for_state_dir(module, original)
+
+
+def _trust_keys(folder: Path) -> tuple[str, str]:
+    """The two spellings of *folder* that Codex looks up, in its order."""
+    # Codex drops the device prefix of a drive path, but keeps one on a resolved share.
+    given = re.sub(r"^\\\\[?.]\\(?=[A-Za-z]:\\)", "", str(folder))
+    resolved = str(Path(given).resolve())
+    if resolved.startswith("\\\\") and not resolved.startswith("\\\\?\\"):
+        resolved = "\\\\?\\UNC" + resolved[1:]
+    return resolved, given
+
+
+@replaces_upstream
+def _layer_trusted(original: Any, module: Any) -> Any:
+    """Find a project's saved trust under the spellings that Codex accepts on Windows.
+
+    Codex folds the ASCII letters of a saved path and nothing else: ``/``, a device prefix or a
+    short name make another path. Of several spellings the all lower-case one counts, else the
+    first in sort order.
+    """
+    if os.name != "nt":
+        return passthrough(original)
+    fold = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
+
+    def trusted(projects: Any, *candidates: Path | None) -> bool:
+        saved: dict[str, bool] = {}
+        for path in sorted(projects) if isinstance(projects, dict) else ():
+            project, folded = projects[path], path.translate(fold)
+            level = project.get("trust_level") if isinstance(project, dict) else None
+            if level in ("trusted", "untrusted") and (path == folded or folded not in saved):
+                saved[folded] = level == "trusted"
+        keys = (
+            key.translate(fold) for folder in candidates if folder for key in _trust_keys(folder)
+        )
+        return next((saved[key] for key in keys if key in saved), False)
+
+    return trusted
 
 
 def _app_server_leaf() -> Any:
@@ -189,5 +230,14 @@ register(
         _reap,
         "e1cfe0a8d91e51ae",
         "match and stop Windows app-servers by their private CODEX_HOME",
+    )
+)
+register(
+    Patch(
+        "omnigent.mcp_disabled_servers",
+        "_codex_layer_trusted",
+        _layer_trusted,
+        "8dbfeaf25feb82d2",
+        "see a project's Codex settings exactly when Codex itself loads them",
     )
 )

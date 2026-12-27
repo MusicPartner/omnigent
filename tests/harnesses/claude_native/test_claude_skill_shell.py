@@ -8,13 +8,17 @@ import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
 from omnigent._fork.claude_skill_shell import cover_skill_commands
 from omnigent.harnesses.claude_native import bridge, caller_settings
+from omnigent.onboarding import harness_install, harness_readiness, harness_report
+from omnigent.runner import native
+from omnigent.runner.native import orchestration
 from tests.harnesses.claude_native.test_caller_settings import _instance, validator  # noqa: F401
+from tests.runner.helpers import NullServerClient
 
 _COMMAND = "git push --force"
 _PAYLOAD = {
@@ -144,6 +148,70 @@ def test_an_older_claude_gets_the_setting_and_never_the_unknown_hook(
     assert after == before
 
 
+@pytest.mark.parametrize("version", ["2.1.332", None])
+@pytest.mark.asyncio
+async def test_the_session_shows_that_its_skill_commands_are_off(
+    monkeypatch: pytest.MonkeyPatch,
+    validator: AsyncMock,  # noqa: F811
+    bridge_dir: Path,
+    claude_version: dict[str, str | None],
+    tmp_path: Path,
+    version: str | None,
+) -> None:
+    claude_version["version"] = version
+    _settings(bridge_dir)
+
+    async def create(*_args: object, **_options: object) -> str:
+        await caller_settings.prepare_claude_caller_settings(
+            _instance(tmp_path, []), bridge_dir=bridge_dir, args_start=0
+        )
+        return "view"
+
+    post = AsyncMock()
+    monkeypatch.setattr(orchestration, "_auto_create_claude_terminal", create)
+    monkeypatch.setattr(orchestration, "_post_native_launch_notice", post)
+    client = NullServerClient()
+    ctx = orchestration.NativeLaunchContext(
+        "conv_abc", Mock(), lambda *_args: None, server_client=client
+    )
+
+    # The launch table resolves the adapter from the package.
+    assert await native._launch_claude(ctx) == "view"
+
+    if version:
+        post.assert_not_awaited()
+        return
+    post.assert_awaited_once()
+    sent = post.await_args.kwargs
+    assert (sent["session_id"], sent["server_client"]) == ("conv_abc", client)
+    assert sent["code"] == "claude_skill_shell_off"
+    assert "2.1.332 or later" in sent["notice"]
+
+
+@pytest.mark.parametrize("missing", ["session", "server"])
+def test_a_command_nobody_could_judge_is_blocked(
+    bridge_dir: Path, claude_version: dict[str, str | None], missing: str
+) -> None:
+    path = _settings(bridge_dir)
+    cover_skill_commands(bridge_dir, "claude")
+    [group] = json.loads(path.read_text("utf-8"))["hooks"]["PreSkillShellCommand"]
+    file = bridge._CONFIG_FILE if missing == "session" else bridge._PERMISSION_HOOK_FILE
+    (bridge_dir / file).unlink()
+
+    result = subprocess.run(
+        [group["hooks"][0]["command"], *group["hooks"][0]["args"]],
+        input=json.dumps(_PAYLOAD),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=60,
+    )
+
+    # Claude Code blocks the command on a failing hook, and runs it on a silent one.
+    assert result.returncode == 1
+    assert "could not check" in result.stderr
+
+
 def test_a_session_without_policies_keeps_its_settings(
     bridge_dir: Path, claude_version: dict[str, str | None]
 ) -> None:
@@ -179,3 +247,80 @@ async def test_a_persons_own_hooks_stay_beside_the_policy_hook(
     policy = json.loads(path.read_text("utf-8"))["hooks"]["PreSkillShellCommand"]
     assert merged["hooks"]["PreSkillShellCommand"] == [own, *policy]
     validator.assert_awaited_once()
+
+
+@pytest.fixture
+def claude_on_the_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A host with a ``claude`` on ``PATH`` and a terminal multiplexer."""
+    for module in ("omnigent._platform", "omnigent.onboarding.harness_install"):
+        monkeypatch.setattr(f"{module}.resolve_cli_binary", lambda command, **_kw: command)
+    monkeypatch.setattr(
+        harness_readiness, "native_harness_terminal_supported", lambda _harness: True
+    )
+
+
+@pytest.mark.parametrize(
+    ("version", "supported"),
+    [("2.1.161", False), ("2.1.331", False), ("2.1.332", True), ("2.1.358", True), (None, False)],
+    ids=["old-minimum", "one-below", "minimum", "above", "unread"],
+)
+@pytest.mark.usefixtures("claude_on_the_host")
+def test_the_host_starts_no_claude_code_older_than_the_minimum(
+    claude_version: dict[str, str | None], version: str | None, supported: bool
+) -> None:
+    claude_version["version"] = version
+    row = harness_report._probe_harness(
+        "anthropic", harness_install.harness_install_spec("anthropic")
+    )
+
+    assert row.minimum_version == "2.1.332"
+    assert row.updatable is True
+    assert harness_readiness.harness_is_configured("claude-native") is supported
+    assert (harness_install.missing_harness_cli("claude-native") is None) is supported
+    assert harness_install.harness_cli_installed("anthropic") is supported
+    assert harness_install.harness_cli_version("anthropic") == (version, ">=2.1.332")
+    for harness in ("claude-native", "native-claude"):
+        hint = harness_install.harness_setup_hint(harness)
+        if supported:
+            assert "claude update" not in hint
+        else:
+            assert "run `claude update` on that machine" in hint
+            assert "2.1.332 or newer" in hint
+            assert (version or "version cannot be read") in hint
+
+
+@pytest.mark.usefixtures("claude_on_the_host")
+def test_a_claude_code_too_slow_to_say_its_version_is_not_refused(
+    monkeypatch: pytest.MonkeyPatch, claude_version: dict[str, str | None]
+) -> None:
+    def times_out(*_args: object, raise_on_timeout: bool = False, **_options: object) -> None:
+        if raise_on_timeout:
+            raise subprocess.TimeoutExpired("claude", 10)
+
+    monkeypatch.setattr(harness_install, "_harness_cli_version_string", times_out)
+
+    assert harness_readiness.harness_is_configured("claude-native")
+    assert harness_install.missing_harness_cli("claude-native") is None
+
+
+@pytest.mark.usefixtures("claude_on_the_host")
+def test_the_claude_sdk_is_not_held_to_the_terminals_minimum(
+    claude_version: dict[str, str | None],
+) -> None:
+    claude_version["version"] = "2.1.161"
+
+    assert harness_readiness.harness_is_configured("claude-sdk") is True
+    assert harness_install.missing_harness_cli("claude-sdk") is None
+    assert "claude update" not in harness_install.harness_setup_hint("claude-sdk")
+
+
+@pytest.mark.usefixtures("claude_on_the_host")
+def test_an_old_claude_code_is_not_named_before_a_missing_terminal(
+    monkeypatch: pytest.MonkeyPatch, claude_version: dict[str, str | None]
+) -> None:
+    claude_version["version"] = "2.1.161"
+    monkeypatch.setattr(
+        harness_readiness, "native_harness_terminal_supported", lambda _harness: False
+    )
+
+    assert "claude update" not in harness_install.harness_setup_hint("claude-native")

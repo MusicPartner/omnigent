@@ -75,3 +75,27 @@ register(
         "log a deleted session's missing agent as one line instead of a traceback",
     )
 )
+
+
+def _automatic_approval_launch_args(original: Any, module: Any) -> Any:
+    def launch_args(body: Any, *, smart_routing: bool, **kwargs: Any) -> Any:
+        # An opt-out that also names ``terminal_launch_args: null`` asks for Manual: New Chat
+        # sends it for an untouched picker of an agent whose file it can't see. The original
+        # keeps a mode the file names, and a plain opt-out still changes nothing.
+        manual = smart_routing or (
+            body.automatic_approval is False and "terminal_launch_args" in body.model_fields_set
+        )
+        return original(body, smart_routing=manual, **kwargs)
+
+    return launch_args
+
+
+register(
+    Patch(
+        "omnigent.server.routes._sessions.orchestration",
+        "_automatic_approval_launch_args",
+        _automatic_approval_launch_args,
+        "914631653708fdb1",
+        "start New Chat's untouched Manual in Manual, unless its agent names a mode",
+    )
+)

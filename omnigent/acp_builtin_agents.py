@@ -28,6 +28,8 @@ from omnigent.native.shell import split_command
 
 _PREFIX = "acp:"
 _STARTED_BY_WINDOWS = (".exe", ".cmd", ".bat")
+# A command that starts with a drive or a network share is a Windows host's, wherever it is read.
+_WINDOWS_PATH = re.compile(r"\s*[\"']?(?:[a-z]:[\\/]|\\\\)", re.IGNORECASE)
 VARIANT_SEPARATOR = "--"
 # The server and the web ignore a longer slug.
 MAX_ACP_SLUG_LENGTH = 48
@@ -69,7 +71,8 @@ def builtin_started_by(command: str) -> tuple[BuiltinAcpAgent, tuple[str, ...]] 
     :param command: A command line, e.g. ``'"C:/Program Files/gh/copilot.cmd" --acp'``.
     """
     try:
-        argv = split_command(command, windows=_platform.IS_WINDOWS)
+        windows = _platform.IS_WINDOWS or _WINDOWS_PATH.match(command) is not None
+        argv = split_command(command, windows=windows)
     except ValueError:
         return None
     if not argv:
