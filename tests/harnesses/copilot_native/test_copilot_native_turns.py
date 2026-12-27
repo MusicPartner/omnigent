@@ -26,9 +26,11 @@ from omnigent.inner.copilot_provider import copilot_route
 from omnigent.inner.executor import ExecutorConfig, ExecutorError, TurnComplete
 from omnigent.runner.native import orchestration
 from omnigent.server.routes._sessions import common
+from omnigent.server.routes._sessions import orchestration as session_routes
 from omnigent.server.routes._sessions.helpers import _parse_external_conversation_item
 from omnigent.server.routes._sessions.orchestration import _build_native_terminal_message_event
 from omnigent.server.schemas import SessionEventInput
+from omnigent.spec.types import AgentSpec, ExecutorSpec
 from omnigent.stores.conversation_store import FORK_CARRY_HISTORY_LABEL_KEY
 
 SESSION = "conv_copilot"
@@ -597,6 +599,30 @@ def test_the_picked_model_goes_with_a_copilot_message(
     )
     event = _build_native_terminal_message_event(conv, body, model_override=routed)
     assert event.get("model_override") == sent
+
+
+@pytest.mark.parametrize(
+    ("harness", "shown"),
+    [("copilot-native", None), ("native-copilot", None), ("claude-sdk", "agent-model")],
+)
+def test_a_copilot_terminal_is_not_shown_the_agents_own_model(
+    harness: str, shown: str | None
+) -> None:
+    conv = Conversation(
+        id="a" * 32,
+        created_at=0,
+        updated_at=0,
+        root_conversation_id="a" * 32,
+        model_override="picked-model",
+        harness_override=harness,
+    )
+    spec = AgentSpec(
+        spec_version=1,
+        name="custom",
+        executor=ExecutorSpec(type="omnigent", model="agent-model"),
+    )
+    model, _window = session_routes._session_model_and_context_window(conv, spec)
+    assert model == shown
 
 
 def test_the_server_marks_a_copilot_fork_to_carry_its_history() -> None:

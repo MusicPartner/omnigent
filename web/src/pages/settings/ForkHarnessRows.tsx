@@ -14,13 +14,8 @@ import { settingsControlProps } from "./search/settingsControl";
 import type { HarnessVersions } from "@/hooks/useHarnessReport";
 import type { HarnessVersionView } from "@/lib/harnessReport";
 import { HarnessVersionFooter } from "./HarnessVersionInfo";
-import {
-  buildAcpHarnessRows,
-  builtinHarness,
-  rowUnreported,
-  type HarnessRow,
-} from "@/lib/harnessRows";
-import { FORK_ACP_ALWAYS_IDS, FORK_ACP_DISPLAY_NAMES, FORK_GRID_ROWS } from "@/lib/forkHarnessRows";
+import { buildAcpHarnessRows, rowUnreported, type HarnessRow } from "@/lib/harnessRows";
+import { FORK_ACP_ALWAYS_IDS, FORK_GRID_ROWS, forkAcpDisplayNames } from "@/lib/forkHarnessRows";
 import {
   copilotProviders,
   copilotSignInStatus,
@@ -85,12 +80,13 @@ export function useHarnessRows(
           hosts: sortedHosts,
           builtinIds: acpHarnessIds,
           labels: harnessLabels,
-          displayNames: FORK_ACP_DISPLAY_NAMES,
+          displayNames: forkAcpDisplayNames(harnessLabels),
           alwaysIds: FORK_ACP_ALWAYS_IDS,
         }).map((row) => ({
           ...row,
+          // An entry with other arguments, `...--name`, may ask permission for less.
           description:
-            builtinHarness(row.harness) === CLI
+            row.harness === CLI
               ? FORK_HARNESS_DESCRIPTIONS[CLI]
               : "Policies check only what this agent asks permission for.",
         })),

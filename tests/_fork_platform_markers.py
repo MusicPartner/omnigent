@@ -7493,3 +7493,81 @@ def _old_claude_stand_ins_report_the_minimum(request: pytest.FixtureRequest) -> 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(request.module, name, _reporting_the_minimum(getattr(request.module, name)))
         yield
+
+
+def _expect_opus_without_the_marker(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """From 2.1.311 Claude Code drops ``[1m]`` where it changes nothing, as on Opus 4.8.
+
+    The window stays 1M. The pin keeps the marker, as a person writes it: only the model the
+    test expects back changes, once the session has started with the upstream pin.
+    """
+    request.getfixturevalue("native_claude_pinned_mock_session")
+    pins = request.module._PINNED_CLAUDE_MODELS
+    monkeypatch.setitem(pins, "opus", pins["opus"].removesuffix("[1m]"))
+
+
+def _ask_claude_for_a_million_tokens(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """From 2.1.334 Claude Code summarizes many 1M models near 400K on a gateway by default.
+
+    ``/context`` then shows 400K. Claude's own setting asks for the whole window, and the test
+    still fails for a model sized at 200K, which the setting does not raise.
+    """
+    seed = request.module._seed_claude_first_run
+
+    def seed_with_the_window(claude_dir: Path, workspace: Path) -> None:
+        seed(claude_dir, workspace)
+        settings = {"env": {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "1000000"}}
+        (claude_dir / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
+
+    monkeypatch.setattr(request.module, "_seed_claude_first_run", seed_with_the_window)
+
+
+class _ReconnectWording:
+    """Playwright assertions that expect Claude Code's newer words for a failed reconnect."""
+
+    def __init__(self, assertions: object) -> None:
+        self._assertions = assertions
+
+    def to_contain_text(self, expected: str, **options: object) -> None:
+        expected = expected.replace("Failed to reconnect to ", "Couldn't reconnect to ")
+        self._assertions.to_contain_text(expected, **options)
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._assertions, name)
+
+
+def _expect_the_newer_reconnect_wording(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Claude Code 2.1.337 says "Couldn't reconnect to X"; the panel still shows the failure."""
+    expect = request.module.expect
+    monkeypatch.setattr(
+        request.module, "expect", lambda actual, *args: _ReconnectWording(expect(actual, *args))
+    )
+
+
+# Upstream E2E tests that expect what an older Claude Code did than the fork accepts.
+_NEWER_CLAUDE_CODE = {
+    "tests/e2e_ui/chat/test_claude_model_picker.py"
+    "::test_claude_native_picker_repeated_pins_reach_the_real_terminal": (
+        _expect_opus_without_the_marker
+    ),
+    "tests/e2e_ui/chat/test_claude_native_context_window_pin.py"
+    "::test_claude_native_1m_capable_default_model_gets_1m_window": (
+        _ask_claude_for_a_million_tokens
+    ),
+    "tests/e2e_ui/chat/test_claude_native_mcp_panel_controls.py"
+    "::test_claude_native_mcp_panel_reconnects_a_server": _expect_the_newer_reconnect_wording,
+}
+
+
+@pytest.fixture(autouse=True)
+def _newer_claude_code_expectations(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if adapt := _NEWER_CLAUDE_CODE.get(_base_nodeid(request)):
+        adapt(request, monkeypatch)

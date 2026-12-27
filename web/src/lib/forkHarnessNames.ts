@@ -13,6 +13,13 @@ export function harnessTextName(harness: keyof typeof FORK_HARNESS_NAMES): strin
   return harness === "copilot" ? `${name} (SDK)` : name;
 }
 
+/** The text name of a harness, if the fork names it. */
+export function forkTextName(harness: string): string | undefined {
+  return Object.hasOwn(FORK_HARNESS_NAMES, harness)
+    ? harnessTextName(harness as keyof typeof FORK_HARNESS_NAMES)
+    : undefined;
+}
+
 /** Names that replace a `/v1/harnesses` label, whose lists show text only. */
 export const FORK_HARNESS_LABELS: Readonly<Record<string, string>> = {
   copilot: harnessTextName("copilot"),

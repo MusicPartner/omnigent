@@ -15,6 +15,7 @@ import { BrainIcon, ClockIcon, FolderIcon, MessageCircleIcon, UsersIcon } from "
 import { create } from "zustand";
 import { useQuery } from "@tanstack/react-query";
 import { ComposerAgentIcon } from "@/components/ComposerAgentIcon";
+import { nameWithKind, useKindMark } from "@/components/ForkHarnessKindMark";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useIsMobileViewport } from "@/hooks/useIsMobileViewport";
 import { useResizablePanel } from "@/hooks/useResizablePanel";
@@ -164,6 +165,9 @@ export function FactoryProjectToolsRail({
     ...sessionQueryOptions(leadSessionId ?? null),
     enabled: false,
   });
+  const leadKind = useKindMark(
+    leadSession && { name: leadSession.agentName ?? "", harness: leadSession.harness ?? null },
+  );
   const panelId = useId();
   const tools = FACTORY_PROJECT_TOOLS.filter(
     (tool) => tool.available && !unavailableTools.has(tool.id),
@@ -247,7 +251,7 @@ export function FactoryProjectToolsRail({
               {leadAttention && <AttentionDot corner />}
             </button>
           </TooltipTrigger>
-          <TooltipContent side="left">{leadLabel}</TooltipContent>
+          <TooltipContent side="left">{nameWithKind(leadLabel, leadKind)}</TooltipContent>
         </Tooltip>
       )}
       <div
