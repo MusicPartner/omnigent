@@ -170,7 +170,7 @@ def _update_hint(install: ModuleType, harness: str | None) -> str | None:
         return None
     found = install.harness_cli_version(install.ANTHROPIC_FAMILY)[0]
     return (
-        f"run `claude update` on that machine: Claude Code {_FIRST_VERSION} or newer is needed, "
+        f"run `claude update` on that host: Claude Code {_FIRST_VERSION} or newer is needed, "
         f"and it has {found or 'one whose version cannot be read'}"
     )
 
