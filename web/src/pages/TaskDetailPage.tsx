@@ -348,7 +348,7 @@ function TaskDetailContent({
   const { data: projects } = useProjects({ enabled: task?.projectId != null });
   const sandboxLabel = sandboxOptionLabel(info !== "loading" ? info.sandbox_provider : null);
   const agent = agents?.find((candidate) => candidate.id === task?.agentId);
-  const agentLabel = agent?.display_name ?? task?.agentId ?? "";
+  const agentLabel = agent?.display_name ?? task?.agentName ?? task?.agentId ?? "";
   const agentHarness = nativeCodingAgentForAvailableAgent(agent)?.harness ?? agent?.harness;
   const harness = agentHarness ? canonicalNativeHarness(agentHarness) : null;
   const hostLabel = useMemo(() => {

@@ -526,7 +526,7 @@ function ScheduledTaskDialogContent({
   let agentLabel = "Select agent";
   if (selectedAgent) agentLabel = selectedAgent.display_name;
   else if (fromSession) agentLabel = fromSession.agentName ?? fromSession.agentId ?? agentLabel;
-  else if (isEdit && editingTask) agentLabel = editingTask.agentId;
+  else if (isEdit && editingTask) agentLabel = editingTask.agentName ?? editingTask.agentId;
   // Editing a task only rebinds the agent when the user actually picks a
   // different one — the prefill starts equal to the task's own agent.
   const agentChanged =
