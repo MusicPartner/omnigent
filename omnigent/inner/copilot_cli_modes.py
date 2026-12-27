@@ -346,7 +346,7 @@ def wrap_run_turn(
         except AutopilotReported as exc:
             # Closing ends the CLI's work; the next turn starts in the requested modes.
             await self.close()
-            yield ExecutorError(message=f"Copilot changed the modes: {exc}")
+            yield ExecutorError(message=f"Copilot ACP changed the modes: {exc}")
         except ModeCommandRefused:
             self._system_prompt_sent = sent_before
             self._pending.pop(self._active_prompt_request_id, None)

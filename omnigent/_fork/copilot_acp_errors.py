@@ -27,7 +27,7 @@ def reported_error(message: dict[str, Any]) -> str | None:
     # A sub-agent's failure is a result its parent goes on from.
     if params.get("type") != _ERROR_EVENT or params.get("agentId"):
         return None
-    return str((params.get("data") or {}).get("message") or "Copilot reported an error.")
+    return str((params.get("data") or {}).get("message") or "GitHub Copilot reported an error.")
 
 
 def _initialize(original: Callable[..., None], module: ModuleType) -> Callable[..., None]:
