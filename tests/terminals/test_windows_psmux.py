@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import psutil
 import pytest
 
 from omnigent.inner.datamodel import OSEnvSandboxSpec, OSEnvSpec, TerminalEnvSpec
@@ -473,6 +474,7 @@ def test_psmux_python_launcher_preserves_argv_environment_and_exit_status(
     )
 
     assert completed.returncode == 37
+    assert (tmp_path / "exit-status").read_text(encoding="ascii") == "37"
     result = json.loads(output_path.read_text(encoding="utf-8"))
     assert result == {"argv": payload, "unset": None, "kept": "retained"}
     assert os.environ["CLAUDE_CONFIG_DIR"] == "inherited-from-server"
@@ -704,12 +706,124 @@ async def test_windows_psmux_preserves_json_argv_and_clears_existing_server_env(
             await asyncio.sleep(0.1)
         assert fields.strip() == "1"
         await instance._refresh_exit_status()
-        # psmux hardcodes the pane's wait-status fields; do not report success.
-        assert instance.last_exit_status() is None
+        # psmux hardcodes the pane's wait-status fields; the status is the wrapper's record.
+        assert instance.last_exit_status() == 37
         assert instance.last_exit_signal() is None
     finally:
         await instance.close()
         await seed.close()
+
+
+_ENDING_PROGRAM = (
+    "import os,pathlib,sys,time; "
+    "pathlib.Path(sys.argv[1]).write_text(str(os.getpid())); "
+    "time.sleep(60 if sys.argv[2] == 'wait' else 1); sys.exit(int(sys.argv[2]))"
+)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="native Windows psmux test")
+@pytest.mark.skipif(shutil.which("psmux") is None, reason="psmux not installed")
+@pytest.mark.parametrize(
+    ("ending", "wrapped"),
+    [("0", True), ("3", True), ("kill-program", True), ("kill-pane", True), ("0", False)],
+    ids=["status-0", "status-3", "program-killed", "pane-killed", "no-wrapper"],
+)
+async def test_real_psmux_exit_status_is_the_programs_own_or_unknown(
+    tmp_path: Path, ending: str, wrapped: bool
+) -> None:
+    pid_path = tmp_path / "pid"
+    killed = ending.startswith("kill")
+    instance = PsmuxTerminalInstance(
+        name="ending",
+        session_key=ending,
+        socket_path=tmp_path / "sock",
+        private_dir=tmp_path,
+        command=sys.executable,
+        args=["-I", "-c", _ENDING_PROGRAM, str(pid_path), "wait" if killed else ending],
+        env_unset=["OMNIGENT_PROBE_UNSET"] if wrapped else [],
+        keep_alive_after_exit=True,
+    )
+    try:
+        await instance.launch(cwd=tmp_path)
+        if killed:
+            for _ in range(_PANE_OUTPUT_POLLS):
+                if pid_path.exists() and pid_path.read_text():
+                    break
+                await asyncio.sleep(0.1)
+            pid = int(pid_path.read_text())
+            if ending == "kill-pane":
+                pid = int(
+                    await instance._tmux_output(
+                        "list-panes", "-t", instance.tmux_target, "-F", "#{pane_pid}"
+                    )
+                )
+            psutil.Process(pid).kill()
+        for _ in range(_PANE_OUTPUT_POLLS):
+            if not await instance.is_alive():
+                break
+            await asyncio.sleep(0.1)
+        assert await instance.is_alive() is False
+        await instance._refresh_exit_status()
+        status = instance.last_exit_status()
+        if ending == "kill-program":
+            assert status is not None
+            assert status != 0
+        elif ending == "kill-pane" or not wrapped:
+            assert status is None
+        else:
+            assert status == int(ending)
+    finally:
+        await instance.close()
+
+
+@pytest.mark.parametrize(
+    ("record", "fields", "expected"),
+    [
+        ("0", "1|0|0", 0),
+        ("3", "1|0|0", 3),
+        ("3221225786", "1 0", 3221225786),
+        ("0", "0|0|0", None),
+        (None, "1|0|0", None),
+        ("", "1|0|0", None),
+        ("not a number", "1|0|0", None),
+    ],
+)
+def test_psmux_exit_status_is_only_the_wrappers_record_of_a_dead_pane(
+    tmp_path: Path, record: str | None, fields: str, expected: int | None
+) -> None:
+    instance = PsmuxTerminalInstance(
+        name="probe", session_key="s", socket_path=tmp_path / "sock", private_dir=tmp_path
+    )
+    if record is not None:
+        (tmp_path / "exit-status").write_text(record, encoding="ascii")
+    assert instance._exit_status_is_pending(fields) is False
+    assert instance.last_exit_status() == expected
+
+
+async def test_psmux_launch_drops_the_record_of_an_earlier_program(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    (tmp_path / "exit-status").write_text("0", encoding="ascii")
+    instance = PsmuxTerminalInstance(
+        name="probe",
+        session_key="s",
+        socket_path=tmp_path / "sock",
+        private_dir=tmp_path,
+        command=sys.executable,
+    )
+    process = SimpleNamespace(returncode=0, communicate=AsyncMock(return_value=(b"", b"")))
+    monkeypatch.setattr(
+        psmux_module,
+        "asyncio",
+        SimpleNamespace(
+            create_subprocess_exec=AsyncMock(return_value=process), subprocess=asyncio.subprocess
+        ),
+    )
+    await instance.launch(cwd=tmp_path)
+    assert not (tmp_path / "exit-status").exists()
 
 
 async def test_psmux_launch_resolves_native_claude_before_spawning(
