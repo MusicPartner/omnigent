@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from types import MappingProxyType
 from typing import Any
 
@@ -33,6 +33,14 @@ class _Source:
         self.id = source_id
         self.route = route
         self.requests: list[RouteRequest] = []
+
+    def merged_labels(
+        self, _known: Mapping[str, str], new: Mapping[str, str]
+    ) -> Mapping[str, str]:
+        return new
+
+    async def labels_at_turn(self, labels: Mapping[str, str], *_: object) -> Mapping[str, str]:
+        return labels
 
     async def prepare(self, request: RouteRequest) -> PreparedRoute | None:
         self.requests.append(request)
@@ -242,8 +250,8 @@ async def test_a_turn_asks_again_for_a_route_that_was_refused_at_init(
     await launch_contributions.prepare_session("s1", "copilot")
 
     source.route = answered = PreparedRoute("a", "copilot")
-    await launch_contributions.session_route_ready("s1", "copilot", None)
-    await launch_contributions.session_route_ready("s1", "copilot", None)
+    await launch_contributions.session_route_ready("s1", "copilot", None, {})
+    await launch_contributions.session_route_ready("s1", "copilot", None, {})
 
     assert launch_contributions._sessions["s1"].route is answered
     assert len(source.requests) == 2  # a delivered route is kept

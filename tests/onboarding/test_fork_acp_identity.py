@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from omnigent._fork import patches
+from omnigent._fork import acp_identity, patches
 from omnigent._fork.acp_identity import FORMER_IDS, former_ids
 from omnigent.acp_builtin_agents import builtin_acp_harness
 from omnigent.host import frames
@@ -264,3 +264,10 @@ def test_the_hello_names_former_ids_and_an_older_host_names_none(host: Path) -> 
     )
     decoded = frames.decode_host_frame(frames.encode_host_frame(hello))
     assert getattr(decoded, FORMER_IDS) == {}
+
+
+def test_wrapping_the_reader_again_does_not_change_the_installed_one() -> None:
+    """The patch guards call every factory once more, with upstream's own function."""
+    acp_identity._agents(lambda _config=None: [], acp_auth)
+
+    assert former_ids(_config(("CoPilot ACP", "copilot --acp"))) == {"copilot-acp": BUILT_IN}

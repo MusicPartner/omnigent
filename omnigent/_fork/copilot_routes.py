@@ -165,7 +165,7 @@ def acp_spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
         if start is None:
             raise CopilotProviderError(
                 "This session uses the project's Copilot connection, which its agent can't use. "
-                "Start a new session with this agent."
+                "Start a new session with another agent."
             )
         program = executor._argv[0]
         if os.path.dirname(program) and not os.path.isabs(program):
@@ -177,8 +177,8 @@ def acp_spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
         if flag := refused_copilot_option(start[1]):
             raise CopilotProviderError(
                 f"Copilot ACP was not started: its option {flag} could bypass the project's "
-                "connection. Remove the option from this agent in ~/.omnigent/config.yaml on "
-                "its host, then try again."
+                "connection. Remove the option where the agent's command is set, in the agent "
+                "itself or in ~/.omnigent/config.yaml on its host, then try again."
             )
         remove_env_prefix(env, _CLI_PROVIDER_PREFIX)
         remove_env_names(env, [_CLI_PROVIDERS_CONFIG])

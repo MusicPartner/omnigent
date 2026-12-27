@@ -193,6 +193,8 @@ ENFORCED = {"connections": {"copilot": {**MANAGED, "enforce": True}}}
         ["-n", "my session", "-i", "Fix the bug", "--mode=plan", "--no-auto-update"],
         ["-sC", "docs", "-nCat", "--no-remote", "--yolo", "-"],
         ["--name=x", "--", "--connect"],
+        # What follows an option that needs a value is that value.
+        ["-p", "-1", "--name", "-x", "-sn", "-y", "-i", "--connect"],
     ],
 )
 def test_an_enforced_connection_takes_the_options_that_stay_on_it(launch_args: list[str]) -> None:

@@ -159,7 +159,7 @@ def test_other_family_and_no_project_config_change_nothing() -> None:
 
 @pytest.mark.parametrize("existing", [["--profile", "mine"], ["-p", "mine"], ["--profile=mine"]])
 def test_enforce_refuses_launch_args_that_pick_another_codex_profile(existing: list[str]) -> None:
-    with pytest.raises(ProjectConnectionError, match="would bypass it"):
+    with pytest.raises(ProjectConnectionError, match="could bypass it"):
         require_applicable_connection(
             project_config=CODEX, harness="codex-native", executor_auth=None, launch_args=existing
         )
