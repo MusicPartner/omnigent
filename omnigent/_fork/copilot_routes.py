@@ -164,15 +164,15 @@ def acp_spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
         start = builtin_started_by(executor._config.command)
         if start is None:
             raise CopilotProviderError(
-                "This session uses the project's Copilot connection, which its agent can't use. "
+                "This session uses the project's model connection, which its agent can't use. "
                 "Start a new session with another agent."
             )
         program = executor._argv[0]
         if os.path.dirname(program) and not os.path.isabs(program):
             raise CopilotProviderError(
-                f"Copilot was not started: its command names {program}, which is looked up in the "
-                "workspace, so a file there would get the key of the project's connection. Use "
-                "copilot or its full path in the agent's command."
+                f"Copilot ACP was not started: its command names {program}, which is looked up in "
+                "the workspace, so a file there would get the key of the project's connection. "
+                "Use copilot or its full path in the agent's command."
             )
         if flag := refused_copilot_option(start[1]):
             raise CopilotProviderError(

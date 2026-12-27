@@ -14,7 +14,7 @@ from .pi_windows_auth import run_auth_command_windows
 from .windows_static_key import env_var_name
 
 GATEWAY_UNSUPPORTED = (
-    "Copilot through the Databricks AI Gateway is not supported on Windows; "
+    "GitHub Copilot through the Databricks AI Gateway is not supported on Windows; "
     "sign in to GitHub Copilot or use a project connection"
 )
 _ENV_GATEWAY = "HARNESS_COPILOT_GATEWAY"
