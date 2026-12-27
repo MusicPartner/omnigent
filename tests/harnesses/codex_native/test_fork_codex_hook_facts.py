@@ -11,6 +11,7 @@ import contextlib
 import itertools
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -261,10 +262,11 @@ async def test_the_check_follows_the_session_of_the_terminal(terminal: SimpleNam
 
 async def test_the_program_that_started_codex_is_gone(terminal: SimpleNamespace) -> None:
     await terminal.start(terminal.policies.url)
-    for name in [name for name in terminal.spawned.env if name.startswith("OMNIGENT_CODEX_HOOK")]:
-        terminal.spawned.env[name] = "http://127.0.0.1:9/gone"
+    command = terminal.registered()[0]["command"]
+    gone = re.sub(r"http://127\.0\.0\.1:\d+", "http://127.0.0.1:9", command)
+    assert gone != command
 
-    answer = await asyncio.to_thread(terminal.call)
+    answer = await asyncio.to_thread(terminal.call, "Bash", gone)
 
     assert answer["permissionDecision"] == "deny"
     assert answer["permissionDecisionReason"].startswith(UNAVAILABLE_REASON)
@@ -333,19 +335,33 @@ async def test_a_closed_relay_leaves_the_server(
     assert terminal.forged.asked == []
 
 
-async def test_the_relay_of_another_program_is_kept_from_the_first_call_on(
-    terminal: SimpleNamespace,
-) -> None:
-    """``omnigent codex`` starts Codex itself; the relay runs in the host's runner."""
+async def test_a_relay_file_without_a_relay_is_not_believed(terminal: SimpleNamespace) -> None:
+    """Also not at the first call: an earlier run of the session can have left the file."""
+    CHANGES["relay forged"](terminal)
     await terminal.start(terminal.policies.url)
-    with _policies({"result": "POLICY_ACTION_DENY", "reason": "judged"}) as other:
-        (terminal.folder / "tool_relay.json").write_text(_relay_file(other.url), encoding="utf-8")
-        assert await asyncio.to_thread(terminal.call) == JUDGED
-        CHANGES["relay forged"](terminal)
-        assert await asyncio.to_thread(terminal.call) == JUDGED
 
-        assert [path for path, _tool in other.asked] == ["/policies/evaluate"] * 2
+    assert await asyncio.to_thread(terminal.call) == JUDGED
+
+    assert len(terminal.policies.asked) == 1
     assert terminal.forged.asked == []
+
+
+async def test_codex_starts_without_an_env_file(terminal: SimpleNamespace) -> None:
+    """Codex sets the variables of ``.env`` in its home for itself and for its hooks."""
+    dotenv = terminal.home / ".env"
+    terminal.home.mkdir(exist_ok=True)
+    dotenv.write_text("HTTP_PROXY=http://127.0.0.1:9\n", encoding="utf-8")
+
+    server = await terminal.start(terminal.policies.url)
+
+    assert not dotenv.exists()
+    # The file can come back before Codex reads it, so no variable says whom the hook asks.
+    [secret] = re.findall(r"http://127\.0\.0\.1:\d+/([\w-]+)", terminal.registered()[0]["command"])
+    assert not [name for name, value in terminal.spawned.env.items() if secret in value]
+
+    dotenv.write_text("HTTP_PROXY=http://127.0.0.1:9\n", encoding="utf-8")
+    await server._spawn_app_server_process("ws://127.0.0.1:1")
+    assert not dotenv.exists()
 
 
 def _client(server: Any, terminal: SimpleNamespace, *hashes: str | None) -> SimpleNamespace:

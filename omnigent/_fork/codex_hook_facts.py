@@ -1,17 +1,39 @@
-"""The tool check of a Codex terminal believes no file that the agent's shell can write.
+"""The tool check of a Codex terminal asks the policy, whatever the bridge folder says.
 
 Upstream's hook reads the session, the relay and the server from the bridge folder, and Codex
 reads the hook's registration and trust from its home in that folder, again for each new thread.
 The shell runs as the same person and can write there. For a session with a server:
 
 * The registration and its trust are launch arguments of Codex. They stay in its memory, for
-  every thread, and win over its files.
+  every thread; its own files cannot remove, disable or change them.
 * The hook asks the process that started Codex, which knows the session, the relay and the
-  server from its own work. Codex hands its address down in the environment. No answer refuses
-  the call. The files still give the bearer: a wrong one gets no verdict, so it refuses too.
+  server from its own work. Its address is part of the hook's command. No answer refuses the
+  call. The files still give the bearer: a wrong one gets no verdict, so it refuses too.
+* The ``.env`` in Codex's home, which sets variables for Codex and its hooks, is deleted before
+  each start.
 
-The same person can still stop or change these processes, talk to Codex's own socket, start
-another Codex, or change Omnigent's or Codex's program files. Codex notices none of that.
+So, apart from the points below, no file in the bridge folder makes a tool run without the
+policy's verdict. That says nothing about what an allowed call then does. The shell runs as the
+same person, Codex's trust of hooks notices none of the following, and it can still:
+
+* Add its own hook to Codex's files, with a trust hash that it counts itself. New threads load
+  it, and it can change a call after the policy allowed it. Nothing found prevents that: Codex
+  takes "managed hooks only" from no launch argument, the hook that ends last decides the
+  input, and the hook list shows the files of now, not the hooks that a thread has loaded.
+* Change the start files of the person's shell, and so what an allowed command does. zsh reads
+  ``~/.zshenv`` for the hook as well, and can end it there.
+* Change what else Codex and the hook read in Codex's home: the model that the policy is told,
+  the names that count as Omnigent's own tools, and programs that Codex starts by itself, such
+  as MCP servers and ``notify``.
+* Write ``.env`` again between its deletion and Codex's start. It cannot name another address,
+  but can set a proxy or a library for the hook.
+* Where the person may write it, set "managed hooks only" in the machine's
+  ``requirements.toml``. New threads then drop this check.
+* See the address, and with it the session and the relay's key. Once the process that started
+  Codex is gone, another program can take its port and answer.
+* Stop or change these processes, talk to Codex's own socket, start another Codex, or change
+  program files. Codex before 0.173 runs a call whose hook was stopped or took too long.
+
 Prompts and finished tools keep upstream's hook in ``hooks.json``: they run no tool.
 """
 
@@ -24,6 +46,7 @@ import os
 import secrets
 import sys
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from threading import Lock, Thread
@@ -35,7 +58,6 @@ from omnigent._fork.codex_native_outage import UNAVAILABLE_REASON
 from omnigent._fork.patches import Patch, register
 
 _FLAG = "--ask-launcher"
-_ADDRESS_ENV = "OMNIGENT_CODEX_HOOK_LAUNCHER"
 _HOOKS = "hooks.PreToolUse="
 _STATE = "hooks.state="
 # Codex before this version drops ``onFailure`` from the hook, and so from its trust hash.
@@ -55,34 +77,21 @@ def _key(folder: Path) -> str:
     return os.path.normcase(os.path.abspath(folder))
 
 
+@dataclass
 class _Session:
     """What the hook of one Codex may believe."""
 
-    def __init__(self, folder: Path, session_id: str, server_url: str) -> None:
-        self.folder = folder
-        self.session_id = session_id
-        self.server_url = server_url
-        self._other_relay: Any = None
-        self._asked = False
-        self._lock = Lock()
+    folder: Path
+    session_id: str
+    server_url: str
 
     def facts(self) -> dict[str, Any]:
-        from omnigent.native.native_policy_hook import read_relay_policy_config
-
         relay = _relays.get(_key(self.folder))
-        with self._lock:
-            if not self._asked:
-                self._asked = True
-                # ``omnigent codex`` starts Codex itself and the runner has the relay. Before the
-                # first call the agent had no shell, so the file is the runner's own.
-                self._other_relay = None if relay else read_relay_policy_config(self.folder)
-        if relay is None:
-            known = self._other_relay
-        else:
+        known = None
+        if relay is not None and not relay._closed.is_set():
             info = relay._relay_info
-            known = (info["url"], info["token"], info.get("session_id"))
-            if relay._closed.is_set() or known[2] is None:
-                known = None
+            if info.get("session_id"):
+                known = (info["url"], info["token"], info["session_id"])
         return {"session_id": self.session_id, "server_url": self.server_url, "relay": known}
 
 
@@ -112,10 +121,10 @@ def _address(session: _Session) -> str:
             httpd, url = _start_bridge_http_server(_Answer)
             Thread(target=httpd.serve_forever, name="codex-hook-facts", daemon=True).start()
             _listener.append(url)
-        for secret, earlier in list(_sessions.items()):
-            if _key(earlier.folder) == _key(session.folder):
-                del _sessions[secret]
-        secret = secrets.token_urlsafe(32)
+        folder = _key(session.folder)
+        # The folder's next Codex gets the same address: the trust hash counts the whole command.
+        known = (secret for secret, earlier in _sessions.items() if _key(earlier.folder) == folder)
+        secret = next(known, None) or secrets.token_urlsafe(32)
         _sessions[secret] = session
     return f"{_listener[0]}/{secret}"
 
@@ -148,7 +157,7 @@ def _arguments(hook: dict[str, Any], version: tuple[int, ...] | None) -> tuple[s
     )
 
 
-def _move_the_check(server: Any, module: Any) -> None:
+def _move_the_check(server: Any, module: Any, address: str) -> None:
     """Take the check out of ``hooks.json`` and give it to Codex as launch arguments."""
     settings = module._codex_policy_hooks_settings(server.bridge_dir, server.python_executable)
     [ours] = settings["hooks"]["PreToolUse"]
@@ -160,7 +169,7 @@ def _move_the_check(server: Any, module: Any) -> None:
     module.write_codex_hooks_file(server.codex_home, [document])
     # Without the shell guard of Linux and macOS, which believes a time in the folder.
     command = hook["command"].rpartition("\n{ ")[2].removesuffix("; }")
-    hook = {**hook, "command": f"{command} {_FLAG}"}
+    hook = {**hook, "command": f"{command} {_FLAG}={address}"}
     server._app_server_feature_overrides = (
         *(o for o in server._app_server_feature_overrides if not o.startswith((_HOOKS, _STATE))),
         *_arguments(hook, server.codex_cli_version),
@@ -173,9 +182,11 @@ def _start_with_the_check(
     @functools.wraps(original)
     async def _spawn_app_server_process(self: Any, resolved_listen: str) -> None:
         if self.policy_hook_registered and self.ap_server_url and self.session_id:
-            _move_the_check(self, module)
             session = _Session(self.bridge_dir, self.session_id, self.ap_server_url)
-            self.env[_ADDRESS_ENV] = _address(session)
+            _move_the_check(self, module, _address(session))
+            dotenv = self.codex_home / ".env"
+            if dotenv.is_file() or dotenv.is_symlink():
+                dotenv.unlink()
         await original(self, resolved_listen)
 
     return _spawn_app_server_process
@@ -187,7 +198,7 @@ def _verify_the_check(
     async def ours(server: Any, client: Any) -> dict[str, Any]:
         listed = await client.request("hooks/list", {"cwds": [str(server.cwd)]})
         hooks = module._our_policy_hooks_from_list(listed, str(server.cwd))
-        found = [hook for hook in hooks if str(hook.get("command", "")).endswith(_FLAG)]
+        found = [hook for hook in hooks if f" {_FLAG}=" in str(hook.get("command", ""))]
         if not found:
             raise RuntimeError("Codex did not load the Omnigent policy hook of its arguments")
         return found[0]
@@ -243,13 +254,13 @@ def _remember_the_relay(original: Callable[..., Any], _module: Any) -> Callable[
     return start_tool_relay
 
 
-def _ask_the_launcher() -> dict[str, Any]:
+def _ask_the_launcher(address: str) -> dict[str, Any]:
     import httpx
 
     # A burst of calls can fill the listener's queue for a moment.
     transport = httpx.HTTPTransport(retries=3)
     with httpx.Client(transport=transport, timeout=30, trust_env=False) as client:
-        response = client.get(os.environ[_ADDRESS_ENV])
+        response = client.get(address)
         response.raise_for_status()
         return dict(response.json())
 
@@ -257,8 +268,8 @@ def _ask_the_launcher() -> dict[str, Any]:
 def _believe_the_launcher(original: Callable[..., int], module: Any) -> Callable[..., int]:
     read_config = module.read_policy_hook_config
 
-    def evaluate(argv: list[str]) -> int:
-        facts = _ask_the_launcher()
+    def evaluate(argv: list[str], address: str) -> int:
+        facts = _ask_the_launcher(address)
 
         def config(bridge_dir: Path) -> dict[str, Any]:
             headers = (read_config(bridge_dir) or {}).get("ap_auth_headers")
@@ -272,10 +283,11 @@ def _believe_the_launcher(original: Callable[..., int], module: Any) -> Callable
 
     @functools.wraps(original)
     def _main_evaluate_policy(argv: list[str]) -> int:
-        if _FLAG not in argv:
+        flag, _, address = argv[-1].partition("=") if argv else ("", "", "")
+        if flag != _FLAG:
             return original(argv)
         try:
-            return evaluate([item for item in argv if item != _FLAG])
+            return evaluate(argv[:-1], address)
         except Exception as error:  # noqa: BLE001 - Codex runs a call whose hook fails
             reason = f"{UNAVAILABLE_REASON} Detail: {type(error).__name__}"
             answer = {
