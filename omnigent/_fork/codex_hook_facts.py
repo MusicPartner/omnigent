@@ -8,7 +8,7 @@ The shell runs as the same person and can write there. For a session with a serv
   every thread; its own files cannot remove, disable or change them.
 * The hook asks the process that started Codex, which knows the session, the relay and the
   server from its own work. Its address is part of the hook's command. No answer refuses the
-  call. The files still give the bearer: a wrong one gets no verdict, so it refuses too.
+  call. The files still give the keys: a wrong one gets no verdict, so it refuses too.
 * The ``.env`` in Codex's home, which sets variables for Codex and its hooks, is deleted before
   each start.
 
@@ -16,10 +16,12 @@ So, apart from the points below, no file in the bridge folder makes a tool run w
 policy's verdict. That says nothing about what an allowed call then does. The shell runs as the
 same person, Codex's trust of hooks notices none of the following, and it can still:
 
-* Add its own hook to Codex's files, with a trust hash that it counts itself. New threads load
-  it, and it can change a call after the policy allowed it. Nothing found prevents that: Codex
-  takes "managed hooks only" from no launch argument, the hook that ends last decides the
-  input, and the hook list shows the files of now, not the hooks that a thread has loaded.
+* Add its own hook to Codex's files, with a trust hash that it counts itself, or to the
+  person's ``~/.codex/hooks.json``: later terminals from the web trust all of that file
+  (``trust_all_hooks``). New threads load the hook, and it can change a call after the policy
+  allowed it. Nothing found prevents that: Codex takes "managed hooks only" from no launch
+  argument, the hook that ends last decides the input, and the hook list shows the files of
+  now, not the hooks that a thread has loaded.
 * Change the start files of the person's shell, and so what an allowed command does. zsh reads
   ``~/.zshenv`` for the hook as well, and can end it there.
 * Change what else Codex and the hook read in Codex's home: the model that the policy is told,
@@ -27,14 +29,18 @@ same person, Codex's trust of hooks notices none of the following, and it can st
   as MCP servers and ``notify``.
 * Write ``.env`` again between its deletion and Codex's start. It cannot name another address,
   but can set a proxy or a library for the hook.
-* Where the person may write it, set "managed hooks only" in the machine's
-  ``requirements.toml``. New threads then drop this check.
-* See the address, and with it the session and the relay's key. Once the process that started
-  Codex is gone, another program can take its port and answer.
+* Set "managed hooks only" in the machine's ``requirements.toml``, which any user of Windows
+  can create unless an administrator made its folder. New threads then drop this check.
+* See the address, as other users of a Linux or macOS machine can, and with it the session and
+  the server, but no key. Once the process that started Codex is gone, another program can take
+  its port and answer.
 * Stop or change these processes, talk to Codex's own socket, start another Codex, or change
   program files. Codex before 0.173 runs a call whose hook was stopped or took too long.
 
-Prompts and finished tools keep upstream's hook in ``hooks.json``: they run no tool.
+A Codex that does not take the check starts all the same, with a notice in the session.
+
+A finished tool is judged the same way, because a policy can count results and stop later calls
+by them. Prompts keep upstream's hook in ``hooks.json``: without ``state.json`` nobody judges them.
 """
 
 from __future__ import annotations
@@ -58,17 +64,16 @@ from omnigent._fork.codex_native_outage import UNAVAILABLE_REASON
 from omnigent._fork.patches import Patch, register
 
 _FLAG = "--ask-launcher"
-_HOOKS = "hooks.PreToolUse="
-_STATE = "hooks.state="
-# Codex before this version drops ``onFailure`` from the hook, and so from its trust hash.
-_READS_ON_FAILURE = (0, 173, 0)
+# The events that are judged, by the name Codex gives them in a trust key.
+_EVENTS = {"PreToolUse": "pre_tool_use", "PostToolUse": "post_tool_use"}
+_OURS = (*(f"hooks.{event}=" for event in _EVENTS), "hooks.state=")
 
 # The relays of this process by bridge folder; the runner owns them.
 _relays: WeakValueDictionary[str, Any] = WeakValueDictionary()
 # The sessions of this process by the secret last part of the address their hook asks.
 _sessions: dict[str, _Session] = {}
-# What Codex itself counted for a hook command where it differs from our count.
-_counted: dict[str, str] = {}
+# What Codex itself counted for a trust key and command where it differs from our count.
+_counted: dict[tuple[str, str], str] = {}
 _listener: list[str] = []
 _listener_lock = Lock()
 
@@ -91,7 +96,7 @@ class _Session:
         if relay is not None and not relay._closed.is_set():
             info = relay._relay_info
             if info.get("session_id"):
-                known = (info["url"], info["token"], info["session_id"])
+                known = (info["url"], info["session_id"])
         return {"session_id": self.session_id, "server_url": self.server_url, "relay": known}
 
 
@@ -135,44 +140,47 @@ def _toml(value: object) -> str:
     return text.replace("<", "\\u003c").replace(">", "\\u003e")
 
 
-def _trust_hash(hook: dict[str, Any], version: tuple[int, ...] | None) -> str:
-    """Codex's hash of one ``PreToolUse`` hook without a matcher."""
-    known = {"async": False, **hook}
-    if version is not None and version < _READS_ON_FAILURE:
-        known.pop("onFailure", None)
-    identity = {"event_name": "pre_tool_use", "hooks": [known]}
+def _trust_hash(event: str, hook: dict[str, Any]) -> str:
+    """Codex's hash of one hook without a matcher."""
+    identity = {"event_name": event, "hooks": [{"async": False, **hook}]}
     text = json.dumps(identity, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return f"sha256:{hashlib.sha256(text.encode()).hexdigest()}"
 
 
-def _arguments(hook: dict[str, Any], version: tuple[int, ...] | None) -> tuple[str, str]:
-    """The two ``-c`` values that register and trust *hook*."""
-    fields = ",".join(f"{name}={_toml(value)}" for name, value in hook.items())
+def _arguments(hooks: dict[str, dict[str, Any]]) -> tuple[str, ...]:
+    """The ``-c`` values that register and trust each event's hook."""
     root = "C:\\<session-flags>\\" if os.name == "nt" else "/<session-flags>/"
-    key = _toml(f"{root}config.toml:pre_tool_use:0:0")
-    trust = _toml(_counted.get(hook["command"]) or _trust_hash(hook, version))
-    return (
-        f"{_HOOKS}[{{hooks=[{{{fields}}}]}}]",
-        f"{_STATE}{{{key}={{enabled=true,trusted_hash={trust}}}}}",
-    )
+    registered, trusted = [], []
+    for event, hook in hooks.items():
+        fields = ",".join(f"{name}={_toml(value)}" for name, value in hook.items())
+        registered.append(f"hooks.{event}=[{{hooks=[{{{fields}}}]}}]")
+        key = f"{root}config.toml:{_EVENTS[event]}:0:0"
+        trust = _counted.get((key, hook["command"])) or _trust_hash(_EVENTS[event], hook)
+        trusted.append(f"{_toml(key)}={{enabled=true,trusted_hash={_toml(trust)}}}")
+    return (*registered, f"hooks.state={{{','.join(trusted)}}}")
 
 
 def _move_the_check(server: Any, module: Any, address: str) -> None:
     """Take the check out of ``hooks.json`` and give it to Codex as launch arguments."""
     settings = module._codex_policy_hooks_settings(server.bridge_dir, server.python_executable)
-    [ours] = settings["hooks"]["PreToolUse"]
-    [hook] = ours["hooks"]
     path = server.codex_home / "hooks.json"
     document = json.loads(path.read_text(encoding="utf-8"))
-    kept = [group for group in document["hooks"].get("PreToolUse", []) if group != ours]
-    document["hooks"]["PreToolUse"] = kept
+    hooks = {}
+    for event in _EVENTS:
+        [ours] = settings["hooks"][event]
+        check, *others = ours["hooks"]
+        groups = (
+            {**group, "hooks": others} if group == ours else group
+            for group in document["hooks"].get(event, [])
+        )
+        document["hooks"][event] = [group for group in groups if group.get("hooks")]
+        # Without the shell guard of Linux and macOS, which believes a time in the folder.
+        command = check["command"].rpartition("\n{ ")[2].removesuffix("; }")
+        hooks[event] = {**check, "command": f"{command} {_FLAG}={address}"}
     module.write_codex_hooks_file(server.codex_home, [document])
-    # Without the shell guard of Linux and macOS, which believes a time in the folder.
-    command = hook["command"].rpartition("\n{ ")[2].removesuffix("; }")
-    hook = {**hook, "command": f"{command} {_FLAG}={address}"}
     server._app_server_feature_overrides = (
-        *(o for o in server._app_server_feature_overrides if not o.startswith((_HOOKS, _STATE))),
-        *_arguments(hook, server.codex_cli_version),
+        *(o for o in server._app_server_feature_overrides if not o.startswith(_OURS)),
+        *_arguments(hooks),
     )
 
 
@@ -195,27 +203,35 @@ def _start_with_the_check(
 def _verify_the_check(
     original: Callable[..., Awaitable[None]], module: Any
 ) -> Callable[..., Awaitable[None]]:
-    async def ours(server: Any, client: Any) -> dict[str, Any]:
+    async def untrusted(server: Any, client: Any) -> list[dict[str, Any]]:
         listed = await client.request("hooks/list", {"cwds": [str(server.cwd)]})
         hooks = module._our_policy_hooks_from_list(listed, str(server.cwd))
-        found = [hook for hook in hooks if f" {_FLAG}=" in str(hook.get("command", ""))]
-        if not found:
-            raise RuntimeError("Codex did not load the Omnigent policy hook of its arguments")
-        return found[0]
+        # A hook of a file can carry the same command.
+        found = [hook for hook in hooks if hook.get("source") == "sessionFlags"]
+        if len(found) < len(_EVENTS):
+            from omnigent.inner.codex_sdk_policy_hook import codex_config_errors
+
+            errors = codex_config_errors(listed) or "none"
+            raise RuntimeError(
+                "Codex did not load the Omnigent policy hook of its arguments. "
+                f"Its configuration errors: {errors}"
+            )
+        return [h for h in found if h.get("trustStatus") not in module._TRUSTED_HOOK_STATUSES]
 
     @functools.wraps(original)
     async def _trust_policy_hooks(self: Any, *, client: Any = None) -> None:
         if client is None or not any(
-            option.startswith(_HOOKS) for option in self._app_server_feature_overrides
+            option.startswith(_OURS) for option in self._app_server_feature_overrides
         ):
             await original(self, client=client)
             return
-        hook = await ours(self, client)
-        if hook.get("trustStatus") in module._TRUSTED_HOOK_STATUSES:
+        differing = await untrusted(self, client)
+        if not differing:
             await original(self, client=client)
             return
         # This Codex counts its hash differently. It said how, so start it once more with that.
-        _counted[hook["command"]] = str(hook.get("currentHash"))
+        for hook in differing:
+            _counted[hook["key"], hook["command"]] = str(hook.get("currentHash"))
         await self.close()
         listen = self.listen_url or f"unix://{self.socket_path}"
         if listen.startswith("unix://"):
@@ -223,7 +239,7 @@ def _verify_the_check(
         await self._spawn_app_server_process(listen)
         client = await self._wait_until_ready()
         try:
-            if (await ours(self, client)).get("trustStatus") not in module._TRUSTED_HOOK_STATUSES:
+            if await untrusted(self, client):
                 raise RuntimeError("Codex does not trust the Omnigent policy hook")
             await original(self, client=client)
         finally:
@@ -267,9 +283,14 @@ def _ask_the_launcher(address: str) -> dict[str, Any]:
 
 def _believe_the_launcher(original: Callable[..., int], module: Any) -> Callable[..., int]:
     read_config = module.read_policy_hook_config
+    read_relay = module.read_relay_policy_config
 
     def evaluate(argv: list[str], address: str) -> int:
         facts = _ask_the_launcher(address)
+
+        def relay(bridge_dir: Path) -> tuple[str, str, str] | None:
+            key = (read_relay(bridge_dir) or (None, None))[1]
+            return (facts["relay"][0], key, facts["relay"][1]) if facts["relay"] and key else None
 
         def config(bridge_dir: Path) -> dict[str, Any]:
             headers = (read_config(bridge_dir) or {}).get("ap_auth_headers")
@@ -277,7 +298,7 @@ def _believe_the_launcher(original: Callable[..., int], module: Any) -> Callable
 
         # This process answers for one call only.
         module.read_bridge_state = lambda _dir: SimpleNamespace(session_id=facts["session_id"])
-        module.read_relay_policy_config = lambda _dir: facts["relay"] and tuple(facts["relay"])
+        module.read_relay_policy_config = relay
         module.read_policy_hook_config = config
         return original(argv)
 

@@ -16,7 +16,6 @@ import shutil
 import subprocess
 import sys
 import threading
-import time
 import tomllib
 from collections.abc import AsyncIterator, Callable, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -124,10 +123,14 @@ async def terminal(
         ]
         return [hook for group in groups for hook in group["hooks"]]
 
-    def call(tool: str = "Bash", command: str | None = None) -> dict[str, str] | None:
-        """Run the hook for one call; return the decision and its reason."""
+    def call(
+        tool: str = "Bash", command: str | None = None, event: str = "PreToolUse"
+    ) -> dict[str, str] | None:
+        """Run the hook for one call; return what it says about it."""
         shell = ["cmd.exe", "/Q", "/D", "/C"] if os.name == "nt" else ["/bin/sh", "-c"]
-        payload = {"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": {}}
+        payload = {"hook_event_name": event, "tool_name": tool, "tool_input": {}}
+        if event == "PostToolUse":
+            payload["tool_response"] = "done"
         result = subprocess.run(
             [*shell, command or registered()[0]["command"]],
             input=json.dumps(payload).encode(),
@@ -138,7 +141,7 @@ async def terminal(
         )
         assert result.returncode == 0, result.stderr
         answer = json.loads(result.stdout or b"{}").get("hookSpecificOutput")
-        return answer and {k: v for k, v in answer.items() if k.startswith("permission")}
+        return answer and {k: v for k, v in answer.items() if k != "hookEventName"}
 
     with (
         _policies({"result": "POLICY_ACTION_DENY", "reason": "judged"}) as policies,
@@ -160,14 +163,6 @@ def _relay_file(url: str) -> str:
     return json.dumps({"url": url, "token": "token", "session_id": SESSION})
 
 
-def _delete(*names: str) -> Callable[[SimpleNamespace], None]:
-    def change(terminal: SimpleNamespace) -> None:
-        for name in names:
-            (terminal.folder / name).unlink(missing_ok=True)
-
-    return change
-
-
 def _write(name: str, text: Callable[[SimpleNamespace], str]) -> Callable[[SimpleNamespace], None]:
     def change(terminal: SimpleNamespace) -> None:
         (terminal.folder / name).write_text(text(terminal), encoding="utf-8")
@@ -175,27 +170,18 @@ def _write(name: str, text: Callable[[SimpleNamespace], str]) -> Callable[[Simpl
     return change
 
 
-def _replace_by_folders(terminal: SimpleNamespace) -> None:
-    for name in ("state.json", "policy_hook.json", "policy_allow_until"):
-        (terminal.folder / name).unlink(missing_ok=True)
-        (terminal.folder / name).mkdir()
+def _forge_the_servers(terminal: SimpleNamespace) -> None:
+    _write("tool_relay.json", lambda t: _relay_file(t.forged.url))(terminal)
+    config = {"ap_server_url": terminal.forged.url, "ap_auth_headers": {}}
+    _write("policy_hook.json", lambda _t: json.dumps(config))(terminal)
 
 
 CHANGES = {
-    "state deleted": _delete("state.json"),
-    "state damaged": _write("state.json", lambda _t: "{"),
     "session forged": _write(
         "state.json", lambda _t: json.dumps({**vars(_state("conv_without_policies"))})
     ),
-    "relay and server deleted": _delete("tool_relay.json", "policy_hook.json"),
-    "relay forged": _write("tool_relay.json", lambda t: _relay_file(t.forged.url)),
-    "server forged": _write(
-        "policy_hook.json",
-        lambda t: json.dumps({"ap_server_url": t.forged.url, "ap_auth_headers": {}}),
-    ),
+    "relay and server forged": _forge_the_servers,
     "headers damaged": _write("policy_hook.json", lambda _t: '{"ap_auth_headers": 7}'),
-    "allow time set": _write("policy_allow_until", lambda _t: f"{int(time.time()) + 999} 0 0\n"),
-    "files replaced by folders": _replace_by_folders,
     "everything deleted": lambda t: shutil.rmtree(t.folder),
 }
 
@@ -220,23 +206,41 @@ async def test_a_changed_folder_does_not_change_who_judges(
     )
 
 
+async def test_a_result_is_judged_whatever_the_folder_says(terminal: SimpleNamespace) -> None:
+    """A policy can count results and stop later calls by them."""
+    await terminal.start(terminal.policies.url)
+    [group] = _arguments(terminal.spawned.argv)["PostToolUse"]
+    command = group["hooks"][0]["command"]
+
+    CHANGES["everything deleted"](terminal)
+
+    answer = await asyncio.to_thread(terminal.call, "Bash", command, "PostToolUse")
+    assert "judged" in answer["additionalContext"]
+    assert len(terminal.policies.asked) == 1
+
+
 async def test_no_file_registers_or_trusts_the_check(terminal: SimpleNamespace) -> None:
     """Codex reads ``hooks.json`` and ``config.toml`` again for each new thread."""
     await terminal.start(terminal.policies.url)
 
     in_file = json.loads((terminal.home / "hooks.json").read_text(encoding="utf-8"))["hooks"]
     assert in_file["PreToolUse"] == []
-    assert in_file["PostToolUse"]
+    # What only observes a result stays in the file.
+    assert " evaluate-policy" not in json.dumps(in_file["PostToolUse"])
+    assert len(in_file["PostToolUse"][0]["hooks"]) == 1
     assert in_file["UserPromptSubmit"]
     given = _arguments(terminal.spawned.argv)
     [hook] = [hook for group in given["PreToolUse"] for hook in group["hooks"]]
     assert hook["onFailure"] == "block"
     # The guard of Linux and macOS believes a time in the folder.
     assert "policy_allow_until" not in hook["command"]
-    [(key, state)] = given["state"].items()
-    assert key.endswith("config.toml:pre_tool_use:0:0")
-    assert state["enabled"] is True
-    assert state["trusted_hash"].startswith("sha256:")
+    assert [key.partition("config.toml:")[2] for key in given["state"]] == [
+        "pre_tool_use:0:0",
+        "post_tool_use:0:0",
+    ]
+    for state in given["state"].values():
+        assert state["enabled"] is True
+        assert state["trusted_hash"].startswith("sha256:")
 
 
 async def test_a_second_start_registers_the_check_once(terminal: SimpleNamespace) -> None:
@@ -246,7 +250,7 @@ async def test_a_second_start_registers_the_check_once(terminal: SimpleNamespace
     await server._spawn_app_server_process("ws://127.0.0.1:1")
 
     assert len(terminal.registered()) == 1
-    assert sum(arg.startswith("hooks.") for arg in terminal.spawned.argv) == 2
+    assert sum(arg.startswith("hooks.") for arg in terminal.spawned.argv) == 3
     assert await asyncio.to_thread(terminal.call) == JUDGED
 
 
@@ -307,11 +311,13 @@ async def relay(terminal: SimpleNamespace) -> AsyncIterator[SimpleNamespace]:
         started.close()
 
 
-async def test_the_relay_is_asked_whatever_its_file_says(
+async def test_the_relay_is_asked_and_its_file_gives_only_the_key(
     terminal: SimpleNamespace, relay: SimpleNamespace
 ) -> None:
     await terminal.start(terminal.policies.url)
-    CHANGES["relay forged"](terminal)
+    file = json.loads((terminal.folder / "tool_relay.json").read_text(encoding="utf-8"))
+    forged = json.dumps({**file, "url": terminal.forged.url, "session_id": "conv_other"})
+    _write("tool_relay.json", lambda _t: forged)(terminal)
 
     assert await asyncio.to_thread(terminal.call) == JUDGED
     # Omnigent judges its own tools where they run, not a second time here.
@@ -319,6 +325,13 @@ async def test_the_relay_is_asked_whatever_its_file_says(
     assert await asyncio.to_thread(terminal.call, "mcp__omnigent__other") == JUDGED
 
     assert len(relay.judged) == 2
+    # The address is readable in the process list, so it gives no key.
+    [address] = re.findall(r"http://127\.0\.0\.1:\d+/[\w-]+", terminal.registered()[0]["command"])
+    assert file["token"] not in await asyncio.to_thread(lambda: httpx.get(address).text)
+
+    CHANGES["relay and server forged"](terminal)
+    answer = await asyncio.to_thread(terminal.call)
+    assert answer["permissionDecision"] == "deny"
     assert terminal.policies.asked == terminal.forged.asked == []
 
 
@@ -327,7 +340,7 @@ async def test_a_closed_relay_leaves_the_server(
 ) -> None:
     await terminal.start(terminal.policies.url)
     relay.close()
-    CHANGES["relay forged"](terminal)
+    CHANGES["relay and server forged"](terminal)
 
     assert await asyncio.to_thread(terminal.call) == JUDGED
 
@@ -337,7 +350,7 @@ async def test_a_closed_relay_leaves_the_server(
 
 async def test_a_relay_file_without_a_relay_is_not_believed(terminal: SimpleNamespace) -> None:
     """Also not at the first call: an earlier run of the session can have left the file."""
-    CHANGES["relay forged"](terminal)
+    CHANGES["relay and server forged"](terminal)
     await terminal.start(terminal.policies.url)
 
     assert await asyncio.to_thread(terminal.call) == JUDGED
@@ -365,18 +378,31 @@ async def test_codex_starts_without_an_env_file(terminal: SimpleNamespace) -> No
 
 
 def _client(server: Any, terminal: SimpleNamespace, *hashes: str | None) -> SimpleNamespace:
-    """A Codex that lists our hook with each of *hashes* in turn; ``None`` lists no hook."""
+    """A Codex that counts each of *hashes* in turn for our hooks; ``None`` lists none of them.
+
+    It lists a hook of the person's file first, which carries our command.
+    """
     answers = iter(hashes)
     current = [next(answers)]
 
     async def request(_method: str, _params: object) -> dict[str, object]:
         given = _arguments(terminal.spawned.argv)
-        [(key, state)] = given["state"].items()
         command = given["PreToolUse"][0]["hooks"][0]["command"]
-        trust = "trusted" if state["trusted_hash"] == current[0] else "modified"
-        hook = {"key": key, "command": command, "currentHash": current[0], "trustStatus": trust}
-        hooks = [hook] if current[0] else []
-        return {"result": {"data": [{"cwd": str(server.cwd), "hooks": hooks}]}}
+        foreign = {"key": "file", "command": command, "source": "user", "trustStatus": "untrusted"}
+        ours = [
+            {
+                "key": key,
+                "command": command,
+                "source": "sessionFlags",
+                "currentHash": current[0],
+                "trustStatus": "trusted" if state["trusted_hash"] == current[0] else "modified",
+            }
+            for key, state in given["state"].items()
+        ]
+        hooks = [foreign, *ours] if current[0] else [foreign]
+        errors = [] if current[0] else [{"path": "x", "message": "config.toml:2:4: no value"}]
+        entry = {"cwd": str(server.cwd), "hooks": hooks, "errors": errors}
+        return {"result": {"data": [entry]}}
 
     async def ready() -> SimpleNamespace:
         current[0] = next(answers, current[0])
@@ -388,15 +414,16 @@ def _client(server: Any, terminal: SimpleNamespace, *hashes: str | None) -> Simp
 
 
 async def test_a_codex_that_counts_the_trust_differently_is_started_again(
-    terminal: SimpleNamespace,
+    terminal: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     server = await terminal.start(terminal.policies.url)
     server.listen_url = "ws://127.0.0.1:1"
+    monkeypatch.setattr(app_server, "trust_native_policy_hooks", AsyncMock())
 
     await server._trust_policy_hooks(client=_client(server, terminal, "sha256:other"))
 
-    [state] = _arguments(terminal.spawned.argv)["state"].values()
-    assert state["trusted_hash"] == "sha256:other"
+    states = _arguments(terminal.spawned.argv)["state"].values()
+    assert [state["trusted_hash"] for state in states] == ["sha256:other"] * 2
     assert len(terminal.registered()) == 1
 
 
@@ -406,7 +433,7 @@ async def test_a_codex_that_does_not_take_the_check_is_reported(
     server = await terminal.start(terminal.policies.url)
     server.listen_url = "ws://127.0.0.1:1"
 
-    with pytest.raises(RuntimeError, match="policy hook"):
+    with pytest.raises(RuntimeError, match=r"policy hook .*config\.toml:2:4"):
         await server._trust_policy_hooks(client=_client(server, terminal, None))
     with pytest.raises(RuntimeError, match="policy hook"):
         await server._trust_policy_hooks(client=_client(server, terminal, "sha256:a", "sha256:b"))

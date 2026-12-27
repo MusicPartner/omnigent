@@ -146,10 +146,14 @@ def test_the_hook_denies_when_no_gate_answers(
     assert "unreachable" in decision[1]
 
 
-def test_a_network_isolated_worker_gets_no_hook(tmp_path: Path) -> None:
+def test_a_sandbox_without_network_starts_only_without_codexs_own_tools(tmp_path: Path) -> None:
+    """An agent file can ask for this sandbox, and the hook cannot reach the gate from it."""
     gate = CodexPolicyGate(_Owner("POLICY_ACTION_DENY"))
     isolated = SimpleNamespace(sandboxed=True, allow_network=False)
 
+    with pytest.raises(RuntimeError, match="sandbox without network"):
+        gate.register(tmp_path, isolated)  # type: ignore[arg-type]
+    gate.own_tools = False
     gate.register(tmp_path, isolated)  # type: ignore[arg-type]
 
     assert not gate.registered
@@ -169,7 +173,8 @@ def _hooks_list(cwd: str, status: str | None) -> dict[str, object]:
             }
         ]
     )
-    return {"result": {"data": [{"cwd": cwd, "hooks": hooks}]}}
+    errors = [] if hooks else [{"path": cwd, "message": "config.toml:2:4: key with no value"}]
+    return {"result": {"data": [{"cwd": cwd, "hooks": hooks, "errors": errors}]}}
 
 
 @pytest.mark.parametrize(
@@ -177,7 +182,7 @@ def _hooks_list(cwd: str, status: str | None) -> dict[str, object]:
     [
         (["untrusted", "trusted"], None),
         (["untrusted", "untrusted"], "still untrusted"),
-        ([None], "not discovered"),
+        ([None], "config.toml:2:4: key with no value"),
     ],
 )
 def test_the_policy_hook_must_end_up_trusted(
