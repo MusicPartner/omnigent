@@ -35,17 +35,21 @@ def _update(session_update: str, **fields: object) -> None:
     _send(method="session/update", params={"sessionId": SESSION_ID, "update": update})
 
 
-def _allowed(call: dict[str, object]) -> bool:
-    """Ask the client for permission; only its explicit allow option counts as a yes."""
+def _allowed(call: dict[str, object]) -> tuple[bool, str]:
+    """Ask the client for permission; only its explicit allow option counts as a yes.
+
+    The second value is the reason the client gave with a no, if any.
+    """
     request_id = f"permission-{call['toolCallId']}"
     params = {"sessionId": SESSION_ID, "toolCall": call, "options": _OPTIONS}
     _send(id=request_id, method="session/request_permission", params=params)
     for line in sys.stdin:
         answer = json.loads(line)
         if answer.get("id") == request_id:
-            outcome = answer.get("result", {}).get("outcome", {})
-            return outcome.get("optionId") == "allow-once"
-    return False
+            result = answer.get("result", {})
+            reason = result.get("_meta", {}).get("ai.omnigent/policyFeedback", "")
+            return result.get("outcome", {}).get("optionId") == "allow-once", reason
+    return False, ""
 
 
 def _prompt(call_id: str, blocks: list[dict[str, str]], model: str, folder: Path) -> None:
@@ -58,14 +62,15 @@ def _prompt(call_id: str, blocks: list[dict[str, str]], model: str, folder: Path
         "rawInput": {"command": command},
     }
     _update("tool_call", status="pending", **call)
-    allowed = _allowed(call)
+    allowed, reason = _allowed(call)
     if allowed:
         with (folder / RAN_FILE).open("a", encoding="utf-8") as ran:
             ran.write(command + "\n")
     _update("tool_call_update", toolCallId=call_id, status="completed" if allowed else "failed")
     reply = (
         f"{'Allowed' if allowed else 'Refused'}: {command}\n"
-        f"Model: {model}\n"
+        + (f"Reason: {reason}\n" if reason else "")
+        + f"Model: {model}\n"
         f"Environment: {' '.join(sorted(os.environ))}"
     )
     _update("agent_message_chunk", content={"type": "text", "text": reply})

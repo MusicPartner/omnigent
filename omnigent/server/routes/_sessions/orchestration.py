@@ -12941,6 +12941,11 @@ async def _relay_runner_stream_once(
                     if evt_type == "response.elicitation_request":
                         # Only the server's ancestor mirrors may name a resolve target.
                         event = _untargeted_elicitation_event(event)
+                        # Fork seam: nobody can answer an unwatched automatic session's card.
+                        if await unattended.refuse_unwatched_question(
+                            session_id, event, conversation_store
+                        ):
+                            continue
                         session_stream.publish(session_id, event)
                         await asyncio.to_thread(
                             _publish_elicitation_request_to_ancestors,

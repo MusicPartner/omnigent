@@ -27,6 +27,7 @@ from fastapi.routing import APIRoute
 from starlette.datastructures import Headers
 from starlette.types import Message, Receive, Scope, Send
 
+from omnigent._fork import unattended
 from omnigent.cli_invocation import cli_invocation
 from omnigent.db.workspace_cache import WorkspaceScopedCache
 from omnigent.debug_logging import (
@@ -3253,6 +3254,11 @@ def register_events_routes(
                 params=elicit_params,
             )
             _mcp_elicit_payload = event.model_dump()
+            # Fork seam: nobody can answer an unwatched automatic session's card.
+            if await unattended.refuse_unwatched_question(
+                session_id, _mcp_elicit_payload, conversation_store, registers_later=True
+            ):
+                return {"queued": False, "elicitation_id": elicit_id}
             from omnigent.server.routes import sessions as _sessions_facade
 
             _sessions_facade.session_stream.publish(session_id, _mcp_elicit_payload)
