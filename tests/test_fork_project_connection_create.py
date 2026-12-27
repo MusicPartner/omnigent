@@ -187,7 +187,7 @@ async def test_scheduled_run_fails_when_the_feature_cannot_be_read() -> None:
     )
     deps = _fire_deps("project_connections")
     deps.app_state.feature_flags = SimpleNamespace(enabled=lambda _feature: 1 / 0)
-    with pytest.raises(fire._CannotLaunchScheduledFire, match="could not read") as raised:
+    with pytest.raises(fire._CannotLaunchScheduledFire, match="Run the task again") as raised:
         await launch_options(deps, task, **_fire_agent())
     assert raised.value.error_code == "project_connection_refused"
 

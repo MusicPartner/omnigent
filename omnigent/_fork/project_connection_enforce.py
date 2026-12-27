@@ -29,6 +29,7 @@ from omnigent._fork.project_connection_launch import server_enabled
 from omnigent._fork.project_connection_runner import server_may_have_connections
 from omnigent.project_connections import (
     ENFORCED_FAMILIES_LABEL_KEY,
+    ENFORCED_FAMILIES_UNREAD,
     MANAGED_CONNECTION_LABEL_KEY,
     PROJECT_CONNECTION_LABEL_KEY,
     ProjectConnectionError,
@@ -44,8 +45,6 @@ from omnigent.util.http_retry import wait_out_rate_limits
 
 _logger = logging.getLogger(__name__)
 _READ_TIMEOUT_S = 10.0
-#: The label's value when the server could not read the project.
-_UNREAD = "unknown"
 
 
 @dataclasses.dataclass
@@ -78,11 +77,15 @@ def _enforced_families(conversation: Any, project_store: Any, session_store: Any
         project_id = session_project_id(session_store, conversation)
         owner = connection_owner(session_store, conversation)
         project = project_store.get(project_id, user_id=owner) if project_id else None
-        connections = connections_from_config(project.config) if project is not None else {}
+        return _label_value(project.config if project is not None else {})
     except Exception:  # any store failure; the start then follows what the runner last knew
         _logger.warning("could not read the project of a starting session", exc_info=True)
-        return _UNREAD
-    return ",".join(family for family, found in connections.items() if found.enforce)
+        return ENFORCED_FAMILIES_UNREAD
+
+
+def _label_value(config: dict[str, Any]) -> str:
+    enforced = connections_from_config(config).items()
+    return ",".join(family for family, found in enforced if found.enforce)
 
 
 def wrap_session_init_payload_with_window(original: Any, _module: Any) -> Any:
@@ -115,7 +118,7 @@ def unread_project(family: str) -> ProjectConnectionError:
     return ProjectConnectionError(
         f"Omnigent could not read whether this session's project enforces a {family} "
         "connection, so the session was not started on the host's own login. Check this "
-        "host's connection to the server, then start the session again."
+        "host's connection to the server, then try again."
     )
 
 
@@ -135,10 +138,7 @@ def refuse_enforced_start(family: str, launch_args: Sequence[str], *, routed: bo
     """
     if not routed:
         raise without_enforced_connection(family)
-    try:
-        refuse_launch_arguments(family, launch_args)
-    except ProjectConnectionError as exc:
-        raise ProjectConnectionError(f"{exc} Start a new session without it.") from exc
+    refuse_launch_arguments(family, launch_args)
 
 
 async def project_enforces(
@@ -159,6 +159,27 @@ async def project_enforces(
     return binding is not None and binding.enforce
 
 
+async def read_enforced_families(
+    session: Mapping[str, Any], server_client: httpx.AsyncClient
+) -> str:
+    """The label's value for a session that a turn reads because no init brought it.
+
+    Like the init's, it names nothing for a project of somebody else.
+
+    :raises ProjectConnectionError: When the project cannot be read.
+    """
+    try:
+        return _label_value(await _project_config(server_client, session))
+    except _NotTheirs:
+        return ""
+    except (httpx.HTTPError, ValueError, ProjectConnectionError) as exc:
+        raise unread_project("Claude, Codex or Copilot") from exc
+
+
+class _NotTheirs(ValueError):
+    """The project or parent session is not the caller's own."""
+
+
 async def _project_config(
     server_client: httpx.AsyncClient, session: Mapping[str, Any]
 ) -> dict[str, Any]:
@@ -168,6 +189,8 @@ async def _project_config(
         response = await wait_out_rate_limits(
             lambda: server_client.get(path, timeout=_READ_TIMEOUT_S), budget_s=_READ_TIMEOUT_S
         )
+        if response.status_code == 404:
+            raise _NotTheirs(path)
         found = response.raise_for_status().json()
         if not isinstance(found, dict):
             raise ValueError(f"{path} did not answer with an object")
@@ -181,7 +204,9 @@ async def _project_config(
     project = await read(f"/v1/projects/{urllib.parse.quote(session['project_id'], safe='')}")
     config = project.get("config")
     # A project shared with the caller comes with an empty config, whatever it enforces.
-    if project.get("shared") or not isinstance(config, dict):
+    if project.get("shared"):
+        raise _NotTheirs("the project is shared")
+    if not isinstance(config, dict):
         raise ValueError("the project's config cannot be read")
     return config
 
@@ -244,7 +269,9 @@ def wrap_native_launch(family: str, original: Any, module: Any) -> Any:
             session = ctx.session_init.snapshot.model_dump()
             stamped = session["labels"].get(ENFORCED_FAMILIES_LABEL_KEY)
             if stamped is not None:
-                enforced = None if stamped == _UNREAD else family in stamped.split(",")
+                enforced = (
+                    None if stamped == ENFORCED_FAMILIES_UNREAD else family in stamped.split(",")
+                )
                 _check(family, ctx.session_id, session, enforced)
             else:  # the session left its project, or the server has the feature off
                 _last_known.pop((ctx.session_id, family), None)

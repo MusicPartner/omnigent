@@ -52,6 +52,16 @@ _COPILOT_OPTIONS = """
     --effort --no-remote --no-remote-export --no-sandbox --prefer-version --stdio --worktree
 """
 _COPILOT_LETTERS = "Chinpsvw"
+# Those that need a value, which is then the next argument, whatever it starts with.
+_COPILOT_VALUE_OPTIONS = """
+    --add-dir --add-github-mcp-tool --add-github-mcp-toolset --additional-mcp-config --agent
+    --attachment --auto-tier --choice --context --decision --disable-mcp-server
+    --dynamic-retrieval --effort --enable-mcp-server --extension-preload --extension-sdk-path
+    --interactive --log-dir --log-level --max-ai-credits --max-autopilot-continues
+    --mcp-github-auth --mode --model --name --output-format --plugin-dir --prefer-version --prompt
+    --reasoning-effort --stream --usage-output-file
+"""
+_COPILOT_VALUE_LETTERS = "Cinp"
 # The harness reads these to build its Databricks gateway or model provider transport.
 _TRANSPORT_ENVS = (
     "HARNESS_COPILOT_GATEWAY",
@@ -68,16 +78,24 @@ class CopilotProviderError(RuntimeError):
 
 def refused_copilot_option(args: Sequence[str]) -> str | None:
     """The first option in *args* that a session on a connection may not use, without its value."""
-    for arg in args:
+    rest = iter(args)
+    for arg in rest:
         if arg == "--":
             break
         if arg.startswith("--"):
             name = arg.partition("=")[0]
             if name not in _COPILOT_OPTIONS.split():
                 return name
+            needs_next = arg in _COPILOT_VALUE_OPTIONS.split()
         # ``-s`` takes no value, so the CLI reads ``-sr`` as ``-s -r``.
-        elif (short := re.match("-s*([^s])", arg)) and short[1] not in _COPILOT_LETTERS:
-            return f"-{short[1]}"
+        elif short := re.match("-s*([^s])", arg):
+            if short[1] not in _COPILOT_LETTERS:
+                return f"-{short[1]}"
+            needs_next = short[1] in _COPILOT_VALUE_LETTERS and short.end() == len(arg)
+        else:
+            continue
+        if needs_next:
+            next(rest, None)
     return None
 
 

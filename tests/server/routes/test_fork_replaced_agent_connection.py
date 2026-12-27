@@ -24,11 +24,11 @@ def _bundle(harness: str, **executor: Any) -> dict[str, Any]:
     return {"bundle": ("agent.tar.gz", content, "application/gzip")}
 
 
-async def _session(client: httpx.AsyncClient, project: str | None, harness: str) -> str:
+async def _session(client: httpx.AsyncClient, project: str | None, bundle: dict[str, Any]) -> str:
     created = await client.post(
         "/v1/sessions",
         data={"metadata": json.dumps({"project_id": project} if project else {})},
-        files=_bundle(harness),
+        files=bundle,
     )
     assert created.status_code == 201, created.text
     return created.json()["session_id"]
@@ -37,11 +37,17 @@ async def _session(client: httpx.AsyncClient, project: str | None, harness: str)
 @pytest.mark.parametrize(
     ("bound", "enforce", "before", "after", "refusal"),
     [
-        ("claude", True, "claude-sdk", "pi", "uses its project's claude connection"),
-        ("claude", False, "claude-sdk", "codex", "uses its project's claude connection"),
-        ("copilot", False, "acp:copilot-cli", "acp:other", "uses its project's copilot"),
-        ("claude", True, "pi", "claude-sdk", "enforces its claude connection"),
-        ("claude", True, "pi", "acp:other", "enforces its claude connection"),
+        ("claude", True, "claude-sdk", "pi", "Start a new session with the new agent instead"),
+        ("claude", False, "claude-sdk", "codex", "uses its project's Claude connection"),
+        (
+            "copilot",
+            False,
+            "acp:copilot-cli",
+            "acp:other",
+            "in a project that requires no connection",
+        ),
+        ("claude", True, "pi", "claude-sdk", "Start a new session in the project with the new"),
+        ("claude", True, "pi", "acp:other", "agent cannot be used in this project"),
         ("claude", True, "claude-sdk", "claude-native", None),
         ("claude", True, "pi", "codex", None),
         ("claude", False, "pi", "claude-sdk", None),
@@ -65,7 +71,7 @@ async def test_a_new_bundle_keeps_the_session_on_its_connection(
             config = {"connections": {bound: binding}}
             stored = await alice.patch(f"/v1/projects/{project}", json={"config": config})
             assert stored.status_code == 200, stored.text
-        session = await _session(alice, project, before)
+        session = await _session(alice, project, _bundle(before))
         url = f"/v1/sessions/{session}/agent"
         version = (await alice.get(url)).json()["version"]
 
@@ -78,4 +84,35 @@ async def test_a_new_bundle_keeps_the_session_on_its_connection(
     else:
         assert replaced.status_code == 400, replaced.text
         assert refusal in replaced.text
+        assert "The agent was not replaced." in replaced.text
+        assert "session was not started" not in replaced.text
         assert now == version
+
+
+async def test_an_identical_bundle_is_taken_after_the_project_started_to_enforce(
+    app_and_service: tuple[FastAPI, ManagedConnections],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app, _ = app_and_service
+    async with _as(app, "alice") as alice:
+        project = (await alice.post("/v1/projects", json={"name": "p"})).json()["id"]
+        bundle = _bundle("claude-sdk")
+        session = await _session(alice, project, bundle)
+        made = (await alice.post("/v1/managed-connections", json=BODY)).json()["id"]
+        binding = {"source": "managed", "connection_id": made, "enforce": True}
+        config = {"connections": {"claude": binding}}
+        stored = await alice.patch(f"/v1/projects/{project}", json={"config": config})
+        assert stored.status_code == 200, stored.text
+
+        url = f"/v1/sessions/{session}/agent"
+        same = await alice.put(url, files=bundle)
+        # The CLI packs the same files again; the archive has another time in it.
+        with monkeypatch.context() as later:
+            later.setattr("time.time", lambda: 1_000_000_000.0)
+            packed_again = _bundle("claude-sdk")
+        again = await alice.put(url, files=packed_again)
+        other = await alice.put(url, files=_bundle("claude-sdk", model="team-model"))
+
+    assert packed_again != bundle
+    assert (same.status_code, again.status_code) == (200, 200), again.text
+    assert other.status_code == 400, other.text

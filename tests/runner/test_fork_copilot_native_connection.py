@@ -336,7 +336,7 @@ async def test_stored_arguments_cannot_take_a_session_off_an_enforced_connection
     start: Callable[..., Any],  # noqa: F811
 ) -> None:
     routed = {"labels": CONN, "launch_args": launch_args, **FILED}
-    with pytest.raises(ProjectConnectionError, match="launch arguments select their own -"):
+    with pytest.raises(ProjectConnectionError, match=r"option -.* is not allowed"):
         await start(answers={**ON, **_project()}, **routed)
     spec = await start(answers={**ON, **_project(enforce=False)}, **routed)
     assert spec.args[: len(launch_args)] == launch_args
@@ -346,7 +346,9 @@ async def test_stored_arguments_cannot_take_a_session_off_an_enforced_connection
 @pytest.mark.parametrize(
     ("session", "answers", "refusal"),
     [
-        pytest.param(CHILD, {**_project(), PARENT: FILED}, "their own --connect", id="sub-agent"),
+        pytest.param(
+            CHILD, {**_project(), PARENT: FILED}, "option --connect is not", id="sub-agent"
+        ),
         pytest.param(FILED, {"/v1/projects/p1": 404}, UNKNOWN, id="project-not-readable"),
         pytest.param({}, {}, None, id="in-no-project"),
     ],

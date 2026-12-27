@@ -11,12 +11,13 @@ from __future__ import annotations
 
 import functools
 import logging
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
 
 from omnigent.errors import ErrorCode, OmnigentError
+from omnigent.model_routes import USE_AGENT_ELSEWHERE
 from omnigent.project_connections import (
     ENFORCED_FAMILIES_LABEL_KEY,
     MANAGED_CONNECTION_LABEL_KEY,
@@ -35,7 +36,7 @@ from omnigent.project_connections import (
     require_project_if_configured,
     session_project_id,
     split_routing_label,
-    without_enforced_connection,
+    takes_no_connection,
 )
 
 _logger = logging.getLogger(__name__)
@@ -160,8 +161,29 @@ def apply_upload_connection(metadata: Any, conversation_store: Any) -> Any:
     return metadata.model_copy(update={"labels": {**metadata.labels, **labels}})
 
 
+def bundle_changed(artifact_store: Any, location: str, uploaded: bytes) -> bool:
+    """Whether *uploaded* holds other files than the bundle stored at *location*. Blocking.
+
+    The location does not tell: it can name the files or the archive, whose bytes differ each
+    time it is made.
+    """
+    from omnigent.server.bundles import bundle_content_digest
+
+    digest = bundle_content_digest(uploaded)
+    try:
+        return digest is None or digest != bundle_content_digest(artifact_store.get(location))
+    except Exception:  # any store failure; the upload is then checked as a new one
+        _logger.warning("could not read the bundle %s", location, exc_info=True)
+        return True
+
+
 def refuse_replaced_agent(
-    app_state: Any, conversation_store: Any, conversation: Any, spec: Any
+    app_state: Any,
+    conversation_store: Any,
+    conversation: Any,
+    spec: Any,
+    *,
+    changed: Callable[[], bool],
 ) -> None:
     """Refuse a new bundle for a session's agent that leaves the project's connection.
 
@@ -170,11 +192,22 @@ def refuse_replaced_agent(
     :param app_state: The server's ``app.state``.
     :param conversation: The session whose agent is replaced.
     :param spec: The new bundle's validated spec.
+    :param changed: Whether the bundle differs from the agent's; asked only to refuse it.
     :raises ProjectConnectionError: When the new harness cannot use the session's connection,
         or needs one that the project enforces and the session does not have.
     """
     if not connections_enabled_in(app_state):
         return
+    try:
+        _require_connection_kept(app_state, conversation_store, conversation, spec)
+    except ProjectConnectionError as exc:
+        if changed():
+            raise ProjectConnectionError(f"The agent was not replaced. {exc.message}") from exc
+
+
+def _require_connection_kept(
+    app_state: Any, conversation_store: Any, conversation: Any, spec: Any
+) -> None:
     from omnigent.models.model_catalog import spec_harness
     from omnigent.runtime.workflow import _find_spec_by_name
 
@@ -189,10 +222,12 @@ def refuse_replaced_agent(
     routed, _ = split_routing_label(conversation.labels.get(PROJECT_CONNECTION_LABEL_KEY))
     if routed is not None:
         if family != routed:
+            advice = "Start a new session with the new agent instead."
+            if takes_no_connection(harness):
+                advice = USE_AGENT_ELSEWHERE
             raise ProjectConnectionError(
-                f"This session uses its project's {routed} connection, which the new agent's "
-                f"harness {harness} cannot use. Start a new session with that agent instead. The "
-                "agent was not replaced."
+                f"This session uses its project's {routed.capitalize()} connection, which the "
+                f"new agent cannot use ({harness}). {advice}"
             )
         return
     project_id = session_project_id(conversation_store, conversation)
@@ -205,7 +240,11 @@ def refuse_replaced_agent(
     )
     binding = connections_from_config(project.config).get(family or "")
     if binding is not None and binding.enforce:
-        raise without_enforced_connection(binding.family)
+        raise ProjectConnectionError(
+            f"The project enforces its {binding.family.capitalize()} connection, and this "
+            "session was not set up to use it, so the new agent would run on the computer's "
+            "own login. Start a new session in the project with the new agent instead."
+        )
 
 
 def wrap_persist_uploaded_agent(original: Any, _module: Any) -> Any:
@@ -258,9 +297,12 @@ def wrap_scheduled_launch_options(original: Any, module: Any) -> Any:
         try:
             enabled = connections_enabled_in(deps.app_state)
         except Exception as exc:
+            _logger.warning("could not read whether connections are on", exc_info=True)
             raise module._CannotLaunchScheduledFire(
-                "Omnigent could not read whether project connections are on, so the run was not "
-                "started: its project may enforce one.",
+                "This run was not started. Omnigent could not check whether its project "
+                "enforces a connection, and the run could have used the computer's own login. "
+                "Run the task again. If that fails too, ask the person who runs the Omnigent "
+                "server to look in its log.",
                 error_code="project_connection_refused",
             ) from exc
         if not enabled:

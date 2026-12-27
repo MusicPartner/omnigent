@@ -98,7 +98,7 @@ async def test_arguments_patched_into_a_session_are_checked_when_it_starts(
 
         assert "--banner" in (await launch(["--banner"])).args
         if enforce:
-            with pytest.raises(ProjectConnectionError, match="select their own --connect"):
+            with pytest.raises(ProjectConnectionError, match="option --connect is not allowed"):
                 await launch(["--connect", "task-1"])
         else:
             assert "--connect" in (await launch(["--connect", "task-1"])).args

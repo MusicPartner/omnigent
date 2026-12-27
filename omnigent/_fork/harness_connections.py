@@ -12,6 +12,7 @@ native terminal, is wired in :mod:`omnigent._fork.copilot_routes`.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from omnigent._fork.copilot_native_launch import current_launch, prepare_launch
@@ -37,6 +38,19 @@ class ManagedConnectionRoutes:
 
         return harness_connection.runs_managed(harness) and await server_may_have_connections(
             server_client
+        )
+
+    def labels_unread(self, labels: Mapping[str, str]) -> bool:
+        from omnigent.project_connections import (
+            ENFORCED_FAMILIES_LABEL_KEY,
+            ENFORCED_FAMILIES_UNREAD,
+            MANAGED_CONNECTION_LABEL_KEY,
+        )
+
+        # A session with a connection does not depend on what its project enforces.
+        return (
+            labels.get(ENFORCED_FAMILIES_LABEL_KEY) == ENFORCED_FAMILIES_UNREAD
+            and MANAGED_CONNECTION_LABEL_KEY not in labels
         )
 
     async def prepare(self, request: RouteRequest) -> PreparedRoute | None:

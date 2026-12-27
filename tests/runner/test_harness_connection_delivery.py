@@ -418,32 +418,36 @@ async def test_a_routed_session_does_not_start_on_a_harness_its_connection_canno
     """Its agent was changed after the session was created."""
     note_session_labels("s1", routed_labels(f"{family}+isolated", CID))
     await prepare("s1", harness, fetch=_fetch_ok)
-    with pytest.raises(ProjectConnectionError, match=f"uses its project's {family} connection"):
+    named = f"uses its project's {family.capitalize()} connection"
+    with pytest.raises(ProjectConnectionError, match=named) as refused:
         harness_env("s1", harness, {})
+    # An enforcing project refuses a new session with this agent, so that is no way out.
+    elsewhere = "in a project that requires no connection" in refused.value.message
+    assert elsewhere is (harness == "acp")
 
 
 @pytest.mark.parametrize(
     ("enforced", "harness", "executor", "refused"),
     [
-        ("claude", "claude-sdk", {}, True),
-        ("claude,codex", "codex", {}, True),
-        ("copilot", "acp:copilot-cli", {}, True),
+        ("claude", "claude-sdk", {}, "Start a new session in the project"),
+        ("claude,codex", "codex", {}, "Start a new session in the project"),
+        ("copilot", "acp:copilot-cli", {}, "Start a new session in the project"),
         # An ACP agent without a connection of its own could run any model.
-        ("claude", "acp:other", {}, True),
-        ("claude", "codex", {}, False),
-        ("claude", "claude-native", {}, False),
-        ("", "claude-sdk", {}, False),
-        ("unknown", "claude-sdk", {}, False),
-        ("claude", "claude-sdk", {"auth": ApiKeyAuth(api_key="sk-agent")}, False),
+        ("claude", "acp:other", {}, "agent cannot be used in this project"),
+        ("claude", "codex", {}, None),
+        ("claude", "claude-native", {}, None),
+        ("", "claude-sdk", {}, None),
+        ("unknown", "claude-sdk", {}, None),
+        ("claude", "claude-sdk", {"auth": ApiKeyAuth(api_key="sk-agent")}, None),
     ],
 )
 @pytest.mark.usefixtures("host_config")
 def test_a_session_without_the_connection_does_not_start_where_it_is_enforced(
-    enforced: str, harness: str, executor: dict[str, Any], refused: bool
+    enforced: str, harness: str, executor: dict[str, Any], refused: str | None
 ) -> None:
     note_session_labels("s1", {ENFORCED_FAMILIES_LABEL_KEY: enforced})
     if refused:
-        with pytest.raises(ProjectConnectionError, match="would run on the host's own login"):
+        with pytest.raises(ProjectConnectionError, match=refused):
             _compose(harness, executor)
     else:
         assert _compose(harness, executor) == BUILT
@@ -811,6 +815,12 @@ async def test_a_connection_whose_enforcement_is_unknown_is_not_replaced(
             _compose("claude-sdk", named)
 
 
+def _enforcing(family: str, enforce: bool = True) -> dict[str, Any]:
+    """A project of the session's owner that binds a connection for *family*."""
+    binding = {"source": "managed", "connection_id": CID, "enforce": enforce}
+    return {"config": {"connections": {family: binding}}}
+
+
 async def _until(condition: Callable[[], object]) -> None:
     async with asyncio.timeout(budget(10)):
         while not condition():
@@ -918,19 +928,37 @@ async def test_a_message_during_session_init_starts_on_the_sessions_connection(
 
 
 @pytest.mark.parametrize(
-    ("harness", "family", "session_status", "feature_on", "outcome"),
+    ("harness", "family", "session_status", "feature_on", "outcome", "project", "stamped"),
     [
-        ("claude-sdk", "claude", 200, True, "routed"),
-        ("codex", "codex", 200, True, "routed"),
-        ("copilot", "copilot", 200, True, "routed"),
-        ("acp:copilot-cli", "copilot", 200, True, "routed"),
-        ("claude-sdk", "claude", 200, False, "own login"),
-        ("claude-sdk", None, 200, True, "own login"),
-        ("claude-sdk", "claude", 404, True, "refused"),
+        ("claude-sdk", "claude", 200, True, "routed", None, None),
+        ("codex", "codex", 200, True, "routed", None, None),
+        ("copilot", "copilot", 200, True, "routed", None, None),
+        ("acp:copilot-cli", "copilot", 200, True, "routed", None, None),
+        ("claude-sdk", "claude", 200, False, "own login", None, None),
+        ("claude-sdk", None, 200, True, "own login", None, None),
+        ("claude-sdk", "claude", 404, True, "refused", None, None),
         # A server without connections: an unreadable session runs as upstream's does.
-        ("claude-sdk", None, 404, False, "own login"),
+        ("claude-sdk", None, 404, False, "own login", None, None),
         # No connection serves this harness, so its labels are never asked for.
-        ("pi", None, 404, True, "own login"),
+        ("pi", None, 404, True, "own login", None, None),
+        # Without a connection, its project decides.
+        ("claude-sdk", None, 200, True, "refused", _enforcing("claude"), None),
+        ("codex", None, 200, True, "refused", _enforcing("codex"), None),
+        ("copilot", None, 200, True, "refused", _enforcing("copilot"), None),
+        ("acp:copilot-cli", None, 200, True, "refused", _enforcing("copilot"), None),
+        ("claude-sdk", None, 200, True, "own login", _enforcing("codex"), None),
+        ("claude-sdk", None, 200, True, "own login", _enforcing("claude", False), None),
+        ("claude-sdk", None, 200, False, "own login", _enforcing("claude"), None),
+        # The init names nothing for a project of somebody else, so neither does this.
+        ("claude-sdk", None, 200, True, "own login", {"config": {}, "shared": True}, None),
+        ("claude-sdk", None, 200, True, "own login", 404, None),
+        ("claude-sdk", None, 200, True, "refused", 500, None),
+        # The server could not read the project for the init.
+        ("claude-sdk", None, 200, True, "refused", _enforcing("claude"), "unknown"),
+        ("claude-sdk", None, 200, True, "own login", _enforcing("codex"), "unknown"),
+        ("claude-sdk", None, 200, True, "refused", 500, "unknown"),
+        # What the init named is not read again.
+        ("claude-sdk", None, 200, True, "own login", 500, ""),
     ],
 )
 async def test_a_message_without_a_session_init_never_leaves_the_sessions_connection(
@@ -939,6 +967,8 @@ async def test_a_message_without_a_session_init_never_leaves_the_sessions_connec
     session_status: int,
     feature_on: bool,
     outcome: str,
+    project: dict[str, Any] | int | None,
+    stamped: str | None,
     host_config: Path,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
@@ -953,7 +983,12 @@ async def test_a_message_without_a_session_init_never_leaves_the_sessions_connec
         if request.url.path == f"/v1/sessions/{session_id}":
             labels = routed_labels(family, CID) if family else {}
             body = {"id": session_id, "agent_id": agent_id, "created_at": 1, "labels": labels}
+            body["project_id"] = None if project is None else "p1"
             return httpx.Response(session_status, json=body if session_status == 200 else {})
+        if request.url.path == "/v1/projects/p1":
+            if isinstance(project, int):
+                return httpx.Response(project)
+            return httpx.Response(200, json=project)
         return httpx.Response(200, json={})
 
     async def fetch(connection_id: str, **kwargs: Any) -> DeliveredConnection:
@@ -969,6 +1004,8 @@ async def test_a_message_without_a_session_init_never_leaves_the_sessions_connec
         "prepare_route",
         partial(harness_connection.prepare_route, fetch=fetch),
     )
+    if stamped is not None:
+        note_session_labels(session_id, {ENFORCED_FAMILIES_LABEL_KEY: stamped})
     harness_client = _ScriptedHarnessClient([])
     manager = _FakeProcessManager(harness_client)
     message = {

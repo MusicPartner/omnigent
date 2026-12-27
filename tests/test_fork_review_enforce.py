@@ -70,6 +70,11 @@ def test_an_alias_is_routed_like_its_canonical_harness(family: str, harness: str
         ("copilot-native", ["--host=0.0.0.0"], "--host"),
         ("copilot-native", ["--port", "1"], "--port"),
         ("copilot-native", ["-sx"], "-x"),
+        # These take no value, or can do without one.
+        ("copilot-native", ["--banner", "--connect"], "--connect"),
+        ("copilot-native", ["--allow-tool", "--connect"], "--connect"),
+        ("copilot-native", ["--name=x", "--connect"], "--connect"),
+        ("copilot-native", ["-nx", "--connect"], "--connect"),
         ("copilot-native", ["--added-later=team"], "--added-later"),
         ("codex-native", ["--search", "--profile=team"], "--profile"),
         ("codex-native", ["-p", "team"], "-p"),
@@ -90,7 +95,10 @@ def test_launch_arguments_cannot_leave_an_enforced_connection(
             project_config=config, harness=harness, executor_auth=None, launch_args=launch_args
         )
 
-    with pytest.raises(ProjectConnectionError, match=f"select their own {named}, which"):
+    says = (
+        f"option {named} is not allowed" if family == "copilot" else f"select their own {named},"
+    )
+    with pytest.raises(ProjectConnectionError, match=f"{says}.* Start a new session without it"):
         check(_config(family), args)
     check(_config(family, enforce=False), args)
     check(_config(family), ["--model", "team-model", "--", *args])
@@ -116,7 +124,7 @@ def test_an_unresolved_harness_is_allowed_when_no_connection_enforces() -> None:
 
 
 def test_a_bare_acp_agent_is_refused_when_the_copilot_connection_enforces() -> None:
-    with pytest.raises(ProjectConnectionError, match="copilot"):
+    with pytest.raises(ProjectConnectionError, match="its Copilot connection"):
         require_applicable_connection(
             project_config=_config("copilot"),
             harness="acp",
@@ -130,7 +138,7 @@ def test_a_bare_acp_agent_is_refused_when_the_copilot_connection_enforces() -> N
 def test_an_acp_agent_without_a_connection_family_is_refused_when_any_connection_enforces(
     family: str, harness: str
 ) -> None:
-    with pytest.raises(ProjectConnectionError, match="ACP agent"):
+    with pytest.raises(ProjectConnectionError, match="agent cannot be used in this project"):
         require_applicable_connection(
             project_config=_config(family),
             harness=harness,

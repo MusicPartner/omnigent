@@ -28,7 +28,7 @@ from omnigent.inner.copilot_provider import (
 )
 from omnigent.inner.executor import ExecutorConfig
 from omnigent.inner.secret_env import remove_env_names, remove_env_prefix, set_env_values
-from omnigent.model_routes import PreparedRoute, RoutedModelInfo
+from omnigent.model_routes import USE_AGENT_ELSEWHERE, PreparedRoute, RoutedModelInfo
 from omnigent.runtime.launch_contributions import (
     LaunchContribution,
     LaunchRequest,
@@ -152,7 +152,7 @@ def acp_spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
             raise CopilotProviderError(
                 "The agent was not started: its session uses the project's Copilot connection, "
                 "and the agent's command does not start the Copilot CLI, so it would run on the "
-                "host's own login. Start a new session with this agent instead."
+                f"computer's own login. {USE_AGENT_ELSEWHERE}"
             )
         program = executor._argv[0]
         if os.path.dirname(program) and not os.path.isabs(program):
@@ -163,9 +163,10 @@ def acp_spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
             )
         if flag := refused_copilot_option(start[1]):
             raise CopilotProviderError(
-                f"Copilot was not started: its command has {flag}, which can take the "
-                "session off the project's connection. Remove it from the acp.agents entry "
-                "in that machine's config."
+                f"Copilot was not started: its command has the option {flag}, and Omnigent "
+                "cannot tell whether the session would stay on its project's connection with "
+                "it. Remove the option from the agent's command, under acp.agents in the "
+                "Omnigent config of the computer the session runs on."
             )
         remove_env_prefix(env, _CLI_PROVIDER_PREFIX)
         remove_env_names(env, [_CLI_PROVIDERS_CONFIG])

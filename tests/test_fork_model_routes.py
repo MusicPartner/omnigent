@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from types import MappingProxyType
 from typing import Any
 
@@ -33,6 +33,9 @@ class _Source:
         self.id = source_id
         self.route = route
         self.requests: list[RouteRequest] = []
+
+    def labels_unread(self, _labels: Mapping[str, str]) -> bool:
+        return False
 
     async def prepare(self, request: RouteRequest) -> PreparedRoute | None:
         self.requests.append(request)

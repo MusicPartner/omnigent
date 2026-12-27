@@ -82,12 +82,23 @@ class PreparedRoute:
     """The source's own handoff data, opaque to the runtime."""
 
 
+#: What to do with an agent that cannot take a route its project requires: another session
+#: there is refused too.
+USE_AGENT_ELSEWHERE = (
+    "Choose another agent, or use this one in a project that requires no connection."
+)
+
+
 class RouteSource(Protocol):
     @property
     def id(self) -> str: ...
 
     async def can_route(self, harness: str | None, server_client: Any) -> bool:
         """Whether a session of *harness*, a canonical id, may have a route on this server."""
+        ...
+
+    def labels_unread(self, labels: Mapping[str, str]) -> bool:
+        """Whether the server could not tell a session's init a label this source needs."""
         ...
 
     async def prepare(self, request: RouteRequest) -> PreparedRoute | None:

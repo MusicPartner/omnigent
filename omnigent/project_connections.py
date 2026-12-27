@@ -41,6 +41,7 @@ from fastapi import Request
 from omnigent.acp_builtin_agents import builtin_acp_harness, builtin_started_by
 from omnigent.errors import HarnessConfigurationError
 from omnigent.inner.copilot_provider import refused_copilot_option
+from omnigent.model_routes import USE_AGENT_ELSEWHERE
 from omnigent.server.feature_flags import Feature
 
 if TYPE_CHECKING:
@@ -505,6 +506,8 @@ PROJECT_CONNECTION_LABEL_KEY = "omnigent.project_connection"
 PROJECT_CONNECTION_NOTE_LABEL_KEY = "omnigent.project_connection_note"
 #: Label the server adds to a session's init envelope only: the families its project enforces.
 ENFORCED_FAMILIES_LABEL_KEY = "omnigent.project_connection_enforced"
+#: That label's value when the server could not read the project.
+ENFORCED_FAMILIES_UNREAD = "unknown"
 
 #: Claude Code's provider switches: one that is on sends every request to that provider's
 #: own ``*_BASE_URL``, which Claude Code reads only then.
@@ -661,17 +664,44 @@ def without_enforced_connection(family: str) -> ProjectConnectionError:
     )
 
 
+def takes_no_connection(harness: str | None) -> bool:
+    """Whether *harness* is an ACP agent that no project connection can serve.
+
+    It could run any model on the host's own login, so an enforcing project refuses it.
+    """
+    return (harness or "").split(":")[0] == "acp" and harness_family(harness) is None
+
+
+def unusable_agent(enforced: Sequence[str]) -> str:
+    """Why an agent that takes no connection cannot be used where *enforced* ones are."""
+    names = ", ".join(family.capitalize() for family in enforced)
+    return (
+        f"This agent cannot be used in this project. The project enforces its {names} "
+        "connection, which this agent cannot use, so it would run on the computer's own login. "
+        f"{USE_AGENT_ELSEWHERE}"
+    )
+
+
 def refuse_launch_arguments(family: str, launch_args: Sequence[str]) -> None:
     """Refuse *launch_args* that leave the project's enforced *family* connection.
 
     :raises ProjectConnectionError: Naming the argument.
     """
     argument = refused_launch_argument(family, launch_args)
-    if argument is not None:
-        raise ProjectConnectionError(
+    if argument is None:
+        return
+    if family == "copilot":
+        reason = (
+            f"The Copilot option {argument} is not allowed in this session: its project "
+            "enforces a connection, and Omnigent does not know this option as one that "
+            "keeps the session on it."
+        )
+    else:
+        reason = (
             f"The session's launch arguments select their own {argument}, which "
             f"conflicts with the project's enforced {family} connection."
         )
+    raise ProjectConnectionError(f"{reason} Start a new session without it.")
 
 
 def require_applicable_connection(
@@ -735,17 +765,8 @@ def _refuse_unroutable_harness(
             "needs a specific harness: automatic or unknown harness selection could run "
             "on the host's own login."
         )
-    if (
-        enforced
-        and harness is not None
-        and harness.split(":")[0] == "acp"
-        and not harness_family(harness)
-    ):
-        raise ProjectConnectionError(
-            f"The project enforces its {', '.join(enforced)} connection, and this ACP agent "
-            "is not one that takes a managed connection (use acp:copilot-cli for Copilot "
-            "ACP), so it could run on the host's own login."
-        )
+    if enforced and takes_no_connection(harness):
+        raise ProjectConnectionError(unusable_agent(enforced))
 
 
 _MAX_PARENTS = 16

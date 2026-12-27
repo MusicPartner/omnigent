@@ -200,14 +200,33 @@ async def prepare_session(session_id: str, harness: str | None) -> None:
     await asyncio.shield(_preparing(state, session_id, harness))
 
 
+#: What the session read below calls itself, in its errors and to the wrapper that adds what
+#: only an init's labels name.
+TURN_LABEL = "session"
+
+
+def _labels(session_id: str) -> Mapping[str, str] | None:
+    state = _sessions.get(session_id)
+    return state.labels if state is not None else None
+
+
+async def _can_have_route(harness: str | None, server_client: Any) -> bool:
+    for source in route_sources():
+        if await source.can_route(harness, server_client):
+            return True
+    return False
+
+
 async def _note_stored_labels(session_id: str, server_client: Any) -> None:
     """Record the session's labels from the server, unless an init brings them meanwhile."""
     from omnigent.runner.native.orchestration import _fetch_native_launch_snapshot
 
+    before = _labels(session_id)
     snapshot = await _fetch_native_launch_snapshot(
-        server_client=server_client, session_id=session_id, runtime_label="session"
+        server_client=server_client, session_id=session_id, runtime_label=TURN_LABEL
     )
-    if session_id not in _sessions:
+    now = _labels(session_id)
+    if now is None or now is before:
         note_session_labels(session_id, snapshot.get("labels"))
 
 
@@ -219,7 +238,8 @@ async def session_route_ready(session_id: str, harness: str | None, server_clien
     gets no answer from any source and does not wait.
 
     A turn can also arrive with no init at all: it failed, or the runner forgot the session.
-    The labels then come from the server, for a harness that a source can route.
+    The labels then come from the server, for a harness that a source can route; so they do
+    when the server could not tell the init one that a source needs.
 
     :raises Exception: When they cannot be read: the session may have a route, and the turn
         would run on the host's own login.
@@ -227,14 +247,12 @@ async def session_route_ready(session_id: str, harness: str | None, server_clien
     import asyncio
 
     state = _sessions.get(session_id)
-    if state is None:
-        for source in route_sources():
-            if await source.can_route(harness, server_client):
-                break
-        else:
+    if state is None or any(source.labels_unread(state.labels) for source in route_sources()):
+        if await _can_have_route(harness, server_client):
+            await _note_stored_labels(session_id, server_client)
+            state = _sessions[session_id]
+        if state is None:
             return
-        await _note_stored_labels(session_id, server_client)
-        state = _sessions[session_id]
     elif state.preparing is None:
         state.fetched_for_turn = True
     elif state.preparing.done() and state.route is not None and state.route.refusal:

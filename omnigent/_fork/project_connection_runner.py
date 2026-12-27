@@ -20,6 +20,8 @@ import httpx
 
 from omnigent._fork.project_connection_launch import is_routed, without_routing
 from omnigent._fork.project_connection_native import ClaudeLaunchPlan
+from omnigent.project_connections import ENFORCED_FAMILIES_LABEL_KEY
+from omnigent.runtime.launch_contributions import TURN_LABEL
 from omnigent.util.http_retry import wait_out_rate_limits
 
 _logger = logging.getLogger(__name__)
@@ -57,8 +59,14 @@ async def server_may_have_connections(server_client: httpx.AsyncClient | None) -
 
 
 def wrap_fetch_native_launch_snapshot(original: Any, _module: Any) -> Any:
-    """Check a native start's project, and drop the routing when the server has the feature off."""
-    from omnigent._fork.project_connection_enforce import check_read_session
+    """Check a native start's project, and drop the routing when the server has the feature off.
+
+    A turn without a session init gets the families the project enforces, as an init has them.
+    """
+    from omnigent._fork.project_connection_enforce import (
+        check_read_session,
+        read_enforced_families,
+    )
 
     @functools.wraps(original)
     async def fetch(*args: Any, **kwargs: Any) -> dict[str, Any]:
@@ -68,7 +76,13 @@ def wrap_fetch_native_launch_snapshot(original: Any, _module: Any) -> Any:
         )
         labels = snapshot.get("labels")
         if not isinstance(labels, dict) or not is_routed(labels):
-            return snapshot
+            if kwargs.get("runtime_label") != TURN_LABEL:
+                return snapshot
+            enforced = await read_enforced_families(snapshot, kwargs["server_client"])
+            return {
+                **snapshot,
+                "labels": {**(labels or {}), ENFORCED_FAMILIES_LABEL_KEY: enforced},
+            }
         if not await server_says_connections_off(kwargs.get("server_client")):
             return snapshot
         _logger.info("project connections are off on the server; launching without routing")
