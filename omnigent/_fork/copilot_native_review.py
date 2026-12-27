@@ -245,11 +245,13 @@ def _room_to_read(bridge_dir: Path, readable: Callable[[], bool]) -> Iterator[No
     if info is None:
         yield
         return
+    from omnigent.native.mux import mux_program
+
     socket_path, target = info["socket_path"], info["tmux_target"]
 
     def ask(*args: str) -> str:
         done = bridge.subprocess.run(
-            ["tmux", "-S", socket_path, *args],
+            [mux_program(), "-S", socket_path, *args],
             check=False,
             capture_output=True,
             text=True,
