@@ -23,6 +23,7 @@ import {
   isCopilotAccountHarness,
   type SignInStatus,
 } from "@/lib/forkCopilotAccount";
+import { byHandLine } from "@/lib/forkCopilotByHand";
 
 const CLI = "acp:copilot-cli";
 
@@ -52,6 +53,10 @@ export function forkStatusText(
   enhanced: boolean,
   credential?: string,
 ) {
+  const byHand = byHandLine(entry.harness, host);
+  if (byHand) {
+    return <span className="text-xs text-amber-600 dark:text-amber-500">{byHand}</span>;
+  }
   if (rowUnreported(entry, host)) {
     return <span className="text-xs text-muted-foreground">Not reported by this host</span>;
   }

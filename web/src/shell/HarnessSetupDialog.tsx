@@ -29,6 +29,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { showToast } from "@/components/ui/toast";
 import { copyText } from "@/lib/clipboard";
+import { byHandLine } from "@/lib/forkCopilotByHand";
 import { useHarnessSetupSteps } from "@/lib/agentLabels";
 import { useServerInfo } from "@/lib/CapabilitiesContext";
 import { useHosts, useInstallHarness, useInstallingHarnesses, type Host } from "@/hooks/useHosts";
@@ -150,7 +151,11 @@ export function HarnessSetupDialog({
           ) : null}
         </DialogHeader>
 
-        {collapsed && !allDone ? (
+        {collapsed && !allDone && byHandLine(harness, host) ? (
+          <p className="py-1 text-ui text-muted-foreground" data-testid="harness-setup-empty">
+            {byHandLine(harness, host)}
+          </p>
+        ) : collapsed && !allDone ? (
           // No step the UI can perform (curl-install / own-login harness, or no
           // published steps) and not yet done. One clear signpost — never a
           // dead-end. When everything IS done we fall through to the checklist
