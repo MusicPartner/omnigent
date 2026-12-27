@@ -5,6 +5,8 @@ The screens are those of Copilot CLI 1.0.129, with shorter lines.
 
 from __future__ import annotations
 
+import json
+import subprocess
 import textwrap
 import threading
 import time
@@ -13,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from omnigent._fork import copilot_native_pane
+from omnigent._fork import copilot_native_pane, copilot_native_turns
 from omnigent._fork.copilot_native_open_calls import LIST_IS_OPEN, answering, no_calls_yet
 from omnigent.harnesses.copilot_native import bridge
 from omnigent.inner.executor import InjectionDeliveryAmbiguous
@@ -343,6 +345,92 @@ def test_stop_also_stops_the_turn_behind_the_agents_own_question(
     assert not cli.quit and cli.pane == _IDLE
 
 
+@pytest.mark.parametrize(
+    "first",
+    [_ASK_USER_FORM, _COMMAND_QUESTION.replace("ran.txt one", "ran.txt two")],
+    ids=["the-agents-own", "same-rows"],
+)
+def test_one_stop_ends_several_open_questions(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch, first: str
+) -> None:
+    cli = _connect(monkeypatch, first)
+    # The first Ctrl+C brings the next question, the second one ends the turn.
+    rest = {1: _COMMAND_QUESTION, 2: _IDLE}
+
+    def next_question() -> None:
+        cli.pane = rest.get(len(cli.keys), cli.pane)
+
+    cli.on_capture = next_question
+    bridge.inject_interrupt(bridge_dir)
+    assert cli.keys == ["C-c", "C-c"]
+    assert not cli.quit and cli.pane == _IDLE
+
+
+def _write_log(bridge_dir: Path, log: Path, *records: dict[str, object]) -> None:
+    lines = [json.dumps({"id": str(at), **record}) for at, record in enumerate(records)]
+    log.write_text("".join(f"{line}\n" for line in lines), encoding="utf-8")
+    launch = copilot_native_turns._Launch("", "", str(log), 0)
+    copilot_native_turns._write_launch(bridge_dir, launch)
+
+
+def test_stop_ends_a_question_behind_which_the_agents_own_was_hidden(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The first Ctrl+C cancels the hidden one, so the screen stays the same."""
+    log = tmp_path / "events.jsonl"
+    asks: dict[str, object] = {"type": "assistant.message", "data": {"toolRequests": [{}]}}
+    _write_log(bridge_dir, log, asks)
+    cli = _connect(monkeypatch, _COMMAND_QUESTION)
+
+    def press(argv: list[str], **options: object) -> object:
+        if argv[-1] != "C-c" or cli.keys:
+            return cli.run(argv, **options)
+        cli.keys.append("C-c")
+        _write_log(bridge_dir, log, asks, {"type": "tool.execution_complete", "data": {}})
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(subprocess, "run", press)
+    bridge.inject_interrupt(bridge_dir)
+    assert cli.keys == ["C-c", "C-c"]
+    assert not cli.quit and cli.pane == _IDLE
+
+
+@pytest.mark.parametrize(
+    ("last", "keys"),
+    [
+        ([{"toolRequests": []}, None], ["C-c"]),
+        ([{"toolRequests": [{}]}, None], ["C-c", "C-c"]),
+        ([None, {"toolRequests": []}], ["C-c", "C-c"]),
+    ],
+    ids=["turn-over", "tool-call-follows", "still-writing"],
+)
+def test_a_turn_that_has_ended_in_the_log_gets_no_second_ctrl_c(
+    bridge_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    last: list[dict[str, object] | None],
+    keys: list[str],
+) -> None:
+    """The screen shows the end later, and Ctrl+C would then remove a person's draft."""
+    records = [
+        {"type": "assistant.message", "data": data}
+        if data is not None
+        else {"type": "assistant.turn_end", "data": {}}
+        for data in last
+    ]
+    _write_log(bridge_dir, tmp_path / "events.jsonl", *records)
+    cli = _connect(monkeypatch, _ASK_USER_FORM)
+    turn = iter([_BUSY] * 9)
+
+    def go_on() -> None:
+        if cli.keys == ["C-c"]:
+            cli.pane = next(turn, _IDLE)
+
+    cli.on_capture = go_on
+    bridge.inject_interrupt(bridge_dir)
+    assert cli.keys == keys
+
+
 @pytest.mark.parametrize("pane", [_BUSY, _COMMAND_QUESTION], ids=["turn", "question"])
 def test_repeated_and_simultaneous_stops_send_one_ctrl_c(
     bridge_dir: Path, monkeypatch: pytest.MonkeyPatch, pane: str
@@ -628,8 +716,8 @@ def test_a_message_arrives_while_the_sidebar_is_open(
 @pytest.mark.parametrize(
     ("change", "reason"),
     [
-        ({"keys_in_sidebar": True, "frozen": True}, "sidebar has the keys"),
-        ({"draft": "left behind", "stuck": True}, "could not be removed"),
+        ({"keys_in_sidebar": True, "frozen": True}, "sidebar is selected"),
+        ({"draft": "left behind", "stuck": True}, "Delete the text in GitHub Copilot's input box"),
     ],
     ids=["keys-stay-in-the-sidebar", "draft-stays"],
 )
@@ -755,7 +843,7 @@ def test_a_paste_that_went_elsewhere_is_not_reported_as_sent(
         cli.show()
 
     cli.on_paste = lose
-    with pytest.raises(RuntimeError, match=r"not sent: .*did not take it"):
+    with pytest.raises(RuntimeError, match=r"not sent: .*did not accept it"):
         bridge.inject_user_message(bridge_dir, content="please go on")
     assert "C-q" not in cli.keys
 

@@ -5,6 +5,7 @@ The screens and records are those of Copilot CLI 1.0.129.
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import json
 import textwrap
@@ -167,8 +168,55 @@ def test_autopilot_keeps_the_chosen_permissions(
     assert screen.keys == list(steps)
 
 
-def test_the_folder_is_trusted_once(monkeypatch: pytest.MonkeyPatch) -> None:
-    screen = _Screen(monkeypatch, _TRUST)
+@pytest.mark.parametrize(("permission", "confirmed"), [("manual", True), ("assisted", False)])
+def test_an_answer_that_a_low_screen_cuts_off_is_completed_by_the_status_line(
+    monkeypatch: pytest.MonkeyPatch, permission: str, confirmed: bool
+) -> None:
+    """Recorded at 60x12."""
+    monkeypatch.setattr(native_modes, "_CONFIRM_S", 0.1)
+    _Screen(
+        monkeypatch,
+        "   requests will require approval. Execution mode:         ┃\n"
+        "   Interactive. Defaults for future sessions: unchanged.   ┃\n"
+        f"╻{'▄' * 40}\n┃\n╹{'▀' * 40}\n Interactive · Manual Approval · / commands   gpt-4.1\n",
+    )
+    with contextlib.nullcontext() if confirmed else pytest.raises(OmnigentError):
+        native_modes.confirm_modes("socket", "main", Modes(permission))
+
+
+# Recorded at 40x24, where the sentence wraps, and at 60x12 and 80x8, where it is scrolled off.
+_WRAPPED_TRUST = """╭──────────────────────────────────────╮
+│ Confirm folder trust                 │
+│ ──────────────────────────────────── │
+│ configured by that repository.       │
+│                                      │
+│ Do you trust the files in this       │
+│ folder?                              │
+│                                      │
+│ ❯ 1. Yes                             │
+│                                      │
+│ ↑/↓ to navigate · pgup/pgdn to       │
+│ scroll · enter to select · esc to    │
+│ cancel                               │
+╰──────────────────────────────────────╯"""
+_LOW_TRUST = """╭──────────────────────────────────────────────────────────╮
+│ Confirm folder trust                                     │
+│ ──────────────────────────────────────────────────────── │
+│                                                          │
+│ ❯ 1. Yes                                                 │
+│                                                          │
+│ ↑/↓ to navigate · pgup/pgdn to scroll · enter to select  │
+│ · esc to cancel                                          │
+╰──────────────────────────────────────────────────────────╯"""
+
+
+@pytest.mark.parametrize(
+    "question",
+    [_TRUST, _WRAPPED_TRUST, _LOW_TRUST, _LOW_TRUST.partition("\n")[2]],
+    ids=["45x30", "40x24", "60x12", "80x8"],
+)
+def test_the_folder_is_trusted_once(monkeypatch: pytest.MonkeyPatch, question: str) -> None:
+    screen = _Screen(monkeypatch, question)
     screen.react = lambda _keys: _screen("Manual Approval", "interactive")
     native_modes.confirm_modes("socket", "main", Modes())
     assert screen.keys == [("Enter",)]
@@ -188,7 +236,7 @@ def test_the_folder_is_trusted_once(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_a_question_that_an_update_changed_gets_no_key(
     monkeypatch: pytest.MonkeyPatch, question: str
 ) -> None:
-    monkeypatch.setattr(native_modes, "_UNKNOWN_S", 0.1)
+    monkeypatch.setattr(native_modes, "_CONFIRM_S", 0.3)
     screen = _Screen(monkeypatch, _screen("Manual Approval", "interactive"))
     screen.react = {
         ("-l", "/autopilot on"): _screen("Manual Approval", "interactive", "/autopilot on"),
@@ -691,6 +739,25 @@ def test_the_approval_goes_only_to_a_plain_yes(
         return _box("Run", "Get-Date", rows, 70) if copilot.open else pane()
 
     copilot.pane = with_other_rows
+    copilot.run(_shell("Get-Date"))
+    assert copilot.keys == keys
+
+
+@pytest.mark.parametrize(("first_row", "keys"), [("Yes", ["1"]), ("Yes to all", ["Escape"])])
+def test_a_sidebar_beside_the_rows_does_not_hide_the_yes(
+    copilot: _Copilot, first_row: str, keys: list[str]
+) -> None:
+    pane = copilot.pane
+
+    def beside_sessions() -> str:
+        if not copilot.open:
+            return pane()
+        box = _box("Run", "Get-Date", (first_row, "No (Esc)"), 70).splitlines()
+        return "\n".join(
+            f" ● Task number {number} about pages │{line}" for number, line in enumerate(box)
+        )
+
+    copilot.pane = beside_sessions
     copilot.run(_shell("Get-Date"))
     assert copilot.keys == keys
 

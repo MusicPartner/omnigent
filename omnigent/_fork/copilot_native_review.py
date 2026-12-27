@@ -78,9 +78,6 @@ _FIRST_ROW, _REFUSE = "1", "Escape"
 # Copilot takes no "Yes" to a long command before its end was on the screen.
 _MORE_TO_VIEW = re.compile(r"pgdn/spacetoviewbeforeapproving|view\d+moretoapprove")
 _PAGES = ("NPage",) * 5
-# The marked row, without its blanks: "Yes" and no word more, whatever a newer Copilot offers.
-# Behind it stands the second row, or the key hints where a low screen has scrolled that away.
-_YES = re.compile(r"1\.Yes(?=2\.|↑/↓)")
 _PLAN_MENU = "Acceptplanandcontinuein"
 _ACCEPT_PLAN = re.compile(rf"1\.{_PLAN_MENU}Interactive")
 # The questions whose first row is "Yes". The others, as those of extensions, are only refused.
@@ -524,6 +521,8 @@ class LeftoverQuestions:
     def _approve(self, log: _Log, questions: list[str]) -> None:
         """Press "Yes" for the first of *questions*, which a person approved one and all."""
         front = questions[0]
+        from omnigent._fork.copilot_native_pane import _marks_yes
+
         question, card = log.open[front], self._cards[front]
 
         quiet_s = math.inf if _kind(question) in _SHOWN_LATER else _QUIET_S
@@ -536,7 +535,7 @@ class LeftoverQuestions:
             return log.in_order() == questions
 
         why = self._press_first_row(
-            _YES,
+            _marks_yes,
             _shown_as(question),
             may_go,
             unchanged,
@@ -567,7 +566,7 @@ class LeftoverQuestions:
             self._due = None  # still on its way
             return
         why = self._press_first_row(
-            _ACCEPT_PLAN,
+            lambda pane: _ACCEPT_PLAN.match(_compact(pane.rpartition("❯")[2])) is not None,
             "",
             lambda: self._no_other_can_ask(log, plan.call_id),
             lambda: not ended() and not log.open,
@@ -597,14 +596,15 @@ class LeftoverQuestions:
 
     def _press_first_row(
         self,
-        row: re.Pattern[str],
+        marked: Callable[[str], bool],
         subject: str,
         may_go: Callable[[], bool],
         unchanged: Callable[[], bool],
         done: Callable[[], bool],
     ) -> str | None:
-        """Press ``1`` if Copilot marks *row* in the question on *subject*.
+        """Press ``1`` if Copilot marks the right row in the question on *subject*.
 
+        :param marked: Whether that row is the marked one on a screen.
         :param may_go: Whether no other call can ask before the key arrives.
         :param unchanged: Whether the log still shows what was approved, and nothing else.
         :param done: Whether the log shows an answer to the question.
@@ -616,8 +616,7 @@ class LeftoverQuestions:
         def shown() -> str | None:
             """Return the screen while it shows this question."""
             pane = bridge.capture_copilot_pane(bridge_dir) or ""
-            marked = row.match(_compact(pane.rpartition("❯")[2]))
-            return _compact(pane) if marked and _asks(pane) and unchanged() else None
+            return _compact(pane) if marked(pane) and _asks(pane) and unchanged() else None
 
         text = shown()
         named = text is not None and (start in text or end in text)

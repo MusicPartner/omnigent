@@ -34,13 +34,10 @@ _OTHER_MODE = ("--allow-", "--yolo", "--autopilot", "--plan", "--mode=")
 _OTHER_INPUT = ("-i", "--interactive", "-p", "--prompt")
 _CONFIRM_S = 90.0
 _POLL_S = 0.3
-# A question that our keys answer is gone long before.
-_UNKNOWN_S = 10.0
 # The first records are written while the first message is already on its way.
 _RECORD_S = 2.0
 # An update can change Copilot's questions. A key goes only to the text it was proved on, with
 # Copilot 1.0.129; any other text gets none, and the start ends with a note.
-_MARKED_YES = re.compile(r"❯ 1\. Yes\s*[│┃]?\s*$", re.MULTILINE)
 # Copilot asks this only with manual approval; the first row would allow everything.
 _AUTOPILOT_TITLE = "Enableautopilotmode"
 _AUTOPILOT_ROWS = (
@@ -133,7 +130,12 @@ def confirm_modes(socket_path: str, tmux_target: str, modes: Modes) -> None:
     Autopilot follows here and not as an option: below allow-all Copilot asks which permissions
     to use, and as an option that question would hold the first message.
     """
-    from omnigent._fork.copilot_native_pane import _QUESTION_HINT, _composer
+    from omnigent._fork.copilot_native_pane import (
+        _QUESTION_HINT,
+        _asks_for_trust,
+        _composer,
+        _marks_yes,
+    )
     from omnigent.harnesses.copilot_native import bridge
 
     def keys(*names: str) -> None:
@@ -142,24 +144,23 @@ def confirm_modes(socket_path: str, tmux_target: str, modes: Modes) -> None:
     wanted = (_SHOWN_PERMISSION[modes.permission].lower(), _SHOWN_EXECUTION[modes.execution])
     to_autopilot = "/autopilot on"
     trusted = typed = entered = answered = False
-    asks_since: float | None = None
+    asks = False
     deadline = time.monotonic() + _CONFIRM_S
     while time.monotonic() < deadline and bridge._session_alive(socket_path, tmux_target):
         pane = bridge._capture_pane(socket_path, tmux_target)
         composer = _composer(pane)
         shown = _shown_modes(pane)
+        if composer and shown[1] and not shown[0]:
+            # A low screen cuts the start of the answer off; the status line names the policy too.
+            policies = (
+                policy for policy in _SHOWN_PERMISSION.values() if policy in composer.status
+            )
+            shown = (next(policies, "").lower(), shown[1])
         if shown == wanted:
             return
-        now = time.monotonic()
-        asks_since = None if composer or not _QUESTION_HINT.search(pane) else asks_since or now
-        if asks_since and now - asks_since >= _UNKNOWN_S:
-            raise _not_supported(
-                "GitHub Copilot asks something at its start that Omnigent does not know, so no "
-                "key was pressed and it was stopped. Run 'copilot' in this folder in a terminal "
-                "of your own and answer it there, or choose another execution mode. Then start "
-                "the session again."
-            )
-        if not trusted and bridge._TRUST_PROMPT_NEEDLE in pane and _MARKED_YES.search(pane):
+        # A question without a key of ours is the person's, who can answer it until the end.
+        asks = not composer and _QUESTION_HINT.search(pane) is not None
+        if not trusted and _asks_for_trust(pane, bridge) and _marks_yes(pane):
             keys("Enter")
             trusted = True
         elif modes.execution == "autopilot" and shown == (wanted[0], "interactive"):
@@ -173,6 +174,13 @@ def confirm_modes(socket_path: str, tmux_target: str, modes: Modes) -> None:
                 keys(_KEEP_MANUAL)
                 answered = True
         time.sleep(_POLL_S)
+    if asks:
+        raise _not_supported(
+            "GitHub Copilot asks something at its start that Omnigent does not know, so no key "
+            "was pressed and it was stopped. Run 'copilot' in this folder in a terminal of your "
+            "own and answer it there, or choose another execution mode. Then start the session "
+            "again."
+        )
     raise _not_supported(
         f"GitHub Copilot did not confirm the permission mode {modes.permission} with the "
         f"execution mode {modes.execution}, so it was stopped. Its own settings or your "
