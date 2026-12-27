@@ -42,7 +42,7 @@ def hook_switch_file(workspace: Path) -> Path | None:
     too many is accepted, missing one is not. For the same reason a settings file that exists but
     cannot be read or parsed counts.
     """
-    settings = (path for path in _settings_files(workspace) if _may_switch_off(path))
+    settings = (path for path in settings_files(workspace) if may_switch_off(path))
     agents = (path for path in _agent_files(workspace) if _brings_hooks(path))
     return next(settings, None) or next(agents, None)
 
@@ -72,7 +72,7 @@ def repository_hooks_may_answer(workspace: Path) -> bool:
         for folder in _repository_folders(workspace)
         for path in (folder / ".github/hooks").rglob("*.json", case_sensitive=False)
     )
-    return any(_may_answer(path) for path in (*hook_files, *_settings_files(workspace)))
+    return any(_may_answer(path) for path in (*hook_files, *settings_files(workspace)))
 
 
 def _repository_folders(workspace: Path) -> tuple[Path, ...]:
@@ -87,14 +87,15 @@ def _repository_folders(workspace: Path) -> tuple[Path, ...]:
     return folders[: folders.index(root) + 1]
 
 
-def _settings_files(workspace: Path) -> Iterator[Path]:
+def settings_files(workspace: Path) -> Iterator[Path]:
+    """The files whose settings Copilot may read in *workspace*, whether they exist or not."""
     return (folder / name for folder in _repository_folders(workspace) for name in _SETTINGS_FILES)
 
 
 def _agent_files(workspace: Path) -> Iterator[Path]:
     named = [
         entry
-        for path in _settings_files(workspace)
+        for path in settings_files(workspace)
         for key, value in (_read(path) or {}).items()
         if _plain(key) == "agentdirectories" and isinstance(value, list)
         for entry in value
@@ -127,7 +128,8 @@ def _brings_hooks(path: Path) -> bool:
     )
 
 
-def _may_switch_off(path: Path) -> bool:
+def may_switch_off(path: Path) -> bool:
+    """Whether a settings file switches hooks off, or is damaged."""
     settings = _read(path)
     return settings is None or any(
         _plain(key) == "disableallhooks" and value is True for key, value in settings.items()

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import functools
 import json
+import secrets
 from collections import deque
 from collections.abc import Awaitable, Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
@@ -40,12 +41,14 @@ class _Turn:
         before its first message.
     :param open_calls: Tool calls without a result record.
     :param tail: The last bytes read, to notice that the file was cut.
+    :param folder: Where the person moved Copilot since it started; ``None`` for nowhere.
     """
 
     response_id: str = ""
     answered: bool | None = None
     open_calls: tuple[str, ...] = ()
     tail: bytes = b""
+    folder: str | None = None
 
 
 def _read_bytes(path: Path, start: int, size: int = -1) -> bytes:
@@ -164,6 +167,8 @@ def _follow(
     elif kind == "session.task_complete":
         # Autopilot answers with a tool call and writes no message after it.
         turn.answered = True
+    elif kind == "session.context_changed":
+        turn.folder = data.get("cwd")
     elif kind == "tool.execution_start" and isinstance(call_id, str):
         turn.open_calls += (call_id,)
     elif kind == "tool.execution_complete":
@@ -176,6 +181,8 @@ def _follow(
     elif kind in ("abort", "session.shutdown", "session.resume"):
         # The calls that ran then get no result record. A resume follows a killed CLI, whose
         # stop the runner has reported.
+        if kind == "session.resume":
+            turn.folder = None
         interrupted = {"error": {"message": "Interrupted."}}
         closed = [
             replace(
@@ -216,6 +223,10 @@ def _without_mark(action: _ForwardAction) -> _ForwardAction:
         for part in data["content"]:
             part["text"] = part["text"].removeprefix(PLAIN_TEXT_MARK).lstrip()
     return action
+
+
+# By recording, the folder a running mirror read in it last.
+_folders: dict[Path, str | None] = {}
 
 
 def wrap_read_new_forward_events(original: Callable[..., Any], module: Any) -> Callable[..., Any]:
@@ -263,6 +274,7 @@ def wrap_read_new_forward_events(original: Callable[..., Any], module: Any) -> C
         post = [action for action in post if action.uuid not in seen]
         # A replaced turn can have the old one's size. Posting it can fail, so *before* wins.
         known[events_file] = {end: turn, offset: before} if post else {offset: before, end: turn}
+        _folders[events_file] = turn.folder
         return post, end, text
 
     return read
@@ -327,6 +339,27 @@ def _posted_before(module: Any, events_file: Path) -> _ForwardState:
     return state
 
 
+async def _tell(module: Any, connection: Mapping[str, Any], message: str) -> None:
+    """Show *message* in the chat, over the *connection* the mirror was started with."""
+    from omnigent.cli_auth import open_server_client
+
+    item = module._MirrorItem(
+        uuid=secrets.token_hex(16),
+        item_type="error",
+        item_data={"source": "execution", "code": "policy_hook_lost", "message": message},
+        response_id=f"copilot:{secrets.token_hex(16)}",
+    )
+    async with open_server_client(
+        connection["base_url"],
+        headers=connection["headers"],
+        auth=connection.get("auth"),
+        timeout=module._POST_TIMEOUT_S,
+    ) as client:
+        await module._post_conversation_item(
+            client, session_id=connection["session_id"], item=item
+        )
+
+
 def wrap_forward_copilot_events_to_session(
     original: Callable[..., Awaitable[None]], module: Any
 ) -> Callable[..., Awaitable[None]]:
@@ -340,10 +373,22 @@ def wrap_forward_copilot_events_to_session(
     async def forward(*, bridge_dir: Path, events_file: Path, **rest: Any) -> None:
         import asyncio
 
+        from omnigent._fork.copilot_native_hook_watch import keep_policies
+
         if not (bridge_dir / module._STATE_FILE).exists():
             state = await asyncio.to_thread(_posted_before, module, events_file)
             module._write_state(bridge_dir, state)
-        await original(bridge_dir=bridge_dir, events_file=events_file, **rest)
+        watch = asyncio.create_task(
+            keep_policies(
+                bridge_dir,
+                lambda: _folders.get(events_file),
+                functools.partial(_tell, module, rest),
+            )
+        )
+        try:
+            await original(bridge_dir=bridge_dir, events_file=events_file, **rest)
+        finally:
+            watch.cancel()
 
     return forward
 

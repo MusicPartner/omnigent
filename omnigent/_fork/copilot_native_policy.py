@@ -133,6 +133,7 @@ def _with_working_hooks(
 ) -> TerminalEnvSpec:
     """Return *spec* as it must start, or raise when tool calls would skip the policies."""
     from omnigent._fork.copilot_native_approvals import hooks_of
+    from omnigent._fork.copilot_native_hook_watch import watch_from
     from omnigent._fork.copilot_native_modes import with_modes
     from omnigent._fork.copilot_native_queue import queue_env
     from omnigent.harnesses.copilot_native import bridge
@@ -160,6 +161,7 @@ def _with_working_hooks(
     folder = _start_folder(spec.args)
     for path in filter(None, map(hook_switch_file, {workspace, workspace / (folder or "")})):
         raise _refusal(f"{hook_switch_reason(path)}, then start the session again.")
+    watch_from(bridge_dir, workspace / (folder or ""))
     hooks.modes = modes
     if modes is not None:
         spec = with_modes(spec, modes, version)

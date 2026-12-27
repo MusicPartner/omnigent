@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from omnigent._fork.copilot_native_hook_watch import refusal
 from omnigent._fork.copilot_native_queue import Terminal, list_is_open, send_into_turn
 from omnigent._fork.copilot_native_state import PLAIN_TEXT_MARK
 from omnigent._fork.patches import Patch, register, replaces_upstream
@@ -243,6 +244,8 @@ def _mark_delivery(original: Callable[..., Any], module: Any) -> Any:
     def inject_user_message(
         bridge_dir: Path, *, content: str, opens_turn: bool = True, **options: Any
     ) -> None:
+        if reason := refusal(bridge_dir):
+            raise RuntimeError(f"Your message was not sent: {reason}")
         stop_before = _stop_before_wait.pop(bridge_dir, None)
         if stop_before is None:
             stop_before = _last_stop(bridge_dir)

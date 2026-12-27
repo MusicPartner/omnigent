@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, Mock
 import httpx
 import pytest
 
+from omnigent._fork import copilot_native_hook_watch
 from omnigent._fork.copilot_native_open_calls import no_question_can_come
 from omnigent.errors import OmnigentError
 from omnigent.harnesses.claude_native import bridge as relay_bridge
@@ -235,6 +236,9 @@ async def test_the_folder_of_the_persons_arguments_is_checked(launch: _Launch, f
     settings.parent.mkdir(parents=True)
     spec = await launch()
     assert str(launch.workspace) not in spec.args
+    # What comes later is watched in the same folder.
+    watched = copilot_native_hook_watch._watched[bridge.bridge_dir_for_session_id(_SESSION_ID)]
+    assert settings.resolve() in watched
     settings.write_text('{"disableAllHooks": true}', encoding="utf-8")
     await _refused(launch, str(settings))
 
