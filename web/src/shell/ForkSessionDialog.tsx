@@ -77,7 +77,7 @@ import {
   CLAUDE_NATIVE_PERMISSION_MODES,
   claudePermissionModeFromSession,
 } from "@/lib/claudePermissionMode";
-import { useClaudeArgs } from "@/lib/forkClaudeLaunchArgs";
+import { claudeModeOptions, useClaudeArgs } from "@/lib/forkClaudeLaunchArgs";
 import {
   AGY_NATIVE_DEFAULT_SKIP_MODE,
   AGY_NATIVE_SKIP_MODES,
@@ -294,6 +294,8 @@ export interface ForkRunConfigProps {
    */
   settingsKey?: string;
   remembered?: ForkRunConfigValue;
+  /** The fork carries the same chat on elsewhere, as after its folder is gone. */
+  continuation?: boolean;
   onChange: (value: ForkRunConfigValue) => void;
   /** Reports whether the model to send still waits on the destination's catalog. */
   onModelPendingChange?: (pending: boolean) => void;
@@ -314,6 +316,7 @@ export function useForkRunConfig({
   modelCatalogKey,
   settingsKey,
   remembered,
+  continuation,
   onChange,
   onModelPendingChange,
 }: ForkRunConfigProps) {
@@ -593,7 +596,15 @@ export function useForkRunConfig({
     if (!modelOptions.some((m) => m.id === model)) setModel(MODEL_SELECT_DEFAULT);
   }, [cursorTarget, touched.model, modelsLoading, model, modelOptions]);
 
-  const claudeArgs = useClaudeArgs(permission, touched, remembered, sourceSession, targetAgent);
+  const claude = useClaudeArgs(
+    permission,
+    touched,
+    remembered,
+    sourceSession,
+    targetAgent,
+    sameAgentAsSource,
+    continuation,
+  );
   // Report the ready-to-send value on every change. Each field is included
   // ONLY when its control was touched (see `touched` above); an untouched
   // section therefore emits `{}` and the server inherits/resets as it would
@@ -609,7 +620,7 @@ export function useForkRunConfig({
       value.reasoningEffort = selectedEffort === EFFORT_SELECT_NONE ? "default" : selectedEffort;
     }
     if (hasPermission) {
-      if (claudeArgs) value.terminalLaunchArgs = claudeArgs;
+      if (claude.args) value.terminalLaunchArgs = claude.args;
     } else if (hasApproval && (touched.mode || reportAll)) {
       if (isCodex && mode === CODEX_NATIVE_BYPASS_APPROVAL_VALUE) {
         // Bypass is a LABEL, not launch args: clear any preset flags and set
@@ -641,7 +652,7 @@ export function useForkRunConfig({
     mode,
     touched,
     reportAll,
-    claudeArgs,
+    claude.args,
     onChange,
   ]);
 
@@ -663,7 +674,7 @@ export function useForkRunConfig({
     effortOptions,
     selectedEffort,
     changeEffort,
-    permission,
+    permission: claude.shown,
     changePermission,
     mode,
     changeMode,
@@ -808,7 +819,7 @@ export function ForkRunConfig(props: ForkRunConfigProps) {
           <DescribedSelect
             value={permission}
             onValueChange={changePermission}
-            options={CLAUDE_NATIVE_PERMISSION_MODES}
+            options={claudeModeOptions(permission)}
             testId="fork-session-config-permission"
             ariaLabel="Permissions"
             triggerClassName="text-sm"
@@ -2267,6 +2278,7 @@ function SupportedForkSessionForm({
             sourceSession={sourceSession}
             sameFamilyAsSource={sameFamilyAsSource}
             sameAgentAsSource={sameAgentAsSource}
+            continuation={workspaceRecovery}
             selectedHostId={isCodingSource ? selectedHostId : (sourceHostId ?? null)}
             modelCatalog={sandboxModelCatalog}
             modelCatalogKey={modelCatalogSource}
