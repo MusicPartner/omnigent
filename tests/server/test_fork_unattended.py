@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, Mock, call
 import httpx
 import pytest
 from fastapi import FastAPI, Request
+from fastapi.testclient import TestClient
 from starlette.datastructures import Headers
 
 from omnigent._fork import unattended
@@ -1369,7 +1370,16 @@ _TERMINAL_ASKS = {
 @pytest.mark.parametrize("ask", _TERMINAL_ASKS)
 @pytest.mark.parametrize(
     "case",
-    ["unwatched", "person-leaves", "watched", "flag-off", "by-hand"],
+    [
+        "unwatched",
+        "person-leaves",
+        "watched",
+        "flag-off",
+        "by-hand",
+        # A person started it in the mode that reviews by itself; they still answer its questions.
+        "auto-review-closed",
+        "auto-review-person-leaves",
+    ],
 )
 async def test_a_terminals_own_question_does_not_wait_for_nobody(
     policy_client: httpx.AsyncClient,
@@ -1400,11 +1410,21 @@ async def test_a_terminals_own_question_does_not_wait_for_nobody(
     agent = await create_test_agent(
         policy_client, executor={"type": "omnigent", "config": {"harness": harness}}
     )
-    created = await policy_client.post("/v1/sessions", json={"agent_id": agent["id"]})
+    auto_review = case.startswith("auto-review")
+    review = {"claude-native": "auto", "codex-native": "approve-for-me"}[harness]
+    created = await policy_client.post(
+        "/v1/sessions",
+        json={"agent_id": agent["id"], **({"permission_mode": review} if auto_review else {})},
+    )
     session_id = created.raise_for_status().json()["id"]
-    if case != "by-hand":
+    if auto_review:
+        session = get_conversation_store().get_conversation(session_id)
+        assert session is not None
+        assert unattended._automatic_mode(session) == review
+    elif case != "by-hand":
         get_conversation_store().update_scheduled_run_label(session_id, "run_1", action="begin")
-    watching = {session_id: [PERSON]} if case in ("person-leaves", "watched") else {}
+    seen = case in ("person-leaves", "watched", "auto-review-person-leaves")
+    watching = {session_id: [PERSON]} if seen else {}
     monkeypatch.setattr(unattended, "_person_streams", watching)
 
     asked = asyncio.create_task(
@@ -1415,9 +1435,9 @@ async def test_a_terminals_own_question_does_not_wait_for_nobody(
         async with asyncio.timeout(20):
             while not orchestration._harness_parked_elicitations:
                 await asyncio.sleep(0.02)
-    if case == "person-leaves":
+    if case.endswith("person-leaves"):
         watching.clear()
-    elif not refused:
+    if not refused:
         await asyncio.sleep(0.6)  # custom-lint: disable=sleep-then-assert -- outlast the limit
         assert not asked.done()
         (elicitation_id,) = orchestration._harness_parked_elicitations
@@ -1448,8 +1468,77 @@ async def test_a_terminals_own_question_does_not_wait_for_nobody(
     assert bool(cards) is (case != "unwatched")
 
 
+@pytest.mark.parametrize(
+    "terminal,query,headers,typing",
+    [
+        ("terminal_claude_main", "", {}, True),
+        ("terminal_copilot_main", "?read_only=false", {}, True),
+        # Who only looks cannot answer in the terminal.
+        ("terminal_claude_main", "?read_only=true", {}, False),
+        # A shell of the session does not show the agent's question.
+        ("terminal_bash_s1", "", {}, False),
+        ("terminal_claude_main", "", {RUNNER_TUNNEL_TOKEN_HEADER: "token"}, False),
+        ("terminal_claude_main", "", {"X-Forwarded-Email": "machine@example.com"}, False),
+    ],
+    ids=["claude", "copilot", "read-only", "shell", "agent", "machine"],
+)
+def test_who_can_type_in_the_sessions_terminal_counts_as_watching(
+    monkeypatch: pytest.MonkeyPatch,
+    terminal: str,
+    query: str,
+    headers: dict[str, str],
+    typing: bool,
+) -> None:
+    from omnigent._fork import patches
+    from omnigent.server.auth import UnifiedAuthProvider
+
+    patches.install()
+    from omnigent.server.routes import terminal_attach
+
+    watching: dict[str, list[Any]] = {}
+    monkeypatch.setattr(unattended, "_person_streams", watching)
+    monkeypatch.setenv("OMNIGENT_MACHINE_SUB", "machine@example.com")
+
+    class Runner:
+        """The runner's end: tells who counts once it is connected, then stays open."""
+
+        def __init__(self) -> None:
+            self.told = False
+
+        async def __aenter__(self) -> "Runner":
+            return self
+
+        async def __aexit__(self, *_exc: object) -> None:
+            return None
+
+        async def recv(self) -> str:
+            if self.told:
+                await asyncio.Event().wait()
+            self.told = True
+            return json.dumps({key: [who for who, _ in value] for key, value in watching.items()})
+
+    monkeypatch.setattr(terminal_attach, "get_runner_ws_factory", lambda: lambda _path: Runner())
+    app = FastAPI()
+    app.state.permission_store = None
+    app.include_router(
+        terminal_attach.create_terminal_attach_router(
+            auth_provider=UnifiedAuthProvider(source="header")
+        )
+    )
+    path = f"/sessions/conv_1/resources/terminals/{terminal}/attach{query}"
+    who = {"X-Forwarded-Email": "owner@example.com", **headers}
+
+    with TestClient(app).websocket_connect(path, headers=who) as attached:
+        told = json.loads(attached.receive_text())
+
+    assert told == ({"conv_1": ["owner@example.com"]} if typing else {})
+    # Detached again: nobody is left.
+    assert watching == {}
+
+
+@pytest.mark.parametrize("phase", ["tool_call", "request", "llm_request"])
 async def test_a_policys_own_question_is_never_answered_as_the_terminals(
-    policy_app: FastAPI, monkeypatch: pytest.MonkeyPatch
+    policy_app: FastAPI, monkeypatch: pytest.MonkeyPatch, phase: str
 ) -> None:
     from omnigent.server.schemas import ElicitationRequestParams
 
@@ -1460,7 +1549,7 @@ async def test_a_policys_own_question_is_never_answered_as_the_terminals(
     monkeypatch.setattr("omnigent.runtime.get_conversation_store", looked_up)
     original = AsyncMock(return_value="the card's answer")
     params = ElicitationRequestParams(
-        mode="form", message="Go on?", phase="tool_call", policy_name="claude_native_guard"
+        mode="form", message="Go on?", phase=phase, policy_name="claude_native_guard"
     )
 
     answer = await unattended._bound_own_card(original, None)(

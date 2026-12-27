@@ -6,7 +6,7 @@ import contextlib
 import contextvars
 import dataclasses
 import functools
-from collections.abc import Callable, Coroutine, Iterable, Mapping
+from collections.abc import Callable, Coroutine, Iterable, Iterator, Mapping
 from typing import TYPE_CHECKING, Any
 
 from omnigent._fork.copilot_modes import (
@@ -37,6 +37,7 @@ if TYPE_CHECKING:
     import asyncio
 
     from fastapi import Request
+    from starlette.requests import HTTPConnection
 
     from omnigent.entities import Conversation
     from omnigent.runner.routing import RunnerRouter
@@ -475,8 +476,6 @@ _person_streams: dict[str, list[tuple[str | None, PermissionStore | None]]] = {}
 
 
 def _opened_by_person(request: Request, viewer: str | None) -> bool:
-    from omnigent.server.routes.client_credentials import configured_machine_sub
-    from omnigent.server.routes.scheduled_task_permissions import request_from_agent
     from omnigent.telemetry.surface import resolve_client_surface
 
     # Upstream tests stream with a request stand-in that has no headers.
@@ -486,9 +485,30 @@ def _opened_by_person(request: Request, viewer: str | None) -> bool:
         and resolve_client_surface(headers) not in _PERSON_SURFACES
     ):
         return False
-    if request_from_agent(request):
+    return _sent_by_person(request, viewer)
+
+
+def _sent_by_person(connection: HTTPConnection, viewer: str | None) -> bool:
+    from omnigent.server.routes.client_credentials import configured_machine_sub
+    from omnigent.server.routes.scheduled_task_permissions import request_from_agent
+
+    if request_from_agent(connection):
         return False
     return viewer is None or viewer != configured_machine_sub()
+
+
+@contextlib.contextmanager
+def _watching(session_id: str, connection: HTTPConnection, viewer: str | None) -> Iterator[None]:
+    """Count *viewer* as a person who has the session open."""
+    # Without a viewer nothing is looked up, and upstream's stand-in has no app.
+    watcher = (viewer, connection.app.state.permission_store if viewer else None)
+    _person_streams.setdefault(session_id, []).append(watcher)
+    try:
+        yield
+    finally:
+        _person_streams[session_id].remove(watcher)
+        if not _person_streams[session_id]:
+            del _person_streams[session_id]
 
 
 def _may_answer(viewer: str | None, permissions: PermissionStore | None, session_id: str) -> bool:
@@ -528,20 +548,13 @@ def _count_person_streams(original: Callable[..., Any], _module: object) -> Call
     @functools.wraps(original)
     async def stream(request: Any, session_id: str, *args: Any, **kwargs: Any) -> Any:
         viewer = kwargs.get("viewer_user_id")
-        watcher = None
+        counted: contextlib.AbstractContextManager[None] = contextlib.nullcontext()
         if _opened_by_person(request, viewer):
-            # Without a viewer nothing is looked up, and upstream's stand-in has no app.
-            watcher = (viewer, viewer and request.app.state.permission_store)
-            _person_streams.setdefault(session_id, []).append(watcher)
-        try:
+            counted = _watching(session_id, request, viewer)
+        with counted:
             async with contextlib.aclosing(original(request, session_id, *args, **kwargs)) as live:
                 async for chunk in live:
                     yield chunk
-        finally:
-            if watcher:
-                _person_streams[session_id].remove(watcher)
-                if not _person_streams[session_id]:
-                    del _person_streams[session_id]
 
     return stream
 
@@ -553,6 +566,48 @@ register(
         _count_person_streams,
         "7675ff19ea902cae",
         "an approval card is shown only to a person who is watching the session",
+    )
+)
+
+
+def _count_typing_person(original: Callable[..., Any], _module: object) -> Callable[..., Any]:
+    """Count who is attached to the agent's own terminal and can type there, as in the CLI.
+
+    A CLI that attaches to a local tmux itself does not pass here.
+    """
+
+    @functools.wraps(original)
+    async def relay(websocket: Any, *args: Any, **kwargs: Any) -> Any:
+        from omnigent.debug_logging import current_user_id
+        from omnigent.entities.session_resources import terminal_resource_id
+        from omnigent.native.native_coding_agents import NATIVE_CODING_AGENTS
+        from omnigent.server.routes._auth_helpers import attribution_user
+
+        # The attach route authorized this user, and lets only the owner type.
+        viewer = attribution_user(current_user_id())
+        agents = {
+            terminal_resource_id(each.terminal_name, "main") for each in NATIVE_CODING_AGENTS
+        }
+        counted: contextlib.AbstractContextManager[None] = contextlib.nullcontext()
+        if (
+            websocket.path_params.get("terminal_id") in agents
+            and websocket.query_params.get("read_only", "false").lower() == "false"
+            and _sent_by_person(websocket, viewer)
+        ):
+            counted = _watching(websocket.path_params["session_id"], websocket, viewer)
+        with counted:
+            return await original(websocket, *args, **kwargs)
+
+    return relay
+
+
+register(
+    Patch(
+        "omnigent.server.routes.terminal_attach",
+        "_shuttle_ws_frames",
+        _count_typing_person,
+        "74e73deb64a8246c",
+        "a person who can type in the agent's terminal is watching the session",
     )
 )
 
@@ -761,6 +816,9 @@ register(
 )
 
 
+_SCHEDULED_RUN = "scheduled run"
+
+
 def _automatic_mode(session: Conversation) -> str | None:
     """What makes *session* run without a person, or ``None`` when its questions wait for one.
 
@@ -776,7 +834,7 @@ def _automatic_mode(session: Conversation) -> str | None:
         root = get_conversation_store().get_conversation(session.root_conversation_id)
         session = root or session
     if is_run or SCHEDULED_TASK_RUN_LABEL_KEY in session.labels:
-        return "scheduled run"
+        return _SCHEDULED_RUN
     harness = session.labels.get(LABEL)
     if not harness:
         return None
@@ -960,7 +1018,8 @@ def _bound_own_card(original: Callable[..., Any], _module: object) -> Callable[.
     """End a terminal's own questions, which no policy asked, when nobody can answer them.
 
     Copilot's hook refuses the call after an empty answer and says so to the agent. Claude and
-    Codex would ask in their terminal then, so they get a "no".
+    Codex would ask in their terminal then, so they get a "no", and only in a scheduled run: a
+    person who started the session comes back to its questions, also in automatic review.
     """
 
     @functools.wraps(original)
@@ -975,7 +1034,7 @@ def _bound_own_card(original: Callable[..., Any], _module: object) -> Callable[.
         asker = params.policy_name or ""
         # A policy's name is free text, but only a policy's card has one of these phases.
         answers_no = asker.startswith(("claude_native_", "codex_native_")) and (
-            params.phase not in ("tool_call", "request")
+            params.phase not in ("tool_call", "request", "llm_request")
         )
         if not answers_no and not asker.startswith("copilot_native_"):
             return await card()
@@ -986,6 +1045,8 @@ def _bound_own_card(original: Callable[..., Any], _module: object) -> Callable[.
         if session is None:
             return await card()
         mode = await asyncio.to_thread(_automatic_mode, session)
+        if answers_no and mode != _SCHEDULED_RUN:
+            return await card()
         # Claude tells its agent the feedback; the mark is for the answer to Codex.
         no = {"unattended_rejection": _NOBODY_WATCHES, "feedback": _NOBODY_WATCHES}
         refusal = ElicitationResult(action="cancel", content=no) if answers_no else None
