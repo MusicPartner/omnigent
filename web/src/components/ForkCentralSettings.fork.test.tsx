@@ -315,17 +315,17 @@ describe("ForkCentralSettings", () => {
     expect(row("outbound_privacy").getByText(/^No hosts connected/)).toBeVisible();
   });
 
-  it("says once which settings a host may tighten", () => {
-    mockSettings([listSetting, boolSetting(), onlyOnSetting]);
-    const { unmount } = render(<ForkCentralSettings />, { wrapper: MemoryRouter });
-    const note = screen.getByText(/A host can be stricter/);
-    expect(note).toHaveTextContent("Outbound privacy");
-    expect(note).not.toHaveTextContent(listSetting.title);
-    unmount();
-
-    mockSettings([listSetting]);
+  it("says on an enforced setting's row that a host may turn it on but not off", () => {
+    const note = /A host can turn this on itself, but not off/;
+    mockSettings([boolSetting({ allowed_values: [true] }), onlyOnSetting]);
     render(<ForkCentralSettings />, { wrapper: MemoryRouter });
-    expect(screen.queryByText(/A host can be stricter/)).toBeNull();
+    expect(screen.queryByText(note)).toBeNull();
+
+    fireEvent.click(row("outbound_privacy").getByRole("radio", { name: "Enforced" }));
+    fireEvent.click(row("credentials_fail_closed").getByRole("radio", { name: "Enforced" }));
+
+    expect(row("outbound_privacy").getByText(note)).toBeVisible();
+    expect(screen.getAllByText(note)).toHaveLength(1);
   });
 
   it("shows a save error inline in its row", () => {

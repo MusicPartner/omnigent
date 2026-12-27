@@ -45,7 +45,6 @@ export { useCentralSettingsOn } from "@/hooks/forkCentralSettings";
 export function ForkCentralSettings() {
   const query = useCentralSettings();
   const settings = query.data;
-  const stricter = (settings ?? []).filter((setting) => setting.stricter_locally);
   return (
     <SettingsItem entry={CENTRAL_SETTINGS_ENTRY}>
       <SettingsGroup
@@ -56,12 +55,6 @@ export function ForkCentralSettings() {
         contentClassName="flex flex-col gap-4"
       >
         <p className="text-sm text-muted-foreground">{CENTRAL_SETTINGS_ENTRY.description}</p>
-        {stricter.length > 0 && (
-          <p className="text-sm text-muted-foreground">
-            A host can be stricter than you, but not looser, with:{" "}
-            {stricter.map((setting) => setting.title).join(", ")}.
-          </p>
-        )}
         {query.isLoading && <p className="text-sm text-muted-foreground">Loading...</p>}
         {query.error && !settings && (
           <ForkLoadFailed what="central settings">
@@ -215,7 +208,8 @@ function CentralSettingRow({
               disabled={save.isPending}
             >
               {setting.modes.map((mode) => (
-                <RadioGroupSegment key={mode} value={mode}>
+                // Each as wide as its label: an even split leaves the longer one no padding.
+                <RadioGroupSegment key={mode} value={mode} className="flex-auto">
                   {CENTRAL_SETTING_MODE_LABELS[mode]}
                 </RadioGroupSegment>
               ))}
@@ -223,6 +217,11 @@ function CentralSettingRow({
           )}
         </div>
         <p className="text-sm text-muted-foreground">{setting.description}</p>
+        {setting.stricter_locally && centralSettingForcesOn(setting, draft.mode) && (
+          <p className="text-sm text-muted-foreground">
+            A host can turn this on itself, but not off.
+          </p>
+        )}
         {setting.pinned && (
           <p className="text-sm text-muted-foreground">
             {setting.pinned_source ?? "Set by the server configuration"}

@@ -723,9 +723,9 @@ describe("a GitHub Copilot the terminal can't use", () => {
     outdated({ installed_version: null, status: "unknown", cannot_start: "Not reported." });
     renderAt("/settings/harnesses");
 
-    // Said once, in the status line.
+    // Said once, in the status line: the footer adds no line of its own.
     expect(cell("copilot-native").getByText("Version unknown")).toBeTruthy();
-    expect(cell("copilot-native").getAllByText(/Version unknown/)).toHaveLength(1);
+    expect(cell("copilot-native").getAllByText(/version unknown/i)).toHaveLength(1);
     expect(cell("copilot-native").getByText("Open for the update command.")).toBeTruthy();
     expect(screen.queryByText("Update needed")).toBeNull();
   });

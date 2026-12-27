@@ -3,6 +3,7 @@ import type { Host } from "@/hooks/useHosts";
 import { isAcpHarnessAgent } from "@/lib/agentGrouping";
 import { BRAIN_HARNESS_LABELS, capitalizeAgentName } from "@/lib/agentLabels";
 import { harnessFamily } from "@/lib/forkHarness";
+import { nativeCodingAgentForHarness } from "@/lib/nativeCodingAgents";
 
 const ACP_PREFIX = "acp:";
 // What the server accepts as an ACP agent name (see `advertised_acp_slugs`).
@@ -123,4 +124,21 @@ export function rowUnreported(
   host: Host | null,
 ): boolean {
   return row.kind !== "native" && host !== null && !hostReportsHarness(row.harness, host);
+}
+
+/**
+ * A custom agent's harness by name. `/v1/harnesses` (`labels`) names no terminal harness,
+ * nor an ACP agent only a host knows.
+ */
+export function agentHarnessName(
+  harness: string,
+  labels: Readonly<Record<string, string>>,
+): string {
+  return (
+    nativeCodingAgentForHarness(harness)?.displayName ??
+    labels[harness] ??
+    (harness.startsWith(ACP_PREFIX)
+      ? capitalizeAgentName(harness.slice(ACP_PREFIX.length))
+      : harness)
+  );
 }

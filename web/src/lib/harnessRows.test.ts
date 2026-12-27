@@ -5,6 +5,7 @@ import type { Host } from "@/hooks/useHosts";
 import {
   ACP_AGENT_DESCRIPTION,
   advertisedAcpSlugs,
+  agentHarnessName,
   buildAcpHarnessRows,
   builtinHarness,
   harnessKind,
@@ -171,5 +172,29 @@ describe("harnessKind", () => {
     const catalog = { labels: { hermes: "Hermes" }, acpHarnesses: new Set(["jcode"]) };
     expect(harnessKind("hermes", catalog)).toBe("sdk");
     expect(harnessKind("jcode", catalog)).toBe("acp");
+  });
+});
+
+describe("agentHarnessName", () => {
+  const labels = {
+    codex: "Codex",
+    copilot: "GitHub Copilot",
+    "claude-sdk": "Claude SDK",
+    "acp:zed-agent": "Zed",
+  };
+
+  it.each([
+    ["copilot-native", "GitHub Copilot"],
+    ["claude-native", "Claude Code"],
+    ["codex-native", "Codex"],
+    ["copilot", "GitHub Copilot"],
+    ["claude-sdk", "Claude SDK"],
+    ["acp:zed-agent", "Zed"],
+    ["acp:copilot-cli", "Copilot ACP"],
+    ["acp:copilot-cli--review", "Review"],
+    ["acp:grok", "Grok"],
+    ["unheard-of", "unheard-of"],
+  ])("names %s %s", (harness, name) => {
+    expect(agentHarnessName(harness, labels)).toBe(name);
   });
 });

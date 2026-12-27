@@ -121,26 +121,30 @@ export function HarnessVersionFooter({
 }) {
   const { row } = version;
   const status = harnessVersionStatus(row);
-  if (status === null) return null;
   const hasNotice = version.busy !== null || version.failure !== null;
+  // The card's status then says that the version is unread.
+  const unreadSaid = statusless && row.installed_version === null;
+  if (status === null || (unreadSaid && !row.can_update && !hasNotice)) return null;
   return (
     <SettingsItem entry={entry} className="mt-auto flex min-w-0 flex-col gap-2 text-xs">
       {/* At least the Update button's height, so a pill row and a text row are the same height. */}
       <div className="flex min-h-6 min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <span
-              {...settingsControlProps(entry, "installed", {
-                runtime: row.installed_version ?? "version unknown",
-              })}
-              tabIndex={0}
-              className="min-w-0 truncate tabular-nums text-muted-foreground"
-            >
-              {status.installed}
-            </span>
-          </TooltipTrigger>
-          <TooltipContent>{status.tooltip}</TooltipContent>
-        </Tooltip>
+        {!unreadSaid && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <span
+                {...settingsControlProps(entry, "installed", {
+                  runtime: row.installed_version ?? "version unknown",
+                })}
+                tabIndex={0}
+                className="min-w-0 truncate tabular-nums text-muted-foreground"
+              >
+                {status.installed}
+              </span>
+            </TooltipTrigger>
+            <TooltipContent>{status.tooltip}</TooltipContent>
+          </Tooltip>
+        )}
         <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1.5">
           {!statusless && (
             <RightStatus
