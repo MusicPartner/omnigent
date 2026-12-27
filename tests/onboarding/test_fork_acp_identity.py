@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
+from omnigent import harness_plugins
 from omnigent._fork import acp_identity, patches
 from omnigent._fork.acp_identity import FORMER_IDS, former_ids
 from omnigent.acp_builtin_agents import builtin_acp_harness
@@ -55,7 +56,7 @@ def test_the_built_ins_command_is_the_built_in_under_any_name(command: str) -> N
 
     (agent,) = acp_auth.acp_agents(config)
 
-    assert (agent.slug, agent.name, agent.command) == (BUILT_IN, "CoPilot ACP", command)
+    assert (agent.slug, agent.name, agent.command) == (BUILT_IN, "Copilot ACP", command)
     # A session from before the rule carries the id of the name.
     assert acp_auth.resolve_acp_agent("copilot-acp", config) == agent
     assert former_ids(config) == {"copilot-acp": BUILT_IN}
@@ -104,7 +105,7 @@ def test_the_command_decides_the_id(agents: list[tuple[str, str]], slugs: list[s
 
 @pytest.mark.parametrize(
     ("names", "kept"),
-    [(("First", "Second"), "First"), (("First", "Copilot CLI"), "Copilot CLI")],
+    [(("First", "Second"), "First"), (("First", "Copilot CLI"), "Copilot ACP")],
 )
 def test_entries_for_the_same_built_in_are_one(names: tuple[str, str], kept: str) -> None:
     config = _config(*((name, "copilot --acp") for name in names))
@@ -113,6 +114,33 @@ def test_entries_for_the_same_built_in_are_one(names: tuple[str, str], kept: str
     for name in names:
         resolved = acp_auth.resolve_acp_agent(acp_auth.slugify(name), config)
         assert resolved is not None and resolved.name == kept
+
+
+@pytest.mark.parametrize(
+    "spelling",
+    ["CoPilot ACP", "CoPilot-ACP", "copilot acp", "Copilot CLI", "Github Copilot CLI"],
+)
+def test_no_reader_shows_an_old_spelling_and_a_save_keeps_it(
+    spelling: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("OMNIGENT_CONFIG_HOME", str(tmp_path))
+    config = _config((spelling, "copilot --acp"), ("My Copilot", "copilot --acp --model x"))
+    (tmp_path / "config.yaml").write_text(yaml.safe_dump(config))
+
+    agents = acp_auth.acp_agents()
+    resolved = acp_auth.resolve_acp_agent(BUILT_IN)
+    assert resolved is not None
+    rows = harness_plugins.harness_catalog()
+    labels = {row["id"]: row["label"] for row in rows}
+
+    assert [agent.name for agent in agents] == ["Copilot ACP", "My Copilot"]
+    assert [agent.name for agent in acp_auth.acp_config_summary().agents] == [
+        "Copilot ACP",
+        "My Copilot",
+    ]
+    assert resolved.name == labels["acp:copilot-cli"] == "Copilot ACP"
+    saved = acp_auth.acp_agents_settings(agents)["acp"]["agents"]  # type: ignore[index]
+    assert [entry["name"] for entry in saved] == [spelling, "My Copilot"]
 
 
 @pytest.mark.parametrize(

@@ -3221,7 +3221,7 @@ def _prompt_install_copilot() -> str | None:
     # ``[copilot]`` so it renders verbatim.
     cmd_markup = _rich_escape(cmd)
     choice = select(
-        "Copilot's SDK (microsoft-copilot-sdk) isn't installed. Install it now?",
+        "GitHub Copilot's SDK (microsoft-copilot-sdk) isn't installed. Install it now?",
         [
             f"Install it now ({cmd_markup})",
             "Set the GitHub token anyway",
@@ -3289,7 +3289,7 @@ def _manage_copilot_harness() -> None:
         copilot_token_removal_settings,
         gh_cli_github_token,
     )
-    from omnigent.onboarding.copilot_cli_login import copilot_login_credential
+    from omnigent.onboarding.copilot_cli_login import copilot_login_credential, named_setup_header
     from omnigent.onboarding.interactive import select
 
     # Offer the install once on entry (not per loop iteration) when the SDK is
@@ -3366,6 +3366,7 @@ def _manage_copilot_harness() -> None:
             header = "Copilot — using your GitHub CLI login"
         else:
             header = "Copilot — no GitHub token yet"
+        header = named_setup_header(header)
         idx = select(header, [r.label for r in rows], clear_on_exit=True, status=status)
         if idx < 0:  # Esc / q
             return
@@ -4237,7 +4238,7 @@ def _run_configure_harnesses_interactive() -> None:
         copilot_sdk_installed,
         copilot_selected_provider,
     )
-    from omnigent.onboarding.copilot_cli_login import copilot_setup_row
+    from omnigent.onboarding.copilot_cli_login import copilot_setup_row, named_setup_rows
     from omnigent.onboarding.cursor_auth import cursor_api_key_configured
     from omnigent.onboarding.extra_install import extra_install_display
     from omnigent.onboarding.goose_auth import goose_config_summary
@@ -4881,7 +4882,7 @@ def _run_configure_harnesses_interactive() -> None:
 
     while True:
         config = _load_global_config()
-        harness_rows = build_harness_rows()
+        harness_rows = named_setup_rows(build_harness_rows())
         # Place the status in a single column a fixed gutter right of the names,
         # so every ✓/✗ glyph lines up vertically (the earlier right-aligned
         # status scattered the glyphs and read as messy). The name column is the

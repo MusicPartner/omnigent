@@ -108,7 +108,9 @@ def _shown(named: list[AcpAgentEntry]) -> dict[int, AcpAgentEntry]:
 def _agents(original: Any, _module: Any) -> Any:
     @functools.wraps(original)
     def acp_agents(config: dict[str, object] | None = None) -> list[AcpAgentEntry]:
-        return list(_shown(original(config)).values())
+        from omnigent.onboarding.fork_copilot_names import shown_acp_entry
+
+        return [shown_acp_entry(entry) for entry in _shown(original(config)).values()]
 
     acp_agents.read_named = original  # type: ignore[attr-defined]
     return acp_agents
@@ -119,10 +121,12 @@ def _settings(original: Any, _module: Any) -> Any:
 
     @functools.wraps(original)
     def acp_agents_settings(entries: list[AcpAgentEntry]) -> dict[str, object]:
+        from omnigent.onboarding.fork_copilot_names import as_in_config
+
         named = _read_named(None)
         shown = _shown(named)
         in_config = [(entry.name, entry.command) for entry in named]
-        saved = list(entries)
+        saved = as_in_config(list(entries), named)
         for index, entry in enumerate(named):
             # An import can bring an entry that is in the config but not shown.
             present = [(e.name, e.command) for e in saved].count(in_config[index])

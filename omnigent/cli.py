@@ -1970,7 +1970,7 @@ def _extras_gated_harnesses() -> dict[str, _ExtrasGatedHarness]:
 
     return {
         "copilot": _ExtrasGatedHarness(
-            "Copilot", "github-copilot-sdk", COPILOT_EXTRA, copilot_sdk_installed
+            "GitHub Copilot", "microsoft-copilot-sdk", COPILOT_EXTRA, copilot_sdk_installed
         ),
         "cursor": _ExtrasGatedHarness("Cursor", "cursor-sdk", CURSOR_EXTRA, cursor_sdk_installed),
     }

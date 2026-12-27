@@ -299,7 +299,7 @@ for _module_name, _attr, _factory, _fingerprint, _why in (
         "omnigent.cli_config",
         "_prompt_install_copilot",
         _install_prompt,
-        "fefcc91e24446a1e",
+        "6a15db91b4436a38",
         "name the uninstall of a leftover SDK 1.x instead of offering an install",
     ),
 ):

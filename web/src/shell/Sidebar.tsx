@@ -460,6 +460,7 @@ import {
   virtualRowStyle,
 } from "./VirtualSessionRows";
 import { useHarnessLabels } from "@/lib/agentLabels";
+import { mixedListLabel } from "@/lib/forkHarnessNames";
 import { nativeCodingAgentForSession } from "@/lib/nativeCodingAgents";
 import { normalizePullRequestInfo, usePullRequestInfo } from "@/hooks/usePullRequests";
 import {
@@ -3235,7 +3236,7 @@ function ConversationList({
   const harnessLabel = useCallback(
     (c: Conversation) =>
       nativeCodingAgentForSession(c)?.displayName ??
-      harnessLabels[c.harness ?? ""] ??
+      mixedListLabel(c.harness ?? "", harnessLabels) ??
       (c.harness || "Unknown harness"),
     [harnessLabels],
   );

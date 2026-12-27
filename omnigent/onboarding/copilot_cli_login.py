@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from omnigent._platform import IS_WINDOWS
+from omnigent.onboarding.fork_copilot_names import COPILOT_NAME
 
 COPILOT_LOGIN_HINT = (
     "Run `copilot login` on this host, or set a GitHub token "
@@ -103,6 +104,23 @@ def copilot_setup_row(config: dict[str, object]) -> tuple[str, str, str, str, st
     if login_credential is None:
         return None
     return (COPILOT_KEY, "Copilot", login_credential, "ready", "")
+
+
+def named_setup_rows(
+    rows: list[tuple[str, str, str, str, str]],
+) -> list[tuple[str, str, str, str, str]]:
+    """The setup overview's rows with GitHub Copilot under its full name."""
+    from omnigent.onboarding.harness_install import COPILOT_KEY
+
+    return [
+        (key, COPILOT_NAME if key == COPILOT_KEY else name, status, state, description)
+        for key, name, status, state, description in rows
+    ]
+
+
+def named_setup_header(header: str) -> str:
+    """A Copilot setup page's header, which starts with the short name."""
+    return f"{COPILOT_NAME}{header.removeprefix('Copilot')}"
 
 
 def _configured_host() -> str | None:
