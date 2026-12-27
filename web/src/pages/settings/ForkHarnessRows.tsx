@@ -72,7 +72,24 @@ function useOutdatedTerminal(host: Host) {
 
 function TerminalStatus({ host }: { host: Host }) {
   const { row } = useOutdatedTerminal(host);
-  return warning(row?.installed_version === null ? "Version not read" : "Update needed");
+  return warning(row?.installed_version === null ? "Version unknown" : "Update needed");
+}
+
+function TerminalDescription({ host, usual }: { host: Host; usual: string }) {
+  const { row, loading } = useOutdatedTerminal(host);
+  if (loading) return usual;
+  const open = "Open for the update command.";
+  // Without the host's report nothing says which of the two it is.
+  if (!row) return open;
+  return row.installed_version === null
+    ? `Version unknown. ${open}`
+    : `Too old to start sessions. ${open}`;
+}
+
+/** A card's description line; a terminal the host can't use says what to do in its place. */
+export function cardDescription(entry: HarnessRow, host: Host | null): ReactNode {
+  if (!host || !terminalOutdated(entry.harness, host)) return entry.description;
+  return <TerminalDescription host={host} usual={entry.description} />;
 }
 
 /** The host's own advice: it has both versions and knows of a program named by variable. */
@@ -160,7 +177,7 @@ export function useHarnessRows(
           description:
             row.harness === CLI
               ? FORK_HARNESS_DESCRIPTIONS[CLI]
-              : "Policies check only the actions this agent asks you to approve.",
+              : "A coding agent over ACP. Policies check only what it asks you to approve.",
         })),
       ].filter((row) => !curatedOut.has(row.harness)),
     [native, sortedHosts, acpHarnessIds, harnessLabels, curatedOut],

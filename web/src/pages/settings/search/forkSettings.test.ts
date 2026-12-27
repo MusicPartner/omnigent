@@ -147,8 +147,13 @@ describe("the Settings search results shown", () => {
       const at = keys.indexOf(card);
       expect(at).toBeGreaterThanOrEqual(0);
       expect(at).toBeLessThan(10);
-      expect(at).toBeLessThan(keys.indexOf(`${card}-detail:tab`));
+      const version = keys.indexOf(`${card}-version`);
+      if (version >= 0) expect(at).toBeLessThan(version);
     }
+  });
+
+  it.each(["copilot", "claude"])("lists no harness page's tab bar: %s", (query) => {
+    expect(shown(query).filter((target) => target.label.endsWith(" view"))).toEqual([]);
   });
 
   it("never lifts a harness above a setting that outranks its rows", () => {

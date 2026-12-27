@@ -287,7 +287,9 @@ export function HarnessCatalog({
               className="flex-none"
               data-testid={`harness-tab-${k.id}`}
             >
-              {loading ? k.label : `${k.label}${INVENTORY_COUNT_SEPARATOR}${own[k.id].length}`}
+              {loading || failed(k.id)
+                ? k.label
+                : `${k.label}${INVENTORY_COUNT_SEPARATOR}${own[k.id].length}`}
             </TabsTrigger>
           ))}
           <TabsTrigger value="settings" className="flex-none" data-testid="harness-tab-settings">
@@ -296,7 +298,7 @@ export function HarnessCatalog({
         </TabsList>
         <TabsContent value="settings">{settings}</TabsContent>
         <TabsContent value="mcps">
-          <PassedMcpServers host={host} harness={entries.harness} />
+          <PassedMcpServers host={host} harness={entries.harness} ownFailed={failed("mcps")} />
           {ownList(
             "mcps",
             own.mcps.length,

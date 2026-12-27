@@ -46,6 +46,7 @@ const STARTUP: HarnessStartup = {
 };
 
 let hosts: Host[] = [];
+let startupFailed = false;
 vi.mock("@/hooks/useHosts", async (importActual) => ({
   ...(await importActual()),
   useHosts: () =>
@@ -54,7 +55,10 @@ vi.mock("@/hooks/useHosts", async (importActual) => ({
       queryFn: () => Promise.resolve(hosts),
       initialData: hosts,
     }),
-  useHarnessStartup: () => ({ data: STARTUP, error: null, isPending: false }),
+  useHarnessStartup: () =>
+    startupFailed
+      ? { data: undefined, error: new Error("unreachable"), isPending: false }
+      : { data: STARTUP, error: null, isPending: false },
   useRefreshHarnessAccounts: () => ({ data: undefined, isPending: false }),
 }));
 
@@ -100,6 +104,7 @@ afterEach(() => {
   cleanup();
   hosts = [];
   inventory = COPILOT_INVENTORY;
+  startupFailed = false;
   mcpToolsProbe.mockReset();
 });
 
@@ -165,7 +170,7 @@ it("says what policies check for a Copilot entry with other arguments", () => {
   hosts = [{ ...CLI_ONLY, configured_harnesses: configured }];
   renderAt("/settings/harnesses");
   const card = (harness: string) => screen.getByTestId(`harness-card-${harness}`);
-  const checks = "Policies check only the actions this agent asks you to approve.";
+  const checks = "A coding agent over ACP. Policies check only what it asks you to approve.";
 
   expect(card("acp:copilot-cli--review")).toHaveTextContent(checks);
   expect(card("acp:copilot-cli")).not.toHaveTextContent(checks);
@@ -265,5 +270,16 @@ describe("Copilot CLI page", () => {
     expect(screen.getByTestId("catalog-row-docs")).toBeTruthy();
     expect(screen.getByRole("tab", { name: "Skills · 1" })).toBeTruthy();
     expect(screen.getByRole("tab", { name: "Plugins · 1" })).toBeTruthy();
+  });
+
+  it("says once that neither list of MCP servers could be loaded", () => {
+    hosts = [CLI_ONLY];
+    startupFailed = true;
+    inventory = { ...COPILOT_INVENTORY, unavailable: ["mcps"] };
+    renderAt("/settings/harnesses/acp:copilot-cli");
+
+    expect(screen.getAllByText("Couldn't load MCP servers from my-laptop.")).toHaveLength(1);
+    // A list that did not load has no count.
+    expect(screen.getByRole("tab", { name: "MCP servers" })).toBeTruthy();
   });
 });

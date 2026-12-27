@@ -6,6 +6,7 @@ import type { SettingsSearchResult, SettingsSearchTarget } from "./settingsSearc
 
 const CARD_IDS: ReadonlySet<string> = new Set(HARNESS_CARD_ENTRIES.entries.map(({ id }) => id));
 const HARNESS_PAGES = "/settings/harnesses/";
+const DETAIL_PAGE_ID = /^harness-.+-detail$/;
 
 /** A harness's own card, found by its name. */
 function isNamedCard({ target, labelRanges }: SettingsSearchResult): boolean {
@@ -34,13 +35,19 @@ function cardsFirst(results: SettingsSearchResult[]): SettingsSearchResult[] {
   return [...ordered];
 }
 
+/** A harness page's tab bar, called "… view": a title that does not say what it opens. */
+function isTabBar({ target }: SettingsSearchResult): boolean {
+  return target.part === "tab" && DETAIL_PAGE_ID.test(target.entry.id);
+}
+
 /**
  * A harness's card comes before its other rows. A title is not listed again in the same place,
  * or in the place that carries the title: a card's link and its harness's page.
  */
 export function forkSearchResults(results: SettingsSearchResult[]): SettingsSearchResult[] {
   const listed: SettingsSearchTarget[] = [];
-  return cardsFirst(results).filter(({ target }) => {
+  const shown = results.filter((result) => !isTabBar(result));
+  return cardsFirst(shown).filter(({ target }) => {
     const repeated = listed.some(
       (other) =>
         other.label === target.label &&

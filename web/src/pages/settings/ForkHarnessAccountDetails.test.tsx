@@ -592,7 +592,7 @@ describe("Harnesses grid", () => {
     renderAt("/settings/harnesses");
 
     const note = within(screen.getByTestId(`harness-card-${harness}`)).queryByText(
-      "Policies check only the actions this agent asks you to approve.",
+      "A coding agent over ACP. Policies check only what it asks you to approve.",
     );
     expect(note !== null).toBe(noted);
   });
@@ -710,6 +710,9 @@ describe("a GitHub Copilot the terminal can't use", () => {
     expect(terminal.getByText("Update needed").className).toContain("amber");
     expect(terminal.queryByText("Supported")).toBeNull();
     expect(terminal.getByText("Installed 1.0.90")).toBeTruthy();
+    expect(
+      terminal.getByText("Too old to start sessions. Open for the update command."),
+    ).toBeTruthy();
     const acp = cell("acp:copilot-cli");
     expect(acp.getByText("Configured")).toBeTruthy();
     expect(acp.queryByText(/too old/)).toBeNull();
@@ -720,7 +723,10 @@ describe("a GitHub Copilot the terminal can't use", () => {
     outdated({ installed_version: null, status: "unknown", cannot_start: "Not reported." });
     renderAt("/settings/harnesses");
 
-    expect(cell("copilot-native").getByText("Version not read")).toBeTruthy();
+    expect(cell("copilot-native").getByText("Version unknown")).toBeTruthy();
+    expect(
+      cell("copilot-native").getByText("Version unknown. Open for the update command."),
+    ).toBeTruthy();
     expect(screen.queryByText("Update needed")).toBeNull();
   });
 

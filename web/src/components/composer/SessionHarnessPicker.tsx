@@ -28,7 +28,7 @@ import {
 import { useComposerConfigCycleHotkeys } from "@/hooks/useComposerConfigCycleHotkeys";
 import { buildFusionSections } from "@/components/composer/fusionSections";
 import { fusionOption, isFusionModelUid } from "@/lib/devinFusion";
-import { copilotShownModel, effortNote } from "@/lib/forkCopilotNativeModel";
+import { copilotShownModel, effortNote, PHONE_PAGE_CLASS } from "@/lib/forkCopilotNativeModel";
 import {
   compactModelTriggerLabel,
   formatStatusEffortLabel,
@@ -572,6 +572,7 @@ export const SessionHarnessPicker = memo(function SessionHarnessPicker({
       }
       tooltipTestId="composer-config-gear-tooltip"
       testId="composer-agent-menu"
+      contentClassName={isMobile && configOpen ? PHONE_PAGE_CLASS : undefined}
     >
       {isMobile && configOpen ? (
         <HarnessPickerConfigPage
