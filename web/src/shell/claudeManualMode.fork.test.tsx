@@ -91,7 +91,14 @@ vi.mock("@/hooks/useConversations", async (importOriginal) => ({
 vi.mock("@/lib/agentLabels", async (importOriginal) => ({
   ...(await importOriginal<typeof AgentLabelsModule>()),
   useWorkspaceTrustPreAnsweredHarnesses: () => new Set<string>(),
-  useBrainHarnessLabels: () => ({ "acp:copilot-cli": "Copilot ACP" }),
+  useBrainHarnessLabels: () => ({
+    "acp:copilot-cli": "Copilot ACP",
+    "claude-sdk": "Claude SDK",
+    codex: "Codex",
+    copilot: "GitHub Copilot",
+    "devin-native": "Devin",
+  }),
+  useHarnessEffortFamilies: () => ({ "acp:copilot-cli": "copilot-acp" }),
   useHarnessSetupSteps: () => ({}),
 }));
 
@@ -250,6 +257,99 @@ describe("what New Chat's picker shows", () => {
     const picker = await chip();
     await waitFor(() => expect(picker).toBeEnabled());
     expect(picker).toHaveAccessibleName("Permission mode: Manual");
+  });
+});
+
+// New Chat uploads an unsaved agent with its session: its own request, built apart from the one
+// that names a saved agent.
+describe("an unsaved custom agent", () => {
+  const efforts = [{ reasoningEffort: "low" }, { reasoningEffort: "high" }];
+  const models = ["a", "b"].map((id) => ({
+    id: `model-${id}`,
+    displayName: `Model ${id}`,
+    isDefault: id === "a",
+    supportedReasoningEfforts: efforts,
+  }));
+
+  beforeEach(() => {
+    vi.mocked(authenticatedFetch).mockImplementation(async (url) => {
+      const body = String(url).includes("/acp-model-options/")
+        ? { models }
+        : { session_id: "conv_new" };
+      return { ok: true, json: async () => body } as Response;
+    });
+  });
+
+  /** Creates a custom agent on the harness labelled `harness` and leaves New Chat on it. */
+  async function draftAgent(harness: string): Promise<void> {
+    renderWithProviders(<NewChatLandingScreen />);
+    fireEvent.pointerDown(await screen.findByTestId("new-chat-landing-agent-select"), {
+      button: 0,
+    });
+    fireEvent.click(screen.getByTestId("new-chat-landing-custom-agents"));
+    fireEvent.click(screen.getByTestId("new-chat-landing-create-agent"));
+    const name = await screen.findByTestId("create-agent-name");
+    fireEvent.change(name, { target: { value: "my-agent" } });
+    fireEvent.pointerDown(screen.getByTestId("create-agent-harness"), { button: 0 });
+    fireEvent.click(screen.getByTestId("create-agent-harness"));
+    fireEvent.click(screen.getByRole("option", { name: harness }));
+    fireEvent.change(screen.getByTestId("create-agent-model"), { target: { value: "own-model" } });
+    fireEvent.click(screen.getByTestId("create-agent-submit"));
+    await waitFor(() => expect(screen.queryByTestId("create-agent-dialog")).toBeNull());
+  }
+
+  /** Sends the first message and answers the metadata uploaded with the agent. */
+  async function uploadedMetadata(): Promise<Record<string, unknown>> {
+    fireEvent.change(screen.getByTestId("new-chat-landing-input"), { target: { value: "go" } });
+    await waitFor(() => expect(screen.getByTestId("new-chat-landing-submit")).toBeEnabled());
+    fireEvent.click(screen.getByTestId("new-chat-landing-submit"));
+    const upload = () =>
+      vi.mocked(authenticatedFetch).mock.calls.find(([, init]) => init?.body instanceof FormData);
+    await waitFor(() => expect(upload()).toBeDefined());
+    return JSON.parse((upload()![1]!.body as FormData).get("metadata") as string);
+  }
+
+  it("sends the picked permission mode", async () => {
+    await draftAgent("Devin");
+    fireEvent.pointerDown(screen.getByTestId("new-chat-landing-permission-chip"), { button: 0 });
+    fireEvent.click(screen.getByTestId("new-chat-landing-permission-option-smart"));
+
+    expect(await uploadedMetadata()).toHaveProperty("terminal_launch_args", flag("smart"));
+  });
+
+  // Only the cycle shortcuts pick these for an unsaved agent: no menu lists its models.
+  it("sends the picked model and effort", async () => {
+    await draftAgent("Copilot ACP");
+    const input = screen.getByTestId("new-chat-landing-input");
+    const cycle = (code: "KeyM" | "KeyE") =>
+      fireEvent.keyDown(input, { code, ctrlKey: true, altKey: true });
+    // The first press that finds the loaded models picks the one after the default.
+    await waitFor(() => expect(cycle("KeyM")).toBe(false));
+    cycle("KeyE");
+
+    const metadata = await uploadedMetadata();
+
+    expect(metadata).toHaveProperty("model_override", "model-b");
+    expect(metadata).toHaveProperty("reasoning_effort", "low");
+  });
+
+  // The permission modes of the SDK harnesses and of Copilot are not offered for an unsaved agent.
+  it.each([
+    ["Claude SDK", false],
+    ["Codex", false],
+    ["GitHub Copilot", false],
+    ["Copilot ACP", false],
+    ["Devin", true],
+  ])("sends nothing that wasn't picked for %s", async (harness, hasModes) => {
+    await draftAgent(harness);
+    expect(screen.queryByTestId("new-chat-landing-permission-chip") !== null).toBe(hasModes);
+
+    const metadata = await uploadedMetadata();
+
+    for (const field of ["terminal_launch_args", "model_override", "reasoning_effort"]) {
+      expect(metadata).not.toHaveProperty(field);
+    }
+    expect(metadata).toHaveProperty("workspace", "/work/repo");
   });
 });
 

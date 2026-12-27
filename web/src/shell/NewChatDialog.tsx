@@ -7183,19 +7183,23 @@ function NewChatLandingContent({
       const agent = agentList.find((a) => a.id === effectiveAgentId);
       const nativeAgent = nativeCodingAgentForAvailableAgent(agent);
       const nativeLabels = nativeWrapperLabelsForAgent(agent);
-      const agentSupportsPermissionMode = nativeAgentHasCapability(agent, "permissionMode");
-      const agentSupportsApprovalMode = nativeAgentHasCapability(agent, "approvalMode");
-      const agentSupportsCursorMode = nativeAgentHasCapability(agent, "cursorMode");
-      const agentSupportsAgySkip = nativeAgentHasCapability(agent, "skipPermissions");
-      const agentSupportsDevinPermission = nativeAgentHasCapability(agent, "devinPermission");
-      const agentSupportsModelPicker = nativeAgentHasCapability(agent, "modelPicker");
+      // What was picked is read from `selectedAgent`: `agentList` holds no unsaved agent.
+      const agentSupportsPermissionMode = nativeAgentHasCapability(selectedAgent, "permissionMode");
+      const agentSupportsApprovalMode = nativeAgentHasCapability(selectedAgent, "approvalMode");
+      const agentSupportsCursorMode = nativeAgentHasCapability(selectedAgent, "cursorMode");
+      const agentSupportsAgySkip = nativeAgentHasCapability(selectedAgent, "skipPermissions");
+      const agentSupportsDevinPermission = nativeAgentHasCapability(
+        selectedAgent,
+        "devinPermission",
+      );
+      const agentSupportsModelPicker = nativeAgentHasCapability(selectedAgent, "modelPicker");
       const {
         costControlOverride,
         routingOwnsModel,
         model: normalizedModelOverride,
         effort: normalizedReasoningEffort,
       } = launchModelSettings(
-        agent,
+        selectedAgent,
         nativeCatalogDefaultModel(nativeAgent?.harness, pickerModelOptions),
       );
       // A pinned native pane routes its MODEL at create too: the terminal
@@ -7291,6 +7295,23 @@ function NewChatLandingContent({
               type: "message",
               data: { role: "user", content: [{ type: "input_text", text: initialPrompt }] },
             };
+      // Permission / approval / cursor mode → CLI flag pair, persisted as
+      // terminal_launch_args. Omitted for the default and non-native agents.
+      const terminalLaunchArgs = smartRoutingHarnessSelected
+        ? undefined
+        : agentSupportsPermissionMode && permissionMode !== CLAUDE_NATIVE_DEFAULT_PERMISSION_MODE
+          ? ["--permission-mode", permissionMode]
+          : agentSupportsApprovalMode && approvalMode !== CODEX_NATIVE_DEFAULT_APPROVAL_MODE
+            ? (CODEX_NATIVE_APPROVAL_MODES.find((m) => m.value === approvalMode)?.args ?? [])
+            : agentSupportsCursorMode && cursorExecMode !== CURSOR_NATIVE_DEFAULT_EXEC_MODE
+              ? (CURSOR_NATIVE_EXEC_MODES.find((m) => m.value === cursorExecMode)?.args ?? [])
+              : agentSupportsAgySkip && agySkipMode !== AGY_NATIVE_DEFAULT_SKIP_MODE
+                ? (AGY_NATIVE_SKIP_MODES.find((m) => m.value === agySkipMode)?.args ?? [])
+                : agentSupportsDevinPermission &&
+                    devinPermissionMode !== DEVIN_NATIVE_DEFAULT_PERMISSION_MODE
+                  ? (DEVIN_NATIVE_PERMISSION_MODES.find((m) => m.value === devinPermissionMode)
+                      ?.args ?? [])
+                  : undefined;
       let data: { id: string };
       // The agent the create ran; a custom agent's id comes back from its create.
       let launchedAgentId = effectiveAgentId;
@@ -7308,7 +7329,12 @@ function NewChatLandingContent({
         } else if (startInExistingWorktree) {
           bundledGitOptions = { branchName: activeWorktree!.branch!, existingWorktree: true };
         }
-        const metadata: Parameters<typeof createBundledSession>[1] = { labels: createLabels };
+        const metadata: Parameters<typeof createBundledSession>[1] = {
+          labels: createLabels,
+          terminal_launch_args: terminalLaunchArgs,
+          model_override: normalizedModelOverride ?? undefined,
+          reasoning_effort: normalizedReasoningEffort ?? undefined,
+        };
         if (siblingSourceId) metadata.sibling_source_id = siblingSourceId;
         // The new sandbox's host id, minted client-side as the JSON create does.
         const managedBundleHostId = sandboxSelected ? await managedSandboxHostId(info) : undefined;
@@ -7485,24 +7511,7 @@ function NewChatLandingContent({
             ...(smartRoutingHarnessSelected ? {} : createLabels),
             [CLIENT_CREATE_TOKEN_LABEL]: createToken,
           },
-          // Permission / approval / cursor mode → CLI flag pair, persisted as
-          // terminal_launch_args. Omitted for the default and non-native agents.
-          terminal_launch_args: smartRoutingHarnessSelected
-            ? undefined
-            : agentSupportsPermissionMode &&
-                permissionMode !== CLAUDE_NATIVE_DEFAULT_PERMISSION_MODE
-              ? ["--permission-mode", permissionMode]
-              : agentSupportsApprovalMode && approvalMode !== CODEX_NATIVE_DEFAULT_APPROVAL_MODE
-                ? (CODEX_NATIVE_APPROVAL_MODES.find((m) => m.value === approvalMode)?.args ?? [])
-                : agentSupportsCursorMode && cursorExecMode !== CURSOR_NATIVE_DEFAULT_EXEC_MODE
-                  ? (CURSOR_NATIVE_EXEC_MODES.find((m) => m.value === cursorExecMode)?.args ?? [])
-                  : agentSupportsAgySkip && agySkipMode !== AGY_NATIVE_DEFAULT_SKIP_MODE
-                    ? (AGY_NATIVE_SKIP_MODES.find((m) => m.value === agySkipMode)?.args ?? [])
-                    : agentSupportsDevinPermission &&
-                        devinPermissionMode !== DEVIN_NATIVE_DEFAULT_PERMISSION_MODE
-                      ? (DEVIN_NATIVE_PERMISSION_MODES.find((m) => m.value === devinPermissionMode)
-                          ?.args ?? [])
-                      : undefined,
+          terminal_launch_args: terminalLaunchArgs,
           ...copilotPermission?.createFields,
           ...manualFields(agent, permissionMode, smartRoutingHarnessSelected),
           // Smart Routing starts the routed CLI in automatic review; Manual asks the
