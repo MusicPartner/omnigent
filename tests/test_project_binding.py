@@ -35,7 +35,7 @@ def test_a_session_on_a_managed_connection_keeps_it_when_the_project_binds_none(
         managed_label_value=MANAGED_A,
     )
     assert result.managed_connection_id is None
-    assert "does not bind" in (result.note or "")
+    assert "needs a Claude connection, and the new project has none" in (result.note or "")
 
 
 @pytest.mark.parametrize("new_config", [None, {"workspace": "/w"}, HOST_CLAUDE, "managed"])
@@ -47,7 +47,8 @@ def test_a_session_on_the_hosts_configuration_says_that_it_cannot_start_again(
         new_config=_managed(MANAGED_B) if new_config == "managed" else new_config,
     )
     assert result.managed_connection_id is None
-    assert "a Claude settings file" in (result.note or "")
+    assert "harness configuration" in (result.note or "")
+    assert "can't start again" in (result.note or "")
     assert "start a new session" in (result.note or "")
 
 
@@ -61,7 +62,7 @@ def test_an_unrouted_session_is_not_routed_by_a_move(new_config: object, noted: 
         new_config=_managed(MANAGED_B) if new_config == "managed" else new_config,
     )
     assert result.managed_connection_id is None
-    assert ("keeps its own credentials" in (result.note or "")) is noted
+    assert ("keeps its own sign-in" in (result.note or "")) is noted
 
 
 def test_managed_to_another_managed_connection_moves_the_label() -> None:
@@ -125,7 +126,7 @@ def test_session_move_records_why_it_kept_its_connection_and_clears_an_old_note(
 
     store = _Conversations(labels)
     _move(store, {})
-    assert "cannot start until" in store.set[PROJECT_CONNECTION_NOTE_LABEL_KEY]
+    assert "can't start again" in store.set[PROJECT_CONNECTION_NOTE_LABEL_KEY]
 
 
 def test_session_move_between_managed_connections_relabels_the_session() -> None:
@@ -146,4 +147,4 @@ def test_a_managed_session_leaving_its_project_says_that_it_cannot_start_again()
             new_config=new_config,
         )
         assert result.managed_connection_id is None
-        assert "cannot start until its project binds" in (result.note or "")
+        assert "can't start again. Choose one in the project's settings" in (result.note or "")

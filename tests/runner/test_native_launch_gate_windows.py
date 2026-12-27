@@ -65,7 +65,8 @@ def test_a_reattach_answers_with_the_gate_reason(
     monkeypatch.setattr(gate, "IS_WINDOWS", True)
     response = _ensure(base)
     assert response.status_code == 412
-    assert f"Native {base} is not available" in json.loads(response.body)["error"]["message"]
+    message = json.loads(response.body)["error"]["message"]
+    assert f"{base.title()} terminal is not available on Windows" in message
     adapter.assert_not_awaited()
 
 

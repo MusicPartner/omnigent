@@ -225,14 +225,14 @@ def test_an_explicit_selection_replaces_the_automatic_default(service: ManagedCo
 def test_an_unlisted_gateway_cannot_be_saved_when_the_operator_lists_gateways(
     service: ManagedConnections,
 ) -> None:
-    with pytest.raises(ManagedConnectionError, match="allowed gateways"):
+    with pytest.raises(ManagedConnectionError, match="not allowed this gateway"):
         service.create(
             {"name": "X", "gateway_url": "https://other.example.com", "api_key": KEY},
             user_id="alice",
             allow_shared=False,
         )
     connection_id = _create(service)
-    with pytest.raises(ManagedConnectionError, match="allowed gateways"):
+    with pytest.raises(ManagedConnectionError, match="not allowed this gateway"):
         service.update(
             connection_id,
             {"gateway_url": "https://other.example.com", "api_key": KEY},
