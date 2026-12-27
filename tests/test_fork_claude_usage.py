@@ -573,7 +573,7 @@ def test_the_label_follows_the_login_a_session_of_a_managed_connection_runs_on(
         _assert_dropped(env, refusal, monkeypatch, caplog)
 
 
-@pytest.mark.parametrize("label", ["cli", "claude-vscode", "claude-desktop", " CLI "])
+@pytest.mark.parametrize("label", ["cli", "claude-vscode", "claude-desktop", " CLI ", "sdk-py"])
 def test_a_label_of_anthropic_s_own_clients_is_refused(
     label: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -588,7 +588,7 @@ def test_a_window_is_the_enforced_one_then_the_host_s() -> None:
 
 
 def test_a_label_comes_from_claude_then_the_enforced_value_then_the_host() -> None:
-    assert claude_usage.chosen_label("claude", "central", "host") == "claude"
+    assert claude_usage.chosen_label("own", "central", "host") == "own"
     assert claude_usage.chosen_label(None, "central", "host") == "central"
     assert claude_usage.chosen_label(None, None, "host") == "host"
     assert claude_usage.chosen_label(None, None, "") is None

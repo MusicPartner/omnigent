@@ -43,7 +43,8 @@ LABEL_SETTING = "OMNIGENT_CLAUDE_CODE_ENTRYPOINT"
 CLAUDE_WINDOW_ENV = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
 CLAUDE_LABEL_ENV = "CLAUDE_CODE_ENTRYPOINT"
 LABELED_WINDOW_TOKENS = 400_000
-ANTHROPIC_CLIENT_LABELS = frozenset({"cli", "claude-vscode", "claude-desktop"})
+# Claude Code's own clients: cli, sdk-py, sdk-ts, sdk-cli, claude-vscode, claude-desktop, ...
+ANTHROPIC_CLIENT_LABELS = ("claude", "sdk-")
 # Host capability: this host's Claude launches apply both central settings.
 CAP_CLAUDE_USAGE = "claude_usage_settings"
 
@@ -59,7 +60,7 @@ def validate_label(label: str) -> None:
 
     :raises ValueError: with a message that reads after the setting's name.
     """
-    if label.lower() in ANTHROPIC_CLIENT_LABELS:
+    if label.lower() == "cli" or label.lower().startswith(ANTHROPIC_CLIENT_LABELS):
         raise ValueError(f"must not name one of Anthropic's own clients, like {label!r}")
 
 
