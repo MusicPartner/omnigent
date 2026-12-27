@@ -48,7 +48,7 @@ register(
         name="azure_devops_server",
         title="Azure DevOps Server hosts",
         description=(
-            "On-premises Azure DevOps Server hosts that every runner recognizes, added to each "
+            "Your organization's own Azure DevOps Server addresses. They are added to each "
             "host's own list."
         ),
         feature=Feature.AZURE_DEVOPS_SERVER,

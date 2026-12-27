@@ -186,6 +186,15 @@ class CodexPolicyGate:
         logger.info("codex policy gate: PreToolUse hook registered on port %s", self.port)
 
 
+def _unchecked_tools(detail: str) -> RuntimeError:
+    """What to tell the person when the hook stays off; the log gets *detail*."""
+    logger.warning("codex policy gate: %s", detail)
+    return RuntimeError(
+        "Codex was not started because policies could not check its tool calls. Update Codex, "
+        "then start the session again."
+    )
+
+
 async def trust_policy_hooks(request: CodexRequestFn, *, cwd: str) -> None:
     """Trust the gate's hook (app-server threads skip untrusted hooks); raise if it stays off."""
     from omnigent.harnesses.codex_native.app_server import (
@@ -199,9 +208,8 @@ async def trust_policy_hooks(request: CodexRequestFn, *, cwd: str) -> None:
     def untrusted(listed: dict[str, object]) -> list[dict[str, object]]:
         ours = _our_hooks_from_list(listed, cwd, HOOK_MODULE)
         if not ours:
-            raise RuntimeError(
-                "Omnigent policy hook was not discovered; Codex tool policies would not "
-                f"run. {_hooks_list_diagnostics(listed, cwd)}."
+            raise _unchecked_tools(
+                f"hook was not discovered: {_hooks_list_diagnostics(listed, cwd)}"
             )
         return [hook for hook in ours if hook.get("trustStatus") not in _TRUSTED_HOOK_STATUSES]
 
@@ -211,10 +219,7 @@ async def trust_policy_hooks(request: CodexRequestFn, *, cwd: str) -> None:
     await _persist_hook_trust(request, pending)
     still = untrusted(await request("hooks/list", {"cwds": [cwd]}))
     if still:
-        raise RuntimeError(
-            "Omnigent policy hook still untrusted; Codex tool policies would not run: "
-            f"{_untrusted_hook_detail(still)}."
-        )
+        raise _unchecked_tools(f"hook still untrusted: {_untrusted_hook_detail(still)}")
 
 
 def attach_policy_owner(session: object, owner: object) -> None:
@@ -240,9 +245,9 @@ async def _gate_for(module: Any, session: Any) -> CodexPolicyGate | None:
             _VERSION_CACHE[key] = version
     if version is not None and version < _MIN_POLICY_HOOK_CODEX_VERSION:
         raise RuntimeError(
-            f"Codex {'.'.join(map(str, version))} cannot trust the Omnigent policy hook, so its "
-            f"tools would run without policies. Upgrade Codex to "
-            f"{'.'.join(map(str, _MIN_POLICY_HOOK_CODEX_VERSION))} or newer."
+            f"Codex {'.'.join(map(str, version))} is too old for policies to check its tool "
+            f"calls. Update Codex to {'.'.join(map(str, _MIN_POLICY_HOOK_CODEX_VERSION))} or "
+            "newer, then start the session again."
         )
     gate = CodexPolicyGate(owner)
     await gate.start()

@@ -11,7 +11,8 @@ export const COPILOT_SDK_ROW: HarnessRow = {
   harness: "copilot",
   // The row name is also the page title, the search result and the text of its errors.
   name: harnessTextName("copilot"),
-  description: "GitHub’s coding agent through its SDK. Shows session cost on a GitHub account.",
+  description:
+    "GitHub’s coding agent without a terminal. Shows session cost when you use a GitHub account.",
   agentName: "copilot",
   kind: "sdk",
 };

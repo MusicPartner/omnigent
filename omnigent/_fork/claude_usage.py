@@ -285,9 +285,8 @@ registry.register(
         name="claude_auto_compact_window",
         title="Claude auto-compact after",
         description=(
-            "Claude native and Claude SDK conversations are summarized once they reach this many "
-            "tokens. A lower number uses fewer tokens in long conversations. While this is not "
-            "enforced, each host decides, or Claude's own default applies."
+            "Claude conversations are summarized when they reach this many tokens. A lower "
+            "number uses fewer tokens in long conversations."
         ),
         value_type=WINDOW,
         default_value=400_000,
@@ -303,10 +302,8 @@ registry.register(
         name="claude_client_label",
         title="Claude client label",
         description=(
-            "The app name Claude SDK sessions report to Anthropic. It is sent only when the "
-            "session runs on a Claude subscription login, and a label in Claude Code's own "
-            "settings wins over it. Anthropic has not said whether subscribers may set it, so "
-            "test it on one host first."
+            "The app name that Claude SDK sessions send to Anthropic. It is used only with a "
+            "Claude subscription login. A name in Claude Code's own settings is used instead."
         ),
         value_type=LABEL,
         default_value="omnigent",

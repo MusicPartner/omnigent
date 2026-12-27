@@ -183,7 +183,7 @@ async def test_a_model_that_github_would_choose_is_refused(
     fetch = _serve(CASES["enforced"], monkeypatch, [])
     monkeypatch.setattr(project_connection_copilot, "fetch_managed_connection", fetch)
     picked = None if launch_args else "auto"
-    with pytest.raises(OmnigentError, match="Pick a model of the connection"):
+    with pytest.raises(OmnigentError, match="Choose one of the connection's models"):
         await start(labels=CONN, model_override=picked, launch_args=launch_args)
 
 

@@ -29,7 +29,7 @@ describe("startupSourceText", () => {
 
   it("reports a missing SDK by its package name", () => {
     const text = startupSourceText("copilot", HOST, startup({ command: "microsoft-copilot-sdk" }));
-    expect(text).toBe(`Copilot SDK is not installed on ${HOST}.`);
+    expect(text).toBe(`GitHub Copilot (SDK) is not installed on ${HOST}.`);
   });
 
   it.each(["copilot-cli", "review-agent"])("names the acp.agents entry for %s", (slug) => {

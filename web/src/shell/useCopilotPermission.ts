@@ -62,7 +62,7 @@ export function useCopilotPermission(info: ServerInfo | "loading", harness: stri
     },
     picker: {
       harness,
-      label: copilot ? "Permission mode" : "Policy questions",
+      label: copilot ? "Permission mode" : "When a policy asks",
       value: permission.label,
       selectedValue: permission.value,
       options,

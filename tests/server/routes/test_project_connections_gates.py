@@ -171,7 +171,7 @@ async def test_an_import_into_an_enforcing_project_is_refused_like_a_move(
     )
     assert (stored is None) is (status == 400)
     if status == 400:
-        assert "project enforces a model connection" in imported.text
+        assert "project requires its model connection" in imported.text
 
 
 CODEX_NATIVE_BUNDLE = bundle_files(

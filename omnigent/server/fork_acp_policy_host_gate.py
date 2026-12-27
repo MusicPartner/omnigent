@@ -24,12 +24,9 @@ _logger = logging.getLogger(__name__)
 _LAUNCH_RUNNER_KIND = "host.launch_runner"
 
 
-def launch_refusal(
-    host_id: str, capabilities: Collection[str], data: str
-) -> tuple[object, str] | None:
+def launch_refusal(capabilities: Collection[str], data: str) -> tuple[object, str] | None:
     """The request id and reason when frame *data* must not reach the host, else ``None``.
 
-    :param host_id: The target host, e.g. ``"host_a1b2"``.
     :param capabilities: The capabilities in the host's hello frame.
     :param data: The encoded frame about to be sent.
     """
@@ -46,9 +43,8 @@ def launch_refusal(
     if not isinstance(harness, str) or not (harness == "acp" or harness.startswith("acp:")):
         return None
     return payload.get("request_id"), (
-        f"Host {host_id!r} runs an Omnigent version that cannot apply this server's "
-        "acp_policy.all_tools setting, so an ACP agent such as Copilot ACP would skip "
-        "policy checks there. Upgrade Omnigent on that host, then try again."
+        "Omnigent on the agent's computer is too old to check all tool calls of this agent. "
+        "Update Omnigent there, then try again."
     )
 
 
@@ -57,12 +53,12 @@ def wrap_send_text(original: Callable[..., None]) -> Callable[..., None]:
 
     @functools.wraps(original)
     def send_text(self: Any, conn: Any, data: str) -> None:
-        refusal = launch_refusal(conn.host_id, conn.hello.capabilities, data)
+        refusal = launch_refusal(conn.hello.capabilities, data)
         if refusal is None:
             original(self, conn, data)
             return
         request_id, message = refusal
-        _logger.warning("refused an ACP launch: %s", message)
+        _logger.warning("refused an ACP launch on host %s: %s", conn.host_id, message)
         future = conn.pending_launches.pop(request_id, None)
         if future is not None and not future.done():
             future.set_result(

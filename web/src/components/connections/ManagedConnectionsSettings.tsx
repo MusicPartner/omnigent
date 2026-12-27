@@ -372,7 +372,7 @@ function ManagedConnectionForm({
           )}
           <Row
             label="Harnesses"
-            hint="Which harnesses a project may use this connection with. Copilot covers GitHub Copilot, in a terminal and without one, and Copilot ACP."
+            hint="Which harnesses a project may use this connection with. Copilot means GitHub Copilot and Copilot ACP."
             htmlFor="mc-harnesses"
           >
             <SettingsOwner entry={MODEL_CONNECTIONS_ENTRY} part="harnesses">
@@ -701,9 +701,8 @@ export function ManagedConnectionsSettings() {
   } else if (data === null) {
     body = (
       <p className="text-muted-foreground text-sm" data-testid="connections-unavailable">
-        Managed connections are not available on this server. The server operator must configure a
-        credential cipher, which encrypts stored credentials, before connections can be created: set{" "}
-        <code>OMNIGENT_CREDENTIAL_CIPHER</code> and the key it needs.
+        Model connections are not set up on this server. Ask your administrator to turn on
+        credential encryption (<code>OMNIGENT_CREDENTIAL_CIPHER</code>).
       </p>
     );
   } else if (editing !== null) {

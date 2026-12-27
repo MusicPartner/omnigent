@@ -95,13 +95,13 @@ describe("harnessVersionStatus, one case per footer state", () => {
     );
   });
 
-  it("check failed for this harness: a muted Couldn't check, and registry unreachable in the tooltip", () => {
+  it("check failed for this harness: a muted Couldn't check, and why in the tooltip", () => {
     expect(
       harnessVersionStatus(row({ latest_error: "URLError", latest_checked_at: CHECKED_AT })),
     ).toEqual({
       state: "check-failed",
       installed: "Installed 2.1.349",
-      tooltip: "Installed 2.1.349 · minimum 2.1.161 · registry unreachable",
+      tooltip: "Installed 2.1.349 · minimum 2.1.161 · can't reach the update server",
       right: { text: "Couldn't check", tone: "muted", icon: null, pill: false },
     });
   });
@@ -130,7 +130,7 @@ describe("harnessVersionStatus, one case per footer state", () => {
     expect(unchecked).toEqual({
       state: "unknown",
       installed: "Installed version unknown",
-      tooltip: "Installed version unknown · could not be compared",
+      tooltip: "Installed version unknown · can't compare versions",
       right: { text: "Unknown", tone: "muted", icon: null, pill: false },
     });
     // A completed check with a latest version doesn't make an unreadable version current.

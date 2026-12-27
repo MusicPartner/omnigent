@@ -17,7 +17,7 @@ function SessionRunnerWakeHint({ conversationId }: { conversationId: string }) {
       </Button>
       {wake.isError && (
         <span role="alert" className="text-destructive">
-          Could not wake the agent.
+          Could not wake the agent. Check that its computer is online, then try again.
         </span>
       )}
     </RunnerAsleepHint>

@@ -90,10 +90,10 @@ for _harness, _builder, _fingerprint in (
 registry.register(
     registry.CentralSetting(
         name="credentials_fail_closed",
-        title="Fail closed on unreadable credentials",
+        title="Block sessions when a stored key can't be read",
         description=(
-            "Block a Cursor, Copilot or Antigravity session whose stored key cannot be read, "
-            "instead of running it on an inherited key."
+            "A Cursor, GitHub Copilot or Antigravity session doesn't start when its stored key "
+            "can't be read. Otherwise it could run on another key."
         ),
         feature=Feature.CREDENTIALS_FAIL_CLOSED,
         default_value=True,

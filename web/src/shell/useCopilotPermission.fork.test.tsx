@@ -18,7 +18,7 @@ function Picker({ harness, info = enabled }: { harness: string; info?: ServerInf
 }
 
 const COPILOT_PICKER = { button: "Permission mode: Manual", assisted: "Assisted" };
-const POLICY_PICKER = { button: "Policy questions: Ask me", assisted: "Refuse if I’m away" };
+const POLICY_PICKER = { button: "When a policy asks: Ask me", assisted: "Refuse if I’m away" };
 
 describe("Session launch permissions", () => {
   it.each([
@@ -86,7 +86,7 @@ describe("Session launch permissions", () => {
       ]) {
         rerender(<Picker harness={harness} />);
         expect(
-          screen.getByRole("button", { name: /Permission mode|Policy questions/ }),
+          screen.getByRole("button", { name: /Permission mode|When a policy asks/ }),
         ).toBeEnabled();
         rerender(<Picker harness={harness} info={info} />);
         expect(screen.queryByRole("button")).toBeNull();

@@ -384,7 +384,7 @@ describe("ForkCentralSettings", () => {
     ).toBeVisible();
     expect(row("azure_devops_hosts").queryByText(/^Applies to/)).toBeNull();
     expect(
-      row("outbound_privacy").getByText(/may keep this stricter locally, but cannot loosen/),
+      row("outbound_privacy").getByText(/can use a stricter value than the one you enforce/),
     ).toBeVisible();
   });
 

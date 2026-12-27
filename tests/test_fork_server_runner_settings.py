@@ -194,7 +194,7 @@ def test_acp_launch_to_a_host_without_the_capability_is_refused(harness: str) ->
     assert sent == []
     assert result is not None
     assert result["error_code"] == HARNESS_NOT_CONFIGURED_ERROR_CODE
-    assert "Upgrade Omnigent on that host" in str(result["error"])
+    assert "Update Omnigent there" in str(result["error"])
 
 
 @pytest.mark.parametrize(

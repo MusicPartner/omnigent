@@ -79,7 +79,7 @@ describe("ManagedConnectionsSettings", () => {
     api.listManagedConnections.mockResolvedValue(null);
     renderWithClient(<ManagedConnectionsSettings />);
     expect(await screen.findByTestId("connections-unavailable")).toHaveTextContent(
-      /credential cipher.*OMNIGENT_CREDENTIAL_CIPHER/,
+      /not set up on this server.*OMNIGENT_CREDENTIAL_CIPHER/,
     );
     expect(screen.queryByRole("button", { name: /new connection/i })).toBeNull();
   });
@@ -172,11 +172,7 @@ describe("ManagedConnectionsSettings", () => {
     fireEvent.click(await screen.findByRole("button", { name: /new connection/i }));
     const harnesses = document.querySelector("#mc-harnesses") as HTMLElement;
     expect(harnesses).toHaveTextContent("Claude, Codex");
-    expect(
-      screen.getByText(
-        /Copilot covers GitHub Copilot, in a terminal and without one, and Copilot ACP/,
-      ),
-    ).toBeVisible();
+    expect(screen.getByText(/Copilot means GitHub Copilot and Copilot ACP/)).toBeVisible();
     fireEvent.pointerDown(harnesses, { button: 0, ctrlKey: false });
     fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: "Copilot" }));
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
@@ -385,7 +381,7 @@ describe("ManagedConnectionsSettings", () => {
       },
     ]);
     renderWithClient(<ManagedConnectionsSettings />);
-    const warning = (await screen.findByText(/^Codex has no automatic model/)).closest("p");
+    const warning = (await screen.findByText(/^No model was found for Codex on/)).closest("p");
     expect(warning?.querySelector("svg")).not.toBeNull();
     expect(warning).toHaveClass("text-[#8f5c0a]", "dark:text-warning");
   });
@@ -454,7 +450,7 @@ describe("ManagedConnectionsSettings", () => {
   it("shows the gateway's rejection from Discover and holds Discover until a route change is saved", async () => {
     api.listManagedConnections.mockResolvedValue([{ ...CONNECTION, backend: "archestra" }]);
     const rejection =
-      "The gateway rejected the inference API key (HTTP 401). The inference API key must be a virtual chat key with providers or subscriptions mapped to it in Archestra; a personal platform API key (Personal Settings > API Keys) is refused. Gateway said: Model router requests require a mapped virtual API key.";
+      "The gateway rejected the inference API key (HTTP 401). Use an Archestra virtual chat key with a provider or subscription added to it. Personal API keys don't work here. Gateway said: Model router requests require a mapped virtual API key.";
     api.discoverManagedConnectionModels.mockRejectedValue(new Error(rejection));
     renderWithClient(<ManagedConnectionsSettings />);
     fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
@@ -481,14 +477,13 @@ describe("ManagedConnectionsSettings", () => {
       },
     ]);
     renderWithClient(<ManagedConnectionsSettings />);
-    const stem =
-      "Codex has no automatic model on this connection: the gateway lists no suitable model or could not be reached. Codex uses its own default";
+    const stem = "No model was found for Codex on the gateway, so Codex uses its own default";
     expect(
       await screen.findByText(`${stem}. Edit the connection and add a model to choose one.`),
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
     expect(screen.getByTestId("mc-auto-status")).toHaveTextContent(
-      `${stem}; add a model below to choose one.`,
+      `${stem}. Add a model below to choose one.`,
     );
   });
 
@@ -507,14 +502,14 @@ describe("ManagedConnectionsSettings", () => {
     ]);
     renderWithClient(<ManagedConnectionsSettings />);
     const stem =
-      "Claude and Codex have no automatic model on this connection: the gateway lists no suitable model or could not be reached. They use their own defaults";
+      "No model was found for Claude and Codex on the gateway, so they use their own defaults";
     expect(
       await screen.findByText(`${stem}. Edit the connection and add a model to choose one.`),
     ).toBeInTheDocument();
     expect(screen.queryByText(/copilot/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
     expect(screen.getByTestId("mc-auto-status")).toHaveTextContent(
-      `${stem}; add a model below to choose one.`,
+      `${stem}. Add a model below to choose one.`,
     );
   });
 
@@ -532,8 +527,8 @@ describe("ManagedConnectionsSettings", () => {
       },
     ]);
     renderWithClient(<ManagedConnectionsSettings />);
-    expect(await screen.findByText(/^Codex has no automatic model/)).toBeInTheDocument();
-    expect(screen.queryByText(/Claude has no automatic model/)).toBeNull();
+    expect(await screen.findByText(/^No model was found for Codex on/)).toBeInTheDocument();
+    expect(screen.queryByText(/No model was found for Claude/)).toBeNull();
   });
 });
 
@@ -550,9 +545,9 @@ describe("describeTestResult", () => {
 
   it("names the inference key, adds the Archestra key hint and quotes the gateway", () => {
     expect(describeTestResult(failed, "archestra")).toBe(
-      "The gateway rejected the inference API key (HTTP 401). The inference API key must be a " +
-        "virtual chat key with providers or subscriptions mapped to it in Archestra; a personal " +
-        "platform API key (Personal Settings > API Keys) is refused. Gateway said: Model router " +
+      "The gateway rejected the inference API key (HTTP 401). Use an Archestra virtual " +
+        "chat key with a provider or subscription added to it. Personal API keys don't work " +
+        "here. Gateway said: Model router " +
         "requests require a mapped virtual API key.",
     );
     expect(describeTestResult(failed, "generic")).not.toMatch(/Archestra/);
@@ -654,14 +649,14 @@ describe("ProjectConnectionsSection", () => {
   });
 
   it.each([
-    [true, "New Codex sessions are refused, because the project enforces it."],
-    [false, "New Codex sessions run on the host's own login."],
+    [true, "New Codex sessions can't start."],
+    [false, "New Codex sessions use the login of the computer they run on."],
   ])(
     "explains a stored harness configuration (enforce %s) and keeps it on Save",
     (enforce, text) => {
       renderWithClient(<SectionWithSave projectId="p1" config={hostConfig(enforce)} />);
       const codex = screen.getByTestId("project-connection-codex");
-      expect(codex).toHaveTextContent("a Codex profile on the host");
+      expect(codex).toHaveTextContent("This setting is no longer supported.");
       expect(codex).toHaveTextContent(text);
       expect(codex.querySelector("[role=switch]")).toBeNull();
       fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -753,7 +748,7 @@ describe("ProjectConnectionsSection", () => {
     renderWithClient(<SectionWithSave projectId="p1" config={{}} />);
     await waitFor(() => expect(api.listManagedConnections).toHaveBeenCalled());
     expect(screen.getByTestId("project-connection-copilot-note")).toHaveTextContent(
-      /GitHub Copilot sign-in/,
+      /GitHub sign-in/,
     );
     const copilot = screen.getByTestId("project-connection-copilot");
     fireEvent.click(copilot.querySelector("[role=combobox]") as HTMLElement);

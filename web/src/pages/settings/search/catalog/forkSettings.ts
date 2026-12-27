@@ -171,42 +171,48 @@ const CENTRAL_SETTINGS = {
     title: "Outbound privacy",
     value_type: "bool",
     description:
-      "Stop Omnigent usage telemetry and update checks on every host, and Claude Code, Codex and " +
-      "GitHub Copilot telemetry and self-update traffic in every runner.",
+      "Turns off usage reporting by Omnigent, Claude Code, Codex and GitHub Copilot, and " +
+      "Omnigent's own update checks.",
   },
   acp_policy_all_tools: {
-    title: "Copilot ACP tool calls to policies",
+    title: "Check all Copilot ACP tool calls",
     value_type: "bool",
-    description: "Send every Copilot ACP tool call to tool-call policies.",
+    description:
+      "Policies check every tool call of Copilot ACP, not only those it asks you to approve.",
   },
   azure_devops_server: {
     title: "Azure DevOps Server hosts",
     value_type: "string_list",
-    description: "On-premises Azure DevOps Server hosts that every runner recognizes.",
+    description:
+      "Your organization's own Azure DevOps Server addresses. They are added to each host's own list.",
   },
   credentials_fail_closed: {
-    title: "Fail closed on unreadable credentials",
+    title: "Block sessions when a stored key can't be read",
     value_type: "bool",
     description:
-      "Block a Cursor, Copilot or Antigravity session whose stored key cannot be read, instead " +
-      "of running it on an inherited key.",
+      "A Cursor, GitHub Copilot or Antigravity session doesn't start when its stored key can't " +
+      "be read. Otherwise it could run on another key.",
   },
   request_secret: {
     title: "Secret request tool",
     value_type: "bool",
     description:
-      "Offer the request_secret tool to agents on every runner. The typed value is kept in " +
-      "a file until the agent process stops; any other process of the same user can read that file.",
+      "Let agents ask you for a secret in a hidden field. The value is kept in a file until the " +
+      "agent stops; other programs under the same account can read it.",
   },
   claude_auto_compact_window: {
     title: "Claude auto-compact after",
     value_type: "number",
-    description: "How many tokens a Claude conversation reaches before it is summarized.",
+    description:
+      "Claude conversations are summarized when they reach this many tokens. A lower number uses " +
+      "fewer tokens in long conversations.",
   },
   claude_client_label: {
     title: "Claude client label",
     value_type: "text",
-    description: "The app name Claude SDK sessions report to Anthropic.",
+    description:
+      "The app name that Claude SDK sessions send to Anthropic. It is used only with a Claude " +
+      "subscription login. A name in Claude Code's own settings is used instead.",
   },
 } as const satisfies Record<string, Omit<CentralSettingText, "name">>;
 

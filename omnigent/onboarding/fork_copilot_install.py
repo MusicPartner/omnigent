@@ -89,7 +89,7 @@ def copilot_sdk_install_spec() -> HarnessInstallSpec:
         from :func:`copilot_sdk_is_installed`.
     """
     return HarnessInstallSpec(
-        "Copilot SDK",
+        "GitHub Copilot (SDK)",
         # A distribution name; the spec's binary is never resolved on PATH.
         COPILOT_SDK_DISTRIBUTION,
         package=None,

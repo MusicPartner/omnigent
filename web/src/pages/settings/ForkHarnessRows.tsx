@@ -92,7 +92,7 @@ export function useHarnessRows(
           description:
             builtinHarness(row.harness) === CLI
               ? FORK_HARNESS_DESCRIPTIONS[CLI]
-              : "Policies check only what this agent asks permission for.",
+              : "Policies check only the actions this agent asks you to approve.",
         })),
       ].filter((row) => !curatedOut.has(row.harness)),
     [native, sortedHosts, acpHarnessIds, harnessLabels, curatedOut],
@@ -128,8 +128,8 @@ export function HarnessGrid({
             ACP agents
           </h2>
           <p className="text-sm text-muted-foreground">
-            Coding agents you can run through Omnigent with their own command-line tools. To add
-            another agent, run <code>omni setup</code> on that machine.
+            Other coding agents you can run on your machines. To add one, run{" "}
+            <code>omni setup</code> on that machine.
           </p>
           <div className={className}>{acp.map(children)}</div>
         </section>

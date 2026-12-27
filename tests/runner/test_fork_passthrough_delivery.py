@@ -326,7 +326,7 @@ def test_copilot_passthrough_without_a_sign_in_or_proxy_is_refused() -> None:
     with pytest.raises(ProjectConnectionError) as refused:
         copilot_passthrough_provider(_delivered(passthrough=True), None)
     assert refused.value.message == COPILOT_SIGN_IN_NEEDED
-    assert "Sign in to GitHub Copilot on this host" in COPILOT_SIGN_IN_NEEDED
+    assert "Run `copilot login` there" in COPILOT_SIGN_IN_NEEDED
     with pytest.raises(ProjectConnectionError, match="no GitHub Copilot proxy"):
         copilot_passthrough_provider(_delivered(passthrough=True, copilot_base_url=""), GITHUB)
 
@@ -508,7 +508,7 @@ async def test_a_missing_key_refuses_every_harness_with_a_message_on_the_session
         await fetch("c1", session_id="s1", server_url=SERVER_URL)
     message = refused.value.message
     assert message.startswith(f"{label} on this project's connection {wording}.")
-    assert key in message and "not started on another key or credential" in message
+    assert key in message and "then start the session again" in message
     if harness.endswith("-native"):
         # A native launch fetches at start: the failure carries the refusal, not a
         # pointer to the runner log.

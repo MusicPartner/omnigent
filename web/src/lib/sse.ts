@@ -78,7 +78,7 @@ import type {
   ToolResult,
 } from "./events";
 import { NATIVE_TOOL_TYPES } from "./events";
-import { fileEditRequestFromWire } from "./toolEditDiff";
+import { wholeCallOf } from "./forkPreviewCut";
 import { routingExtrasFromWire } from "./routingDecision";
 import type {
   AgyPermission,
@@ -1087,9 +1087,6 @@ export function parseEvent(rawType: string, data: Record<string, unknown>): Stre
     // Claude is gating the built-in ExitPlanMode tool. Surface it
     // so the ApprovalCard can render the plan-review card.
     const exitPlanModeRaw = p.exit_plan_mode;
-    // A shell call's whole `tool_input` travels like a file edit's, for a card with a cut preview.
-    const input = p.tool_input as { command?: unknown } | null | undefined;
-    const wholeCall = p.file_edit ?? (typeof input?.command === "string" ? p : null);
     const command = p.command;
     const cwd = p.cwd;
     const reason = p.reason;
@@ -1192,7 +1189,7 @@ export function parseEvent(rawType: string, data: Record<string, unknown>): Stre
         exitPlanModeRaw && typeof exitPlanModeRaw === "object" && !Array.isArray(exitPlanModeRaw)
           ? (exitPlanModeRaw as Record<string, unknown>)
           : null,
-      fileEdit: fileEditRequestFromWire(wholeCall),
+      fileEdit: wholeCallOf(p),
       ...(typeof cwd === "string" && cwd ? { cwd } : {}),
       codexCommand:
         phase === "codex_command_approval" && typeof command === "string" && command

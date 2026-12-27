@@ -41,6 +41,6 @@ export function startupMissingExecutableText(harness: string, startup: HarnessSt
 function copilotSdkSourceText(hostName: string, startup: HarnessStartup): string {
   if (startup.command_source === "env") return `From COPILOT_CLI_PATH on ${hostName}.`;
   if (startup.command === COPILOT_SDK_PACKAGE)
-    return `Copilot SDK is not installed on ${hostName}.`;
+    return `GitHub Copilot (SDK) is not installed on ${hostName}.`;
   return `Default command on ${hostName}; the Copilot SDK downloads its runtime on first use.`;
 }

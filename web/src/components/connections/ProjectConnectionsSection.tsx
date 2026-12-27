@@ -40,12 +40,6 @@ function ConnectionModelsNote({ connectionId }: { connectionId: string }) {
   );
 }
 
-/** What a project saved earlier can name instead of a managed connection. */
-const HOST_REFERENCE: Partial<Record<ConnectionFamily, string>> = {
-  codex: "a Codex profile",
-  claude: "a Claude settings file",
-};
-
 function ToggleRow({
   label,
   hint,
@@ -132,12 +126,11 @@ function FamilyConnection({
 
       {draft.choice === "native" && (
         <p className="text-muted-foreground text-sm">
-          This project names {HOST_REFERENCE[family] ?? "a harness configuration"} on the host.
-          Projects no longer support that.{" "}
+          This setting is no longer supported.{" "}
           {stored?.enforce
-            ? `New ${label} sessions are refused, because the project enforces it.`
-            : `New ${label} sessions run on the host's own login.`}{" "}
-          Choose a managed connection, or None to remove it.
+            ? `New ${label} sessions can't start.`
+            : `New ${label} sessions use the login of the computer they run on.`}{" "}
+          Choose a managed connection, or None.
         </p>
       )}
 
@@ -175,7 +168,7 @@ function FamilyConnection({
       {draft.choice === "managed" && (
         <ToggleRow
           label="Enforce"
-          hint="Refuse to start a session rather than fall back to another credential."
+          hint="New sessions don't start if this connection can't be used. Existing sessions keep the login they started with."
           checked={draft.enforce}
           onChange={(enforce) => set({ enforce })}
         />

@@ -174,18 +174,15 @@ def _key_missing(problem: str, family: object, *, enforced: bool) -> ConnectionK
     harness = FAMILY_LABELS.get(family if isinstance(family, str) else "", "This harness")
     return ConnectionKeyMissingError(
         f"{harness} on this project's connection {how}, and the connection has none. "
-        f"Add the {key} key under Settings > Model connections, then start the session again. "
-        "The session was not started on another key or credential.",
+        f"Add the {key} key under Settings > Model connections, then start the session again.",
         enforced=enforced,
     )
 
 
 #: What a Copilot session on a passthrough key is told when this host has no GitHub sign-in.
 COPILOT_SIGN_IN_NEEDED = (
-    "Copilot on this project's connection keeps your own GitHub Copilot sign-in, and this "
-    "host has none. Sign in to GitHub Copilot on this host (run `copilot` and use /login), "
-    "then start the session again. The session was not started on the Inference API key or "
-    "another credential."
+    "This project's connection uses your own GitHub sign-in, and the computer this session "
+    "runs on has none. Run `copilot login` there, then start the session again."
 )
 
 

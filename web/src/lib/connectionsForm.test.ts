@@ -457,34 +457,31 @@ describe("automatic model warning", () => {
 
   it("names one harness by display name and points at the models table in the form", () => {
     expect(autoModelWarning(withAuto(["claude"]), "form")).toBe(
-      "Claude has no automatic model on this connection: the gateway lists no suitable model or " +
-        "could not be reached. Claude uses its own default; add a model below to choose one.",
+      "No model was found for Claude on the gateway, so Claude uses its own default. Add a model below to choose one.",
     );
   });
 
   it("tells the list to edit the connection, since nothing is below it", () => {
     expect(autoModelWarning(withAuto(["claude"]), "list")).toBe(
-      "Claude has no automatic model on this connection: the gateway lists no suitable model or " +
-        "could not be reached. Claude uses its own default. Edit the connection and add a model to choose one.",
+      "No model was found for Claude on the gateway, so Claude uses its own default. Edit the connection and add a model to choose one.",
     );
   });
 
   it("joins two harnesses with and and uses the plural", () => {
     expect(autoModelWarning(withAuto(["claude", "codex"]), "form")).toBe(
-      "Claude and Codex have no automatic model on this connection: the gateway lists no suitable " +
-        "model or could not be reached. They use their own defaults; add a model below to choose one.",
+      "No model was found for Claude and Codex on the gateway, so they use their own defaults. Add a model below to choose one.",
     );
   });
 
   it("joins three harnesses with commas and a final and", () => {
     expect(autoModelWarning(withAuto(["claude", "codex", "copilot"]), "list")).toMatch(
-      /^Claude, Codex and Copilot have no automatic model .* They use their own defaults\. Edit the connection/,
+      /for Claude, Codex and Copilot on the gateway, so they use their own defaults\. Edit the connection/,
     );
   });
 
   it("leaves out a harness on passthrough, which keeps its own default", () => {
     expect(autoModelWarning(withAuto(["claude", "codex"], "failed", ["claude"]), "form")).toMatch(
-      /^Codex has no automatic model/,
+      /^No model was found for Codex on/,
     );
     expect(autoModelWarning(withAuto(["claude"], "failed", ["claude"]), "form")).toBeNull();
   });

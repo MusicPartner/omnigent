@@ -158,8 +158,8 @@ def _keep_spec_mode(spec: AgentSpec, labels: Mapping[str, str]) -> None:
         return
     if _FREEDOM.get(labels[MODE], 0) > _FREEDOM.get(str(own), 0):
         raise OmnigentError(
-            f"This agent sets permission_mode {str(own)!r}; "
-            f"a session cannot loosen it to {labels[MODE]!r}",
+            f"This agent uses the permission mode {str(own)!r}, so the session can't use the "
+            f"looser mode {labels[MODE]!r}. Choose {str(own)!r} or a stricter mode.",
             code=ErrorCode.INVALID_INPUT,
         )
 

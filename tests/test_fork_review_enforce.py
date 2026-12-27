@@ -173,7 +173,7 @@ def test_a_fork_copying_model_settings_runs_the_sources_harness_override() -> No
 def test_an_unrouted_session_cannot_move_into_an_enforcing_project() -> None:
     from omnigent.project_binding import refuse_move_into_enforcing_project
 
-    with pytest.raises(ProjectConnectionError, match="enforces"):
+    with pytest.raises(ProjectConnectionError, match="requires its model connection"):
         refuse_move_into_enforcing_project(routing_label_value=None, new_config=_config("codex"))
 
 

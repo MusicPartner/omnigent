@@ -81,7 +81,7 @@ def _key_missing(harness: str) -> str:
     return (
         f"{harness} on this project's connection needs an Inference API key, and the connection "
         "has none. Add the Inference API key under Settings > Model connections, then start the "
-        "session again. The session was not started on another key or credential."
+        "session again."
     )
 
 

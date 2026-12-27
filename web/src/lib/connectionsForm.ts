@@ -329,7 +329,7 @@ export function autoModelFamilies(connection: ManagedConnection): ConnectionFami
 }
 
 /** "Claude", "Claude and Codex" or "Claude, Codex and Copilot". */
-function harnessNamesAnd(families: readonly ConnectionFamily[]): string {
+export function harnessNamesAnd(families: readonly ConnectionFamily[]): string {
   const labels = families.map((family) => FAMILY_LABELS[family]);
   const last = labels.pop();
   return labels.length > 0 ? `${labels.join(", ")} and ${last}` : (last ?? "");
@@ -353,12 +353,11 @@ export function autoModelWarning(
   const subject = harnessNamesAnd(families);
   const nextStep =
     place === "list"
-      ? ". Edit the connection and add a model to choose one."
-      : "; add a model below to choose one.";
+      ? "Edit the connection and add a model to choose one."
+      : "Add a model below to choose one.";
   return (
-    `${subject} ${several ? "have" : "has"} no automatic model on this connection: the gateway ` +
-    "lists no suitable model or could not be reached. " +
-    `${several ? "They use their own defaults" : `${subject} uses its own default`}${nextStep}`
+    `No model was found for ${subject} on the gateway, so ` +
+    `${several ? "they use their own defaults" : `${subject} uses its own default`}. ${nextStep}`
   );
 }
 

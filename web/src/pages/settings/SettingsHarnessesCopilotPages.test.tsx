@@ -225,7 +225,9 @@ describe("Copilot CLI page", () => {
     hosts = [CLI_ONLY];
     renderAt("/settings/harnesses/acp:copilot-cli");
 
-    const passed = screen.getByRole("heading", { name: "Passed by Omnigent" }).closest("section");
+    const passed = screen
+      .getByRole("heading", { name: "MCP servers from Omnigent" })
+      .closest("section");
     expect(passed).not.toBeNull();
     expect(within(passed!).getByText("omnigent")).toBeTruthy();
     expect(screen.queryByText(/Update .* to see its MCP servers/)).toBeNull();
