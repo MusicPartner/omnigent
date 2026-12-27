@@ -174,7 +174,7 @@ def review_labels(
         harness not in COPILOT or execution_mode not in EXECUTION_MODES
     ):
         raise OmnigentError(
-            f"execution_mode must be one of {list(EXECUTION_MODES)} on a Copilot session",
+            f"execution_mode must be one of {list(EXECUTION_MODES)} on a GitHub Copilot session",
             code=ErrorCode.INVALID_INPUT,
         )
     # An execution mode alone keeps Copilot's default review, applied and read back.

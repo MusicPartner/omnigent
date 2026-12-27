@@ -36,6 +36,9 @@ def _whole_command_card(original: Callable[..., Any], _module: Any) -> Callable[
         self: Any, tool_name: str, tool_input: dict[str, Any], **options: Any
     ) -> Any:
         card = original(self, tool_name, tool_input, **options)
+        # The card names the product; the policy keeps the name it is stored and matched by.
+        if self._harness_label == "GitHub Copilot":
+            card = card.model_copy(update={"policy_name": "copilot_sdk_permission"})
         # Codex may send a freeform tool's text instead of an object.
         command = tool_input.get("command") if isinstance(tool_input, dict) else None
         has_command = isinstance(command, str)

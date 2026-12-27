@@ -70,7 +70,7 @@ def test_an_open_root_is_refused_and_keeps_the_running_sessions(root: Path) -> N
     bridge.write_mcp_bridge_config(running)
     token = (running / "bridge.json").read_bytes()
     _grant_everyone(root)
-    with pytest.raises(RuntimeError, match="Stop the Copilot sessions, delete it"):
+    with pytest.raises(RuntimeError, match="Stop the GitHub Copilot sessions, delete it"):
         bridge.write_mcp_bridge_config(root / "session")
     assert [path.name for path in root.iterdir()] == ["running"]
     assert (running / "bridge.json").read_bytes() == token

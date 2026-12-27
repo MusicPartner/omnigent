@@ -50,9 +50,9 @@ def ask_person(
     result = ask(
         {
             "elicitation_id": f"elicit_copilot_question_{secrets.token_hex(16)}",
-            "agent": "Copilot",
+            "agent": "GitHub Copilot",
             "operation_type": "question",
-            "message": "Copilot is asking a question",
+            "message": "GitHub Copilot is asking a question",
             "policy_name": "copilot_native_ask_question",
             "ask_user_question": {"questions": [field.question for field in fields]},
         }

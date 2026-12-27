@@ -201,7 +201,7 @@ async def _require_applied(session: Any, requested: str) -> None:  # type: ignor
         result = getattr(session, "permission_mode_result", None)
         reason = f" ({result.reason})" if result is not None and result.reason else ""
         raise RuntimeError(
-            f"Copilot applied the {applied} permission mode, not {requested}{reason}."
+            f"GitHub Copilot applied the {applied} permission mode, not {requested}{reason}."
         )
 
 
@@ -229,7 +229,7 @@ async def verify_session_modes(  # type: ignore[explicit-any]
     wanted = SessionMode(_SDK_EXECUTION[execution])
     await session.rpc.mode.set(ModeSetRequest(mode=wanted))
     if await session.rpc.mode.get() != wanted:
-        raise RuntimeError(f"Copilot did not apply the {execution} execution mode.")
+        raise RuntimeError(f"GitHub Copilot did not apply the {execution} execution mode.")
     if requested:
         await _require_applied(session, requested)
     logger.info(

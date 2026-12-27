@@ -160,7 +160,7 @@ describe("ApprovalCard — a preview the server cut", () => {
 });
 
 describe("ApprovalCard — Copilot's questions", () => {
-  it("names Copilot in the title", () => {
+  it("names GitHub Copilot in the title", () => {
     render(
       <ApprovalCard
         {...props}
@@ -171,6 +171,6 @@ describe("ApprovalCard — Copilot's questions", () => {
       />,
     );
 
-    expect(screen.getByText("Copilot needs your input")).toBeInTheDocument();
+    expect(screen.getByText("GitHub Copilot needs your input")).toBeInTheDocument();
   });
 });
