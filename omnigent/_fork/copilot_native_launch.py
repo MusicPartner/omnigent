@@ -153,7 +153,14 @@ def _composed(session_id: str, spec: TerminalEnvSpec) -> TerminalEnvSpec:
     # The terminal removes ``env_unset`` last, so a name a contributor set must leave it.
     unset = dict.fromkeys([*spec.env_unset, *sorted(plan.env_unset)], "")
     remove_env_names(unset, env)
-    return dataclasses.replace(spec, env=env, env_unset=list(unset), args=[*spec.args, *plan.args])
+    return dataclasses.replace(
+        spec,
+        env=env,
+        env_unset=list(unset),
+        args=[*spec.args, *plan.args],
+        # The pane stays after Copilot ends, so its exit status and last words can be read.
+        keep_alive_after_exit=True,
+    )
 
 
 def _launch_required_terminal(original: Any, module: Any) -> Any:

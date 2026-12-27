@@ -98,6 +98,7 @@ _TOPIC_OWNERS = {
     "copilot_account_probe": "copilot",
     "copilot_native_state": "copilot",
     "copilot_native_subagents": "copilot",
+    "copilot_native_exit": "copilot",
     "request_secret": "secrets",
     "azure_devops_server": "azure_devops",
     "azure_devops_mcp": "azure_devops",
