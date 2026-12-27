@@ -72,6 +72,18 @@ def test_the_claude_wrapper_replaces_ambient_credentials_and_pins_the_endpoint(
     assert handoff._pinned_settings_env == pinned
 
 
+def test_a_connection_on_the_own_login_keeps_its_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    pinned = {"ANTHROPIC_AUTH_TOKEN": "", "ANTHROPIC_API_KEY": ""}
+    environ = {
+        "CLAUDE_CODE_OAUTH_TOKEN": "own-login",
+        "ANTHROPIC_API_KEY": "ambient-key",
+        **handoff.handoff_env("claude", {}, settings_env=pinned),
+    }
+    monkeypatch.setattr(os, "environ", environ)
+    handoff.wrap_build_claude_sdk_executor(lambda: SimpleNamespace(run_turn=None))()
+    assert environ == {"CLAUDE_CODE_OAUTH_TOKEN": "own-login"}
+
+
 def test_the_settings_payload_gets_the_pin_and_no_key_helper_only_when_routed() -> None:
     wrapped = handoff.wrap_claude_settings_payload(
         lambda: json.dumps({"apiKeyHelper": "x", "env": {"A": "1"}})

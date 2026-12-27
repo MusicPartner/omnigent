@@ -35,6 +35,7 @@ _RUNNER_SPECS_PREFIX = "runner-specs-"
 _UNOWNED_PREFIXES = (
     "omnigent-osenv-",
     "omnigent-codex-skills-",
+    "omnigent-codex-title-",
     "omnigent-copilot-policy-",
     "host-skill-bundle-",
 )

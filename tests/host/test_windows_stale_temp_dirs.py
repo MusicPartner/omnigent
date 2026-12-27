@@ -39,12 +39,14 @@ def test_old_dirs_of_dead_runners_are_removed_and_other_dirs_stay(tmp_path: Path
     osenv = _make_dir(tmp_path, "omnigent-osenv-ab12cd34", mtime=_OLD)
     skills = _make_dir(tmp_path, "omnigent-codex-skills-ab12cd34", mtime=_OLD)
     policy = _make_dir(tmp_path, "omnigent-copilot-policy-ab12cd34", mtime=_OLD)
+    title = _make_dir(tmp_path, "omnigent-codex-title-ab12cd34", mtime=_OLD)
     unrelated = _make_dir(tmp_path, "other-tool-ab12cd34", mtime=_OLD)
     (tmp_path / "omnigent-osenv-file").write_text("x", encoding="utf-8")
 
-    assert _run(tmp_path, _process("python.exe", "-m", "something_else")) == 4
+    assert _run(tmp_path, _process("python.exe", "-m", "something_else")) == 5
 
-    assert not (specs.exists() or osenv.exists() or skills.exists() or policy.exists())
+    removed = (specs, osenv, skills, policy, title)
+    assert not any(directory.exists() for directory in removed)
     assert unrelated.exists()
     assert (tmp_path / "omnigent-osenv-file").exists()
 

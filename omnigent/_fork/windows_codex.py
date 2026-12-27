@@ -106,6 +106,20 @@ def _find_codex_cli(original: Any, module: Any) -> Any:
     return codex_windows.wrap_find_codex_cli(original)
 
 
+def _configured_codex(original: Any, module: Any) -> Any:
+    """Run the ``codex.exe`` behind a configured npm shim: ``cmd.exe`` splits its arguments."""
+
+    def resolve(canonical: str) -> str | None:
+        from omnigent.inner import codex_windows
+
+        configured: str | None = original(canonical)
+        if configured is not None and os.name == "nt":
+            return codex_windows.prefer_native_codex_exe(configured, on_path=False)
+        return configured
+
+    return resolve
+
+
 def _clean_codex_env(original: Any, module: Any) -> Any:
     from omnigent.inner import codex_windows
 
@@ -205,6 +219,15 @@ for _attr, _factory, _fp, _why in (
     ),
 ):
     register(Patch(_EXECUTOR, _attr, _factory, _fp, _why))
+register(
+    Patch(
+        "omnigent.inner.codex_harness",
+        "resolve_harness_path",
+        _configured_codex,
+        "b78bf27817e77839",
+        "run the codex.exe behind a configured npm shim, not the shim",
+    )
+)
 register(
     Patch(
         "omnigent.harnesses.codex_native.hook",

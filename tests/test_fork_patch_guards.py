@@ -699,3 +699,12 @@ def test_module_proxy_call_sites_are_pinned(
         f"{module_name} now has {found} call sites matching {pattern!r} (expected {expected}); "
         f"review the {proxy} proxy in omnigent/_fork before updating the count"
     )
+
+
+def test_spaces_stays_off_unless_an_operator_names_it() -> None:
+    """Windows refuses spaces at start (`_fork/windows_host_cli.py`), so they stay opt-in."""
+    from omnigent.server.feature_flags import Feature, resolve_feature_flags
+
+    assert not resolve_feature_flags({}).enabled(Feature.SPACES), (
+        "upstream now turns spaces on by default: every Windows server would refuse to start"
+    )
