@@ -23,7 +23,8 @@ _Value = TypeVar("_Value")
 # The runner writes it; whoever types a message, in another process, reads it.
 _LOST_FILE = "hooks-lost"
 _LOOK_S = 0.5
-# Copilot ignores a damaged file. Only one that stays so may be a file that we cannot read.
+# Copilot ignores a damaged file. One that names the switch, or that we cannot read, gets time
+# for its repair.
 _DAMAGED_S = 60.0
 _RETRY_S = 5.0
 # The recording that Copilot changed to is among those changed last.
@@ -118,7 +119,7 @@ async def keep_policies(
 
 
 def _look(watch: _Watch, recording: Path) -> Path | None:
-    """Return a file that switches the hook off, or that stays damaged."""
+    """Return a file that switches the hook off, or may do so and stays damaged."""
     from omnigent.inner.copilot_hook_switch import settings_files, switches_off
 
     for folder in _folders(watch, recording) - watch.folders:
@@ -128,7 +129,7 @@ def _look(watch: _Watch, recording: Path) -> Path | None:
         off = _read_when_changed(watch, path, switches_off)
         if off:
             return path
-        if off is not None or not path.exists():
+        if off is not None or not os.path.exists(path):  # also False without access to its folder
             watch.damaged_since.pop(path, None)
         elif (
             time.monotonic() - watch.damaged_since.setdefault(path, time.monotonic()) > _DAMAGED_S

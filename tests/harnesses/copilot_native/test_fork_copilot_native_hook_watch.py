@@ -141,7 +141,7 @@ async def test_other_files_change_nothing(
         )
 
 
-def test_a_file_that_stays_damaged_ends_the_terminal(
+def test_a_damaged_file_ends_the_terminal_when_it_names_the_switch_and_stays(
     tmp_path: Path, bridge_dir: Path, terminal: _Terminal, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     now = 0.0
@@ -149,7 +149,12 @@ def test_a_file_that_stays_damaged_ends_the_terminal(
     repo = tmp_path / "repo"
     watch = hook_watch._watches[bridge_dir]
     recording = _recording(tmp_path, "first")
-    file = _write(repo, _CONFLICT)
+    # A conflict about something else can stay as long as it wants.
+    file = _write(repo, _CONFLICT.replace("disableAllHooks", "model"))
+    for _ in range(2):
+        assert hook_watch._look(watch, recording) is None
+        now += hook_watch._DAMAGED_S + 1
+    file.write_text(_CONFLICT, encoding="utf-8")
     assert hook_watch._look(watch, recording) is None
     now += hook_watch._DAMAGED_S - 1
     assert hook_watch._look(watch, recording) is None
@@ -166,6 +171,25 @@ def test_a_file_that_stays_damaged_ends_the_terminal(
     assert hook_watch._look(watch, recording) is None
     now += hook_watch._DAMAGED_S + 1
     assert hook_watch._look(watch, recording) == file.resolve()
+
+
+def test_a_folder_without_access_does_not_hide_the_other_files(
+    tmp_path: Path, bridge_dir: Path, terminal: _Terminal, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    watch = hook_watch._watches[bridge_dir]
+    denied, stat = watch.files[0], Path.stat
+
+    def stat_unless_denied(path: Path, **options: bool) -> os.stat_result:
+        if path == denied:
+            raise PermissionError(path)
+        return stat(path, **options)
+
+    monkeypatch.setattr(Path, "stat", stat_unless_denied)
+    recording = _recording(tmp_path, "first")
+    assert hook_watch._look(watch, recording) is None
+    watch.files[-1].parent.mkdir(parents=True, exist_ok=True)
+    watch.files[-1].write_text(_OFF, encoding="utf-8")
+    assert hook_watch._look(watch, recording) == watch.files[-1]
 
 
 async def test_a_file_is_read_again_only_when_it_changed(
