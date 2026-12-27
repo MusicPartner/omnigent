@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 
 import { CentralSettingHostSummary } from "@/components/CentralSettingHosts";
 import { ForkLoadFailed } from "@/components/ForkLoadFailed";
@@ -229,8 +229,14 @@ function CentralSettingRow({
             {setting.pinned_key && (
               <>
                 {": "}
-                <code className="rounded bg-muted px-2 py-1 text-sm break-all">
-                  {setting.pinned_key}
+                <code className="rounded bg-muted px-2 py-1 text-sm break-words">
+                  {/* A long name breaks after a dot or an underscore, not inside a word. */}
+                  {setting.pinned_key.split(/(?<=[._])/).map((word, index, words) => (
+                    <Fragment key={words.slice(0, index + 1).join("")}>
+                      {index > 0 && <wbr />}
+                      {word}
+                    </Fragment>
+                  ))}
                 </code>
               </>
             )}

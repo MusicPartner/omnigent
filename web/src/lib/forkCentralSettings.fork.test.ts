@@ -5,16 +5,13 @@ import {
   centralSettingDraft,
   centralSettingErrorMessage,
   centralSettingForcesOn,
-  centralSettingGroupReasonText,
   centralSettingHostFilterCount,
   centralSettingHostLabel,
-  centralSettingHostNamesText,
   centralSettingHostRangeText,
   centralSettingHostsPath,
   centralSettingHostSummaryText,
   centralSettingNumberHint,
   centralSettingReasonText,
-  groupCentralSettingHostsByReason,
   centralSettingStateKey,
   centralSettingUpdate,
   centralSettingValueText,
@@ -53,36 +50,10 @@ describe("central setting host names", () => {
   });
 });
 
-describe("central setting reasons and groups", () => {
+describe("central setting reasons and counts", () => {
   it("capitalises a reason and gives a fallback when there is none", () => {
     expect(centralSettingReasonText("needs the flag.")).toBe("Needs the flag.");
     expect(centralSettingReasonText(null)).toBe("No reason given");
-  });
-
-  it("groups the unsupported hosts by reason, in first-seen order, and skips applying hosts", () => {
-    const groups = groupCentralSettingHostsByReason([
-      { host_id: "1", name: "a", status: "unsupported", reason: "old client" },
-      { host_id: "2", name: "ok", status: "applies", reason: null },
-      { host_id: "3", name: "b", status: "unsupported", reason: "Old client" },
-      { host_id: "4", name: "c", status: "unsupported", reason: null },
-    ]);
-    expect(groups.map((group) => [group.reason, group.hosts.map((h) => h.name)])).toEqual([
-      ["Old client", ["a", "b"]],
-      ["No reason given", ["c"]],
-    ]);
-  });
-
-  it("joins names with and, truncating after three and counting the rest", () => {
-    expect(centralSettingHostNamesText(["a"])).toBe("a");
-    expect(centralSettingHostNamesText(["a", "b"])).toBe("a and b");
-    expect(centralSettingHostNamesText(["a", "b", "c"])).toBe("a, b and c");
-    expect(centralSettingHostNamesText(["a", "b", "c", "d", "e"])).toBe("a, b, c and 2 more");
-  });
-
-  it("drops a trailing full stop from a group's reason", () => {
-    expect(centralSettingGroupReasonText({ reason: "Needs the flag.", hosts: [] })).toBe(
-      "Needs the flag",
-    );
   });
 
   it("counts the hosts each filter segment holds", () => {
@@ -99,13 +70,9 @@ describe("central setting host summary text", () => {
     expect(centralSettingHostSummaryText(summary(1, 0))).toBe("Applies on 1 host");
   });
 
-  it("gives the split with the number that cannot apply", () => {
-    expect(centralSettingHostSummaryText(summary(98, 2))).toBe(
-      "Applies on 98 of 100 hosts · 2 cannot apply",
-    );
-    expect(centralSettingHostSummaryText(summary(0, 1))).toBe(
-      "Applies on 0 of 1 host · 1 cannot apply",
-    );
+  it("counts only the hosts that cannot apply when there are some", () => {
+    expect(centralSettingHostSummaryText(summary(98, 2))).toBe("2 hosts cannot apply this");
+    expect(centralSettingHostSummaryText(summary(0, 1))).toBe("1 host cannot apply this");
   });
 });
 

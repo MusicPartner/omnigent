@@ -1,6 +1,7 @@
 // The fork's always-listed harness rows as members of the harness entry families, so Settings
 // search finds them and their pages look their entries up as a native harness's do.
 
+import { harnessInventoryFamily } from "@/hooks/forkHarnessInventory";
 import { COPILOT_SDK_ROW, FORK_ACP_DISPLAY_NAMES } from "@/lib/forkHarnessRows";
 import { NATIVE_CODING_AGENTS } from "@/lib/nativeCodingAgents";
 
@@ -38,6 +39,19 @@ export function harnessPagePath(harness: string) {
 /** An ACP row's Credential button: its host has no sign-in flow, so it shows the steps. */
 export const ACP_CREDENTIAL_ACTION = "Show sign-in steps";
 
+/** A Copilot page's tab list named by what its tabs show, as search lists it by that name. */
+function withTabsNamed<Entry extends SettingsEntry>(member: string, entry: Entry): Entry {
+  const { id, label, parts } = entry;
+  if (
+    parts?.tab === undefined ||
+    id !== `harness-${member}-detail` ||
+    harnessInventoryFamily(member) !== "copilot"
+  ) {
+    return entry;
+  }
+  return { ...entry, parts: { ...parts, tab: `${label} MCP servers, skills and plugins` } };
+}
+
 /** `settingsEntryFamily` for families of harnesses, whose members include the Copilot rows. */
 export function harnessEntryFamily<const Member extends string, const Entry extends SettingsEntry>(
   spec: Parameters<typeof settingsEntryFamily<Member, Entry>>[0],
@@ -45,7 +59,7 @@ export function harnessEntryFamily<const Member extends string, const Entry exte
   return settingsEntryFamily<Member, Entry>({
     ...spec,
     build: (member) => {
-      const entry = spec.build(member);
+      const entry = withTabsNamed(member, spec.build(member));
       if (NATIVE_CODING_AGENTS.some((agent) => agent.harness === member)) return entry;
       const { harness, id, parts, revealedBy } = entry;
       return {

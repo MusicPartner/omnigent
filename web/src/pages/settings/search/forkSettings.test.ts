@@ -64,6 +64,15 @@ describe("the fork's settings in Settings search", () => {
     expect(found("Copilot ACP", {})).toContain("harness-acp-copilot-cli-detail");
   });
 
+  it("names what a Copilot page's tabs show, not a view", () => {
+    const labels = settingsSearchTargets(SETTINGS_ENTRIES, SECTIONS, {
+      integrationProviders: {},
+    } as unknown as SettingsAvailability).map((target) => target.label);
+    expect(labels).toContain("GitHub Copilot MCP servers, skills and plugins");
+    expect(labels).toContain("Copilot ACP MCP servers, skills and plugins");
+    expect(labels.filter((label) => /Copilot.* view$/.test(label))).toEqual([]);
+  });
+
   it("leads a model connections result to that page, outside the Harnesses page", () => {
     expect(settingsItemPath(MODEL_CONNECTIONS_ENTRY, "new")).toBe(
       "/settings/connections#model-connections:new",

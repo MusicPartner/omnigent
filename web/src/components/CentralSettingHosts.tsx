@@ -1,4 +1,4 @@
-import { Fragment, useState } from "react";
+import { useState } from "react";
 import { CheckIcon, TriangleAlertIcon } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
@@ -17,20 +17,15 @@ import {
   CENTRAL_SETTING_HOST_FILTER_LABELS,
   CENTRAL_SETTING_HOST_PAGE_SIZE,
   CENTRAL_SETTING_HOST_SEARCH_LIMIT,
-  centralSettingGroupReasonText,
   centralSettingHostFilterCount,
   centralSettingHostLabel,
-  centralSettingHostNameParts,
-  centralSettingHostNameSeparator,
   centralSettingHostRangeText,
   centralSettingHostSummaryText,
   centralSettingReasonText,
   centralSettingTimingText,
-  groupCentralSettingHostsByReason,
   type CentralSetting,
   type CentralSettingHost,
   type CentralSettingHostFilter,
-  type CentralSettingHostGroup,
 } from "@/lib/forkCentralSettings";
 import type { CentralSettingEntry } from "@/pages/settings/search/catalog/forkSettings";
 import { settingsControlProps } from "@/pages/settings/search/settingsControl";
@@ -38,32 +33,13 @@ import { settingsOverlayProps } from "@/pages/settings/search/settingsOwnership"
 
 const FILTERS: CentralSettingHostFilter[] = ["all", "applies", "unsupported"];
 
-/** The warning tone of the "Cannot apply" pill, reused for the failure lines. */
+/** The warning tone of the "Cannot apply" pill, reused for an enforced setting's gap. */
 const WARNING_TEXT_CLASS = "text-[#8f5c0a] dark:text-warning";
 
-/** One failure line: the hosts that cannot apply first, then why. A host name never breaks. */
-function HostGroupLine({ group }: { group: CentralSettingHostGroup }) {
-  const { shown, more } = centralSettingHostNameParts(group.hosts);
-  return (
-    <li className={`flex items-start gap-1.5 ${WARNING_TEXT_CLASS}`}>
-      <TriangleAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
-      <span>
-        {shown.map((host, index) => (
-          <Fragment key={host.host_id}>
-            {centralSettingHostNameSeparator(index, shown.length, more)}
-            <span className="whitespace-nowrap">{centralSettingHostLabel(host)}</span>
-          </Fragment>
-        ))}
-        {more > 0 && ` and ${more} more`}: {centralSettingGroupReasonText(group)}
-      </span>
-    </li>
-  );
-}
-
 /**
- * Under a setting: how many hosts apply it and when, the hosts that cannot, grouped by reason, and
- * a dialog that pages through every host. Hosts that cannot apply are
- * fetched in one page, so the inline part stays the same size however many hosts connect.
+ * Under a setting: one line with how many hosts apply it, or cannot, and when; and a dialog that
+ * pages through every host, with the reasons. The line is a warning, in words as well as in
+ * colour, only while the setting is enforced and does not reach a host.
  */
 export function CentralSettingHostSummary({
   setting,
@@ -74,37 +50,22 @@ export function CentralSettingHostSummary({
 }) {
   const [open, setOpen] = useState(false);
   const summary = setting.host_summary;
-  const listed = useCentralSettingHosts(
-    {
-      name: setting.name,
-      status: "unsupported",
-      query: "",
-      offset: 0,
-      limit: CENTRAL_SETTING_HOST_PAGE_SIZE,
-    },
-    { enabled: summary.unsupported > 0 },
-  );
   const label = `${setting.title} hosts`;
-  const hostsLoaded = listed.data !== undefined;
-  const hosts = listed.data?.hosts ?? [];
-  const groups = groupCentralSettingHostsByReason(hosts);
-  const unsupportedListed = groups.reduce((count, group) => count + group.hosts.length, 0);
-  const remaining = hostsLoaded ? summary.unsupported - unsupportedListed : 0;
+  const gap = setting.mode === "enforced" && summary.unsupported > 0;
+  const count = centralSettingHostSummaryText(summary);
   return (
     <section aria-label={label} className="flex flex-col gap-2 text-sm">
       <p className="text-muted-foreground">
-        {centralSettingHostSummaryText(summary)} · {centralSettingTimingText(setting)}
+        {gap ? (
+          <span className={WARNING_TEXT_CLASS}>
+            <TriangleAlertIcon aria-hidden className="mr-1.5 inline size-3.5 align-[-0.125em]" />
+            Enforced, but {count}
+          </span>
+        ) : (
+          count
+        )}{" "}
+        · {centralSettingTimingText(setting)}
       </p>
-      {groups.length > 0 && (
-        <ul className="flex flex-col gap-1">
-          {groups.map((group) => (
-            <HostGroupLine key={group.reason} group={group} />
-          ))}
-        </ul>
-      )}
-      {remaining > 0 && (
-        <p className="text-xs text-muted-foreground">and {remaining} more cannot apply</p>
-      )}
       {summary.total > 0 && (
         <div>
           <Button
@@ -239,31 +200,33 @@ function CentralSettingHostsList({
           </ul>
         )}
       </div>
-      <div className="flex shrink-0 items-center justify-between gap-3 text-xs text-muted-foreground">
-        <span>{data ? centralSettingHostRangeText(offset, shown, total) : ""}</span>
-        {pagerShown && (
-          <div className="flex gap-2">
-            <Button
-              {...settingsControlProps(entry, "previous")}
-              variant="outline"
-              size="sm"
-              disabled={offset === 0 || isPlaceholderData}
-              onClick={() => setOffset(Math.max(0, offset - pageSize))}
-            >
-              Previous
-            </Button>
-            <Button
-              {...settingsControlProps(entry, "next")}
-              variant="outline"
-              size="sm"
-              disabled={offset + pageSize >= total || isPlaceholderData}
-              onClick={() => setOffset(offset + pageSize)}
-            >
-              Next
-            </Button>
-          </div>
-        )}
-      </div>
+      {data && (pagerShown || shown === 0) && (
+        <div className="flex shrink-0 items-center justify-between gap-3 text-xs text-muted-foreground">
+          <span>{centralSettingHostRangeText(offset, shown, total)}</span>
+          {pagerShown && (
+            <div className="flex gap-2">
+              <Button
+                {...settingsControlProps(entry, "previous")}
+                variant="outline"
+                size="sm"
+                disabled={offset === 0 || isPlaceholderData}
+                onClick={() => setOffset(Math.max(0, offset - pageSize))}
+              >
+                Previous
+              </Button>
+              <Button
+                {...settingsControlProps(entry, "next")}
+                variant="outline"
+                size="sm"
+                disabled={offset + pageSize >= total || isPlaceholderData}
+                onClick={() => setOffset(offset + pageSize)}
+              >
+                Next
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
     </>
   );
 }

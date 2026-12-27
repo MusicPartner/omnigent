@@ -87,12 +87,6 @@ function lastQuery(): unknown {
   return calls[calls.length - 1]?.[0];
 }
 
-/** The options of the most recent hook call, such as whether the query is enabled. */
-function lastOptions(): unknown {
-  const calls = vi.mocked(useCentralSettingHosts).mock.calls;
-  return calls[calls.length - 1]?.[1];
-}
-
 function openAllHosts(label: string) {
   fireEvent.click(screen.getByRole("button", { name: label }));
   return within(screen.getByRole("dialog"));
@@ -109,7 +103,7 @@ describe("CentralSettingHostSummary with no hosts", () => {
     render(<CentralSettingHostSummary entry={ENTRY} setting={settingWithHosts(0, 0)} />);
     expect(screen.getByText(/^No hosts connected/)).toBeVisible();
     expect(screen.queryByRole("button")).toBeNull();
-    expect(lastOptions()).toEqual({ enabled: false });
+    expect(useCentralSettingHosts).not.toHaveBeenCalled();
   });
 });
 
@@ -123,80 +117,35 @@ describe("CentralSettingHostSummary with one to five hosts", () => {
       expect(line).toHaveTextContent(
         applies === "now" ? "at once" : "when a session starts or is resumed",
       );
-      expect(lastOptions()).toEqual({ enabled: false });
+      expect(useCentralSettingHosts).not.toHaveBeenCalled();
     },
   );
-
-  it("counts the hosts and names the one that cannot apply, with the reason", () => {
-    mockPage(
-      page({
-        total: 1,
-        hosts: [host("d", "dev-laptop", "unsupported", "the setting needs the flag on the host.")],
-      }),
-    );
-    render(<CentralSettingHostSummary entry={ENTRY} setting={settingWithHosts(4, 1)} />);
-    expect(lastOptions()).toEqual({ enabled: true });
-    expect(lastQuery()).toEqual({
-      name: "outbound_privacy",
-      status: "unsupported",
-      query: "",
-      offset: 0,
-      limit: 50,
-    });
-    expect(screen.getByText(/^Applies on 3 of 4 hosts · 1 cannot apply/)).toBeVisible();
-    expect(screen.getByRole("listitem")).toHaveTextContent(
-      "dev-laptop: The setting needs the flag on the host",
-    );
-  });
 });
 
-describe("CentralSettingHostSummary with many hosts", () => {
-  it("shows the counts, the unsupported hosts grouped by reason, and a button for the list", () => {
+describe("CentralSettingHostSummary with hosts that cannot apply", () => {
+  it("counts them once and quietly while hosts decide, with the names only in the list", () => {
     render(<CentralSettingHostSummary entry={ENTRY} setting={setting} />);
-    expect(screen.getByText(/^Applies on 98 of 100 hosts · 2 cannot apply/)).toBeVisible();
-    expect(lastOptions()).toEqual({ enabled: true });
-    expect(lastQuery()).toEqual({
-      name: "outbound_privacy",
-      status: "unsupported",
-      query: "",
-      offset: 0,
-      limit: 50,
-    });
-    expect(screen.getByRole("listitem")).toHaveTextContent("Build host: Older client");
-    expect(screen.getByText("and 1 more cannot apply")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Show hosts (100)" })).toBeVisible();
+    const line = screen.getByText(/^2 hosts cannot apply this · takes effect/);
+    expect(line).toHaveClass("text-muted-foreground");
+    expect(line.querySelector("svg")).toBeNull();
+    expect(screen.queryByText(/Build host|Older client/)).toBeNull();
+    expect(useCentralSettingHosts).not.toHaveBeenCalled();
+    expect(openAllHosts("Show hosts (100)").getByText("Build host")).toBeVisible();
   });
 
-  it("fetches no unsupported hosts when none cannot apply", () => {
-    render(<CentralSettingHostSummary entry={ENTRY} setting={settingWithHosts(120, 0)} />);
-    expect(lastOptions()).toEqual({ enabled: false });
+  it("warns, in words too, when an enforced setting does not reach a host", () => {
+    const enforced = { ...settingWithHosts(4, 1), mode: "enforced" } as CentralSetting;
+    render(<CentralSettingHostSummary entry={ENTRY} setting={enforced} />);
+    const warning = screen.getByText("Enforced, but 1 host cannot apply this");
+    expect(warning).toHaveClass("text-[#8f5c0a]", "dark:text-warning");
+    expect(warning.querySelector("svg")).not.toBeNull();
   });
 
-  it("groups seven unsupported hosts by their two reasons, names truncated", () => {
-    const reasonA = "runs an older client.";
-    const reasonB = "is offline for updates";
-    mockPage(
-      page({
-        total: 7,
-        hosts: [
-          host("1", "a1", "unsupported", reasonA),
-          host("2", "a2", "unsupported", reasonA),
-          host("3", "a3", "unsupported", reasonA),
-          host("4", "a4", "unsupported", reasonA),
-          host("5", "b1", "unsupported", reasonB),
-          host("6", "b2", "unsupported", reasonB),
-          host("7", "b3", "unsupported", reasonB),
-        ],
-      }),
-    );
-    render(<CentralSettingHostSummary entry={ENTRY} setting={settingWithHosts(120, 7)} />);
-    const [older, offline] = screen.getAllByRole("listitem");
-    expect(older).toHaveTextContent("a1, a2, a3 and 1 more: Runs an older client");
-    expect(offline).toHaveTextContent("b1, b2 and b3: Is offline for updates");
-    expect(within(older).getByText("a1")).toHaveClass("whitespace-nowrap");
-    expect(older.querySelector("svg")).not.toBeNull();
-    expect(older).toHaveClass("text-[#8f5c0a]", "dark:text-warning");
-    expect(screen.queryByText(/and \d+ more cannot apply/)).toBeNull();
+  it("does not warn when an enforced setting reaches every host", () => {
+    const enforced = { ...settingWithHosts(4, 0), mode: "enforced" } as CentralSetting;
+    render(<CentralSettingHostSummary entry={ENTRY} setting={enforced} />);
+    expect(screen.getByText(/^Applies on all 4 hosts/)).toBeVisible();
+    expect(screen.queryByText(/Enforced, but/)).toBeNull();
   });
 
   it("names even a single host that applies the setting in the list", () => {
@@ -289,13 +238,13 @@ describe("CentralSettingHostSummary host dialog", () => {
     expect(lastQuery()).toMatchObject({ offset: 0 });
   });
 
-  it("hides Previous and Next when every host fits on one page", () => {
+  it("hides the range, Previous and Next when every host fits on one page", () => {
     mockPage(page({ total: 2 }));
     render(<CentralSettingHostSummary entry={ENTRY} setting={setting} />);
     const dialog = openAllHosts("Show hosts (100)");
     expect(dialog.queryByRole("button", { name: "Next" })).toBeNull();
     expect(dialog.queryByRole("button", { name: "Previous" })).toBeNull();
-    expect(dialog.getByText("Showing 1–2 of 2")).toBeVisible();
+    expect(dialog.queryByText(/Showing/)).toBeNull();
   });
 
   it("says when no host matches the search", () => {

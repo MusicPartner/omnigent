@@ -567,59 +567,59 @@ function ConnectionRow({
   return (
     <li
       id={`connection-${connection.id}`}
-      className="flex items-start gap-4 py-3"
+      className="flex flex-col py-3"
       data-testid={`managed-connection-${connection.id}`}
     >
-      <div className="flex min-w-0 flex-1 basis-0 flex-col">
-        <span className="flex flex-wrap items-center gap-2 font-medium text-ui">
+      <div className="flex items-start justify-between gap-4">
+        <span className="flex min-w-0 flex-wrap items-center gap-2 font-medium text-ui">
           {connection.name}
           <Badge variant={connection.scope === "shared" ? "secondary" : "outline"}>
             {connection.scope === "shared" ? "Shared" : "Personal"}
           </Badge>
         </span>
-        <span className="truncate text-muted-foreground text-sm" data-testid="mc-row-url">
-          {BACKEND_LABELS[connection.backend]} ·{" "}
-          {connection.base_url ?? connection.gateway_url + connection.route}
-        </span>
-        <span className="text-muted-foreground text-sm" data-testid="mc-row-access">
-          {keySummary(connection)}
-        </span>
-        {/* Without a model of its own, a connection on people's sign-ins has nothing to count. */}
-        {!(passthroughOnly(connection) && connection.models.length === 0) && (
-          <span className="text-muted-foreground text-sm" data-testid="mc-row-models">
-            {modelCountLabel(connection.models)}
-          </span>
+        {canChange && (
+          <div className="flex shrink-0 gap-1">
+            <Button
+              data-settings-row-action="edit"
+              type="button"
+              variant="ghost"
+              size="xs"
+              onClick={onEdit}
+            >
+              <PencilIcon /> Edit
+            </Button>
+            <Button
+              data-settings-row-action="delete"
+              type="button"
+              variant="ghost"
+              size="xs"
+              onClick={() => setConfirming(true)}
+            >
+              <Trash2Icon /> Delete
+            </Button>
+          </div>
         )}
-        {autoWarning && <ConnectionWarning>{autoWarning}</ConnectionWarning>}
-        {connection.passthrough_families.includes("copilot") &&
-          hosts?.map((host) => {
-            if (host.status !== "online") return null;
-            const warning = connectionModeCopy(host.harness_accounts?.copilot, host.name);
-            return warning && <ConnectionWarning key={host.host_id}>{warning}</ConnectionWarning>;
-          })}
       </div>
-      {canChange && (
-        <div className="flex shrink-0 gap-1">
-          <Button
-            data-settings-row-action="edit"
-            type="button"
-            variant="ghost"
-            size="xs"
-            onClick={onEdit}
-          >
-            <PencilIcon /> Edit
-          </Button>
-          <Button
-            data-settings-row-action="delete"
-            type="button"
-            variant="ghost"
-            size="xs"
-            onClick={() => setConfirming(true)}
-          >
-            <Trash2Icon /> Delete
-          </Button>
-        </div>
+      <span className="break-words text-muted-foreground text-sm" data-testid="mc-row-url">
+        {BACKEND_LABELS[connection.backend]} ·{" "}
+        {connection.base_url ?? connection.gateway_url + connection.route}
+      </span>
+      <span className="text-muted-foreground text-sm" data-testid="mc-row-access">
+        {keySummary(connection)}
+      </span>
+      {/* Without a model of its own, a connection on people's sign-ins has nothing to count. */}
+      {!(passthroughOnly(connection) && connection.models.length === 0) && (
+        <span className="text-muted-foreground text-sm" data-testid="mc-row-models">
+          {modelCountLabel(connection.models)}
+        </span>
       )}
+      {autoWarning && <ConnectionWarning>{autoWarning}</ConnectionWarning>}
+      {connection.passthrough_families.includes("copilot") &&
+        hosts?.map((host) => {
+          if (host.status !== "online") return null;
+          const warning = connectionModeCopy(host.harness_accounts?.copilot, host.name);
+          return warning && <ConnectionWarning key={host.host_id}>{warning}</ConnectionWarning>;
+        })}
       <Dialog
         open={confirming}
         onOpenChange={(open) => {

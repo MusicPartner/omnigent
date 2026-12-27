@@ -169,7 +169,7 @@ function FamilyConnection({
       {draft.choice === "managed" && (
         <ToggleRow
           label="Require this connection"
-          hint="New sessions don't start if this connection can't be used. Sessions that started without it stop at their next message or restart; start new ones."
+          hint="New sessions don't start if this connection can't be used. Running sessions without it stop at their next message."
         >
           <Switch
             aria-label="Require this connection"

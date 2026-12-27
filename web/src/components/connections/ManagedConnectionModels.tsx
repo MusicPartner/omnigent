@@ -290,8 +290,8 @@ export function ManagedConnectionModels({
             {canDiscover && (
               <>
                 <p className="text-muted-foreground text-sm">
-                  Ticks and defaults count for a harness whose limit is on, or when the gateway
-                  lists no models for it.
+                  Ticks and defaults count when a harness's limit is on. With the limit off, they
+                  count only if the gateway lists no models for that harness.
                 </p>
                 <Button
                   {...settingsControlProps(MODEL_CONNECTIONS_ENTRY, "discover")}
@@ -350,7 +350,8 @@ export function ManagedConnectionModels({
           {models.length > 0 && (
             <div className="overflow-x-auto">
               <table className="w-full text-ui" data-testid="mc-model-table">
-                <thead className="text-left text-muted-foreground text-sm">
+                {/* On a phone each model is a block of its own, so no harness is off the edge. */}
+                <thead className="text-left text-muted-foreground text-sm max-sm:hidden">
                   <tr>
                     <th className="py-1 pr-3 font-normal">Model</th>
                     <th className="py-1 pr-3 font-normal">API</th>
@@ -368,12 +369,12 @@ export function ManagedConnectionModels({
                     return (
                       <tr
                         key={row.id}
-                        className="border-border border-t"
+                        className="border-border border-t max-sm:flex max-sm:flex-wrap"
                         data-testid={`mc-model-${row.id}`}
                       >
-                        <td className="py-1.5 pr-3">
+                        <td className="py-1.5 pr-3 max-sm:w-full">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <code className="text-sm">{row.id}</code>
+                            <code className="text-sm max-sm:wrap-anywhere">{row.id}</code>
                             {row.auto && (
                               <Badge variant="outline" title="Added automatically from the gateway">
                                 auto
@@ -389,7 +390,8 @@ export function ManagedConnectionModels({
                             </span>
                           )}
                         </td>
-                        <td className="py-1.5 pr-3 text-sm">
+                        <td className="py-1.5 pr-3 text-sm max-sm:w-full">
+                          <span className="text-muted-foreground sm:hidden">API: </span>
                           {wireApi ? MODEL_API_LABELS[wireApi] : "Not reported"}
                         </td>
                         {harnesses.map((family) => {
@@ -405,6 +407,9 @@ export function ManagedConnectionModels({
                           return (
                             <td key={family} className="py-1.5 pr-3">
                               <div className="flex items-center gap-2">
+                                <span className="text-muted-foreground text-sm sm:hidden">
+                                  {harnessNames([family])}
+                                </span>
                                 <Checkbox
                                   {...settingsControlProps(MODEL_CONNECTIONS_ENTRY, "modelUse", {
                                     runtime: row.id,
