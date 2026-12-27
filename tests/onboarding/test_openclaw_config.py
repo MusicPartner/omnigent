@@ -209,10 +209,7 @@ def test_openclaw_json5_supports_escaped_apostrophes(tmp_path: Path) -> None:
     assert discovery.agents[0].args == ("it's-valid",)
 
 
-def test_agent_args_are_shell_quoted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from omnigent.native import shell as native_shell
-
-    monkeypatch.setattr(native_shell, "IS_WINDOWS", False)
+def test_agent_args_are_shell_quoted(tmp_path: Path) -> None:
     acpx = tmp_path / "config.json"
     acpx.write_text(
         '{"agents": {"Helper": {"command": "helper", "args": ["a b", "--flag=v;rm"]}}}',
@@ -225,12 +222,7 @@ def test_agent_args_are_shell_quoted(tmp_path: Path, monkeypatch: pytest.MonkeyP
     assert discovery.agents[0].command_line == "helper 'a b' '--flag=v;rm'"
 
 
-def test_command_path_with_spaces_is_shell_quoted(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from omnigent.native import shell as native_shell
-
-    monkeypatch.setattr(native_shell, "IS_WINDOWS", False)
+def test_command_path_with_spaces_is_shell_quoted(tmp_path: Path) -> None:
     acpx = tmp_path / "config.json"
     acpx.write_text(
         '{"agents": {"Helper": {"command": "/Applications/My App/bin/helper", '
