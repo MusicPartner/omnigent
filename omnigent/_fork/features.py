@@ -392,6 +392,7 @@ FEATURES: tuple[ForkFeature, ...] = (
             "web/src/shell/ProjectSettingsDialog.connections.test.tsx",
             "web/src/shell/connectionsSettingsNav*",
         ),
+        depends=("windows",),
     ),
     ForkFeature(
         id="claude_usage",

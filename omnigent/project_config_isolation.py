@@ -20,6 +20,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
+from omnigent.inner.windows_links import is_link, remove_link
 from omnigent.inner.windows_private_path import protect_private_path
 from omnigent.project_connections import CLAUDE_ENDPOINT_ENV
 
@@ -87,7 +88,17 @@ def _without_credentials(settings: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _write_private_json(path: Path, value: Mapping[str, Any]) -> None:
+    # Replaced, not written through: the old file can be a link to one outside the directory.
+    _remove_file(path)
     path.write_text(json.dumps(value, indent=2), encoding="utf-8")
+
+
+def own_folder(path: Path) -> Path:
+    """Make *path* a real folder: the session can have swapped it for a link that leads out."""
+    if is_link(path):
+        remove_link(path)
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return path
 
 
 def default_claude_config_source() -> Path:
@@ -164,7 +175,7 @@ def _copy_folder(
         folders = {name for name in names if os.path.isdir(os.path.join(folder, name))}
         for name in folders - skipped:
             # Made now: the copy ends by giving this folder its mode, which can be read-only.
-            os.makedirs(os.path.join(target, name), exist_ok=True)
+            own_folder(Path(target, name))
             _copy_folder(
                 os.path.join(folder, name), os.path.join(target, name), copy_file, pool, copies
             )
@@ -197,8 +208,7 @@ def prepare_claude_config_dir(target: Path, source: Path) -> Path:
     :param source: The user's Claude config directory.
     :returns: *target*.
     """
-    target.mkdir(mode=0o700, parents=True, exist_ok=True)
-    protect_private_path(target, directory=True)
+    protect_private_path(own_folder(target), directory=True)
     listing = target / _CARRIED_LIST
     listed = _read_json_object(listing).get("files")
     earlier = (
@@ -218,7 +228,8 @@ def prepare_claude_config_dir(target: Path, source: Path) -> Path:
         for name in _CLAUDE_CARRIED_ENTRIES:
             entry = source / name
             if entry.is_dir():
-                _copy_folder(str(entry), str(target / name), copy_listed, pool, copies)
+                folder = str(own_folder(target / name))
+                _copy_folder(str(entry), folder, copy_listed, pool, copies)
             elif entry.is_file():
                 copy_listed(str(entry), str(target / name))
         # A folder adds its subfolders before it is done, so this reaches all of them.
@@ -228,9 +239,10 @@ def prepare_claude_config_dir(target: Path, source: Path) -> Path:
     if settings:
         _write_private_json(target / "settings.json", _without_credentials(settings))
         copied.add("settings.json")
-    _remove_file(listing)
     if copied:
         _write_private_json(listing, {"files": sorted(copied)})
+    else:
+        _remove_file(listing)
     # Claude keeps the user-level state beside the config dir, or in the home directory.
     global_source = source / ".claude.json"
     if os.environ.get("CLAUDE_CONFIG_DIR") is None and source == Path.home() / ".claude":

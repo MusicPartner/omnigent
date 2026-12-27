@@ -254,17 +254,18 @@ def _carry_resumed_transcript(claude_args: Sequence[str], config_dir: Path) -> N
     A transcript the session already has there is its own, and stays.
     """
     from omnigent.harnesses.claude_native.main import _find_claude_transcript
+    from omnigent.project_config_isolation import own_folder
 
     if "--resume" not in claude_args[:-1]:
         return
     source = _find_claude_transcript(claude_args[claude_args.index("--resume") + 1])
     if source is None:
         return
-    target = config_dir / "projects" / source.parent.name / source.name
+    target = own_folder(own_folder(config_dir / "projects") / source.parent.name) / source.name
     if not target.exists():
-        target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         # Replaced in one step: Claude would resume half a copy, and later starts would keep it.
         partial = target.with_name(f"{target.name}.tmp")
+        partial.unlink(missing_ok=True)
         shutil.copy2(source, partial)
         os.replace(partial, target)
 
