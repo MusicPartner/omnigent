@@ -2,8 +2,8 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { nameWithKind } from "@/components/ForkHarnessKindMark";
 import { composerHarnessLabel } from "@/components/composer/sessionPickerInputs";
-import { fetchHarnessCatalog } from "@/lib/agentLabels";
-import { harnessTextName } from "@/lib/forkHarnessNames";
+import { capitalizeAgentName, fetchHarnessCatalog } from "@/lib/agentLabels";
+import { forkHarnessLabel, harnessTextName, mixedListLabel } from "@/lib/forkHarnessNames";
 import { NATIVE_CODING_AGENTS } from "@/lib/nativeCodingAgents";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -37,16 +37,36 @@ it("names the terminal Copilot as the native registry does", () => {
   expect(registry?.displayName).toBe(harnessTextName("copilot-native"));
 });
 
-it.each(["CoPilot ACP", "Copilot-ACP", "copilot acp"])(
-  "writes the built-in entry %s as Copilot ACP",
-  async (label) => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => Response.json({ data: [{ id: "acp:copilot-cli", label }] })),
-    );
-    expect((await fetchHarnessCatalog()).labels["acp:copilot-cli"]).toBe("Copilot ACP");
-  },
-);
+// Every shared function that answers a shown name, with what older configs and hosts send.
+it("shows no old spelling of a Copilot name", () => {
+  const sent = ["CoPilot ACP", "CoPilot-ACP", "copilot acp", "Copilot CLI", "Github Copilot CLI"];
+  const ids = ["acp:copilot-cli", "acp:copilot-acp"];
+  const rows = ids.flatMap((id) => sent.map((label) => ({ id, label })));
+  const labels = [...rows, { id: "copilot", label: "Github Copilot" }].flatMap(({ id, label }) => {
+    const shown = forkHarnessLabel(id, label);
+    return [shown, mixedListLabel(id, { [id]: shown })!];
+  });
+  const slugs = ["copilot-cli", "copilot-acp"];
+  // An entry with its own settings does not read as the built-in.
+  expect(capitalizeAgentName("copilot-cli--copilot-acp")).toBe("Copilot-acp");
+  const shown = [...labels, ...slugs.map(capitalizeAgentName)];
+
+  expect(shown.filter((name) => /CoPilot|Github Copilot|Copilot CLI/.test(name))).toEqual([]);
+  expect(new Set(shown)).toEqual(
+    new Set(["Copilot ACP", "GitHub Copilot", "GitHub Copilot (SDK)"]),
+  );
+});
+
+it("says (SDK) only where the terminal version can stand beside it", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => Response.json({ data: [{ id: "copilot", label: "GitHub Copilot" }] })),
+  );
+  const { labels } = await fetchHarnessCatalog();
+
+  expect(labels.copilot).toBe("GitHub Copilot");
+  expect(mixedListLabel("copilot", labels)).toBe("GitHub Copilot (SDK)");
+});
 
 it("replaces the catalog label of the headless Copilot and keeps a person's own entry name", async () => {
   vi.stubGlobal(
@@ -65,7 +85,7 @@ it("replaces the catalog label of the headless Copilot and keeps a person's own 
   const { labels } = await fetchHarnessCatalog();
 
   expect(labels).toMatchObject({
-    copilot: "GitHub Copilot (SDK)",
+    copilot: "GitHub Copilot",
     "acp:copilot-cli": "My Copilot",
     codex: "Codex",
   });

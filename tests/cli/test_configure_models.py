@@ -1832,7 +1832,7 @@ def test_overview_lists_all_harnesses_in_priority_order(isolated_config, monkeyp
         "Devin",
         "Grok Build",
         "Jcode",
-        "Copilot",
+        "GitHub Copilot",
         "Kiro",
         "Kimi Code",
         "Import from OpenClaw",
@@ -2914,7 +2914,7 @@ def test_overview_descriptions_map_to_their_rows(isolated_config, monkeypatch) -
     )
     assert desc_by_name["Qwen Code"] == "Open to set up auth (/auth or env vars)."
     assert desc_by_name["Goose"] == "Open to run `goose configure`."
-    assert desc_by_name["Copilot"] == "Open to add the GitHub token."
+    assert desc_by_name["GitHub Copilot"] == "Open to add the GitHub token."
     assert desc_by_name["Kiro"] == "Sign in with `kiro-cli login`."
     assert (
         desc_by_name["Kimi Code"]
@@ -3809,7 +3809,7 @@ def test_copilot_overview_install_command_is_selection_only(
 
     options, selectable, descriptions, _, _max_visible = _capture_setup_overview(monkeypatch)
     names = _overview_row_names(options, selectable)
-    copilot = names.index("Copilot")
+    copilot = names.index("GitHub Copilot")
     assert "omnigent[copilot]" in Text.from_markup(descriptions[copilot]).plain
     assert "pip install" not in Text.from_markup(options[copilot]).plain
 
@@ -3820,7 +3820,7 @@ def test_copilot_drillin_offers_install_when_sdk_missing(
     """Drilling into Copilot with the SDK absent names ``microsoft-copilot-sdk``."""
     with monkeypatch.context() as overview:
         options, selectable, *_ = _capture_setup_overview(overview)
-    copilot_row = str(_overview_row_names(options, selectable).index("Copilot") + 1)
+    copilot_row = str(_overview_row_names(options, selectable).index("GitHub Copilot") + 1)
     # Copilot → install offer 3=show command → token menu q=back → L1 q.
     stdin = "\n".join([copilot_row, "3", "q", "q"]) + "\n"
     result = CliRunner().invoke(cli, ["setup"], input=stdin)
@@ -3846,7 +3846,7 @@ def test_copilot_drillin_offers_install_when_sdk_missing(
         (
             "10",
             "omnigent.onboarding.copilot_auth.copilot_sdk_installed",
-            "Copilot — no GitHub token yet",
+            "GitHub Copilot — no GitHub token yet",
         ),
     ],
 )
@@ -4722,7 +4722,7 @@ def test_copilot_menu_default_offers_databricks_and_keeps_github_rows(
         yaml.safe_dump({"copilot": {"github_token_ref": "keychain:copilot"}})
     )
     (header, rows, _status), *_ = _drive_copilot_menu(monkeypatch, [])
-    assert header == "Copilot — GitHub token configured"
+    assert header == "GitHub Copilot — GitHub token configured"
     assert "Use Databricks (Unity Gateway)" in rows
     assert "Replace GitHub token" in rows and "Remove GitHub token" in rows
     assert "Use GitHub Copilot instead" in rows  # auto mode can be pinned to GitHub
@@ -4740,7 +4740,7 @@ def test_copilot_menu_selects_databricks_profile_and_shows_it(
     assert get_default_provider(cfg, ANTHROPIC_FAMILY) is None
     assert get_default_provider(cfg, OPENAI_FAMILY) is None
     header, rows, status = renders[-1]
-    assert header == "Copilot — using Databricks (profile ws)"
+    assert header == "GitHub Copilot — using Databricks (profile ws)"
     assert "Change Databricks workspace" in rows
     assert status is not None and "Copilot now uses Databricks" in status
 
@@ -4763,7 +4763,7 @@ def test_copilot_menu_databricks_choice_notes_stored_token_is_unused(
         )
     )
     header, rows, status = _drive_copilot_menu(monkeypatch, [])[0]
-    assert header == "Copilot — using Databricks (profile ws)"
+    assert header == "GitHub Copilot — using Databricks (profile ws)"
     assert status is not None and "not used" in status
     assert "Remove GitHub token" in rows
 
@@ -4809,7 +4809,7 @@ def test_copilot_menu_switch_back_to_github_keeps_token_and_host(
         "backend": "github",
     }
     header, rows, _ = renders[-1]
-    assert not header.startswith("Copilot — using Databricks")
+    assert not header.startswith("GitHub Copilot — using Databricks")
     assert "Use GitHub Copilot instead" not in rows
 
 
@@ -4832,7 +4832,7 @@ def test_overview_copilot_row_reports_selected_databricks_backend(
     )
     options, selectable, *_ = _capture_setup_overview(monkeypatch)
     names = _overview_row_names(options, selectable)
-    row = Text.from_markup(options[names.index("Copilot")]).plain
+    row = Text.from_markup(options[names.index("GitHub Copilot")]).plain
     assert "Databricks" in row and "ws" in row
 
 
@@ -4903,10 +4903,10 @@ _DEFAULT_DBX = {"dbx": {"kind": "databricks", "profile": "ws", "default": "anthr
     [
         # Auto mode, default Databricks provider, no stored token: launches use
         # Databricks even with a ``gh`` login present.
-        ({}, False, "Copilot — using Databricks (profile ws)"),
+        ({}, False, "GitHub Copilot — using Databricks (profile ws)"),
         # Controls: a stored token, or an explicit GitHub choice, keeps GitHub.
-        ({}, True, "Copilot — GitHub token configured"),
-        ({"backend": "github"}, False, "Copilot — using your GitHub CLI login"),
+        ({}, True, "GitHub Copilot — GitHub token configured"),
+        ({"backend": "github"}, False, "GitHub Copilot — using your GitHub CLI login"),
     ],
     ids=["auto-default-databricks", "stored-token", "explicit-github"],
 )
@@ -4945,5 +4945,7 @@ def test_overview_copilot_row_matches_the_effective_backend(
         yaml.safe_dump({"providers": _DEFAULT_DBX, **({"copilot": block} if block else {})})
     )
     options, selectable, *_ = _capture_setup_overview(monkeypatch)
-    row = Text.from_markup(options[_overview_row_names(options, selectable).index("Copilot")])
+    row = Text.from_markup(
+        options[_overview_row_names(options, selectable).index("GitHub Copilot")]
+    )
     assert ("Databricks" in row.plain) is expect_databricks

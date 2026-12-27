@@ -20,12 +20,25 @@ export function forkTextName(harness: string): string | undefined {
     : undefined;
 }
 
+/** The built-in ACP agent's id, and the one a host on older code derived from its name. */
+const ACP_IDS: readonly string[] = ["acp:copilot-cli", "acp:copilot-acp"];
+/** Its name as earlier setups and people wrote it, e.g. "CoPilot-ACP" or "Copilot CLI". */
+const ACP_SPELLINGS = /^\s*(github[\s_-]*)?copilot[\s_-]*(acp|cli)\s*$/i;
+
 /**
- * The name for a `/v1/harnesses` label, whose lists show text only. A person's own name for their
- * Copilot ACP entry stays; the built-in name typed another way, as in "CoPilot-ACP", does not.
+ * The name for a `/v1/harnesses` label. The catalog lists no terminal, so Copilot needs no
+ * "(SDK)" there. A person's own name for their Copilot ACP entry stays.
  */
 export function forkHarnessLabel(harness: string, label: string): string {
-  if (harness === "copilot") return harnessTextName("copilot");
-  const builtIn = harness === "acp:copilot-cli" && /^\s*copilot[\s_-]*acp\s*$/i.test(label);
+  if (harness === "copilot") return FORK_HARNESS_NAMES.copilot;
+  const builtIn = ACP_IDS.includes(harness) && ACP_SPELLINGS.test(label);
   return builtIn ? FORK_HARNESS_NAMES["acp:copilot-cli"] : label;
+}
+
+/** A harness's name in a text-only list that can hold the terminal version as well. */
+export function mixedListLabel(
+  harness: string,
+  labels: Readonly<Record<string, string>>,
+): string | undefined {
+  return harness === "copilot" ? harnessTextName("copilot") : labels[harness];
 }

@@ -264,3 +264,25 @@ async def test_start_failure_without_login_keeps_a_non_auth_error(
     errors = [e for e in events if isinstance(e, ExecutorError)]
     assert errors and "start timed out" in errors[0].message
     assert COPILOT_LOGIN_HINT not in errors[0].message
+
+
+@pytest.mark.parametrize(
+    ("status", "shown"),
+    [
+        (
+            "✓ Copilot now uses Databricks (Copilot)",
+            "✓ GitHub Copilot now uses Databricks (Copilot)",
+        ),
+        ("✓ Removed Copilot GitHub token", "✓ Removed GitHub Copilot token"),
+        (
+            "✓ Cleared Copilot GitHub Enterprise host",
+            "✓ Cleared GitHub Copilot GitHub Enterprise host",
+        ),
+        ("✓ GitHub Copilot is installed", "✓ GitHub Copilot is installed"),
+        (None, None),
+    ],
+)
+def test_setup_texts_say_the_full_name(status: str | None, shown: str | None) -> None:
+    header, shown_status = copilot_cli_login.named_setup_texts("Copilot — ready", status)
+
+    assert (header, shown_status) == ("GitHub Copilot — ready", shown)

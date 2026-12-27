@@ -7,7 +7,7 @@ import type { Host } from "@/hooks/useHosts";
 
 import { harnessAccountKey } from "@/lib/nativeHarnessModes";
 import type { harnessStatus } from "@/lib/harnessFix";
-import { FORK_HARNESS_DESCRIPTIONS } from "./search/catalog/forkHarnessMembers";
+import { FORK_HARNESS_DESCRIPTIONS, hiddenSearchWords } from "./search/catalog/forkHarnessMembers";
 import { harnessRowEntries } from "./search/catalog/forkHarnessPages";
 import { ForkHarnessReadyStatus } from "./ForkHarnessReadyStatus";
 import { SettingsItem } from "./search/SettingsItem";
@@ -51,6 +51,16 @@ export function name(row: HarnessRow): ReactNode {
     <>
       {shown} <span className="sr-only">{row.name.slice(shown.length + 1)}</span>
     </>
+  );
+}
+
+/** Whether the harness filter's `query`, in lower case, finds `entry`. */
+export function matchesFilter(
+  entry: Pick<HarnessRow, "harness" | "name" | "description">,
+  query: string,
+): boolean {
+  return [entry.name, entry.description, ...hiddenSearchWords(entry.harness)].some((text) =>
+    text.toLowerCase().includes(query),
   );
 }
 

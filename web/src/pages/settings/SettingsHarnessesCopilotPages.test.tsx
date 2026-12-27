@@ -156,6 +156,12 @@ it("shows three Copilots, and a fourth only for an entry with other arguments", 
     "harness-card-acp:copilot-cli",
   ];
   expect(cards()).toEqual(three);
+  const search = (value: string) =>
+    fireEvent.change(screen.getByTestId("harness-search"), { target: { value } });
+  search("Copilot CLI");
+  expect(cards()).toEqual(three);
+  search("SDK");
+  expect(cards()).toEqual(["harness-card-copilot"]);
 
   cleanup();
   hosts = [

@@ -68,7 +68,7 @@ register(
         _CLI,
         "_run_configure_harnesses_interactive",
         _configure_harnesses,
-        "ca52257b3c5a1188",
+        "b6515ca564beb634",
         "show the Windows prerequisites step before the setup harness picker",
     )
 )

@@ -210,7 +210,7 @@ export const SettingsHarnessesSection = () => {
     return offered.filter(
       (h) =>
         (!installedOnly || harnessStatus(h.harness, selectedHost).ready) &&
-        (!q || h.name.toLowerCase().includes(q) || h.description.toLowerCase().includes(q)),
+        (!q || Rows.matchesFilter(h, q)),
     );
   }, [offered, query, installedOnly, selectedHost]);
 

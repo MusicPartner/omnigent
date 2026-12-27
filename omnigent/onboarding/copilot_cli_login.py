@@ -20,11 +20,15 @@ from pathlib import Path
 from typing import Any
 
 from omnigent._platform import IS_WINDOWS
+from omnigent.onboarding.fork_copilot_names import COPILOT_NAME
 
 COPILOT_LOGIN_HINT = (
     "Run `copilot login` on this host, or set a GitHub token "
     "(COPILOT_GITHUB_TOKEN / GH_TOKEN, or `omnigent setup`)."
 )
+
+# The short name standing alone, with the "GitHub" of "Copilot GitHub token".
+_SHORT_NAME = re.compile(r"(?<!GitHub )\bCopilot\b(?: GitHub(?= token))?(?![-\w])")
 
 
 def _config_path() -> Path:
@@ -103,6 +107,28 @@ def copilot_setup_row(config: dict[str, object]) -> tuple[str, str, str, str, st
     if login_credential is None:
         return None
     return (COPILOT_KEY, "Copilot", login_credential, "ready", "")
+
+
+def named_setup_rows(
+    rows: list[tuple[str, str, str, str, str]],
+) -> list[tuple[str, str, str, str, str]]:
+    """The setup overview's rows with GitHub Copilot under its full name."""
+    from omnigent.onboarding.harness_install import COPILOT_KEY
+
+    return [
+        (key, COPILOT_NAME if key == COPILOT_KEY else name, status, state, description)
+        for key, name, status, state, description in rows
+    ]
+
+
+def named_setup_texts(header: str, status: str | None) -> tuple[str, str | None]:
+    """A Copilot setup page's header and status line, with the product under its full name.
+
+    Only the first mention changes, so a provider the person named "Copilot" stays.
+    """
+    if status is not None:
+        status = _SHORT_NAME.sub(COPILOT_NAME, status, count=1)
+    return _SHORT_NAME.sub(COPILOT_NAME, header, count=1), status
 
 
 def _configured_host() -> str | None:
