@@ -1,10 +1,12 @@
 /**
  * What a running GitHub Copilot terminal does with its model and effort picks: a model goes
- * with the next message, an effort is read when the terminal next starts.
+ * with the next message, or on a connection with the next start, as an effort always does.
  */
+import { createElement, type ReactNode } from "react";
 import { toast } from "sonner";
-import { codexEffortLevelsForModel } from "@/lib/codexNativeModels";
+import { codexEffortLevelsForModel, findNativeModelOption } from "@/lib/codexNativeModels";
 import type { NativeModelPickerKind } from "@/lib/composerCapabilities";
+import { formatStatusEffortLabel } from "@/lib/composerModelLabel";
 import { authenticatedFetch } from "@/lib/identity";
 import { nativeCodingAgentForHarness as upstreamAgentForHarness } from "@/lib/nativeCodingAgents";
 import { updateSession as saveSession } from "@/lib/sessionsApi";
@@ -25,9 +27,15 @@ export function nativeCodingAgentForHarness(harness: string | null | undefined) 
   return harness === HARNESS ? undefined : upstreamAgentForHarness(harness);
 }
 
-/** The effort menu's title in a running session. */
-export function effortHeader(kind: NativeModelPickerKind | null): string {
-  return kind === "copilot" ? "Effort (when the terminal next starts)" : "Effort";
+/** The line under the effort menu's title in a running session. */
+export function effortNote(kind: NativeModelPickerKind | null): ReactNode {
+  return kind === "copilot"
+    ? createElement(
+        "div",
+        { className: "px-2 pb-1 text-xs text-muted-foreground" },
+        "Applies after you restart the session",
+      )
+    : undefined;
 }
 
 /** A Copilot chip names the model that answered, and the pick until one has. */
@@ -40,7 +48,7 @@ export function copilotShownModel(
 }
 
 /**
- * Save session settings.For GitHub Copilot, also say when a new model or effort applies, and
+ * Save session settings. For GitHub Copilot, also say when a new model or effort applies, and
  * drop a saved effort that a newly picked model does not offer.
  */
 export async function updateSession(...args: Parameters<typeof saveSession>) {
@@ -48,35 +56,56 @@ export async function updateSession(...args: Parameters<typeof saveSession>) {
   if (changes.modelOverride !== undefined) latestModelPick.set(sessionId, changes);
   const session = await saveSession(...args);
   if (session.harness !== HARNESS) return session;
-  if (changes.modelOverride && session.modelOverride) {
-    toast.info(
-      `GitHub Copilot gets ${session.modelOverride} with your next message, or asks you to restart the session first.`,
-    );
-  }
   if (changes.reasoningEffort) {
+    const level = formatStatusEffortLabel(changes.reasoningEffort);
     toast.info(
       session.terminalLaunchArgs?.some((arg) => OWN_EFFORT.test(arg))
-        ? "This session was started with its own effort setting, which its terminal keeps using."
-        : `GitHub Copilot will use ${changes.reasoningEffort} effort when its terminal next starts.`,
+        ? "This session keeps the effort it was started with."
+        : `GitHub Copilot uses ${level} effort after you restart the session.`,
     );
   }
-  if (latestModelPick.get(sessionId) === changes) {
-    const isLatest = () => latestModelPick.get(sessionId) === changes;
-    await clearUnofferedEffort(sessionId, session, isLatest).catch(() => {
-      toast.error("The saved effort could not be cleared for this model.");
-    });
+  const isLatest = () => latestModelPick.get(sessionId) === changes;
+  if (!isLatest()) return session;
+  let lookup: Promise<readonly NativeModelOption[]> | undefined;
+  const models = () => (lookup ??= modelOptionsOf(session));
+  const model = changes.modelOverride ? session.modelOverride : undefined;
+  if (model) {
+    // Not awaited: the host's list names the model, and the save need not wait for it.
+    void models()
+      .catch(() => [])
+      .then((options) => {
+        if (isLatest()) sayWhenModelApplies(session, model, options);
+      });
   }
+  await clearUnofferedEffort(sessionId, session, models, isLatest).catch(() => {
+    toast.error("The saved effort could not be cleared for this model.");
+  });
   return session;
+}
+
+function sayWhenModelApplies(
+  session: Session,
+  model: string,
+  options: readonly NativeModelOption[],
+): void {
+  const name = findNativeModelOption(options, model)?.displayName ?? model;
+  // On a connection the terminal has no `/model`.
+  const connection =
+    session.labels?.["omnigent.project_connection"]?.startsWith("copilot") &&
+    session.labels["omnigent.managed_connection"];
+  const when = connection ? "after you restart the session" : "from your next message";
+  toast.info(`GitHub Copilot uses ${name} ${when}.`);
 }
 
 async function clearUnofferedEffort(
   sessionId: string,
   session: Session,
+  models: () => Promise<readonly NativeModelOption[]>,
   isLatestModelPick: () => boolean,
 ): Promise<void> {
   const effort = session.reasoningEffort;
   if (!effort) return;
-  const options = await modelOptionsOf(session);
+  const options = await models();
   if (options.length === 0) return;
   if (codexEffortLevelsForModel(options, session.modelOverride).includes(effort)) return;
   // The lookup takes time: a newer model or effort pick decides instead.

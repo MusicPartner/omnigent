@@ -111,8 +111,11 @@ export function useHarnessVersions(hostId: string | null, enabled: boolean): Har
 
   const forHarness = (harness: string): HarnessVersionView | null => {
     const id = reportIdForHarness(harness);
-    const row = rows.find((candidate) => candidate.harness === id);
-    if (row === undefined) return null;
+    const found = rows.find((candidate) => candidate.harness === id);
+    if (found === undefined) return null;
+    // The Copilot terminal can run another version of the program than the row's ACP agent.
+    const row =
+      harness === "copilot-native" && found.terminal ? { ...found, ...found.terminal } : found;
     const busyHere = busy?.hostId === hostId && busy.harness === id ? busy : null;
     const failureHere = failure?.hostId === hostId && failure.harness === id ? failure : null;
     return {

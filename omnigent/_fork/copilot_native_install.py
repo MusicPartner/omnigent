@@ -90,14 +90,14 @@ def _report_row(original: Any, _module: Any) -> Any:
         from omnigent.onboarding.fork_copilot_install import COPILOT_CLI_KEY
 
         row = original(key, spec)
-        if key != COPILOT_CLI_KEY or row.cannot_start:
+        if key != COPILOT_CLI_KEY or (terminal := leaf.installed_terminal()) is None:
             return row
-        advice = leaf.installed_update_advice()
-        if advice is None:
+        version, advice = terminal
+        shown = (version, f"{advice}." if advice else None)
+        # The row is the ACP agent's, which runs the newest download. The terminal does not.
+        if shown == (row.installed_version, row.cannot_start):
             return row
-        # The cards of both agents of this program show the row, so it names the one it is about.
-        reason = f"the GitHub Copilot terminal, because {advice}."
-        return dataclasses.replace(row, cannot_start=reason)
+        return dataclasses.replace(row, terminal=shown)
 
     return _probe_harness
 
@@ -145,7 +145,7 @@ register(
         "_probe_harness",
         _report_row,
         None,
-        "say on the Settings card why the terminal of native Copilot cannot start",
+        "give the native Copilot card the version its terminal runs, and why it cannot",
     )
 )
 register(

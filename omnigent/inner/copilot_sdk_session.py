@@ -14,7 +14,7 @@ import os
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
-from typing import TYPE_CHECKING, Any, TypeAlias
+from typing import TYPE_CHECKING, Any, TypeAlias, cast
 
 from omnigent._fork.copilot_children import ChildEvents
 from omnigent.inner.copilot_tool_hook import build_pre_tool_use_hook
@@ -103,14 +103,15 @@ class CopilotSdk:
     async def _session_provider(
         self, state: _CopilotSessionState, model: str | None
     ) -> tuple[dict[str, object] | None, ClientGitHubOptions]:
-        from omnigent._fork.copilot_routes import sdk_provider_config
+        from omnigent._fork.copilot_routes import sdk_other_models, sdk_provider_config
 
         executor = self._executor
         if executor._managed_provider is not None:
+            config = sdk_provider_config(executor._managed_provider, model)
+            if others := sdk_other_models(executor._managed_provider, model):
+                config["other_models"] = others
             # The connection's key signs every call; the person's own token stays out of it.
-            return sdk_provider_config(executor._managed_provider, model), {
-                "use_logged_in_user": False
-            }
+            return config, {"use_logged_in_user": False}
         github: ClientGitHubOptions = {"token": executor._github_token}
         if executor._gateway is None and executor._provider is None:
             return None, github
@@ -189,6 +190,8 @@ class CopilotSdk:
             apply_session_options(executor, session_options, cwd)
             if provider is not None:
                 session_options = _with_byok_provider(session_options, provider, model)
+            if executor._managed_provider is not None:
+                _qualify_sub_agent_models(session_options, self.session_model)
             session = await client.create_session(**session_options)
             await verify_session_modes(executor, session)
             if state.closed:
@@ -415,6 +418,40 @@ def _with_byok_provider(
     return options
 
 
+def _qualify_sub_agent_models(
+    options: dict[str, Any],  # type: ignore[explicit-any]
+    resolve: Callable[[str], str | None],
+) -> None:
+    """Have a ``task`` call that names a model bare reach it over the model's own API.
+
+    The runtime sends a bare name to the session's provider, whichever API the model speaks.
+    *resolve* gives the connection's id for another spelling of a model.
+    """
+    inference = options["inference"]
+    if len(inference["providers"]) == 1:
+        return
+    qualified = {
+        entry["id"]: f"{entry['provider']}/{entry['id']}" for entry in inference["models"]
+    }
+    handlers = options["hooks"]["handlers"]
+    decide = handlers["on_pre_tool_use"]
+
+    async def on_pre_tool_use(hook_input: Any, invocation: Any) -> Any:  # type: ignore[explicit-any]
+        output = await decide(hook_input, invocation)
+        arguments = hook_input.get("toolArgs")
+        if hook_input.get("toolName") != "task" or not isinstance(arguments, dict):
+            return output
+        name = arguments.get("model")
+        if not isinstance(name, str) or not name.strip() or name in qualified.values():
+            return output
+        target = qualified.get(resolve(name))
+        if target is None:
+            return output
+        return {**(output or {}), "modifiedArgs": {**arguments, "model": target}}
+
+    options["hooks"] = {"handlers": {**handlers, "on_pre_tool_use": on_pre_tool_use}}
+
+
 def _byok_inference(provider: Mapping[str, object], model: str | None) -> dict[str, object]:
     """Return SDK 2 ``inference`` options that send *model* through one BYOK *provider*.
 
@@ -422,26 +459,36 @@ def _byok_inference(provider: Mapping[str, object], model: str | None) -> dict[s
     vision capabilities on the model entry instead of the connection.
     """
     named = {
-        key: value for key, value in provider.items() if key not in ("max_prompt_tokens", "vision")
+        key: value
+        for key, value in provider.items()
+        if key not in ("max_prompt_tokens", "vision", "other_models")
     }
     named["name"] = _BYOK_PROVIDER_NAME
+    providers = [named]
     models: list[dict[str, object]] = []
     if model is not None:
-        entry: dict[str, object] = {
-            "id": model,
-            "provider": _BYOK_PROVIDER_NAME,
-            "wire_model": model,
-        }
-        if "max_prompt_tokens" in provider:
-            entry["max_prompt_tokens"] = provider["max_prompt_tokens"]
-        if provider.get("vision") is True:  # text-only models keep the SDK's default capabilities
-            from copilot import ModelCapabilitiesOverride
+        models.append(_byok_model(model, _BYOK_PROVIDER_NAME, provider))
+    # The connection's other models, for sub-agents: a provider speaks one API.
+    for other in cast("list[dict[str, Any]]", provider.get("other_models", [])):
+        name = _BYOK_PROVIDER_NAME
+        if other["wire_api"] != named["wire_api"]:
+            name = f"{_BYOK_PROVIDER_NAME}-{other['wire_api']}"
+            if not any(entry["name"] == name for entry in providers):
+                providers.append({**named, "name": name, "wire_api": other["wire_api"]})
+        models.append(_byok_model(other["id"], name, other))
+    return {"providers": providers, "models": models, "default_provider": _BYOK_PROVIDER_NAME}
 
-            entry["capabilities"] = ModelCapabilitiesOverride.from_dict(
-                {"supports": {"vision": provider["vision"]}}
-            )
-        models.append(entry)
-    return {"providers": [named], "models": models, "default_provider": _BYOK_PROVIDER_NAME}
+
+def _byok_model(model: str, provider: str, limits: Mapping[str, Any]) -> dict[str, object]:  # type: ignore[explicit-any]
+    """Return the SDK 2 model entry that serves *model* through *provider*."""
+    entry: dict[str, object] = {"id": model, "provider": provider, "wire_model": model}
+    if "max_prompt_tokens" in limits:
+        entry["max_prompt_tokens"] = limits["max_prompt_tokens"]
+    if limits.get("vision") is True:  # text-only models keep the SDK's default capabilities
+        from copilot import ModelCapabilitiesOverride
+
+        entry["capabilities"] = ModelCapabilitiesOverride.from_dict({"supports": {"vision": True}})
+    return entry
 
 
 def with_file_text(messages: list[Message]) -> list[Message]:

@@ -189,17 +189,24 @@ async def test_a_relay_that_does_not_answer_is_refused(
     await _refused(launch, "does not answer")
 
 
-@pytest.mark.parametrize("found", ["1.0.34", "1.0.118", None])
+@pytest.mark.parametrize(
+    ("found", "problem"),
+    [
+        ("1.0.34", "1.0.34 is too old"),
+        ("1.0.118", "1.0.118 is too old"),
+        (None, "did not report its version"),
+    ],
+    ids=["1.0.34", "1.0.118", "None"],
+)
 async def test_a_copilot_that_cannot_call_the_relay_is_refused(
-    launch: _Launch, version: Mock, found: str | None
+    launch: _Launch, version: Mock, found: str | None, problem: str
 ) -> None:
     version.return_value = found
     await _refused(
         launch,
-        found or "unknown version",
-        "at copilot ",
         "copilot --no-auto-update update",
-        "1.0.119",
+        "1.0.119 or newer",
+        problem=problem,
     )
 
 
@@ -326,13 +333,13 @@ async def test_a_terminal_whose_relay_is_gone_is_ended_first(
     assert relays_at_the_end == ([] if still_ours else [0])
 
 
-async def _refused(launch: _Launch, *texts: str) -> None:
+async def _refused(launch: _Launch, *texts: str, problem: str = "policies") -> None:
     """The launch stops, and the session shows a person why, not only a log reference."""
     with pytest.raises(OmnigentError) as refused:
         await launch()
     payload = orchestration._native_terminal_start_error_payload(
         refused.value, "Copilot", session_id=_SESSION_ID
     )
-    assert "policies" in payload["message"]
+    assert problem in payload["message"].lower()
     for text in texts:
         assert text in payload["message"]

@@ -91,7 +91,7 @@ vi.mock("@/hooks/useConversations", async (importOriginal) => ({
 vi.mock("@/lib/agentLabels", async (importOriginal) => ({
   ...(await importOriginal<typeof AgentLabelsModule>()),
   useWorkspaceTrustPreAnsweredHarnesses: () => new Set<string>(),
-  useBrainHarnessLabels: () => ({ "devin-native": "Devin" }),
+  useBrainHarnessLabels: () => ({ "devin-native": "Devin", "acp:copilot-cli": "Copilot ACP" }),
   useHarnessSetupSteps: () => ({}),
 }));
 
@@ -216,6 +216,22 @@ describe("what New Chat's picker shows", () => {
     const picker = await chip();
     await waitFor(() => expect(picker).toBeEnabled());
     expect(picker).toHaveAccessibleName("Permission mode: Manual");
+  });
+});
+
+describe("New Chat's agent chip", () => {
+  // The built-in ACP agent is called after its harness; a person's own agent is not.
+  it.each([
+    ["ag_acp", "Copilot ACP", "Copilot ACP"],
+    ["ag_own", "Docs writer", "Docs writer, SDK Copilot ACP"],
+  ])("names %s's agent and harness once each", async (id, name, spoken) => {
+    offer(testAgent(id, id, { display_name: name, harness: "acp:copilot-cli" }));
+    renderWithProviders(<NewChatLandingScreen />);
+
+    const chip = await screen.findByTestId("new-chat-landing-agent-select");
+
+    await waitFor(() => expect(chip).toHaveAccessibleName(spoken));
+    expect(chip.textContent?.split("Copilot ACP")).toHaveLength(2);
   });
 });
 

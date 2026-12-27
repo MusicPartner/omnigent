@@ -4552,7 +4552,11 @@ function NewChatLandingContent({
     }
     if (selectedAgent?.harness != null && selectedAgent.harness in brainHarnessLabelsAll) {
       const active = pickedHarness ?? selectedAgent.harness;
-      return [{ label: "SDK", value: brainHarnessLabelsAll[active] ?? active }, ...routingRow];
+      const sdk = brainHarnessLabelsAll[active] ?? active;
+      // An ACP agent is called after its harness: the name is said once.
+      return sdk === selectedAgent.display_name
+        ? routingRow
+        : [{ label: "SDK", value: sdk }, ...routingRow];
     }
     return routingRow;
   }, [

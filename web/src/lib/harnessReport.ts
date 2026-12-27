@@ -20,6 +20,8 @@ export interface HarnessReportRow {
   can_update: boolean;
   /** Why the host refuses an ACP agent's command; missing on older hosts. */
   cannot_start?: string | null;
+  /** What the card of the program's terminal harness shows instead, when it differs. */
+  terminal?: Pick<HarnessReportRow, "installed_version" | "status" | "cannot_start"> | null;
 }
 
 export interface HarnessReport {

@@ -39,6 +39,7 @@ import {
 import { useHarnessSetupSteps } from "@/lib/agentLabels";
 import { useServerInfo } from "@/lib/CapabilitiesContext";
 import { copyText } from "@/lib/clipboard";
+import { byHandLine } from "@/lib/forkCopilotByHand";
 import {
   HARNESS_CREDENTIAL_COPY,
   harnessAuthableOnHost,
@@ -145,6 +146,7 @@ export function HarnessFixDialog(props: HarnessFixDialogProps) {
         ? "credentials"
         : "setup";
   const installable = harnessInstallableOnHost(info, harness, host);
+  const byHand = byHandLine(harness, host);
   // Entry phase for a fix mode. ``startsUpdate`` is false when a readiness
   // change, not the user, lands on "update": show the Update button instead.
   const phaseForMode = useCallback(
@@ -680,6 +682,8 @@ export function HarnessFixDialog(props: HarnessFixDialogProps) {
               host={host}
               onDone={onCredentialStored}
             />
+          ) : phase === "setup" && byHand ? (
+            <DialogDescription>{byHand}</DialogDescription>
           ) : phase === "setup" ? (
             <SetupCommand
               harnessLabel={harnessLabel}
