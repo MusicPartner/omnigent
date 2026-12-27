@@ -13,6 +13,7 @@ import {
   useState,
 } from "react";
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
+import { useRowName } from "@/components/ForkHarnessKindMark";
 import { ComposerHarnessTrigger, ComposerMenuTooltip } from "./ComposerControls";
 import {
   COMPOSER_HARNESS_MENU_SIZE,
@@ -416,6 +417,7 @@ export function HarnessPickerEntry({
 }) {
   const { pointerInteraction, showInitialSelection, closeMenu } = usePickerInteraction();
   const allowConfigOpen = useRef(false);
+  const rowName = useRowName(row.label, row.icon);
   const showDetails = open || (showInitialSelection && row.active);
   const selectAndClose = () => {
     onSelect?.();
@@ -430,7 +432,7 @@ export function HarnessPickerEntry({
     ),
     "data-testid": testId,
     "data-active": row.active ? "true" : undefined,
-    "aria-label": row.label,
+    "aria-label": rowName,
     "aria-disabled": disabled || undefined,
     "aria-description": editable
       ? "Enter to select; Right Arrow to edit configuration."

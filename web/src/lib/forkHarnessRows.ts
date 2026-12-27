@@ -24,6 +24,20 @@ export const FORK_ACP_DISPLAY_NAMES: Readonly<Record<string, string>> = {
   "acp:copilot-cli": FORK_HARNESS_NAMES["acp:copilot-cli"],
 };
 
+/** The built-in Copilot ACP entry's names, from this server and an older one. */
+const COPILOT_ACP_BUILTIN_LABELS: ReadonlySet<string> = new Set([
+  FORK_HARNESS_NAMES["acp:copilot-cli"],
+  "Copilot-ACP",
+]);
+
+/** The names above, except where the catalog carries a person's own name for the entry. */
+export function forkAcpDisplayNames(
+  labels: Readonly<Record<string, string>>,
+): Readonly<Record<string, string>> {
+  const own = labels["acp:copilot-cli"];
+  return own && !COPILOT_ACP_BUILTIN_LABELS.has(own) ? {} : FORK_ACP_DISPLAY_NAMES;
+}
+
 /** ACP agents that always have a row: an older host that doesn't report one shows it as such. */
 export const FORK_ACP_ALWAYS_IDS: readonly string[] = Object.keys(FORK_ACP_DISPLAY_NAMES);
 
