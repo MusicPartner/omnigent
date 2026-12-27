@@ -6,6 +6,7 @@ import contextlib
 import contextvars
 import dataclasses
 import functools
+import logging
 from collections.abc import Callable, Coroutine, Iterable, Iterator, Mapping
 from typing import TYPE_CHECKING, Any
 
@@ -46,6 +47,8 @@ if TYPE_CHECKING:
     from omnigent.stores.agent_store import AgentStore
     from omnigent.stores.conversation_store import ConversationStore
     from omnigent.stores.permission_store import PermissionStore
+
+_logger = logging.getLogger(__name__)
 
 # Each Copilot harness by its label, and the harness whose worker gets the modes in its
 # environment; the launch of the terminal reads the labels itself.
@@ -637,8 +640,7 @@ def gate_wait(labels: Mapping[str, str]) -> float | None:
 
     if labels.get(LABEL) not in COPILOT:
         return None
-    if _modes_off():
-        labels = _labels_with_flag_off(labels)
+    # A session that runs when the flag goes off keeps its gate, so its stored modes count.
     mode = labels.get(MODE)
     if mode not in PERMISSION_MODES or (
         mode == "manual" and labels.get(EXECUTION) not in ("plan", "autopilot")
@@ -812,6 +814,31 @@ async def _while_answerable[Answer](
             watcher.cancel()
 
 
+def _spec_gate_labels(session_id: str, store: ConversationStore) -> dict[str, str]:
+    """The labels of a session without any whose agent's own settings bring a Copilot gate."""
+    from omnigent.runtime import get_agent_cache, get_agent_store
+
+    try:
+        session = store.get_conversation(session_id)
+        if session is None or session.agent_id is None:
+            return {}
+        agent = get_agent_store().get(session.agent_id)
+        if agent is None:
+            return {}
+        spec = get_agent_cache().load(agent.id, agent.bundle_location, expand_env=True).spec
+        harness = session.harness_override or spec.executor.config.get("harness")
+        harness = builtin_acp_harness(harness) or harness
+        mode = spec.executor.config.get("permission_mode")
+    except Exception:
+        _logger.debug("could not read the agent of %s", session_id, exc_info=True)
+        return {}
+    # Only "assisted" does: manual has no gate, and allow-all from a spec is not applied. The
+    # terminal takes its mode from the session alone.
+    if mode != "assisted" or harness not in ("copilot", "acp:copilot-cli"):
+        return {}
+    return {LABEL: harness, MODE: mode}
+
+
 def _bound_ask_hold(original: Callable[..., Any], _module: object) -> Callable[..., Any]:
     @functools.wraps(original)
     async def hold(request: Any, *, session_id: str, phase: Any, **kwargs: Any) -> bool:
@@ -833,6 +860,8 @@ def _bound_ask_hold(original: Callable[..., Any], _module: object) -> Callable[.
             if phase == Phase.TOOL_CALL
             else {}
         )
+        if phase == Phase.TOOL_CALL and LABEL not in labels:
+            labels = await asyncio.to_thread(_spec_gate_labels, session_id, store)
         bound = gate_wait(labels)
         watched = bound is None and _shown_to_watcher.get()
         if bound is None and not watched:

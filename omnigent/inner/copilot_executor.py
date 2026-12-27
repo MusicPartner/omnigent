@@ -765,15 +765,14 @@ class CopilotExecutor(Executor):
         state = self._session_states.setdefault(session_key, _CopilotSessionState())
         self._sdk.start_turn(state)
 
-        # System prompt, model, reasoning effort, and tool set are all fixed at
-        # session creation, so a change to any of them means a fresh session
-        # (otherwise a changed tool set would leave the initial ``tools`` stale
-        # for the conversation, and a new ``/reasoning`` pick would never apply).
+        # System prompt, model, and reasoning effort are all fixed at session
+        # creation, so a change to any of them means a fresh session (otherwise
+        # a new ``/reasoning`` pick would never apply). A changed tool set is
+        # given to the open session, which keeps the conversation.
         if state.session is not None and (
             state.system_prompt != system_prompt
             or state.model != model
             or state.reasoning_effort != reasoning_effort
-            or state.tools_fingerprint != tools_fp
         ):
             await self._close_state(state)
             state = _CopilotSessionState()
@@ -782,10 +781,10 @@ class CopilotExecutor(Executor):
         state.system_prompt = system_prompt
         state.model = model
         state.reasoning_effort = reasoning_effort
-        state.tools_fingerprint = tools_fp
 
         try:
             await self._ensure_session(state, model, tools, system_prompt, reasoning_effort)
+            await self._sdk.use_tools(state, tools, tools_fp)
             if model is not None:
                 await self._refresh_gateway_token(state, model)
         except Exception as exc:  # noqa: BLE001 — surfaced as ExecutorError (CancelledError propagates)

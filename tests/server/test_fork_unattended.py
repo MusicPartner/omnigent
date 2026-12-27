@@ -1047,11 +1047,11 @@ async def test_only_a_viewer_who_may_resolve_the_card_counts_as_watching(
         ({LABEL: "claude-sdk", MODE: "assisted"}, True, None),
         ({LABEL: "claude-native"}, True, None),
         ({}, True, None),
-        # With the flag off a session keeps its strict modes, and so the gate they need.
+        # A session that runs when the flag goes off keeps the gate it started with.
         ({LABEL: "copilot", MODE: "assisted"}, False, 780),
         ({LABEL: "copilot", MODE: "allow-all", EXECUTION: "plan"}, False, 780),
-        ({LABEL: "copilot", MODE: "allow-all", EXECUTION: "agent"}, False, None),
-        ({LABEL: "copilot", MODE: "manual", EXECUTION: "autopilot"}, False, None),
+        ({LABEL: "copilot", MODE: "allow-all", EXECUTION: "agent"}, False, 780),
+        ({LABEL: "copilot", MODE: "manual", EXECUTION: "autopilot"}, False, 780),
     ],
 )
 def test_a_card_is_bounded_by_the_gate_that_guards_the_session(
@@ -1115,8 +1115,21 @@ async def test_a_timeout_of_the_hold_itself_is_not_taken_for_the_bound(
         await hold(None, session_id="conv_1", phase=Phase.TOOL_CALL, conversation_store=store)
 
 
+@pytest.mark.parametrize(
+    "config,chosen",
+    [
+        ({"harness": "copilot"}, {"permission_mode": "allow-all"}),
+        # No review labels: the gate comes from the agent's own setting.
+        ({"harness": "copilot", "permission_mode": "assisted"}, {}),
+    ],
+    ids=["picked", "the agent's own"],
+)
 async def test_a_card_the_gate_gave_up_on_expires_and_a_late_accept_applies_nothing(
-    policy_client: httpx.AsyncClient, policy_app: FastAPI, monkeypatch: pytest.MonkeyPatch
+    policy_client: httpx.AsyncClient,
+    policy_app: FastAPI,
+    monkeypatch: pytest.MonkeyPatch,
+    config: dict[str, str],
+    chosen: dict[str, str],
 ) -> None:
     """The real hold: no person answers, the card ends with the gate, the call is denied."""
     from omnigent._fork import patches
@@ -1128,12 +1141,8 @@ async def test_a_card_the_gate_gave_up_on_expires_and_a_late_accept_applies_noth
     policy_app.state.feature_flags = flags
     monkeypatch.setattr("omnigent.server.feature_flags._serving_feature_flags", lambda: flags)
     monkeypatch.setattr(acp_copilot_policy_hook, "GATE_REVIEW_SECONDS", 60.2)
-    agent = await create_test_agent(
-        policy_client, executor={"type": "omnigent", "config": {"harness": "copilot"}}
-    )
-    created = await policy_client.post(
-        "/v1/sessions", json={"agent_id": agent["id"], "permission_mode": "allow-all"}
-    )
+    agent = await create_test_agent(policy_client, executor={"type": "omnigent", "config": config})
+    created = await policy_client.post("/v1/sessions", json={"agent_id": agent["id"], **chosen})
     session_id = created.raise_for_status().json()["id"]
     path = f"/v1/sessions/{session_id}/policies"
     await policy_client.post(

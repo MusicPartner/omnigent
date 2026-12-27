@@ -64,6 +64,7 @@ _ASK_USER_UNAVAILABLE = (
     "The user could not be asked this question in the web UI. "
     "Ask it, with its options, in a normal chat message instead."
 )
+_ASK_USER_DISMISSED = "The user dismissed the question without answering."
 
 
 class SessionStopped(Exception):
@@ -229,6 +230,32 @@ class CopilotSdk:
         state.session = session
         state.session_options = session_options
 
+    async def use_tools(
+        self, state: _CopilotSessionState, tools: list[ToolSpec], fingerprint: str
+    ) -> None:
+        """Give an open session this turn's tools and keep its conversation.
+
+        The set differs between turns: the browser tools come only while a viewer watches.
+        """
+        session = state.session
+        if session is not None and state.tools_fingerprint not in (None, fingerprint):
+            from omnigent._fork.copilot_modes import verify_session_modes
+
+            executor = self._executor
+            self._bridged_tool_names = _tool_names(tools)
+            # An empty list removes the old tools; ``None`` would keep them.
+            options: dict[str, Any] = {  # type: ignore[explicit-any]
+                **state.session_options,
+                "tools": {"definitions": executor._make_tools(tools)},
+            }
+            if state.provider_config is not None:
+                options = _with_byok_provider(options, state.provider_config, state.model)
+            client: Any = state.client  # type: ignore[explicit-any]
+            state.session = await client.resume_session(session.session_id, **options)
+            await verify_session_modes(executor, state.session)
+            state.session_options = options
+        state.tools_fingerprint = fingerprint
+
     def _session_options(
         self,
         model: str | None,
@@ -238,9 +265,7 @@ class CopilotSdk:
         cwd: str,
     ) -> dict[str, Any]:  # type: ignore[explicit-any]
         executor = self._executor
-        self._bridged_tool_names = frozenset(
-            spec["name"] for spec in tools if isinstance(spec.get("name"), str)
-        )
+        self._bridged_tool_names = _tool_names(tools)
         # ``append`` keeps Copilot's own tool-use instructions; ``replace`` would drop them.
         system_message: SystemMessageConfig | None = (
             {"mode": "append", "content": system_prompt} if system_prompt else None
@@ -351,19 +376,20 @@ class CopilotSdk:
 
         Installed as ``interaction.on_user_input_request`` of ``create_session``; the SDK awaits
         it in its own loop. A question with choices becomes one single-select
-        question; one without cannot be shown as a form, so the model is told to
-        ask in chat text.
+        question; one without becomes a card with only a text field.
 
         :param request: SDK ``UserInputRequest``, e.g. ``{"question": "Which fix?",
             "choices": ["A", "B"], "allowFreeform": True}``.
-        :returns: SDK ``UserInputResponse``: the chosen label, or the reason the
-            question went unanswered.
+        :returns: SDK ``UserInputResponse``: the chosen label or typed text, or the
+            reason the question went unanswered.
         """
         question = str(request.get("question") or "")
         choices = [str(choice) for choice in request.get("choices") or []]
         handler = self._executor._ask_question_handler
-        if handler is None or not question or not choices:
+        if handler is None or not question:
             return _user_input_answer(_ASK_USER_UNAVAILABLE, freeform=True)
+        if not choices:
+            return await self._ask_free_text(question)
         outcome = await handler(
             {
                 "questions": [
@@ -400,8 +426,7 @@ class CopilotSdk:
         """
         from omnigent.server.schemas import ElicitationRequestParams
 
-        handler = self._executor._form_elicitation_handler
-        if handler is None:
+        if self._executor._form_elicitation_handler is None:
             return {"action": "cancel"}
         if context.get("mode", "form") != "form":
             return {"action": "decline"}
@@ -413,12 +438,45 @@ class CopilotSdk:
             requestedSchema=context.get("requestedSchema"),
             **({"elicitationSource": source} if isinstance(source, str) and source else {}),
         )
+        result = await self._show_form(params)
+        return {"action": "cancel"} if result is None else result.model_dump(exclude_none=True)
+
+    async def _ask_free_text(self, question: str) -> dict[str, object]:
+        from omnigent.server.schemas import ElicitationRequestParams
+
+        result = await self._show_form(
+            ElicitationRequestParams(
+                mode="form",
+                message="GitHub Copilot is asking a question",
+                # Not ``tool_call``: "approve always" must never answer a question.
+                phase="pre_tool_use",
+                policy_name="copilot_sdk_ask_question",
+                ask_user_question={
+                    "questions": [{"question": question, "options": [], "multiSelect": False}]
+                },
+            )
+        )
+        if result is not None and result.action == "decline":
+            return _user_input_answer(_ASK_USER_DISMISSED, freeform=True)
+        answer = (result.content or {}).get(question) if result and result.content else None
+        if result is not None and result.action == "accept" and isinstance(answer, str) and answer:
+            return _user_input_answer(answer, freeform=True)
+        return _user_input_answer(_ASK_USER_UNAVAILABLE, freeform=True)
+
+    async def _show_form(self, params: ElicitationRequestParams) -> ElicitationResult | None:
+        """Show *params* as a web form; ``None`` when no form can be shown or it failed."""
+        handler = self._executor._form_elicitation_handler
+        if handler is None:
+            return None
         try:
-            result = await handler(f"elicit_copilot_{uuid.uuid4().hex}", params)
+            return await handler(f"elicit_copilot_{uuid.uuid4().hex}", params)
         except Exception:  # a failed form must not abort the SDK session
             logger.exception("Copilot elicitation failed; cancelling the request")
-            return {"action": "cancel"}
-        return result.model_dump(exclude_none=True)
+            return None
+
+
+def _tool_names(tools: list[ToolSpec]) -> frozenset[str]:
+    return frozenset(spec["name"] for spec in tools if isinstance(spec.get("name"), str))
 
 
 def _user_input_answer(answer: str, *, freeform: bool) -> dict[str, object]:
@@ -520,6 +578,22 @@ def _byok_model(model: str, provider: str, limits: Mapping[str, Any]) -> dict[st
     return entry
 
 
+# Text formats that do not start with ``text/``; the ACP path inlines only those.
+_TEXT_FILE_PREFIXES = tuple(
+    f"data:application/{kind};"
+    for kind in ("json", "x-ndjson", "xml", "yaml", "toml", "javascript", "x-ipynb+json")
+)
+
+
+def _as_text_file(part: object) -> object:
+    """Label a JSON or similar attachment as text, so its content reaches the model."""
+    if isinstance(part, dict):
+        data = part.get("file_data")
+        if isinstance(data, str) and data.startswith(_TEXT_FILE_PREFIXES):
+            return {**part, "file_data": "data:text/plain;" + data.split(";", 1)[1]}
+    return part
+
+
 def with_file_text(messages: list[Message]) -> list[Message]:
     """Return the messages as the prompt replays them; the stored history stays as it is.
 
@@ -539,7 +613,10 @@ def with_file_text(messages: list[Message]) -> list[Message]:
         if isinstance(parts, list) and any(
             isinstance(part, dict) and part.get("type") == "input_file" for part in parts
         ):
-            text = {"type": "input_text", "text": AcpExecutor._text_from_blocks(parts)}
+            text = {
+                "type": "input_text",
+                "text": AcpExecutor._text_from_blocks([_as_text_file(p) for p in parts]),
+            }
             images = [p for p in parts if isinstance(p, dict) and p.get("type") == "input_image"]
             message = {**message, "content": [text, *images]}
         folded.append(message)

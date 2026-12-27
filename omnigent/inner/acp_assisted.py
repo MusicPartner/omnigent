@@ -49,7 +49,7 @@ class AssistedGate(CodexPolicyGate):
 
         denied: dict[str, object] = {
             "permissionDecision": "deny",
-            "permissionDecisionReason": "Copilot policy check failed",
+            "permissionDecisionReason": "GitHub Copilot policy check failed",
         }
         if not isinstance(payload, dict) or not payload.get("toolName"):
             return denied

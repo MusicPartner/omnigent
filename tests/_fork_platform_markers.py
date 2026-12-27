@@ -7621,6 +7621,16 @@ def _newer_claude_code_expectations(
         adapt(request, monkeypatch)
 
 
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    MarkerEntry(
+        f"{_COPILOT_EXECUTOR}test_session_restart_on_tools_change",
+        "skip",
+        "a changed tool set resumes the session, which keeps the conversation "
+        "(test_copilot_executor_fork.py)",
+    ),
+)
+
 # More upstream tests/inner symlink users (_skip_at_the_symlink_call_without_privilege).
 _SYMLINK_OR_SKIP_TESTS |= {
     "tests/inner/test_bwrap_symlink_mask_3265.py::test_no_mask_targets_a_symlink",

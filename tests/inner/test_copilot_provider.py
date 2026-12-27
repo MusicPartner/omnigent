@@ -389,6 +389,54 @@ def _acp(command: str, inherited: dict[str, str]) -> dict[str, str]:
 
 
 @pytest.mark.parametrize(
+    ("command", "ref", "host_env", "inherited", "added"),
+    [
+        # The row's case: the configured reference reaches the runner, not the agent.
+        (
+            "copilot --acp",
+            "env:WORK_TOKEN",
+            {"WORK_TOKEN": "t1"},
+            {},
+            {"COPILOT_GITHUB_TOKEN": "t1"},
+        ),
+        ("copilot --acp", None, {"GH_TOKEN": "t2"}, {}, {"GH_TOKEN": "t2"}),
+        ("copilot --acp", "env:UNSET_TOKEN", {}, {}, {}),
+        # A token the agent's own env_passthrough names is kept as it is.
+        (
+            "copilot --acp",
+            "env:WORK_TOKEN",
+            {"WORK_TOKEN": "t1"},
+            {"GH_TOKEN": "own"},
+            {},
+        ),
+        ("other-agent acp", "env:WORK_TOKEN", {"WORK_TOKEN": "t1", "GH_TOKEN": "t2"}, {}, {}),
+        ("./copilot --acp", None, {"GH_TOKEN": "t2"}, {}, {}),
+    ],
+)
+def test_an_acp_agent_on_its_own_account_gets_the_token_only_when_it_is_copilot(
+    monkeypatch: pytest.MonkeyPatch,
+    command: str,
+    ref: str | None,
+    host_env: dict[str, str],
+    inherited: dict[str, str],
+    added: dict[str, str],
+) -> None:
+    monkeypatch.delenv(PROVIDER_ENV, raising=False)
+    for name in ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "UNSET_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in host_env.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(
+        "omnigent.onboarding.copilot_auth.copilot_github_token_ref", lambda config=None: ref
+    )
+    assert _acp(command, {"PATH": "/bin", **inherited}) == {
+        "PATH": "/bin",
+        **inherited,
+        **added,
+    }
+
+
+@pytest.mark.parametrize(
     ("model", "vision"), [("large", "true"), ("small", None), ("unknown", None)]
 )
 def test_a_routed_copilot_cli_agent_gets_the_provider_environment(
