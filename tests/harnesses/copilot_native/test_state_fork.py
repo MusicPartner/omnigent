@@ -20,7 +20,7 @@ from typing import Any
 import httpx
 import pytest
 
-from omnigent._fork import copilot_native_state
+from omnigent._fork import copilot_modes, copilot_native_state
 from omnigent._fork.copilot_native_state import (
     _lines,
     _posted_before,
@@ -28,6 +28,7 @@ from omnigent._fork.copilot_native_state import (
 )
 from omnigent._fork.copilot_native_subagents import _Subagents
 from omnigent.harnesses.copilot_native import forwarder
+from omnigent.inner.executor import TextChunk, ToolCallRequest, TurnComplete
 from omnigent.server.routes._sessions.helpers import _EXTERNAL_RESPONSE_ID_MAX_LEN
 from tests._helpers.polling import poll_until_async
 
@@ -593,6 +594,33 @@ def test_a_turn_ends_with_its_last_answer(mirror: _Mirror, shape: str) -> None:
     assert posts[2:] == [
         (post, "copilot:go-1") if isinstance(post, str) else post for post in expected
     ]
+
+
+@pytest.mark.parametrize(
+    ("wrote", "summary", "added"),
+    [
+        ("", "done", "done"),
+        # The written answer stands; its summary is not posted after it.
+        ("first", "done", None),
+        ("", "", None),
+    ],
+)
+async def test_a_turn_without_a_terminal_keeps_a_summary_that_is_its_only_answer(
+    wrote: str, summary: str, added: str | None
+) -> None:
+    call = ToolCallRequest(name="task_complete", args={"summary": summary})
+    turn = [TextChunk(text=wrote)] if wrote else []
+    turn += [call, TurnComplete(response=wrote or None)]
+
+    async def run(self: object, messages: list[Any]) -> Any:
+        for event in turn:
+            yield event
+
+    shown = [event async for event in copilot_modes.wrap_run_turn(run)(None, [])]
+
+    assert shown == (
+        [*turn[:-1], TextChunk(text=added), TurnComplete(response=added)] if added else turn
+    )
 
 
 def test_an_equally_long_new_message_survives_a_refused_post(tmp_path: Path) -> None:

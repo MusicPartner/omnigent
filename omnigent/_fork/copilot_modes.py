@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 import logging
 import os
@@ -83,10 +84,38 @@ MODE_REFUSAL = (
 )
 
 
+async def _summary_as_answer(
+    turn: AsyncGenerator[ExecutorEvent, None],
+) -> AsyncGenerator[ExecutorEvent, None]:
+    """Give a turn that answered only by completing its task that summary as its answer.
+
+    Autopilot can end with ``task_complete`` and no message, and the summary would then
+    show only in a collapsed tool row.
+    """
+    from omnigent.inner.executor import TextChunk, ToolCallRequest, TurnComplete
+
+    said, summary = False, ""
+    try:
+        async for event in turn:
+            if isinstance(event, TextChunk):
+                said = said or bool(event.text.strip())
+            elif isinstance(event, ToolCallRequest) and event.name == "task_complete":
+                summary = str(event.args.get("summary") or "").strip()
+            elif isinstance(event, TurnComplete) and summary and not (said or event.response):
+                yield TextChunk(text=summary)
+                event = dataclasses.replace(event, response=summary)
+            yield event
+    finally:
+        await turn.aclose()
+
+
 def wrap_run_turn(
     original: Callable[..., AsyncGenerator[ExecutorEvent, None]],
 ) -> Callable[..., AsyncGenerator[ExecutorEvent, None]]:
-    """Refuse a turn of an enrolled SDK session that starts with a mode-changing command."""
+    """Refuse a turn that starts with a mode-changing command in an enrolled SDK session.
+
+    Every other turn runs, and keeps a summary that is its only answer.
+    """
 
     @functools.wraps(original)
     async def run_turn(
@@ -99,7 +128,7 @@ def wrap_run_turn(
         if enrolled() and starts_with_mode_command(_latest_user_text(messages)):
             yield ExecutorError(message=MODE_REFUSAL)
             return
-        turn = original(self, messages, *args, **kwargs)
+        turn = _summary_as_answer(original(self, messages, *args, **kwargs))
         try:
             async for event in turn:
                 yield event
