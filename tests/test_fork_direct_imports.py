@@ -41,6 +41,8 @@ _SEAMS: dict[str, Counter[str]] = {
     "runner/app.py": Counter(
         {
             "omnigent._fork.copilot_sdk": 1,
+            # The title request is a closure: only it has the runner's server client.
+            "omnigent._fork.project_connection_title": 1,
             "omnigent._fork.repl_terminal_log": 1,
             "omnigent._fork.turn_cancel_log": 1,
         }

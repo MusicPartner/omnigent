@@ -278,6 +278,11 @@ async def session_route_ready(
     await asyncio.shield(_preparing(state, session_id, harness))
 
 
+def session_launch_state(session_id: str) -> SessionLaunchState | None:
+    """What the runner knows of a session; ``None`` before its init and after it was forgotten."""
+    return _sessions.get(session_id)
+
+
 def forget_session(session_id: str) -> None:
     """Drop a closed session's labels and route."""
     _sessions.pop(session_id, None)
