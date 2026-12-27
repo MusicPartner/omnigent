@@ -21,7 +21,6 @@ _HARMLESS_COMPANY = (
     "export PYTHONUTF8=1 && git push -u origin b",
     "git push -u origin b 2>&1",
     "git push origin b > push.log 2>&1",
-    "git push origin b *> C:/logs/push.log",
     "git push origin b 2>$null",
     "$env:PYTHONUTF8='1'; git push -u origin b 2>&1",
     "git status --short; git push origin b; git log -1 --oneline",
@@ -57,6 +56,17 @@ _UNRESOLVED = (
     "git push origin b | tee push.log",
     "git status & git push origin b",
 )
+
+
+@pytest.mark.parametrize(
+    ("refs", "verdict"),
+    [("tag v1", "DENY"), ("b tag v1", "DENY"), ("-d tag v1", "DENY"), ("tags", "ALLOW")],
+)
+def test_the_word_tag_names_a_tag_to_push(refs: str, verdict: str) -> None:
+    policy = github_policy(write_repos=["example/allowed"])
+    arguments = {"command": f"git push {_ALLOWED} {refs}"}
+    result = policy({"type": "tool_call", "data": {"name": "Bash", "arguments": arguments}})
+    assert (result["result"] if result else "ALLOW") == verdict
 
 
 @pytest.mark.parametrize(
@@ -104,9 +114,9 @@ async def test_push_target(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, harn
             lambda: executor._policy_evaluator, frozenset, EvaluatedToolCalls()
         )
 
-    async def check(command: str, cwd: Path | None = start) -> str:
+    async def check(command: str, cwd: Path | None = start, tool: str = "Bash") -> str:
         args = {"command": command}
-        payload = {"tool_name": "Bash", "tool_input": args}
+        payload = {"tool_name": tool, "tool_input": args}
         if cwd:
             payload["cwd"] = str(cwd)
         if harness.endswith("-native"):
@@ -159,6 +169,15 @@ async def test_push_target(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, harn
         assert await check(command) == "ALLOW", command
     for command in _UNRESOLVED:
         assert await check(command) != "ALLOW", command
+    if harness == "claude-native":
+        # In Bash the ``*`` stands for every file of the folder, like one named ``+main``.
+        to_log = "git push origin b *> C:/logs/push.log"
+        assert await check(to_log, tool="PowerShell") == "ALLOW"
+        assert await check(to_log) != "ALLOW"
+    for key in ("remote.origin.push", "remote.origin.mirror", "push.followTags"):
+        git("config", key, "true")
+        assert await check(push) == "ASK", key
+        git("config", "--unset", key)
     git("remote", "set-url", "origin", _BLOCKED)
     assert await check(push) == await check(f"git push {_BLOCKED} b") == "DENY"
     for command in _HARMLESS_COMPANY:

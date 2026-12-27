@@ -43,6 +43,8 @@ _PUSH = re.compile(
     rf"(?:{_TO_NOWHERE}|{_TO_LOG})*(?:{_THEN}{_HARMLESS})*[ \t]*",
     re.ASCII,
 )
+# Codex's shell tool has the same name on every system, so it is not taken for PowerShell.
+_POWERSHELL_TOOLS = frozenset({"PowerShell", "powershell", "pwsh"})
 _TARGET = "_host_git_push"
 
 
@@ -57,9 +59,18 @@ def _resolve(data: dict[str, Any], cwd: str, match: re.Match[str]) -> dict[str, 
             timeout=3,
             encoding="utf-8",
         ).splitlines()
+        # These send other refs than the command names, or force them.
+        alias = match["alias"].replace(".", r"\.")
+        names = rf"^(remote\.{alias}\.(push|mirror)|push\.followtags)$"
+        changed = subprocess.run(
+            ["git", "config", "--name-only", "--get-regexp", names],
+            cwd=cwd,
+            capture_output=True,
+            timeout=3,
+        )
     except (OSError, subprocess.SubprocessError, UnicodeError):
         return data
-    if len(urls) != 1:
+    if len(urls) != 1 or changed.returncode != 1:  # 1: none is set
         return data
     # Do not send userinfo or query parameters from the remote to the policy server.
     repo = _repo_from_url(urls[0], allow_subpath=False)
@@ -73,7 +84,11 @@ def _literal_push(data: dict[str, Any]) -> re.Match[str] | None:
     if not isinstance(args, dict) or args.keys() & {"cwd", "workdir", "working_directory", "env"}:
         return None
     command = args.get("command", args.get("cmd"))
-    return _PUSH.fullmatch(command) if isinstance(command, str) else None
+    if not isinstance(command, str):
+        return None
+    if "*>" in command and data.get("name") not in _POWERSHELL_TOOLS:
+        return None  # Bash reads the ``*`` as file names, which are then refs to push
+    return _PUSH.fullmatch(command)
 
 
 def _native(original: Any, _module: Any) -> Any:
@@ -147,6 +162,30 @@ def _github_policy(original: Any, _module: Any) -> Any:
     return github_policy
 
 
+def _tag_words(original: Any, _module: Any) -> Any:
+    @functools.wraps(original)
+    def parse(args: list[str]) -> Any:
+        parsed = original(args)
+        if parsed is None:
+            return None
+        remote, refspecs, flags = parsed
+        words = iter(refspecs)
+        # Git reads ``tag v1`` as ``refs/tags/v1``.
+        named = [f"refs/tags/{next(words, '')}" if word == "tag" else word for word in words]
+        return remote, named, flags
+
+    return parse
+
+
+register(
+    Patch(
+        "omnigent.policies.builtins.github",
+        "_parse_git_push_args",
+        _tag_words,
+        "432a8a52b5183648",
+        "see that ``git push <remote> tag <name>`` pushes a tag",
+    )
+)
 register(
     Patch(
         "omnigent.policies.builtins.github",

@@ -1187,6 +1187,17 @@ def test_words_behind_the_quoted_text_of_powershell_do_not_hide_it(
     assert _decisions(command, tool)[policy] == expected
 
 
+@pytest.mark.parametrize(
+    "hidden", ["wsl git push --force", "cmd /c 'git push --force'", "pwsh -c 'git push --force'"]
+)
+@pytest.mark.parametrize(
+    "inner", ["echo a 'b' \"it's\" '", "echo \"it's", "echo #", "cat <<EOF", "echo $(", "echo \\"]
+)
+def test_an_open_quote_in_one_command_does_not_hide_a_later_one(inner: str, hidden: str) -> None:
+    quoted = inner.replace("'", "'\\''")
+    assert _decisions(f"wsl '{quoted}'; {hidden}", "Bash")["push"] == "DENY"
+
+
 def test_split_command_segments_adds_the_command_behind_reserved_words() -> None:
     command = "if ! x; then time ! git push; else time -p y; fi; do; echo do z; done > f"
     assert split_command_segments(command) == [
