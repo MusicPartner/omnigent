@@ -41,6 +41,7 @@ from omnigent.runner.managed_connection_delivery import (
     BROKER_PROVIDER,
     CODEX_PROVIDER_ID,
     DeliveredConnection,
+    claude_key_env_name,
     claude_model_for,
     claude_settings_env,
     codex_config_overrides,
@@ -153,6 +154,8 @@ class ClaudeLaunchPlan(_ConnectionLaunchPlan):
     def __init__(self, session_id: str = "", labels: object = None) -> None:
         super().__init__(session_id, labels)
         self._settings_env: dict[str, str] = {}
+        #: The variable that holds the connection's key; empty on the person's own login.
+        self._key_env = ""
         self._settings_pinned = False
 
     async def launch_model(self, upstream_model: str | None, requested: str | None) -> str | None:
@@ -166,6 +169,7 @@ class ClaudeLaunchPlan(_ConnectionLaunchPlan):
             return upstream_model
         delivered = await self._fetch()
         self._settings_env = claude_settings_env(delivered)
+        self._key_env = "" if delivered.subscription else claude_key_env_name(self._session_id)
         return claude_model_for(delivered, requested)
 
     def pin_settings(self, claude_args: list[str]) -> list[str]:
@@ -174,8 +178,8 @@ class ClaudeLaunchPlan(_ConnectionLaunchPlan):
         Claude Code keeps only the last ``--settings``, Omnigent's own, so a routed
         launch's earlier ``--settings`` values are merged into that file and dropped
         from the args. A managed connection's endpoint and model are pinned in its
-        ``env``, so no user or repository settings file can redirect the managed key, and
-        the host provider's key helper goes, so its key never reaches that endpoint.
+        ``env``, so no user or repository settings file can redirect the managed key. The
+        file's key helper gives that key, and no other helper or token replaces it.
 
         :param claude_args: What ``augment_claude_args`` returned for this launch.
         :raises ProjectConnectionError: When a routed settings file cannot be read as JSON.
@@ -193,7 +197,7 @@ class ClaudeLaunchPlan(_ConnectionLaunchPlan):
                     f"The Claude settings file {values[-1]!r} cannot be written: {exc}"
                 ) from exc
             claude_args = _keep_last_settings(claude_args)
-        pin_claude_settings_env(claude_args, self._settings_env)
+        pin_claude_settings_env(claude_args, self._settings_env, key_env=self._key_env)
         return claude_args
 
     async def terminal(self, spec: TerminalEnvSpec, bridge_dir: Path) -> TerminalEnvSpec:
@@ -233,7 +237,10 @@ class ClaudeLaunchPlan(_ConnectionLaunchPlan):
         # The terminal removes ``env_unset`` last, so a name a contributor set must leave it.
         kept = {name: value for name, value in spec.env.items() if name not in spec.env_unset}
         composed = self._compose({**kept, **config_dir})
-        env = composed.env or {}
+        env = dict(composed.env or {})
+        if self._key_env:
+            # Claude Code takes a token in any settings file before one in its environment.
+            env[self._key_env] = env.pop("ANTHROPIC_AUTH_TOKEN")
         unset = dict.fromkeys((*spec.env_unset, *sorted(composed.env_unset)))
         return dataclasses.replace(
             spec, env=env, env_unset=[name for name in unset if name not in env]

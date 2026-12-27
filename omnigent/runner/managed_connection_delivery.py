@@ -7,7 +7,8 @@ launch-token channel the git credential helper uses). A runner on a person's own
 host has no launch token and asks
 ``GET /managed-connections/{id}/session-credential`` with its sign-in and its
 tunnel binding token instead. The key is never written to a file, a launch
-argument or a log. Claude Code reads it as ``ANTHROPIC_AUTH_TOKEN``; Codex gets
+argument or a log. Claude Code reads it as ``ANTHROPIC_AUTH_TOKEN``, in a terminal
+through a key helper (:func:`claude_key_helper`); Codex gets
 a generated provider block that names an env var (``env_key``), so the key
 stays out of the TOML. Claude's endpoint and model are also pinned in the
 session's ``--settings`` file, which no other settings file overrides.
@@ -28,6 +29,7 @@ import asyncio
 import json
 import os
 import re
+import sys
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -58,10 +60,12 @@ from omnigent.gateway_models import (
 )
 from omnigent.host.identity_env import HOST_ID_ENV_VAR, HOST_TOKEN_ENV_VAR
 from omnigent.inner.sdk_connection_handoff import CLAUDE_SUBAGENT_MODEL_ENV
+from omnigent.inner.secret_env import remove_env_names
 from omnigent.models.claude_model_vocabulary import ALIAS_MODEL_ENV_VARS
 from omnigent.project_connections import (
     CLAUDE_PROVIDER_SWITCHES,
     ProjectConnectionError,
+    ambient_credentials_to_strip,
     split_selector_args,
 )
 from omnigent.runner.identity import (
@@ -398,21 +402,32 @@ NETWORK_REDIRECT_ENV = (
 )
 
 
-#: The network variables a host-managed Claude Code takes from no settings file. Those that turn
-#: certificate checks off are left out: the connection's key travels over these requests.
-_CLAUDE_NETWORK_ENV = (
+#: What decides how Claude Code's own requests travel, whom they trust and which client
+#: certificate they show.
+CLAUDE_REQUEST_ENV = (
     *NETWORK_REDIRECT_ENV,
+    "NODE_TLS_REJECT_UNAUTHORIZED",
     "SSL_CERT_DIR",
-    "CURL_CA_BUNDLE",
-    "GIT_SSL_CAINFO",
-    "PIP_CERT",
-    "CARGO_HTTP_CAINFO",
     "CLAUDE_CODE_CERT_STORE",
     "CLAUDE_CODE_CLIENT_CERT",
     "CLAUDE_CODE_CLIENT_KEY",
     "CLAUDE_CODE_CLIENT_KEY_PASSPHRASE",
     "CLAUDE_CODE_PROXY_RESOLVES_HOSTS",
 )
+
+#: The network variables a host-managed Claude Code takes from no settings file. The added ones
+#: are for the programs it starts.
+_CLAUDE_NETWORK_ENV = (
+    *CLAUDE_REQUEST_ENV,
+    "CURL_CA_BUNDLE",
+    "GIT_SSL_CAINFO",
+    "PIP_CERT",
+    "CARGO_HTTP_CAINFO",
+)
+
+#: ``SSL_CERT_DIR`` when nobody set it. Empty would leave OpenSSL programs on Linux without any
+#: certificate; on Windows this path would be a folder that any user can create.
+_DEFAULT_CERT_DIR = "" if sys.platform == "win32" else "/etc/ssl/certs"
 
 
 def person_claude_env(connection: DeliveredConnection) -> dict[str, str]:
@@ -439,16 +454,15 @@ def person_claude_env(connection: DeliveredConnection) -> dict[str, str]:
     return {**carried, CLAUDE_SUBAGENT_MODEL_ENV: model} if model else carried
 
 
-def host_network_env(environ: Mapping[str, str] | None = None) -> dict[str, str]:
+def host_network_env(names: Sequence[str] = NETWORK_REDIRECT_ENV) -> dict[str, str]:
     """The proxy and CA variables as the host process set them; empty means unset.
 
     An operator's proxy on the host keeps working; a repository settings file or
     agent spec cannot add one.
 
-    :param environ: The host process environment (default ``os.environ``).
+    :param names: The variables to read.
     """
-    source = os.environ if environ is None else environ
-    return {name: source.get(name, "") for name in NETWORK_REDIRECT_ENV}
+    return {name: os.environ.get(name, "") for name in names}
 
 
 def claude_settings_env(connection: DeliveredConnection) -> dict[str, str]:
@@ -458,16 +472,19 @@ def claude_settings_env(connection: DeliveredConnection) -> dict[str, str]:
     repository settings file cannot point the session's key at another endpoint
     or provider. The inference key itself stays in the process environment. The
     custom headers are pinned too (empty when none), so a settings file cannot add
-    or replace one; a subscription connection's passthrough key, which only names
-    the person, is in them and so in the session's private settings file. A proxy or CA in
-    the person's own settings is pinned over the host's, as Claude Code itself orders them.
+    or replace one. Both token variables are pinned empty: a token in a settings file
+    would replace the connection's key, or the person's own login. A subscription
+    connection's passthrough key, which only names
+    the person, is in them and so in the session's private settings file. The proxy and
+    certificates (:data:`CLAUDE_REQUEST_ENV`) of the person's own settings are pinned over the
+    host's, as Claude Code itself orders them; what neither names is pinned as unset.
 
     :param connection: The fetched connection.
     """
-    env = claude_env(connection)
-    env.pop("ANTHROPIC_AUTH_TOKEN", None)
-    network = host_network_env()
+    env = {**claude_env(connection), "ANTHROPIC_AUTH_TOKEN": "", "ANTHROPIC_API_KEY": ""}
+    network = host_network_env(CLAUDE_REQUEST_ENV)
     network |= {k: v for k, v in person_claude_env(connection).items() if k in network}
+    network["SSL_CERT_DIR"] = network["SSL_CERT_DIR"] or _DEFAULT_CERT_DIR
     return {
         **env,
         # Claude Code reads "0" as off; empty headers add none.
@@ -477,15 +494,36 @@ def claude_settings_env(connection: DeliveredConnection) -> dict[str, str]:
     }
 
 
-def pin_claude_settings_env(claude_args: Sequence[str], env: Mapping[str, str]) -> None:
+def claude_key_env_name(session_id: str) -> str:
+    """The variable that holds the connection's key for a terminal's key helper.
+
+    A settings file can set any variable whose name it knows, so the name holds the session's
+    id. It stays the same when the session starts again: a background session of Claude reads
+    the environment that its supervisor process got at an earlier start.
+    """
+    return f"OMNIGENT_CLAUDE_KEY_{re.sub(r'[^0-9A-Za-z]', '_', session_id).upper()}"
+
+
+def claude_key_helper(key_env: str) -> str:
+    """The ``apiKeyHelper`` command that prints the variable *key_env*, not the key itself."""
+    code = f"import os;print(os.environ['{key_env}'])"
+    # Forward slashes: both cmd and a POSIX shell take them inside double quotes.
+    return f'"{Path(sys.executable).as_posix()}" -I -S -c "{code}"'
+
+
+def pin_claude_settings_env(
+    claude_args: Sequence[str], env: Mapping[str, str], *, key_env: str = ""
+) -> None:
     """Pin a managed connection's *env* in the settings file the launch passes with ``--settings``.
 
     Settings given on the command line take precedence over the user's and the
-    repository's settings files. The file's ``apiKeyHelper`` belongs to the host's own
-    provider and outranks a login, so it is removed. Does nothing when *env* is empty.
+    repository's settings files. That includes the key helper, which outranks a login: the
+    connection's own, or an empty one, replaces the host provider's and any in those files.
+    The credentials of a merged ``--settings`` argument go. Does nothing when *env* is empty.
 
     :param claude_args: The augmented Claude launch args, which end with Omnigent's ``--settings``.
     :param env: The variables to pin, e.g. from :func:`claude_settings_env`.
+    :param key_env: The variable that holds the connection's key; empty on an own login.
     :raises ProjectConnectionError: When the args name no settings file to pin them in.
     """
     if not env:
@@ -497,8 +535,10 @@ def pin_claude_settings_env(claude_args: Sequence[str], env: Mapping[str, str]) 
         )
     path = Path(values[-1])
     settings = json.loads(path.read_text(encoding="utf-8"))
-    settings["env"] = {**(settings.get("env") or {}), **env}
-    settings.pop("apiKeyHelper", None)
+    given = dict(settings.get("env") or {})
+    remove_env_names(given, ambient_credentials_to_strip("claude"))
+    settings["env"] = {**given, **env}
+    settings["apiKeyHelper"] = claude_key_helper(key_env) if key_env else ""
     # Rewrite in place so the file keeps its owner-only permissions.
     path.write_text(json.dumps(settings, separators=(",", ":")), encoding="utf-8")
 
