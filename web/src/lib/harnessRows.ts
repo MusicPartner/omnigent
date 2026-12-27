@@ -3,6 +3,7 @@ import type { Host } from "@/hooks/useHosts";
 import { isAcpHarnessAgent } from "@/lib/agentGrouping";
 import { BRAIN_HARNESS_LABELS, capitalizeAgentName } from "@/lib/agentLabels";
 import { harnessFamily } from "@/lib/forkHarness";
+import { FORK_HARNESS_NAMES } from "@/lib/forkHarnessNames";
 import { nativeCodingAgentForHarness } from "@/lib/nativeCodingAgents";
 
 const ACP_PREFIX = "acp:";
@@ -134,9 +135,11 @@ export function agentHarnessName(
   harness: string,
   labels: Readonly<Record<string, string>>,
 ): string {
+  const forkNames: Readonly<Record<string, string>> = FORK_HARNESS_NAMES;
   return (
     nativeCodingAgentForHarness(harness)?.displayName ??
     labels[harness] ??
+    forkNames[harness] ??
     (harness.startsWith(ACP_PREFIX)
       ? capitalizeAgentName(harness.slice(ACP_PREFIX.length))
       : harness)
