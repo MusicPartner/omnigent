@@ -24,13 +24,19 @@ from omnigent.project_connections import (
     PROJECT_CONNECTION_NOTE_LABEL_KEY,
     ProjectConnectionError,
     connection_for_new_session,
+    connection_owner,
     connections_enabled_in,
+    connections_from_config,
+    harness_family,
     inherited_project_id,
     namespaced_harness,
     project_required_in,
+    require_applicable_connection,
     require_project_if_configured,
+    session_project_id,
+    split_routing_label,
+    without_enforced_connection,
 )
-from omnigent.server.feature_flags import deployment_gate_enabled
 
 _logger = logging.getLogger(__name__)
 
@@ -154,6 +160,54 @@ def apply_upload_connection(metadata: Any, conversation_store: Any) -> Any:
     return metadata.model_copy(update={"labels": {**metadata.labels, **labels}})
 
 
+def refuse_replaced_agent(
+    app_state: Any, conversation_store: Any, conversation: Any, spec: Any
+) -> None:
+    """Refuse a new bundle for a session's agent that leaves the project's connection.
+
+    Other sessions of the agent, and its sub-agents, are checked when they start. Blocking.
+
+    :param app_state: The server's ``app.state``.
+    :param conversation: The session whose agent is replaced.
+    :param spec: The new bundle's validated spec.
+    :raises ProjectConnectionError: When the new harness cannot use the session's connection,
+        or needs one that the project enforces and the session does not have.
+    """
+    if not connections_enabled_in(app_state):
+        return
+    from omnigent.models.model_catalog import spec_harness
+    from omnigent.runtime.workflow import _find_spec_by_name
+
+    if conversation.sub_agent_name:
+        spec = _find_spec_by_name(spec, conversation.sub_agent_name)
+        if spec is None:
+            return  # nothing left that the session could start
+    harness = namespaced_harness(
+        conversation.harness_override or spec_harness(spec), spec.executor
+    )
+    family = harness_family(harness)
+    routed, _ = split_routing_label(conversation.labels.get(PROJECT_CONNECTION_LABEL_KEY))
+    if routed is not None:
+        if family != routed:
+            raise ProjectConnectionError(
+                f"This session uses its project's {routed} connection, which the new agent's "
+                f"harness {harness} cannot use. Start a new session with that agent instead. The "
+                "agent was not replaced."
+            )
+        return
+    project_id = session_project_id(conversation_store, conversation)
+    owner = connection_owner(conversation_store, conversation)
+    project = app_state.project_store.get(project_id, user_id=owner) if project_id else None
+    if project is None or spec.executor.auth is not None:
+        return
+    require_applicable_connection(
+        project_config=project.config, harness=harness, executor_auth=None, launch_args=None
+    )
+    binding = connections_from_config(project.config).get(family or "")
+    if binding is not None and binding.enforce:
+        raise without_enforced_connection(binding.family)
+
+
 def wrap_persist_uploaded_agent(original: Any, _module: Any) -> Any:
     """Apply the connection before a session is persisted for a reused uploaded agent."""
 
@@ -190,7 +244,8 @@ def wrap_persist_stored_bundle(original: Any, module: Any) -> Any:
 def wrap_scheduled_launch_options(original: Any, module: Any) -> Any:
     """Apply the task's project connection to a scheduled run's labels.
 
-    A run whose connection cannot apply fails with ``project_connection_refused``.
+    A run whose connection cannot apply fails with ``project_connection_refused``, and so
+    does one that cannot find out whether the feature is on.
     """
 
     @functools.wraps(original)
@@ -200,9 +255,15 @@ def wrap_scheduled_launch_options(original: Any, module: Any) -> Any:
         launch_args, labels = await original(
             deps, task, harness=harness, executor=executor, **kwargs
         )
-        if not deployment_gate_enabled(
-            lambda: connections_enabled_in(deps.app_state), "project_connections"
-        ):
+        try:
+            enabled = connections_enabled_in(deps.app_state)
+        except Exception as exc:
+            raise module._CannotLaunchScheduledFire(
+                "Omnigent could not read whether project connections are on, so the run was not "
+                "started: its project may enforce one.",
+                error_code="project_connection_refused",
+            ) from exc
+        if not enabled:
             return launch_args, labels
         try:
             routing = await scheduled_connection(

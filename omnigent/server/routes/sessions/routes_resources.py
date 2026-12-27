@@ -34,7 +34,12 @@ from fastapi import (
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from omnigent._fork.windows_browse_path import normalize_windows_browse_path, runner_segment_prefix
+from omnigent._fork.windows_browse_path import (
+    normalize_windows_browse_path,
+    runner_segment_prefix,
+    workspace_holds,
+    workspace_root,
+)
 from omnigent.debug_logging import StageTimings, debug_event
 from omnigent.entities import (
     Conversation,
@@ -1766,17 +1771,17 @@ def register_resources_routes(
         # The displayed session reads its own workspace with ``scope=workspace``,
         # so a member rooted at the same or an enclosing directory never serves it.
         # A "/" workspace holds every path.
-        source_root = source_workspace.rstrip("/")
-        if not source_root.startswith("/") or absolute_path.startswith(f"{source_root}/"):
+        source_root = workspace_root(source_workspace)
+        if not source_root or workspace_holds(source_root, absolute_path):
             return None
         match: tuple[str, str] | None = None
         matched_root_length = -1
         for member in family:
             # A "/" workspace would hold every host path, so it never matches.
-            root = (member.workspace or "").rstrip("/")
-            if member.id == source.id or not root.startswith("/"):
+            root = workspace_root(member.workspace)
+            if member.id == source.id or not root:
                 continue
-            if not absolute_path.startswith(f"{root}/") or len(root) <= matched_root_length:
+            if not workspace_holds(root, absolute_path) or len(root) <= matched_root_length:
                 continue
             # The reply cites a path on the displayed session's host; a member on
             # another host may record the same path for different files, and its

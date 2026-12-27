@@ -34,6 +34,7 @@ from omnigent.inner.sdk_connection_handoff import (
     wrap_build_codex_executor,
 )
 from omnigent.project_connections import (
+    ENFORCED_FAMILIES_LABEL_KEY,
     MANAGED_CONNECTION_LABEL_KEY,
     PROJECT_CONNECTION_LABEL_KEY,
     ProjectConnectionError,
@@ -98,8 +99,6 @@ async def test_a_routed_session_gets_the_provider_handoff_on_every_spawn() -> No
         route = provider_from_env(env)
         assert route is not None and route_model(route, None) == "gateway-model"
         assert env[KEY_ENV] == KEY
-    # Another harness of the session never gets the key.
-    assert harness_env("s1", "claude-sdk") == {}
 
 
 @pytest.mark.parametrize(
@@ -401,9 +400,53 @@ async def test_a_native_session_is_not_fetched_and_gets_no_sdk_handoff() -> None
 
     await prepare("s1", "claude-native", fetch=never)
     assert harness_env("s1", "claude-native", {}) == {}
-    # A routed Claude session never gets Copilot's or Codex's handoff.
-    assert harness_env("s1", "codex", {}) == {}
-    assert harness_env("s1", "copilot", {}) == {}
+
+
+@pytest.mark.parametrize(
+    ("family", "harness"),
+    [
+        ("copilot", "claude-sdk"),
+        ("claude", "codex"),
+        ("claude", "copilot"),
+        ("claude", "acp"),
+        ("codex", "pi"),
+    ],
+)
+async def test_a_routed_session_does_not_start_on_a_harness_its_connection_cannot_serve(
+    family: str, harness: str
+) -> None:
+    """Its agent was changed after the session was created."""
+    note_session_labels("s1", routed_labels(f"{family}+isolated", CID))
+    await prepare("s1", harness, fetch=_fetch_ok)
+    with pytest.raises(ProjectConnectionError, match=f"uses its project's {family} connection"):
+        harness_env("s1", harness, {})
+
+
+@pytest.mark.parametrize(
+    ("enforced", "harness", "executor", "refused"),
+    [
+        ("claude", "claude-sdk", {}, True),
+        ("claude,codex", "codex", {}, True),
+        ("copilot", "acp:copilot-cli", {}, True),
+        # An ACP agent without a connection of its own could run any model.
+        ("claude", "acp:other", {}, True),
+        ("claude", "codex", {}, False),
+        ("claude", "claude-native", {}, False),
+        ("", "claude-sdk", {}, False),
+        ("unknown", "claude-sdk", {}, False),
+        ("claude", "claude-sdk", {"auth": ApiKeyAuth(api_key="sk-agent")}, False),
+    ],
+)
+@pytest.mark.usefixtures("host_config")
+def test_a_session_without_the_connection_does_not_start_where_it_is_enforced(
+    enforced: str, harness: str, executor: dict[str, Any], refused: bool
+) -> None:
+    note_session_labels("s1", {ENFORCED_FAMILIES_LABEL_KEY: enforced})
+    if refused:
+        with pytest.raises(ProjectConnectionError, match="would run on the host's own login"):
+            _compose(harness, executor)
+    else:
+        assert _compose(harness, executor) == BUILT
 
 
 TEAM_KEY = "sk-team-1234567890"

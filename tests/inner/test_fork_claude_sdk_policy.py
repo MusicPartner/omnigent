@@ -28,8 +28,8 @@ from tests.server.integration.mock_llm_server import (
 
 MODEL = "claude-sonnet-5-6"
 ALLOWED = "mcp__notes__allowed"
-# An Omnigent tool, under the name Claude gives it.
-OWN, OWN_FULL = "notes.ping", "mcp__omnigent__notes_ping"
+# An Omnigent tool, under the name Claude gives it: one "_" per UTF-16 unit.
+OWN, OWN_FULL = "notes.ping\U0001f600", "mcp__omnigent__notes_ping__"
 
 # A person's own stdio MCP server with one tool per policy verdict.
 NOTES_SERVER = """

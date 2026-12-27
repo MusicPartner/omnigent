@@ -120,7 +120,7 @@ if (/(ForkSession|WorkflowSession)Dialog\.test\.tsx$/.test(expect.getState().tes
           return mode === "default" ? [] : ["--permission-mode", mode];
         }, [mode, touched.permission, remembered]);
         const named = fork.useClaudeArgs(...args);
-        return upstreamLaunchArgs ? upstream : named;
+        return upstreamLaunchArgs ? { args: upstream, shown: mode } : named;
       },
     };
   });

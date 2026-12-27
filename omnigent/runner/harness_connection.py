@@ -43,12 +43,17 @@ from omnigent.inner.copilot_provider import copilot_route, provider_handoff_env,
 from omnigent.inner.sdk_connection_handoff import handoff_env
 from omnigent.model_routes import PreparedRoute, RouteRequest, sign_in_adapter
 from omnigent.project_connections import (
+    ENFORCED_FAMILIES_LABEL_KEY,
+    FAMILIES,
     MANAGED_CONNECTION_LABEL_KEY,
     PROJECT_CONNECTION_LABEL_KEY,
     ProjectConnectionError,
     ambient_credentials_to_strip,
+    harness_family,
     host_configuration_ended,
+    namespaced_harness,
     split_routing_label,
+    without_enforced_connection,
 )
 from omnigent.runner.managed_connection_delivery import (
     NETWORK_REDIRECT_ENV,
@@ -363,6 +368,33 @@ def wrap_copilot_provider(
     return provider
 
 
+def _refuse_own_login(request: LaunchRequest, routed: str | None) -> None:
+    """Refuse a spawn that would leave its project's connection for the host's own login.
+
+    An agent's harness can change after its session was created, and a project can start to
+    enforce a connection later.
+
+    :param routed: The family of the session's connection, which the harness does not run.
+    :raises ProjectConnectionError: For a session with a connection, or in a project that
+        enforces one for this harness.
+    """
+    if routed is not None:
+        raise ProjectConnectionError(
+            f"This session uses its project's {routed} connection, which its agent's harness "
+            f"{request.requested_harness} cannot use, so it would run on the host's own login. "
+            "Start a new session with this agent instead. The session was not started."
+        )
+    stamped = (request.labels or {}).get(ENFORCED_FAMILIES_LABEL_KEY, "").split(",")
+    enforced = [family for family in FAMILIES if family in stamped]
+    executor = getattr(request.spec, "executor", None)
+    if not enforced or getattr(executor, "auth", None) is not None:
+        return
+    family = harness_family(namespaced_harness(request.requested_harness, executor))
+    # As at creation: an ACP agent without a connection of its own could run any model.
+    if family in enforced or (family is None and request.harness == "acp"):
+        raise without_enforced_connection(family or enforced[0])
+
+
 def spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
     """The connection handoff for a routed session's harness spawn; ``None`` when unrouted.
 
@@ -370,11 +402,15 @@ def spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
 
     Only the host operator's proxy and CA settings may reach a managed session.
 
-    :raises ProjectConnectionError: When the session is routed but has no key, or names
-        model access that an enforced connection or its harness does not allow.
+    :raises ProjectConnectionError: When the session is routed but has no key, names
+        model access that an enforced connection or its harness does not allow, or would
+        run on the host's own login instead.
     """
+    if request.harness.endswith("-native"):
+        return None  # its own launch checks the connection
     routed = _routing(request.labels)
     if routed is None or not _runs_family(routed[0], request.harness):
+        _refuse_own_login(request, routed[0] if routed else None)
         return None
     family, connection_id = routed
     enforced = _managed(request.route, family, connection_id).enforced

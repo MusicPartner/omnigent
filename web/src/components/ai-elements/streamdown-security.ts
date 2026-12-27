@@ -3,7 +3,11 @@ import { createMathPlugin } from "@streamdown/math";
 import { mermaid } from "./mermaidPlugin";
 import { defaultRehypePlugins, type LinkSafetyConfig, type StreamdownProps } from "streamdown";
 import { lazyCodePlugin } from "./lazyCodePlugin";
-import { isWindowsAbsolutePath } from "@/lib/windowsPathLinks";
+import {
+  isWindowsAbsolutePath,
+  shieldDriveImageSrc,
+  unshieldDrivePath,
+} from "@/lib/windowsPathLinks";
 
 type StreamdownRehypePlugins = NonNullable<StreamdownProps["rehypePlugins"]>;
 type StreamdownRehypePlugin = StreamdownRehypePlugins[number];
@@ -401,6 +405,17 @@ function restoreGitHubAttachments() {
   };
 }
 
+/** Keeps the drive of a Windows image path through sanitize; {@link parkWorkspaceImages} restores it. */
+function shieldDriveImages() {
+  return (tree: HastElement) => {
+    visitElements(tree, (node) => {
+      const src = node.properties?.src;
+      if (node.tagName !== "img" || typeof src !== "string") return;
+      node.properties = { ...node.properties, src: shieldDriveImageSrc(src) };
+    });
+  };
+}
+
 /** Preserve local image paths for authenticated rendering, never as browser URLs. */
 function parkWorkspaceImages() {
   return (tree: HastElement) => {
@@ -409,11 +424,13 @@ function parkWorkspaceImages() {
       if (node.tagName !== "img" || typeof src !== "string" || !src) return;
       let path: string;
       try {
-        path = decodeURIComponent(src);
+        path = unshieldDrivePath(decodeURIComponent(src));
       } catch {
         return;
       }
-      if (/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(path.trim()) || /[?#\\]/.test(path)) return;
+      const external =
+        !isWindowsAbsolutePath(path) && /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(path.trim());
+      if (external || /[?#\\]/.test(path)) return;
       const { alt, title } = node.properties ?? {};
       node.tagName = PARKED_WORKSPACE_IMAGE_TAG;
       node.properties = {
@@ -502,6 +519,7 @@ function createStreamdownRehypePlugins(
     if (key === "sanitize") {
       sawSanitize = true;
       if (markFileLinks) plugins.push(rewriteFileUriLinks);
+      if (allowWorkspaceImages) plugins.push(shieldDriveImages);
       plugins.push(...withOmnigentSessionLinks(plugin));
       continue;
     }
