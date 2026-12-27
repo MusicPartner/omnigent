@@ -306,6 +306,23 @@ def wrap_upgrade_callback(module: Any, original: Callable[..., Any]) -> Callable
     return upgrade
 
 
+def stop_hosts(module: Any, *, force: bool) -> None:
+    """Stop the hosts of other servers too: they run from the folder the MSI replaces.
+
+    :raises click.ClickException: When a host does not exit; the installer is not started.
+    """
+    for record in module._list_daemon_records():
+        if not module._pid_is_recorded_daemon(record):
+            continue
+        module._record_daemon_stop_requested(record, reason="upgrade", force=force)
+        module._terminate_daemon(record, force=force)
+        target = f" --server {record.server_url}" if record.server_url else ""
+        module.click.echo(
+            f"Stopped the host for {module._host_display_url(record.target)}. Start it again "
+            f"after the update: {module.cli_invocation()} host{target}"
+        )
+
+
 def run_msi_upgrade(module: Any, *, check_only: bool, force: bool, dry_run: bool) -> None:
     """Check ``latest.json``; unless only checking, download, verify and start the MSI."""
     click = module.click
@@ -334,6 +351,7 @@ def run_msi_upgrade(module: Any, *, check_only: bool, force: bool, dry_run: bool
             "Warning: the installer is not signature-checked; its SHA-256 matched latest.json."
         )
     module._drain_and_stop_local_server(force=force)
+    stop_hosts(module, force=force)
     launch_installer(path)
     click.echo(
         f"Started the Omnigent {manifest.version} installer. Finish it to complete the upgrade; "

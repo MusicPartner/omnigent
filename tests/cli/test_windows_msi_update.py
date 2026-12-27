@@ -229,6 +229,7 @@ def _cli_module(echoes: list[str]) -> SimpleNamespace:
         IS_WINDOWS=True,
         click=click,
         _drain_and_stop_local_server=lambda force: echoes.append(f"drain force={force}"),
+        _list_daemon_records=list,
     )
 
 
@@ -267,6 +268,57 @@ def test_upgrade_starts_the_verified_msi(monkeypatch: pytest.MonkeyPatch, tmp_pa
     assert launched == [tmp_path / "verified.msi"]
     assert "drain force=True" in echoes
     assert any("not signature-checked" in line for line in echoes)
+
+
+def _running_host(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[str]:
+    """One host of a central server and one stale record; returns what happens, in order."""
+    from omnigent import cli
+
+    def record(pid: int, server: str) -> cli._HostDaemonRecord:
+        return cli._HostDaemonRecord(
+            pid=pid, target=server, mode="server", server_url=server, log_path="", started_at=1
+        )
+
+    events: list[str] = []
+    records = [record(11, "https://server.example.com"), record(12, "https://old.example.com")]
+    _msi_install(monkeypatch, "0.24.0+win.20261202")
+    monkeypatch.setattr(msi, "download_folder", lambda version: tmp_path)
+    monkeypatch.setattr(msi, "download_msi", lambda base, manifest, dest: dest / "verified.msi")
+    monkeypatch.setattr(msi, "launch_installer", lambda path: events.append("installer"))
+    monkeypatch.setattr(cli, "_drain_and_stop_local_server", lambda force: None)
+    monkeypatch.setattr(cli, "_list_daemon_records", lambda: records)
+    monkeypatch.setattr(cli, "_pid_is_recorded_daemon", lambda record: record.pid == 11)
+    monkeypatch.setattr(cli, "_record_daemon_stop_requested", lambda record, **_options: None)
+    monkeypatch.setattr(
+        cli, "_terminate_daemon", lambda record, force: events.append(f"stop {record.pid}")
+    )
+    return events
+
+
+def test_the_hosts_of_other_servers_stop_before_the_installer_starts(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from omnigent import cli
+
+    events = _running_host(monkeypatch, tmp_path)
+    msi.run_msi_upgrade(cli, check_only=False, force=False, dry_run=False)
+    assert events == ["stop 11", "installer"]
+    assert "host --server https://server.example.com\n" in capsys.readouterr().out
+
+
+def test_a_host_that_does_not_stop_keeps_the_installer_from_starting(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from omnigent import cli
+
+    def stays(_record: object, *, force: bool) -> None:
+        raise cli.click.ClickException("did not exit; retry with --force.")
+
+    events = _running_host(monkeypatch, tmp_path)
+    monkeypatch.setattr(cli, "_terminate_daemon", stays)
+    with pytest.raises(cli.click.ClickException, match="did not exit"):
+        msi.run_msi_upgrade(cli, check_only=False, force=False, dry_run=False)
+    assert events == []
 
 
 def test_upgrade_check_only_exits_one_and_up_to_date_does_nothing(
