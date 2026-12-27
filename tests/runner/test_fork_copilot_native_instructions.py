@@ -119,7 +119,7 @@ async def test_a_comma_in_the_bridge_path_refuses_the_launch(
     tmp_path: Path,
 ) -> None:
     monkeypatch.setattr(bridge, "_BRIDGE_ROOT", tmp_path / "Last, First")
-    with pytest.raises(RuntimeError, match="splits COPILOT_CUSTOM_INSTRUCTIONS_DIRS at every"):
+    with pytest.raises(RuntimeError, match="the temp folder has a comma"):
         await start(agent_spec=_spec("Be brief."))
 
 
