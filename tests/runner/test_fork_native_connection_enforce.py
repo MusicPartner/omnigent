@@ -19,6 +19,7 @@ from omnigent._fork import (
     launch_notes,
     omnigent_server_names,
     project_connection_enforce,
+    project_connection_runner,
 )
 from omnigent.harnesses.claude_native import bridge as claude_bridge
 from omnigent.harnesses.codex_native import bridge as codex_bridge
@@ -46,6 +47,8 @@ ON = {"/v1/info": {"features": {"project_connections": True}}}
 OFF = {"/v1/info": {"features": {"project_connections": False}}}
 WITHOUT = "requires its {family} connection, and this session doesn't use it"
 UNREAD = "could not check the project's {family} connection"
+UNREAD_SESSION = "could not read it from the server"
+UNREADABLE = {f"/v1/sessions/{SESSION}": 503}
 
 
 @pytest.fixture(autouse=True)
@@ -53,6 +56,7 @@ def _runner(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
     monkeypatch.setenv("OMNIGENT_RUNNER_WORKSPACE", str(tmp_path))
     monkeypatch.setenv("RUNNER_SERVER_URL", "http://server.example.com")
     monkeypatch.setattr(orchestration, "_LAUNCH_CONFIG_FETCH_ATTEMPTS", 1)
+    monkeypatch.setattr(project_connection_runner, "_READ_AGAIN_AFTER_S", 0)
     yield
     project_connection_enforce._last_known.clear()
 
@@ -79,7 +83,8 @@ async def _start(
 ) -> list[str]:
     """Start *session* as far as its terminal; returns the server paths the runner read.
 
-    :param answers: What the server answers by path: a body, a status or an error.
+    :param answers: What the server answers by path: a body, a status or an error, or a list
+        with one of them for each request.
     :param envelope: Hand the session over with the start instead of letting the runner read it.
     :param asked: Receives the paths too, for a start that is refused.
     :param upstream: Run upstream's own launch, not a stand-in for it.
@@ -90,6 +95,8 @@ async def _start(
     def answer(request: httpx.Request) -> httpx.Response:
         read.append(request.url.path)
         body = bodies[request.url.path]
+        if isinstance(body, list):
+            body = body.pop(0)
         if isinstance(body, Exception):
             raise body
         return httpx.Response(body) if isinstance(body, int) else httpx.Response(200, json=body)
@@ -352,17 +359,44 @@ async def test_a_claude_session_that_cannot_be_read_does_not_fall_back_to_the_ho
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Upstream starts Claude with defaults then, which drops the session's connection too."""
-    unreadable = {f"/v1/sessions/{SESSION}": 503}
     for known in (None, "claude", ""):
         if known is not None:
             labels = {**_routed("claude"), ENFORCED_FAMILIES_LABEL_KEY: known}
             await _start("claude", monkeypatch, {"labels": labels}, envelope=True)
         if known == "":
-            await _start("claude", monkeypatch, {}, answers=unreadable)
+            await _start("claude", monkeypatch, {}, answers=UNREADABLE)
         else:
-            with pytest.raises(ProjectConnectionError, match=UNREAD.format(family="Claude")):
-                await _start("claude", monkeypatch, {}, answers=unreadable)
-        await _start("claude", monkeypatch, {}, answers={**unreadable, **OFF})
+            with pytest.raises(ProjectConnectionError, match=UNREAD_SESSION):
+                await _start("claude", monkeypatch, {}, answers=UNREADABLE)
+        await _start("claude", monkeypatch, {}, answers={**UNREADABLE, **OFF})
+
+
+@pytest.mark.parametrize("envelope", [True, False], ids=["envelope", "read"])
+@pytest.mark.parametrize("connected", [True, False])
+async def test_a_claude_session_in_no_project_starts_again_when_it_cannot_be_read(
+    connected: bool, envelope: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One that kept its connection, as after its project was deleted, would start without it."""
+    session = {"labels": _routed("claude") if connected else {}}
+    await _start("claude", monkeypatch, session, envelope=envelope)
+    if connected:
+        with pytest.raises(ProjectConnectionError, match=UNREAD_SESSION):
+            await _start("claude", monkeypatch, session, answers=UNREADABLE)
+    else:
+        await _start("claude", monkeypatch, session, answers=UNREADABLE)
+
+
+@pytest.mark.parametrize("failure", [404, 503, httpx.ReadTimeout("slow")], ids=str)
+async def test_a_claude_start_reads_its_session_a_second_time(
+    failure: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = f"/v1/sessions/{SESSION}"
+    read = await _start("claude", monkeypatch, {}, answers={path: [failure, {}]})
+    assert read == [path, path]
+    # What the second read finds counts.
+    enforcing = {path: [failure, FILED], **_project("claude")}
+    with pytest.raises(ProjectConnectionError, match=WITHOUT.format(family="Claude")):
+        await _start("claude", monkeypatch, {}, answers=enforcing)
 
 
 @pytest.mark.parametrize("family", FAMILIES)

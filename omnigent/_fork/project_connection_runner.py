@@ -29,6 +29,8 @@ _logger = logging.getLogger(__name__)
 _INFO_TIMEOUT_S = 5.0
 #: How long a turn waits for the project's rule when an earlier one is known.
 _NEW_RULE_TIMEOUT_S = 10.0
+#: The pause before a Claude start reads its session a second time.
+_READ_AGAIN_AFTER_S = 0.5
 
 
 async def _server_features(server_client: httpx.AsyncClient | None) -> dict[str, Any] | None:
@@ -157,7 +159,12 @@ class _SessionReader:
 
 
 def wrap_load_legacy_claude_launch_metadata(original: Any, _module: Any) -> Any:
-    """Check a Claude start read without an envelope, and drop routing the server has off."""
+    """Check a Claude start read without an envelope, and drop routing the server has off.
+
+    A start reads its session a second time when the first read fails: upstream reads it once.
+    """
+    import asyncio
+
     from omnigent._fork.project_connection_enforce import check_read_session, starting
 
     @functools.wraps(original)
@@ -167,6 +174,9 @@ def wrap_load_legacy_claude_launch_metadata(original: Any, _module: Any) -> Any:
             return start.claude_metadata  # the start runs on what was checked
         reader = _SessionReader(server_client)
         metadata = await original(reader, session_id, *args, **kwargs)
+        if start is not None and reader.session is None:
+            await asyncio.sleep(_READ_AGAIN_AFTER_S)
+            metadata = await original(reader, session_id, *args, **kwargs)
         await check_read_session(session_id, reader.session, server_client)
         if not metadata.plan.routing or not await server_says_connections_off(server_client):
             return metadata

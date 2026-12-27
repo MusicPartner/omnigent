@@ -156,10 +156,13 @@ def wrap_message_to_runner(original: Any, _module: Any) -> Any:
 def unread_project(family: str | None = None) -> ProjectConnectionError:
     """The refusal of a start that could not find out whether the project enforces."""
     which = f"{FAMILY_LABELS[family]} connection" if family else "connections"
+    return _not_started(f"check the project's {which}")
+
+
+def _not_started(could_not: str) -> ProjectConnectionError:
     return ProjectConnectionError(
-        "The session was not started: Omnigent could not check the project's "
-        f"{which}. Check that the host can reach the server, then "
-        "start the session again."
+        f"The session was not started: Omnigent could not {could_not}. Check that the host can "
+        "reach the server, then start the session again."
     )
 
 
@@ -277,6 +280,17 @@ def _check(
         raise
 
 
+def _remember_no_project(family: str, session_id: str, session: Mapping[str, Any]) -> None:
+    """Nothing is enforced for *session*, so a later start goes on when it cannot be read.
+
+    Not for a session that kept its connection: such a start would run without it.
+    """
+    if is_routed(session.get("labels")):
+        _last_known.pop((session_id, family), None)
+    else:
+        _last_known[session_id, family] = False
+
+
 async def check_session(
     family: str, session_id: str, session: Mapping[str, Any], server_client: httpx.AsyncClient
 ) -> None:
@@ -287,6 +301,7 @@ async def check_session(
     :raises ProjectConnectionError: When the start would leave an enforced connection.
     """
     if not (session.get("project_id") or session.get("parent_session_id")):
+        _remember_no_project(family, session_id, session)
         return
     args = session.get("terminal_launch_args") or []
     routed = is_routed_for(family, session.get("labels") or {})
@@ -314,7 +329,7 @@ async def check_read_session(
         await check_session(start.family, session_id, session, server_client)
     elif _last_known.get((session_id, start.family)) is not False:
         if await server_may_have_connections(server_client):
-            raise unread_project(start.family)
+            raise _not_started("read it from the server")
 
 
 def wrap_native_launch(family: str, original: Any, module: Any) -> Any:
@@ -333,8 +348,8 @@ def wrap_native_launch(family: str, original: Any, module: Any) -> Any:
                     None if stamped == ENFORCED_FAMILIES_UNREAD else family in stamped.split(",")
                 )
                 _check(family, ctx.session_id, session, enforced)
-            else:  # the session left its project, or the server has the feature off
-                _last_known.pop((ctx.session_id, family), None)
+            else:  # the session is in no project, or the server has the feature off
+                _remember_no_project(family, ctx.session_id, session)
         start = _Start(family)
         token = starting.set(start)
         try:
