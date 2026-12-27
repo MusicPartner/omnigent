@@ -6,6 +6,7 @@ import dataclasses
 import inspect
 import json
 import logging
+import os
 from collections.abc import Iterable
 from pathlib import Path
 from types import SimpleNamespace
@@ -16,7 +17,8 @@ import pytest
 from omnigent._fork import project_connection_native
 from omnigent._fork.project_connection_native import ClaudeLaunchPlan, CodexLaunchPlan
 from omnigent.gateway_models import AUTH_SUBSCRIPTION, AUTH_VIRTUAL_KEY
-from omnigent.harnesses.claude_native import bridge
+from omnigent.harnesses.claude_native import bridge, status_file
+from omnigent.harnesses.claude_native import main as claude_main
 from omnigent.harnesses.claude_native.main import native_claude_auth_env_unset
 from omnigent.harnesses.codex_native.app_server import (
     NativeCodexLaunch,
@@ -659,3 +661,53 @@ async def test_a_later_model_pick_uses_the_connections_names(
     env = bridge.read_model_env(bridge_dir)
     assert claude_model_command_arg("gw/claude-sonnet-team", env) is None
     assert claude_model_command_arg("claude-sonnet-team", env) in CLAUDE_MODEL_ALIASES
+
+
+_SESSION_ID = "02857840-6362-408f-b41f-309e396ed7c6"
+
+
+def _transcript(config_dir: Path, *turns: str, written: int) -> Path:
+    path = config_dir / "projects" / "D--work" / f"{_SESSION_ID}.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    records = [
+        {"type": "user", "uuid": turn, "sessionId": _SESSION_ID, "message": {"content": turn}}
+        for turn in turns
+    ]
+    path.write_text("".join(json.dumps(record) + "\n" for record in records), encoding="utf-8")
+    os.utime(path, (written, written))
+    return path
+
+
+def test_a_fork_clones_the_private_transcript_not_the_copy_a_resume_left(
+    bridge_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host = tmp_path / "host-claude"
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(host))
+    stale = _transcript(host, "first", written=1_000_000_000)
+    _transcript(bridge_dir / "claude-config", "first", "later", written=2_000_000_000)
+
+    clone = claude_main._clone_claude_transcript(
+        source_external_session_id=_SESSION_ID,
+        target_external_session_id="ca414b0e-6362-408f-b41f-309e396ed7c6",
+        clone_workspace=tmp_path,
+    )
+
+    assert clone is not None
+    assert "later" in clone.read_text(encoding="utf-8")
+    # Only the clone reads private folders: a CLI redirect would move one away.
+    assert claude_main._find_claude_transcript(_SESSION_ID) == stale
+
+
+def test_a_background_job_in_a_private_folder_holds_its_session(
+    bridge_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "host-claude"))
+    pid = os.getppid()
+    record = bridge_dir / "claude-config" / "sessions" / f"{pid}.json"
+    record.parent.mkdir(parents=True)
+    record.write_text(json.dumps({"kind": "bg", "sessionId": _SESSION_ID}), encoding="utf-8")
+
+    holder = status_file.find_background_holder(_SESSION_ID)
+
+    assert holder is not None and holder.pid == pid
+    assert claude_main._claude_resume_session_id(_SESSION_ID, session_id="conv_1") != _SESSION_ID

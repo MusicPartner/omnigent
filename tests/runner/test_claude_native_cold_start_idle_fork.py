@@ -29,6 +29,7 @@ from omnigent.runner.resource_registry import (
 )
 from tests._helpers.polling import poll_until_async
 from tests.runner.conftest import _drain_session_event_queue
+from tests.runner.helpers import make_test_terminal_instance
 from tests.runner.test_claude_lifecycle_telemetry import (  # noqa: F401
     _SESSION,
     _Launch,
@@ -221,6 +222,37 @@ async def test_a_finished_turn_is_not_running_again_while_claude_still_says_busy
     claude.report("busy")
     await claude.tick()
     assert claude.statuses == ["running", "running"]
+
+
+async def test_a_redraw_after_stop_in_a_private_claude_folder_does_not_show_running(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A managed connection's Claude writes its status file in the terminal's own folder."""
+    monkeypatch.setattr(turn_end, "REPLAY_RECHECK_SECONDS", 0.01)
+    private = tmp_path / "claude-config"
+    instance = make_test_terminal_instance("claude", "main", tmp_path)
+    instance.env["CLAUDE_CONFIG_DIR"] = str(private)
+    tick, statuses, registry, _runner_file = await _observe_native_with_real_poller(
+        tmp_path, monkeypatch, _SESSION, instance=instance
+    )
+    redraw = instance.start_idle_watcher_thread.call_args.kwargs["on_activity"]
+    status_file = private / "sessions" / "123.json"
+    status_file.parent.mkdir(parents=True)
+    claude = _WorkingClaude(tick, statuses, status_file)
+    claude.record(_PROMPT)
+    claude.hook("UserPromptSubmit")
+    claude.report("busy")
+    await claude.tick()
+    assert statuses == ["running"]
+
+    claude.stop(registry)
+    claude.report("idle")
+    await claude.tick()
+    redraw()
+    await asyncio.sleep(0.05)  # custom-lint: disable=sleep-then-assert -- suppressed edge
+
+    assert statuses == ["running"]
+    assert not registry.session_turn_is_active(_SESSION)
 
 
 def _tool_still_runs(claude: _WorkingClaude, registry: SessionResourceRegistry) -> None:
