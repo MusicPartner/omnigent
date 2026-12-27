@@ -28,8 +28,10 @@ import httpx
 import pytest
 
 from omnigent._fork.codex_native_outage import UNAVAILABLE_REASON
+from omnigent.errors import OmnigentError
 from omnigent.harnesses.claude_native import bridge as claude_bridge
 from omnigent.harnesses.codex_native import app_server, bridge
+from omnigent.runner.native.orchestration import _native_terminal_start_error_payload
 from tests._helpers.mcp_disabled_servers import isolate_codex_system_layers
 from tests.harnesses.codex_native.app_server._support import _test_app_server
 
@@ -435,7 +437,7 @@ async def test_a_codex_that_does_not_take_the_check_is_reported(
     server = await terminal.start(terminal.policies.url)
     server.listen_url = "ws://127.0.0.1:1"
 
-    with pytest.raises(RuntimeError, match=r"policy hook .*config\.toml:2:4"):
+    with pytest.raises(RuntimeError, match=r"config\.toml:2:4"):
         await server._trust_policy_hooks(client=_client(server, terminal, None))
     with pytest.raises(RuntimeError, match="policy hook"):
         await server._trust_policy_hooks(client=_client(server, terminal, "sha256:a", "sha256:b"))
@@ -456,5 +458,9 @@ async def test_a_terminal_without_its_check_does_not_start(
         degrade()
         assert "config.toml:2:4" in server.policy_hook_disabled_reason
     else:
-        with pytest.raises(RuntimeError, match=r"was not started .*config\.toml:2:4"):
+        with pytest.raises(OmnigentError) as refused:
             degrade()
+        shown = _native_terminal_start_error_payload(refused.value, "Codex", session_id=SESSION)
+        assert "policies could not check its tool calls" in shown["message"][:200]
+        assert "start the session again: config.toml:2:4" in shown["message"][:200]
+        assert "runner log" not in shown["message"]

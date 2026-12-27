@@ -211,11 +211,8 @@ def _verify_the_check(
         if len(found) < len(_EVENTS):
             from omnigent.inner.codex_sdk_policy_hook import codex_config_errors
 
-            errors = codex_config_errors(listed) or "none"
-            raise RuntimeError(
-                "Codex did not load the Omnigent policy hook of its arguments. "
-                f"Its configuration errors: {errors}"
-            )
+            errors = codex_config_errors(listed)
+            raise RuntimeError(errors or "Codex did not load the Omnigent policy hook")
         return [h for h in found if h.get("trustStatus") not in module._TRUSTED_HOOK_STATUSES]
 
     @functools.wraps(original)
@@ -255,8 +252,14 @@ def _refuse_an_unchecked_start(
     def _disable_policy_hook(self: Any, reason: str) -> None:
         # A broken configuration, also one in the repository, would switch the check off.
         if self.ap_server_url and self.session_id:
-            raise RuntimeError(
-                f"Codex was not started because policies could not check its tool calls. {reason}"
+            from omnigent.errors import ErrorCode, OmnigentError
+
+            # The chat keeps the first 256 characters, so the cause must come early.
+            cause = reason.removeprefix("Codex policy hook could not be trusted: ")
+            raise OmnigentError(
+                "Codex was not started, because policies could not check its tool calls. "
+                f"Correct this, then start the session again: {cause}",
+                code=ErrorCode.HARNESS_NOT_CONFIGURED,
             )
         original(self, reason)
 
