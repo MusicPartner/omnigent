@@ -130,8 +130,15 @@ def _brings_hooks(path: Path) -> bool:
 
 def may_switch_off(path: Path) -> bool:
     """Whether a settings file switches hooks off, or is damaged."""
+    return switches_off(path) is not False
+
+
+def switches_off(path: Path) -> bool | None:
+    """Whether a settings file switches hooks off, ``None`` when it cannot be read or parsed."""
     settings = _read(path)
-    return settings is None or any(
+    if settings is None:
+        return None
+    return any(
         _plain(key) == "disableallhooks" and value is True for key, value in settings.items()
     )
 

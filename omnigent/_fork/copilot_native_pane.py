@@ -253,6 +253,12 @@ def _stop_turn(original: Callable[..., Any], module: Any) -> Any:
                 pane = module._capture_pane(*terminal)
             if not pane:
                 raise RuntimeError("the copilot terminal cannot be read; nothing was stopped")
+            if not _stoppable(pane, module) and (composer := _composer(pane)):
+                if not composer.status:
+                    raise RuntimeError(
+                        "nothing was stopped, because GitHub Copilot's terminal is too low to "
+                        "show whether it works. Make the terminal higher, then stop again"
+                    )
             # An unchanged pane means the CLI has not read the previous Ctrl+C yet.
             if not _stoppable(pane, module) or pane == unanswered.get(terminal):
                 return
@@ -502,6 +508,8 @@ def _needle_unless_collapsed(original: Callable[..., Any], module: Any) -> Any: 
 def _ready_with_a_composer(original: Callable[..., Any], module: Any) -> Any:
     @functools.wraps(original)
     def wait_for_ready(bridge_dir: Path, **options: Any) -> bool:
+        if refusal(bridge_dir):
+            return False  # no terminal comes; the message is refused with the reason
         _stop_before_wait[bridge_dir] = _last_stop(bridge_dir)
         if _composer(module.capture_copilot_pane(bridge_dir) or ""):
             return True

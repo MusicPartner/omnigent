@@ -1030,7 +1030,17 @@ def test_a_composer_at_the_end_of_a_low_screen_is_read(cut: int, draft: str) -> 
     assert (composer.text, composer.has_the_keys) == (draft, True)
     # Messages wait only while a turn is open, so Stop finds it.
     assert copilot_native_pane._stoppable(screen, bridge)
-    assert not copilot_native_pane._stoppable(screen.replace("Queued (3)", "Idle"), bridge)
+    # Also when their number has left a still lower screen.
+    assert copilot_native_pane._stoppable(screen.partition("\n")[2], bridge)
+
+
+def test_stop_says_when_a_low_terminal_does_not_show_whether_copilot_works(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cli = _connect(monkeypatch, "\n".join(_LOW_SCREEN[3:]).format(draft=""))
+    with pytest.raises(RuntimeError, match="Make the terminal higher"):
+        bridge.inject_interrupt(bridge_dir)
+    assert cli.keys == []
 
 
 @pytest.mark.parametrize("cut", [4, 5])

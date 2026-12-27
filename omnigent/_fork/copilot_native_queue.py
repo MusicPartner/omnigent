@@ -33,6 +33,10 @@ _logger = logging.getLogger(__name__)
 _SWITCHES = "COPILOT_CLI_ENABLED_FEATURE_FLAGS"
 _LIST_SWITCH = "QUEUE_MANAGER"
 _QUEUED = re.compile(r"(?:^|[│┃])\s*Queued \((\d+)\) ctrl\+", re.MULTILINE)
+# On a low screen the entries push that line off the top, and Copilot's status line off the
+# bottom. Between them are the folder and the composer; the lowest screens show fewer entries.
+_ENTRIES = re.compile(r"((?:^ └ .*\n)+).*\n╻▄.*(?:\n┃.*)+(?:\n╹▀.*)?\Z", re.MULTILINE)
+_MORE_ENTRIES = re.compile(r" └ (\d+) More Items")
 # Its key hints are at the bottom, so they are there in the lowest terminal too.
 _LIST = re.compile(r"·[\s│┃]+space[\s│┃]+grab[\s│┃]+·")
 _ITEMS = re.compile(r"(\d+) items? queued")
@@ -218,8 +222,13 @@ class _Sender:
 
 def queued_messages(pane: str) -> int:
     """Return how many messages *pane* shows as waiting for the turn to end."""
-    found = _QUEUED.findall(pane)
-    return int(found[-1]) if found else 0
+    if found := _QUEUED.findall(pane):
+        return int(found[-1])
+    entries = _ENTRIES.search(pane.rstrip())
+    if entries is None:
+        return 0
+    more = map(_MORE_ENTRIES.match, entries[1].splitlines())
+    return sum(int(line[1]) if line else 1 for line in more)
 
 
 _starting = threading.Lock()

@@ -43,15 +43,22 @@ def _relay_before_terminal(original: Callable[..., Awaitable[Any]], _module: Any
     async def create(
         session_id: str,
         resource_registry: Any,
-        *args: Any,
+        publish_event: Callable[[str, dict[str, Any]], None],
+        *,
         ensure_comment_relay: Any = None,
         **options: Any,
     ) -> Any:
         import asyncio
 
+        from omnigent._fork.copilot_native_hook_watch import set_terminal
         from omnigent.harnesses.copilot_native import bridge
 
         bridge_dir = bridge.bridge_dir_for_session_id(session_id)
+        set_terminal(
+            bridge_dir,
+            running=lambda: _running_terminal(resource_registry, session_id) is not None,
+            end=functools.partial(_end_terminal, session_id, resource_registry, publish_event),
+        )
         await asyncio.to_thread(_end_orphan, session_id, bridge_dir, resource_registry)
         if ensure_comment_relay is not None and options.get("server_client") is not None:
             bridge.prepare_bridge_files(bridge_dir)
@@ -61,12 +68,29 @@ def _relay_before_terminal(original: Callable[..., Awaitable[Any]], _module: Any
         return await original(
             session_id,
             resource_registry,
-            *args,
+            publish_event,
             ensure_comment_relay=ensure_comment_relay,
             **options,
         )
 
     return create
+
+
+async def _end_terminal(
+    session_id: str, resource_registry: Any, publish_event: Callable[[str, dict[str, Any]], None]
+) -> None:
+    """End the terminal as "Stop session" does; the next message starts it again."""
+    from omnigent.entities.session_resources import terminal_resource_id
+    from omnigent.runner.tool_dispatch import _publish_terminal_deleted_event
+
+    await resource_registry.close_terminal(session_id, terminal_resource_id("copilot", "main"))
+    _publish_terminal_deleted_event(
+        conversation_id=session_id,
+        terminal_name="copilot",
+        session_key="main",
+        publish_event=publish_event,
+    )
+    publish_event(session_id, {"type": "session.status", "status": "idle"})
 
 
 def _end_orphan(session_id: str, bridge_dir: Path, resource_registry: Any) -> None:
@@ -133,11 +157,11 @@ def _with_working_hooks(
 ) -> TerminalEnvSpec:
     """Return *spec* as it must start, or raise when tool calls would skip the policies."""
     from omnigent._fork.copilot_native_approvals import hooks_of
-    from omnigent._fork.copilot_native_hook_watch import watch_from
+    from omnigent._fork.copilot_native_hook_watch import refuse, watch_from
     from omnigent._fork.copilot_native_modes import with_modes
     from omnigent._fork.copilot_native_queue import queue_env
     from omnigent.harnesses.copilot_native import bridge
-    from omnigent.inner.copilot_hook_switch import hook_switch_file, hook_switch_reason
+    from omnigent.inner.copilot_hook_switch import hook_switch_file
     from omnigent.inner.datamodel import OSEnvSpec
 
     # The launch of native Copilot always sets these.
@@ -160,7 +184,7 @@ def _with_working_hooks(
     workspace = Path(spec.os_env.cwd)
     folder = _start_folder(spec.args)
     for path in filter(None, map(hook_switch_file, {workspace, workspace / (folder or "")})):
-        raise _refusal(f"{hook_switch_reason(path)}, then start the session again.")
+        raise _refusal(refuse(bridge_dir, path))
     watch_from(bridge_dir, workspace / (folder or ""))
     hooks.modes = modes
     if modes is not None:

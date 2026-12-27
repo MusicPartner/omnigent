@@ -1,38 +1,70 @@
-"""Stop a native Copilot session that may have lost the hook to Omnigent's policies.
+"""End a native Copilot terminal that may have lost the hook to Omnigent's policies.
 
 Copilot reads a repository's settings again at /clear, /new and /cd. A file that switches hooks
 off, and that came after the launch, then takes the policy hook away without a sign: from there
 on no call reaches the hook, so the hook cannot notice it. The runner therefore looks at those
-files itself. From the first sight of one, no message goes in and no turn goes on until the
-session is started again, because removing the file does not bring the hook back.
+files itself. At the first sight of one it ends the terminal, which ends the background agents
+too. The next message starts Copilot again, or is refused while the file is still there.
 """
 
 from __future__ import annotations
 
-import contextlib
-import functools
 import logging
+import os
+import time
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TypeVar
 
 _logger = logging.getLogger(__name__)
+_Value = TypeVar("_Value")
 
 # The runner writes it; whoever types a message, in another process, reads it.
 _LOST_FILE = "hooks-lost"
-_LOOK_S = 2.0
-_STOP_S = 0.5
-# A file that is just being written looks damaged.
-_WRITTEN_S = 1.0
+_LOOK_S = 0.5
+# Copilot ignores a damaged file. Only one that stays so may be a file that we cannot read.
+_DAMAGED_S = 60.0
+_RETRY_S = 5.0
+# The recording that Copilot changed to is among those changed last.
+_NEWEST_RECORDINGS = 20
 
-# In the runner: the settings files each session's Copilot reads, by its bridge folder.
-_watched: dict[Path, list[Path]] = {}
+
+@dataclass
+class _Watch:
+    """What one launch of Copilot reads. The runner looks at it from one thread at a time."""
+
+    files: list[Path]
+    folders: set[Path]
+    damaged_since: dict[Path, float] = field(default_factory=dict)
+    # The recording each process of Copilot writes, by the name of its lock file.
+    locks: dict[str, Path] = field(default_factory=dict)
+    known: dict[Path, tuple[tuple[int, int], object]] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class _Terminal:
+    running: Callable[[], bool]
+    end: Callable[[], Awaitable[None]]
+
+
+# In the runner, by bridge folder.
+_watches: dict[Path, _Watch] = {}
+_terminals: dict[Path, _Terminal] = {}
+
+
+def set_terminal(
+    bridge_dir: Path, *, running: Callable[[], bool], end: Callable[[], Awaitable[None]]
+) -> None:
+    """Say how to end the session's terminal, before it is launched."""
+    _terminals[bridge_dir] = _Terminal(running, end)
 
 
 def watch_from(bridge_dir: Path, folder: Path) -> None:
     """Begin a launch in *folder*, whose files the launch has just checked."""
     from omnigent.inner.copilot_hook_switch import settings_files
 
-    _watched[bridge_dir] = list(settings_files(folder))
+    _watches[bridge_dir] = _Watch(list(settings_files(folder)), {folder})
     (bridge_dir / _LOST_FILE).unlink(missing_ok=True)
 
 
@@ -44,85 +76,116 @@ def refusal(bridge_dir: Path) -> str | None:
         return None
 
 
-async def keep_policies(
-    bridge_dir: Path,
-    current_folder: Callable[[], str | None],
-    tell: Callable[[str], Awaitable[None]],
-) -> None:
-    """Watch until this launch is replaced or the task is cancelled.
+def refuse(bridge_dir: Path, path: Path) -> str:
+    """Let no message in while *path* switches the hook off; return what the person must do."""
+    from omnigent.inner.copilot_hook_switch import hook_switch_reason
 
-    :param current_folder: Returns the folder Copilot recorded last, ``None`` for the first one.
+    reason = (
+        f"{hook_switch_reason(path)}, then send your message again: it starts GitHub Copilot "
+        "again in this chat."
+    )
+    (bridge_dir / _LOST_FILE).write_text(reason, encoding="utf-8")
+    return reason
+
+
+async def keep_policies(
+    bridge_dir: Path, recording: Path, tell: Callable[[str], Awaitable[None]]
+) -> None:
+    """Watch until the hook is lost, the terminal is gone or another launch replaces it.
+
+    :param recording: The folder of the recording that Copilot was started with.
     :param tell: Shows a person the reason once.
     """
     import asyncio
 
-    watched = _watched.get(bridge_dir)
-    reason = last_folder = None
-    # A new launch brings a new list, and its own task.
-    while watched is not None and _watched.get(bridge_dir) is watched:
+    watch, terminal = _watches.get(bridge_dir), _terminals.get(bridge_dir)
+    if watch is None or terminal is None:
+        return
+    reason = None
+    while _watches.get(bridge_dir) is watch and (reason or terminal.running()):
         try:
             if reason is None:
-                folder = current_folder()
-                if folder and folder != last_folder:
-                    await asyncio.to_thread(_also_watch, watched, Path(folder))
-                    last_folder = folder
-                reason = await _switched_off(watched)
-                if reason is not None:
-                    _lose(bridge_dir, reason)
-                    await tell(reason)
-            else:
-                await asyncio.to_thread(_stop_open_turn, bridge_dir, reason)
+                path = await asyncio.to_thread(_look, watch, recording)
+                if path is not None:
+                    reason = refuse(bridge_dir, path)
+            if reason is not None:
+                await terminal.end()
+                await tell(f"GitHub Copilot was ended in this session. {reason}")
+                return
         except Exception:
             _logger.exception("copilot-native: could not watch the hooks of %s", bridge_dir)
-        await asyncio.sleep(_LOOK_S if reason is None else _STOP_S)
+        await asyncio.sleep(_LOOK_S if reason is None else _RETRY_S)
 
 
-def _also_watch(watched: list[Path], folder: Path) -> None:
-    from omnigent.inner.copilot_hook_switch import settings_files
+def _look(watch: _Watch, recording: Path) -> Path | None:
+    """Return a file that switches the hook off, or that stays damaged."""
+    from omnigent.inner.copilot_hook_switch import settings_files, switches_off
 
-    watched += [path for path in settings_files(folder) if path not in watched]
-
-
-async def _switched_off(watched: list[Path]) -> str | None:
-    import asyncio
-
-    from omnigent.inner.copilot_hook_switch import hook_switch_reason
-
-    if await asyncio.to_thread(_first_switch, watched) is None:
-        return None
-    await asyncio.sleep(_WRITTEN_S)
-    path = await asyncio.to_thread(_first_switch, watched)
-    return None if path is None else f"{hook_switch_reason(path)}, then start the session again."
-
-
-def _first_switch(watched: list[Path]) -> Path | None:
-    for path in watched:
-        with contextlib.suppress(OSError):
-            stat = path.stat()
-            if _switches_off(path, stat.st_mtime_ns, stat.st_size):
-                return path
+    for folder in _folders(watch, recording) - watch.folders:
+        watch.files += [path for path in settings_files(folder) if path not in watch.files]
+        watch.folders.add(folder)
+    for path in watch.files:
+        off = _read_when_changed(watch, path, switches_off)
+        if off:
+            return path
+        if off is not None or not path.exists():
+            watch.damaged_since.pop(path, None)
+        elif (
+            time.monotonic() - watch.damaged_since.setdefault(path, time.monotonic()) > _DAMAGED_S
+        ):
+            return path
     return None
 
 
-@functools.lru_cache(maxsize=256)
-def _switches_off(path: Path, _changed: int, _size: int) -> bool:
-    """Read a file only when it has changed: it is the person's, and other programs write it."""
-    from omnigent.inner.copilot_hook_switch import may_switch_off
+def _read_when_changed(
+    watch: _Watch, path: Path, read: Callable[[Path], _Value | None]
+) -> _Value | None:
+    """Read *path*, or give what it held; the person's other programs write it too.
 
-    return may_switch_off(path)
+    Nothing is kept of a file that cannot be read: another program may only hold it.
+    """
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    version = (stat.st_mtime_ns, stat.st_size)
+    before, value = watch.known.get(path, (None, None))
+    if before != version:
+        value = read(path)
+        if value is not None:
+            watch.known[path] = version, value
+    return value  # type: ignore[return-value]
 
 
-def _lose(bridge_dir: Path, reason: str) -> None:
-    (bridge_dir / _LOST_FILE).write_text(reason, encoding="utf-8")
+def _folders(watch: _Watch, recording: Path) -> set[Path]:
+    """Return where Copilot works now: /clear, /new and /resume change to another recording."""
+    for lock in recording.glob("inuse.*.lock"):
+        watch.locks.setdefault(lock.name, lock)
+    for name, lock in watch.locks.items():
+        if not lock.exists():
+            moved = (folder / name for folder in _newest_recordings(recording.parent))
+            watch.locks[name] = next((path for path in moved if path.exists()), lock)
+    found = (
+        _read_when_changed(watch, lock.parent / "workspace.yaml", _working_folder)
+        for lock in watch.locks.values()
+    )
+    return {folder for folder in found if folder is not None}
 
 
-def _stop_open_turn(bridge_dir: Path, reason: str) -> None:
-    from omnigent._fork.copilot_native_pane import _stoppable
-    from omnigent.harnesses.copilot_native import bridge
+def _newest_recordings(root: Path) -> list[Path]:
+    with os.scandir(root) as entries:
+        changed = sorted(((entry.stat().st_mtime, entry.path) for entry in entries), reverse=True)
+    return [Path(path) for _, path in changed[:_NEWEST_RECORDINGS]]
 
-    # The agent can delete it.
-    if refusal(bridge_dir) != reason:
-        _lose(bridge_dir, reason)
-    pane = bridge.capture_copilot_pane(bridge_dir)
-    if pane and _stoppable(pane, bridge):
-        bridge.inject_interrupt(bridge_dir)
+
+def _working_folder(workspace_file: Path) -> Path | None:
+    import yaml
+
+    from omnigent.util import yaml_load
+
+    try:
+        workspace = yaml_load.load(workspace_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError, yaml.YAMLError):
+        return None  # Copilot is just writing it.
+    folder = workspace.get("cwd") if isinstance(workspace, dict) else None
+    return Path(folder) if isinstance(folder, str) and folder else None

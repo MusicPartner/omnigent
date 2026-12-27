@@ -166,17 +166,44 @@ def bridge_dir(tmp_path: Path) -> Path:
     return tmp_path
 
 
+# Recorded with 6 waiting messages at 10 rows; the line with their number is off the screen.
+_LOW_ENTRIES = """  Current   Sessions   Issues   Pull requests   Gists
+ └ waiting 1
+ └ waiting 2
+ └ 2 More Items...
+ └ waiting 5
+ └ waiting 6
+ ~/work
+╻▄▄▄▄▄▄▄▄▄▄▄▄
+┃
+"""
+
+
 @pytest.mark.parametrize(
     ("screen", "waiting", "is_list"),
     [
         (_QUEUED.format(count=1, draft=""), 1, False),
         (" a session │ ◉ Searched\n           │Queued (12) ctrl+q to manage\n", 12, False),
         (" ● Queued (1) without the list\n", 0, False),
+        (_LOW_ENTRIES, 6, False),
+        # A result in the chat looks like an entry, but stands elsewhere.
+        (_LOW_ENTRIES.replace(" ~/work\n", " ● Done\n\n ~/work\n"), 0, False),
+        (f"{_LOW_ENTRIES}╹▀▀▀▀\n ◉ Working · 22 B\n", 0, False),
         (_LIST.format(items="1 item queued"), 0, True),
         (_LOWEST_LIST, 0, True),
         (_QUESTION, 0, False),
     ],
-    ids=["queued", "sidebar", "no-list", "list", "lowest", "question-quotes-the-list"],
+    ids=[
+        "queued",
+        "sidebar",
+        "no-list",
+        "low",
+        "low-chat",
+        "status",
+        "list",
+        "lowest",
+        "question-quotes-the-list",
+    ],
 )
 def test_the_queue_is_read(screen: str, waiting: int, is_list: bool) -> None:
     assert queue.queued_messages(screen) == waiting

@@ -41,14 +41,12 @@ class _Turn:
         before its first message.
     :param open_calls: Tool calls without a result record.
     :param tail: The last bytes read, to notice that the file was cut.
-    :param folder: Where the person moved Copilot since it started; ``None`` for nowhere.
     """
 
     response_id: str = ""
     answered: bool | None = None
     open_calls: tuple[str, ...] = ()
     tail: bytes = b""
-    folder: str | None = None
 
 
 def _read_bytes(path: Path, start: int, size: int = -1) -> bytes:
@@ -167,8 +165,6 @@ def _follow(
     elif kind == "session.task_complete":
         # Autopilot answers with a tool call and writes no message after it.
         turn.answered = True
-    elif kind == "session.context_changed":
-        turn.folder = data.get("cwd")
     elif kind == "tool.execution_start" and isinstance(call_id, str):
         turn.open_calls += (call_id,)
     elif kind == "tool.execution_complete":
@@ -181,8 +177,6 @@ def _follow(
     elif kind in ("abort", "session.shutdown", "session.resume"):
         # The calls that ran then get no result record. A resume follows a killed CLI, whose
         # stop the runner has reported.
-        if kind == "session.resume":
-            turn.folder = None
         interrupted = {"error": {"message": "Interrupted."}}
         closed = [
             replace(
@@ -225,8 +219,9 @@ def _without_mark(action: _ForwardAction) -> _ForwardAction:
     return action
 
 
-# By recording, the folder a running mirror read in it last.
-_folders: dict[Path, str | None] = {}
+# By recording, the turn a running mirror read last; empty when it has ended.
+_open_turns: dict[Path, str] = {}
+_MIRROR_CATCHES_UP_S = 1.0
 
 
 def wrap_read_new_forward_events(original: Callable[..., Any], module: Any) -> Callable[..., Any]:
@@ -274,7 +269,7 @@ def wrap_read_new_forward_events(original: Callable[..., Any], module: Any) -> C
         post = [action for action in post if action.uuid not in seen]
         # A replaced turn can have the old one's size. Posting it can fail, so *before* wins.
         known[events_file] = {end: turn, offset: before} if post else {offset: before, end: turn}
-        _folders[events_file] = turn.folder
+        _open_turns[events_file] = turn.response_id
         return post, end, text
 
     return read
@@ -339,15 +334,26 @@ def _posted_before(module: Any, events_file: Path) -> _ForwardState:
     return state
 
 
-async def _tell(module: Any, connection: Mapping[str, Any], message: str) -> None:
-    """Show *message* in the chat, over the *connection* the mirror was started with."""
+async def _tell_the_end(
+    module: Any, connection: Mapping[str, Any], events_file: Path, message: str
+) -> None:
+    """Show in the chat why Copilot was ended, and fail the turn that was open.
+
+    :param connection: What the mirror was started with.
+    """
+    import asyncio
+
     from omnigent.cli_auth import open_server_client
 
+    # The mirror first posts what Copilot wrote last.
+    await asyncio.sleep(_MIRROR_CATCHES_UP_S)
+    turn = _open_turns.get(events_file)
+    # The web shows one card for an item and a status that have all of this in common.
     item = module._MirrorItem(
         uuid=secrets.token_hex(16),
         item_type="error",
-        item_data={"source": "execution", "code": "policy_hook_lost", "message": message},
-        response_id=f"copilot:{secrets.token_hex(16)}",
+        item_data={"source": "execution", "code": "native_turn_error", "message": message},
+        response_id=turn or f"copilot:{secrets.token_hex(16)}",
     )
     async with open_server_client(
         connection["base_url"],
@@ -358,6 +364,12 @@ async def _tell(module: Any, connection: Mapping[str, Any], message: str) -> Non
         await module._post_conversation_item(
             client, session_id=connection["session_id"], item=item
         )
+        if turn:
+            await module._post_external_session_status(
+                client,
+                session_id=connection["session_id"],
+                terminal=module._TerminalStatus(item.uuid, "failed", message, turn),
+            )
 
 
 def wrap_forward_copilot_events_to_session(
@@ -381,8 +393,8 @@ def wrap_forward_copilot_events_to_session(
         watch = asyncio.create_task(
             keep_policies(
                 bridge_dir,
-                lambda: _folders.get(events_file),
-                functools.partial(_tell, module, rest),
+                events_file.parent,
+                functools.partial(_tell_the_end, module, rest, events_file),
             )
         )
         try:

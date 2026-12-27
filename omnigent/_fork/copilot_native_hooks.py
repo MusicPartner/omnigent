@@ -417,9 +417,9 @@ class CopilotHooks:
         """Ask a person to approve the finished plan; return what to tell the agent if not."""
         body = {
             "elicitation_id": f"elicit_copilot_plan_{secrets.token_hex(16)}",
-            "agent": "Copilot",
+            "agent": "GitHub Copilot",
             "operation_type": "plan",
-            "message": "Copilot finished its plan. Approve it to let Copilot carry it out.",
+            "message": "GitHub Copilot finished its plan. Approve it to have it carried out.",
             "content_preview": str(arguments.get("summary") or ""),
             "policy_name": "copilot_native_plan",
         }
