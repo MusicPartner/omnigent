@@ -5,6 +5,8 @@ off, and that came after the launch, then takes the policy hook away without a s
 on no call reaches the hook, so the hook cannot notice it. The runner therefore looks at those
 files itself. At the first sight of one it ends the terminal, which ends the background agents
 too. The next message starts Copilot again, or is refused while the file is still there.
+
+It does the same when another program changed the plugin that holds the hook.
 """
 
 from __future__ import annotations
@@ -27,6 +29,10 @@ _LOOK_S = 0.5
 # for its repair.
 _DAMAGED_S = 60.0
 _RETRY_S = 5.0
+_PLUGIN_CHANGED = (
+    "A program changed the files that let Omnigent check its tool calls. Send your message again: "
+    "it starts GitHub Copilot again in this chat."
+)
 # The recording that Copilot changed to is among those changed last.
 _NEWEST_RECORDINGS = 20
 
@@ -99,6 +105,8 @@ async def keep_policies(
     """
     import asyncio
 
+    from omnigent._fork.copilot_native_approvals import hooks_of
+
     watch, terminal = _watches.get(bridge_dir), _terminals.get(bridge_dir)
     if watch is None or terminal is None:
         return
@@ -107,8 +115,11 @@ async def keep_policies(
         try:
             if reason is None:
                 path = await asyncio.to_thread(_look, watch, recording)
+                hooks = hooks_of(bridge_dir)
                 if path is not None:
                     reason = refuse(bridge_dir, path)
+                elif hooks is not None and await asyncio.to_thread(hooks.plugin_was_changed):
+                    reason = _PLUGIN_CHANGED
             if reason is not None:
                 await terminal.end()
                 await tell(f"GitHub Copilot was ended in this session. {reason}")
@@ -120,8 +131,16 @@ async def keep_policies(
 
 def _look(watch: _Watch, recording: Path) -> Path | None:
     """Return a file that switches the hook off, or may do so and stays damaged."""
-    from omnigent.inner.copilot_hook_switch import settings_files, switches_off
+    from omnigent.inner.copilot_hook_switch import (
+        person_settings_files,
+        person_switches_off,
+        settings_files,
+        switches_off,
+    )
 
+    for path in person_settings_files():
+        if _read_when_changed(watch, path, person_switches_off):
+            return path
     for folder in _folders(watch, recording) - watch.folders:
         watch.files += [path for path in settings_files(folder) if path not in watch.files]
         watch.folders.add(folder)

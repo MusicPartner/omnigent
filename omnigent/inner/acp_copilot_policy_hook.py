@@ -15,6 +15,9 @@ hooks left it, and a repository's ``allow`` cannot override this ``ask`` or ``de
 launch that needs the plugin but cannot write it is refused. Its name is different in each
 launch, because the CLI loads only one of two plugins with the same name.
 
+A session also gets the plugin, whatever the setting, where hooks of the repository or of the
+person's Copilot folder could approve a call before a person is asked.
+
 A gated session (see :mod:`omnigent.inner.copilot_cli_modes`) always has the plugin, and
 its hook asks the executor instead: policy ALLOW leaves the decision to Copilot, DENY
 blocks before review. In a repository whose own hooks could then approve the call, every
@@ -31,8 +34,8 @@ request and at each tool call; a missing or changed file denies the request and 
 turn with an error, which drops the process so the next turn respawns it with a new plugin.
 
 A repository's settings can switch the hook off, and its agent files can bring hooks that
-run after it. A session that relies on it is refused there, at launch and at each turn start
-(see :mod:`omnigent.inner.copilot_hook_switch`).
+run after it. A session that relies on it is refused there, at launch and with the same checks
+as the plugin (see :mod:`omnigent.inner.copilot_hook_switch`).
 """
 
 from __future__ import annotations
@@ -200,12 +203,14 @@ def _switched_off(workspace: str, gated: bool) -> str | None:
     path = hook_switch_file(Path(workspace))
     if path is None:
         return None
-    way_out = (
-        "start a session with the permission mode Manual and the execution mode Agent"
-        if gated
-        else 'turn off the server setting "Check all Copilot ACP tool calls"'
-    )
-    return f"{hook_switch_reason(path)}, or {way_out}."
+    way_out = ""
+    if gated:
+        way_out = (
+            ", or start a session with the permission mode Manual and the execution mode Agent"
+        )
+    elif opted_in(os.environ):
+        way_out = ', or turn off the server setting "Check all Copilot ACP tool calls"'
+    return f"{hook_switch_reason(path)}{way_out}."
 
 
 def strip_hook_reason(params: _Params) -> tuple[_Params, bool]:
@@ -246,7 +251,15 @@ def spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
     if not getattr(executor, "only_lists_models", False):
         drop_plugin(executor)
         gated = getattr(executor, _GATED_ATTR, False)
-        if gated or opted_in(os.environ):
+        if (
+            gated
+            or opted_in(os.environ)
+            # Without policies there is no hook to put behind theirs.
+            or (
+                getattr(executor, "_policy_evaluator", None) is not None
+                and repository_hooks_may_answer(Path(executor._cwd))
+            )
+        ):
             env.update(_rely_on_hook(executor, gated))
     return env_replacement(before, env)
 
@@ -311,10 +324,21 @@ def wrap_sandbox_launch(
     return _sandbox_launch
 
 
-def _executor_tampering(executor: Any) -> str | None:
-    """How the plugin *executor*'s running Copilot CLI relies on was tampered with."""
+def lost_hook(executor: Any) -> ExecutorError | None:
+    """Why *executor*'s running Copilot CLI can no longer rely on its plugin, if it had one.
+
+    An agent file counts as soon as it is there: Copilot can use it in the same turn.
+    """
     plugin = getattr(executor, _PLUGIN_ATTR, None)
-    return None if plugin is None else hook_tampering(Path(plugin.name))
+    if plugin is None:
+        return None
+    if reason := hook_tampering(Path(plugin.name)):
+        logger.warning("copilot policy hook: %s", reason)
+        return _tampering_error()
+    if refusal := _switched_off(executor._cwd, getattr(executor, _GATED_ATTR, False)):
+        logger.warning("copilot policy hook: %s", refusal)
+        return ExecutorError(message=refusal, title=_STOPPED)
+    return None
 
 
 def wrap_run_turn(
@@ -327,27 +351,17 @@ def wrap_run_turn(
         proc = getattr(self, "_proc", None)
         running = proc is not None and proc.returncode is None
         # A respawn writes a new plugin, so only a live process can rely on a tampered one.
-        reason = _executor_tampering(self) if running else None
-        if reason is not None:
-            logger.warning("copilot policy hook: %s; refusing the turn", reason)
-            yield _tampering_error()
+        if running and (error := lost_hook(self)):
+            # The error drops the process: its session may already run without hooks.
+            yield error
             return
-        if running and getattr(self, _PLUGIN_ATTR, None) is not None:
-            refusal = _switched_off(self._cwd, getattr(self, _GATED_ATTR, False))
-            if refusal is not None:
-                logger.warning("copilot policy hook: %s", refusal)
-                # The error drops the process: its session may already run without hooks.
-                yield ExecutorError(message=refusal, title=_STOPPED)
-                return
         turn = original(self, *args, **kwargs)
         try:
             async for event in turn:
                 if isinstance(event, (ToolCallRequest, ToolCallComplete)):
-                    reason = _executor_tampering(self)
-                    if reason is not None:
-                        logger.warning("copilot policy hook: %s; stopping the turn", reason)
+                    if error := lost_hook(self):
                         await self.interrupt_session("")
-                        yield _tampering_error()
+                        yield error
                         return
                 yield event
         finally:
@@ -387,9 +401,7 @@ def wrap_decide_permission(
 
     @functools.wraps(original)
     async def _decide_permission(self: Any, params: _Params) -> _Decision:
-        reason = _executor_tampering(self)
-        if reason is not None:
-            logger.warning("copilot policy hook: %s; denying the request", reason)
+        if lost_hook(self):
             return False, None
         plain, from_hook = strip_hook_reason(params)
         # Only this executor's own hook may skip the card; any other hook's request keeps it.

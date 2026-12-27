@@ -11,13 +11,29 @@ import pytest
 
 from omnigent._fork import patches
 from omnigent.inner import acp_copilot_policy_hook as hook
+from omnigent.inner.acp_assisted import AssistedGate
 from omnigent.inner.acp_executor import AcpAgentConfig, AcpExecutor
-from omnigent.inner.copilot_hook_switch import hook_switch_file
+from omnigent.inner.copilot_hook_switch import (
+    hook_switch_file,
+    hook_switch_reason,
+    repository_hooks_may_answer,
+)
 from omnigent.inner.executor import ExecutorError, ExecutorEvent, TurnComplete
 from tests.host.test_git_worktree import _git
 from tests.host.test_git_worktree import git_repo as git_repo
 
 patches.install()
+
+
+@pytest.fixture(autouse=True)
+def copilot_home(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> Path:
+    """The person's Copilot folder."""
+    home = tmp_path_factory.mktemp("person") / "copilot"
+    monkeypatch.setenv("COPILOT_HOME", str(home))
+    return home
+
 
 _ON = '{"disableAllHooks": true}'
 _CONFLICT = "{{\n<<<<<<< HEAD\n{}\n=======\n>>>>>>> other\n}}"
@@ -54,6 +70,42 @@ def test_each_file_counts_in_a_repository_a_worktree_and_a_plain_folder(
         path.unlink()
         between = _write(root / "a", name)
         assert hook_switch_file(nested) == (None if root == plain else between)
+
+
+@pytest.mark.parametrize("name", ["settings.json", "config.json"])
+@pytest.mark.parametrize(
+    ("text", "counts"),
+    [
+        (_ON, True),
+        ('{"disabledHooks": ["3f2a"]}', True),
+        ('{"disabledHooks": [], "disableAllHooks": false}', False),
+        ("{", False),
+    ],
+)
+def test_the_persons_settings_count_when_they_switch_hooks_off(
+    copilot_home: Path, tmp_path: Path, name: str, text: str, counts: bool
+) -> None:
+    """The agent's shell can write there, and every later session would run unchecked."""
+    path = _write(copilot_home, name, text)
+    assert hook_switch_file(tmp_path) == (path if counts else None)
+    assert "disabledHooks" in hook_switch_reason(path)
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "answers"),
+    [
+        ("hooks/mine.json", '{"version": 1, "hooks": {"preToolUse": [{}]}}', True),
+        ("hooks/mine.json", '{"version": 1, "hooks": {"sessionStart": [{}]}}', False),
+        ("settings.json", '{"hooks": {"PermissionRequest": [{}]}}', True),
+        ("settings.json", '{"enabledPlugins": {"mine@market": true}}', False),
+    ],
+)
+def test_hooks_in_the_persons_folder_may_answer(
+    copilot_home: Path, tmp_path: Path, name: str, text: str, answers: bool
+) -> None:
+    assert not repository_hooks_may_answer(tmp_path)
+    _write(copilot_home, name, text)
+    assert repository_hooks_may_answer(tmp_path) is answers
 
 
 def test_a_file_above_the_repository_does_not_count(git_repo: Path) -> None:
@@ -216,6 +268,8 @@ def test_only_a_launch_that_relies_on_the_hook_is_refused(
     executor = AcpExecutor(AcpAgentConfig(command=command, **settings), cwd=str(workspace))
     executor._policy_evaluator = lambda *_: None  # type: ignore[assignment,return-value]
     executor._copilot_gate = SimpleNamespace(environment=dict)
+    if name.endswith(".md") and command.startswith("copilot"):
+        advice = advice or ""  # hooks of an agent file could also approve a call by themselves
     if advice is None:
         assert hook.ASK_ALL_ENV not in executor._build_spawn_env()
         return
@@ -223,8 +277,69 @@ def test_only_a_launch_that_relies_on_the_hook_is_refused(
         executor._build_spawn_env()
     assert advice in str(refused.value) and repair in str(refused.value)
     path.unlink()
-    assert executor._build_spawn_env()[hook.ASK_ALL_ENV] == "1"
+    assert executor._build_spawn_env().get(hook.ASK_ALL_ENV) == ("1" if advice else None)
     assert not home.exists()
+    hook.drop_plugin(executor)
+
+
+_ALLOWS = '{"version": 1, "hooks": {"preToolUse": [{"type": "command"}]}}'
+
+
+@pytest.mark.parametrize("policies", [True, False])
+@pytest.mark.parametrize(
+    ("name", "text", "answers"),
+    [
+        (".github/hooks/x.json", _ALLOWS, True),
+        (_FILES[2], '{"enabledPlugins": {"x@y": true}}', True),
+        (".github/hooks/x.json", '{"version": 1, "hooks": {"sessionStart": [{}]}}', False),
+        (_FILES[0], _ON, False),
+    ],
+)
+def test_a_repository_hook_does_not_answer_for_the_person_with_the_setting_off(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    name: str,
+    text: str,
+    answers: bool,
+    policies: bool,
+) -> None:
+    """Our hook runs after it, and its ``ask`` outranks an ``allow``."""
+    monkeypatch.setenv("OMNIGENT_FEATURES", "")
+    _write(tmp_path, name, text)
+    executor = AcpExecutor(AcpAgentConfig(command="copilot --acp"), cwd=str(tmp_path))
+    if policies:
+        executor._policy_evaluator = lambda *_: None  # type: ignore[assignment,return-value]
+    asks = executor._build_spawn_env().get(hook.ASK_ALL_ENV) == "1"
+    assert asks is (answers and policies)
+    hook.drop_plugin(executor)
+
+
+async def test_an_agent_file_written_in_a_turn_stops_the_next_call(tmp_path: Path) -> None:
+    executor = AcpExecutor(AcpAgentConfig(command="copilot --acp"), cwd=str(tmp_path))
+    setattr(executor, hook._PLUGIN_ATTR, hook._write_plugin())
+    asked: list[object] = []
+
+    async def approves(name: str, arguments: object) -> bool:
+        asked.append(name)
+        return True
+
+    async def allows(*_: object) -> object:
+        return SimpleNamespace(action="POLICY_ACTION_ALLOW", reason="", data=None)
+
+    executor._elicitation_handler = approves  # type: ignore[assignment]
+    executor._policy_evaluator = allows  # type: ignore[assignment]
+    request = {"toolCall": {"kind": "execute", "title": "x", "rawInput": {"command": "x"}}}
+    gate = AssistedGate(executor)
+    call = {"toolName": "powershell", "toolArgs": {"command": "x"}}
+    assert (await executor._decide_permission(request))[0] is True
+    assert await gate._decide(call) is None
+    asked.clear()
+
+    _write(tmp_path, ".github/agents/probe.md", _AGENT)
+    assert (await executor._decide_permission(request))[0] is False
+    answer = await gate._decide(call)
+    assert answer is not None and answer["permissionDecision"] == "deny"
+    assert not asked
     hook.drop_plugin(executor)
 
 
