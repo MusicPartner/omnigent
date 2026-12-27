@@ -68,14 +68,18 @@ def is_claude_since(command: str, version: str) -> bool:
 # The real program needs at most 0.9 s, also on a machine at its limit. The start of a terminal
 # waits for the answer, and upstream's browser tests give a whole start 10 s.
 _ANSWER_TIMEOUT_S = 2.0
+# The first run of a program file, as after an update, can take 12 s.
+_FIRST_ANSWER_TIMEOUT_S = 15.0
 _ASK_AGAIN_AFTER_S = 60.0
 # What a program file answered, and until when that counts.
 _answers: dict[tuple[str, int, int], tuple[str | None, float]] = {}
+# The program files that have had their one long wait.
+_asked: set[tuple[str, int, int]] = set()
 _asking = threading.Lock()
 
 
 def claude_version(binary: str) -> str | None:
-    """The version that the Claude Code at *binary* reports, or ``None`` without a quick answer.
+    """The version that Claude Code at *binary* reports, or ``None`` without an answer in time.
 
     An unchanged program file is asked once per process. One that gave no answer may only have
     been slow, so it is asked again after a minute.
@@ -87,7 +91,11 @@ def claude_version(binary: str) -> str | None:
         if file in _answers and time.monotonic() < _answers[file][1]:
             return _answers[file][0]
         spec = install._HARNESS_INSTALL[install.ANTHROPIC_FAMILY]
-        version = install._harness_cli_version_string(spec, binary, _ANSWER_TIMEOUT_S)
+        first = file is not None and file not in _asked
+        timeout = _FIRST_ANSWER_TIMEOUT_S if first else _ANSWER_TIMEOUT_S
+        version = install._harness_cli_version_string(spec, binary, timeout)
+        if file is not None:
+            _asked.add(file)
         if file is not None and version is None:
             _answers[file] = (None, time.monotonic() + _ASK_AGAIN_AFTER_S)
         elif file is not None and not _is_script(binary):
@@ -140,6 +148,31 @@ def cover_skill_commands(bridge_dir: Path, command: str) -> None:
         )
         settings["disableSkillShellExecution"] = True
     bridge._write_json_file(path, settings)
+
+
+def _ask_early() -> None:
+    """Ask the Claude Code that a runner starts for its version, before the start needs it."""
+    from omnigent.config import load_effective_config
+    from omnigent.harness_startup_config import resolve_harness_command
+
+    try:
+        config = load_effective_config()
+        command = resolve_harness_command("claude-native", default="claude", cfg=config)
+        is_claude_since(command, _FIRST_VERSION)
+    except Exception:  # the start asks again and reports what is wrong
+        _logger.debug("could not ask Claude Code for its version early", exc_info=True)
+
+
+def _ask_beside_the_start(
+    original: Callable[..., Awaitable[Any]], _module: Any
+) -> Callable[..., Awaitable[Any]]:
+    @functools.wraps(original)
+    async def launch(ctx: Any) -> Any:
+        # A daemon thread: a program that never answers must not keep the runner open.
+        threading.Thread(target=_ask_early, daemon=True).start()
+        return await original(ctx)
+
+    return launch
 
 
 def _install_specs(
@@ -348,6 +381,17 @@ register(
         _prepare,
         "3fdeb10261e8e457",
         "let policies judge the shell commands that a skill runs while it loads",
+    )
+)
+register(
+    Patch(
+        "omnigent.runner.native.orchestration",
+        "_launch_claude",
+        _ask_beside_the_start,
+        "b7d8bee39bec826b",
+        "ask for the version while the rest of the start goes on",
+        # Under the project's check: a refused start asks nothing.
+        layer=1,
     )
 )
 for _attr, _factory, _fingerprint in (

@@ -1,11 +1,13 @@
-"""A terminal start asks Claude Code for its version once, and does not wait long for it."""
+"""A terminal start asks Claude Code for its version once, and waits long only for a new one."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -23,6 +25,7 @@ pytestmark = pytest.mark.usefixtures("validator")
 @pytest.fixture(autouse=True)
 def no_earlier_answers(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(claude_skill_shell, "_answers", {}, raising=False)
+    monkeypatch.setattr(claude_skill_shell, "_asked", set(), raising=False)
     harness_install.invalidate_harness_probe_caches()
 
 
@@ -31,13 +34,17 @@ class Program:
 
     def __init__(self, path: Path, version: str | None) -> None:
         self.path, self.version, self.asked = path, version, 0
+        self.seconds, self.waits = 0.0, []
+        self.answered = threading.Event()
         path.write_bytes(b"\x7fELF")
 
     def run(self, args: list[str], *, timeout: float, **_options: object) -> object:
         assert args == [str(self.path), "--version"]
         self.asked += 1
-        if self.version is None:
+        self.waits.append(timeout)
+        if self.version is None or timeout < self.seconds:
             raise subprocess.TimeoutExpired(args, timeout)
+        self.answered.set()
         return subprocess.CompletedProcess(args, 0, f"{self.version} (Claude Code)\n", "")
 
 
@@ -140,9 +147,70 @@ def test_a_start_script_is_asked_again_as_an_update_does_not_change_it(
 
 
 @pytest.mark.asyncio
-async def test_a_start_waits_only_briefly_for_a_program_that_does_not_answer(
+async def test_the_first_run_after_an_update_is_waited_for(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    program = _program(monkeypatch, tmp_path, "2.1.332")
+    program.seconds = 12
+
+    settings = await _start(monkeypatch, tmp_path)
+
+    assert "PreSkillShellCommand" in settings["hooks"]
+    program.path.write_bytes(b"\x7fELF, the next version")
+    assert "PreSkillShellCommand" in (await _start(monkeypatch, tmp_path, 1))["hooks"]
+    assert program.waits == [15, 15]
+
+
+def test_a_program_that_has_had_its_long_wait_gets_the_short_one(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    silent = _program(monkeypatch, tmp_path, None)
+    assert claude_skill_shell.claude_version(str(silent.path)) is None
+    [(file, _answer)] = claude_skill_shell._answers.items()
+    claude_skill_shell._answers[file] = (None, time.monotonic())
+    assert claude_skill_shell.claude_version(str(silent.path)) is None
+
+    # A start script is asked again each time, as one that answers.
+    script = _program(monkeypatch, tmp_path, "2.1.332", "claude.cmd")
+    script.path.write_bytes(b"@node cli.js")
+    for _ in range(2):
+        assert claude_skill_shell.claude_version(str(script.path)) == "2.1.332"
+        harness_install.invalidate_harness_probe_caches()
+
+    assert silent.waits == [15, 2]
+    assert script.waits == [15, 2]
+
+
+@pytest.mark.asyncio
+async def test_a_runner_asks_for_the_version_while_it_starts_claude(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from omnigent.runner.native import orchestration
+
+    program = _program(monkeypatch, tmp_path, "2.1.332")
+    seen = []
+
+    async def rest_of_the_start(ctx: object) -> str:
+        # The answer arrives without anything here having asked for it.
+        seen.append(await asyncio.to_thread(program.answered.wait, 30))
+        return f"started {ctx}"
+
+    launch = claude_skill_shell._ask_beside_the_start(rest_of_the_start, orchestration)
+
+    assert await launch("claude") == "started claude"
+    assert seen == [True]
+    assert claude_skill_shell.claude_version(str(program.path)) == "2.1.332"
+    assert program.asked == 1
+
+
+@pytest.mark.asyncio
+async def test_a_start_stops_waiting_for_a_program_that_does_not_answer(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # The long first wait, cut short for the test.
+    assert 12 <= claude_skill_shell._FIRST_ANSWER_TIMEOUT_S <= 15
+    assert claude_skill_shell._ANSWER_TIMEOUT_S <= 2
+    monkeypatch.setattr(claude_skill_shell, "_FIRST_ANSWER_TIMEOUT_S", 2.0)
     calls = tmp_path / "calls.txt"
     if os.name == "nt":
         stand_in = tmp_path / "claude.cmd"
@@ -163,6 +231,4 @@ async def test_a_start_waits_only_briefly_for_a_program_that_does_not_answer(
 
     _assert_protected_as_unknown(settings)
     assert calls.read_text().split() == ["--version"]
-    # Upstream's browser tests give a whole start 10 s, most of which it needs itself.
-    assert claude_skill_shell._ANSWER_TIMEOUT_S <= 2
     assert waited < 10
