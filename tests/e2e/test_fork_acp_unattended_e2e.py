@@ -173,7 +173,8 @@ def test_a_scheduled_run_ends_and_a_watching_person_still_decides(stack: Stack) 
 
     assert stack.finish(session_id, 1) == []
     assert stack.reply(session_id).startswith("Refused: ")
-    assert "\nReason: Approval required\n" in stack.reply(session_id)
+    reason = "Nobody is watching this session, so the question was answered no."
+    assert f"\nReason: {reason}\n" in stack.reply(session_id)
     assert stack.ran() == []
 
     with stack.watched(session_id):
