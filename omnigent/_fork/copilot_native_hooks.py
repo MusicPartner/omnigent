@@ -331,7 +331,7 @@ class CopilotHooks:
         if not isinstance(cwd, str) or not cwd:
             raise _NoVerdictError("Copilot did not say in which folder the tool runs")
         if path := hook_switch_file(Path(cwd)):
-            return _deny(f"{hook_switch_reason(path)}, then start the session again.")
+            return _deny(f"{hook_switch_reason(path)}, then send your message again.")
         if is_own or verdict.get("approved") is True:
             self._approved.add(tool, arguments)
         # Only the server can put a policy's changed arguments in place of the original ones.

@@ -1080,6 +1080,18 @@ def test_a_file_that_gets_past_the_hook_blocks_calls_as_soon_as_it_exists(
     }
 
 
+def test_the_agent_can_repair_a_merge_conflict_in_a_settings_file(
+    server: _Server, plugin: dict[str, dict[str, Any]], tmp_path: Path
+) -> None:
+    file = tmp_path / "repo" / ".claude" / "settings.json"
+    file.parent.mkdir(parents=True)
+    file.write_text('{\n<<<<<<< HEAD\n"model": "x"\n=======\n>>>>>>> other\n}', encoding="utf-8")
+    call = {**_CALL, "cwd": str(tmp_path / "repo")}
+    assert _hook(plugin, "preToolUse", call) == {}
+    server.answers["policies/evaluate"] = (200, _policy("DENY", reason="no"))
+    assert _hook(plugin, "preToolUse", call)["permissionDecisionReason"] == "no"
+
+
 def test_no_file_of_the_bridge_folder_switches_the_check_off(
     server: _Server, bridge_dir: Path, plugin: dict[str, dict[str, Any]]
 ) -> None:

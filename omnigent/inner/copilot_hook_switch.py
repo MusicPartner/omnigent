@@ -29,6 +29,7 @@ _AGENT_FOLDERS = (".github/agents", ".claude/agents")
 _ANSWERING_EVENTS = frozenset({"pretooluse", "permissionrequest"})
 # Without a closing line the whole file counts as front matter.
 _FRONT_MATTER = re.compile(r"\A\s*---[ \t]*\n(.*?)(?:^---$|\Z)", re.DOTALL | re.MULTILINE)
+_ESCAPE = re.compile(r"\\u([0-9a-f]{4})", re.IGNORECASE)
 _HOOKS_KEY = re.compile(r"""(?:^|[{,])\s*["']?hooks["']?\s*:""", re.IGNORECASE | re.MULTILINE)
 
 
@@ -39,8 +40,8 @@ def hook_switch_file(workspace: Path) -> Path | None:
 
     Looks in the workspace and in each parent up to and including the repository root. It
     evaluates neither folder trust nor which file outranks which: refusing one repository
-    too many is accepted, missing one is not. For the same reason a settings file that exists but
-    cannot be read or parsed counts.
+    too many is accepted, missing one is not. For the same reason a settings file counts that
+    exists but cannot be read, or that is damaged and names the switch.
     """
     settings = (path for path in settings_files(workspace) if may_switch_off(path))
     agents = (path for path in _agent_files(workspace) if _brings_hooks(path))
@@ -129,18 +130,34 @@ def _brings_hooks(path: Path) -> bool:
 
 
 def may_switch_off(path: Path) -> bool:
-    """Whether a settings file switches hooks off, or is damaged."""
+    """Whether a settings file switches hooks off, or nobody can tell."""
     return switches_off(path) is not False
 
 
 def switches_off(path: Path) -> bool | None:
-    """Whether a settings file switches hooks off, ``None`` when it cannot be read or parsed."""
-    settings = _read(path)
-    if settings is None:
+    """Whether a settings file switches hooks off, ``None`` when nobody can tell.
+
+    Copilot ignores a damaged file, so one with a merge conflict that does not name the switch
+    is harmless, and the agent can repair it.
+    """
+    try:
+        text = _text(path)
+    except OSError:
         return None
+    try:
+        settings = _parse(text)
+    except RecursionError:
+        return None  # Not damaged: only we cannot read it.
+    except ValueError:
+        return None if _names_the_switch(text) else False
     return any(
         _plain(key) == "disableallhooks" and value is True for key, value in settings.items()
     )
+
+
+def _names_the_switch(text: str) -> bool:
+    spelled = _ESCAPE.sub(lambda escape: chr(int(escape[1], 16)), text)
+    return "disableallhooks" in _plain(spelled)
 
 
 def _may_answer(path: Path) -> bool:
@@ -164,21 +181,27 @@ def _plain(key: str) -> str:
 def _read(path: Path) -> dict[str, Any] | None:  # type: ignore[explicit-any]
     """The JSON object in *path*, empty when there is none; ``None`` when it is unreadable."""
     try:
-        # Copilot accepts a byte order mark and replaces invalid bytes.
-        text = path.read_bytes().decode("utf-8-sig", errors="replace")
-    except (FileNotFoundError, NotADirectoryError):
-        return {}
-    except OSError:
+        return _parse(_text(path))
+    except (OSError, ValueError, RecursionError):
         return None
+
+
+def _text(path: Path) -> str:
+    """The text of *path*, empty when there is no such file."""
+    try:
+        # Copilot accepts a byte order mark and replaces invalid bytes.
+        return path.read_bytes().decode("utf-8-sig", errors="replace")
+    except (FileNotFoundError, NotADirectoryError):
+        return ""
+
+
+def _parse(text: str) -> dict[str, Any]:  # type: ignore[explicit-any]
     if not text.strip():
         return {}  # Copilot reads a blank file as no settings.
     try:
-        try:
-            settings = json.loads(text)
-        except ValueError:
-            # Copilot accepts comments and trailing commas; json5 is too slow for every file.
-            # Only json5 ends a comment at U+2028 and U+2029, which could hide a key.
-            settings = json5.loads(text.replace("\u2028", " ").replace("\u2029", " "))
-    except (ValueError, RecursionError):
-        return None
+        settings = json.loads(text)
+    except ValueError:
+        # Copilot accepts comments and trailing commas; json5 is too slow for every file.
+        # Only json5 ends a comment at U+2028 and U+2029, which could hide a key.
+        settings = json5.loads(text.replace("\u2028", " ").replace("\u2029", " "))
     return settings if isinstance(settings, dict) else {}
