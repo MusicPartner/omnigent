@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import Mock
 
 import httpx
 import pytest
@@ -315,6 +316,29 @@ async def test_a_stop_before_the_typing_is_left_to_the_delivery(
     await copilot.say("Go on.")
     # The delivery ends the turn when this is no longer the last Stop.
     assert copilot.stops_known == [""]
+
+
+@pytest.mark.parametrize("ends", ["refused", "raised"])
+async def test_a_message_that_was_not_typed_leaves_no_stop_for_the_next_one(
+    copilot: _Copilot, monkeypatch: pytest.MonkeyPatch, ends: str
+) -> None:
+    def ready(bridge_dir: Path) -> bool:
+        # As the real one does.
+        pane._stop_before_wait[bridge_dir] = pane._last_stop(bridge_dir)
+        return True
+
+    monkeypatch.setattr(cne, "wait_for_ready", ready)
+    if ends == "refused":
+        await copilot.launch("m1", connection=({"id": "m1"}, {"id": "m2"}))
+        assert isinstance(await copilot.say("hi", "m2"), ExecutorError)
+    else:
+        await copilot.launch("m1")
+        monkeypatch.setattr(cne, "_latest_user_text", Mock(side_effect=ValueError))
+        with pytest.raises(ValueError):
+            await copilot.say("hi", "m1")
+        monkeypatch.undo()
+    assert copilot.sent == []
+    assert copilot.bridge_dir not in pane._stop_before_wait
 
 
 async def test_a_second_message_waits_for_its_own_model_before_the_first_record(

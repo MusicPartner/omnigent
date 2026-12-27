@@ -279,7 +279,6 @@ def _run_turn(original: Callable[..., Any], module: Any) -> Callable[..., Any]:
                 events = [
                     event async for event in original(turn, messages, tools, system_prompt, config)
                 ]
-                _stop_before_wait.pop(bridge_dir, None)
                 if framed is not None and isinstance(events[-1], module.TurnComplete):
                     clear_fork_preamble(bridge_dir)
         for event in events:
@@ -292,6 +291,9 @@ def _run_turn(original: Callable[..., Any], module: Any) -> Callable[..., Any]:
                 yield event
         except InjectionDeliveryAmbiguous as error:
             yield module.ExecutorError(message=str(error))
+        finally:
+            # Left by a message that was not typed, it would make an old Stop end the next one.
+            _stop_before_wait.pop(self._bridge_dir, None)
 
     return run_turn
 
