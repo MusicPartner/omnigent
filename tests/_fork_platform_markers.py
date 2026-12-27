@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import functools
+import importlib
 import json
 import os
 import re
@@ -16,6 +17,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import types
 from collections.abc import Callable, Generator, Iterator
@@ -7006,6 +7008,18 @@ def _reimported_modules_are_put_back(request: pytest.FixtureRequest) -> Iterator
     for name, module in before.items():
         parent, _, attribute = name.rpartition(".")
         setattr(sys.modules[parent], attribute, module)
+
+
+@pytest.fixture(autouse=True)
+def _pr_panel_is_loaded_before_its_reset(_forget_cached_gh_accounts: None) -> Iterator[None]:
+    """A new host process imports the PR panel on a thread, and a short test ends before that.
+
+    ``_forget_cached_gh_accounts`` then resets a half-loaded module. The import here waits
+    for the thread's own.
+    """
+    yield
+    if any(thread.name == "pull-request-metadata-check" for thread in threading.enumerate()):
+        importlib.import_module("omnigent.runner.github_resource")
 
 
 _NATIVE_LAUNCH_PROJECT = "tests/cli/test_native_launch_project.py"
