@@ -176,13 +176,18 @@ describe("harnessKind", () => {
 });
 
 describe("agentHarnessName", () => {
-  const labels = { codex: "Codex", "claude-sdk": "Claude SDK", "acp:zed-agent": "Zed" };
+  const labels = {
+    codex: "Codex",
+    copilot: "GitHub Copilot",
+    "claude-sdk": "Claude SDK",
+    "acp:zed-agent": "Zed",
+  };
 
   it.each([
     ["copilot-native", "GitHub Copilot"],
     ["claude-native", "Claude Code"],
     ["codex-native", "Codex"],
-    ["copilot", "GitHub Copilot (SDK)"],
+    ["copilot", "GitHub Copilot"],
     ["claude-sdk", "Claude SDK"],
     ["acp:zed-agent", "Zed"],
     ["acp:copilot-cli", "Copilot ACP"],

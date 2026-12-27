@@ -3,7 +3,6 @@ import type { Host } from "@/hooks/useHosts";
 import { isAcpHarnessAgent } from "@/lib/agentGrouping";
 import { BRAIN_HARNESS_LABELS, capitalizeAgentName } from "@/lib/agentLabels";
 import { harnessFamily } from "@/lib/forkHarness";
-import { mixedListLabel } from "@/lib/forkHarnessNames";
 import { nativeCodingAgentForHarness } from "@/lib/nativeCodingAgents";
 
 const ACP_PREFIX = "acp:";
@@ -128,8 +127,8 @@ export function rowUnreported(
 }
 
 /**
- * A custom agent's harness by name, in a list that is only text. `/v1/harnesses` (`labels`)
- * names no terminal harness, nor an ACP agent only a host knows.
+ * A custom agent's harness by name. `/v1/harnesses` (`labels`) names no terminal harness,
+ * nor an ACP agent only a host knows.
  */
 export function agentHarnessName(
   harness: string,
@@ -137,7 +136,7 @@ export function agentHarnessName(
 ): string {
   return (
     nativeCodingAgentForHarness(harness)?.displayName ??
-    mixedListLabel(harness, labels) ??
+    labels[harness] ??
     (harness.startsWith(ACP_PREFIX)
       ? capitalizeAgentName(harness.slice(ACP_PREFIX.length))
       : harness)

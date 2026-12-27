@@ -30,7 +30,7 @@ vi.mock("@/lib/agentLabels", () => ({
   BRAIN_HARNESS_LABELS: { "claude-sdk": "Claude SDK" },
   capitalizeAgentName: (name: string) => name.charAt(0).toUpperCase() + name.slice(1),
   useAcpHarnessIds: () => new Set(["jcode"]),
-  useHarnessLabels: () => ({ "claude-sdk": "Claude SDK" }),
+  useHarnessLabels: () => ({ "claude-sdk": "Claude SDK", copilot: "GitHub Copilot" }),
   useBrainHarnessLabels: () => ({ "claude-sdk": "Claude SDK", copilot: "GitHub Copilot" }),
 }));
 vi.mock("@/lib/identity", () => ({ authenticatedFetch: vi.fn() }));
@@ -447,9 +447,12 @@ async function openEditor() {
 
 describe("editing custom agents", () => {
   it("names a terminal harness in the list and the editor, never by its id", async () => {
-    users = [{ ...agent("a1", "research"), harness: "copilot-native" }];
+    users = [
+      { ...agent("a1", "research"), harness: "copilot-native" },
+      { ...agent("a2", "docs"), harness: "copilot" },
+    ];
     mount();
-    expect(await screen.findByRole("cell", { name: "GitHub Copilot" })).toBeVisible();
+    expect(await screen.findAllByRole("cell", { name: "GitHub Copilot" })).toHaveLength(2);
     cleanup();
 
     mount("/settings/custom-agents/a1");
