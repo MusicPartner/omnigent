@@ -72,6 +72,13 @@ _OTHER_CALL = (
 )
 
 
+def _log_end(events_file: Path) -> int:
+    """Return where Copilot's log ends. It is created a moment after the first turn begins."""
+    from omnigent._fork.copilot_native_turns import _size
+
+    return _size(str(events_file))
+
+
 def _compact(text: str) -> str:
     """Return *text* as it compares with a screen, where a box can wrap it anywhere."""
     return re.sub(r"[\s│┃]+", "", text)
@@ -114,7 +121,7 @@ def _no_other_call_can_ask(
     harmless: set[str] = set()
     answers: dict[str, dict[str, Any]] = {}
     asked: set[str] = set()
-    start = max(0, events_file.stat().st_size - _LOG_TAIL)
+    start = max(0, _log_end(events_file) - _LOG_TAIL)
     for record in log_records(events_file, start, _REQUESTED, _COMPLETED, _SUB_AGENT_RUNS):
         data = record["data"]
         if record["type"] == _COMPLETED:
@@ -277,7 +284,7 @@ class LeftoverQuestions:
 
     def accept_plan(self, events_file: Path, call_id: str) -> None:
         """Accept the plan Copilot is about to show, and go on in its normal mode."""
-        start = events_file.stat().st_size
+        start = _log_end(events_file)
         threading.Thread(
             target=self._accept_plan, args=(events_file, start, call_id), daemon=True
         ).start()
@@ -318,7 +325,7 @@ class LeftoverQuestions:
             if self._running:
                 return
             self._running = True
-        start = events_file.stat().st_size
+        start = _log_end(events_file)
         threading.Thread(target=self._watch, args=(events_file, start), daemon=True).start()
 
     def _watch(self, events_file: Path, start: int) -> None:

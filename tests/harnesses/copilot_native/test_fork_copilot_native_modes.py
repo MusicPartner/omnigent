@@ -549,6 +549,20 @@ def test_no_key_without_the_handshake(
     assert copilot.tell.called
 
 
+def test_the_first_question_can_come_before_copilots_log_exists(copilot: _Copilot) -> None:
+    copilot.log.unlink()
+    copilot.run(_create("C:\\ws\\a.txt"))
+    assert copilot.keys == ["1"] and len(copilot.asked) == 1
+
+
+def test_a_plan_can_be_accepted_before_copilots_log_exists(copilot: _Copilot) -> None:
+    copilot.log.unlink()
+    copilot.plan = _PLAN_ROWS
+    copilot.questions.accept_plan(copilot.log, "plan")
+    poll_until(lambda: not copilot.plan, timeout_s=5, interval_s=0.01)
+    assert copilot.keys == ["1"]
+
+
 def test_a_question_that_nothing_overtakes_does_not_wait(copilot: _Copilot) -> None:
     _hook(copilot.folder, "preToolUse", "powershell", _OTHER_CALL)
     copilot.run(_create("C:\\ws\\a.txt"))
