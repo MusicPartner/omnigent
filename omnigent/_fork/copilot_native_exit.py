@@ -1,7 +1,7 @@
 """Native Copilot: leaving it with ``/exit`` ends the session normally.
 
 The terminal keeps its pane after the program ends (see ``copilot_native_launch``), so the
-exit status can be read. A crash or a kill still fails the session.
+exit status can be read. A crash, or a kill that Copilot cannot handle, still fails it.
 """
 
 from __future__ import annotations
@@ -16,9 +16,9 @@ from typing import Any
 from omnigent._fork.patches import Patch, register
 
 _BRIDGE = "omnigent.harnesses.copilot_native.bridge"
-# The line Copilot prints when a person leaves a session that has a message. A kill and a
-# crash print nothing, so status 0 without it stays a failure.
-_LEFT_BY_A_PERSON = re.compile(r"Resume {2,}copilot --resume=\S")
+# The line Copilot prints when it ends a session that has a message; numbered when there are
+# several. On Linux and macOS it also ends itself this way, with status 0, on SIGTERM or SIGHUP.
+_LEFT_BY_A_PERSON = re.compile(r"Resume {2,}(?:\d+\) )?copilot --resume=\S")
 
 
 def _wrap_set_terminal_exit_publisher(

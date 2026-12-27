@@ -31,6 +31,8 @@ _SUMMARY = (
     "╰─╯╰─╯   Duration   27s\n"
     "█ ▘▝ █   Resume     copilot --resume=69df4c35-ba91-46c0-bf88-074151055e30\n"
 )
+# With several sessions in one run, the lines are numbered.
+_NUMBERED_SUMMARY = _SUMMARY.replace("copilot --resume=", "1) copilot --resume=")
 # A screen that only talks about resuming.
 _NO_SUMMARY = "Type copilot --resume to pick a session.\n"
 
@@ -39,6 +41,7 @@ _NO_SUMMARY = "Type copilot --resume to pick a session.\n"
     ("terminal_name", "exit_status", "last_output", "normal_end"),
     [
         ("copilot", 0, _SUMMARY, True),
+        ("copilot", 0, _NUMBERED_SUMMARY, True),
         ("copilot", 0, _NO_SUMMARY, False),
         ("copilot", 0, None, False),
         ("copilot", 15, _SUMMARY, False),
@@ -46,7 +49,16 @@ _NO_SUMMARY = "Type copilot --resume to pick a session.\n"
         ("copilot", None, _SUMMARY, False),
         ("pi", 0, _SUMMARY, False),
     ],
-    ids=["left", "no-summary", "no-screen", "crashed", "killed", "unknown", "other-terminal"],
+    ids=[
+        "left",
+        "left-numbered",
+        "no-summary",
+        "no-screen",
+        "crashed",
+        "killed",
+        "unknown",
+        "other-terminal",
+    ],
 )
 async def test_only_a_person_leaving_copilot_is_a_normal_end(
     terminal_name: str, exit_status: int | None, last_output: str | None, normal_end: bool
