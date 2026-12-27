@@ -437,3 +437,22 @@ async def test_a_codex_that_does_not_take_the_check_is_reported(
         await server._trust_policy_hooks(client=_client(server, terminal, None))
     with pytest.raises(RuntimeError, match="policy hook"):
         await server._trust_policy_hooks(client=_client(server, terminal, "sha256:a", "sha256:b"))
+
+
+@pytest.mark.parametrize("session", [SESSION, None])
+async def test_a_terminal_without_its_check_does_not_start(
+    session: str | None, terminal: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A repository's broken ``.codex/config.toml`` makes Codex drop the hook."""
+    server = await terminal.start(terminal.policies.url)
+    server.session_id = session
+
+    def degrade() -> None:
+        server._disable_policy_hook("Codex policy hook could not be trusted: config.toml:2:4")
+
+    if session is None:
+        degrade()
+        assert "config.toml:2:4" in server.policy_hook_disabled_reason
+    else:
+        with pytest.raises(RuntimeError, match=r"was not started .*config\.toml:2:4"):
+            degrade()

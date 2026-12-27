@@ -37,7 +37,7 @@ same person, Codex's trust of hooks notices none of the following, and it can st
 * Stop or change these processes, talk to Codex's own socket, start another Codex, or change
   program files. Codex before 0.173 runs a call whose hook was stopped or took too long.
 
-A Codex that does not take the check starts all the same, with a notice in the session.
+A Codex that does not take the check is not started; the session says why.
 
 A finished tool is judged the same way, because a policy can count results and stop later calls
 by them. Prompts keep upstream's hook in ``hooks.json``: without ``state.json`` nobody judges them.
@@ -248,6 +248,21 @@ def _verify_the_check(
     return _trust_policy_hooks
 
 
+def _refuse_an_unchecked_start(
+    original: Callable[[Any, str], None], _module: Any
+) -> Callable[[Any, str], None]:
+    @functools.wraps(original)
+    def _disable_policy_hook(self: Any, reason: str) -> None:
+        # A broken configuration, also one in the repository, would switch the check off.
+        if self.ap_server_url and self.session_id:
+            raise RuntimeError(
+                f"Codex was not started because policies could not check its tool calls. {reason}"
+            )
+        original(self, reason)
+
+    return _disable_policy_hook
+
+
 def _follow_the_session(original: Callable[..., None], _module: Any) -> Callable[..., None]:
     @functools.wraps(original)
     def write_bridge_state(bridge_dir: Path, state: Any) -> None:
@@ -338,6 +353,14 @@ for _module, _attr, _factory, _fingerprint, _reason, _layer in (
         _verify_the_check,
         "7423339d908743f5",
         "make sure that Codex took the tool check of its launch arguments",
+        0,
+    ),
+    (
+        _APP_SERVER,
+        "CodexNativeAppServer._disable_policy_hook",
+        _refuse_an_unchecked_start,
+        "65d9e92b835c48e0",
+        "start no Codex terminal whose tool calls would run unchecked",
         0,
     ),
     (
