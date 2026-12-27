@@ -12,12 +12,14 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from omnigent._fork import launch_notes
 from omnigent.harnesses.claude_native import bridge, caller_settings
 from omnigent.harnesses.codex_native import app_server
 from omnigent.harnesses.codex_native.app_server import CodexNativeAppServer
 from omnigent.mcp_disabled_servers import _codex_cli_overrides
 from omnigent.runner import native
 from omnigent.runner.native import orchestration
+from omnigent.runner.resource_registry import SessionResourceRegistry
 from tests._helpers.mcp_disabled_servers import (
     isolate_claude_settings,
     isolate_codex_system_layers,
@@ -158,7 +160,7 @@ async def test_the_session_shows_which_server_was_left_out(
     )
     monkeypatch.setattr(orchestration, "_start_claude_relay_after_launch", lambda _ctx: None)
     post = AsyncMock()
-    monkeypatch.setattr(orchestration, "_post_native_launch_notice", post)
+    monkeypatch.setattr(launch_notes, "post_note", post)
     client = NullServerClient()
 
     # The launch table resolves the adapter from the package.
@@ -172,11 +174,19 @@ async def test_the_session_shows_which_server_was_left_out(
     )
 
     assert view == "view"
-    if not found:
-        post.assert_not_awaited()
-        return
-    post.assert_awaited_once()
-    sent = post.await_args.kwargs
-    assert (sent["session_id"], sent["server_client"]) == ("conv_abc", client)
-    assert sent["notice"].count("omnigent__github") == 1
-    assert "Rename the server" in sent["notice"]
+    registry = SessionResourceRegistry(terminal_registry=None)
+
+    async def told_after(status: str) -> int:
+        registry.note_external_session_status("conv_abc", status)
+        await asyncio.gather(*launch_notes._posting)
+        return post.await_count
+
+    # Never before the person's first message is through, then once.
+    assert [await told_after(status) for status in ("idle", "running", "failed")] == [0, 0, 0]
+    told = [await told_after(status) for status in ("running", "idle", "running", "idle")]
+    assert told == ([0, 1, 1, 1] if found else [0, 0, 0, 0])
+    if found:
+        assert post.await_args.args == (client, "conv_abc")
+        note = post.await_args.kwargs["note"]
+        assert note.count("omnigent__github") == 1
+        assert "Rename the server" in note

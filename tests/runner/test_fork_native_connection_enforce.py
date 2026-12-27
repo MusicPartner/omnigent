@@ -15,7 +15,11 @@ from unittest.mock import Mock
 import httpx
 import pytest
 
-from omnigent._fork import omnigent_server_names, project_connection_enforce
+from omnigent._fork import (
+    launch_notes,
+    omnigent_server_names,
+    project_connection_enforce,
+)
 from omnigent.harnesses.claude_native import bridge as claude_bridge
 from omnigent.harnesses.codex_native import bridge as codex_bridge
 from omnigent.project_connections import ENFORCED_FAMILIES_LABEL_KEY, ProjectConnectionError
@@ -202,11 +206,11 @@ async def test_a_refused_start_leaves_out_no_server_and_tells_nobody(
         omnigent_server_names._leave_out(["omnigent_"])
         return found
 
-    async def notice(**sent: Any) -> None:
+    def notice(*_session: Any, **sent: Any) -> None:
         done.append(sent["code"])
 
     monkeypatch.setattr(orchestration, reader[family], read_then_leave_out)
-    monkeypatch.setattr(orchestration, "_post_native_launch_notice", notice)
+    monkeypatch.setattr(launch_notes, "hold_note", notice)
     stamp = {ENFORCED_FAMILIES_LABEL_KEY: family} if envelope else {}
     server = _project(family)
     with pytest.raises(ProjectConnectionError, match=WITHOUT.format(family=family)):
