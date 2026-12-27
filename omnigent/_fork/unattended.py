@@ -192,6 +192,9 @@ def review_labels(
     return {}
 
 
+_MODE_LABELS = {"manual": "Manual", "assisted": "Assisted", "allow-all": "Allow all"}
+
+
 def _keep_spec_mode(spec: AgentSpec, labels: Mapping[str, str]) -> None:
     """Refuse a mode that asks a person less than the Copilot agent's own ``permission_mode``."""
     from omnigent.errors import ErrorCode, OmnigentError
@@ -205,10 +208,12 @@ def _keep_spec_mode(spec: AgentSpec, labels: Mapping[str, str]) -> None:
         return
     if own in _NO_SPEC_MODE:
         return
-    if _FREEDOM.get(labels[MODE], 0) > _FREEDOM.get(str(own), 0):
+    freedom = _FREEDOM.get(str(own), 0)
+    if _FREEDOM.get(labels[MODE], 0) > freedom:
+        allowed = [name for mode, name in _MODE_LABELS.items() if _FREEDOM.get(mode, 0) <= freedom]
         raise OmnigentError(
-            f"This agent sets permission_mode {str(own)!r}; "
-            f"a session cannot loosen it to {labels[MODE]!r}",
+            f"This agent doesn't allow the permission mode {_MODE_LABELS[labels[MODE]]}. Choose "
+            f"{' or '.join(allowed)}.",
             code=ErrorCode.INVALID_INPUT,
         )
 

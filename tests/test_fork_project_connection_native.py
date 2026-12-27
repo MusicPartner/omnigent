@@ -251,9 +251,9 @@ async def test_a_session_that_started_on_the_hosts_configuration_is_refused(
     assert await codex.config_overrides(None) == []
     server = SimpleNamespace(env={"OPENAI_API_KEY": "mine"})
 
-    with pytest.raises(ProjectConnectionError, match=r"a Claude settings file.*new session"):
+    with pytest.raises(ProjectConnectionError, match=r"harness configuration.*new session"):
         await _terminal(claude, tmp_path)
-    with pytest.raises(ProjectConnectionError, match=r"a Codex profile.*new session"):
+    with pytest.raises(ProjectConnectionError, match=r"harness configuration.*new session"):
         codex.apply_env(server)
     assert fetched == []
 
@@ -305,7 +305,7 @@ async def test_a_native_launch_uses_only_the_route_it_prepared_itself(
         "conv_1", plan.family, "conn-1", DeliveredConnection("conn-1", _GATEWAY, "key-1", _MODELS)
     )
 
-    with pytest.raises(ProjectConnectionError, match="was not fetched"):
+    with pytest.raises(ProjectConnectionError, match="could not be read"):
         plan("conv_1", _labels(plan.family, "conn-1"))._compose({})
 
 
@@ -326,7 +326,7 @@ def test_a_route_prepared_for_another_family_is_refused(harness: str, other: str
         route=connection_route(other, "conn-1", delivered),
     )
 
-    with pytest.raises(ProjectConnectionError, match="was not fetched"):
+    with pytest.raises(ProjectConnectionError, match="could not be read"):
         (native_contribution if native else spawn_contribution)(request)
 
 

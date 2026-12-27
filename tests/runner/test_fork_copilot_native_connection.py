@@ -183,7 +183,7 @@ async def test_a_model_that_github_would_choose_is_refused(
     fetch = _serve(CASES["enforced"], monkeypatch, [])
     monkeypatch.setattr(project_connection_copilot, "fetch_managed_connection", fetch)
     picked = None if launch_args else "auto"
-    with pytest.raises(OmnigentError, match="Pick a model of the connection"):
+    with pytest.raises(OmnigentError, match="Choose one of the connection's models"):
         await start(labels=CONN, model_override=picked, launch_args=launch_args)
 
 
@@ -225,8 +225,8 @@ OFF = {"/v1/info": {"features": {"project_connections": False}}}
 FILED = {"project_id": "p1"}
 CHILD = {"parent_session_id": "conv_parent"}
 PARENT = "/v1/sessions/conv_parent"
-ENFORCED = "enforces its copilot connection"
-UNKNOWN = "could not read whether"
+ENFORCED = "requires its Copilot connection"
+UNKNOWN = "could not check the project's Copilot connection"
 
 
 @pytest.mark.parametrize(
@@ -336,7 +336,7 @@ async def test_stored_arguments_cannot_take_a_session_off_an_enforced_connection
     start: Callable[..., Any],  # noqa: F811
 ) -> None:
     routed = {"labels": CONN, "launch_args": launch_args, **FILED}
-    with pytest.raises(ProjectConnectionError, match="launch arguments select their own -"):
+    with pytest.raises(ProjectConnectionError, match="the launch argument -"):
         await start(answers={**ON, **_project()}, **routed)
     spec = await start(answers={**ON, **_project(enforce=False)}, **routed)
     assert spec.args[: len(launch_args)] == launch_args
@@ -346,7 +346,7 @@ async def test_stored_arguments_cannot_take_a_session_off_an_enforced_connection
 @pytest.mark.parametrize(
     ("session", "answers", "refusal"),
     [
-        pytest.param(CHILD, {**_project(), PARENT: FILED}, "their own --connect", id="sub-agent"),
+        pytest.param(CHILD, {**_project(), PARENT: FILED}, "argument --connect", id="sub-agent"),
         pytest.param(FILED, {"/v1/projects/p1": 404}, UNKNOWN, id="project-not-readable"),
         pytest.param({}, {}, None, id="in-no-project"),
     ],

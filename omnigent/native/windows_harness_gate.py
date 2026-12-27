@@ -48,9 +48,8 @@ def native_harness_unavailable_reason(harness: str, *, windows: bool | None = No
         return None
     if base in PSMUX_UNVERIFIED_LOAD_BUFFER_HARNESSES:
         return (
-            f"Native {base} is not available on Windows yet: its input paste uses an "
-            "untargeted tmux load-buffer, which psmux scopes to a session and could "
-            "deliver to the wrong pane. Use an SDK harness or the web UI."
+            f"The {base.capitalize()} terminal is not available on Windows yet. "
+            "Choose another agent."
         )
     return None
 
@@ -81,7 +80,7 @@ def wrap_harness_setup_hint(
             if not native_terminal_supported():
                 return (
                     "psmux was not found on PATH: run "
-                    f"`{cli_invocation(name='omni')} prerequisites --fix` on that machine"
+                    f"`{cli_invocation(name='omni')} prerequisites --fix` on that host"
                 )
         return original(harness)
 

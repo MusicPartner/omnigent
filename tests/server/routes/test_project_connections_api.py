@@ -113,18 +113,14 @@ async def test_a_stored_host_binding_opens_saves_back_and_clears(
 
 
 @pytest.mark.parametrize(
-    ("family", "binding", "names"),
+    ("family", "binding", "name"),
     [
-        ("codex", {"codex_profile": "team-a"}, "a Codex profile"),
-        (
-            "claude",
-            {"source": "harness-native", "claude_settings": "/s.json"},
-            "a Claude settings",
-        ),
+        ("codex", {"codex_profile": "team-a"}, "Codex"),
+        ("claude", {"source": "harness-native", "claude_settings": "/s.json"}, "Claude"),
     ],
 )
 async def test_a_new_host_binding_is_refused_on_every_write(
-    client: httpx.AsyncClient, family: str, binding: dict[str, str], names: str
+    client: httpx.AsyncClient, family: str, binding: dict[str, str], name: str
 ) -> None:
     config = {"connections": {family: binding}}
     project_id = (await client.post("/v1/projects", json={"name": "p"})).json()["id"]
@@ -135,8 +131,7 @@ async def test_a_new_host_binding_is_refused_on_every_write(
         await client.put(f"{path}/connections/{family}", json=binding),
     ):
         assert response.status_code == 400
-        assert names in response.text
-        assert f"Bind a managed {family} connection instead" in response.text
+        assert f"no longer support harness configuration for {name}." in response.text
     assert (await client.get(path)).json()["config"] == {}
 
 

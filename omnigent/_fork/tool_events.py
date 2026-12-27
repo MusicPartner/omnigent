@@ -16,8 +16,9 @@ from omnigent.runtime.tool_events import register_vocabulary
 
 # Longest call, in characters of JSON, that a card carries whole.
 _MAX_WHOLE_CALL_CHARS = 64 * 1024
-# What a preview written here shows of a call.
+# What a preview written here shows of a call, and what upstream's own shows without a mark.
 _PREVIEW_CHARS = 1000
+_UPSTREAM_PREVIEW_CHARS = 300
 
 for _vocabulary in VOCABULARIES:
     register_vocabulary(_vocabulary)
@@ -57,6 +58,11 @@ def _whole_command_card(original: Callable[..., Any], _module: Any) -> Callable[
         if "(" in tool_name or (has_command and not fits):
             shown_as = "Bash" if has_command else "Tool"
             update["content_preview"] = f"{shown_as}({sent[:_PREVIEW_CHARS]})"
+        elif not has_command and len(sent) > _UPSTREAM_PREVIEW_CHARS:
+            update["content_preview"] = f"{tool_name}({sent[:_PREVIEW_CHARS]})"
+        if not has_command and len(sent) > _PREVIEW_CHARS:
+            # The web cannot see that text which is not a JSON object was cut.
+            update["content_preview"] += " [truncated]"
         return card.model_copy(update=update)
 
     return _permission_card

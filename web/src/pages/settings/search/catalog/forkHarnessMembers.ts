@@ -16,8 +16,7 @@ export const CATALOG_HARNESSES = [
 /** What each Copilot harness's card and search result say. */
 export const FORK_HARNESS_DESCRIPTIONS = {
   copilot: COPILOT_SDK_ROW.description,
-  "acp:copilot-cli":
-    "GitHub’s coding agent in its own CLI. Lets you pick another model mid-session.",
+  "acp:copilot-cli": "GitHub’s coding agent over ACP. You can change the model during a session.",
 } as const;
 
 /**

@@ -37,11 +37,11 @@ async def _session(client: httpx.AsyncClient, project: str | None, harness: str)
 @pytest.mark.parametrize(
     ("bound", "enforce", "before", "after", "refusal"),
     [
-        ("claude", True, "claude-sdk", "pi", "uses its project's claude connection"),
-        ("claude", False, "claude-sdk", "codex", "uses its project's claude connection"),
-        ("copilot", False, "acp:copilot-cli", "acp:other", "uses its project's copilot"),
-        ("claude", True, "pi", "claude-sdk", "enforces its claude connection"),
-        ("claude", True, "pi", "acp:other", "enforces its claude connection"),
+        ("claude", True, "claude-sdk", "pi", "uses the project's Claude connection"),
+        ("claude", False, "claude-sdk", "codex", "uses the project's Claude connection"),
+        ("copilot", False, "acp:copilot-cli", "acp:other", "uses the project's Copilot"),
+        ("claude", True, "pi", "claude-sdk", "requires its Claude connection"),
+        ("claude", True, "pi", "acp:other", "requires its Claude connection"),
         ("claude", True, "claude-sdk", "claude-native", None),
         ("claude", True, "pi", "codex", None),
         ("claude", False, "pi", "claude-sdk", None),

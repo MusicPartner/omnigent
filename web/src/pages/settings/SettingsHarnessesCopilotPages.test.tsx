@@ -165,7 +165,7 @@ it("says what policies check for a Copilot entry with other arguments", () => {
   hosts = [{ ...CLI_ONLY, configured_harnesses: configured }];
   renderAt("/settings/harnesses");
   const card = (harness: string) => screen.getByTestId(`harness-card-${harness}`);
-  const checks = "Policies check only what this agent asks permission for.";
+  const checks = "Policies check only the actions this agent asks you to approve.";
 
   expect(card("acp:copilot-cli--review")).toHaveTextContent(checks);
   expect(card("acp:copilot-cli")).not.toHaveTextContent(checks);
@@ -194,7 +194,9 @@ describe("Copilot SDK page", () => {
     renderAt("/settings/harnesses/copilot");
 
     expect(screen.getByRole("tab", { name: "MCP servers · 1" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "GitHub Copilot (SDK)" })).toBeTruthy();
+    // The mark on the icon shows the kind, so only a screen reader gets it beside the name.
+    const heading = screen.getByRole("heading", { name: "GitHub Copilot (SDK)" });
+    expect(heading.querySelector(".sr-only")).toHaveTextContent("(SDK)");
     expect(screen.getByRole("tab", { name: "Skills · 1" })).toBeTruthy();
     expect(screen.getByRole("tab", { name: "Plugins · 1" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "From your Copilot configuration" })).toBeTruthy();
@@ -253,7 +255,9 @@ describe("Copilot CLI page", () => {
     hosts = [CLI_ONLY];
     renderAt("/settings/harnesses/acp:copilot-cli");
 
-    const passed = screen.getByRole("heading", { name: "Passed by Omnigent" }).closest("section");
+    const passed = screen
+      .getByRole("heading", { name: "MCP servers from Omnigent" })
+      .closest("section");
     expect(passed).not.toBeNull();
     expect(within(passed!).getByText("omnigent")).toBeTruthy();
     expect(screen.queryByText(/Update .* to see its MCP servers/)).toBeNull();

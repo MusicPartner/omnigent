@@ -36,7 +36,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
-from omnigent.gateway_models import models_for_family
+from omnigent.gateway_models import FAMILY_LABELS, models_for_family
 from omnigent.harness_plugins import model_env_keys
 from omnigent.inference_config import binding_for_harness, load_runtime_inference_config
 from omnigent.inner.copilot_provider import copilot_route, provider_handoff_env, route_family
@@ -45,12 +45,13 @@ from omnigent.model_routes import PreparedRoute, RouteRequest, sign_in_adapter
 from omnigent.project_connections import (
     ENFORCED_FAMILIES_LABEL_KEY,
     FAMILIES,
+    HOST_CONFIGURATION_ENDED,
     MANAGED_CONNECTION_LABEL_KEY,
     PROJECT_CONNECTION_LABEL_KEY,
     ProjectConnectionError,
+    agent_without_connection,
     ambient_credentials_to_strip,
     harness_family,
-    host_configuration_ended,
     namespaced_harness,
     split_routing_label,
     without_enforced_connection,
@@ -119,7 +120,7 @@ _SETUP_TRANSPORT_ENVS: dict[str, tuple[str, ...]] = {
         "HARNESS_CODEX_MODEL_EGRESS",
     ),
 }
-_NOT_FETCHED = "The project's managed connection was not fetched for this session; start it again."
+_NOT_FETCHED = "The project's connection could not be read for this session. Start it again."
 
 
 @dataclass(frozen=True)
@@ -221,7 +222,8 @@ async def prepare_connection(
     try:
         if not request.server_url:
             raise ProjectConnectionError(
-                "The project's managed connection cannot be used: the runner has no server URL."
+                "The project's connection can't be used: Omnigent on the host is not connected to "
+                "a server. Restart Omnigent there, then start the session again."
             )
         delivered = await fetch(
             connection_id, session_id=request.session_id, server_url=request.server_url
@@ -324,17 +326,18 @@ def _explicit_choice(request: LaunchRequest) -> str | None:
 def _conflict(explicit: str, *, enforced: bool) -> ProjectConnectionError:
     """The refusal of a session whose *explicit* model access cannot replace the connection."""
     if enforced:
-        reason = "which the project enforces"
-        remedy = "turn enforcement off for this connection"
-        note = " If it is already off, update the server: an older one does not report it."
+        required = ", which the project requires"
+        remedy = 'turn off "Require this connection" in the project\'s settings'
+        # An older server does not report that it is off.
+        note = " If it is already off, update the Omnigent server."
     else:
         # The agent program signs in by itself, so neither choice would hold.
-        reason = "and this harness cannot apply it"
+        required = ""
         remedy = "run the agent in a project without a connection"
         note = ""
     return ProjectConnectionError(
-        f"{explicit} conflicts with the project's managed connection, {reason}. Remove it, or "
-        f"{remedy}, then start the session again.{note} The session was not started."
+        f"{explicit} can't be used together with the project's connection{required}. Remove it, "
+        f"or {remedy}, then start the session again.{note}"
     )
 
 
@@ -380,9 +383,8 @@ def _refuse_own_login(request: LaunchRequest, routed: str | None) -> None:
     """
     if routed is not None:
         raise ProjectConnectionError(
-            f"This session uses its project's {routed} connection, which its agent's harness "
-            f"{request.requested_harness} cannot use, so it would run on the host's own login. "
-            "Start a new session with this agent instead. The session was not started."
+            f"This session uses the project's {FAMILY_LABELS[routed]} connection, which its agent "
+            "can't use. Start a new session with this agent."
         )
     stamped = (request.labels or {}).get(ENFORCED_FAMILIES_LABEL_KEY, "").split(",")
     enforced = [family for family in FAMILIES if family in stamped]
@@ -391,8 +393,10 @@ def _refuse_own_login(request: LaunchRequest, routed: str | None) -> None:
         return
     family = harness_family(namespaced_harness(request.requested_harness, executor))
     # As at creation: an ACP agent without a connection of its own could run any model.
-    if family in enforced or (family is None and request.harness == "acp"):
-        raise without_enforced_connection(family or enforced[0])
+    if family is not None and family in enforced:
+        raise without_enforced_connection(family)
+    if family is None and request.harness == "acp":
+        raise agent_without_connection(enforced)
 
 
 def spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
@@ -474,7 +478,7 @@ def native_contribution(request: LaunchRequest) -> LaunchContribution | None:
         return None
     if not connection_id:
         # Not on the host's login instead: only the server knows whether the project enforces.
-        raise ProjectConnectionError(host_configuration_ended(family))
+        raise ProjectConnectionError(HOST_CONFIGURATION_ENDED)
     delivered = delivered_connection(request.route, family, connection_id)
     if family == "copilot":
         assert request.route is not None  # it delivered the connection

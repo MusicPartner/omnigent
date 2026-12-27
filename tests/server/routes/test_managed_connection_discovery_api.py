@@ -259,7 +259,7 @@ async def test_an_unlisted_gateway_is_refused_on_save(app: FastAPI) -> None:
             "/v1/managed-connections", json={**BODY, "gateway_url": "https://other.example.com"}
         )
     assert response.status_code == 403
-    assert "allowed gateways" in response.text
+    assert "has not allowed this gateway" in response.text
 
 
 async def test_without_an_allow_list_the_server_calls_no_gateway(

@@ -33,7 +33,7 @@ import { rateLimitRefusalCount, registerRateLimitRecovery } from "@/lib/throttle
 import { formatPreview } from "@/lib/previewFormat";
 import { readOnlyReasonForSessionLabels } from "@/lib/sessionCapabilities";
 import { ApiError, getSessionSlim } from "@/lib/sessionsApi";
-import { fileEditRequestFromWire } from "@/lib/toolEditDiff";
+import { previewWasCut, wholeCallOf } from "@/lib/forkPreviewCut";
 
 interface ElicitationData {
   status: "pending" | "resolved";
@@ -45,6 +45,8 @@ interface ElicitationData {
   native_delivery?: NativePermissionDelivery;
   permission_directories?: string[];
   file_edit?: unknown;
+  tool_name?: string;
+  tool_input?: unknown;
 }
 
 type PageState =
@@ -252,7 +254,7 @@ export function ApprovePage() {
     [sessionId, elicitationId, state, verdictBlocked],
   );
 
-  const fileEdit = state.kind === "pending" ? fileEditRequestFromWire(state.data.file_edit) : null;
+  const fileEdit = state.kind === "pending" ? wholeCallOf(state.data) : null;
   const sessionCheckRetry = (
     <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
       <span>Couldn't check whether this session can take an answer.</span>
@@ -270,7 +272,8 @@ export function ApprovePage() {
     state.kind === "pending" &&
     (Boolean(state.data.native_delivery) ||
       Boolean(state.data.permission_directories?.length) ||
-      fileEdit !== null);
+      fileEdit !== null ||
+      previewWasCut(state.data.content_preview ?? ""));
 
   return (
     <div className="mx-auto flex min-h-screen max-w-xl items-center justify-center p-6">

@@ -18,6 +18,7 @@ from fastapi.routing import APIRoute
 from omnigent.entities import Project
 from omnigent.entities.conversation import Conversation
 from omnigent.errors import ErrorCode, OmnigentError
+from omnigent.gateway_models import FAMILY_LABELS
 from omnigent.project_connections import (
     CONNECTIONS_KEY,
     KEEP_STORED_CONNECTIONS,
@@ -51,9 +52,13 @@ def _require_bindable(
     service = getattr(request.app.state, "managed_connections_store", None)
     connection = service.get(connection_id, user_id=user_id) if service is not None else None
     if connection is None:
-        raise ProjectConnectionError("Managed connection not found")
+        raise ProjectConnectionError(
+            "This model connection no longer exists, or you can't use it."
+        )
     if family not in connection.harnesses:
-        raise ProjectConnectionError(f"The managed connection does not allow {family} sessions")
+        raise ProjectConnectionError(
+            f"This model connection doesn't allow {FAMILY_LABELS[family]} sessions."
+        )
 
 
 def _binding(config: dict[str, Any] | None, family: str) -> ProjectConnection | None:

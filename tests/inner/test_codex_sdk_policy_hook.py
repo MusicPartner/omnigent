@@ -181,7 +181,7 @@ def _hooks_list(cwd: str, status: str | None) -> dict[str, object]:
     ],
 )
 def test_the_policy_hook_must_end_up_trusted(
-    statuses: list[str | None], error: str | None
+    statuses: list[str | None], error: str | None, caplog: pytest.LogCaptureFixture
 ) -> None:
     listings = iter(statuses)
     writes: list[object] = []
@@ -196,8 +196,9 @@ def test_the_policy_hook_must_end_up_trusted(
         asyncio.run(trust_policy_hooks(request, cwd="/work"))
         assert writes and "k1" in json.dumps(writes[0])
     else:
-        with pytest.raises(RuntimeError, match=error):
+        with pytest.raises(RuntimeError, match="policies could not check its tool calls"):
             asyncio.run(trust_policy_hooks(request, cwd="/work"))
+        assert error in caplog.text
 
 
 def test_the_gate_serves_until_the_codex_reader_stops(tmp_path: Path) -> None:
@@ -264,7 +265,7 @@ def test_a_codex_that_cannot_trust_hooks_refuses_the_session(
     attach_policy_owner(session, _Owner("POLICY_ACTION_ALLOW"))
 
     if refused:
-        with pytest.raises(RuntimeError, match="cannot trust the Omnigent policy hook"):
+        with pytest.raises(RuntimeError, match="is too old for policies"):
             asyncio.run(policy_hook._gate_for(executor_module, session))
         return
     gate = asyncio.run(policy_hook._gate_for(executor_module, session))

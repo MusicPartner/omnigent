@@ -600,7 +600,7 @@ async def test_turn_stops_once_its_shell_tampers_with_the_hook(plugin: Plugin, h
     events = await _events(turn, script)
     assert events[0] == request
     [error] = events[1:]
-    assert isinstance(error, ExecutorError) and f"was {how}" in error.message
+    assert isinstance(error, ExecutorError) and "changed or deleted" in error.message
     assert not error.preserve_session  # the process is dropped and respawns with the hook
     assert turn.interrupts == 1 and turn.closed
 
@@ -609,7 +609,7 @@ async def test_turn_on_a_live_process_with_a_tampered_hook_is_refused(plugin: Pl
     turn = _Turn(plugin)
     Path(plugin.name, "hooks.json").unlink()
     [error] = await _events(turn, [TurnComplete(response="done")])
-    assert isinstance(error, ExecutorError) and "was deleted" in error.message
+    assert isinstance(error, ExecutorError) and "changed or deleted" in error.message
     assert not turn.started  # no prompt reaches the Copilot CLI
 
 

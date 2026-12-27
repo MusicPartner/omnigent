@@ -434,7 +434,7 @@ def test_a_launch_with_an_inference_binding_also_finds_a_missing_program(
     assert harness_install.missing_harness_cli("acp:not-in-the-config") is None
     missing = harness_install.missing_harness_cli("acp:agent-1")
     assert missing is not None
-    assert missing.install_hint == "its program is not installed on that machine"
+    assert missing.install_hint == "its program is not installed on that host"
     assert harness_install.harness_setup_hint("acp:agent-1") == missing.install_hint
 
 

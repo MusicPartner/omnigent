@@ -1,5 +1,8 @@
 // Tells a cut `content_preview` from a whole one; no field of the request says so.
 
+import type { FileEditRequest } from "./types";
+import { fileEditRequestFromWire } from "./toolEditDiff";
+
 // The server's cap in code points; free text cut there carries no other trace.
 const PREVIEW_CHARS = 1024;
 // The `ToolName(` written ahead of a call's input; an ACP agent's own title can be any text.
@@ -21,6 +24,17 @@ export function previewWasCut(contentPreview: string): boolean {
   } catch {
     return true;
   }
+}
+
+/** The whole call of a request for a file edit or a shell command, when it came along. */
+export function wholeCallOf(request: {
+  file_edit?: unknown;
+  tool_input?: unknown;
+}): FileEditRequest | null {
+  const input = request.tool_input as { command?: unknown } | null | undefined;
+  return fileEditRequestFromWire(
+    request.file_edit ?? (typeof input?.command === "string" ? request : null),
+  );
 }
 
 /**

@@ -265,7 +265,7 @@ def test_a_routed_session_without_a_key_refuses_the_spawn_but_not_the_worker_sta
         "copilot",
         CID,
         None,
-        refusal="The project's managed connection cannot be used: declined",
+        refusal="The project's connection can't be used: declined",
     )
     with pytest.raises(OmnigentError, match="declined"):
         _spawn("copilot")
@@ -275,7 +275,7 @@ def test_a_routed_session_without_a_key_refuses_the_spawn_but_not_the_worker_sta
 @pytest.mark.usefixtures("host_without_proxy")
 def test_a_routed_session_whose_route_was_never_prepared_refuses_the_spawn() -> None:
     lc.note_session_labels("s1", routed_labels("copilot", CID))
-    with pytest.raises(ProjectConnectionError, match="was not fetched for this session"):
+    with pytest.raises(ProjectConnectionError, match="could not be read for this session"):
         _spawn("copilot")
     assert worker_start_env("s1", "copilot", BUILT, {}) == NOT_ENROLLED
 
@@ -415,7 +415,7 @@ def test_the_acp_agent_env_composes_connection_privacy_and_hook(
     base = _upstream(AcpExecutor._build_spawn_env)(executor)
 
     if routed and not copilot:
-        with pytest.raises(copilot_provider.CopilotProviderError, match="own login"):
+        with pytest.raises(copilot_provider.CopilotProviderError, match="its agent can't use"):
             executor._build_spawn_env()
         return
     env = executor._build_spawn_env()

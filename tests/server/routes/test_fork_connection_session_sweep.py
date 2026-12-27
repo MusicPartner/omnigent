@@ -223,7 +223,7 @@ async def test_a_deleted_connection_stops_sessions_where_enforced_and_restarts_t
     labels = service.session_store.get_conversation(stopped).labels
     assert "was stopped" in labels[PROJECT_CONNECTION_NOTE_LABEL_KEY]
     labels = service.session_store.get_conversation(restarted).labels
-    assert "host's own login" in labels[PROJECT_CONNECTION_NOTE_LABEL_KEY]
+    assert "the sign-in of its host" in labels[PROJECT_CONNECTION_NOTE_LABEL_KEY]
 
 
 async def test_unbinding_stops_only_that_projects_sessions(
@@ -433,7 +433,7 @@ async def test_a_non_enforced_session_restarts_on_the_hosts_own_login(
     assert MANAGED_CONNECTION_LABEL_KEY not in conversation.labels
     assert PROJECT_CONNECTION_LABEL_KEY not in conversation.labels
     note = conversation.labels[PROJECT_CONNECTION_NOTE_LABEL_KEY]
-    assert said in note and "host's own login" in note
+    assert said in note and "the sign-in of its host" in note
     # The connection's model name means nothing to the host's own login.
     assert conversation.model_override is None
     assert ("model" in note) == (model is not None)
