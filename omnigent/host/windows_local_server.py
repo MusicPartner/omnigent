@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import contextvars
 import functools
 from collections.abc import Callable
@@ -98,20 +99,40 @@ def _run_by_this_account(psutil: Any, pids: set[int | None]) -> bool | None:
     return answer
 
 
-def _is_recorded_server(module: Any, pid: int, listeners: set[int | None]) -> bool:
-    """Whether *listeners* all belong to the process tree that the pidfile was written for.
+def _took_over_the_pid(module: Any, pid: int) -> bool:
+    """Whether *pid* is now another process than the server: one younger than the pidfile."""
+    born = module.psutil.Process(pid).create_time()
+    return born > module._LOCAL_SERVER_PID_PATH.stat().st_mtime
 
-    A process that took over the pid is younger than the pidfile. The listener can be a child:
-    the python.exe of a virtual environment starts the real interpreter.
+
+def _in_process_tree(module: Any, pid: int, listeners: set[int | None]) -> bool:
+    """Whether *pid* or its children are all of *listeners*.
+
+    The listener can be a child: the python.exe of a virtual environment starts the real
+    interpreter.
     """
+    children = module.psutil.Process(pid).children(recursive=True)
+    return listeners <= {pid, *(child.pid for child in children)}
+
+
+def _is_recorded_server(module: Any, pid: int, listeners: set[int | None]) -> bool:
+    """Whether *listeners* all belong to the process tree that the pidfile was written for."""
     try:
-        server = module.psutil.Process(pid)
-        if server.create_time() > module._LOCAL_SERVER_PID_PATH.stat().st_mtime:
-            return False
-        tree = {pid, *(child.pid for child in server.children(recursive=True))}
+        return not _took_over_the_pid(module, pid) and _in_process_tree(module, pid, listeners)
     except (module.psutil.Error, OSError):
         return False
-    return listeners <= tree
+
+
+def _listeners_are_ours(module: Any, pid: int | None, listeners: set[int | None]) -> bool | None:
+    """Whether this account runs *listeners*; ``None`` when that cannot be verified.
+
+    A listener whose owner cannot be read is another account's or the user's own server
+    started as administrator, so only the server recorded as *pid* is accepted then.
+    """
+    ours = _run_by_this_account(module.psutil, listeners)
+    if ours is None and pid is not None and _is_recorded_server(module, pid, listeners):
+        return True
+    return ours
 
 
 def wrap_foreign_listener_check(
@@ -130,8 +151,13 @@ def wrap_foreign_listener_check(
         url = urlsplit(server_url)
         if url.port is None:
             return False
-        listeners = _loopback_listeners(module.psutil, url.port, url.hostname)
-        return _run_by_this_account(module.psutil, listeners) is not True
+        try:
+            listeners = _loopback_listeners(module.psutil, url.port, url.hostname)
+        except (module.psutil.Error, OSError):
+            return False
+        recorded = module._read_local_server_pid_file()
+        pid = recorded[0] if recorded is not None and recorded[1] == url.port else None
+        return _listeners_are_ours(module, pid, listeners) is not True
 
     return local_url_has_foreign_listener
 
@@ -142,9 +168,7 @@ def wrap_listener_ownership(
     """Refuse a recorded server's port on Windows when another account listens there.
 
     *original* trusts every listener on Windows. That answer stays when nothing listens and
-    when Windows cannot list the listeners. A listener whose owner cannot be read is another
-    account's or the user's own server started as administrator, so only the recorded server
-    is accepted then; any other one is ``None``, not verified.
+    when Windows cannot list the listeners.
     """
 
     @functools.wraps(original)
@@ -157,12 +181,37 @@ def wrap_listener_ownership(
             listeners = _loopback_listeners(module.psutil, port)
         except (module.psutil.Error, OSError):
             return original(port, pid)
-        ours = _run_by_this_account(module.psutil, listeners)
-        if ours is None and _is_recorded_server(module, pid, listeners):
-            ours = True
+        ours = _listeners_are_ours(module, pid, listeners)
         return original(port, pid) if ours else ours
 
     return _listener_ownership
+
+
+def wrap_unverifiable_server_refusal(
+    module: Any, original: Callable[[], None]
+) -> Callable[[], None]:
+    """Start a new server when an own program has the pid of a dead one.
+
+    *original* takes that program for the server while another account has the port, and
+    suggests to switch the owner check off.
+    """
+
+    @functools.wraps(original)
+    def _raise_if_recorded_server_unverifiable() -> None:
+        from omnigent import _platform
+
+        recorded = module._read_local_server_pid_file() if _platform.IS_WINDOWS else None
+        if recorded is not None:
+            pid, port = recorded
+            with contextlib.suppress(module.psutil.Error, OSError):
+                # After a clock change the server itself can look younger than its pidfile.
+                if _took_over_the_pid(module, pid) and not _in_process_tree(
+                    module, pid, _loopback_listeners(module.psutil, port)
+                ):
+                    return
+        original()
+
+    return _raise_if_recorded_server_unverifiable
 
 
 def wrap_terminate_pid(module: Any, original: Callable[..., None]) -> Callable[..., None]:

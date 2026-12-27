@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from omnigent._fork.patches import Patch, register
+from omnigent._fork.patches import Patch, register, replaces_upstream
 
 _WS_COMMON = "omnigent.terminals.ws_common"
 _ORCHESTRATION = "omnigent.runner.native.orchestration"
@@ -40,6 +40,19 @@ def _entry_wrapper(name: str) -> Any:
         return getattr(windows_entry, name)(original, is_windows=lambda: bool(module.IS_WINDOWS))
 
     return factory
+
+
+@replaces_upstream
+def _checked_tunnel(original: Any, module: Any) -> Any:
+    from omnigent.runner import windows_server_port
+
+    return windows_server_port.wrap_targets_recorded_local_server(original, module)
+
+
+def _checked_callbacks(original: Any, module: Any) -> Any:
+    from omnigent.runner import windows_server_port
+
+    return windows_server_port.wrap_async_auth_flow(original)
 
 
 def _windows_agent_bundle(name: str) -> Any:
@@ -101,6 +114,24 @@ register(
         _handle_loop_exception,
         "5c81b1b8de0f1f52",
         "log the proactor's close-time ConnectionResetError as teardown, not a failure",
+    )
+)
+register(
+    Patch(
+        "omnigent.runner.transports.ws_tunnel.serve",
+        "_targets_recorded_local_server",
+        _checked_tunnel,
+        "3ca769de0ca450b7",
+        "check who listens before the tunnel to the local server sends its login on Windows",
+    )
+)
+register(
+    Patch(
+        "omnigent.runner._entry",
+        "_RunnerDatabricksAuth.async_auth_flow",
+        _checked_callbacks,
+        "ef3a1ac14bb535df",
+        "check who listens before a callback to the local server sends its login on Windows",
     )
 )
 for _attr, _leaf, _fingerprint, _reason in (
