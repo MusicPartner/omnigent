@@ -7573,6 +7573,26 @@ def _expect_the_newer_reconnect_wording(
     )
 
 
+def _queue_the_wake_up_answers_apart(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Claude Code also asks the model between turns, and such a request took a scripted answer.
+
+    The last two answers belong to the turn a background shell's exit starts, so they wait
+    for the text only that turn carries. An earlier extra request then gets a harmless reply.
+    """
+    script, configure = request.module._script_turn, request.module.configure_mock_llm
+    wake_up = 'Background command "Deploy the swap" completed'
+
+    def script_apart(
+        mock_url: str, marker: str, responses: list[dict[str, object]], required_tool: str
+    ) -> None:
+        script(mock_url, marker, responses[:-2], required_tool)
+        configure(mock_url, responses[-2:], match=wake_up, required_tools=[required_tool])
+
+    monkeypatch.setattr(request.module, "_script_turn", script_apart)
+
+
 # Upstream E2E tests that expect what an older Claude Code did than the fork accepts.
 _NEWER_CLAUDE_CODE = {
     "tests/e2e_ui/chat/test_claude_model_picker.py"
@@ -7585,6 +7605,10 @@ _NEWER_CLAUDE_CODE = {
     ),
     "tests/e2e_ui/chat/test_claude_native_mcp_panel_controls.py"
     "::test_claude_native_mcp_panel_reconnects_a_server": _expect_the_newer_reconnect_wording,
+    "tests/e2e_ui/chat/test_native_claude_tasks.py"
+    "::test_plan_tasks_keep_their_order_and_stay_running_through_background_work": (
+        _queue_the_wake_up_answers_apart
+    ),
 }
 
 

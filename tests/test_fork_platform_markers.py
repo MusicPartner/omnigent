@@ -394,9 +394,38 @@ def test_every_newer_claude_code_expectation_names_an_upstream_test(target: str)
         ),
         registry._ask_claude_for_a_million_tokens: ("    _seed_claude_first_run(work",),
         registry._expect_the_newer_reconnect_wording: ("Reconnect failed: Failed to reconnect ",),
+        registry._queue_the_wake_up_answers_apart: (
+            "def _script_turn(",
+            'description="Deploy the swap",',
+            # The wake-up's two answers are the script's last two.
+            '"deploy", status="done", text="Pod 1/1")',
+            '{"text": "The deploy finished."},\n        ],',
+        ),
     }
     for text in adapted[registry._NEWER_CLAUDE_CODE[target]]:
         assert text in source, f"{path} no longer has {text}"
+
+
+def test_the_wake_up_answers_wait_for_the_wake_up(monkeypatch: pytest.MonkeyPatch) -> None:
+    queued: list[tuple[object, ...]] = []
+    module = SimpleNamespace(
+        _script_turn=lambda url, marker, responses, tool: queued.append((marker, responses, tool)),
+        configure_mock_llm=lambda url, responses, *, match, required_tools: queued.append(
+            (match, responses, *required_tools)
+        ),
+    )
+    registry._queue_the_wake_up_answers_apart(SimpleNamespace(module=module), monkeypatch)
+
+    module._script_turn("url", "plan1", [{"text": str(number)} for number in range(6)], "write")
+
+    assert queued == [
+        ("plan1", [{"text": str(number)} for number in range(4)], "write"),
+        (
+            'Background command "Deploy the swap" completed',
+            [{"text": "4"}, {"text": "5"}],
+            "write",
+        ),
+    ]
 
 
 def test_the_newer_claude_code_expectations(

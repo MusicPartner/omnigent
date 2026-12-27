@@ -102,7 +102,10 @@ def test_idle_hold_holds_only_a_live_claude_turn_that_is_still_working(
     loop = SimpleNamespace(
         call_later=None, call_soon_threadsafe=lambda _fn, *args: rechecks.append(args[1])
     )
-    registry = SimpleNamespace(session_turn_is_active=lambda session_id: active)
+    registry = SimpleNamespace(
+        session_turn_is_active=lambda session_id: active,
+        _published_status_edge=lambda session_id: None,
+    )
     published: list[str] = []
     hold = ClaudeIdleHold(
         registry, _SESSION, loop, role, lambda *args, **kwargs: published.append(args[0])
@@ -255,6 +258,75 @@ async def test_a_redraw_after_stop_in_a_private_claude_folder_does_not_show_runn
     assert not registry.session_turn_is_active(_SESSION)
 
 
+async def _working_claude_with_osc(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[_WorkingClaude, SessionResourceRegistry, Callable[..., None]]:
+    """A working Claude that also reports over OSC 7501, which then owns its status."""
+    monkeypatch.setattr(turn_end, "REPLAY_RECHECK_SECONDS", 0.01)
+    report_path = tmp_path / "program-status.json"
+
+    def osc(state: str, **more: str) -> None:
+        report = {"state": state, "app": "claude-code", **more}
+        record = {"relay_pid": os.getpid(), "pid": 123, "status": report}
+        report_path.write_text(json.dumps(record), encoding="utf-8")
+
+    osc("working")
+    tick, statuses, registry, status_file = await _observe_native_with_real_poller(
+        tmp_path, monkeypatch, _SESSION, program_status_path=report_path
+    )
+    claude = _WorkingClaude(tick, statuses, status_file)
+    claude.record(_PROMPT)
+    claude.hook("UserPromptSubmit")
+    claude.report("busy")
+    await claude.tick()
+    assert statuses == ["running"]
+    return claude, registry, osc
+
+
+async def test_a_new_message_right_after_stop_does_not_show_running(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The status file still says busy when the report gets its "shell still running"."""
+    claude, registry, osc = await _working_claude_with_osc(tmp_path, monkeypatch)
+    claude.stop(registry)
+    osc("working", message="1 shell still running")
+
+    await claude.tick()
+    claude.report("shell")
+    for _ in range(3):
+        await claude.tick()
+        await asyncio.sleep(0.02)
+
+    assert claude.statuses == ["running"]
+    assert not registry.session_turn_is_active(_SESSION)
+
+
+@pytest.mark.parametrize("ended_by", ["done", "shell"])
+async def test_a_new_turn_after_claude_reported_its_end_shows_running_at_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ended_by: str
+) -> None:
+    """No transcript record and no new hook yet, as when a background task wakes Claude."""
+    claude, registry, osc = await _working_claude_with_osc(tmp_path, monkeypatch)
+    claude.stop(registry)
+    if ended_by == "done":
+        osc("done")
+        await claude.tick()
+    else:
+        claude.report("shell")
+        await claude.tick()
+        await claude.tick()  # the report is read before the file
+    assert claude.statuses == ["running"]
+
+    claude.report("busy")
+    osc("working", message="next")
+    await claude.tick()
+    if ended_by == "shell":
+        await claude.tick()
+
+    assert claude.statuses == ["running", "running"]
+    assert registry.session_turn_is_active(_SESSION)
+
+
 def _tool_still_runs(claude: _WorkingClaude, registry: SessionResourceRegistry) -> None:
     claude.record(_TOOL_RESULT)
 
@@ -348,7 +420,10 @@ def test_a_quiet_transcript_is_read_again_less_often(
     monkeypatch.setattr(bridge, "read_transcript_path", lambda bridge_dir: transcript)
     monkeypatch.setattr(forwarder, "_last_observer_hook_name", lambda bridge_dir: "Stop")
     scheduled: list[object] = []
-    loop = SimpleNamespace(call_later=lambda *call: scheduled.append(call))
+    loop = SimpleNamespace(
+        call_later=lambda *call: scheduled.append(call),
+        call_soon_threadsafe=lambda callback, *args: callback(*args),
+    )
     poller = object()
     registry = SimpleNamespace(
         _published_status_edge=lambda session_id: ("idle", None),
