@@ -506,6 +506,12 @@ def _place(
             kernel.CloseHandle(handle)
 
 
+def ensure_directory(directory: Path) -> None:
+    """Create *directory* as the private attachment cache, or check the one that is there."""
+    with _locked_directory(directory):
+        pass
+
+
 def materialize_attachment(directory: Path, filename: str, raw_bytes: bytes) -> Path | None:
     """Create or reuse identical private bytes without overwriting any leaf."""
     _validate_name(filename)

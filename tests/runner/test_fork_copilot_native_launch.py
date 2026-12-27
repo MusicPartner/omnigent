@@ -33,6 +33,7 @@ from omnigent.harnesses.copilot_native import bridge, main
 from omnigent.inner import terminal
 from omnigent.inner.copilot_cli_agent import COPILOT_PRIVACY_ENV
 from omnigent.inner.datamodel import TerminalEnvSpec
+from omnigent.inner.native_attachments import attachment_cache_dir
 from omnigent.project_connections import ProjectConnectionError
 from omnigent.runner.native import orchestration
 from omnigent.runner.resource_registry import (
@@ -166,7 +167,8 @@ async def test_a_contributors_env_unset_names_and_args_reach_the_terminal(
     assert (seen[0].harness, seen[0].session_id) == ("copilot-native", SESSION)
     assert seen[0].args == tuple(spec.args[: len(seen[0].args)])
     assert spec.args[:2] == ["--model", "gpt-5-mini"]
-    added = ["--no-auto-update", "--first", "value"]
+    files = attachment_cache_dir(bridge.bridge_dir_for_session_id(SESSION))
+    added = ["--no-auto-update", "--add-dir", str(files), "--first", "value"]
     # The arguments name no folder, so the policy hook starts Copilot in the workspace.
     assert spec.args[len(seen[0].args) :] == [*added, "-C", str(tmp_path.resolve())]
     assert (spec.env["ADDED"], spec.env["COPILOT_ALLOW_ALL"]) == ("1", "false")
