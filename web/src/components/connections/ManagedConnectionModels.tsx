@@ -102,11 +102,8 @@ function gatewayCallsBlocked(
   connection: ManagedConnection | undefined,
   unsaved: boolean,
 ): string | null {
-  if (!connection) return "Create the connection first: Discover and Test use its saved settings.";
-  if (unsaved) {
-    return "Save first: Discover and Test use the saved gateway URL, route, keys and harnesses.";
-  }
-  return null;
+  if (!connection) return "Save the connection to look up and test models.";
+  return unsaved ? "Save your changes to look up and test models." : null;
 }
 
 /** Sends one prompt to a chosen model with the inference API key; the button is the confirmation. */
@@ -138,8 +135,7 @@ function ModelTest({
   return (
     <div className="flex flex-col gap-3" data-testid="mc-test">
       <p className="text-muted-foreground text-sm">
-        Sends one short prompt to the model through the gateway with the inference API key. It may
-        cost tokens.
+        Sends one short prompt to the model. This may cost tokens.
       </p>
       <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_auto]">
         <Select value={modelId} onValueChange={pickModel} disabled={models.length === 0}>
@@ -181,7 +177,7 @@ function ModelTest({
           type="button"
           variant="outline"
           size="sm"
-          className="w-full sm:col-span-2 lg:col-span-1 lg:w-auto lg:self-center"
+          className="self-center justify-self-start"
           disabled={!connection || blocked !== null || !row}
           loading={test.isPending}
           onClick={() => {
@@ -191,7 +187,6 @@ function ModelTest({
           Send test
         </Button>
       </div>
-      {blocked && <p className="text-muted-foreground text-sm">{blocked}</p>}
       {test.data && (
         <p
           className={test.data.ok ? "text-ui" : "text-destructive text-ui"}
@@ -295,9 +290,8 @@ export function ManagedConnectionModels({
             {canDiscover && (
               <>
                 <p className="text-muted-foreground text-sm">
-                  Harnesses on the inference key offer all compatible gateway models by default.
-                  Discover refreshes that list. Select entries to override their details, or turn on
-                  the harness's limit to use only the selected models and their chosen default.
+                  Ticks and defaults count for a harness whose limit is on, or when the gateway
+                  lists no models for it.
                 </p>
                 <Button
                   {...settingsControlProps(MODEL_CONNECTIONS_ENTRY, "discover")}

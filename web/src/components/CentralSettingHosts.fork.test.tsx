@@ -107,58 +107,53 @@ afterEach(cleanup);
 describe("CentralSettingHostSummary with no hosts", () => {
   it("says no host is connected and loads nothing", () => {
     render(<CentralSettingHostSummary entry={ENTRY} setting={settingWithHosts(0, 0)} />);
-    expect(screen.getByText("No hosts connected.")).toBeVisible();
+    expect(screen.getByText(/^No hosts connected/)).toBeVisible();
+    expect(screen.queryByRole("button")).toBeNull();
     expect(lastOptions()).toEqual({ enabled: false });
   });
 });
 
 describe("CentralSettingHostSummary with one to five hosts", () => {
-  it("names the one applying host inline", () => {
-    mockPage(page({ total: 1, hosts: [host("h9", "only-host", "applies")] }));
-    render(<CentralSettingHostSummary entry={ENTRY} setting={settingWithHosts(1, 0)} />);
-    expect(screen.getByText("Applies on only-host")).toBeVisible();
-    expect(screen.queryByRole("button", { name: /Show all/ })).toBeNull();
-  });
+  it.each(["now", "new_sessions"] as const)(
+    "says on one line where the setting applies and when (%s)",
+    (applies) => {
+      const one = { ...settingWithHosts(1, 0), applies };
+      render(<CentralSettingHostSummary entry={ENTRY} setting={one} />);
+      const line = screen.getByText(/^Applies on 1 host · takes effect/);
+      expect(line).toHaveTextContent(
+        applies === "now" ? "at once" : "when a session starts or is resumed",
+      );
+      expect(lastOptions()).toEqual({ enabled: false });
+    },
+  );
 
-  it("names the applying hosts and lists the one that cannot apply, grouped by reason", () => {
+  it("counts the hosts and names the one that cannot apply, with the reason", () => {
     mockPage(
       page({
-        total: 4,
-        hosts: [
-          host("a", "host-a", "applies"),
-          host("b", "host-b", "applies"),
-          host("c", "host-c", "applies"),
-          host("d", "dev-laptop", "unsupported", "the setting needs the flag on the host."),
-        ],
+        total: 1,
+        hosts: [host("d", "dev-laptop", "unsupported", "the setting needs the flag on the host.")],
       }),
     );
     render(<CentralSettingHostSummary entry={ENTRY} setting={settingWithHosts(4, 1)} />);
     expect(lastOptions()).toEqual({ enabled: true });
     expect(lastQuery()).toEqual({
       name: "outbound_privacy",
-      status: "all",
+      status: "unsupported",
       query: "",
       offset: 0,
-      limit: 5,
+      limit: 50,
     });
-    expect(screen.getByText("Applies on host-a, host-b, host-c")).toBeVisible();
+    expect(screen.getByText(/^Applies on 3 of 4 hosts · 1 cannot apply/)).toBeVisible();
     expect(screen.getByRole("listitem")).toHaveTextContent(
       "dev-laptop: The setting needs the flag on the host",
     );
-    expect(screen.queryByRole("button", { name: /Show all/ })).toBeNull();
-  });
-
-  it("shows the count until the names arrive", () => {
-    mockPage(undefined);
-    render(<CentralSettingHostSummary entry={ENTRY} setting={settingWithHosts(3, 0)} />);
-    expect(screen.getByText("Applies on all 3 hosts")).toBeVisible();
   });
 });
 
 describe("CentralSettingHostSummary with many hosts", () => {
-  it("shows the counts, the unsupported hosts grouped by reason, and a Show all button", () => {
+  it("shows the counts, the unsupported hosts grouped by reason, and a button for the list", () => {
     render(<CentralSettingHostSummary entry={ENTRY} setting={setting} />);
-    expect(screen.getByText("Applies on 98 of 100 hosts · 2 cannot apply")).toBeVisible();
+    expect(screen.getByText(/^Applies on 98 of 100 hosts · 2 cannot apply/)).toBeVisible();
     expect(lastOptions()).toEqual({ enabled: true });
     expect(lastQuery()).toEqual({
       name: "outbound_privacy",
@@ -169,7 +164,7 @@ describe("CentralSettingHostSummary with many hosts", () => {
     });
     expect(screen.getByRole("listitem")).toHaveTextContent("Build host: Older client");
     expect(screen.getByText("and 1 more cannot apply")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Show all 100 hosts" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Show hosts (100)" })).toBeVisible();
   });
 
   it("fetches no unsupported hosts when none cannot apply", () => {
@@ -204,16 +199,17 @@ describe("CentralSettingHostSummary with many hosts", () => {
     expect(screen.queryByText(/and \d+ more cannot apply/)).toBeNull();
   });
 
-  it("labels Show all with the host count above five hosts", () => {
-    render(<CentralSettingHostSummary entry={ENTRY} setting={settingWithHosts(6, 0)} />);
-    expect(screen.getByRole("button", { name: "Show all 6 hosts" })).toBeVisible();
+  it("names even a single host that applies the setting in the list", () => {
+    mockPage(page({ total: 1, hosts: [host("h9", "only-host", "applies")] }));
+    render(<CentralSettingHostSummary entry={ENTRY} setting={settingWithHosts(1, 0)} />);
+    expect(openAllHosts("Show hosts (1)").getByText("only-host")).toBeVisible();
   });
 });
 
 describe("CentralSettingHostSummary host dialog", () => {
-  it("opens a searchable list of every host from Show all hosts", () => {
+  it("opens a searchable list of every host from the button", () => {
     render(<CentralSettingHostSummary entry={ENTRY} setting={setting} />);
-    const dialog = openAllHosts("Show all 100 hosts");
+    const dialog = openAllHosts("Show hosts (100)");
     expect(dialog.getByRole("heading", { name: "Outbound privacy hosts" })).toBeVisible();
     expect(lastQuery()).toEqual({
       name: "outbound_privacy",
@@ -231,7 +227,7 @@ describe("CentralSettingHostSummary host dialog", () => {
 
   it("gives the two statuses different tones", () => {
     render(<CentralSettingHostSummary entry={ENTRY} setting={setting} />);
-    const dialog = openAllHosts("Show all 100 hosts");
+    const dialog = openAllHosts("Show hosts (100)");
     const list = within(dialog.getByRole("list", { name: "Outbound privacy host list" }));
     expect(list.getByText("Applies")).toHaveClass("text-success");
     expect(list.getByText("Cannot apply")).toHaveClass("text-[#8f5c0a]", "dark:text-warning");
@@ -240,7 +236,7 @@ describe("CentralSettingHostSummary host dialog", () => {
   it("searches by name and returns to the first page", () => {
     mockPage(page({ total: 120 }));
     render(<CentralSettingHostSummary entry={ENTRY} setting={setting} />);
-    const dialog = openAllHosts("Show all 100 hosts");
+    const dialog = openAllHosts("Show hosts (100)");
     fireEvent.click(dialog.getByRole("button", { name: "Next" }));
     expect(lastQuery()).toMatchObject({ offset: 50 });
     fireEvent.change(dialog.getByRole("searchbox", { name: "Search hosts by name" }), {
@@ -252,7 +248,7 @@ describe("CentralSettingHostSummary host dialog", () => {
   it("filters by status and returns to the first page", () => {
     mockPage(page({ total: 120 }));
     render(<CentralSettingHostSummary entry={ENTRY} setting={setting} />);
-    const dialog = openAllHosts("Show all 100 hosts");
+    const dialog = openAllHosts("Show hosts (100)");
     fireEvent.click(dialog.getByRole("button", { name: "Next" }));
     fireEvent.mouseDown(dialog.getByRole("tab", { name: "Cannot apply 2" }));
     expect(lastQuery()).toMatchObject({ status: "unsupported", offset: 0 });
@@ -260,7 +256,7 @@ describe("CentralSettingHostSummary host dialog", () => {
 
   it("counts the hosts on each filter segment so a failure is never hidden on a later page", () => {
     render(<CentralSettingHostSummary entry={ENTRY} setting={setting} />);
-    const dialog = openAllHosts("Show all 100 hosts");
+    const dialog = openAllHosts("Show hosts (100)");
     expect(dialog.getByRole("tab", { name: "All 100" })).toBeVisible();
     expect(dialog.getByRole("tab", { name: "Applies 98" })).toBeVisible();
     expect(dialog.getByRole("tab", { name: "Cannot apply 2" })).toBeVisible();
@@ -269,14 +265,14 @@ describe("CentralSettingHostSummary host dialog", () => {
   it("hides the search and status filter for ten hosts or fewer", () => {
     mockPage(page({ total: 8 }));
     render(<CentralSettingHostSummary entry={ENTRY} setting={settingWithHosts(8, 1)} />);
-    const dialog = openAllHosts("Show all 8 hosts");
+    const dialog = openAllHosts("Show hosts (8)");
     expect(dialog.queryByRole("searchbox")).toBeNull();
     expect(dialog.queryByRole("tablist", { name: "Host status" })).toBeNull();
   });
 
   it("shows the search and status filter above ten hosts", () => {
     render(<CentralSettingHostSummary entry={ENTRY} setting={setting} />);
-    const dialog = openAllHosts("Show all 100 hosts");
+    const dialog = openAllHosts("Show hosts (100)");
     expect(dialog.getByRole("searchbox", { name: "Search hosts by name" })).toBeVisible();
     expect(dialog.getByRole("tablist", { name: "Host status" })).toBeVisible();
   });
@@ -284,7 +280,7 @@ describe("CentralSettingHostSummary host dialog", () => {
   it("pages forward and back by the page size when there is more than one page", () => {
     mockPage(page({ total: 120 }));
     render(<CentralSettingHostSummary entry={ENTRY} setting={setting} />);
-    const dialog = openAllHosts("Show all 100 hosts");
+    const dialog = openAllHosts("Show hosts (100)");
     expect(dialog.getByText("Showing 1–2 of 120")).toBeVisible();
     expect(dialog.getByRole("button", { name: "Previous" })).toBeDisabled();
     fireEvent.click(dialog.getByRole("button", { name: "Next" }));
@@ -296,7 +292,7 @@ describe("CentralSettingHostSummary host dialog", () => {
   it("hides Previous and Next when every host fits on one page", () => {
     mockPage(page({ total: 2 }));
     render(<CentralSettingHostSummary entry={ENTRY} setting={setting} />);
-    const dialog = openAllHosts("Show all 100 hosts");
+    const dialog = openAllHosts("Show hosts (100)");
     expect(dialog.queryByRole("button", { name: "Next" })).toBeNull();
     expect(dialog.queryByRole("button", { name: "Previous" })).toBeNull();
     expect(dialog.getByText("Showing 1–2 of 2")).toBeVisible();
@@ -305,14 +301,15 @@ describe("CentralSettingHostSummary host dialog", () => {
   it("says when no host matches the search", () => {
     mockPage(page({ total: 0, hosts: [] }));
     render(<CentralSettingHostSummary entry={ENTRY} setting={setting} />);
-    const dialog = openAllHosts("Show all 100 hosts");
+    const dialog = openAllHosts("Show hosts (100)");
     expect(dialog.getByText("No hosts match")).toBeVisible();
   });
 
   it("shows a load failure in the dialog", () => {
     mockPage(undefined, new Error("503 Service Unavailable"));
     render(<CentralSettingHostSummary entry={ENTRY} setting={setting} />);
-    const dialog = openAllHosts("Show all 100 hosts");
-    expect(dialog.getByRole("alert")).toHaveTextContent("503 Service Unavailable");
+    const dialog = openAllHosts("Show hosts (100)");
+    expect(dialog.getByRole("alert")).toHaveTextContent("Couldn't load the hosts.");
+    expect(dialog.queryByText(/503/)).toBeNull();
   });
 });

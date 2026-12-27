@@ -64,9 +64,6 @@ export interface CentralSettingHostQuery {
 /** Rows per page of the full host list; the server's default. */
 export const CENTRAL_SETTING_HOST_PAGE_SIZE = 50;
 
-/** At or below this many hosts, a setting names them inline and offers no "Show all" button. */
-export const CENTRAL_SETTING_INLINE_HOST_LIMIT = 5;
-
 /** The host dialog shows its search and status filter only above this many hosts. */
 export const CENTRAL_SETTING_HOST_SEARCH_LIMIT = 10;
 
@@ -272,6 +269,7 @@ export function centralSettingErrorMessage(status: number, body: unknown): strin
 /** The one-line count under a setting: "Applies on all 100 hosts", or the split when some cannot. */
 export function centralSettingHostSummaryText(summary: CentralSettingHostSummary): string {
   const { total, applies, unsupported } = summary;
+  if (total === 0) return "No hosts connected";
   const hosts = total === 1 ? "host" : "hosts";
   if (unsupported === 0) {
     return total === 1 ? "Applies on 1 host" : `Applies on all ${total} hosts`;
@@ -286,11 +284,11 @@ export function centralSettingHostLabel(host: CentralSettingHost): string {
   return host.name || host.host_id;
 }
 
-/** "Applies on host-a, host-b" for the hosts that apply, or "Applies on no hosts". */
-export function centralSettingInlineHostsText(applyingNames: string[]): string {
-  return applyingNames.length === 0
-    ? "Applies on no hosts"
-    : `Applies on ${applyingNames.join(", ")}`;
+/** When a saved change reaches sessions, after the host count. */
+export function centralSettingTimingText(setting: CentralSetting): string {
+  return setting.applies === "new_sessions"
+    ? "takes effect when a session starts or is resumed"
+    : "takes effect at once, in running sessions after a restart";
 }
 
 /** A host's reason for display: first letter capitalised, or a fallback when the host gave none. */

@@ -32,14 +32,17 @@ describe("startupSourceText", () => {
     expect(text).toBe(`GitHub Copilot (SDK) is not installed on ${HOST}.`);
   });
 
-  it.each(["copilot-cli", "review-agent"])("names the acp.agents entry for %s", (slug) => {
-    const text = startupSourceText(
-      `acp:${slug}`,
-      HOST,
-      startup({ command_source: "config", configured_command: "copilot --acp" }),
-    );
-    expect(text).toBe(`Set in ~/.omnigent/config.yaml on ${HOST} (acp.agents: ${slug}).`);
-  });
+  it.each(["copilot-cli", "review-agent"])(
+    "says that %s comes from the host's config file",
+    (slug) => {
+      const text = startupSourceText(
+        `acp:${slug}`,
+        HOST,
+        startup({ command_source: "config", configured_command: "copilot --acp" }),
+      );
+      expect(text).toBe(`From the config file on ${HOST}.`);
+    },
+  );
 
   it("reports the default Copilot CLI command when no entry is configured", () => {
     const text = startupSourceText("acp:copilot-cli", HOST, startup({ command: "copilot" }));

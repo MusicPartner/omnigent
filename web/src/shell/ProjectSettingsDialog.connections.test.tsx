@@ -83,6 +83,7 @@ describe("ProjectSettingsDialog connections", () => {
         id: "team",
         name: "Team",
         harnesses: ["copilot"],
+        passthrough_families: [],
         models: [],
         effective_models: { copilot: [{ id: "small", display_name: "Quick" }] },
       },
@@ -97,13 +98,20 @@ describe("ProjectSettingsDialog connections", () => {
 
   it("has one Save that writes the config, then the edited connection, then closes", async () => {
     api.listManagedConnections.mockResolvedValue([
-      { id: "team", name: "Team", scope: "personal", harnesses: ["claude"], models: [] },
+      {
+        id: "team",
+        name: "Team",
+        scope: "personal",
+        harnesses: ["claude"],
+        passthrough_families: [],
+        models: [],
+      },
     ]);
     const onOpenChange = renderDialog();
     await waitFor(() => expect(screen.getByTestId("project-settings-save")).not.toBeDisabled());
     expect(screen.queryByRole("button", { name: /^Save (Claude|Codex)$/ })).toBeNull();
 
-    const claude = screen.getByTestId("project-connection-claude");
+    const claude = await screen.findByTestId("project-connection-claude");
     fireEvent.click(claude.querySelector("[role=combobox]") as HTMLElement);
     fireEvent.click(await screen.findByRole("option", { name: "Model connection" }));
     fireEvent.click(screen.getByRole("combobox", { name: "Claude model connection" }));
@@ -119,7 +127,7 @@ describe("ProjectSettingsDialog connections", () => {
   it("disables Save while an edited connection is incomplete", async () => {
     renderDialog();
     await waitFor(() => expect(screen.getByTestId("project-settings-save")).not.toBeDisabled());
-    const claude = screen.getByTestId("project-connection-claude");
+    const claude = await screen.findByTestId("project-connection-claude");
     fireEvent.click(claude.querySelector("[role=combobox]") as HTMLElement);
     fireEvent.click(await screen.findByRole("option", { name: "Model connection" }));
     expect(screen.getByTestId("project-settings-save")).toBeDisabled();

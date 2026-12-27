@@ -114,6 +114,8 @@ export const CENTRAL_SETTINGS_ENTRY = settingsEntry({
   description:
     "Set once for every host and agent. Hosts that cannot apply a setting are listed on its row.",
   keywords: ["enforce", "policy", "hosts", "server"],
+  parts: { retry: "Try again" },
+  presence: { retry: { states: ["loading failed"] } },
   available: whileOn("centralSettings"),
 });
 
@@ -139,7 +141,7 @@ function buildCentralSettingEntry({ name, title, description, value_type }: Cent
       mode: `${title} mode`,
       value: value_type === "string_list" ? `${title} entries` : title,
       save: "Save",
-      hosts: "Show all hosts",
+      hosts: "Show hosts",
       search: "Search hosts by name",
       status: "Host status",
       previous: "Previous",
@@ -157,7 +159,7 @@ function buildCentralSettingEntry({ name, title, description, value_type }: Cent
         ]),
       ),
     },
-    nameTemplates: { hosts: { before: "Show all ", after: " hosts" } },
+    nameTemplates: { hosts: { before: "Show hosts (", after: ")" } },
     presence: {
       // A setting pinned by the server's configuration is shown, not edited.
       mode: { states: ["editable"] },
@@ -283,6 +285,7 @@ export const MODEL_CONNECTIONS_ENTRY = settingsEntry({
   ],
   parts: {
     new: "New connection",
+    retry: "Try again",
     name: "Name",
     backend: "Backend",
     url: "Gateway URL",
@@ -369,6 +372,7 @@ export const MODEL_CONNECTIONS_ENTRY = settingsEntry({
     save: "new",
   },
   presence: {
+    retry: { states: ["loading failed"] },
     name: FORM,
     backend: FORM,
     url: FORM,

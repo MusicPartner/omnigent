@@ -431,12 +431,13 @@ describe("the connection list", () => {
     expect(screen.queryByText("****wxyz")).toBeNull();
   });
 
-  it("says a passthrough-only connection with no models uses the user's own sign-in", async () => {
+  it("says once that a connection uses the person's own sign-in, and counts no models", async () => {
     api.listManagedConnections.mockResolvedValue([
       { ...MIXED, models: [], passthrough_families: ["claude", "codex", "copilot"] },
     ]);
     renderPage();
-    expect(await screen.findByTestId("mc-row-models")).toHaveTextContent(/^Uses your own sign-in$/);
+    expect(await screen.findAllByText(/your own sign-in/)).toHaveLength(1);
+    expect(screen.queryByTestId("mc-row-models")).toBeNull();
   });
 
   it("keeps the model count for a passthrough-only connection that lists models", async () => {

@@ -23,6 +23,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { ForkLoadFailed } from "@/components/ForkLoadFailed";
 import { SettingsGroup } from "@/components/SettingsGroup";
 import {
   useCanManageShared,
@@ -87,18 +88,11 @@ import {
 } from "@/pages/settings/search/settingsOwnership";
 import { HarnessMultiSelect } from "./HarnessMultiSelect";
 import { ConnectionWarning, ManagedConnectionModels } from "./ManagedConnectionModels";
+import { ToggleRow } from "./ToggleRow";
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : "Something went wrong.";
 }
-
-/** What each backend is for, shown under the Backend select for the one chosen. */
-const BACKEND_HINTS: Record<ConnectionBackend, string> = {
-  generic:
-    "Generic works with any gateway that speaks the harness's API. Choose LiteLLM or Archestra for those products.",
-  litellm: "For a LiteLLM proxy. It serves every API at its root, so leave the route empty.",
-  archestra: "For an Archestra gateway. Its route is the model router unless you name an agent.",
-};
 
 function Row({
   label,
@@ -324,9 +318,11 @@ function ManagedConnectionForm({
               />
             </Row>
           </div>
-          <p className="-mt-2 text-muted-foreground text-sm" data-testid="mc-backend-hint">
-            {BACKEND_HINTS[draft.backend]}
-          </p>
+          {draft.backend === "generic" && (
+            <p className="-mt-2 text-muted-foreground text-sm" data-testid="mc-backend-hint">
+              For a LiteLLM or Archestra gateway, choose that backend.
+            </p>
+          )}
           <div
             className={
               draft.backend === "archestra" ? "grid gap-4 sm:grid-cols-2" : "flex flex-col gap-4"
@@ -367,7 +363,7 @@ function ManagedConnectionForm({
           </div>
           {draft.gatewayUrl.trim() && (
             <p className="break-all text-muted-foreground text-sm" data-testid="mc-inference-url">
-              Discover, Test and sessions call <code>{draftInferenceUrl(draft)}</code>
+              Requests go to <code>{draftInferenceUrl(draft)}</code>
             </p>
           )}
           <Row
@@ -386,14 +382,12 @@ function ManagedConnectionForm({
             </SettingsOwner>
           </Row>
           {inferenceFamilies.map((family) => (
-            <Row
+            <ToggleRow
               key={family}
               label={`Limit ${FAMILY_LABELS[family]} to selected models`}
-              hint="When off, offer all compatible gateway models. Saved entries only override matching models."
-              htmlFor={`mc-allowlist-${family}`}
+              hint={`Off: every gateway model ${FAMILY_LABELS[family]} can use is offered. On: only the models you tick below.`}
             >
               <Switch
-                id={`mc-allowlist-${family}`}
                 {...settingsControlProps(MODEL_CONNECTIONS_ENTRY, "limit", {
                   runtime: FAMILY_LABELS[family],
                 })}
@@ -406,23 +400,20 @@ function ManagedConnectionForm({
                   );
                 }}
               />
-            </Row>
+            </ToggleRow>
           ))}
           {canShare && !connection && (
-            <label className="flex items-center justify-between gap-4">
-              <span className="flex flex-col">
-                <span className="font-medium text-ui">Shared with everyone</span>
-                <span className="text-muted-foreground text-sm">
-                  Everyone can use a shared connection in their projects. Only admins can create
-                  one.
-                </span>
-              </span>
+            <ToggleRow
+              label="Shared with everyone"
+              hint="Everyone can use a shared connection in their projects. Only admins can create one."
+            >
               <Switch
+                aria-label="Shared with everyone"
                 {...settingsControlProps(MODEL_CONNECTIONS_ENTRY, "shared")}
                 checked={draft.shared}
                 onCheckedChange={(checked) => setDraft((prev) => withShared(prev, checked))}
               />
-            </label>
+            </ToggleRow>
           )}
         </div>
       </SettingsGroup>
@@ -517,35 +508,42 @@ function ManagedConnectionForm({
         unsaved={unsaved}
         onChange={(models) => set("models", models)}
       />
-      {problem && <p className="text-muted-foreground text-sm">{problem}</p>}
       {saveError && (
         <p className="text-destructive text-ui" role="alert" data-testid="mc-save-error">
           {saveError}
         </p>
       )}
       {/* The form's last element, in the page flow: nothing renders below the actions. */}
-      <div className="flex justify-end gap-2 border-border border-t pt-4" data-testid="mc-actions">
-        <Button
-          {...settingsControlProps(MODEL_CONNECTIONS_ENTRY, "cancel")}
-          type="button"
-          variant="ghost"
-          onClick={onDone}
-          disabled={pending}
-        >
-          Cancel
-        </Button>
-        <Button
-          {...settingsControlProps(
-            MODEL_CONNECTIONS_ENTRY,
-            "save",
-            connection ? undefined : { alternative: "create" },
-          )}
-          type="submit"
-          loading={pending}
-          disabled={problem !== null}
-        >
-          {connection ? "Save changes" : "Create connection"}
-        </Button>
+      <div className="flex flex-col gap-2 border-border border-t pt-4" data-testid="mc-actions">
+        {problem && (
+          <p id="mc-problem" className="text-right text-muted-foreground text-sm">
+            {problem}
+          </p>
+        )}
+        <div className="flex justify-end gap-2">
+          <Button
+            {...settingsControlProps(MODEL_CONNECTIONS_ENTRY, "cancel")}
+            type="button"
+            variant="ghost"
+            onClick={onDone}
+            disabled={pending}
+          >
+            Cancel
+          </Button>
+          <Button
+            {...settingsControlProps(
+              MODEL_CONNECTIONS_ENTRY,
+              "save",
+              connection ? undefined : { alternative: "create" },
+            )}
+            type="submit"
+            loading={pending}
+            disabled={problem !== null}
+            aria-describedby={problem ? "mc-problem" : undefined}
+          >
+            {connection ? "Save changes" : "Create connection"}
+          </Button>
+        </div>
       </div>
     </form>
   );
@@ -586,11 +584,12 @@ function ConnectionRow({
         <span className="text-muted-foreground text-sm" data-testid="mc-row-access">
           {keySummary(connection)}
         </span>
-        <span className="text-muted-foreground text-sm" data-testid="mc-row-models">
-          {passthroughOnly(connection) && connection.models.length === 0
-            ? "Uses your own sign-in"
-            : modelCountLabel(connection.models)}
-        </span>
+        {/* Without a model of its own, a connection on people's sign-ins has nothing to count. */}
+        {!(passthroughOnly(connection) && connection.models.length === 0) && (
+          <span className="text-muted-foreground text-sm" data-testid="mc-row-models">
+            {modelCountLabel(connection.models)}
+          </span>
+        )}
         {autoWarning && <ConnectionWarning>{autoWarning}</ConnectionWarning>}
         {connection.passthrough_families.includes("copilot") &&
           hosts?.map((host) => {
@@ -676,7 +675,8 @@ function ConnectionRow({
 export function ManagedConnectionsSettings() {
   const enabled = useConnectionsEnabled();
   const canShare = useCanManageShared();
-  const { data, isLoading, isError, error } = useManagedConnections(enabled);
+  const query = useManagedConnections(enabled);
+  const { data } = query;
   const [editing, setEditing] = useState<ManagedConnection | "new" | null>(null);
   const { data: hosts } = useHosts({
     enabled:
@@ -687,16 +687,24 @@ export function ManagedConnectionsSettings() {
   if (!enabled) return null;
 
   let body: React.ReactNode;
-  if (isLoading) {
+  if (data === undefined && query.isError) {
+    body = (
+      <ForkLoadFailed what="model connections">
+        <Button
+          {...settingsControlProps(MODEL_CONNECTIONS_ENTRY, "retry")}
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => void query.refetch()}
+        >
+          Try again
+        </Button>
+      </ForkLoadFailed>
+    );
+  } else if (data === undefined) {
     body = (
       <p className="text-muted-foreground text-sm" data-testid="connections-loading">
         Loading connections…
-      </p>
-    );
-  } else if (isError) {
-    body = (
-      <p className="text-destructive text-ui" role="alert">
-        {errorMessage(error)}
       </p>
     );
   } else if (data === null) {
@@ -722,7 +730,7 @@ export function ManagedConnectionsSettings() {
         </div>
       </SettingsItem>
     );
-  } else if (data && data.length === 0) {
+  } else if (data.length === 0) {
     body = (
       <p className="text-muted-foreground text-sm" data-testid="connections-empty">
         No connections yet. Create one to give projects model access through a gateway.
@@ -732,7 +740,7 @@ export function ManagedConnectionsSettings() {
     body = (
       <SettingsDataRegion entry={MODEL_CONNECTIONS_ENTRY} region="connections">
         <ul className="divide-y divide-border">
-          {(data ?? []).map((connection) => (
+          {data.map((connection) => (
             <ConnectionRow
               key={connection.id}
               connection={connection}
@@ -750,9 +758,7 @@ export function ManagedConnectionsSettings() {
   return (
     <SettingsItem entry={MODEL_CONNECTIONS_ENTRY} data-testid="settings-connections">
       <h1 className="text-2xl font-medium">{MODEL_CONNECTIONS_ENTRY.label}</h1>
-      <p className="mt-1 text-sm text-muted-foreground max-md:hidden">
-        {MODEL_CONNECTIONS_ENTRY.description}
-      </p>
+      <p className="mt-1 text-sm text-muted-foreground">{MODEL_CONNECTIONS_ENTRY.description}</p>
       <div className="mt-6">
         <SettingsGroup title="Gateway connections">
           <div className="flex flex-col gap-4">

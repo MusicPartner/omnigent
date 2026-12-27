@@ -37,6 +37,17 @@ it("names the terminal Copilot as the native registry does", () => {
   expect(registry?.displayName).toBe(harnessTextName("copilot-native"));
 });
 
+it.each(["CoPilot ACP", "Copilot-ACP", "copilot acp"])(
+  "writes the built-in entry %s as Copilot ACP",
+  async (label) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json({ data: [{ id: "acp:copilot-cli", label }] })),
+    );
+    expect((await fetchHarnessCatalog()).labels["acp:copilot-cli"]).toBe("Copilot ACP");
+  },
+);
+
 it("replaces the catalog label of the headless Copilot and keeps a person's own entry name", async () => {
   vi.stubGlobal(
     "fetch",

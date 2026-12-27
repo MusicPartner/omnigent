@@ -17,7 +17,7 @@ export function startupSourceText(
 ): string {
   if (harness === COPILOT_SDK) return copilotSdkSourceText(hostName, startup);
   if (harness.startsWith("acp:") && startup.command_source === "config") {
-    return `Set in ~/.omnigent/config.yaml on ${hostName} (acp.agents: ${harness.slice("acp:".length)}).`;
+    return `From the config file on ${hostName}.`;
   }
   if (harness === COPILOT_CLI_ACP) return `Default command on ${hostName}.`;
   return {

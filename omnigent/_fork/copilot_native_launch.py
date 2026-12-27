@@ -83,9 +83,8 @@ async def _refuse_what_would_be_ignored(
         # for egress rules and this host cannot enforce them.
         if current_launch.get().session.get("agent_id"):
             raise _not_supported(
-                "GitHub Copilot was not started: this host could not load the session's agent, "
-                "so its instructions and limits would be missing. Check that the agent still "
-                "exists and that this host supports its os_env.sandbox settings, then try again."
+                "GitHub Copilot was not started: this host could not load the agent. Check that "
+                "the agent still exists and check its sandbox setting, then try again."
             )
         return
     os_env = orchestration._agent_os_env_from_spec(agent_spec)
@@ -94,14 +93,13 @@ async def _refuse_what_would_be_ignored(
     for field in ("fork", "start_in_scratch"):
         if getattr(os_env, field):
             raise _not_supported(
-                f"Native GitHub Copilot does not support os_env.{field}. Remove it from the "
-                "agent or choose another harness."
+                "The GitHub Copilot terminal does not support the agent setting "
+                f"os_env.{field}. Remove it or choose another agent."
             )
     if os_env.sandbox is not None and os_env.sandbox.type in _SPAWN_WRAP_BACKENDS:
         raise _not_supported(
-            f"Native GitHub Copilot cannot run in the sandbox {os_env.sandbox.type}: it hides "
-            "Copilot's sign-in and the session's instructions. Set os_env.sandbox.type to none "
-            "in the agent or choose another harness."
+            f"The GitHub Copilot terminal cannot run in the {os_env.sandbox.type} sandbox. Turn "
+            "the sandbox off in the agent or choose another agent."
         )
 
 

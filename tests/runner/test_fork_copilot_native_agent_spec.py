@@ -136,11 +136,14 @@ async def test_copilot_keeps_the_runners_folders_when_a_sandbox_filters_its_envi
     ("agent", "message"),
     [
         # What the parser raises on Windows for egress rules, which the runner drops.
-        (OmnigentError("no egress", code=ErrorCode.INVALID_INPUT), "could not load the session's"),
-        (_agent(_os_env("linux_bwrap")), "cannot run in the sandbox linux_bwrap"),
-        (_agent(_os_env("darwin_seatbelt")), "cannot run in the sandbox darwin_seatbelt"),
-        (_agent(_os_env("none", fork=True)), "does not support os_env.fork"),
-        (_agent(_os_env("none", start_in_scratch=True)), "support os_env.start_in_scratch"),
+        (OmnigentError("no egress", code=ErrorCode.INVALID_INPUT), "could not load the agent"),
+        (_agent(_os_env("linux_bwrap")), "cannot run in the linux_bwrap sandbox"),
+        (_agent(_os_env("darwin_seatbelt")), "cannot run in the darwin_seatbelt sandbox"),
+        (_agent(_os_env("none", fork=True)), "does not support the agent setting os_env.fork"),
+        (
+            _agent(_os_env("none", start_in_scratch=True)),
+            "support the agent setting os_env.start_in_scratch",
+        ),
     ],
     ids=["unreadable-agent", "bwrap", "seatbelt", "fork", "scratch"],
 )

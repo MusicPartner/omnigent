@@ -37,9 +37,16 @@ import {
 const server = vi.hoisted(() => ({
   settings: [] as unknown[],
   connections: [] as unknown[],
+  fails: false,
 }));
 vi.mock("@/hooks/forkCentralSettings", () => ({
-  useCentralSettings: () => ({ data: server.settings, error: null, isLoading: false }),
+  useCentralSettings: () => ({
+    data: server.fails ? undefined : server.settings,
+    error: server.fails ? new Error("unavailable") : null,
+    isLoading: false,
+    isFetching: false,
+    refetch: vi.fn(),
+  }),
   useSaveCentralSetting: () => ({ mutate: vi.fn(), isPending: false, error: null }),
   useCentralSettingHosts: () => ({
     data: {
@@ -60,7 +67,8 @@ vi.mock("@/hooks/useIsAdmin", () => ({ useIsAdmin: () => true }));
 vi.mock("@/hooks/useHosts", () => ({ useHosts: () => ({ data: [] }) }));
 vi.mock("@/lib/connectionsApi", async (importActual) => ({
   ...(await importActual<Record<string, unknown>>()),
-  listManagedConnections: () => Promise.resolve(server.connections),
+  listManagedConnections: () =>
+    server.fails ? Promise.reject(new Error("unavailable")) : Promise.resolve(server.connections),
 }));
 
 const ENTRIES = new Map(FORK_SETTINGS.map((entry) => [entry.id, entry]));
@@ -269,7 +277,7 @@ function auditCentralSettings() {
     server.settings = [setting];
     show(<ForkCentralSettings />);
     audit(setting.name);
-    fireEvent.click(screen.getByRole("button", { name: "Show all 120 hosts" }));
+    fireEvent.click(screen.getByRole("button", { name: "Show hosts (120)" }));
     expect(screen.getByRole("dialog")).toBeInTheDocument();
     audit(`${setting.name} hosts`);
     cleanup();
@@ -341,10 +349,23 @@ async function auditModelConnections() {
   audit("creating a connection");
 }
 
+/** A page whose list the server did not send, with the button that asks again. */
+async function auditLoadFailure(page: string, ui: ReactNode) {
+  server.fails = true;
+  show(ui);
+  await screen.findByRole("button", { name: "Try again" });
+  audit(`${page}, not loaded`);
+  cleanup();
+  server.fails = false;
+}
+
 it("finds an owner for every control of the fork's settings, and shows every row and part", async () => {
   auditHarnessVersions();
   auditCopilotAccounts();
   auditCentralSettings();
   await auditModelConnections();
+  cleanup();
+  await auditLoadFailure("central settings", <ForkCentralSettings />);
+  await auditLoadFailure("connections", <ManagedConnectionsSettings />);
   expect([...problems, ...settingsCoverageProblems(FORK_SETTINGS, rows, parts)]).toEqual([]);
 }, 60_000);

@@ -20,7 +20,12 @@ export function forkTextName(harness: string): string | undefined {
     : undefined;
 }
 
-/** Names that replace a `/v1/harnesses` label, whose lists show text only. */
-export const FORK_HARNESS_LABELS: Readonly<Record<string, string>> = {
-  copilot: harnessTextName("copilot"),
-};
+/**
+ * The name for a `/v1/harnesses` label, whose lists show text only. A person's own name for their
+ * Copilot ACP entry stays; the built-in name typed another way, as in "CoPilot-ACP", does not.
+ */
+export function forkHarnessLabel(harness: string, label: string): string {
+  if (harness === "copilot") return harnessTextName("copilot");
+  const builtIn = harness === "acp:copilot-cli" && /^\s*copilot[\s_-]*acp\s*$/i.test(label);
+  return builtIn ? FORK_HARNESS_NAMES["acp:copilot-cli"] : label;
+}

@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from omnigent._fork.copilot_native_launch import HARNESS, prepare_launch, replace_capabilities
+from omnigent._platform import IS_WINDOWS
 from omnigent.errors import ErrorCode, OmnigentError
 from omnigent.harness_capabilities import InstructionDelivery
 from omnigent.runtime.launch_contributions import (
@@ -78,10 +79,11 @@ def _contribution(request: LaunchRequest) -> LaunchContribution | None:
         return None
     folder = str(path.parent)
     if "," in folder:
+        # Copilot splits the variable at every comma.
         raise RuntimeError(
-            f"Copilot cannot read the agent's instructions from {folder!r}: it splits "
-            f"{_DIRS_ENV} at every comma. Set TEMP (TMPDIR on Linux and macOS) to a folder "
-            "without a comma and restart the Omnigent host."
+            "GitHub Copilot can't read the agent's instructions, because the path of the temp "
+            f"folder has a comma. Set {'TEMP' if IS_WINDOWS else 'TMPDIR'} to a folder without "
+            "one and restart the Omnigent host."
         )
     own = os.environ.get(_DIRS_ENV)
     return LaunchContribution(env={_DIRS_ENV: f"{own},{folder}" if own else folder})

@@ -12,7 +12,6 @@ import {
   centralSettingHostRangeText,
   centralSettingHostsPath,
   centralSettingHostSummaryText,
-  centralSettingInlineHostsText,
   centralSettingNumberHint,
   centralSettingReasonText,
   groupCentralSettingHostsByReason,
@@ -43,16 +42,7 @@ function summary(applies: number, unsupported: number): CentralSettingHostSummar
   };
 }
 
-describe("central setting inline host names", () => {
-  it("names the applying hosts, comma separated", () => {
-    expect(centralSettingInlineHostsText(["host-a", "host-b"])).toBe("Applies on host-a, host-b");
-    expect(centralSettingInlineHostsText(["host-a"])).toBe("Applies on host-a");
-  });
-
-  it("says no host applies when none does", () => {
-    expect(centralSettingInlineHostsText([])).toBe("Applies on no hosts");
-  });
-
+describe("central setting host names", () => {
   it("uses the host id when the host has no name", () => {
     expect(
       centralSettingHostLabel({ host_id: "h7", name: "", status: "applies", reason: null }),
