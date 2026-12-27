@@ -182,6 +182,7 @@ def apply_session_options(
     mode = applicable_permission(executor._sdk.permission_mode)
     if mode:
         options["permissions"]["mode"] = mode
+    executor._sdk.asks_person = mode not in ("assisted", "allow-all")
     execution = execution_mode()
     # Every call reaches the guard unless the session is manual in agent mode.
     if mode in ("assisted", "allow-all") or execution in ("plan", "autopilot"):
