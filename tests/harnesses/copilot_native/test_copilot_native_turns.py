@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -82,6 +83,10 @@ class _Copilot:
         """(Re)launch as the runner does; ``items=None`` makes the history unreadable."""
 
         def answer(request: httpx.Request) -> httpx.Response:
+            if "/resources/files/" in request.url.path:
+                if request.url.path.endswith("/content"):
+                    return httpx.Response(200, content=b"zip bytes")
+                return httpx.Response(200, json={"name": "data.zip"})
             if request.url.path.endswith("/items"):
                 return httpx.Response(
                     200 if items is not None else 500, json={"data": items, "has_more": False}
@@ -406,6 +411,24 @@ async def test_a_fork_tells_its_history_once_and_the_web_shows_only_the_message(
     assert first.endswith("\n\nGo on.")
     assert later == ["And then?", "Back again."]
     assert _mirrored(first) == "Go on."
+
+
+async def test_a_fork_is_told_the_earlier_files_even_when_its_history_is_cut(
+    copilot: _Copilot,
+) -> None:
+    attached = {"type": "input_file", "file_id": "file_zip", "filename": "data.zip"}
+    long = {"type": "output_text", "text": "x" * 40_000}
+    items = [
+        {"type": "message", "role": "user", "content": [attached]},
+        {"type": "message", "role": "assistant", "content": [long]},
+    ]
+    await copilot.launch(fork=True, items=items)
+    await copilot.say("Open it.")
+
+    [message] = copilot.sent
+    [path] = re.findall(r"\[Attached: (.+?)\]", message)
+    assert Path(path).read_bytes() == b"zip bytes"
+    assert _mirrored(message) == "Open it."
 
 
 @pytest.mark.parametrize(

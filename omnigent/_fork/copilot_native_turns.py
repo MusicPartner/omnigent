@@ -20,6 +20,7 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from omnigent._fork.copilot_native_attachments import with_earlier_files
 from omnigent._fork.copilot_native_launch import HARNESS, current_launch, replace_capabilities
 from omnigent._fork.copilot_native_pane import _last_stop, _stop_before_wait, _stoppable
 from omnigent._fork.copilot_native_state import _read_bytes, _records
@@ -350,6 +351,9 @@ def _launch_config(original: Callable[..., Any], module: Any) -> Callable[..., A
         if config.fork_carry_history and server_client is not None and not events_file.exists():
             try:
                 items = await _fetch_all_session_items_for_claude_resume(server_client, session_id)
+                items = await with_earlier_files(
+                    server_client, session_id=session_id, items=items, bridge_dir=bridge_dir
+                )
                 write_fork_preamble(bridge_dir, module._cursor_fork_history_preamble(items))
             except Exception:  # the fork still starts, as native Cursor's does
                 _logger.warning(
