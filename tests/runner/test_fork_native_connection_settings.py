@@ -80,6 +80,7 @@ async def test_no_settings_replace_the_credential_of_a_connected_terminal(
     assert used["ANTHROPIC_AUTH_TOKEN"] == used["ANTHROPIC_API_KEY"] == ""
     assert source not in used["ANTHROPIC_CUSTOM_HEADERS"]
     assert used["CLAUDE_CODE_USE_BEDROCK"] == "0"
+    assert used["UNRELATED"] == source  # the rest of the settings still counts
     if name == "own-login":
         assert used["apiKeyHelper"] == "" and used["CLAUDE_CODE_OAUTH_TOKEN"] == HOST_KEY
     else:
