@@ -32,6 +32,22 @@ export function useHarnessReport(hostId: string | null, enabled: boolean, checkL
   });
 }
 
+/** The report's row for a settings harness slug, as that harness runs the program. */
+function reportRowFor(rows: HarnessReportRow[], harness: string): HarnessReportRow | undefined {
+  const found = rows.find((candidate) => candidate.harness === reportIdForHarness(harness));
+  // The Copilot terminal can run another version of the program than the row's ACP agent.
+  return harness === "copilot-native" && found?.terminal ? { ...found, ...found.terminal } : found;
+}
+
+/** The Copilot terminal's row, from the installed report the Harnesses page loads. */
+export function useCopilotTerminalRow(hostId: string, enabled: boolean) {
+  const report = useHarnessReport(hostId, enabled, false);
+  return {
+    row: reportRowFor(report.data?.harnesses ?? [], "copilot-native"),
+    loading: report.isLoading,
+  };
+}
+
 /** Update one harness on a host, then refresh that host's report. */
 export function useUpdateHarness() {
   const queryClient = useQueryClient();
@@ -111,11 +127,8 @@ export function useHarnessVersions(hostId: string | null, enabled: boolean): Har
 
   const forHarness = (harness: string): HarnessVersionView | null => {
     const id = reportIdForHarness(harness);
-    const found = rows.find((candidate) => candidate.harness === id);
-    if (found === undefined) return null;
-    // The Copilot terminal can run another version of the program than the row's ACP agent.
-    const row =
-      harness === "copilot-native" && found.terminal ? { ...found, ...found.terminal } : found;
+    const row = reportRowFor(rows, harness);
+    if (row === undefined) return null;
     const busyHere = busy?.hostId === hostId && busy.harness === id ? busy : null;
     const failureHere = failure?.hostId === hostId && failure.harness === id ? failure : null;
     return {

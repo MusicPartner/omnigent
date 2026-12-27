@@ -12,7 +12,9 @@ import { harnessRowEntries } from "./search/catalog/forkHarnessPages";
 import { ForkHarnessReadyStatus } from "./ForkHarnessReadyStatus";
 import { SettingsItem } from "./search/SettingsItem";
 import { settingsControlProps } from "./search/settingsControl";
-import type { HarnessVersions } from "@/hooks/useHarnessReport";
+import { type HarnessVersions, useCopilotTerminalRow } from "@/hooks/useHarnessReport";
+import { useServerInfo } from "@/lib/CapabilitiesContext";
+import { isFeatureEnabled } from "@/lib/capabilities";
 import type { HarnessVersionView } from "@/lib/harnessReport";
 import { HarnessVersionFooter } from "./HarnessVersionInfo";
 import { buildAcpHarnessRows, rowUnreported, type HarnessRow } from "@/lib/harnessRows";
@@ -62,15 +64,39 @@ function warning(text: string) {
   );
 }
 
-/** How to update a terminal that is too old, or null: the line that stands for Update. */
-export function terminalUpdate(harness: string, host: Host | null): ReactNode {
-  if (!host || !terminalOutdated(harness, host)) return null;
+/** The host's report on a terminal it lists as too old, as it also does an unread version. */
+function useOutdatedTerminal(host: Host) {
+  const enabled = isFeatureEnabled(useServerInfo(), "harness_install");
+  return useCopilotTerminalRow(host.host_id, enabled);
+}
+
+function TerminalStatus({ host }: { host: Host }) {
+  const { row } = useOutdatedTerminal(host);
+  return warning(row?.installed_version === null ? "Version not read" : "Update needed");
+}
+
+/** The host's own advice: it has both versions and knows of a program named by variable. */
+function TerminalAdvice({ host }: { host: Host }) {
+  const { row, loading } = useOutdatedTerminal(host);
+  if (row?.cannot_start) return `On ${host.name}: ${row.cannot_start}`;
   return (
     <>
-      GitHub Copilot on {host.name} is too old. To update it, run{" "}
-      <code>copilot --no-auto-update update</code> there.
+      GitHub Copilot on {host.name} needs an update.
+      {!loading && (
+        <>
+          {" "}
+          Run <code>copilot --no-auto-update update</code> there, or change OMNIGENT_COPILOT_PATH if
+          it is set.
+        </>
+      )}
     </>
   );
+}
+
+/** What to do about a terminal the host can't use, or null: the line that stands for Update. */
+export function terminalUpdate(harness: string, host: Host | null): ReactNode {
+  if (!host || !terminalOutdated(harness, host)) return null;
+  return <TerminalAdvice host={host} />;
 }
 
 /** What a fork row says instead of the native status text; null keeps the native text. */
@@ -92,7 +118,7 @@ export function forkStatusText(
   if (status.reason === "needs-auth" && (copilot || entry.kind === "acp")) {
     return warning("Not signed in");
   }
-  if (terminalOutdated(entry.harness, host)) return warning("Update needed");
+  if (host && terminalOutdated(entry.harness, host)) return <TerminalStatus host={host} />;
   if (status.ready && (entry.kind !== "native" || copilot)) {
     const account = host?.harness_accounts?.[harnessAccountKey(entry.harness)];
     const ownSignIn = enhanced ? copilotSignInStatus(entry.harness, account) : null;

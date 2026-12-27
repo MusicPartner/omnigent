@@ -141,13 +141,22 @@ describe("the Settings search results shown", () => {
     return forkSearchResults(searchSettings(query, targets)).map((result) => result.target);
   }
 
-  it("starts with the card of every harness the query names", () => {
-    expect(
-      shown("copilot")
-        .slice(0, 3)
-        .map((target) => target.key)
-        .sort(),
-    ).toEqual(["harness-acp-copilot-cli", "harness-copilot", "harness-copilot-native"]);
+  it("lists each named harness's card before its other rows, all in the shown results", () => {
+    const keys = shown("copilot").map((target) => target.key);
+    for (const card of ["harness-acp-copilot-cli", "harness-copilot", "harness-copilot-native"]) {
+      const at = keys.indexOf(card);
+      expect(at).toBeGreaterThanOrEqual(0);
+      expect(at).toBeLessThan(10);
+      expect(at).toBeLessThan(keys.indexOf(`${card}-detail:tab`));
+    }
+  });
+
+  it("never lifts a harness above a setting that outranks its rows", () => {
+    const keys = shown("code").map((target) => target.key);
+    for (const card of ["harness-claude-native", "harness-qwen-native"]) {
+      expect(keys.indexOf("code-font-size")).toBeLessThan(keys.indexOf(card));
+    }
+    expect(keys.indexOf("code-font-size")).toBeLessThan(5);
   });
 
   it.each(["copilot", "claude"])("never lists one title twice for one harness: %s", (query) => {

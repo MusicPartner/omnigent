@@ -73,6 +73,10 @@ vi.mock("@/hooks/useHarnessReport", () => ({
     checkForUpdates: () => {},
     forHarness: (harness: string) => versions[reportIdForHarness(harness)] ?? null,
   }),
+  useCopilotTerminalRow: () => ({
+    row: versions[reportIdForHarness("copilot-native")]?.row,
+    loading: false,
+  }),
 }));
 
 function versionView(
@@ -671,8 +675,13 @@ describe("Claude page", () => {
 });
 
 // The terminal needs a newer GitHub Copilot than Copilot ACP does, and both report one program.
-describe("a GitHub Copilot too old for the terminal", () => {
-  function tooOld() {
+describe("a GitHub Copilot the terminal can't use", () => {
+  const ADVICE =
+    "GitHub Copilot 1.0.90 is too old for the terminal; 1.0.119 or newer is needed. " +
+    "Run 'copilot --no-auto-update update', or remove OMNIGENT_COPILOT_PATH.";
+
+  // The host lists an unread version as too old as well.
+  function outdated(row: Partial<HarnessReportRow> | null) {
     hosts = [
       host({
         configured_harnesses: { "copilot-native": "version-too-low", "acp:copilot-cli": true },
@@ -682,40 +691,58 @@ describe("a GitHub Copilot too old for the terminal", () => {
         },
       }),
     ];
-    versions = {
-      "acp:copilot-cli": versionView("acp:copilot-cli", "GitHub Copilot", {
-        cannot_start: "the GitHub Copilot terminal, because it is too old.",
-      }),
-    };
+    versions = row
+      ? { "acp:copilot-cli": versionView("acp:copilot-cli", "GitHub Copilot", row) }
+      : {};
   }
   const cell = (harness: string) =>
     within(screen.getByTestId(`harness-card-${harness}`).parentElement as HTMLElement);
+  function openTerminalPage() {
+    renderAt("/settings/harnesses/copilot-native");
+    openSettingsTab();
+  }
 
   it("marks the terminal's card for an update and leaves Copilot ACP's alone", () => {
-    tooOld();
+    outdated({ installed_version: "1.0.90", cannot_start: ADVICE });
     renderAt("/settings/harnesses");
 
     const terminal = cell("copilot-native");
     expect(terminal.getByText("Update needed").className).toContain("amber");
     expect(terminal.queryByText("Supported")).toBeNull();
-    expect(terminal.getByText("Installed 1.0.0")).toBeTruthy();
+    expect(terminal.getByText("Installed 1.0.90")).toBeTruthy();
     const acp = cell("acp:copilot-cli");
     expect(acp.getByText("Configured")).toBeTruthy();
     expect(acp.queryByText(/too old/)).toBeNull();
     expect(screen.queryByText(/Can’t start/)).toBeNull();
   });
 
-  it("says on the terminal's page how to update, with no button that would fail", () => {
-    tooOld();
-    renderAt("/settings/harnesses/copilot-native");
-    openSettingsTab();
+  it("does not call an unread version old", () => {
+    outdated({ installed_version: null, status: "unknown", cannot_start: "Not reported." });
+    renderAt("/settings/harnesses");
 
-    const command = screen.getByText("copilot --no-auto-update update", { selector: "code" });
-    expect(command.parentElement).toHaveTextContent("on my-laptop");
+    expect(cell("copilot-native").getByText("Version not read")).toBeTruthy();
+    expect(screen.queryByText("Update needed")).toBeNull();
+  });
+
+  it("gives the host's own advice on the terminal's page, with no button that would fail", () => {
+    outdated({ installed_version: "1.0.90", cannot_start: ADVICE });
+    openTerminalPage();
+
+    expect(screen.getByText(`On my-laptop: ${ADVICE}`)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Update" })).toBeNull();
     // The sign-in is fine.
     expect(screen.getByText("Configured")).toBeTruthy();
     expect(screen.queryByText("Needs reconfiguration")).toBeNull();
+  });
+
+  it("still says how to update when the host sent no advice", () => {
+    outdated(null);
+    openTerminalPage();
+
+    const command = screen.getByText("copilot --no-auto-update update", { selector: "code" });
+    expect(command.parentElement).toHaveTextContent("on my-laptop");
+    expect(command.parentElement).toHaveTextContent("OMNIGENT_COPILOT_PATH");
+    expect(command.parentElement).not.toHaveTextContent("too old");
   });
 });
 
