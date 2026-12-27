@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import inspect
 import json
 import uuid
 from types import SimpleNamespace
@@ -230,6 +231,15 @@ def test_a_skill_command_tells_the_rule_like_a_message() -> None:
         helpers._dispatch_skill_slash_command_to_runner
     )
     assert hasattr(helpers._dispatch_skill_slash_command_to_runner, "__fork_original__")
+
+
+def test_the_senders_of_a_message_still_add_the_fields_that_carry_the_rule() -> None:
+    """Without them the runner asks the server at every turn, which nobody would notice."""
+    for sender in (
+        orchestration._forward_event_to_runner,
+        helpers._dispatch_skill_slash_command_to_runner,
+    ):
+        assert "**host_chrome_turn_flag()" in inspect.getsource(sender.__fork_original__)
 
 
 def test_every_sender_of_a_session_init_uses_the_wrapped_builder() -> None:

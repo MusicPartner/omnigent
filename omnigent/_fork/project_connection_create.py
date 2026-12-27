@@ -9,9 +9,10 @@ on every path. Everything stays inert while ``project_connections`` is off.
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import logging
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
@@ -161,7 +162,7 @@ def apply_upload_connection(metadata: Any, conversation_store: Any) -> Any:
     return metadata.model_copy(update={"labels": {**metadata.labels, **labels}})
 
 
-def bundle_changed(artifact_store: Any, location: str, uploaded: bytes) -> bool:
+def _bundle_changed(artifact_store: Any, location: str, uploaded: bytes) -> bool:
     """Whether *uploaded* holds other files than the bundle stored at *location*. Blocking.
 
     The location does not tell: it can name the files or the archive, whose bytes differ each
@@ -177,32 +178,36 @@ def bundle_changed(artifact_store: Any, location: str, uploaded: bytes) -> bool:
         return True
 
 
-def refuse_replaced_agent(
+async def refuse_replaced_agent(
     app_state: Any,
     conversation_store: Any,
     conversation: Any,
     spec: Any,
-    *,
-    changed: Callable[[], bool],
+    artifact_store: Any,
+    agent: Any,
+    bundle: bytes,
 ) -> None:
     """Refuse a new bundle for a session's agent that leaves the project's connection.
 
-    Other sessions of the agent, and its sub-agents, are checked when they start. Blocking.
+    Other sessions of the agent, and its sub-agents, are checked when they start.
 
-    :param app_state: The server's ``app.state``.
     :param conversation: The session whose agent is replaced.
     :param spec: The new bundle's validated spec.
-    :param changed: Whether the bundle differs from the agent's; asked only to refuse it.
+    :param agent: The agent as it is stored now; the same files again are not refused.
     :raises ProjectConnectionError: When the new harness cannot use the session's connection,
         or needs one that the project enforces and the session does not have.
     """
     if not connections_enabled_in(app_state):
         return
-    try:
-        _require_connection_kept(app_state, conversation_store, conversation, spec)
-    except ProjectConnectionError as exc:
-        if changed():
-            raise ProjectConnectionError(f"The agent was not replaced. {exc.message}") from exc
+
+    def check() -> None:
+        try:
+            _require_connection_kept(app_state, conversation_store, conversation, spec)
+        except ProjectConnectionError as exc:
+            if _bundle_changed(artifact_store, agent.bundle_location, bundle):
+                raise ProjectConnectionError(f"The agent was not replaced. {exc.message}") from exc
+
+    await asyncio.to_thread(check)
 
 
 def _require_connection_kept(
