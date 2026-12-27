@@ -433,6 +433,82 @@ def test_a_turn_that_has_ended_in_the_log_gets_no_second_ctrl_c(
     assert cli.keys == keys
 
 
+@pytest.mark.parametrize(
+    ("ends_after_s", "keys"),
+    [(0.1, ["C-c"]), (None, ["C-c", "C-c"])],
+    ids=["turn-ends-soon", "turn-goes-on"],
+)
+def test_stop_keeps_a_draft_when_the_turn_ends_behind_the_cancelled_question(
+    bridge_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    ends_after_s: float | None,
+    keys: list[str],
+) -> None:
+    """The screen and the log still show the turn, and Ctrl+C at its end removes the draft."""
+    monkeypatch.setattr(copilot_native_pane, "_STOP_CONFIRM_S", 0.2)
+    monkeypatch.setattr(copilot_native_pane, "_SCREEN_S", 0.4)
+    cli = _connect(monkeypatch, _ASK_USER_FORM)
+    cancelled: list[float] = []
+
+    def go_on() -> None:
+        if cli.keys == ["C-c"]:
+            cancelled.append(time.monotonic())
+            over = ends_after_s is not None and time.monotonic() - cancelled[0] >= ends_after_s
+            status = _DRAFT_STATUS if over else _BUSY_STATUS
+            cli.pane = _composer(status, draft="half a sentence")
+
+    cli.on_capture = go_on
+    bridge.inject_interrupt(bridge_dir)
+    assert cli.keys == keys
+
+
+_OWN_EDGE = f"MY LINE\n{_BLOCK_EDGE}\nbranch main"
+
+
+@pytest.mark.parametrize(
+    ("edge", "own"),
+    [
+        pytest.param(_BLOCK_EDGE, _OWN_EDGE, id="an-edge"),
+        pytest.param(_RULE, _OWN_EDGE, id="an-edge-under-a-plain-composer"),
+        pytest.param(_BLOCK_EDGE, f"╻▄▄▄▄\n┃ {{}}\n{_BLOCK_EDGE}\nx", id="a-box"),
+        pytest.param(_RULE, f"{_RULE}\n❯ {{}}\n{_RULE}\nx", id="a-plain-box"),
+    ],
+)
+@pytest.mark.parametrize("lost", [True, False], ids=["swallowed", "arrives"])
+def test_a_status_line_that_draws_an_input_box_is_not_taken_for_it(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch, edge: str, own: str, lost: bool
+) -> None:
+    monkeypatch.setattr(copilot_native_pane, "_COMPOSER_S", 0.05)
+    cli = _connect(monkeypatch, _IDLE)
+    cli.edge = edge
+    looks = iter(range(10**9))
+
+    def draw(text: str) -> None:
+        cli.status = f"{_IDLE_STATUS}\n{own.format(text)}"
+        cli.show()
+
+    def change() -> None:
+        # What the person's own box holds changes, as a clock does.
+        if "{}" in own and cli.status and cli.draft == "":
+            draw(str(next(looks)))
+
+    def paste() -> None:
+        if lost:
+            cli.draft, cli.cursor = "", 0
+            cli.on_capture = change
+        draw("")
+
+    draw("")
+    cli.on_paste = paste
+    if lost:
+        with pytest.raises(RuntimeError, match=r"not sent: .*did not accept it"):
+            bridge.inject_user_message(bridge_dir, content="please go on")
+        assert cli.sent == [] and "C-q" not in cli.keys
+    else:
+        bridge.inject_user_message(bridge_dir, content="please go on")
+        assert cli.sent == ["please go on"]
+
+
 @pytest.mark.parametrize("pane", [_BUSY, _COMMAND_QUESTION], ids=["turn", "question"])
 def test_repeated_and_simultaneous_stops_send_one_ctrl_c(
     bridge_dir: Path, monkeypatch: pytest.MonkeyPatch, pane: str
