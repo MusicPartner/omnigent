@@ -172,6 +172,18 @@ async def test_a_snapshot_says_why_a_connection_left_no_models(
     assert answer == expected
 
 
+@pytest.mark.parametrize("enforce", [True, False])
+def test_copilot_on_a_connection_without_models_is_not_offered_the_accounts(enforce: bool) -> None:
+    connections = SimpleNamespace(get=lambda _id, user_id: SimpleNamespace(effective_models=list))
+    options = project_model_options(
+        [{"id": "auto", "isDefault": True}, *ROWS],
+        project_config={"connections": {"copilot": _binding(enforce=enforce)}},
+        family="copilot",
+        managed_connections=connections,
+    )
+    assert options == []
+
+
 @pytest.mark.parametrize(
     ("features", "project_id", "user_id", "expected"),
     [

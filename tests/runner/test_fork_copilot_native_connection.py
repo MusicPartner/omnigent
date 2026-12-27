@@ -155,6 +155,10 @@ async def test_a_native_copilot_launch_per_kind_of_connection(
         # The connection's own name for an alias; the CLI runs the last ``--model``.
         ("team-gpt", None, "openai:team-gpt"),
         (None, ["--model=team-gpt"], "openai:team-gpt"),
+        # GitHub's account would choose the model for ``auto``: the connection's default runs.
+        ("auto", None, "team-sonnet"),
+        (None, ["--model=auto"], "team-sonnet"),
+        (None, ["--model", "auto"], "team-sonnet"),
         # There is no allowlist: an id the connection does not list goes to its gateway.
         ("openai:other", None, "openai:other"),
     ],
@@ -175,15 +179,15 @@ async def test_a_chosen_model_gets_the_connections_name(
 
 
 @pytest.mark.parametrize("launch_args", [None, ["--model=auto"]], ids=["picked", "argument"])
-async def test_a_model_that_github_would_choose_is_refused(
+async def test_auto_is_refused_when_the_connection_offers_no_models(
     launch_args: list[str] | None,
     start: Callable[..., Any],  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    fetch = _serve(CASES["enforced"], monkeypatch, [])
+    fetch = _serve(Case({**DELIVERED, "models": []}), monkeypatch, [])
     monkeypatch.setattr(project_connection_copilot, "fetch_managed_connection", fetch)
     picked = None if launch_args else "auto"
-    with pytest.raises(OmnigentError, match="Choose one of the connection's models"):
+    with pytest.raises(OmnigentError, match="offers no models"):
         await start(labels=CONN, model_override=picked, launch_args=launch_args)
 
 

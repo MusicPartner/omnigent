@@ -16,7 +16,12 @@ from collections.abc import AsyncGenerator, Callable, Sequence
 from typing import Any
 
 from omnigent.acp_builtin_agents import builtin_started_by
-from omnigent.gateway_models import match_offered_model, vendor_family, wire_api_for
+from omnigent.gateway_models import (
+    COPILOT_AUTO,
+    copilot_model_for,
+    vendor_family,
+    wire_api_for,
+)
 from omnigent.inner.copilot_cli_agent import COPILOT_PRIVACY_ENV
 from omnigent.inner.copilot_provider import (
     KEY_ENV,
@@ -48,13 +53,27 @@ _SPAWNED_MODEL_ATTR = "_copilot_spawned_model"
 
 
 def route_model(route: PreparedRoute, requested: str | None) -> str | None:
-    """Resolve a listed alias, pass through an unlisted id, or use the default."""
-    if requested and requested.strip():
-        offered = [{"id": name, "default": info.default} for name, info in route.models.items()]
-        picked = match_offered_model(offered, requested)
-        return str(picked["id"]) if picked else requested
-    default = next((name for name, info in route.models.items() if info.default), None)
-    return default or next(iter(route.models), None)
+    """The model of *route* that Copilot runs for *requested*; see ``copilot_model_for``."""
+    return copilot_model_for(offered_models(route), requested)
+
+
+def offered_models(route: PreparedRoute) -> list[dict[str, Any]]:
+    """The models of *route* as ``copilot_model_for`` takes them."""
+    return [{"id": name, "default": info.default} for name, info in route.models.items()]
+
+
+def auto_refusal(route: PreparedRoute, model: str | None) -> str | None:
+    """Why Copilot cannot start on *model*, when it is ``auto`` with no default to run instead.
+
+    The CLI would ask the GitHub account for it, and the gateway does not know the name.
+    """
+    if model is None or model.strip() != COPILOT_AUTO or model in route.models:
+        return None
+    return (
+        "GitHub Copilot was not started: the model auto needs a default model, and the project's "
+        "connection offers no models. Add them under Settings > Model connections, then start "
+        "the session again."
+    )
 
 
 def _model_info(route: PreparedRoute, model: str | None) -> RoutedModelInfo | None:
@@ -76,7 +95,10 @@ def sdk_provider_config(route: PreparedRoute, model: str | None) -> dict[str, An
 
     :param route: The session's route.
     :param model: The session's model.
+    :raises CopilotProviderError: See :func:`auto_refusal`.
     """
+    if refusal := auto_refusal(route, model):
+        raise CopilotProviderError(refusal)
     family = route_family(route)
     info = _model_info(route, model)
     config: dict[str, Any] = {
@@ -112,7 +134,10 @@ def cli_provider_env(route: PreparedRoute, model: str | None) -> dict[str, str]:
 
     :param route: The session's route.
     :param model: The model to run; ``None`` lets the CLI pick.
+    :raises CopilotProviderError: See :func:`auto_refusal`.
     """
+    if refusal := auto_refusal(route, model):
+        raise CopilotProviderError(refusal)
     family = route_family(route)
     info = _model_info(route, model)
     env = {
@@ -215,13 +240,10 @@ def native_launch_contribution(request: LaunchRequest) -> LaunchContribution | N
     if route is None:
         return None
     requested, model = native_launch_model(route, request.args)
-    if model == "auto" and model not in route.models:
+    if refusal := auto_refusal(route, model):
         from omnigent._fork.copilot_native_launch import _not_supported
 
-        raise _not_supported(
-            "GitHub Copilot was not started: the model auto does not work with the project's "
-            "connection. Choose one of the connection's models, then start the session again."
-        )
+        raise _not_supported(refusal)
     inherited = [*os.environ, *(request.env or {})]
     return LaunchContribution(
         env=cli_provider_env(route, model),

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -14,6 +15,7 @@ from omnigent.managed_connections import ManagedConnections
 from omnigent.project_connections import ProjectConnectionError
 from omnigent.stores.conversation_store.sqlalchemy_store import SqlAlchemyConversationStore
 from tests._helpers.managed_route import routed_labels
+from tests._helpers.session import bundle_files, post_session_bundle
 from tests.runner.test_fork_copilot_native_launch import start  # noqa: F401 - fixture
 from tests.runner.test_fork_native_connection_launch import CASES, _serve
 from tests.server.routes.test_managed_connections_api import (  # noqa: F401 - fixture
@@ -102,3 +104,48 @@ async def test_arguments_patched_into_a_session_are_checked_when_it_starts(
                 await launch(["--connect", "task-1"])
         else:
             assert "--connect" in (await launch(["--connect", "task-1"])).args
+
+
+@pytest.mark.parametrize("connected", [True, False])
+@pytest.mark.parametrize("harness", ["copilot", "acp:copilot-cli"])
+async def test_a_session_on_auto_names_the_connections_default(
+    harness: str,
+    connected: bool,
+    make_client: Callable[[str, bool], httpx.AsyncClient],  # noqa: F811
+    db_uri: str,
+) -> None:
+    """``auto`` in the agent file, then picked for the session."""
+    binding = {"source": "managed", "connection_id": CID, "enforce": False}
+    config = {"connections": {"copilot": binding} if connected else {}}
+    spec = f"""spec_version: 1
+name: helper
+executor:
+  type: omnigent
+  model: auto
+  config:
+    harness: {harness}
+prompt: Help.
+"""
+    offered = [{"id": "small"}, {"id": "large", "default": True}]
+    connection = SimpleNamespace(effective_models=lambda: offered)
+    async with make_client("project_connections", False) as client:
+        client._transport.app.state.managed_connections_store = SimpleNamespace(
+            get=lambda _id, user_id: connection
+        )
+        created = await post_session_bundle(
+            client.post,
+            "/v1/sessions",
+            bundle_files({"config.yaml": spec.encode()}),
+            metadata={"project_id": _stored_project(db_uri, config)},
+        )
+        assert created.status_code == 201, created.text
+        path = f"/v1/sessions/{created.json()['session_id']}"
+
+        shown = "large" if connected else "auto"
+        session = (await client.get(path)).json()
+        # An ACP agent keeps its own model setting: the web labels the default row.
+        in_file = shown if harness == "copilot" else None
+        assert (session["llm_model"], session["model_override"]) == (in_file, None)
+        picked = await client.patch(path, json={"model_override": "auto"})
+        assert picked.status_code == 200, picked.text
+        assert (await client.get(path)).json()["model_override"] == shown

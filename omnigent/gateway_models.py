@@ -261,6 +261,26 @@ def match_offered_model(
     return dict(default or max(family, key=_version_key))
 
 
+# GitHub's own choice of a model. Only a GitHub account resolves it, so no gateway knows it.
+COPILOT_AUTO = "auto"
+
+
+def copilot_model_for(offered: Sequence[Mapping[str, Any]], requested: str | None) -> str | None:
+    """The model GitHub Copilot runs on a connection for *requested*.
+
+    The entry it names, or the connection's default for no model and for ``auto``. A name that
+    the connection does not list is kept, and so is ``auto`` when it lists no model at all.
+
+    :param offered: The entries offered to Copilot, e.g. ``[{"id": "small", "default": True}]``.
+    """
+    picked = match_offered_model(offered, requested)
+    wanted = (requested or "").strip()
+    if picked is None and wanted in ("", COPILOT_AUTO):
+        picked = next((dict(entry) for entry in offered if entry.get("default")), None)
+        picked = picked or next(map(dict, offered), None)
+    return str(picked["id"]) if picked else requested if wanted else None
+
+
 # Claude Code's marker for a larger context window, e.g. "opus[1m]". It reads the marker from
 # the model it is given and strips it from the name it sends.
 _CONTEXT_MARKER = re.compile(r"\[[^\[\]]*\]$")
