@@ -161,7 +161,8 @@ def _follow(
         if not turn.response_id:
             turn.response_id = f"copilot:{uuid}"
             post = [module._TerminalStatus(uuid, "running", None, turn.response_id)]
-    elif kind == "user.message" and data.get("source") != "memory":
+    # Only a person's message has no source; autopilot's own continuation names one.
+    elif kind == "user.message" and not data.get("source"):
         turn.said = False
     elif kind == "assistant.message":
         turn.said = turn.said or bool(data.get("content"))

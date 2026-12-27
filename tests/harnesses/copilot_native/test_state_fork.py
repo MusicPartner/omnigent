@@ -534,6 +534,8 @@ _SHAPES = {
         [
             _says("here it is"),
             _TURN_END,
+            # Autopilot's continuation is a user message of its own, not the person's.
+            ("user.message", {"content": "", "source": "autopilot"}),
             _TURN_START,
             _says("", "task_complete"),
             *_runs("task_complete"),
@@ -543,10 +545,10 @@ _SHAPES = {
         [
             ("assistant", "here it is"),
             "idle",
-            ("running", "copilot:go-4"),
+            ("running", "copilot:go-5"),
             ("call", "task_complete"),
             ("output", "task_complete", "done"),
-            ("idle", "copilot:go-4"),
+            ("idle", "copilot:go-5"),
         ],
     ),
     "one answer in several messages": (
