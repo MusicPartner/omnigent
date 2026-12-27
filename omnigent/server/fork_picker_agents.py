@@ -47,6 +47,9 @@ _logger = logging.getLogger(__name__)
 
 COPILOT_AGENT_NAME = "copilot"
 _ACP_PREFIX = "acp:"
+# Ends the name of an agent's row when the row of its id is another person's agent. An id has
+# no ``_``, so no host can name such a row.
+_SECOND_ROW = "_2"
 # The web looks for agents in the first 30 of a person's chats, in either sort order.
 _RECENT_CHATS = 100
 _RECENT_CHATS_SECONDS = 60
@@ -64,6 +67,7 @@ class _SeedContext:
     :ivar added_by: Per slug, the people whose hosts named it since the server started.
     :ivar former: The rows of former ids, each with the slugs that hosts now have for it.
     :ivar hidden: Those of them that the app hides from New Chat.
+    :ivar renamed: Per person, the former ids their hosts named, each with its id now.
     :ivar recent_agents: Per person, the agents of their recent chats, and the hosts' agents
         and hidden rows at that time.
     :ivar lock: Held while a hello changes rows, so two hosts that connect at once cannot each
@@ -79,6 +83,7 @@ class _SeedContext:
     added_by: dict[str, set[str | None]] = field(default_factory=dict)
     former: dict[str, frozenset[str]] = field(default_factory=dict)
     hidden: frozenset[str] = frozenset()
+    renamed: dict[str | None, dict[str, str]] = field(default_factory=dict)
     recent_agents: WorkspaceScopedCache[str, tuple[object, set[str | None]]] = field(
         default_factory=_new_recent_agents
     )
@@ -200,7 +205,7 @@ def _read_former(context: _SeedContext) -> dict[str, frozenset[str]]:
         for agent in page.data:
             if _is_host_agent(context, agent):
                 slug = _runs_slug(context, agent)
-                if slug is not None and slug != agent.name:
+                if slug is not None and slug != agent.name.removesuffix(_SECOND_ROW):
                     former[agent.name] = frozenset({slug})
         if not page.has_more:
             return former
@@ -210,6 +215,11 @@ def _read_former(context: _SeedContext) -> dict[str, frozenset[str]]:
 def _person(owner: str | None) -> str | None:
     """Return *owner*, or ``None`` for the only person on a single-user server."""
     return None if owner == RESERVED_USER_LOCAL else owner
+
+
+def _stored_owners(slug: str) -> set[str | None]:
+    host_store = _app.state.host_store if _app is not None else None
+    return host_owners(host_store, slug) if host_store is not None else set()
 
 
 def _is_theirs_alone(agent: Agent, person: str | None, known: set[str | None]) -> bool:
@@ -235,8 +245,8 @@ def seed_advertised_acp_agents(
     Uses the same seeding helpers as config-defined ACP agents. Idempotent: a slug
     already seeded by this process is skipped, and an existing row is only
     refreshed when a host added it. A row that runs as another agent since its id
-    changed stays so unless it is known to be only that of *owner*, the host's owner.
-    A no-op before startup seeding ran.
+    changed stays so unless it is known to be only that of *owner*, the host's owner;
+    the agent then gets a second row. A no-op before startup seeding ran.
     """
     context = _context
     slugs = advertised_acp_slugs(configured_harnesses)
@@ -259,23 +269,32 @@ def seed_advertised_acp_agents(
         existing = context.agent_store.get_by_name(slug)
         if existing is not None and not _is_host_agent(context, existing):
             continue
+        name = slug
+        runs = _runs_slug(context, existing) if existing is not None else None
+        # After a restart, whoever has the agent that the row runs may be the one it belongs to.
         if (
-            existing is not None
-            and _runs_slug(context, existing) not in (None, slug)
-            and not _is_theirs_alone(existing, person, people)
+            existing is None
+            or runs is None
+            or runs == slug
+            or _is_theirs_alone(existing, person, people or _stored_owners(runs))
         ):
-            _logger.warning("acp agent %r is not offered: it is another agent's former id", slug)
-            continue
-        people.add(person)
+            people.add(person)
+        else:
+            name = f"{slug}{_SECOND_ROW}"
+            second = context.agent_store.get_by_name(name)
+            if name in context.seeded or (
+                second is not None and not _is_host_agent(context, second)
+            ):
+                continue
         app_module._ensure_builtin_agent(
             context.agent_store,
             context.artifact_store,
             context.agent_cache,
-            name=slug,
-            bundle_bytes=app_module._build_acp_bundle(harness=f"{_ACP_PREFIX}{slug}", name=slug),
+            name=name,
+            bundle_bytes=app_module._build_acp_bundle(harness=f"{_ACP_PREFIX}{slug}", name=name),
         )
-        context.seeded.add(slug)
-        context.former.pop(slug, None)
+        context.seeded.add(name)
+        context.former.pop(name, None)
         created.append(slug)
     return created
 
@@ -302,9 +321,10 @@ def point_former_rows(connections: list[Any]) -> frozenset[str]:
         own = advertised_acp_slugs(connection.hello.configured_harnesses)
         advertised.update(own)
         for old, now in getattr(connection.hello, "acp_former_ids", {}).items():
-            if now in own and builtin_acp_harness(f"{_ACP_PREFIX}{now}"):
-                people = became.setdefault(old, {})
-                people.setdefault(_person(connection.owner), set()).add(now)
+            if is_acp_slug(old) and now in own and builtin_acp_harness(f"{_ACP_PREFIX}{now}"):
+                person = _person(connection.owner)
+                became.setdefault(old, {}).setdefault(person, set()).add(now)
+                context.renamed.setdefault(person, {})[old] = now
     for old in became.keys() - context.reserved - advertised:
         if len(became[old]) > 1:
             continue
@@ -314,9 +334,7 @@ def point_former_rows(connections: list[Any]) -> frozenset[str]:
         row = context.agent_store.get_by_name(old)
         if row is None or not _is_host_agent(context, row) or context.former.get(old) == now:
             continue
-        known = context.added_by.get(old, set())
-        if person is not None and _app is not None:
-            known = known | host_owners(_app.state.host_store, old)
+        known = context.added_by.get(old, set()) | _stored_owners(old)
         if not _is_theirs_alone(row, person, known):
             continue
         app_module._ensure_builtin_agent(
@@ -361,7 +379,22 @@ def _missing(names: Iterable[str], slugs: set[str] | None) -> set[str]:
     if _context is None or slugs is None:
         return set()
     former = _context.former
-    return {name for name in names if slugs.isdisjoint({name, *former.get(name, ())})}
+    return {
+        name
+        for name in names
+        if slugs.isdisjoint({name.removesuffix(_SECOND_ROW), *former.get(name, ())})
+    }
+
+
+def _id_now(name: str, user_id: str | None, slugs: set[str] | None) -> str | None:
+    """Return the id that the agent *name* has now on the hosts of *user_id*.
+
+    People who had the same id keep its row, so only their hosts say what it became.
+
+    :param slugs: The agents those hosts have, offline hosts included.
+    """
+    now = _context.renamed.get(user_id, {}).get(name) if _context is not None else None
+    return now if now in (slugs or ()) else None
 
 
 def _host_agent_names(shown: Iterable[AgentObject]) -> set[str]:
@@ -461,9 +494,16 @@ def wrap_agents_router(original: Any) -> Any:
         async def get_own(request: Request, agent_id: str) -> AgentDetailObject:
             agent = await get_agent(request=request, agent_id=agent_id)
             names = _host_agent_names([agent])
-            if names and _missing(names, await asyncio.to_thread(_host_slugs, *caller(request))):
+            if not names:
+                return agent
+            user_id, host_store = caller(request)
+            slugs = await asyncio.to_thread(_host_slugs, user_id, host_store)
+            if not _missing(names, slugs):
+                return agent
+            now = _id_now(agent.name, user_id, slugs)
+            if now is None:
                 raise OmnigentError(f"Agent not found: {agent_id!r}", code=ErrorCode.NOT_FOUND)
-            return agent
+            return agent.model_copy(update={"name": now, "harness": f"{_ACP_PREFIX}{now}"})
 
         # ``include_router`` builds the served routes from these.
         routes["list_builtin_agents"].endpoint = list_own
@@ -517,6 +557,15 @@ def _missing_for_role(view: Any, agent: Agent | None) -> bool:
     return bool(_missing([agent.name], view.owner_host_slugs))
 
 
+def _unusable_in_role(view: Any, agent: Agent | None) -> bool:
+    """Whether the project owner's hosts have *agent* neither under its id nor under a new one."""
+    return (
+        agent is not None
+        and _missing_for_role(view, agent)
+        and _id_now(agent.name, view.project.user_id, view.owner_host_slugs) is None
+    )
+
+
 def wrap_add_agent(original: Any) -> Any:
     """Offer a project role, of the agents hosts added, only those of the owner's hosts."""
 
@@ -536,7 +585,7 @@ def wrap_role_view(original: Any) -> Any:
     def view(self: Any) -> dict[str, Any]:
         shown = original(self)
         _, agent, _ = self._effective_agent(self.identity.id, self.identity.agent_id)
-        if _missing_for_role(self, agent):
+        if _unusable_in_role(self, agent):
             shown["unavailable"]["agent"] = _ROLE_AGENT_MISSING
         return shown
 
@@ -553,7 +602,7 @@ def wrap_role_change(original: Any) -> Any:
         changes = original(self, body)
         if body.agent is not None:
             _, agent, _ = self._effective_agent(self.identity.id, changes["agent_id"])
-            if _missing_for_role(self, agent):
+            if _unusable_in_role(self, agent):
                 raise HTTPException(status_code=422, detail=_ROLE_AGENT_MISSING)
         return changes
 
@@ -563,7 +612,10 @@ def wrap_role_change(original: Any) -> Any:
 def reserve_agent(agent_id: str | None, agent_store: Any) -> None:
     """Keep the name of an agent the operator registers at startup from the hosts."""
     if agent_id and _context is not None and _context.agent_store is agent_store:
-        _context.reserved |= {agent_store.get(agent_id).name}
+        name = agent_store.get(agent_id).name
+        _context.reserved |= {name}
+        _context.former.pop(name, None)
+        _context.hidden -= {name}
 
 
 # Names of the agents that schedules use. An agent keeps its name, so each is read once.

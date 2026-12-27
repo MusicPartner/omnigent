@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import uuid
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import httpx
 import pytest
 
+from omnigent.cli import _preregister_agent
 from omnigent.db.utils import builtin_agent_id
 from omnigent.errors import OmnigentError
 from omnigent.factory.identity_store import SqlAlchemyProjectIdentityStore
@@ -18,11 +20,16 @@ from omnigent.server import fork_picker_agents
 from omnigent.server.auth import LEVEL_OWNER
 from omnigent.server.fork_agent_owners import agent_users, host_owners
 from omnigent.server.routes import builtin_agents
+from omnigent.spec import extract_safe
 from omnigent.stores.conversation_store.sqlalchemy_store import SqlAlchemyConversationStore
 from omnigent.stores.permission_store.sqlalchemy_store import SqlAlchemyPermissionStore
 from omnigent.stores.project_store.sqlalchemy_store import SqlAlchemyProjectStore
 from omnigent.stores.scheduled_task_store.sqlalchemy_store import (
     SqlAlchemyScheduledTaskStore,
+)
+from tests.server.routes.test_factory_identity_sessions import (  # noqa: F401
+    _project_with_identity,
+    client_for,
 )
 from tests.server.test_fork_picker_agents import (  # noqa: F401
     ALICE,
@@ -33,6 +40,7 @@ from tests.server.test_fork_picker_agents import (  # noqa: F401
     _offered,
     _row_harness,
     _seed,
+    client_with,
     only_harness_rows,
     stores,
     two_people,
@@ -49,12 +57,15 @@ class Fleet:
         self.stores = stores
         self.hosts = people.hosts
         self.ids = dict(people.host_ids)
-        self.state = people.app.state
         self.online: dict[str, SimpleNamespace] = {}
+        self.use(people.app)
+
+    def use(self, app: Any) -> None:
+        self.state = app.state
         self.state.host_registry = SimpleNamespace(
             online_host_ids=lambda: list(self.online), get=self.online.get
         )
-        fork_picker_agents.use_app(people.app)
+        fork_picker_agents.use_app(app)
 
     async def connect(self, owner: str, hello: SimpleNamespace, name: str = "laptop") -> None:
         host_id = self.ids[owner] if name == "laptop" else uuid.uuid4().hex
@@ -86,6 +97,12 @@ async def _chat(client: httpx.AsyncClient, user: str, agent_id: str) -> str:
 async def _chat_harness(client: httpx.AsyncClient, user: str, chat: str) -> str:
     url = f"/v1/sessions/{chat}/agent"
     return (await client.get(url, headers=_as(user))).json()["harness"]
+
+
+async def _opened(client: httpx.AsyncClient, user: str, agent_id: str = MY_TOOL) -> tuple:
+    """Open an agent by id, as a saved default does."""
+    answer = await client.get(f"/v1/agents/{agent_id}", headers=_as(user))
+    return answer.status_code, answer.json().get("name"), answer.json().get("harness")
 
 
 @pytest.mark.parametrize("restarted", [False, True])
@@ -134,17 +151,145 @@ async def test_a_chat_keeps_its_agent_after_its_owners_host_is_gone(
     assert await _chat_harness(auth_client, BOB, chat) == "acp:bob-tool"
 
 
+async def test_a_host_that_is_offline_since_the_restart_keeps_the_row(
+    fleet: Fleet, auth_client: httpx.AsyncClient
+) -> None:
+    """Both had ``my-tool``; only Bob's stored host still says so."""
+    await _chat(auth_client, ALICE, MY_TOOL)
+    await fleet.connect(BOB, _hello("bob-tool", "my-tool"))
+    fleet.restart()
+
+    await fleet.connect(ALICE, _hello("copilot-cli", my_tool="copilot-cli"))
+
+    assert fleet.harness("my-tool") == "acp:my-tool"
+    assert (await _offered(auth_client, BOB))[0] == {"bob-tool", "my-tool"}
+
+
 async def test_a_row_of_unknown_owner_stays(fleet: Fleet) -> None:
     fleet.restart()
     await fleet.connect(ALICE, _hello("copilot-cli", left_over="copilot-cli"))
     assert fleet.harness("left-over") == "acp:left-over"
 
 
-async def test_people_who_share_an_id_keep_the_row(fleet: Fleet) -> None:
+async def test_people_who_share_an_id_keep_the_row(
+    fleet: Fleet, auth_client: httpx.AsyncClient
+) -> None:
     await fleet.connect(BOB, _hello("bob-tool", "my-tool"))
     await fleet.connect(BOB, _hello("copilot-cli", my_tool="copilot-cli"))
     await fleet.connect(ALICE, _hello("copilot-cli", my_tool="copilot-cli"))
     assert fleet.harness("my-tool") == "acp:my-tool"
+
+    # A saved default on the id opens as the agent each of them has now, and is not listed.
+    for user in (ALICE, BOB):
+        assert await _opened(auth_client, user) == (200, "copilot-cli", "acp:copilot-cli")
+        assert (await _offered(auth_client, user))[0] == set()
+    assert (await _opened(auth_client, "carol@example.com"))[0] == 404
+    # Bob no longer has that agent.
+    await fleet.connect(BOB, _hello("bob-tool"))
+    assert (await _opened(auth_client, BOB))[0] == 404
+
+
+@pytest.mark.parametrize("alice_online", [False, True])
+async def test_nobody_takes_a_row_that_only_a_saved_default_uses(
+    fleet: Fleet, auth_client: httpx.AsyncClient, alice_online: bool
+) -> None:
+    mine = _hello("copilot-cli", my_tool="copilot-cli")
+    await fleet.connect(ALICE, mine)
+    fleet.restart()
+    if alice_online:
+        await fleet.connect(ALICE, mine)
+
+    await _chat(auth_client, BOB, MY_TOOL)
+    # Made by hand: it claims the id as its own former one first.
+    await fleet.connect(BOB, _hello("copilot-cli", my_tool="copilot-cli"))
+    await fleet.connect(BOB, _hello("my-tool"))
+
+    assert fleet.harness("my-tool") == "acp:copilot-cli"
+    assert await _opened(auth_client, ALICE) == (200, "copilot-cli", "acp:copilot-cli")
+
+
+async def test_an_agent_with_another_persons_former_id_gets_its_own_row(
+    fleet: Fleet, auth_client: httpx.AsyncClient
+) -> None:
+    async def listed(user: str) -> dict[str, str]:
+        page = (await auth_client.get("/v1/agents?limit=100", headers=_as(user))).json()
+        return {a["name"]: a["harness"] for a in page["data"] if a["name"].startswith("my-tool")}
+
+    await _chat(auth_client, ALICE, MY_TOOL)
+    await fleet.connect(ALICE, _hello("copilot-cli", my_tool="copilot-cli"))
+    await fleet.connect(BOB, _hello("bob-tool", "my-tool"))
+    second = builtin_agent_id("my-tool_2")
+    chat = await _chat(auth_client, BOB, second)
+
+    for _ in range(2):
+        assert await listed(BOB) == {"my-tool_2": "acp:my-tool"}
+        assert await listed(ALICE) == {}
+        assert (await _opened(auth_client, ALICE, second))[0] == 404
+        fleet.restart()
+
+    # Made by hand: no host can claim the second row, not even with a chat on it.
+    await _chat(auth_client, ALICE, second)
+    fleet.hosts.delete_host(fleet.ids[BOB])
+    hello = _hello("copilot-cli")
+    hello.acp_former_ids = {"my-tool_2": "copilot-cli"}
+    await fleet.connect(ALICE, hello)
+    assert await _chat_harness(auth_client, BOB, chat) == "acp:my-tool"
+
+
+async def test_a_role_on_a_shared_former_id_stays_usable(
+    fleet: Fleet,
+    client_with: Any,  # noqa: F811
+    db_uri: str,
+) -> None:
+    client = client_with("factory")
+    project_id, role_id = await _project_with_identity(client, db_uri, factory_on=True)
+    SqlAlchemyProjectStore(db_uri).update(
+        project_id, user_id=ALICE, config={"host_id": fleet.ids[ALICE], "workspace": "/work"}
+    )
+    url = f"/v1/projects/{project_id}/factory/identities/{role_id}/placement"
+
+    async def view() -> dict[str, Any]:
+        return (await client.get(url, headers=_as(ALICE))).json()
+
+    async def choose() -> httpx.Response:
+        body = {
+            "agent": {"from": "server", "agent_id": MY_TOOL},
+            "expected": (await view())["expected"],
+        }
+        return await client.put(url, json=body, headers=_as(ALICE))
+
+    fleet.use(client._transport.app)
+    await fleet.connect(BOB, _hello("my-tool"))
+    assert (await choose()).status_code == 200
+    await fleet.connect(ALICE, _hello("copilot-cli"))
+    assert "does not have this agent" in (await view())["unavailable"]["agent"]
+    assert (await choose()).status_code == 422
+
+    await fleet.connect(ALICE, _hello("copilot-cli", my_tool="copilot-cli"))
+    assert fleet.harness("my-tool") == "acp:my-tool"
+    shown = await view()
+    assert "agent" not in shown["unavailable"]
+    assert "my-tool" not in {choice["label"] for choice in shown["choices"]["agent"]}
+    assert (await choose()).status_code == 200
+
+
+async def test_an_agent_registered_under_a_former_id_is_the_operators(
+    fleet: Fleet, auth_client: httpx.AsyncClient, tmp_path: Path
+) -> None:
+    """``server --agent`` with the name of Alice's former id."""
+    await _chat(auth_client, ALICE, MY_TOOL)
+    await fleet.connect(ALICE, _hello("copilot-cli", my_tool="copilot-cli"))
+    fleet.restart()
+    bundle = server_app._build_acp_bundle(harness="claude-sdk", name="my-tool")
+    state = fleet.stores
+    source = extract_safe(bundle, tmp_path / "source")
+    _preregister_agent(source, state.agent_store, state.artifact_store, state.agent_cache)
+    fleet.state.suppressed_agent_names -= {"my-tool"}  # As ``omnigent server`` does.
+
+    await fleet.connect(ALICE, _hello("copilot-cli", my_tool="copilot-cli"))
+    for user in (ALICE, BOB):
+        assert "my-tool" in (await _offered(auth_client, user))[0]
+        assert await _opened(auth_client, user) == (200, "my-tool", "claude-sdk")
 
 
 @pytest.mark.parametrize("restarted", [False, True])
