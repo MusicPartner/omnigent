@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import functools
 import json
+import logging
 import os
 import shlex
 import shutil
@@ -18,12 +19,15 @@ from omnigent.inner.codex_windows_env import codex_hook_command_line
 from omnigent.inner.windows_powershell import prepare_native_powershell_env
 from omnigent.native import shell as native_shell
 
+_logger = logging.getLogger(__name__)
 
-def prefer_native_codex_exe(resolved: str) -> str:
-    """Resolve an npm ``.cmd``/``.bat`` codex shim to the native binary, if found.
+
+def prefer_native_codex_exe(resolved: str) -> str | None:
+    """Resolve an npm ``.cmd``/``.bat`` codex shim to the native binary.
 
     :param resolved: Path returned by :func:`resolve_cli_binary` for ``"codex"``.
-    :returns: A native ``codex.exe`` path when one can be found, else ``resolved``.
+    :returns: A native ``codex.exe`` path, or ``None`` for a shim without one: Windows runs a
+        batch file through ``cmd.exe``, where a quote and ``&`` in an argument run a command.
     """
     path = Path(resolved)
     if path.suffix.lower() not in {".cmd", ".bat"}:
@@ -42,7 +46,14 @@ def prefer_native_codex_exe(resolved: str) -> str:
             return str(candidate)
 
     native_on_path = resolve_cli_binary("codex.exe")
-    return native_on_path or resolved
+    if native_on_path is None:
+        _logger.warning(
+            "Codex is not used: %s is a batch file without its native program, and Windows could "
+            "run parts of its arguments as commands. Install Codex again "
+            "(npm install -g @openai/codex@latest) or set OMNIGENT_CODEX_PATH to a codex.exe.",
+            resolved,
+        )
+    return native_on_path
 
 
 CODEX_WINDOWS_SANDBOX_ENV_VAR = "OMNIGENT_CODEX_WINDOWS_SANDBOX"

@@ -60,15 +60,17 @@ def test_prefer_native_codex_exe_falls_back_to_resolver_without_vendor_exe(
     assert codex_windows.prefer_native_codex_exe(str(shim)) == r"C:\bin\codex.exe"
 
 
-def test_prefer_native_codex_exe_returns_shim_when_resolver_finds_nothing(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+def test_a_batch_file_without_its_native_program_is_not_used(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
+    """An argument of a batch file can run a command: ``" & calc & "``."""
     shim = tmp_path / "npm" / "codex.cmd"
     shim.parent.mkdir(parents=True)
     shim.write_text("@echo off\n", encoding="utf-8")
 
     monkeypatch.setattr(codex_windows, "resolve_cli_binary", lambda name: None)
-    assert codex_windows.prefer_native_codex_exe(str(shim)) == str(shim)
+    assert codex_windows.prefer_native_codex_exe(str(shim)) is None
+    assert "npm install -g @openai/codex" in caplog.text
 
 
 def test_find_codex_cli_on_non_windows_returns_resolver_value_unchanged(

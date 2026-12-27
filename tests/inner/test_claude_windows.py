@@ -51,6 +51,20 @@ def test_preserves_shim_when_no_native_install_is_available(
     assert claude_windows.prefer_native_claude_exe(shim) == shim
 
 
+def test_a_terminal_never_starts_the_batch_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An argument of a batch file can run a command: ``" & calc & "``."""
+    shim = tmp_path / "claude.cmd"
+    shim.write_text("@echo off\n", encoding="utf-8")
+    monkeypatch.setattr(claude_windows, "resolve_cli_binary", lambda name: None)
+    with pytest.raises(RuntimeError, match=r"claude\.ai/install\.ps1"):
+        claude_windows.claude_terminal_program(str(shim))
+    monkeypatch.setattr(claude_windows, "resolve_cli_binary", lambda name: r"C:\bin\claude.exe")
+    assert claude_windows.claude_terminal_program(str(shim)) == r"C:\bin\claude.exe"
+    assert claude_windows.claude_terminal_program("no-such-program.cmd") == "no-such-program.cmd"
+
+
 @pytest.mark.parametrize("platform", ["win32", "linux"])
 def test_sdk_only_normalizes_windows_shims(monkeypatch: pytest.MonkeyPatch, platform: str) -> None:
     from types import SimpleNamespace
