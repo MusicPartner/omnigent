@@ -21,6 +21,7 @@ from omnigent.project_connections import (
     split_routing_label,
 )
 from omnigent.runtime.launch_contributions import (
+    SessionLaunchState,
     prepare_session,
     session_launch_state,
     session_route_ready,
@@ -38,8 +39,7 @@ _TITLE_HARNESS = {
 }
 
 
-def _routed_family(session_id: str) -> str | None:
-    state = session_launch_state(session_id)
+def _routed_family(state: SessionLaunchState | None) -> str | None:
     if state is None:
         return None
     return split_routing_label(state.labels.get(PROJECT_CONNECTION_LABEL_KEY))[0]
@@ -64,21 +64,37 @@ async def resolve_title_harness(
     async def resolved(**changed: Any) -> _Launch:
         return await resolve(session_id=session_id, **{**launch, **changed})
 
-    family = _routed_family(session_id)
+    known = session_launch_state(session_id)
+    family = _routed_family(known)
     # A routed SDK session cannot be resolved before its route is there.
     found = await resolved() if family is None else None
     harness = _TITLE_HARNESS.get(family or (found[0] if found else ""))
     if harness is None:
         return found or (family or "", None)  # no title is made for a Copilot session
-    state = session_launch_state(session_id)
     # The last rule the server named counts; only an unread one is asked for again.
-    await session_route_ready(session_id, harness, server_client, state.labels if state else {})
-    state = session_launch_state(session_id)
-    if state is None or _routed_family(session_id) is None:
-        if state is not None and state.labels.get(ENFORCED_FAMILIES_LABEL_KEY):
-            # A native spawn is not checked against the rule; the SDK harness's is.
-            await resolved(harness_override=harness)
+    state = await session_route_ready(
+        session_id, harness, server_client, known.labels if known else {}
+    )
+    if state is None:
         return found or await resolved()
+    if _routed_family(state) is not None:
+        found = await _on_connection(state, session_id, harness, resolved)
+    elif state.labels.get(ENFORCED_FAMILIES_LABEL_KEY):
+        # A native spawn is not checked against the rule; the SDK harness's is.
+        await resolved(harness_override=harness)
+    title = found or await resolved()
+    if session_launch_state(session_id) is not state:
+        # Without its labels a closed session looks like one that has no connection.
+        raise ProjectConnectionError("The session was closed before its title was made.")
+    return title
+
+
+async def _on_connection(
+    state: SessionLaunchState,
+    session_id: str,
+    harness: str,
+    resolved: Callable[..., Awaitable[_Launch]],
+) -> _Launch:
     if state.route is None:
         # A native session fetches its key for its own launch only.
         state.preparing = None

@@ -25,7 +25,11 @@ from omnigent.runner import harness_connection
 from omnigent.runner.background_titles import BackgroundTitleContext
 from omnigent.runner.managed_connection_delivery import DeliveredConnection
 from omnigent.runner.resource_registry import SessionResourceRegistry
-from omnigent.runtime.launch_contributions import note_session_labels, prepare_session
+from omnigent.runtime.launch_contributions import (
+    forget_session,
+    note_session_labels,
+    prepare_session,
+)
 from omnigent.spec.types import AgentSpec, ExecutorSpec
 from tests._helpers.managed_route import SERVER_URL, forget_sessions, routed_labels
 from tests._helpers.providers import isolate_provider_resolution
@@ -107,12 +111,15 @@ async def _title(
     delivered: DeliveredConnection | None = DELIVERED,
     session_status: int = 200,
     project: dict[str, Any] | None = None,
+    closed_during: str = "",
 ) -> tuple[list[str], httpx.Response]:
     """Ask for the title of a session; the model accesses it was sent over, and the answer.
 
     :param labels: The session's labels, as its init or else the server names them.
     :param delivered: The connection; ``None`` when its key is refused.
     :param project: The session's project as the server has it.
+    :param closed_during: What the title waits for when the session is closed: the
+        connection's ``"key"`` or the agent's ``"spec"``.
     """
     session_id, used = uuid.uuid4().hex, []
 
@@ -126,6 +133,8 @@ async def _title(
         )
 
     async def fetch(_connection_id: str, **_kwargs: Any) -> DeliveredConnection:
+        if closed_during == "key":
+            forget_session(session_id)
         if delivered is None:
             raise ProjectConnectionError("The key was declined.")
         return delivered
@@ -137,6 +146,8 @@ async def _title(
     )
 
     async def resolve(_agent_id: str, _session_id: str | None = None) -> AgentSpec:
+        if closed_during == "spec":
+            forget_session(session_id)
         executor = ExecutorSpec(type="omnigent", config={"harness": harness})
         return AgentSpec(spec_version=1, name="agent", instructions="Help.", executor=executor)
 
@@ -194,6 +205,21 @@ async def test_no_title_is_made_when_the_connections_key_is_refused(
 ) -> None:
     labels = routed_labels(FAMILY[harness], CID)
     used, response = await _title(monkeypatch, harness, labels, delivered=None)
+    assert used == [] and response.is_error
+
+
+@pytest.mark.parametrize("harness", FAMILY)
+@pytest.mark.parametrize(("closed_during", "initialized"), [("key", False), ("spec", True)])
+async def test_a_session_that_is_closed_while_its_title_waits_gets_none(
+    harness: str, closed_during: str, initialized: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    used, response = await _title(
+        monkeypatch,
+        harness,
+        routed_labels(FAMILY[harness], CID),
+        initialized=initialized,
+        closed_during=closed_during,
+    )
     assert used == [] and response.is_error
 
 

@@ -40,7 +40,7 @@ from omnigent.gateway_models import FAMILY_LABELS, models_for_family
 from omnigent.harness_plugins import model_env_keys
 from omnigent.inference_config import binding_for_harness, load_runtime_inference_config
 from omnigent.inner.copilot_provider import copilot_route, provider_handoff_env, route_family
-from omnigent.inner.sdk_connection_handoff import handoff_env
+from omnigent.inner.sdk_connection_handoff import CLAUDE_PROVIDER_MANAGED_ENV, handoff_env
 from omnigent.model_routes import PreparedRoute, RouteRequest, sign_in_adapter
 from omnigent.project_connections import (
     ENFORCED_FAMILIES_LABEL_KEY,
@@ -289,9 +289,14 @@ def _sdk_handoff(
         # The key stays out of the argv-visible settings. A virtual-key connection pins its
         # attribution headers there; a subscription's passthrough key travels in the environment.
         pinned = claude_settings_env(delivered)
+        env = claude_env(delivered)
+        # A settings file's ``env`` replaces the process environment, the connection's key too.
         if delivered.subscription:
             pinned.pop("ANTHROPIC_CUSTOM_HEADERS", None)
-        handoff = handoff_env("claude", claude_env(delivered), settings_env=pinned, models=offered)
+            pinned |= {"ANTHROPIC_AUTH_TOKEN": "", "ANTHROPIC_API_KEY": ""}
+        else:
+            env[CLAUDE_PROVIDER_MANAGED_ENV] = "1"
+        handoff = handoff_env("claude", env, settings_env=pinned, models=offered)
     else:
         entry = codex_model_entry(delivered, requested)
         model = codex_model_name(delivered, entry) if entry else None

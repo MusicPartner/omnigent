@@ -110,6 +110,12 @@ def _claude_settings_payload(original: Any, module: Any) -> Any:
     return sdk_connection_handoff.wrap_claude_settings_payload(original)
 
 
+def _claude_user_settings(original: Any, module: Any) -> Any:
+    from omnigent.inner import sdk_connection_handoff
+
+    return sdk_connection_handoff.wrap_claude_user_settings(original)
+
+
 def _build_codex_executor(original: Any, module: Any) -> Any:
     from omnigent.inner import sdk_connection_handoff
 
@@ -141,6 +147,16 @@ register(
         _claude_settings_payload,
         "9d705252ea6b7f0b",
         "pin a routed Claude SDK session's endpoint over any user settings file",
+    )
+)
+register(
+    Patch(
+        "omnigent.inner.claude_sdk_executor",
+        "_claude_user_settings_env_with_sources",
+        _claude_user_settings,
+        "9333baa755ad1480",
+        "a routed Claude SDK worker takes no credentials from the host's Claude settings",
+        layer=1,
     )
 )
 register(

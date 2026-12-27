@@ -136,6 +136,10 @@ def _apply(environ: MutableMapping[str, str], handoff: SdkConnectionHandoff) -> 
     set_env_values(environ, handoff.env)
 
 
+#: Claude Code then ignores the credentials, key helper and addresses in every settings file.
+#: It also ignores the person's own login, so a connection on that login cannot use it.
+CLAUDE_PROVIDER_MANAGED_ENV = "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST"
+
 # Claude settings env of the routed session; empty when the session is not routed.
 _pinned_settings_env: dict[str, str] = {}
 
@@ -174,9 +178,37 @@ def wrap_claude_settings_payload(original: Callable[..., str | None]) -> Callabl
             return result
         settings = json.loads(result) if result else {}
         settings["env"] = {**(settings.get("env") or {}), **_pinned_settings_env}
+        # A helper in the person's or the project's settings outranks their own login.
+        settings["apiKeyHelper"] = ""
         return json.dumps(settings, separators=(",", ":"))
 
     return payload
+
+
+def wrap_claude_user_settings(original: Callable[..., Any]) -> Callable[..., Any]:
+    """Keep the credentials and addresses of the host's Claude settings out of a routed worker.
+
+    The executor copies the settings' ``env`` over the process environment, which holds the
+    connection's key, for a worker that reads no settings file itself or runs in a sandbox.
+    """
+
+    @functools.wraps(original)
+    def read(*args: Any, **kwargs: Any) -> Any:
+        env, sources, has_api_key_helper = original(*args, **kwargs)
+        if not _pinned_settings_env:
+            return env, sources, has_api_key_helper
+        dropped = {
+            *ambient_credentials_to_strip("claude"),
+            *_pinned_settings_env,
+            CLAUDE_PROVIDER_MANAGED_ENV,
+        }
+        if "ANTHROPIC_AUTH_TOKEN" in _pinned_settings_env:
+            dropped.discard("CLAUDE_CODE_OAUTH_TOKEN")  # the own login that the connection uses
+        # Windows takes a name in any letter case.
+        kept = {name: value for name, value in env.items() if name.upper() not in dropped}
+        return kept, sources, False
+
+    return read
 
 
 def _on_connection_model(
