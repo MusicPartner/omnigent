@@ -8,17 +8,21 @@ import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
+import httpx
 import pytest
 
+from omnigent._fork import claude_skill_shell
 from omnigent._fork.claude_skill_shell import cover_skill_commands
-from omnigent.harnesses.claude_native import bridge, caller_settings
+from omnigent.harnesses.claude_native import bridge, caller_settings, forwarder
 from omnigent.onboarding import harness_install, harness_readiness, harness_report
 from omnigent.runner import native
 from omnigent.runner.native import orchestration
 from tests.harnesses.claude_native.test_caller_settings import _instance, validator  # noqa: F401
-from tests.runner.helpers import NullServerClient
+from tests.server.conftest import app, client, mock_llm, runtime_init  # noqa: F401
+from tests.server.helpers import create_test_session
 
 _COMMAND = "git push --force"
 _PAYLOAD = {
@@ -148,15 +152,38 @@ def test_an_older_claude_gets_the_setting_and_never_the_unknown_hook(
     assert after == before
 
 
-@pytest.mark.parametrize("version", ["2.1.332", None])
-@pytest.mark.asyncio
-async def test_the_session_shows_that_its_skill_commands_are_off(
+def _loaded_skill(text: str, meta: bool = True) -> dict[str, object]:
+    """What Claude Code records when a skill is loaded, or when a person writes *text*."""
+    record = {"type": "user", "uuid": f"u-{abs(hash((text, meta)))}", "isMeta": meta}
+    return {**record, "message": {"role": "user", "content": [{"type": "text", "text": text}]}}
+
+
+LOST = "Status: [shell command execution disabled by policy]"
+
+
+@pytest.mark.parametrize(
+    ("version", "used", "told"),
+    [
+        # A start with a slow or wrapped Claude Code worked: nothing to say yet.
+        (None, [], False),
+        ("2.1.296", [], False),
+        (None, [_loaded_skill("Write short sentences.")], False),
+        (None, [_loaded_skill(LOST, meta=False)], False),
+        (None, [_loaded_skill(LOST), _loaded_skill(LOST + "!")], True),
+        # The person's own settings switched them off.
+        ("2.1.332", [_loaded_skill(LOST)], False),
+    ],
+)
+async def test_the_session_says_once_that_a_skill_lost_its_commands(
     monkeypatch: pytest.MonkeyPatch,
     validator: AsyncMock,  # noqa: F811
     bridge_dir: Path,
     claude_version: dict[str, str | None],
+    client: httpx.AsyncClient,  # noqa: F811
     tmp_path: Path,
     version: str | None,
+    used: list[dict[str, object]],
+    told: bool,
 ) -> None:
     claude_version["version"] = version
     _settings(bridge_dir)
@@ -167,25 +194,68 @@ async def test_the_session_shows_that_its_skill_commands_are_off(
         )
         return "view"
 
-    post = AsyncMock()
     monkeypatch.setattr(orchestration, "_auto_create_claude_terminal", create)
-    monkeypatch.setattr(orchestration, "_post_native_launch_notice", post)
-    client = NullServerClient()
+    session_id = (await create_test_session(client))["id"]
     ctx = orchestration.NativeLaunchContext(
-        "conv_abc", Mock(), lambda *_args: None, server_client=client
+        session_id, Mock(), lambda *_args: None, server_client=client
     )
+
+    async def stored() -> list[dict[str, object]]:
+        page = await client.get(f"/v1/sessions/{session_id}/items", params={"order": "asc"})
+        return page.json()["data"]
 
     # The launch table resolves the adapter from the package.
     assert await native._launch_claude(ctx) == "view"
+    assert await stored() == []
 
-    if version:
-        post.assert_not_awaited()
-        return
+    transcript = tmp_path / "session.jsonl"
+    state = forwarder.TranscriptForwardState(transcript, line_cursor=0, byte_offset=0)
+    asked = {**_loaded_skill("Use the skill", meta=False), "uuid": "asked"}
+    # Each skill is used in a turn of its own.
+    for record in (asked, *used):
+        with transcript.open("a", encoding="utf-8") as file:
+            file.write(json.dumps(record) + "\n")
+        state = await forwarder._forward_available_items(
+            client=client,
+            session_id=session_id,
+            bridge_dir=bridge_dir,
+            agent_name="claude-native-ui",
+            state=state,
+            retry_tracker=forwarder._PostRetryTracker(),
+            dedupe=forwarder._ForwardDedupeState(),
+        )
+
+    first, *rest = await stored()
+    assert (first["type"], first["role"]) == ("message", "user")
+    notes = [item for item in rest if item["type"] == "error"]
+    assert [(note["code"], note["level"]) for note in notes] == (
+        [("claude_skill_shell_off", "info")] if told else []
+    )
+
+
+async def test_the_session_says_it_when_a_sub_agents_skill_lost_a_command(
+    monkeypatch: pytest.MonkeyPatch, bridge_dir: Path, claude_version: dict[str, str | None]
+) -> None:
+    claude_version["version"] = None
+    path = _settings(bridge_dir)
+    cover_skill_commands(bridge_dir, "claude")
+    transcript = path.parent / "agent-a1.jsonl"
+    transcript.write_text(json.dumps(_loaded_skill(LOST)) + "\n", encoding="utf-8")
+    post = AsyncMock()
+    monkeypatch.setattr(claude_skill_shell, "post_note", post)
+    forward = claude_skill_shell._forward_subagent(AsyncMock(), forwarder)
+
+    for offset in (transcript.stat().st_size, 0):
+        await forward(
+            client=None,
+            parent_session_id="conv_abc",
+            bridge_dir=bridge_dir,
+            subagents_dir=path.parent,
+            entry=SimpleNamespace(subagent_id="a1", byte_offset=offset),
+        )
+
     post.assert_awaited_once()
-    sent = post.await_args.kwargs
-    assert (sent["session_id"], sent["server_client"]) == ("conv_abc", client)
-    assert sent["code"] == "claude_skill_shell_off"
-    assert "2.1.332 or later" in sent["notice"]
+    assert post.await_args.args == (None, "conv_abc")
 
 
 @pytest.mark.parametrize("missing", ["session", "server"])

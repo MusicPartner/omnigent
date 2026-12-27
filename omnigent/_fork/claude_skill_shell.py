@@ -3,7 +3,8 @@
 Claude Code runs them while it loads the skill, without a ``PreToolUse`` hook. From 2.1.332
 it calls ``PreSkillShellCommand`` first, so that is the oldest Claude Code terminal that the
 host starts. An older Claude Code opens a dialog on the hook's name, so where one can still
-start (a wrapper, an unread version), its own setting turns these commands off.
+start (a wrapper, an unread version), its own setting turns these commands off. Claude Code
+reads that setting once, at its start. The person is told when a skill lost a command to it.
 
 The Claude SDK is not held to this version.
 """
@@ -18,15 +19,17 @@ import sys
 import threading
 import time
 from collections.abc import Awaitable, Callable
-from contextvars import ContextVar
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from omnigent._fork.launch_notes import post_note
 from omnigent._fork.patches import Patch, register
 
 if TYPE_CHECKING:
     from types import ModuleType
+
+    import httpx
 
     from omnigent.harness_install_spec import HarnessInstallSpec
     from omnigent.inner.terminal import TerminalInstance
@@ -35,8 +38,14 @@ _logger = logging.getLogger(__name__)
 _FIRST_VERSION = "2.1.332"
 _INSTALL = "omnigent.onboarding.harness_install"
 _TERMINAL_HARNESSES = ("claude-native", "native-claude")
-# Why the launch that runs now has these commands switched off, for the person to read.
-_switched_off: ContextVar[list[str] | None] = ContextVar("claude_skill_shell_off", default=None)
+# What Claude Code writes in a skill in place of the output of a command.
+_LEFT_OUT = "[shell command execution disabled by policy]"
+_NOTE = (
+    "Shell commands in skills and custom commands are off in this session, because Omnigent "
+    f"could not see in time that Claude Code is version {_FIRST_VERSION} or newer. To use them, "
+    "restart the session's terminal; if they stay off, update Claude Code and start it "
+    "directly, not through another program."
+)
 
 
 def is_claude_since(command: str, version: str) -> bool:
@@ -100,21 +109,17 @@ def _is_script(binary: str) -> bool:
         return True
 
 
-def cover_skill_commands(bridge_dir: Path, command: str) -> str | None:
-    """Add the hook, or the setting for an older *command*, to the session's settings file.
-
-    :returns: What to tell the person when the setting switched these commands off.
-    """
+def cover_skill_commands(bridge_dir: Path, command: str) -> None:
+    """Add the hook, or the setting for an older *command*, to the session's settings file."""
     from omnigent.harnesses.claude_native import bridge
 
     path = bridge_dir / bridge._INVOCATION_SETTINGS_FILE
     if not path.is_file():
-        return None
+        return
     settings = json.loads(path.read_text(encoding="utf-8"))
     # Registered together with the policy hooks, only for a session that has a server.
     if "PermissionRequest" not in settings.get("hooks", {}):
-        return None
-    notice = None
+        return
     if is_claude_since(command, _FIRST_VERSION):
         hook = {
             "type": "command",
@@ -127,17 +132,14 @@ def cover_skill_commands(bridge_dir: Path, command: str) -> str | None:
         }
         settings["hooks"]["PreSkillShellCommand"] = [{"hooks": [hook]}]
     else:
-        notice = (
-            "Shell commands inside skills and own commands are off in this session, because "
-            f"policies could not check them: {Path(command).name} did not show in time that it "
-            f"is Claude Code {_FIRST_VERSION} or later. If Claude Code was only slow, restart "
-            "the session's terminal in a minute. A program that starts Claude Code for you "
-            "cannot show it: use Claude Code itself."
+        _logger.warning(
+            "%s did not show in time that it is Claude Code %s or later: shell commands inside "
+            "skills are off in this session",
+            command,
+            _FIRST_VERSION,
         )
-        _logger.warning("%s", notice)
         settings["disableSkillShellExecution"] = True
     bridge._write_json_file(path, settings)
-    return notice
 
 
 def _install_specs(
@@ -194,38 +196,94 @@ def _prepare(
         wrapped = env_wrapper_launch(instance.command, instance.args, instance.env)
         command = wrapped.command if wrapped else instance.command
         # Before the caller's own settings are merged in, so both keep their hooks.
-        notice = await module._run_claude_settings_step(
+        await module._run_claude_settings_step(
             functools.partial(cover_skill_commands, bridge_dir, command)
         )
-        notices = _switched_off.get()
-        if notice and notices is not None:
-            notices.append(notice)
         await original(instance, bridge_dir=bridge_dir, **options)
 
     return prepare
 
 
-def _telling_the_person(
-    original: Callable[[Any], Awaitable[Any]], module: Any
-) -> Callable[[Any], Awaitable[Any]]:
-    @functools.wraps(original)
-    async def launch(ctx: Any) -> Any:
-        notices: list[str] = []
-        token = _switched_off.set(notices)
+def _left_out(transcript: Path, start: int, end: int | None) -> bool:
+    """Whether a skill lost a command in these bytes of *transcript*."""
+    with transcript.open("rb") as file:
+        file.seek(start)
+        records = file.read(-1 if end is None else end - start)
+    marker = _LEFT_OUT.encode()
+    for line in records.splitlines() if marker in records else ():
+        if marker not in line:
+            continue
         try:
-            view = await original(ctx)
-        finally:
-            _switched_off.reset(token)
-        if notices:
-            await module._post_native_launch_notice(
-                session_id=ctx.session_id,
-                server_client=ctx.server_client,
-                code="claude_skill_shell_off",
-                notice=notices[0],
-            )
-        return view
+            record = json.loads(line)
+        except ValueError:  # still being written
+            continue
+        # A person or the model can quote the words; Claude Code marks what it wrote itself.
+        if record.get("type") == "user" and record.get("isMeta") is True:
+            return True
+    return False
 
-    return launch
+
+def _is_off(bridge_dir: Path) -> bool:
+    """Whether this session's start switched the commands off, and not the person's settings."""
+    from omnigent.harnesses.claude_native import bridge
+
+    path = bridge_dir / bridge._INVOCATION_SETTINGS_FILE
+    return json.loads(path.read_text(encoding="utf-8")).get("disableSkillShellExecution") is True
+
+
+async def _tell_if_left_out(
+    client: httpx.AsyncClient,
+    session_id: str,
+    bridge_dir: Path,
+    transcript: Path,
+    start: int,
+    end: int | None = None,
+) -> None:
+    import asyncio
+
+    def left_out() -> bool:
+        return _left_out(transcript, start, end) and _is_off(bridge_dir)
+
+    try:
+        if (end or transcript.stat().st_size) > start and await asyncio.to_thread(left_out):
+            await post_note(client, session_id, code="claude_skill_shell_off", note=_NOTE)
+    except (OSError, ValueError):
+        _logger.debug("could not look for commands left out of skills", exc_info=True)
+
+
+def _forward_items(original: Callable[..., Awaitable[Any]], _module: Any) -> Any:
+    @functools.wraps(original)
+    async def forward(**options: Any) -> Any:
+        before = options["state"]
+        after = await original(**options)
+        # Up to here the server has everything, the person's own message first.
+        await _tell_if_left_out(
+            options["client"],
+            options["session_id"],
+            options["bridge_dir"],
+            before.transcript_path,
+            before.byte_offset or 0,
+            after.byte_offset or 0,
+        )
+        return after
+
+    return forward
+
+
+def _forward_subagent(original: Callable[..., Awaitable[None]], _module: Any) -> Any:
+    @functools.wraps(original)
+    async def forward(**options: Any) -> None:
+        entry = options["entry"]
+        await original(**options)
+        await _tell_if_left_out(
+            options["client"],
+            options["parent_session_id"],
+            options["bridge_dir"],
+            options["subagents_dir"] / f"agent-{entry.subagent_id}.jsonl",
+            entry.byte_offset,
+        )
+
+    return forward
 
 
 register(
@@ -237,17 +295,19 @@ register(
         "let policies judge the shell commands that a skill runs while it loads",
     )
 )
-register(
-    Patch(
-        "omnigent.runner.native.orchestration",
-        "_launch_claude",
-        _telling_the_person,
-        "b7d8bee39bec826b",
-        "tell the person that shell commands inside skills are off",
-        # Between omnigent_server_names and the check of an enforced connection.
-        layer=1,
+for _attr, _factory, _fingerprint in (
+    ("_forward_available_items", _forward_items, "a14eda3646360990"),
+    ("_forward_one_subagent", _forward_subagent, "73fd9785ad0dce25"),
+):
+    register(
+        Patch(
+            "omnigent.harnesses.claude_native.forwarder",
+            _attr,
+            _factory,
+            _fingerprint,
+            "tell the person when a skill lost its shell commands",
+        )
     )
-)
 register(
     Patch(
         _INSTALL,

@@ -23,6 +23,7 @@ from contextvars import ContextVar
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from omnigent._fork import launch_notes
 from omnigent._fork.patches import Patch, register
 
 if TYPE_CHECKING:
@@ -54,9 +55,8 @@ def _lookalikes(servers: Iterable[str]) -> list[str]:
 
 def _note(servers: Iterable[str]) -> str:
     return (
-        f"MCP server left out of this session: {', '.join(servers)}. Its name starts like "
-        "Omnigent's own server, so policies could not tell their tools apart. Rename the server "
-        "to use it here."
+        f"MCP server that is off in this session: {', '.join(servers)}. The name is too much like "
+        "that of Omnigent's own server. Rename the server to use it here."
     )
 
 
@@ -229,7 +229,7 @@ def _prepare(
 
 
 def _telling_the_person(
-    original: Callable[..., Awaitable[Any]], module: Any
+    original: Callable[..., Awaitable[Any]], _module: Any
 ) -> Callable[..., Awaitable[Any]]:
     @functools.wraps(original)
     async def launch(ctx: Any) -> Any:
@@ -240,11 +240,12 @@ def _telling_the_person(
         finally:
             _left_out.reset(token)
         if servers:
-            await module._post_native_launch_notice(
-                session_id=ctx.session_id,
-                server_client=ctx.server_client,
+            launch_notes.hold_note(
+                ctx.server_client,
+                ctx.session_id,
                 code="mcp_server_name_reserved",
-                notice=_note(servers),
+                note=_note(servers),
+                about=",".join(servers),
             )
         return view
 
