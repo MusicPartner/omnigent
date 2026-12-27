@@ -134,7 +134,7 @@ async def test_a_terminal_keeps_the_persons_proxy_and_ca_and_takes_none_of_the_p
 async def test_no_project_turns_a_terminals_certificate_checks_off_or_names_its_certificates(
     name: str, own: dict[str, str], runner_host: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The person's own choice still counts."""
+    """The person's own choice still counts, but never sends the connection's key unchecked."""
     for variable in UNTRUSTED:
         monkeypatch.delenv(variable, raising=False)
     used = await _claude_uses(
@@ -146,4 +146,5 @@ async def test_no_project_turns_a_terminals_certificate_checks_off_or_names_its_
         **dict.fromkeys(UNTRUSTED, ""),
         **unset,
         **own,
+        **({} if name == "own-login" else {"NODE_TLS_REJECT_UNAUTHORIZED": ""}),
     }

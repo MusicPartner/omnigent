@@ -3,7 +3,6 @@
 Claude Code puts the ``env`` of the person's settings, the project's and ``--settings`` over
 its process environment, in this order; the last ``apiKeyHelper`` runs. A host-managed CLI
 takes the names below from its process environment only, whatever a settings file says.
-Names the host keeps (from 2.1.333) come from no file of the project, but still from the person's.
 Measured with Claude Code 2.1.332, 2.1.337 and 2.1.358.
 """
 
@@ -60,17 +59,13 @@ def claude_uses(
     """
     used = {name: value for name, value in environ.items() if value is not None}
     managed = used.get(SWITCH) == "1"
-    keeps_route = used.get("CLAUDE_CODE_HOST_KEEPS_ROUTE") == "1"
-    kept = used.get("CLAUDE_CODE_HOST_KEPT_ENV", "").upper().split(",") if keeps_route else []
     helper = ""
-    for index, layer in enumerate(layers):
-        of_project = 0 < index < len(layers) - 1
+    for layer in layers:
         if not managed:
             helper = layer.get("apiKeyHelper", helper)
         used.update(
             (name, value)
             for name, value in (layer.get("env") or {}).items()
             if not (managed and name.upper() in _PROCESS_ONLY)
-            and not (of_project and name.upper() in kept)
         )
     return {**used, "apiKeyHelper": helper}

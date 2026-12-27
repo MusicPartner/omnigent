@@ -110,6 +110,12 @@ def _claude_settings_payload(original: Any, module: Any) -> Any:
     return sdk_connection_handoff.wrap_claude_settings_payload(original)
 
 
+def _claude_client_start(original: Any, module: Any) -> Any:
+    from omnigent.inner import sdk_connection_handoff
+
+    return sdk_connection_handoff.wrap_claude_client_start(original)
+
+
 def _claude_user_settings(original: Any, module: Any) -> Any:
     from omnigent.inner import sdk_connection_handoff
 
@@ -147,6 +153,15 @@ register(
         _claude_settings_payload,
         "9d705252ea6b7f0b",
         "pin a routed Claude SDK session's endpoint over any user settings file",
+    )
+)
+register(
+    Patch(
+        "omnigent.inner.claude_sdk_executor",
+        "ClaudeSDKExecutor._get_or_create_client_state",
+        _claude_client_start,
+        "4a58bb902df80aa8",
+        "a routed Claude SDK session's settings, which can hold a key, are in a private file",
     )
 )
 register(

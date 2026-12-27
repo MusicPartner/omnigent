@@ -435,7 +435,8 @@ def person_claude_env(connection: DeliveredConnection) -> dict[str, str]:
 
     Never the project's: a repository must not name a proxy or a certificate. A name is given
     in every spelling the session knows, so that none of them keeps the host's value. The
-    model is left out when the connection does not offer it.
+    model is left out when the connection does not offer it, and turned off certificate checks
+    when the connection's own key travels over the requests.
 
     :param connection: The fetched connection.
     """
@@ -447,6 +448,8 @@ def person_claude_env(connection: DeliveredConnection) -> dict[str, str]:
         for name, value in (env.items() if isinstance(env, dict) else ())
         if isinstance(value, str)
     }
+    if not connection.subscription:
+        given.pop("NODE_TLS_REJECT_UNAUTHORIZED", None)
     carried = {name: given[name.upper()] for name in _CLAUDE_NETWORK_ENV if name.upper() in given}
     model = offered_claude_name(
         models_for_family(connection.models, "claude"), given.get(CLAUDE_SUBAGENT_MODEL_ENV)
