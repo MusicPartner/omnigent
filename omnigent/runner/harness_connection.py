@@ -40,7 +40,11 @@ from omnigent.gateway_models import FAMILY_LABELS, models_for_family
 from omnigent.harness_plugins import model_env_keys
 from omnigent.inference_config import binding_for_harness, load_runtime_inference_config
 from omnigent.inner.copilot_provider import copilot_route, provider_handoff_env, route_family
-from omnigent.inner.sdk_connection_handoff import CLAUDE_PROVIDER_MANAGED_ENV, handoff_env
+from omnigent.inner.sdk_connection_handoff import (
+    CLAUDE_PROVIDER_MANAGED_ENV,
+    claude_kept_env,
+    handoff_env,
+)
 from omnigent.model_routes import PreparedRoute, RouteRequest, sign_in_adapter
 from omnigent.project_connections import (
     ENFORCED_FAMILIES_LABEL_KEY,
@@ -58,6 +62,7 @@ from omnigent.project_connections import (
     without_enforced_connection,
 )
 from omnigent.runner.managed_connection_delivery import (
+    CLAUDE_REQUEST_ENV,
     NETWORK_REDIRECT_ENV,
     ConnectionKeyMissingError,
     DeliveredConnection,
@@ -280,6 +285,12 @@ def _copilot_handoff(
     return provider_handoff_env(route), requested or route_family(route).default_model
 
 
+def _secret(name: str, value: str) -> bool:
+    """Whether a network variable must not show on a command line: a proxy's address can hold
+    a password."""
+    return bool(value) and (name == "CLAUDE_CODE_CLIENT_KEY_PASSPHRASE" or "@" in value)
+
+
 def _sdk_handoff(
     family: str, delivered: DeliveredConnection, requested: str | None
 ) -> tuple[dict[str, str], str | None]:
@@ -294,13 +305,18 @@ def _sdk_handoff(
         # A settings file's ``env`` replaces the process environment, the connection's key too.
         if delivered.subscription:
             pinned.pop("ANTHROPIC_CUSTOM_HEADERS", None)
-            pinned |= {"ANTHROPIC_AUTH_TOKEN": "", "ANTHROPIC_API_KEY": ""}
+            secret = {k: v for k, v in pinned.items() if k in CLAUDE_REQUEST_ENV and _secret(k, v)}
+            if secret:
+                pinned = {k: v for k, v in pinned.items() if k not in secret}
+                env |= {**secret, **claude_kept_env(secret)}
         else:
-            # Claude Code then takes these from its process environment only, so they need not
-            # show on the command line, where a proxy address can hold a password.
+            # Claude Code then takes these from its process environment only. The empty values
+            # are for a version that does not know the switch.
+            pinned |= dict.fromkeys(CLAUDE_REQUEST_ENV, "")
+            del pinned["ANTHROPIC_AUTH_TOKEN"]
             env = {**person_claude_env(delivered), **env, CLAUDE_PROVIDER_MANAGED_ENV: "1"}
-            for name in NETWORK_REDIRECT_ENV:
-                pinned.pop(name)
+            # The connection's key travels over these requests.
+            env.pop("NODE_TLS_REJECT_UNAUTHORIZED", None)
         handoff = handoff_env("claude", env, settings_env=pinned, models=offered)
     else:
         entry = codex_model_entry(delivered, requested)

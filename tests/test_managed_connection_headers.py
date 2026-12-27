@@ -271,7 +271,7 @@ def test_the_settings_pin_keeps_the_headers_and_still_pins_the_endpoint() -> Non
     assert pinned["ANTHROPIC_CUSTOM_HEADERS"] == claude_env(connection)["ANTHROPIC_CUSTOM_HEADERS"]
     assert pinned["ANTHROPIC_BASE_URL"] == "https://gateway.example.com/v1/anthropic"
     assert pinned["CLAUDE_CODE_USE_BEDROCK"] == "0"
-    assert "ANTHROPIC_AUTH_TOKEN" not in pinned
+    assert pinned["ANTHROPIC_AUTH_TOKEN"] == ""  # none in a settings file replaces the login
 
 
 def test_a_key_connection_pins_only_attribution_headers_never_its_key() -> None:

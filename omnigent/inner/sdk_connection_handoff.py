@@ -20,7 +20,7 @@ import dataclasses
 import functools
 import json
 import os
-from collections.abc import AsyncIterator, Callable, Mapping, MutableMapping, Sequence
+from collections.abc import AsyncIterator, Callable, Iterable, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -142,6 +142,15 @@ CLAUDE_PROVIDER_MANAGED_ENV = "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST"
 
 CLAUDE_SUBAGENT_MODEL_ENV = "CLAUDE_CODE_SUBAGENT_MODEL"
 
+
+def claude_kept_env(names: Iterable[str]) -> dict[str, str]:
+    """Have Claude Code (from 2.1.333) take *names* from no settings file of a project.
+
+    Unlike the switch above it keeps the person's login, and their settings still count.
+    """
+    return {"CLAUDE_CODE_HOST_KEEPS_ROUTE": "1", "CLAUDE_CODE_HOST_KEPT_ENV": ",".join(names)}
+
+
 # Claude settings env of the routed session; empty when the session is not routed.
 _pinned_settings_env: dict[str, str] = {}
 
@@ -207,8 +216,7 @@ def wrap_claude_user_settings(original: Callable[..., Any]) -> Callable[..., Any
         if "ANTHROPIC_AUTH_TOKEN" in _pinned_settings_env:
             dropped.discard("CLAUDE_CODE_OAUTH_TOKEN")  # the own login that the connection uses
         else:
-            # The handoff has the model when it is offered; the key needs its certificate checks.
-            dropped |= {CLAUDE_SUBAGENT_MODEL_ENV, "NODE_TLS_REJECT_UNAUTHORIZED"}
+            dropped.add(CLAUDE_SUBAGENT_MODEL_ENV)  # the handoff has it when it is offered
         # Windows takes a name in any letter case.
         kept = {name: value for name, value in env.items() if name.upper() not in dropped}
         return kept, sources, False
