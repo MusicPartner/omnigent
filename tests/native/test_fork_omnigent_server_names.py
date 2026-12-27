@@ -78,7 +78,8 @@ async def test_codex_starts_without_the_servers_that_look_like_omnigents(
 ) -> None:
     config = codex.cwd / ".codex" / "config.toml"
     before = config.read_text()
-    expected = {"omnigent": {"command": "own"}, **{name: {"enabled": False} for name in LEFT_OUT}}
+    off = {"enabled": False, "command": "off"}
+    expected = {"omnigent": {"command": "own"}, **dict.fromkeys(LEFT_OUT, off)}
 
     assert await _started_with(codex, monkeypatch) == expected
     once = codex.config_overrides
@@ -157,13 +158,24 @@ async def test_an_older_claude_starts_without_the_servers_that_look_like_omnigen
 
 
 @pytest.mark.parametrize("adapter", ["_launch_codex", "_launch_claude"])
-@pytest.mark.parametrize("found", [True, False])
+@pytest.mark.parametrize(
+    ("trust", "found"),
+    [("trusted", True), ("after the start", True), ("untrusted", False), ("no server", False)],
+)
 @pytest.mark.asyncio
 async def test_the_session_shows_which_server_was_left_out(
-    monkeypatch: pytest.MonkeyPatch, codex: CodexNativeAppServer, adapter: str, found: bool
+    monkeypatch: pytest.MonkeyPatch,
+    codex: CodexNativeAppServer,
+    adapter: str,
+    trust: str,
+    found: bool,
 ) -> None:
-    if not found:
+    config = codex.codex_home / "config.toml"
+    trusted = config.read_text()
+    if trust == "no server":
         (codex.cwd / ".codex" / "config.toml").unlink()
+    elif trust != "trusted":
+        config.write_text(trusted.replace('"trusted"', '"untrusted"'))
 
     async def create(*_args: object, **_options: object) -> str:
         # The launch may start twice; the person reads each name once.
@@ -190,6 +202,8 @@ async def test_the_session_shows_which_server_was_left_out(
     )
 
     assert view == "view"
+    if trust == "after the start":  # Codex trusts a new folder when the thread starts.
+        config.write_text(trusted)
     registry = SessionResourceRegistry(terminal_registry=None)
 
     async def told_after(status: str) -> int:

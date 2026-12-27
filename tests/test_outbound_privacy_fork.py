@@ -279,7 +279,8 @@ def test_every_codex_sdk_worker_spawn_gets_the_privacy_overrides_once(
     async def spawn(self: object, overrides: list[str], proc_env: dict[str, str]) -> None:
         seen.append(list(overrides))
 
-    installed = _CodexAppServerSession._spawn_and_initialize
+    # ``codex_server_switches`` wraps it once more.
+    installed = _CodexAppServerSession._spawn_and_initialize.__wrapped__
     assert installed.__code__ is wrap_codex_sdk_spawn(spawn).__code__
     _set_flag(monkeypatch, enabled=enabled)
     asyncio.run(wrap_codex_sdk_spawn(spawn)(object(), given, {}))
