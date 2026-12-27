@@ -571,3 +571,46 @@ def test_a_card_with_the_agents_options_shows_what_runs_not_the_title(
     assert title in sent["message"]
     assert sent["content_preview"] == preview
     assert sent.get("tool_input") == (tool_input if carried else None)
+
+
+# A direction override, a zero-width space and a joiner inside a word; then an emoji of three
+# parts and a Persian word, whose joiners belong to them.
+_DISGUISED = "rm \u202egpj.exe\u200b x\u200dy"
+_SPELLED = "rm <U+202E>gpj.exe<U+200B> x<U+200D>y"
+_ORDINARY = "\U0001f468\u200d\U0001f469\u200d\U0001f467 \u0645\u06cc\u200c\u062e"
+
+
+def test_a_published_card_spells_out_characters_that_disguise_a_command() -> None:
+    from omnigent._fork import patches
+    from omnigent._fork import tool_events as fork_tool_events  # noqa: F401
+    from omnigent.runtime import pending_elicitations, session_stream
+
+    patches.apply_to(session_stream)
+    question = {"questions": [{"question": _DISGUISED}]}
+    # Free text of exactly the web's cap, which it takes for cut.
+    capped = "\u202e" + "a" * 1023
+    cards = {
+        "elicit_shown": {
+            "message": _ORDINARY,
+            "content_preview": capped,
+            "tool_input": {"command": _DISGUISED, "argv": [_DISGUISED]},
+            "ask_user_question": question,
+        },
+    }
+    for elicitation_id, params in cards.items():
+        event = {
+            "type": "response.elicitation_request",
+            "elicitation_id": elicitation_id,
+            "params": params,
+        }
+        session_stream.publish("conv_disguised", event)
+    # What a reload and the approval page read.
+    found = pending_elicitations.lookup("elicit_shown", conversation_id="conv_disguised")
+    pending_elicitations.resolve("conv_disguised", "elicit_shown")
+
+    assert found is not None
+    shown = found[1]["params"]
+    assert shown["tool_input"] == {"command": _SPELLED, "argv": [_SPELLED]}
+    assert shown["message"] == _ORDINARY
+    assert shown["ask_user_question"] == question
+    assert shown["content_preview"] == "<U+202E>" + "a" * 1023 + " [truncated]"

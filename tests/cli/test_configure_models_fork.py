@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import pytest
+from click.testing import CliRunner
 
+from omnigent.cli import cli
 from tests.cli.test_configure_models import (
     _capture_setup_overview,
     _catalog_defaults,  # noqa: F401  (autouse fixture)
+    _copilot_sdk_absent,  # noqa: F401  (fixture)
     _harnesses_installed,  # noqa: F401  (autouse fixture)
     _overview_row_names,
     isolated_config,  # noqa: F401  (fixture)
@@ -57,3 +60,21 @@ def test_copilot_overview_row_accepts_cli_logins(
     )
     assert status in row_text
     assert row_description == description
+
+
+def test_copilot_drillin_offers_install_when_sdk_missing(
+    isolated_config,  # noqa: F811  (imported fixture)
+    _copilot_sdk_absent,  # noqa: F811  (imported fixture)
+    monkeypatch,
+) -> None:
+    """Drilling into Copilot with the SDK absent names ``microsoft-copilot-sdk``."""
+    with monkeypatch.context() as overview:
+        options, selectable, *_ = _capture_setup_overview(overview)
+    copilot_row = str(_overview_row_names(options, selectable).index("GitHub Copilot") + 1)
+    # Copilot → install offer 3=show command → token menu q=back → L1 q.
+    stdin = "\n".join([copilot_row, "3", "q", "q"]) + "\n"
+    result = CliRunner().invoke(cli, ["setup"], input=stdin)
+    assert result.exit_code == 0, result.output
+    out = result.output
+    assert "microsoft-copilot-sdk" in out
+    assert "omnigent[copilot]" in out

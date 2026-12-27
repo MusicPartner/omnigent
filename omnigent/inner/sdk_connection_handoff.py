@@ -135,7 +135,10 @@ def take_handoff(environ: MutableMapping[str, str]) -> SdkConnectionHandoff | No
 
 def _apply(environ: MutableMapping[str, str], handoff: SdkConnectionHandoff) -> None:
     """Swap the family's ambient credentials and endpoints in *environ* for the connection's."""
-    remove_env_names(environ, ambient_credentials_to_strip(handoff.family))
+    strip = set(ambient_credentials_to_strip(handoff.family))
+    if "ANTHROPIC_AUTH_TOKEN" in handoff.settings_env:
+        strip.discard("CLAUDE_CODE_OAUTH_TOKEN")  # the own login that the connection uses
+    remove_env_names(environ, tuple(strip))
     set_env_values(environ, handoff.env)
 
 

@@ -23,10 +23,12 @@ from omnigent.native import shell as native_shell
 _logger = logging.getLogger(__name__)
 
 
-def prefer_native_codex_exe(resolved: str) -> str | None:
+def prefer_native_codex_exe(resolved: str, *, on_path: bool = True) -> str | None:
     """Resolve an npm or pnpm ``.cmd``/``.bat`` codex shim to the native binary.
 
     :param resolved: Path returned by :func:`resolve_cli_binary` for ``"codex"``.
+    :param on_path: Whether a ``codex.exe`` on ``PATH`` may stand in when the shim has
+        none below it; ``False`` for a configured path, which names one installation.
     :returns: A native ``codex.exe`` path, or ``None`` for a shim without one: Windows runs a
         batch file through ``cmd.exe``, where a quote and ``&`` in an argument run a command.
     """
@@ -50,13 +52,13 @@ def prefer_native_codex_exe(resolved: str) -> str | None:
         if candidate.is_file():
             return str(candidate)
 
-    native_on_path = resolve_cli_binary("codex.exe")
+    native_on_path = resolve_cli_binary("codex.exe") if on_path else None
     if native_on_path is None:
-        _logger.warning(_lone_batch_file(resolved))
+        _logger.warning(lone_batch_file(resolved))
     return native_on_path
 
 
-def _lone_batch_file(resolved: str) -> str:
+def lone_batch_file(resolved: str) -> str:
     # The chat keeps the first 256 characters, so the remedy comes first.
     return (
         "Codex was not started. Install it again (npm install -g @openai/codex@latest) or set "
@@ -73,7 +75,7 @@ def refused_codex() -> str | None:
     resolved = resolve_cli_binary("codex", env_var="OMNIGENT_CODEX_PATH")
     if resolved is None or prefer_native_codex_exe(resolved) is not None:
         return None
-    return _lone_batch_file(resolved)
+    return lone_batch_file(resolved)
 
 
 def wrap_build_server(original: Callable[..., Any]) -> Callable[..., Any]:

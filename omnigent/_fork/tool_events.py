@@ -1,6 +1,7 @@
 """Register the harnesses' tool vocabularies for :mod:`omnigent.runtime.tool_events`.
 
-Also lets an approval card carry the whole call it asks about.
+Also lets an approval card carry the whole call it asks about, and shows the characters in
+it that would make a person read something else than what runs.
 """
 
 from __future__ import annotations
@@ -8,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import functools
 import json
+import re
 from collections.abc import Callable
 from typing import Any
 
@@ -116,6 +118,61 @@ for _module_name in (
             "a card of the server shows the whole call that the person decides on",
         )
     )
+
+
+# Direction controls and invisible characters. Emoji and several scripts need the two joiners
+# between their own letters, so those count only next to plain text.
+_DISGUISING = re.compile(
+    r"[\u00ad\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff"
+    r"\U000e0000-\U000e007f]|(?<=[\x00-\x7f])[\u200c\u200d]|[\u200c\u200d](?=[\x00-\x7f])"
+)
+# Parts of a card the answer must repeat exactly, so they stay as sent.
+_ANSWERED_KEYS = ("ask_user_question", "requestedSchema", "url")
+
+
+def _spelled_out(value: Any) -> Any:
+    """*value* with each disguising character written as its code point, e.g. ``<U+202E>``."""
+    if isinstance(value, str):
+        return _DISGUISING.sub(lambda found: f"<U+{ord(found[0]):04X}>", value)
+    if isinstance(value, dict):
+        return {_spelled_out(key): _spelled_out(each) for key, each in value.items()}
+    if isinstance(value, list):
+        return [_spelled_out(each) for each in value]
+    return value
+
+
+def _show_disguised_text(original: Callable[..., Any], _module: Any) -> Callable[..., Any]:
+    """Spell them out on every card: each one, and its copy for a reload, is published here."""
+
+    @functools.wraps(original)
+    def publish(conversation_id: str, event: dict[str, Any]) -> Any:
+        params = event.get("params")
+        if event.get("type") == "response.elicitation_request" and isinstance(params, dict):
+            shown = {
+                key: each if key in _ANSWERED_KEYS else _spelled_out(each)
+                for key, each in params.items()
+            }
+            preview = params.get("content_preview")
+            # The web takes free text of exactly 1024 characters for cut; keep that said.
+            if isinstance(preview, str) and len(preview) == 1024:
+                if shown["content_preview"] != preview:
+                    shown["content_preview"] += " [truncated]"
+            event = {**event, "params": shown}
+        return original(conversation_id, event)
+
+    return publish
+
+
+register(
+    Patch(
+        "omnigent.runtime.session_stream",
+        "publish",
+        _show_disguised_text,
+        "4078a3bcf49f425c",
+        "a card shows the command that will run, not how its characters render",
+    )
+)
+
 register(
     Patch(
         "omnigent.runtime.harnesses._executor_adapter",

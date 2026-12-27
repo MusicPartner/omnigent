@@ -739,8 +739,8 @@ def test_signer_readiness_adds_only_relay_and_public_ca(
 def test_signer_readiness_rejects_ordinary_egress_rules(tmp_path: Path) -> None:
     readiness = SignerReadiness(
         relay_port=43123,
-        socket_path=tmp_path / "signer" / "relay.sock",
-        ca_bundle_path=tmp_path / "signer" / "ca-bundle.pem",
+        socket_path=Path("/private/signer/relay.sock"),
+        ca_bundle_path=Path("/private/signer/ca-bundle.pem"),
         placeholder="oa_cred_session",
     )
 
@@ -767,8 +767,8 @@ def test_signer_readiness_rejects_ordinary_egress_rules(tmp_path: Path) -> None:
 def test_signer_readiness_rejects_unwrapped_worker(tmp_path: Path) -> None:
     readiness = SignerReadiness(
         relay_port=43123,
-        socket_path=tmp_path / "signer" / "relay.sock",
-        ca_bundle_path=tmp_path / "signer" / "ca-bundle.pem",
+        socket_path=Path("/private/signer/relay.sock"),
+        ca_bundle_path=Path("/private/signer/ca-bundle.pem"),
         placeholder="oa_cred_session",
     )
 
@@ -829,7 +829,6 @@ def test_explicit_none_sandbox_keeps_direct_worker_path(tmp_path: Path) -> None:
 async def test_session_containment_failure_prevents_worker_spawn(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    mock_codex_session_home: None,
     failure: str,
     error_type: type[Exception],
     message: str,
@@ -913,7 +912,6 @@ async def test_session_containment_failure_prevents_worker_spawn(
 async def test_session_spawns_owned_launcher_and_releases_it(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    mock_codex_session_home: None,
     brokered_gateway: bool,
 ) -> None:
     worker = Mock(launch_path="/private/sandbox-launcher", sandboxed=True)
@@ -991,7 +989,6 @@ async def test_session_spawns_owned_launcher_and_releases_it(
 async def test_spawn_failure_releases_launcher_and_private_home(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    mock_codex_session_home: None,
 ) -> None:
     worker = Mock(launch_path="/private/sandbox-launcher", sandboxed=True)
     monkeypatch.setattr(

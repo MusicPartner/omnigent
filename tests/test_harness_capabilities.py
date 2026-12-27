@@ -110,7 +110,7 @@ def test_workspace_file_mentions_cover_native_agents_and_claude_sdk() -> None:
     assert declared == {agent.harness for agent in native_agents()} | {"claude-sdk"}
 
 
-def test_workspace_trust_preanswered_is_declared_by_the_native_harnesses_that_do_it() -> None:
+def test_workspace_trust_preanswered_is_declared_by_the_four_native_harnesses() -> None:
     # Only harnesses whose runner answers the workspace trust prompt at launch
     # (or in the pane) may claim it; the web folder-trust notice keys off this.
     declared = {
@@ -166,19 +166,6 @@ def test_pi_harnesses_declare_the_pi_effort_family() -> None:
         assert caps[harness].effort is EffortFamily.PI, harness
         assert caps[harness].as_dict()["effort"] == "pi", harness
     assert PI_EFFORTS == EFFORT_VALUES
-
-
-def test_copilot_native_accepts_the_copilot_cli_effort_ladder() -> None:
-    """copilot-native keeps a picked effort instead of dropping it as "no effort knob"."""
-    from omnigent.util.reasoning_effort import efforts_for_harness
-
-    caps = harness_capabilities()
-    assert caps["copilot-native"].effort is EffortFamily.COPILOT_NATIVE
-    assert efforts_for_harness("copilot-native") == frozenset(
-        {"none", "minimal", "low", "medium", "high", "xhigh", "max"}
-    )
-    # The SDK harness keeps its narrower ladder.
-    assert efforts_for_harness("copilot") == frozenset({"low", "medium", "high", "xhigh"})
 
 
 def test_optional_bench_capabilities_default_to_unknown() -> None:

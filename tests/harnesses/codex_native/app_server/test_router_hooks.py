@@ -224,9 +224,7 @@ async def test_trust_step_trusts_user_hooks_only_when_trust_all_enabled(
         assert set(trusted) == expected
 
 
-async def test_policy_hook_command_runs_python_isolated(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_policy_hook_command_runs_python_isolated() -> None:
     """The policy hook command passes ``-I`` before ``-m``.
 
     Same silent fail-open as the routing hooks: codex runs hooks with the
@@ -235,8 +233,6 @@ async def test_policy_hook_command_runs_python_isolated(
     dies on an import error codex never reports.
     """
     from omnigent.harnesses.codex_native.app_server import _codex_policy_hook_command
-    from omnigent.native import shell as native_shell
 
-    monkeypatch.setattr(native_shell, "IS_WINDOWS", False)
     command = _codex_policy_hook_command(Path("/b"), "/venv/bin/python")
     assert "/venv/bin/python -I -m omnigent.harnesses.codex_native.hook evaluate-policy" in command

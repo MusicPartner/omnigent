@@ -563,6 +563,37 @@ async def test_a_session_that_started_a_turn_during_the_sweep_is_left_running(
     assert changed.json()["sessions"]["kept_running"] == 1
 
 
+async def test_a_model_picked_during_the_sweep_leaves_with_the_connection(
+    app_and_service: tuple[FastAPI, ManagedConnections],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    db_uri: str,
+) -> None:
+    app, service = app_and_service
+    app.state.host_registry = object()
+    store = service.session_store
+    assert store is not None
+    async with _as(app, "alice") as alice:
+        connection = (
+            await alice.post("/v1/managed-connections", json={**BODY, "harnesses": ["claude"]})
+        ).json()["id"]
+        project = await _bound_project(alice, connection, enforce=False)
+        sessions = sorted(
+            _session(service, db_uri, owner="alice", project_id=project, connection_id=connection)
+            for _ in range(2)
+        )
+
+        async def stop(session_id: str, *_args: object, **_kwargs: object) -> bool:
+            # A model is picked for the next session while this one is being ended.
+            if session_id == sessions[0]:
+                store.update_conversation(sessions[1], model_override="connection-model")
+            return True
+
+        monkeypatch.setattr(sessions_facade, "_stop_session_host_runner", stop)
+        await alice.delete(f"/v1/managed-connections/{connection}")
+
+    assert store.get_conversation(sessions[1]).model_override is None
+
+
 async def test_patching_a_projects_connections_sweeps_like_the_family_routes(
     app_and_service: tuple[FastAPI, ManagedConnections],  # noqa: F811
     ended_runners: list[str],
@@ -721,6 +752,42 @@ async def test_a_session_moved_to_another_project_leaves_the_runner_with_the_old
         assert labels[MANAGED_CONNECTION_LABEL_KEY] == expected
         assert (PROJECT_CONNECTION_NOTE_LABEL_KEY in labels) == (target_binds == "none")
     assert store.get_conversation(session).labels[STALE_RUNNER_LABEL] == "runner-1"
+
+
+async def test_a_changed_key_of_a_sub_agents_connection_replaces_its_roots_runner(
+    app_and_service: tuple[FastAPI, ManagedConnections],  # noqa: F811
+    ended_runners: list[str],
+    db_uri: str,
+) -> None:
+    """The sub-agent has no host binding and runs in the runner of a root on another login."""
+    app, service = app_and_service
+    app.state.host_registry = object()
+    store = service.session_store
+    assert store is not None
+    HostStore(db_uri).upsert_on_connect(HOST, "host", "alice")
+    async with _as(app, "alice") as alice:
+        connection = (
+            await alice.post("/v1/managed-connections", json={**BODY, "harnesses": ["claude"]})
+        ).json()["id"]
+        root = store.create_conversation(host_id=HOST, workspace="/work", runner_id="runner-1").id
+        SqlAlchemyPermissionStore(db_uri).grant("alice", root, 4)
+        store.create_conversation(
+            kind="sub_agent",
+            parent_conversation_id=root,
+            runner_id="runner-1",
+            labels={
+                PROJECT_CONNECTION_LABEL_KEY: "claude+isolated",
+                MANAGED_CONNECTION_LABEL_KEY: connection,
+            },
+        )
+
+        changed = await alice.patch(
+            f"/v1/managed-connections/{connection}", json={"api_key": "sk-live-new-key-123456"}
+        )
+
+    assert changed.status_code == 200, changed.text
+    assert store.get_conversation(root).labels[STALE_RUNNER_LABEL] == "runner-1"
+    assert ended_runners == []  # the root is told at its next turn
 
 
 @pytest.mark.parametrize("has_runner", [True, False])

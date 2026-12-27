@@ -124,6 +124,25 @@ def _harness_cli_binary(original: Any, module: Any) -> Any:
     return codex_windows.wrap_harness_cli_binary(original)
 
 
+def _configured_codex(original: Any, module: Any) -> Any:
+    """Run the ``codex.exe`` behind a configured npm shim, and never the shim itself."""
+
+    def resolve(canonical: str) -> str | None:
+        from omnigent.inner import codex_windows
+
+        configured: str | None = original(canonical)
+        if configured is None:
+            return None
+        if os.name != "nt":
+            return configured
+        native = codex_windows.prefer_native_codex_exe(configured, on_path=False)
+        if native is None:
+            raise ImportError(codex_windows.lone_batch_file(configured))
+        return native
+
+    return resolve
+
+
 def _clean_codex_env(original: Any, module: Any) -> Any:
     from omnigent.inner import codex_windows
 
@@ -252,6 +271,15 @@ register(
         "f9b7bfa4124de7d2",
         "do not report a Codex or Claude as installed that is only a batch file",
         layer=1,
+    )
+)
+register(
+    Patch(
+        "omnigent.inner.codex_harness",
+        "resolve_harness_path",
+        _configured_codex,
+        "b78bf27817e77839",
+        "run the codex.exe behind a configured npm shim, not the shim",
     )
 )
 register(
