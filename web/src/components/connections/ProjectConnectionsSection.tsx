@@ -41,7 +41,8 @@ function ConnectionUseNote({
     <p className="text-muted-foreground text-sm">
       {connection.passthrough_families.includes(family)
         ? "Sessions use your own sign-in. This connection's key only tells the gateway who you are."
-        : "Sessions use this connection's models and key. Their agent can read the key."}{" "}
+        : "Sessions use this connection's models and key."}{" "}
+      The agent can read the key.{" "}
       <a
         className="text-foreground underline"
         href={`/settings/connections#connection-${encodeURIComponent(connection.id)}`}
@@ -220,13 +221,7 @@ export function ProjectConnectionsSection({
         ))
       ) : query.isError ? (
         <ForkLoadFailed what="model connections">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            loading={query.isFetching}
-            onClick={() => void query.refetch()}
-          >
+          <Button type="button" variant="outline" size="sm" onClick={() => void query.refetch()}>
             Try again
           </Button>
         </ForkLoadFailed>

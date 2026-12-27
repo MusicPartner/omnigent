@@ -70,7 +70,6 @@ export function ForkCentralSettings() {
               type="button"
               variant="outline"
               size="sm"
-              loading={query.isFetching}
               onClick={() => void query.refetch()}
             >
               Try again

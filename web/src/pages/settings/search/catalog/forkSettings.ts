@@ -141,7 +141,7 @@ function buildCentralSettingEntry({ name, title, description, value_type }: Cent
       mode: `${title} mode`,
       value: value_type === "string_list" ? `${title} entries` : title,
       save: "Save",
-      hosts: "Show all hosts",
+      hosts: "Show hosts",
       search: "Search hosts by name",
       status: "Host status",
       previous: "Previous",
@@ -159,7 +159,7 @@ function buildCentralSettingEntry({ name, title, description, value_type }: Cent
         ]),
       ),
     },
-    nameTemplates: { hosts: { before: "Show all ", after: " hosts" } },
+    nameTemplates: { hosts: { before: "Show hosts (", after: ")" } },
     presence: {
       // A setting pinned by the server's configuration is shown, not edited.
       mode: { states: ["editable"] },

@@ -17,7 +17,6 @@ import {
   CENTRAL_SETTING_HOST_FILTER_LABELS,
   CENTRAL_SETTING_HOST_PAGE_SIZE,
   CENTRAL_SETTING_HOST_SEARCH_LIMIT,
-  CENTRAL_SETTING_INLINE_HOST_LIMIT,
   centralSettingGroupReasonText,
   centralSettingHostFilterCount,
   centralSettingHostLabel,
@@ -63,7 +62,7 @@ function HostGroupLine({ group }: { group: CentralSettingHostGroup }) {
 
 /**
  * Under a setting: how many hosts apply it and when, the hosts that cannot, grouped by reason, and
- * for more than a few hosts a dialog that pages through every one. Hosts that cannot apply are
+ * a dialog that pages through every host. Hosts that cannot apply are
  * fetched in one page, so the inline part stays the same size however many hosts connect.
  */
 export function CentralSettingHostSummary({
@@ -106,7 +105,7 @@ export function CentralSettingHostSummary({
       {remaining > 0 && (
         <p className="text-xs text-muted-foreground">and {remaining} more cannot apply</p>
       )}
-      {summary.total > CENTRAL_SETTING_INLINE_HOST_LIMIT && (
+      {summary.total > 0 && (
         <div>
           <Button
             {...settingsControlProps(entry, "hosts", { runtime: String(summary.total) })}
@@ -114,7 +113,7 @@ export function CentralSettingHostSummary({
             size="sm"
             onClick={() => setOpen(true)}
           >
-            Show all {summary.total} hosts
+            Show hosts ({summary.total})
           </Button>
           <Dialog open={open} onOpenChange={setOpen}>
             <DialogContent

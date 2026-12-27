@@ -64,9 +64,6 @@ export interface CentralSettingHostQuery {
 /** Rows per page of the full host list; the server's default. */
 export const CENTRAL_SETTING_HOST_PAGE_SIZE = 50;
 
-/** At or below this many hosts, a setting offers no "Show all" button. */
-export const CENTRAL_SETTING_INLINE_HOST_LIMIT = 5;
-
 /** The host dialog shows its search and status filter only above this many hosts. */
 export const CENTRAL_SETTING_HOST_SEARCH_LIMIT = 10;
 

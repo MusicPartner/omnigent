@@ -277,7 +277,7 @@ function auditCentralSettings() {
     server.settings = [setting];
     show(<ForkCentralSettings />);
     audit(setting.name);
-    fireEvent.click(screen.getByRole("button", { name: "Show all 120 hosts" }));
+    fireEvent.click(screen.getByRole("button", { name: "Show hosts (120)" }));
     expect(screen.getByRole("dialog")).toBeInTheDocument();
     audit(`${setting.name} hosts`);
     cleanup();

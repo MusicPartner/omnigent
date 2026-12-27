@@ -674,6 +674,7 @@ describe("ProjectConnectionsSection", () => {
     renderWithClient(<SectionWithSave projectId="p1" config={managedConfig} />);
     const claude = await screen.findByTestId("project-connection-claude");
     expect(claude).toHaveTextContent("your own sign-in");
+    expect(claude).toHaveTextContent("agent can read the key");
     expect(claude).not.toHaveTextContent("models and key");
   });
 

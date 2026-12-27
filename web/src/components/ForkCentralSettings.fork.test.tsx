@@ -317,7 +317,7 @@ describe("ForkCentralSettings", () => {
     );
     expect(failure).toHaveClass("text-[#8f5c0a]", "dark:text-warning");
     expect(within(hosts).getByText("and 1 more cannot apply")).toBeVisible();
-    expect(within(hosts).getByRole("button", { name: "Show all 100 hosts" })).toBeVisible();
+    expect(within(hosts).getByRole("button", { name: "Show hosts (100)" })).toBeVisible();
   });
 
   it("lists two hosts that share a name as two hosts", () => {
