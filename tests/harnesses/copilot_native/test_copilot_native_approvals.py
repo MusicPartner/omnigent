@@ -288,8 +288,9 @@ def _call_own_tool(relay: Any, name: str, arguments: dict[str, Any]) -> None:
                 _policy("ALLOW", data={"command": "echo ok"}, **approved),
                 {
                     "permissionDecision": "deny",
-                    "permissionDecisionReason": "A policy changed the arguments of this call, "
-                    "but Copilot would run the original ones.",
+                    "permissionDecisionReason": "A policy changed this call, but GitHub "
+                    "Copilot can only run it unchanged, so it did not run. "
+                    "Change the call to what the policy allows.",
                 },
                 id=name,
             )
@@ -865,6 +866,75 @@ def test_a_call_is_left_to_copilot_only_in_a_mode_no_looser_than_the_chosen_one(
     assert copilot._leftovers.expect.called is (left and recorded == "assisted")
 
 
+_READ = {**_CALL, "toolName": "view", "toolArgs": {"path": "/elsewhere/a.txt"}}
+# As Copilot sends them: the hook before a sub-agent's call names no session but the agent.
+_OF_AGENT = {"sessionId": "agent-1", "agentId": "agent-1", "parentAgentId": "copilot-1"}
+_OF_ITS_AGENT = {"sessionId": "agent-2", "agentId": "agent-2", "parentAgentId": "agent-1"}
+
+
+@pytest.mark.parametrize("chosen", [None, "manual", "assisted", "allow-all"])
+@pytest.mark.parametrize(
+    "calls",
+    [[_READ], [{**_READ, **_OF_AGENT}], [_CALL, {**_READ, **_OF_ITS_AGENT}]],
+    ids=["own", "sub-agent-after-a-restart", "its-sub-agent"],
+)
+def test_every_call_can_bring_a_question_into_the_terminal(
+    server: _Server,
+    relay: Any,
+    plugin: dict[str, dict[str, Any]],
+    chosen: str | None,
+    calls: list[dict[str, Any]],
+) -> None:
+    """A tool that only reads asks for a path outside the workspace without another hook."""
+    copilot = hooks_of(relay._bridge_dir)
+    copilot.modes = None if chosen is None else Modes(chosen)
+    copilot._leftovers = Mock()
+    for call in calls:
+        assert _hook(plugin, "preToolUse", call) == {}
+    looked_at = [each.args[0] for each in copilot._leftovers.expect.call_args_list]
+    assert looked_at == [bridge.copilot_events_file("copilot-1")] * len(calls)
+
+
+def test_a_call_that_autopilot_refused_gets_a_card_when_it_comes_again(
+    server: _Server,
+    relay: Any,
+    plugin: dict[str, dict[str, Any]],
+    record: Callable[..., None],
+) -> None:
+    """In Autopilot Copilot asks nobody about what its review does not clear."""
+    hooks_of(relay._bridge_dir).modes = Modes("assisted", "autopilot")
+    record(permission="assisted", execution="autopilot")
+    server.answers["permission-request"] = (200, _card(behavior="allow"))
+    assert _hook(plugin, "permissionRequest", _QUESTION) == {}
+    assert server.routes() == []
+    began = {"toolCallId": "call_1", "toolName": "powershell", "arguments": _COMMAND}
+    refused = "denied-no-approval-rule-and-could-not-request-from-user"
+    ended = {"requestId": "r", "toolCallId": "call_1", "result": {"kind": refused}}
+    with bridge.copilot_events_file("copilot-1").open("a", encoding="utf-8") as log:
+        for kind, data in (("tool.execution_start", began), ("permission.completed", ended)):
+            log.write(json.dumps({"id": "r", "type": kind, "data": data}) + "\n")
+    other = {**_QUESTION, "toolInput": {"command": "echo other"}}
+    assert _hook(plugin, "permissionRequest", other) == {}
+    assert _hook(plugin, "permissionRequest", _QUESTION) == {"behavior": "allow"}
+    assert server.routes() == ["permission-request"]
+
+
+def test_a_call_is_known_to_wait_while_its_card_is_open(
+    relay: Any, plugin: dict[str, dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    copilot = hooks_of(relay._bridge_dir)
+    waits: list[bool] = []
+
+    def ask(*_: object) -> None:
+        waits.append(copilot._waits_for_a_person("powershell", _COMMAND))
+        waits.append(copilot._waits_for_a_person("powershell", {"command": "echo other"}))
+
+    monkeypatch.setattr(copilot, "_ask", ask)
+    assert _hook(plugin, "permissionRequest", _QUESTION)["behavior"] == "deny"
+    assert waits == [True, False]
+    assert not copilot._waits_for_a_person("powershell", _COMMAND)
+
+
 @pytest.mark.parametrize("execution", ["agent", "autopilot"])
 def test_a_policys_denial_wins_in_allow_all(
     server: _Server,
@@ -1175,7 +1245,7 @@ def test_a_call_is_denied_while_the_plugin_cannot_be_written_back(
         patch.setattr(hooks.os, "replace", refused)
         answer = _hook(plugin, "preToolUse", _CALL)
         assert answer["permissionDecision"] == "deny"
-        assert "could not be written back" in answer["permissionDecisionReason"]
+        assert "could not be restored" in answer["permissionDecisionReason"]
         assert _hook(plugin, "permissionRequest", _QUESTION)["behavior"] == "deny"
         assert server.requests == []
     assert _hook(plugin, "preToolUse", _CALL) == {}
