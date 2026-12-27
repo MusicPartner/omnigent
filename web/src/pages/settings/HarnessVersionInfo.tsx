@@ -32,7 +32,8 @@ const TONE_CLASS: Record<HarnessVersionRight["tone"], string> = {
  * in every state, so the header does not reflow.
  */
 export function HarnessVersionCheck({ versions }: { versions: HarnessVersions }) {
-  if (!versions.enabled || versions.hidden) return null;
+  // After a failed request the warning line is this entry's row, with its own "Try again".
+  if (!versions.enabled || versions.hidden || versions.retry) return null;
   const checkProps = settingsControlProps(
     HARNESS_UPDATE_CHECK_ENTRY,
     "check",
@@ -65,8 +66,9 @@ export function HarnessVersionCheck({ versions }: { versions: HarnessVersions })
         </TooltipTrigger>
         <TooltipContent>{label}</TooltipContent>
       </Tooltip>
-      {/* Fixed width sized for the longest state, so the buttons beside it never move. */}
-      <span className="min-w-44 text-right text-xs whitespace-nowrap text-muted-foreground">
+      {/* Fixed width sized for the longest state, so the buttons beside it never move. A
+          narrow page has no room for it; a screen reader still gets it. */}
+      <span className="sr-only text-right text-xs whitespace-nowrap text-muted-foreground @[520px]:not-sr-only @[520px]:min-w-44">
         {stateText}
       </span>
     </SettingsItem>
@@ -76,11 +78,29 @@ export function HarnessVersionCheck({ versions }: { versions: HarnessVersions })
 /** Muted line below the search row, shown when a load or check could not finish. */
 export function HarnessVersionWarning({ versions }: { versions: HarnessVersions }) {
   if (!versions.enabled || versions.hidden || versions.checkWarning === null) return null;
-  return (
-    <p role="status" className="-mt-4 mb-6 flex items-center gap-1.5 text-xs text-muted-foreground">
+  const line = (
+    <p role="status" className="flex items-center gap-1.5 text-xs text-muted-foreground">
       <TriangleAlertIcon className="size-3.5 shrink-0" aria-hidden />
       {versions.checkWarning}
+      {versions.retry && (
+        <Button
+          variant="link"
+          size="xs"
+          className="h-auto p-0"
+          {...settingsControlProps(HARNESS_UPDATE_CHECK_ENTRY, "retry")}
+          onClick={versions.retry}
+        >
+          Try again
+        </Button>
+      )}
     </p>
+  );
+  const spacing = "-mt-4 mb-6";
+  if (!versions.retry) return <div className={spacing}>{line}</div>;
+  return (
+    <SettingsItem entry={HARNESS_UPDATE_CHECK_ENTRY} className={spacing}>
+      {line}
+    </SettingsItem>
   );
 }
 
@@ -92,9 +112,12 @@ export function HarnessVersionWarning({ versions }: { versions: HarnessVersions 
 export function HarnessVersionFooter({
   version,
   entry,
+  statusless,
 }: {
   version: HarnessVersionView;
   entry: HarnessVersionEntry;
+  /** The card says what is wrong itself, so the version has no status of its own. */
+  statusless?: boolean;
 }) {
   const { row } = version;
   const status = harnessVersionStatus(row);
@@ -119,15 +142,17 @@ export function HarnessVersionFooter({
           <TooltipContent>{status.tooltip}</TooltipContent>
         </Tooltip>
         <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1.5">
-          <RightStatus
-            right={status.right}
-            entry={entry}
-            name={
-              status.state === "newer"
-                ? { runtime: row.latest_version ?? "", variant: "newer" }
-                : { runtime: row.minimum_version !== null ? `${row.minimum_version}+` : "update" }
-            }
-          />
+          {!statusless && (
+            <RightStatus
+              right={status.right}
+              entry={entry}
+              name={
+                status.state === "newer"
+                  ? { runtime: row.latest_version ?? "", variant: "newer" }
+                  : { runtime: row.minimum_version !== null ? `${row.minimum_version}+` : "update" }
+              }
+            />
+          )}
           {status.state === "newer" && !row.can_update && (
             <span className="text-muted-foreground">Update manually on this host</span>
           )}

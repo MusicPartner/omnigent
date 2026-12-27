@@ -22,7 +22,11 @@ import {
   settingsCoverageProblems,
 } from "@/test/settingsDomAudit";
 import { ForkHarnessReadyStatus } from "../ForkHarnessReadyStatus";
-import { HarnessVersionCheck, HarnessVersionFooter } from "../HarnessVersionInfo";
+import {
+  HarnessVersionCheck,
+  HarnessVersionFooter,
+  HarnessVersionWarning,
+} from "../HarnessVersionInfo";
 import {
   CENTRAL_SETTING_ENTRIES,
   COPILOT_ACCOUNTS_ENTRIES,
@@ -181,6 +185,24 @@ function auditHarnessVersions() {
     audit(`version check, ${checking ? "running" : "idle"}`);
     cleanup();
   }
+  show(
+    <HarnessVersionWarning
+      versions={
+        {
+          enabled: true,
+          hidden: false,
+          checking: false,
+          checkedAt: null,
+          checkWarning: "Couldn't load harness versions.",
+          retry: vi.fn(),
+          checkForUpdates: vi.fn(),
+          forHarness: () => null,
+        } satisfies HarnessVersions
+      }
+    />,
+  );
+  audit("version check, failed to load");
+  cleanup();
 }
 
 /** Each Copilot harness's account line on a machine with two and with three accounts. */
