@@ -88,13 +88,27 @@ def test_an_incomplete_handoff_refuses_instead_of_using_the_copilot_sign_in(
         provider_from_env(environ)
 
 
-def test_only_an_absent_model_uses_the_connection_default() -> None:
+def test_only_an_absent_model_and_auto_use_the_connection_default() -> None:
     route = copilot_route(BASE_URL, KEY, MODELS)
     assert route_model(route, "small") == "small"
     assert route_model(route, "claude-haiku-4.5") == "claude-haiku-4.5"
     assert route_model(route, None) == "large"
     assert route_model(copilot_route(BASE_URL, KEY, ({"id": "only"},)), None) == "only"
     assert route_model(copilot_route(BASE_URL, KEY, ()), "any") == "any"
+    assert route_model(copilot_route(BASE_URL, KEY, ()), None) is None
+    assert route_model(route, "auto") == route_model(route, "Auto") == "large"
+    # A gateway that has a model of that name serves it.
+    listed = copilot_route(BASE_URL, KEY, ({"id": "small", "default": True}, {"id": "auto"}))
+    assert route_model(listed, "auto") == "auto"
+    assert cli_provider_env(listed, "auto")["COPILOT_MODEL"] == "auto"
+
+
+@pytest.mark.parametrize("auto", ["auto", "Auto"])
+def test_auto_is_refused_on_a_connection_without_models(auto: str) -> None:
+    route = copilot_route(BASE_URL, KEY, ())
+    for start_with in (sdk_provider_config, cli_provider_env):
+        with pytest.raises(CopilotProviderError, match="offers no models"):
+            start_with(route, route_model(route, auto))
 
 
 def test_the_sdk_provider_config_follows_the_model() -> None:
@@ -150,6 +164,7 @@ def routed_sdk_creates(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
     ("requested", "selected", "wire", "vision"),
     [
         (None, "large", "responses", True),
+        ("auto", "large", "responses", True),
         ("openai:small", "small", "completions", False),
         ("unknown", "unknown", "completions", False),
         ("azure:claude-fable-5-2", "azure:claude-fable-5-2", "responses", False),
@@ -223,6 +238,7 @@ async def test_a_routed_session_names_the_other_apis_provider_for_sub_agents(
         ("small", "omnigent-completions/small"),
         ("openai:small", "omnigent-completions/small"),
         ("large", "omnigent/large"),
+        ("auto", "omnigent/large"),
         ("omnigent-completions/small", None),
         ("another-model", None),
         (None, None),
@@ -232,6 +248,30 @@ async def test_a_bare_sub_agent_model_is_called_over_its_own_api(
     routed_sdk_creates: list[dict[str, Any]], named: str | None, called: str | None
 ) -> None:
     kwargs = await _routed_session(routed_sdk_creates, "large")
+    hook = kwargs["hooks"]["handlers"]["on_pre_tool_use"]
+    arguments = {"prompt": "x"} if named is None else {"prompt": "x", "model": named}
+
+    output = await hook({"toolName": "task", "toolArgs": arguments}, {})
+
+    assert (output or {}).get("modifiedArgs") == (
+        None if called is None else {"prompt": "x", "model": called}
+    )
+
+
+@pytest.mark.parametrize(
+    ("named", "called"),
+    [("auto", "large"), ("Auto", "large"), ("small", None), ("large", None), (None, None)],
+)
+async def test_a_sub_agent_on_auto_runs_the_default_when_all_models_share_an_api(
+    routed_sdk_creates: list[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+    named: str | None,
+    called: str | None,
+) -> None:
+    models = ({"id": "small", "wire_api": "chat"}, {**MODELS[1], "wire_api": "chat"})
+    for name, value in provider_handoff_env(copilot_route(BASE_URL, KEY, models)).items():
+        monkeypatch.setenv(name, value)
+    kwargs = await _routed_session(routed_sdk_creates, "small")
     hook = kwargs["hooks"]["handlers"]["on_pre_tool_use"]
     arguments = {"prompt": "x"} if named is None else {"prompt": "x", "model": named}
 
@@ -394,6 +434,27 @@ def test_a_routed_acp_agent_that_is_not_the_hosts_copilot_is_not_started(
         _acp(command, {"PATH": "/bin"})
 
 
+@pytest.mark.parametrize("option", ["--model auto", "--model=Auto"])
+def test_a_routed_copilot_cli_agent_is_not_started_on_its_own_auto(
+    monkeypatch: pytest.MonkeyPatch, option: str
+) -> None:
+    """The option outranks ``COPILOT_MODEL``: the CLI would ask the person's GitHub account."""
+    command = f"copilot --acp {option}"
+    monkeypatch.delenv(PROVIDER_ENV, raising=False)
+    assert _acp(command, {"PATH": "/bin"}) == {"PATH": "/bin"}
+
+    for name, value in _handoff().items():
+        monkeypatch.setenv(name, value)
+    with pytest.raises(CopilotProviderError, match=r"option --model [aA]uto could bypass"):
+        _acp(command, {})
+    assert _acp(f"{command} --model small", {})["COPILOT_PROVIDER_API_KEY"] == KEY
+
+    listed = copilot_route(BASE_URL, KEY, (*MODELS, {"id": option[-4:]}))
+    for name, value in provider_handoff_env(listed).items():
+        monkeypatch.setenv(name, value)
+    assert _acp(command, {})["COPILOT_PROVIDER_API_KEY"] == KEY
+
+
 def test_a_routed_copilot_with_a_full_path_is_started(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -488,6 +549,7 @@ async def test_a_routed_copilot_cli_agent_starts_on_the_requested_model(
     ("requested", "selected", "wire"),
     [
         (None, "openai:gpt-6.2-sol", "responses"),
+        ("auto", "openai:gpt-6.2-sol", "responses"),
         ("sonnet", "github-copilot:claude-sonnet-5-5", "completions"),
         ("azure:claude-fable-5-2", "azure:claude-fable-5-2", "responses"),
         ("github-copilot:claude-fable-5.2", "github-copilot:claude-fable-5.2", "completions"),
@@ -528,7 +590,8 @@ async def test_an_unrouted_copilot_cli_turn_is_untouched(monkeypatch: pytest.Mon
     monkeypatch.delenv(PROVIDER_ENV, raising=False)
     agent = _FakeCliExecutor()
     await agent.turn("anything")
-    assert agent.seen_models == ["anything"]
+    await agent.turn("auto")
+    assert agent.seen_models == ["anything", "auto"]
     assert agent.closed == 0
 
 

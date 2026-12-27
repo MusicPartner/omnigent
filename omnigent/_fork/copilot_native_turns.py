@@ -25,7 +25,7 @@ from omnigent._fork.copilot_native_launch import HARNESS, current_launch, replac
 from omnigent._fork.copilot_native_pane import _last_stop, _stop_before_wait, _stoppable
 from omnigent._fork.copilot_native_state import _read_bytes, _records
 from omnigent._fork.patches import Patch, register
-from omnigent.gateway_models import match_offered_model
+from omnigent.gateway_models import copilot_model_for
 from omnigent.harness_capabilities import ForkHistory
 from omnigent.windows_file_locks import (
     wrap_retry_on_sharing_violation,
@@ -126,8 +126,7 @@ def _changes_to(change: dict[str, Any], model: str) -> bool:
 
 def _offered_id(launch: _Launch, model: str) -> str:
     """Return the connection's name for *model*, which can be an alias, as the launch does."""
-    offered = match_offered_model(launch.offered or [], model)
-    return str(offered["id"]) if offered else model
+    return copilot_model_for(launch.offered or [], model) or model
 
 
 async def _switch_model(module: Any, bridge_dir: Path, model: str, stop_before: str) -> str | None:
@@ -330,12 +329,14 @@ def _launch_config(original: Callable[..., Any], module: Any) -> Callable[..., A
         route = launching.route if launching is not None else None
         launched, offered = pick if from_pick else "", None
         if route is not None:
-            from omnigent._fork.copilot_routes import native_launch_model, route_model
+            from omnigent._fork.copilot_routes import (
+                native_launch_model,
+                offered_models,
+                route_model,
+            )
 
             launched = native_launch_model(route, [*args, *from_pick])[1] or ""
-            offered = [
-                {"id": name, "default": info.default} for name, info in route.models.items()
-            ]
+            offered = offered_models(route)
             pick = (route_model(route, pick) or pick) if pick else ""
         _write_launch(
             bridge_dir,

@@ -7,17 +7,24 @@ connection keeps the harness's own catalog.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping, Sequence
+import functools
+from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, Protocol
 
 from fastapi import Request
 
-from omnigent.gateway_models import default_model_for, models_for_family
+from omnigent.gateway_models import (
+    copilot_model_for,
+    default_model_for,
+    is_copilot_auto,
+    models_for_family,
+)
 from omnigent.project_connections import (
     ProjectConnectionError,
     connections_enabled,
     connections_from_config,
     harness_family,
+    is_routed_for,
     session_project_id,
 )
 
@@ -31,7 +38,7 @@ NO_CONNECTION_MODELS = (
 
 
 class _NoModels(list[dict[str, Any]]):
-    """No picker rows, because an enforced connection offers none."""
+    """No picker rows, because the connection offers none."""
 
 
 def managed_model_ids(
@@ -112,7 +119,8 @@ def project_model_options(
         )
         # An enforced connection never shows the host's catalog, whose names its gateway would
         # get. A passthrough Claude or Codex keeps that catalog: it is the harness's own.
-        if not declared and connection.enforce:
+        # Copilot's catalog has ``auto``, which works on the GitHub account only.
+        if not declared and (connection.enforce or family == "copilot"):
             managed = (
                 managed_connections.get(connection.connection_id, user_id=user_id)
                 if managed_connections is not None
@@ -203,7 +211,8 @@ async def narrow_model_options_for_project(
 
     Projects belong to the session's owner, so a collaborator viewing the
     session sees the same models as the owner. Returns *options* unchanged
-    while the feature is off or neither the session nor its parent has a project.
+    while the feature is off, for a session that does not use the connection, and
+    when neither the session nor its parent has a project.
 
     :param request: The incoming request.
     :param conv: The session's conversation.
@@ -212,7 +221,9 @@ async def narrow_model_options_for_project(
     :param options: The harness's own picker rows.
     """
     unfiled = conv.project_id is None and not getattr(conv, "parent_conversation_id", None)
-    if unfiled or not connections_enabled(request):
+    family = harness_family(harness)
+    routed = family is not None and is_routed_for(family, conv.labels)
+    if unfiled or not routed or not connections_enabled(request):
         return [dict(option) for option in options]
     from omnigent.server.routes._auth_helpers import get_session_owner_id
 
@@ -250,3 +261,19 @@ async def snapshot_model_options(
         return options, None
     rows = await narrow_model_options_for_project(request, conv, viewer_id, harness, options)
     return rows, NO_CONNECTION_MODELS if isinstance(rows, _NoModels) else None
+
+
+def wrap_build_session_response(original: Callable[..., Any]) -> Callable[..., Any]:
+    """Name the model that runs in a Copilot session on a connection whose model is ``auto``."""
+
+    @functools.wraps(original)
+    def build(*args: Any, **kwargs: Any) -> Any:
+        response = original(*args, **kwargs)
+        if is_routed_for("copilot", response.labels):
+            offered = [{"id": row.id, "default": row.isDefault} for row in response.model_options]
+            for name in ("model_override", "llm_model"):
+                if is_copilot_auto(picked := getattr(response, name)):
+                    setattr(response, name, copilot_model_for(offered, picked))
+        return response
+
+    return build

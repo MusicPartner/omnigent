@@ -450,14 +450,17 @@ def _qualify_sub_agent_models(
     """Have a ``task`` call that names a model bare reach it over the model's own API.
 
     The runtime sends a bare name to the session's provider, whichever API the model speaks.
-    *resolve* gives the connection's id for another spelling of a model.
+    *resolve* gives the connection's id for another spelling of a model, and for ``auto``.
     """
+    from omnigent.gateway_models import is_copilot_auto
+
     inference = options["inference"]
-    if len(inference["providers"]) == 1:
-        return
-    qualified = {
-        entry["id"]: f"{entry['provider']}/{entry['id']}" for entry in inference["models"]
-    }
+    one_api = len(inference["providers"]) == 1
+    qualified = (
+        {}
+        if one_api
+        else {entry["id"]: f"{entry['provider']}/{entry['id']}" for entry in inference["models"]}
+    )
     handlers = options["hooks"]["handlers"]
     decide = handlers["on_pre_tool_use"]
 
@@ -469,7 +472,8 @@ def _qualify_sub_agent_models(
         name = arguments.get("model")
         if not isinstance(name, str) or not name.strip() or name in qualified.values():
             return output
-        target = qualified.get(resolve(name))
+        model = resolve(name)
+        target = qualified.get(model) or (model if is_copilot_auto(name) else None)
         if target is None:
             return output
         return {**(output or {}), "modifiedArgs": {**arguments, "model": target}}

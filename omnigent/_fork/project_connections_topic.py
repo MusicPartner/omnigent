@@ -122,6 +122,22 @@ def _run_copy_dropped_label_keys(original: Any, module: Any) -> Any:
 _ORCHESTRATION = "omnigent.server.routes._sessions.orchestration"
 _FIRE = "omnigent.server.scheduled.fire"
 
+
+def _session_response(original: Any, _module: Any) -> Any:
+    from omnigent import project_connection_models
+
+    return project_connection_models.wrap_build_session_response(original)
+
+
+register(
+    Patch(
+        _ORCHESTRATION,
+        "_build_session_response",
+        _session_response,
+        "618ca123bea32be2",
+        "show the connection's default model where a Copilot session asks for auto",
+    )
+)
 register(
     Patch(
         _ORCHESTRATION,

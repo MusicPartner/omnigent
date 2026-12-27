@@ -601,6 +601,16 @@ async def test_the_default_of_a_connection_can_be_picked_at_once(copilot: _Copil
     assert copilot.sent == ["one"]
 
 
+async def test_auto_on_a_connection_is_its_default(copilot: _Copilot) -> None:
+    web = _Web()
+    await copilot.launch("auto", connection=_CONNECTION)
+    for text in ("one", "two"):
+        assert isinstance(await copilot.say(text, "auto"), TurnComplete)
+        await web.answered("openai:gpt-a")
+    assert copilot.sent == ["one", "two"]
+    assert (web.models, web.notices) == (["openai:gpt-a"], [])
+
+
 async def test_a_model_set_in_the_terminal_ends_the_wait_for_a_restart(copilot: _Copilot) -> None:
     await copilot.launch("gpt-a", connection=_CONNECTION)
     await copilot.say("one", "gpt-a")

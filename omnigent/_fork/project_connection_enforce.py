@@ -38,15 +38,13 @@ from omnigent.gateway_models import FAMILY_LABELS
 from omnigent.project_connections import (
     ENFORCED_FAMILIES_LABEL_KEY,
     ENFORCED_FAMILIES_UNREAD,
-    MANAGED_CONNECTION_LABEL_KEY,
-    PROJECT_CONNECTION_LABEL_KEY,
     ProjectConnectionError,
     connection_owner,
     connections_from_config,
+    is_routed_for,
     refuse_launch_arguments,
     refused_launch_argument,
     session_project_id,
-    split_routing_label,
     without_enforced_connection,
 )
 from omnigent.util.http_retry import wait_out_rate_limits
@@ -164,12 +162,6 @@ def _not_started(could_not: str) -> ProjectConnectionError:
         f"The session was not started: Omnigent could not {could_not}. Check that the host can "
         "reach the server, then start the session again."
     )
-
-
-def is_routed_for(family: str, labels: Mapping[str, str]) -> bool:
-    """Whether *labels* route the session through a managed connection of *family*."""
-    routed, _ = split_routing_label(labels.get(PROJECT_CONNECTION_LABEL_KEY))
-    return routed == family and bool(labels.get(MANAGED_CONNECTION_LABEL_KEY))
 
 
 def refuse_enforced_start(family: str, launch_args: Sequence[str], *, routed: bool) -> None:
