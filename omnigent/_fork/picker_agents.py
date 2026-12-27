@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 from typing import Any
 
 from omnigent._fork.patches import Patch, register
@@ -100,12 +101,93 @@ def _add_agent(original: Any, _module: Any) -> Any:
     return fork_picker_agents.wrap_add_agent(original)
 
 
-register(
-    Patch(
-        "omnigent.factory.identity_placement",
+def _role_view(original: Any, _module: Any) -> Any:
+    from omnigent.server import fork_picker_agents
+
+    return fork_picker_agents.wrap_role_view(original)
+
+
+def _role_change(original: Any, _module: Any) -> Any:
+    from omnigent.server import fork_picker_agents
+
+    return fork_picker_agents.wrap_role_change(original)
+
+
+for _attr, _factory, _fingerprint, _reason in (
+    (
         "PlacementChoices._add_agent",
         _add_agent,
         "54fd91e13a97d97e",
-        "a project role is not offered the agents of other people's hosts",
+        "a project role is offered, of the agents hosts added, those of the owner's hosts",
+    ),
+    (
+        "PlacementChoices.view",
+        _role_view,
+        "086584bd62f82760",
+        "a role says when the owner's hosts lack its agent",
+    ),
+    (
+        "PlacementChoices.resolve",
+        _role_change,
+        "5cecca3c64de5699",
+        "a role cannot be saved with an agent the owner's hosts lack",
+    ),
+):
+    register(Patch("omnigent.factory.identity_placement", _attr, _factory, _fingerprint, _reason))
+
+
+def _schedule_role(original: Any, _module: Any) -> Any:
+    from omnigent.server import fork_picker_agents
+
+    return fork_picker_agents.wrap_schedule_role(original)
+
+
+def _schedule_answer(original: Any, _module: Any) -> Any:
+    from omnigent.server import fork_picker_agents
+
+    return fork_picker_agents.wrap_schedule_answer(original)
+
+
+def _schedule_list(original: Any, _module: Any) -> Any:
+    from omnigent.server import fork_picker_agents
+
+    return fork_picker_agents.wrap_schedule_list(original)
+
+
+for _attr, _factory, _fingerprint in (
+    ("scheduled_task_viewer_role", _schedule_role, "7e58efca22a40800"),
+    ("_to_response", _schedule_answer, "1fe0f79f5ae2aaca"),
+    ("_encoded_task_list", _schedule_list, "c2f94487554544f6"),
+):
+    register(
+        Patch(
+            "omnigent.server.routes.scheduled_tasks",
+            _attr,
+            _factory,
+            _fingerprint,
+            "name a schedule's agent for a reader who is not offered it",
+        )
+    )
+
+
+def _preregister(original: Any, _module: Any) -> Any:
+    @functools.wraps(original)
+    def _preregister_agent(agent_dir: Any, agent_store: Any, *args: Any) -> str | None:
+        from omnigent.server import fork_picker_agents
+
+        agent_id = original(agent_dir, agent_store, *args)
+        fork_picker_agents.reserve_agent(agent_id, agent_store)
+        return agent_id
+
+    return _preregister_agent
+
+
+register(
+    Patch(
+        "omnigent.cli",
+        "_preregister_agent",
+        _preregister,
+        "a58f6ea71291b81e",
+        "a host cannot take over an agent registered with server --agent",
     )
 )

@@ -6,7 +6,8 @@ Each is an ordinary built-in row seeded through
 host from that host's ``configured_harnesses`` (agent harness == readiness key).
 
 The rows are shared by all users, so what a person is shown is filtered by the hosts they
-own: another person's host adds nothing to it.
+own: another person's host adds nothing to it. A project role is filtered by the hosts of
+the project's owner, which run it.
 
 Two rows are hidden but kept, so whatever is bound to them keeps working: the headless
 Copilot row that earlier versions seeded, and the row of an id that a host's ACP agent had
@@ -23,6 +24,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from omnigent.acp_builtin_agents import builtin_acp_harness, is_acp_slug
+from omnigent.db.workspace_cache import WorkspaceScopedCache
 from omnigent.server.auth import RESERVED_USER_LOCAL
 
 if TYPE_CHECKING:
@@ -38,6 +40,8 @@ _logger = logging.getLogger(__name__)
 
 COPILOT_AGENT_NAME = "copilot"
 _ACP_PREFIX = "acp:"
+# The web looks for agents in the first 30 of a person's chats, in either sort order.
+_RECENT_CHATS = 100
 
 
 @dataclass
@@ -242,22 +246,25 @@ def wrap_to_agent_object(original: Any) -> Any:
     return _to_agent_object
 
 
-def _names_of_other_hosts(
-    names: Iterable[str], user_id: str | None, host_store: HostStore | None
-) -> set[str]:
-    """Return those of *names*, agents that hosts added, that no host of *user_id* has.
+def _host_slugs(user_id: str | None, host_store: HostStore | None) -> set[str] | None:
+    """Return the ACP slugs that the hosts of *user_id* have, offline hosts included.
 
-    None for the only person on a single-user server. A person's offline host still counts:
-    the picker marks its agents as not available. A removed host does not.
+    ``None`` for the only person on a single-user server, who sees every agent.
     """
-    names = set(names)
-    if _context is None or user_id is None or user_id == RESERVED_USER_LOCAL or not names:
-        return set()
-    own: set[str] = set()
+    if user_id is None or user_id == RESERVED_USER_LOCAL:
+        return None
+    slugs: set[str] = set()
     for host in host_store.list_hosts(user_id) if host_store else ():
-        own.update(advertised_acp_slugs(host.configured_harnesses))
+        slugs.update(advertised_acp_slugs(host.configured_harnesses))
+    return slugs
+
+
+def _missing(names: Iterable[str], slugs: set[str] | None) -> set[str]:
+    """Return those of *names*, agents that hosts added, that are not in *slugs*."""
+    if _context is None or slugs is None:
+        return set()
     former = _context.former
-    return {name for name in names if own.isdisjoint({name, *former.get(name, ())})}
+    return {name for name in names if slugs.isdisjoint({name, *former.get(name, ())})}
 
 
 def _host_agent_names(shown: Iterable[AgentObject]) -> set[str]:
@@ -287,20 +294,16 @@ def _own_page(
 
     if _context is None or user_id is None or user_id == RESERVED_USER_LOCAL:
         return page
-    others = _names_of_other_hosts(_host_agent_names(page.data), user_id, host_store)
+    added = _host_agent_names(page.data)
+    others = _missing(added, _host_slugs(user_id, host_store)) if added else set()
     private = _context.hidden | others
-    used = {
-        name
-        for name in private
-        if conversation_store is not None
-        and conversation_store.list_conversations(
-            limit=1,
-            kind=None,
-            agent_id=builtin_agent_id(name),
-            owned_by=user_id,
-            include_archived=True,
-        ).data
-    }
+    used: set[str] = set()
+    if private and conversation_store is not None:
+        chats = conversation_store.list_conversations(
+            limit=_RECENT_CHATS, owned_by=user_id, sort_by="updated_at"
+        )
+        recent = {chat.agent_id for chat in chats.data}
+        used = {name for name in private if builtin_agent_id(name) in recent}
     return page.model_copy(
         update={
             "data": [agent for agent in page.data if agent.name not in others],
@@ -344,7 +347,7 @@ def wrap_agents_router(original: Any) -> Any:
         async def get_own(request: Request, agent_id: str) -> AgentDetailObject:
             agent = await get_agent(request=request, agent_id=agent_id)
             names = _host_agent_names([agent])
-            if await asyncio.to_thread(_names_of_other_hosts, names, *caller(request)):
+            if names and _missing(names, await asyncio.to_thread(_host_slugs, *caller(request))):
                 raise OmnigentError(f"Agent not found: {agent_id!r}", code=ErrorCode.NOT_FOUND)
             return agent
 
@@ -356,18 +359,120 @@ def wrap_agents_router(original: Any) -> Any:
     return create_builtin_agents_router
 
 
+_ROLE_AGENT_MISSING = (
+    "The owner's host does not have this agent. Choose another agent, or ask the owner to add it."
+)
+
+
+def _missing_for_role(view: Any, agent: Agent | None) -> bool:
+    """Whether a host added *agent* and the project owner's hosts, which run the role, lack it."""
+    if agent is None or _context is None or not _is_host_agent(_context, agent):
+        return False
+    if not hasattr(view, "owner_host_slugs"):
+        view.owner_host_slugs = _host_slugs(view.project.user_id, view.host_store)
+    return bool(_missing([agent.name], view.owner_host_slugs))
+
+
 def wrap_add_agent(original: Any) -> Any:
-    """Leave other people's host agents out of the server agents a project role can pick."""
+    """Offer a project role, of the agents hosts added, only those of the owner's hosts."""
 
     @functools.wraps(original)
     def _add_agent(self: Any, choice: dict[str, str], label: str, agent_id: str | None) -> None:
-        agent = self._agent(agent_id) if choice["from"] == "server" else None
-        if agent and _context and _is_host_agent(_context, agent):
-            if _names_of_other_hosts([agent.name], self.caller.user_id, self.host_store):
-                return
+        if choice["from"] == "server" and _missing_for_role(self, self._agent(agent_id)):
+            return
         original(self, choice, label, agent_id)
 
     return _add_agent
+
+
+def wrap_role_view(original: Any) -> Any:
+    """Say that a role's saved agent is not on the owner's hosts."""
+
+    @functools.wraps(original)
+    def view(self: Any) -> dict[str, Any]:
+        shown = original(self)
+        _, agent, _ = self._effective_agent(self.identity.id, self.identity.agent_id)
+        if _missing_for_role(self, agent):
+            shown["unavailable"]["agent"] = _ROLE_AGENT_MISSING
+        return shown
+
+    return view
+
+
+def wrap_role_change(original: Any) -> Any:
+    """Refuse to save an agent that the owner's hosts do not have."""
+
+    @functools.wraps(original)
+    def resolve(self: Any, body: Any) -> dict[str, Any]:
+        from fastapi import HTTPException
+
+        changes = original(self, body)
+        if body.agent is not None:
+            _, agent, _ = self._effective_agent(self.identity.id, changes["agent_id"])
+            if _missing_for_role(self, agent):
+                raise HTTPException(status_code=422, detail=_ROLE_AGENT_MISSING)
+        return changes
+
+    return resolve
+
+
+def reserve_agent(agent_id: str | None, agent_store: Any) -> None:
+    """Keep the name of an agent the operator registers at startup from the hosts."""
+    if agent_id and _context is not None and _context.agent_store is agent_store:
+        _context.reserved |= {agent_store.get(agent_id).name}
+
+
+# Names of the agents that schedules use. An agent keeps its name, so each is read once.
+_schedule_agents: WorkspaceScopedCache[str, str] = WorkspaceScopedCache()
+
+
+def _read_schedule_agents(agent_ids: Iterable[str]) -> None:
+    """Read the names not read yet, in one query. Blocking: call off the event loop."""
+    from omnigent.runtime import get_agent_store
+
+    if unread := {agent_id for agent_id in agent_ids if agent_id not in _schedule_agents}:
+        _schedule_agents.update(get_agent_store().get_names(list(unread)))
+
+
+def wrap_schedule_role(original: Any) -> Any:
+    """Read the name of a schedule's agent where its reader is checked, in a thread."""
+
+    @functools.wraps(original)
+    def scheduled_task_viewer_role(request: Any, task: Any, *args: Any, **kwargs: Any) -> Any:
+        role = original(request, task, *args, **kwargs)
+        if role is not None:
+            _read_schedule_agents([task.agent_id])
+        return role
+
+    return scheduled_task_viewer_role
+
+
+def wrap_schedule_answer(original: Any) -> Any:
+    """Add ``agent_name`` to a schedule: its reader may not be offered the agent."""
+
+    @functools.wraps(original)
+    def _to_response(task: Any, **kwargs: Any) -> dict[str, Any]:
+        return {**original(task, **kwargs), "agent_name": _schedule_agents.get(task.agent_id)}
+
+    return _to_response
+
+
+def wrap_schedule_list(original: Any) -> Any:
+    """Add ``agent_name`` to every schedule of a list."""
+
+    @functools.wraps(original)
+    async def _encoded_task_list(build: Any) -> Any:
+        def named() -> dict[str, Any]:
+            page = build()
+            rows = page["scheduled_tasks"]
+            _read_schedule_agents(row["agent_id"] for row in rows)
+            for row in rows:
+                row["agent_name"] = _schedule_agents.get(row["agent_id"])
+            return page
+
+        return await original(named)
+
+    return _encoded_task_list
 
 
 async def seed_for_connection(connection: Any | None) -> None:
