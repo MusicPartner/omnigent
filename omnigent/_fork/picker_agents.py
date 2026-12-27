@@ -10,12 +10,13 @@ from omnigent._fork.server_app import AppStores, ForkServer, ServerPart, registe
 
 
 def _install(server: ForkServer, app: Any, stores: AppStores) -> None:  # noqa: ARG001
-    if stores.host_store is None:
-        return
     from omnigent.server import fork_acp_model_options, fork_picker_agents
-    from omnigent.server.routes import hosts
 
     fork_picker_agents.use_app(app)
+    if stores.host_store is None:
+        return
+    from omnigent.server.routes import hosts
+
     app.include_router(
         fork_acp_model_options.build_router(
             hosts,
@@ -91,6 +92,23 @@ register(
         _agents_router,
         "4d27cf198aefc897",
         "a person is not shown the agents of other people's hosts",
+    )
+)
+
+
+def _install_agent(original: Any, _module: Any) -> Any:
+    from omnigent.server import fork_picker_agents
+
+    return fork_picker_agents.wrap_install(original)
+
+
+register(
+    Patch(
+        "omnigent.server.routes.builtin_agents",
+        "install_user_agent",
+        _install_agent,
+        "1906e4f15fd2791c",
+        "an agent of another person's host does not take a name from this person",
     )
 )
 

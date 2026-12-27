@@ -231,7 +231,7 @@ def test_configured_acp_agent_is_unaffected(
 def test_a_host_connection_seeds_the_agents_it_advertises(stores: SimpleNamespace) -> None:
     _seed(stores)
     connection = SimpleNamespace(
-        hello=SimpleNamespace(configured_harnesses={"acp:kimi-cli": True})
+        hello=SimpleNamespace(configured_harnesses={"acp:kimi-cli": True}), owner=None
     )
 
     asyncio.run(fork_picker_agents.seed_for_connection(None))
@@ -282,6 +282,10 @@ def _hello(*advertised: str, **former: str) -> SimpleNamespace:
     )
 
 
+def _connection(hello: SimpleNamespace, owner: str | None = None) -> SimpleNamespace:
+    return SimpleNamespace(hello=hello, owner=owner)
+
+
 def _row_harness(stores: SimpleNamespace, name: str) -> str:
     row = stores.agent_store.get_by_name(name)
     spec = stores.agent_cache.load(row.id, row.bundle_location, expand_env=True).spec
@@ -296,11 +300,11 @@ async def test_the_row_of_a_former_id_is_hidden_and_runs_as_the_built_in(
     old_id = stores.agent_store.get_by_name("copilot-acp").id
     hello = _hello("copilot-cli", copilot_acp="copilot-cli")
     app.state.host_registry = SimpleNamespace(
-        online_host_ids=lambda: ["h1"], get=lambda _id: SimpleNamespace(hello=hello)
+        online_host_ids=lambda: ["h1"], get=lambda _id: _connection(hello)
     )
     fork_picker_agents.use_app(app)
 
-    await fork_picker_agents.seed_for_connection(SimpleNamespace(hello=hello))
+    await fork_picker_agents.seed_for_connection(_connection(hello))
 
     listed = (await client.get("/v1/agents?limit=100")).json()
     names = {agent["name"] for agent in listed["data"]}
@@ -320,7 +324,7 @@ async def test_the_row_of_a_former_id_is_hidden_and_runs_as_the_built_in(
 
     # An older host that still advertises the id gets its row back.
     hello = _hello("copilot-acp")
-    await fork_picker_agents.seed_for_connection(SimpleNamespace(hello=hello))
+    await fork_picker_agents.seed_for_connection(_connection(hello))
     listed = (await client.get("/v1/agents?limit=100")).json()
     assert "copilot-acp" in {agent["name"] for agent in listed["data"]}
     assert _row_harness(stores, "copilot-acp") == "acp:copilot-acp"
@@ -354,7 +358,8 @@ def test_when_a_former_row_follows_its_entry(
     _seed(stores)
     fork_picker_agents.seed_advertised_acp_agents({"acp:old": True})
 
-    assert fork_picker_agents.point_former_rows(hellos) == ({"old"} if hidden else set())
+    connections = [_connection(hello) for hello in hellos]
+    assert fork_picker_agents.point_former_rows(connections) == ({"old"} if hidden else set())
     assert _row_harness(stores, "old") == harness
 
 
@@ -363,7 +368,7 @@ def test_a_former_id_changes_no_foreign_or_missing_row(stores: SimpleNamespace) 
     foreign = stores.agent_store.create(uuid.uuid4().hex, "mine", "bundle/x")
     hello = _hello("copilot-cli", mine="copilot-cli", absent="copilot-cli", polly="copilot-cli")
 
-    assert fork_picker_agents.point_former_rows([hello]) == frozenset()
+    assert fork_picker_agents.point_former_rows([_connection(hello)]) == frozenset()
     assert stores.agent_store.get_by_name("mine").bundle_location == foreign.bundle_location
     assert stores.agent_store.get_by_name("absent") is None
 
@@ -392,7 +397,7 @@ def two_people(
         # Every host also reports the server's agent; that does not make it a host's.
         readiness: dict[str, bool | str] = {f"acp:{slug}": True, "acp:house-acp": True}
         hosts.upsert_on_connect(ids[owner], "laptop", owner, configured_harnesses=readiness)
-        fork_picker_agents.seed_advertised_acp_agents(readiness)
+        fork_picker_agents.seed_advertised_acp_agents(readiness, owner)
     return SimpleNamespace(app=auth_app, hosts=hosts, host_ids=ids)
 
 
@@ -447,6 +452,42 @@ async def test_an_agent_leaves_with_its_host_but_its_chats_stay(
     assert (agent.json()["name"], agent.json()["harness"]) == ("my-tool", "acp:my-tool")
 
 
+def _chat_reads(statements: list[str]) -> int:
+    return sum("FROM conversations" in statement for statement in statements)
+
+
+async def test_opening_the_list_again_does_not_read_the_chats_again(
+    two_people: SimpleNamespace, auth_client: httpx.AsyncClient, db_uri: str
+) -> None:
+    async def reads() -> int:
+        with recorded_statements(db_uri) as seen:
+            assert await _offered(auth_client, ALICE) == ({"my-tool"}, set())
+        return _chat_reads(seen)
+
+    assert await reads() > 0
+    assert await reads() == 0
+    created = await auth_client.post(
+        "/v1/sessions", json={"agent_id": builtin_agent_id("my-tool")}, headers=_as(ALICE)
+    )
+    assert created.status_code == 201, created.text
+    assert await reads() == 0
+
+    # The agent leaves right after that chat, so the chats are read again at once.
+    two_people.hosts.delete_host(two_people.host_ids[ALICE])
+    assert await _offered(auth_client, ALICE) == (set(), {"my-tool"})
+    assert await _offered(auth_client, BOB) == ({"bob-tool"}, set())
+
+
+async def test_a_hidden_packaged_agent_alone_reads_no_chats(
+    two_people: SimpleNamespace, auth_client: httpx.AsyncClient, db_uri: str
+) -> None:
+    two_people.app.state.suppressed_agent_names |= HOST_ADDED | {"codex-native-ui"}
+    with recorded_statements(db_uri) as seen:
+        listed = await auth_client.get("/v1/agents?limit=100", headers=_as(ALICE))
+    assert "codex-native-ui" in listed.json()["suppressed_agent_names"]
+    assert _chat_reads(seen) == 0
+
+
 async def test_a_person_cannot_start_an_agent_on_another_persons_host(
     two_people: SimpleNamespace, auth_client: httpx.AsyncClient
 ) -> None:
@@ -468,10 +509,10 @@ async def test_the_former_id_of_another_persons_agent_is_not_named(
     )
     hello = _hello("copilot-cli", my_tool="copilot-cli")
     two_people.app.state.host_registry = SimpleNamespace(
-        online_host_ids=lambda: ["h1"], get=lambda _id: SimpleNamespace(hello=hello)
+        online_host_ids=lambda: ["h1"], get=lambda _id: _connection(hello, ALICE)
     )
     fork_picker_agents.use_app(two_people.app)
-    await fork_picker_agents.seed_for_connection(SimpleNamespace(hello=hello))
+    await fork_picker_agents.seed_for_connection(_connection(hello, ALICE))
 
     assert await _offered(auth_client, ALICE) == (set(), set())
     assert await _offered(auth_client, BOB) == ({"bob-tool"}, set())
@@ -521,6 +562,7 @@ async def test_200_agents_of_other_hosts_cost_no_extra_statement(
     db_uri: str,
 ) -> None:
     async def statements() -> int:
+        fork_picker_agents._context.recent_agents.clear()
         with recorded_statements(db_uri) as seen:
             listed = await auth_client.get("/v1/agents?limit=1000", headers=_as(BOB))
         assert not [a for a in listed.json()["data"] if a["name"].startswith("tool-")]
@@ -647,5 +689,5 @@ def test_a_host_cannot_take_over_a_packaged_agent_it_names(stores: SimpleNamespa
         == []
     )
     hello = _hello("copilot-cli", genie="copilot-cli", new_packaged="copilot-cli")
-    assert fork_picker_agents.point_former_rows([hello]) == frozenset()
+    assert fork_picker_agents.point_former_rows([_connection(hello)]) == frozenset()
     assert _row_harness(stores, "genie") == _row_harness(stores, "new-packaged") == "claude-sdk"

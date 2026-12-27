@@ -97,3 +97,11 @@ def test_starting_codex_leaves_no_key_in_the_real_credential_manager(tmp_path: P
         codex_windows_mcp_login._windows_credentials(), markers._EmptyCredentialManager
     )
     assert not codex_windows_mcp_login._record_path().exists()
+
+
+@pytest.mark.parametrize("_run", [1, 2])
+def test_no_test_sees_the_picker_agents_of_an_earlier_server(_run: int) -> None:
+    from omnigent.server import fork_picker_agents
+
+    assert fork_picker_agents._context is fork_picker_agents._app is None
+    fork_picker_agents.use_app(object())
