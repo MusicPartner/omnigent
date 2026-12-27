@@ -148,6 +148,55 @@ async def test_agent_list_hides_the_old_row_but_not_a_persons_own_copilot(
     assert agent["harness"] == "copilot"
 
 
+@pytest.fixture
+def server(request: pytest.FixtureRequest, user: str | None) -> tuple[FastAPI, httpx.AsyncClient]:
+    """The app and client of a single-user server, or of one with sign-in for a *user*."""
+    prefix = "" if user is None else "auth_"
+    return request.getfixturevalue(f"{prefix}app"), request.getfixturevalue(f"{prefix}client")
+
+
+@pytest.mark.parametrize("user", [None, "alice@example.com"])
+@pytest.mark.parametrize(
+    ("chats", "hidden"),
+    [
+        ([], True),
+        (["seeded"], True),
+        (["own"], False),
+        # Both would be one name to the web, which may then pick the seeded row.
+        (["seeded", "own"], True),
+    ],
+)
+async def test_a_persons_own_copilot_of_a_recent_chat_is_not_hidden(
+    stores: SimpleNamespace,
+    server: tuple[FastAPI, httpx.AsyncClient],
+    db_uri: str,
+    monkeypatch: pytest.MonkeyPatch,
+    user: str | None,
+    chats: list[str],
+    hidden: bool,
+) -> None:
+    app, client = server
+    headers = {} if user is None else _as(user)
+    # A single-user server stores the agents of its person under "local".
+    monkeypatch.setenv("OMNIGENT_LOCAL_SINGLE_USER", "1" if user is None else "0")
+    ids = {"seeded": _seed_old_copilot_row(stores), "own": uuid.uuid4().hex}
+    app.state.suppressed_agent_names = _seed(stores)
+    app.state.host_store = HostStore(db_uri)
+    # An agent that only its chat has, as an uploaded one is.
+    bundle = server_app._build_acp_bundle(harness="claude-sdk", name="copilot")
+    location = f"{ids['own']}/bundle"
+    stores.artifact_store.put(location, bundle)
+    stores.agent_store.create_user_agent(ids["own"], "copilot", location, user or "local")
+    for chat in chats:
+        created = await client.post("/v1/sessions", json={"agent_id": ids[chat]}, headers=headers)
+        assert created.status_code == 201, created.text
+
+    listed = (await client.get("/v1/agents?limit=100", headers=headers)).json()
+
+    assert ("copilot" in listed["suppressed_agent_names"]) is hidden
+    assert "copilot" not in {agent["name"] for agent in listed["data"]}
+
+
 def test_advertised_slugs_ignore_invalid_keys() -> None:
     readiness = {
         "acp": True,

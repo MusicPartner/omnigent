@@ -55,7 +55,7 @@ _RECENT_CHATS = 100
 _RECENT_CHATS_SECONDS = 60
 
 
-def _new_recent_agents() -> WorkspaceScopedCache[str, tuple[object, set[str | None]]]:
+def _new_recent_agents() -> WorkspaceScopedCache[str | None, tuple[object, set[str | None]]]:
     return WorkspaceScopedCache(lambda: TTLCache(maxsize=4096, ttl=_RECENT_CHATS_SECONDS))
 
 
@@ -84,7 +84,7 @@ class _SeedContext:
     former: dict[str, frozenset[str]] = field(default_factory=dict)
     hidden: frozenset[str] = frozenset()
     renamed: dict[str | None, dict[str, str]] = field(default_factory=dict)
-    recent_agents: WorkspaceScopedCache[str, tuple[object, set[str | None]]] = field(
+    recent_agents: WorkspaceScopedCache[str | None, tuple[object, set[str | None]]] = field(
         default_factory=_new_recent_agents
     )
     lock: threading.Lock = field(default_factory=threading.Lock)
@@ -448,12 +448,16 @@ def _host_agent_names(shown: Iterable[AgentObject]) -> set[str]:
 
 
 def _recent_agents(
-    context: _SeedContext, user_id: str, slugs: set[str], conversation_store: ConversationStore
+    context: _SeedContext,
+    user_id: str | None,
+    slugs: set[str],
+    conversation_store: ConversationStore,
 ) -> set[str | None]:
     """Return the agent ids of the recent chats of *user_id*, read at most once a minute.
 
     They are read again at once when an agent may have become hidden: the person's hosts have
-    other agents (*slugs*), or other rows are hidden.
+    other agents (*slugs*), or other rows are hidden. ``None`` reads every chat, which are
+    those of the only person on a single-user server.
     """
     state = (slugs, context.hidden)
     known = context.recent_agents.get(user_id)
@@ -466,6 +470,16 @@ def _recent_agents(
     return known[1]
 
 
+def _uses_own_copilot(context: _SeedContext, recent: set[str | None]) -> bool:
+    """Whether the chats of *recent* named ``copilot`` run agents other than the seeded row."""
+    from omnigent.db.utils import builtin_agent_id
+
+    if builtin_agent_id(COPILOT_AGENT_NAME) in recent:
+        return False
+    ids = [agent_id for agent_id in recent if agent_id]
+    return COPILOT_AGENT_NAME in context.agent_store.get_names(ids).values()
+
+
 def _own_page(
     page: AgentList,
     user_id: str | None,
@@ -475,19 +489,27 @@ def _own_page(
     """Return *page* without the agents of other people's hosts, in its rows and hidden names.
 
     The web also offers the agents of a person's recent chats, so a hidden agent that those
-    chats use is still named; any other hidden host agent is not.
+    chats use is still named; any other hidden host agent is not. It drops every agent with a
+    hidden name, so ``copilot`` is not named to a person whose chats of that name run their
+    own agent. The only person on a single-user server is offered every host's agent.
     """
     from omnigent.db.utils import builtin_agent_id
 
-    if _context is None or user_id is None or _person(user_id) is None:
+    if _context is None:
         return page
-    added = _host_agent_names(page.data)
-    slugs = (_host_slugs(user_id, host_store) or set()) if added or _context.hidden else set()
+    person = _person(user_id)
+    added = _host_agent_names(page.data) if person else set()
+    slugs: set[str] = set()
+    if person and (added or _context.hidden):
+        slugs = _host_slugs(person, host_store) or set()
     others = _missing(added, slugs)
-    private = _context.hidden | others
+    private = _context.hidden | others if person else frozenset()
+    retired = COPILOT_AGENT_NAME in page.suppressed_agent_names
     used: set[str] = set()
-    if private and conversation_store is not None:
-        recent = _recent_agents(_context, user_id, slugs, conversation_store)
+    if (private or retired) and conversation_store is not None:
+        recent = _recent_agents(_context, person, slugs, conversation_store)
+        if retired and _uses_own_copilot(_context, recent):
+            private |= {COPILOT_AGENT_NAME}
         used = {name for name in private if builtin_agent_id(name) in recent}
     return page.model_copy(
         update={

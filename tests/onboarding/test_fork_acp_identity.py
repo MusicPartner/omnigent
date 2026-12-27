@@ -167,13 +167,24 @@ def test_a_save_keeps_two_spellings_of_the_built_in(
     ("setting", "arguments"),
     [({"model": "small"}, ""), ({"env_passthrough": ["EXAMPLE_TOKEN"]}, ""), ({}, " --model x")],
 )
-def test_an_old_spelling_with_its_own_settings_keeps_its_name(
-    setting: dict[str, object], arguments: str
+def test_an_old_spelling_with_its_own_settings_is_named_as_the_web_names_it(
+    setting: dict[str, object], arguments: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    config = _config(("Plain", "copilot --acp"), ("Copilot CLI", f"copilot --acp{arguments}"))
-    config["acp"]["agents"][1].update(setting)  # type: ignore[index]
+    monkeypatch.setenv("OMNIGENT_CONFIG_HOME", str(tmp_path))
+    command = f"copilot --acp{arguments}"
+    # The second entry has another id, so it keeps the name the person gave it.
+    config = _config(("Copilot CLI", command), ("Github Copilot CLI", "copilot --acp -s"))
+    config["acp"]["agents"][0].update(setting)  # type: ignore[index]
+    (tmp_path / "config.yaml").write_text(yaml.safe_dump(config))
 
-    assert [agent.name for agent in acp_auth.acp_agents(config)][-1] == "Copilot CLI"
+    agents = acp_auth.acp_agents()
+
+    assert [(agent.name, agent.command) for agent in agents] == [
+        ("Copilot ACP", command),
+        ("Github Copilot CLI", "copilot --acp -s"),
+    ]
+    saved = acp_auth.acp_agents_settings(agents)["acp"]["agents"]  # type: ignore[index]
+    assert saved == config["acp"]["agents"]  # type: ignore[index]
 
 
 @pytest.mark.parametrize(
