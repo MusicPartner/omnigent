@@ -1,12 +1,15 @@
-"""Text that an agent writes for a session never runs there as a shell command.
+"""Text that an agent writes for a session never acts there past the policies.
 
-A chat message that starts with ``!`` is a shell command in Claude Code and Codex, and no
-tool policy sees it. People may use that; an agent could use it to get past its policies.
+A chat message that starts with ``!`` is a shell command in Claude Code and Codex, and one that
+starts with ``/`` can be a command of the terminal that changes what the session may do. No tool
+policy sees either. People may use that; an agent could use it to get past its policies. Skills
+and the other commands, such as ``/compact``, still work.
 """
 
 from __future__ import annotations
 
 import json
+import re
 import unicodedata
 from collections.abc import Awaitable, Callable
 from functools import wraps
@@ -20,18 +23,51 @@ if TYPE_CHECKING:
 
 _PREFIX = "[Message from an agent]\n"
 _TASK_WRITES = ("sys_scheduled_task_create", "sys_scheduled_task_update")
+# Commands, with their aliases, that act without a tool call. From the command lists of Claude
+# Code 2.1.358 and GitHub Copilot 1.0.129, and of Qwen Code and Kiro.
+_GUARDED = {
+    name.replace("-", "")
+    for name in (
+        # Permissions, folders and settings.
+        *("permissions", "allow-all", "yolo", "autopilot", "fleet", "add-dir"),
+        *("allowed-tools", "approval-mode", "tools", "acceptall", "autonomous", "auto-mode-setup"),
+        *("sandbox", "trust", "directory", "dir", "cd", "cwd", "config", "settings", "limits"),
+        # Programs, servers and hooks, and files written without a tool.
+        *("mcp", "lsp", "plugin", "plugins", "marketplace", "reload-plugins", "extensions"),
+        *("powers", "hooks", "import", "import-config", "computer", "chrome", "chat", "export"),
+        # Another session, folder, account or machine, which the policies may not reach.
+        *("fork", "background", "bg", "worktree", "move", "new", "delegate", "after", "every"),
+        *("remote", "remote-control", "rc", "teleport", "tp", "remote-env", "web-setup", "share"),
+        *("ultrareview", "autofix-pr", "big-bets", "environments", "ahp"),
+        *("login", "logout", "auth", "user"),
+    )
+}
+
+
+def _is_guarded_command(text: str) -> bool:
+    """Whether *text* starts with a guarded command, as a terminal reads it.
+
+    The menu of a terminal ignores separators, and Enter picks its first match, so a shortened
+    name without arguments counts too.
+    """
+    head = unicodedata.normalize("NFKC", text[:200]).lower()
+    typed = re.match(r"/(\S+)\s*(\S?)", head)
+    if typed is None:
+        return False
+    name = re.sub(r"[^a-z0-9]", "", typed[1])
+    shortened = not typed[2] and len(name) >= 3
+    return name in _GUARDED or (shortened and any(full.startswith(name) for full in _GUARDED))
 
 
 def as_text(message: str) -> str:
-    """*message*, with a line in front when its first visible character is ``!``.
+    """*message*, with a line in front when it starts with ``!`` or a guarded command.
 
-    The terminals drop control characters, so ``!`` also counts behind those.
+    The terminals drop control and invisible characters, so those do not count.
     """
-    for char in message:
-        if char.isspace() or unicodedata.category(char).startswith("C"):
-            continue
-        return _PREFIX + message if char == "!" else message
-    return message
+    visible = "".join(
+        char for char in message if char in "\n\r\t" or unicodedata.category(char)[0] != "C"
+    ).lstrip()
+    return _PREFIX + message if visible[:1] == "!" or _is_guarded_command(visible) else message
 
 
 def _child_message(
@@ -83,13 +119,13 @@ for _attr, _factory, _fingerprint, _why in (
         "_post_child_message_event",
         _child_message,
         "689fba49d14738d8",
-        "send a sub-agent message that starts with `!` as text, not as a shell command",
+        "send a sub-agent a shell command or a command that changes its rights as text",
     ),
     (
         "_execute_scheduled_task_tool",
         _task_prompt,
         "97e09b01a27f96ff",
-        "store an agent's scheduled prompt that starts with `!` as text, not as a shell command",
+        "store such a command in an agent's scheduled prompt as text",
     ),
 ):
     register(Patch("omnigent.runner.tool_dispatch", _attr, _factory, _fingerprint, _why))

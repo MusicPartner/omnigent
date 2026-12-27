@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any
 
 from omnigent import _platform
 from omnigent._platform import resolve_cli_binary
-from omnigent.acp_builtin_agents import COPILOT_CLI
+from omnigent.acp_builtin_agents import COPILOT_CLI, NO_CONFIGURED_AGENT_KEY
 from omnigent.harness_availability import HARNESS_BINARY_MISSING
 from omnigent.harness_install_spec import HarnessInstallSpec
 from omnigent.onboarding.copilot_auth import copilot_install_command, copilot_sdk_installed
@@ -181,8 +181,10 @@ def fork_readiness(harnesses: dict[str, Any]) -> dict[str, Any]:
     if offers_copilot_cli():
         ready = acp_availability(COPILOT_CLI_KEY)
         harnesses = {**harnesses, COPILOT_CLI_KEY: ready}
-        if ready is True and "acp" in harnesses:
+        if ready is True and harnesses.get("acp", True) is not True:
             harnesses["acp"] = True
+            # An agent that names no ACP agent starts the first one in the config, if any.
+            harnesses[NO_CONFIGURED_AGENT_KEY] = False
     # The web reads this as: no install or update button here. A host that omits the
     # agent says the same, so only one that reports it needs to say so.
     if not _platform.IS_WINDOWS and COPILOT_CLI_KEY in harnesses:

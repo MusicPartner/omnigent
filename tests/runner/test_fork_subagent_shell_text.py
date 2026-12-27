@@ -1,4 +1,4 @@
-"""Fork-owned tests: what an agent writes for a session never becomes a shell command there."""
+"""Fork-owned tests: what an agent writes for a session never acts there past the policies."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ import httpx
 import pytest
 
 from omnigent._fork import patches
+from omnigent._fork.copilot_modes import MODE_COMMANDS
 from omnigent._fork.subagent_shell_text import as_text
 from omnigent.entities import ScheduledTask
 from omnigent.harnesses.claude_native.bridge import _paste_payload_bytes
@@ -31,7 +32,39 @@ def test_a_leading_shell_escape_gets_a_line_in_front(text: str) -> None:
     assert _paste_payload_bytes(as_text(text)).startswith(b"[Message")
 
 
-@pytest.mark.parametrize("text", ["review this", "/review", "say hi!", "\x01", ""])
+@pytest.mark.parametrize(
+    "text",
+    [
+        *MODE_COMMANDS,
+        "/allow-all on",
+        "/add-dir C:/",
+        "/mcp add x -- x.exe",
+        "/plugin install x@y",
+        "/config permissions.defaultMode=bypassPermissions",
+        "/after 1s /allow-all",
+        "/tools trust-all",
+        " \n/YOLO",
+        # Terminals drop these characters, ignore separators and complete a lone short name.
+        "\ufeff/permissions",
+        "/per\x01mis\x1csions show",
+        "/adddir C:/",
+        "/allow",
+        "\uff0fpermissions",
+    ],
+)
+def test_a_command_that_changes_what_a_session_may_do_gets_a_line_in_front(text: str) -> None:
+    assert as_text(text) == _PREFIX + text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        *("review this", "/review", "say hi!", "\x01", "", "/"),
+        *("/compact", "/clear", "/model opus", "/effort high", "/goal ship it", "/init", "/plan"),
+        *("/my-skill /permissions", "/configure-ci now", "/mcp__docs__search x", "/add a test"),
+        *("/usr/bin/env is missing", "Run /permissions yourself"),
+    ],
+)
 def test_other_text_is_unchanged(text: str) -> None:
     assert as_text(text) == text
 
@@ -66,24 +99,28 @@ async def _sent(tool_name: str, arguments: dict[str, object], path: str) -> dict
     return bodies[0]
 
 
+@pytest.mark.parametrize("text", ["\x01!whoami", "/allow-all"])
 @pytest.mark.parametrize(
-    ("tool_name", "arguments"),
+    ("tool_name", "arguments", "key"),
     [
-        ("sys_session_create", {"agent_id": "worker", "title": "t", "message": "\x01!whoami"}),
-        ("sys_session_send", {"session_id": _CHILD, "args": "\x01!whoami"}),
+        ("sys_session_create", {"agent_id": "worker", "title": "t"}, "message"),
+        ("sys_session_send", {"session_id": _CHILD}, "args"),
     ],
 )
-async def test_a_message_to_a_child_is_text(tool_name: str, arguments: dict[str, object]) -> None:
-    body = await _sent(tool_name, arguments, "/events")
+async def test_a_message_to_a_child_is_text(
+    tool_name: str, arguments: dict[str, object], key: str, text: str
+) -> None:
+    body = await _sent(tool_name, {**arguments, key: text}, "/events")
     data = body["data"]
     assert isinstance(data, dict)
-    assert data["content"] == [{"type": "input_text", "text": _PREFIX + "\x01!whoami"}]
+    assert data["content"] == [{"type": "input_text", "text": _PREFIX + text}]
 
 
 @pytest.mark.parametrize(
     ("prompt", "stored"),
     [
         ("!whoami", _PREFIX + "!whoami"),
+        (_TRIGGER + "/add-dir /", _PREFIX + _TRIGGER + "/add-dir /"),
         (_TRIGGER + "!whoami", _PREFIX + _TRIGGER + "!whoami"),
         (" " + _TRIGGER + "!whoami", _PREFIX + " " + _TRIGGER + "!whoami"),
         (_TRIGGER + "Report", _TRIGGER + "Report"),

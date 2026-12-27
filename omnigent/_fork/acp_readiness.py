@@ -68,11 +68,15 @@ def _setup_hint(original: Any, _module: Any) -> Any:
 def _spec_harness(original: Any, _module: Any) -> Any:
     @functools.wraps(original)
     def spec_harness(spec: Any) -> str | None:
-        # An agent with its command in the spec is not the host's entry of the same name.
+        from omnigent.acp_builtin_agents import UnnamedAcp
+
         harness = original(spec)
-        if harness and harness.startswith("acp:") and "acp_agent" in spec.executor.config:
+        if harness != "acp" and not (harness or "").startswith("acp:"):
+            return harness
+        # An agent with its command in the spec is not the host's entry of the same name.
+        if "acp_agent" in spec.executor.config:
             return "acp"
-        return harness
+        return UnnamedAcp(harness) if harness == "acp" else harness
 
     return spec_harness
 
@@ -82,7 +86,7 @@ def _admit_launch(original: Any, _module: Any) -> Any:
     async def admit_launch(self: Any, conn: Any, session_id: str, **kwargs: Any) -> None:
         from omnigent.server.fork_acp_launch_harness import remember_launch
 
-        await remember_launch(session_id)
+        await remember_launch(session_id, conn.hello.configured_harnesses)
         await original(self, conn, session_id, **kwargs)
 
     return admit_launch
@@ -123,8 +127,10 @@ def _validate_create(original: Any, _module: Any) -> Any:
 def _reported_availability(original: Any, _module: Any) -> Any:
     @functools.wraps(original)
     def reported_harness_availability(harness: Any, readiness: Any) -> Any:
-        from omnigent.server.fork_acp_launch_harness import slug_readiness
+        from omnigent.server.fork_acp_launch_harness import slug_readiness, unnamed_refusal
 
+        if reason := unnamed_refusal(harness, readiness):
+            return False, reason
         return original(harness, slug_readiness(harness, readiness))
 
     return reported_harness_availability

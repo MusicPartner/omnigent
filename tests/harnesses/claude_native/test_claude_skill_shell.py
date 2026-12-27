@@ -359,6 +359,45 @@ def test_the_host_starts_no_claude_code_older_than_the_minimum(
             assert (version or "version cannot be read") in hint
 
 
+@pytest.mark.parametrize(
+    ("choice", "updates", "continues"),
+    [(0, True, True), (0, False, True), (1, True, True), (-1, True, False)],
+    ids=["update", "update-fails", "decline", "escape"],
+)
+@pytest.mark.usefixtures("claude_on_the_host")
+def test_setup_goes_on_to_the_credentials_without_the_update(
+    monkeypatch: pytest.MonkeyPatch,
+    claude_version: dict[str, str | None],
+    choice: int,
+    updates: bool,
+    continues: bool,
+) -> None:
+    from omnigent import cli_config
+
+    claude_version["version"] = "2.1.331"
+    titles: list[str] = []
+    installs: list[str] = []
+
+    def select(title: str, _options: list[str], **_kw: object) -> int:
+        titles.append(title)
+        # The second menu is the list of credentials; Escape leaves it.
+        return choice if len(titles) == 1 else -1
+
+    def install(family: str) -> bool:
+        installs.append(family)
+        return updates
+
+    monkeypatch.setattr("omnigent.onboarding.interactive.select", select)
+    monkeypatch.setattr(harness_install, "install_harness_cli", install)
+    monkeypatch.setattr(cli_config, "_load_global_config", dict)
+
+    cli_config._manage_harness_providers("anthropic")
+
+    assert "2.1.331" in titles[0] and "2.1.332 or newer" in titles[0]
+    assert len(titles) == (2 if continues else 1)
+    assert installs == (["anthropic"] if choice == 0 else [])
+
+
 @pytest.mark.usefixtures("claude_on_the_host")
 def test_a_claude_code_too_slow_to_say_its_version_is_not_refused(
     monkeypatch: pytest.MonkeyPatch, claude_version: dict[str, str | None]
