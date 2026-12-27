@@ -5,6 +5,7 @@ import { FactoryLeadGreeting, projectNeedsSetup } from "./FactorySetupProject";
 import { PixelOmni } from "@/components/pixelAvatars";
 import { otto } from "@/components/pixelAvatars/avatars/otto";
 import { ComposerAgentIcon } from "@/components/ComposerAgentIcon";
+import { useKindMark } from "@/components/ForkHarnessKindMark";
 import { useSession } from "@/hooks/useSession";
 import { cn } from "@/lib/utils";
 import { FactoryAvatar } from "./FactoryAvatar";
@@ -81,6 +82,7 @@ export function FactoryLeadPortrait({
   agentName?: string | null;
   harness?: string | null;
 }) {
+  const kind = useKindMark({ name: agentName ?? "", harness: harness ?? null });
   return (
     <div
       data-factory-lead-avatar=""
@@ -89,6 +91,7 @@ export function FactoryLeadPortrait({
       <span
         role="img"
         aria-label={`${name} agent`}
+        aria-description={kind}
         className="relative grid size-12 place-items-center rounded-xl border border-border/70 bg-background"
       >
         <PixelOmni avatar={otto} size={32} scene="default" background={false} decorative />

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import copy
+import json
 import os
 import subprocess
 import sys
@@ -337,6 +338,57 @@ def test_an_old_claude_stand_in_reports_the_minimum(tmp_path: Path) -> None:
     write = registry._reporting_the_minimum(lambda path: path.write_text(old))
     write(tmp_path / "claude")
     assert (tmp_path / "claude").read_text() == new
+
+
+@pytest.mark.parametrize("target", sorted(registry._NEWER_CLAUDE_CODE))
+def test_every_newer_claude_code_expectation_names_an_upstream_test(target: str) -> None:
+    path, name = target.split("::")
+    source = (REPO_ROOT / path).read_text(encoding="utf-8")
+    assert f"def {name}(" in source, f"test is gone: {target}"
+    # The one name in the file that its adapter replaces or reads.
+    adapted = {
+        registry._expect_opus_without_the_marker: (
+            '"opus": "system.ai.claude-opus-4-8[1m]"',
+            "def native_claude_pinned_mock_session(",
+        ),
+        registry._ask_claude_for_a_million_tokens: ("    _seed_claude_first_run(work",),
+        registry._expect_the_newer_reconnect_wording: ("Reconnect failed: Failed to reconnect ",),
+    }
+    for text in adapted[registry._NEWER_CLAUDE_CODE[target]]:
+        assert text in source, f"{path} no longer has {text}"
+
+
+def test_the_newer_claude_code_expectations(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pins = {"opus": "system.ai.claude-opus-4-8[1m]", "sonnet": "claude-sonnet-4-20250514[1m]"}
+    started: list[str] = []
+    checked: list[str] = []
+    module = SimpleNamespace(
+        _PINNED_CLAUDE_MODELS=pins,
+        _seed_claude_first_run=lambda claude_dir, _workspace: claude_dir.mkdir(),
+        expect=lambda _actual: SimpleNamespace(
+            to_contain_text=lambda expected: checked.append(expected), to_be_visible="passed on"
+        ),
+    )
+    request = SimpleNamespace(module=module, getfixturevalue=started.append)
+
+    registry._expect_opus_without_the_marker(request, monkeypatch)
+    assert started == ["native_claude_pinned_mock_session"]
+    assert pins == {
+        "opus": "system.ai.claude-opus-4-8",
+        "sonnet": "claude-sonnet-4-20250514[1m]",
+    }
+
+    registry._ask_claude_for_a_million_tokens(request, monkeypatch)
+    module._seed_claude_first_run(tmp_path / "claude", tmp_path)
+    settings = json.loads((tmp_path / "claude" / "settings.json").read_text())
+    assert settings == {"env": {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "1000000"}}
+
+    registry._expect_the_newer_reconnect_wording(request, monkeypatch)
+    module.expect(None).to_contain_text("Reconnect failed: Failed to reconnect to broken")
+    assert checked == ["Reconnect failed: Couldn't reconnect to broken"]
+    assert module.expect(None).to_be_visible == "passed on"
 
 
 def test_only_a_listed_module_has_its_stand_in_replaced() -> None:

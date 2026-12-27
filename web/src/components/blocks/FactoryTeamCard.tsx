@@ -5,6 +5,7 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import { ChevronRightIcon, UsersIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { ComposerAgentIcon } from "@/components/ComposerAgentIcon";
+import { nameWithKind, useKindMark } from "@/components/ForkHarnessKindMark";
 import { sessionQueryOptions } from "@/hooks/useSession";
 import type { ProjectIdentity } from "@/lib/factoryApi";
 import type { TeamFence } from "@/lib/factoryFences";
@@ -188,6 +189,7 @@ function TeamRow({
 }) {
   const retired = identity.retired !== null;
   const status = rowStatus(identity);
+  const kind = useKindMark(harness);
   const editor = projectLink(project, (base) => agentTeamsSearch(base, identity.id).toString());
   // Viewers who can't manage the team get the editor's read-only view.
   const action = project.canManage ? "Edit" : "View";
@@ -219,7 +221,7 @@ function TeamRow({
           <Link
             to={editor}
             state={project.chatSessionId ? teamEditorReturnState(project.chatSessionId) : null}
-            title={`${action} role`}
+            title={nameWithKind(`${action} role`, kind)}
             aria-label={`${action} ${identity.name}`}
             className={cn(
               "truncate text-sm font-medium outline-none after:absolute after:inset-0 focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring",
