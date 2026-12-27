@@ -466,7 +466,7 @@ def merge_claude_settings(
 
     The given settings supply their own values (``env``, ``model``, gateway keys);
     where both set a key, Omnigent's wins. Hook lists are combined per event
-    (the given hooks first) so both run; ``permissions`` merge key by key.
+    (the given hooks first) so both run; ``env`` and ``permissions`` merge key by key.
 
     :param omnigent_settings: The settings Omnigent generates for the session.
     :param settings_values: ``--settings`` values: a file path or an inline JSON object.
@@ -476,7 +476,7 @@ def merge_claude_settings(
     for value in settings_values:
         merged.update(_load_settings_value(value))
     result = {**merged, **omnigent_settings}
-    for key in ("hooks", "permissions"):
+    for key in ("env", "hooks", "permissions"):
         theirs, ours = merged.get(key), omnigent_settings.get(key)
         if not isinstance(theirs, dict) or not isinstance(ours, dict):
             continue

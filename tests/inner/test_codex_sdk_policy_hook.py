@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import io
 import json
 from pathlib import Path
@@ -19,6 +20,7 @@ from omnigent.inner.codex_sdk_policy_hook import (
     attach_policy_owner,
     trust_policy_hooks,
 )
+from omnigent.inner.codex_worker import CodexWorkerLaunch
 
 _FORCE_PUSH = {"command": "git push --force origin HEAD:main"}
 _REACHABLE_WORKER = SimpleNamespace(sandboxed=False, allow_network=True, close=lambda: None)
@@ -146,12 +148,49 @@ def test_the_hook_denies_when_no_gate_answers(
     assert "unreachable" in decision[1]
 
 
-def test_a_network_isolated_worker_gets_no_hook(tmp_path: Path) -> None:
-    gate = CodexPolicyGate(_Owner("POLICY_ACTION_DENY"))
-    isolated = SimpleNamespace(sandboxed=True, allow_network=False)
+@pytest.mark.parametrize(
+    ("session", "relay", "refused"),
+    [
+        ({}, None, True),
+        ({"_disable_native_tools": False}, None, True),
+        ({"_disable_native_tools": True}, None, False),
+        # ``egress_rules`` and a signer take the network away too, and always did.
+        ({}, object(), False),
+        ({"_signer_factory": object()}, None, False),
+        ({"_signer_factory": None}, None, True),
+    ],
+    ids=["plain", "own-tools", "no-own-tools", "egress-rules", "signer", "no-signer"],
+)
+async def test_which_sandbox_without_network_starts(
+    tmp_path: Path, session: dict[str, object], relay: object, refused: bool
+) -> None:
+    """An agent file can ask for this sandbox, and the hook cannot reach the gate from it."""
 
-    gate.register(tmp_path, isolated)  # type: ignore[arg-type]
+    async def cli_version(_path: str) -> None:
+        return None
 
+    module = SimpleNamespace(
+        _codex_binary_identity=lambda _path: None, _codex_cli_version=cli_version
+    )
+    codex = SimpleNamespace(_codex_path="codex", **session)
+    attach_policy_owner(codex, _Owner("POLICY_ACTION_DENY"))
+    gate = await policy_hook._gate_for(module, codex)
+    assert gate is not None
+    isolated = CodexWorkerLaunch(
+        launch_path="codex",
+        sandboxed=True,
+        allow_network=False,
+        _egress_handle=relay,  # type: ignore[arg-type]
+    )
+    try:
+        with (
+            pytest.raises(RuntimeError, match="sandbox without network")
+            if refused
+            else contextlib.nullcontext()
+        ):
+            gate.register(tmp_path, isolated)
+    finally:
+        gate.close()
     assert not gate.registered
     assert not (tmp_path / "hooks.json").exists()
 
@@ -169,7 +208,8 @@ def _hooks_list(cwd: str, status: str | None) -> dict[str, object]:
             }
         ]
     )
-    return {"result": {"data": [{"cwd": cwd, "hooks": hooks}]}}
+    errors = [] if hooks else [{"path": cwd, "message": "config.toml:2:4: key with no value"}]
+    return {"result": {"data": [{"cwd": cwd, "hooks": hooks, "errors": errors}]}}
 
 
 @pytest.mark.parametrize(
@@ -177,7 +217,7 @@ def _hooks_list(cwd: str, status: str | None) -> dict[str, object]:
     [
         (["untrusted", "trusted"], None),
         (["untrusted", "untrusted"], "still untrusted"),
-        ([None], "not discovered"),
+        ([None], "config.toml:2:4: key with no value"),
     ],
 )
 def test_the_policy_hook_must_end_up_trusted(
@@ -196,9 +236,11 @@ def test_the_policy_hook_must_end_up_trusted(
         asyncio.run(trust_policy_hooks(request, cwd="/work"))
         assert writes and "k1" in json.dumps(writes[0])
     else:
-        with pytest.raises(RuntimeError, match="policies could not check its tool calls"):
+        with pytest.raises(RuntimeError, match="could not check its tool calls") as refused:
             asyncio.run(trust_policy_hooks(request, cwd="/work"))
         assert error in caplog.text
+        # The person can only correct what the message names.
+        assert (error in str(refused.value)) == error.startswith("config.toml")
 
 
 def test_the_gate_serves_until_the_codex_reader_stops(tmp_path: Path) -> None:

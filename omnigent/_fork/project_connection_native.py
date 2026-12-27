@@ -41,6 +41,7 @@ from omnigent.runner.managed_connection_delivery import (
     BROKER_PROVIDER,
     CODEX_PROVIDER_ID,
     DeliveredConnection,
+    claude_key_env_name,
     claude_model_for,
     claude_settings_env,
     codex_config_overrides,
@@ -153,6 +154,8 @@ class ClaudeLaunchPlan(_ConnectionLaunchPlan):
     def __init__(self, session_id: str = "", labels: object = None) -> None:
         super().__init__(session_id, labels)
         self._settings_env: dict[str, str] = {}
+        #: The variable that holds the connection's key; empty on the person's own login.
+        self._key_env = ""
         self._settings_pinned = False
 
     async def launch_model(self, upstream_model: str | None, requested: str | None) -> str | None:
@@ -166,6 +169,7 @@ class ClaudeLaunchPlan(_ConnectionLaunchPlan):
             return upstream_model
         delivered = await self._fetch()
         self._settings_env = claude_settings_env(delivered)
+        self._key_env = "" if delivered.subscription else claude_key_env_name(self._session_id)
         return claude_model_for(delivered, requested)
 
     def pin_settings(self, claude_args: list[str]) -> list[str]:
@@ -174,8 +178,8 @@ class ClaudeLaunchPlan(_ConnectionLaunchPlan):
         Claude Code keeps only the last ``--settings``, Omnigent's own, so a routed
         launch's earlier ``--settings`` values are merged into that file and dropped
         from the args. A managed connection's endpoint and model are pinned in its
-        ``env``, so no user or repository settings file can redirect the managed key, and
-        the host provider's key helper goes, so its key never reaches that endpoint.
+        ``env``, so no user or repository settings file can redirect the managed key. The
+        file's key helper gives that key, and no other helper or token replaces it.
 
         :param claude_args: What ``augment_claude_args`` returned for this launch.
         :raises ProjectConnectionError: When a routed settings file cannot be read as JSON.
@@ -193,7 +197,7 @@ class ClaudeLaunchPlan(_ConnectionLaunchPlan):
                     f"The Claude settings file {values[-1]!r} cannot be written: {exc}"
                 ) from exc
             claude_args = _keep_last_settings(claude_args)
-        pin_claude_settings_env(claude_args, self._settings_env)
+        pin_claude_settings_env(claude_args, self._settings_env, key_env=self._key_env)
         return claude_args
 
     async def terminal(self, spec: TerminalEnvSpec, bridge_dir: Path) -> TerminalEnvSpec:
@@ -233,7 +237,10 @@ class ClaudeLaunchPlan(_ConnectionLaunchPlan):
         # The terminal removes ``env_unset`` last, so a name a contributor set must leave it.
         kept = {name: value for name, value in spec.env.items() if name not in spec.env_unset}
         composed = self._compose({**kept, **config_dir})
-        env = composed.env or {}
+        env = dict(composed.env or {})
+        if self._key_env:
+            # Claude Code takes a token in any settings file before one in its environment.
+            env[self._key_env] = env.pop("ANTHROPIC_AUTH_TOKEN")
         unset = dict.fromkeys((*spec.env_unset, *sorted(composed.env_unset)))
         return dataclasses.replace(
             spec, env=env, env_unset=[name for name in unset if name not in env]
@@ -247,17 +254,18 @@ def _carry_resumed_transcript(claude_args: Sequence[str], config_dir: Path) -> N
     A transcript the session already has there is its own, and stays.
     """
     from omnigent.harnesses.claude_native.main import _find_claude_transcript
+    from omnigent.project_config_isolation import own_folder
 
     if "--resume" not in claude_args[:-1]:
         return
     source = _find_claude_transcript(claude_args[claude_args.index("--resume") + 1])
     if source is None:
         return
-    target = config_dir / "projects" / source.parent.name / source.name
+    target = own_folder(own_folder(config_dir / "projects") / source.parent.name) / source.name
     if not target.exists():
-        target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         # Replaced in one step: Claude would resume half a copy, and later starts would keep it.
         partial = target.with_name(f"{target.name}.tmp")
+        partial.unlink(missing_ok=True)
         shutil.copy2(source, partial)
         os.replace(partial, target)
 

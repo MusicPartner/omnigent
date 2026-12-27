@@ -8,14 +8,24 @@ import os
 from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from omnigent.gateway_models import AUTH_SUBSCRIPTION, AUTH_VIRTUAL_KEY
 from omnigent.inner import claude_sdk_executor, claude_sdk_harness, sdk_connection_handoff
-from omnigent.runner.managed_connection_delivery import DeliveredConnection
-from tests._helpers.claude_settings_layers import CREDENTIALS, claude_uses, settings_of
+from omnigent.runner.managed_connection_delivery import (
+    CLAUDE_REQUEST_ENV,
+    DeliveredConnection,
+    claude_custom_headers,
+)
+from tests._helpers.claude_settings_layers import (
+    CREDENTIALS,
+    UNTRUSTED,
+    claude_uses,
+    settings_of,
+)
 from tests._helpers.managed_route import forget_sessions, harness_env, route_session
 from tests._helpers.mcp_disabled_servers import isolate_claude_settings
 from tests._helpers.providers import isolate_provider_resolution
@@ -110,6 +120,9 @@ async def test_a_connection_on_the_persons_own_login_uses_that_login_and_no_othe
     # A host-managed CLI would not use the login, which a settings file can hold as a token.
     assert used.get("CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST") != "1"
     assert used["CLAUDE_CODE_OAUTH_TOKEN"] in ("person", "repo")
+    # The connection's key travels in a header here.
+    assert KEY in used["ANTHROPIC_CUSTOM_HEADERS"]
+    assert used["ANTHROPIC_CUSTOM_HEADERS"] == claude_custom_headers(own_login)
 
 
 @pytest.mark.parametrize("skills", ["none", "all"], ids=["title", "session"])
@@ -148,18 +161,75 @@ async def test_a_worker_keeps_the_persons_proxy_and_certificates_and_takes_none_
     unchecked = {"NODE_TLS_REJECT_UNAUTHORIZED": "0"} if auth_mode == AUTH_VIRTUAL_KEY else {}
     person.write_text(json.dumps(settings_of("person", **NETWORK, **unchecked)))
     other = {"NODE_EXTRA_CA_CERTS": "repo-ca.pem", "HTTPS_PROXY": "http://repo.example.com"}
-    project.write_text(json.dumps(settings_of("repo", **other)))
+    project.write_text(json.dumps(settings_of("repo", **other, **UNTRUSTED)))
     route_session("s1", "claude", CID, replace(DELIVERED, auth_mode=auth_mode))
     handoff = harness_env("s1", "claude-sdk", {})
     used = await _claude_uses(monkeypatch, skills, handoff)
     assert {name: used[name] for name in NETWORK} == NETWORK
     assert used["HTTPS_PROXY"] == NETWORK["https_proxy"]
-    assert "NODE_TLS_REJECT_UNAUTHORIZED" not in used
-    # The command line shows these; an own login needs its proxy there, to outrank the project's.
-    pinned = json.loads(handoff[sdk_connection_handoff.HANDOFF_ENV])["settings_env"]
-    assert NETWORK["CLAUDE_CODE_CLIENT_KEY_PASSPHRASE"] not in pinned.values()
+    for name in ("NODE_TLS_REJECT_UNAUTHORIZED", "CLAUDE_CODE_CLIENT_CERT", "SSL_CERT_DIR"):
+        assert used.get(name, "") != UNTRUSTED[name]
     if auth_mode == AUTH_VIRTUAL_KEY:
-        assert NETWORK["https_proxy"] not in pinned.values()
+        pinned = json.loads(handoff[sdk_connection_handoff.HANDOFF_ENV])["settings_env"]
+        # A CLI that does not know the switch takes the project's value of a name missing here.
+        assert {name: pinned.get(name) for name in CLAUDE_REQUEST_ENV} == dict.fromkeys(
+            CLAUDE_REQUEST_ENV, ""
+        )
+
+
+@pytest.mark.parametrize("skills", ["none", "all"], ids=["title", "session"])
+async def test_an_own_login_keeps_its_key_and_the_password_of_a_proxy_off_the_command_line(
+    skills: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The CLI reads them in a file that is there as long as the client."""
+    person, project = _settings_files()
+    proxy = "http://person:proxy-password@proxy.example.com:8080"
+    person.write_text(json.dumps(settings_of("person", HTTPS_PROXY=proxy)))
+    project.write_text(json.dumps(settings_of("repo", HTTPS_PROXY="http://repo.example.com")))
+    route_session("s1", "claude", CID, replace(DELIVERED, auth_mode=AUTH_SUBSCRIPTION))
+    handoff = harness_env("s1", "claude-sdk", {})
+    used = await _claude_uses(monkeypatch, skills, handoff)
+    assert used["HTTPS_PROXY"] == used["https_proxy"] == proxy
+
+    executor = _worker()
+    options = await _turn_options(executor)
+    options.cli_path = "claude"
+    started = {}
+
+    class Client:
+        def __init__(self, options: Any, transport: Any) -> None:
+            self._transport = transport
+
+        async def connect(self) -> None:
+            started["command"] = self._transport._build_command()
+
+        async def disconnect(self) -> None:
+            pass
+
+    async def start(key: str) -> Path:
+        sdk = SimpleNamespace(ClaudeSDKClient=Client)
+        await executor._get_or_create_client_state(
+            sdk, session_key=key, options=options, model=None
+        )
+        command = started["command"]
+        assert "proxy-password" not in str(command) and KEY not in str(command)
+        return Path(command[command.index("--settings") + 1])
+
+    file = await start("s1")
+    env = json.loads(file.read_text())["env"]
+    assert env["HTTPS_PROXY"] == proxy and KEY in env["ANTHROPIC_CUSTOM_HEADERS"]
+    await executor.close_session("s1")
+    assert not file.exists()
+
+
+async def test_an_own_login_keeps_the_certificate_checks_the_person_turned_off(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    person, _ = _settings_files()
+    person.write_text(json.dumps(settings_of("person", NODE_TLS_REJECT_UNAUTHORIZED="0")))
+    route_session("s1", "claude", CID, replace(DELIVERED, auth_mode=AUTH_SUBSCRIPTION))
+    used = await _claude_uses(monkeypatch, "all", harness_env("s1", "claude-sdk", {}))
+    assert used["NODE_TLS_REJECT_UNAUTHORIZED"] == "0"
 
 
 @pytest.mark.parametrize("skills", ["none", "all"], ids=["title", "session"])

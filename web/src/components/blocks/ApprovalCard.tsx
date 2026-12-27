@@ -697,7 +697,8 @@ export function ApprovalCard({
   const formattedPreview =
     isAskUserQuestion ||
     isExitPlanMode ||
-    isMultiChoice ||
+    // An agent's own choices about a tool call still need the call to decide on.
+    (isMultiChoice && !policyName.endsWith("_sdk_permission")) ||
     isSchemaForm ||
     isCodexCommandApproval ||
     fileEditDiff !== null

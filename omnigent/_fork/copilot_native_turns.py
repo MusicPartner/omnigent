@@ -21,7 +21,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from omnigent._fork.copilot_native_attachments import with_earlier_files
-from omnigent._fork.copilot_native_launch import HARNESS, current_launch, replace_capabilities
+from omnigent._fork.copilot_native_launch import (
+    HARNESS,
+    _not_supported,
+    current_launch,
+    replace_capabilities,
+)
 from omnigent._fork.copilot_native_pane import _last_stop, _stop_before_wait, _stoppable
 from omnigent._fork.copilot_native_state import _read_bytes, _records
 from omnigent._fork.patches import Patch, register
@@ -317,15 +322,27 @@ def _launch_config(original: Callable[..., Any], module: Any) -> Callable[..., A
         from omnigent.harnesses.copilot_native.main import copilot_model_effort_args
         from omnigent.harnesses.cursor_native.bridge import write_fork_preamble
 
+        launching = current_launch.get(None)
+        # The steps before this one checked the arguments that the session had then.
+        if launching is not None and config.terminal_launch_args != module._factory_launch_args(
+            launching.session, harness
+        ):
+            raise _not_supported(
+                "GitHub Copilot was not started, because the session's arguments changed "
+                "meanwhile. Start the session again."
+            )
+        own_id = bridge.copilot_session_id_for_conversation(session_id)
+        if config.external_session_id not in (None, own_id):
+            raise _not_supported(
+                "GitHub Copilot was not started, because this session names a Copilot "
+                "conversation that is not its own. Start a new session."
+            )
         bridge_dir = bridge.bridge_dir_for_session_id(session_id)
-        events_file = bridge.copilot_events_file(
-            config.external_session_id or bridge.copilot_session_id_for_conversation(session_id)
-        )
+        events_file = bridge.copilot_events_file(own_id)
         pick = config.model_override or ""
         # Empty when a launch argument names another model.
         args = config.terminal_launch_args or []
         from_pick = copilot_model_effort_args(args, model=pick, reasoning_effort=None)
-        launching = current_launch.get(None)
         route = launching.route if launching is not None else None
         launched, offered = pick if from_pick else "", None
         if route is not None:

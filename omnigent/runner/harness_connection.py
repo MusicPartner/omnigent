@@ -58,6 +58,7 @@ from omnigent.project_connections import (
     without_enforced_connection,
 )
 from omnigent.runner.managed_connection_delivery import (
+    CLAUDE_REQUEST_ENV,
     NETWORK_REDIRECT_ENV,
     ConnectionKeyMissingError,
     DeliveredConnection,
@@ -287,20 +288,15 @@ def _sdk_handoff(
     offered = models_for_family(delivered.models, family)
     if family == "claude":
         model = claude_model_for(delivered, requested)
-        # The key stays out of the argv-visible settings. A virtual-key connection pins its
-        # attribution headers there; a subscription's passthrough key travels in the environment.
+        # A settings file's ``env`` replaces the process environment, the connection's key too.
         pinned = claude_settings_env(delivered)
         env = claude_env(delivered)
-        # A settings file's ``env`` replaces the process environment, the connection's key too.
-        if delivered.subscription:
-            pinned.pop("ANTHROPIC_CUSTOM_HEADERS", None)
-            pinned |= {"ANTHROPIC_AUTH_TOKEN": "", "ANTHROPIC_API_KEY": ""}
-        else:
-            # Claude Code then takes these from its process environment only, so they need not
-            # show on the command line, where a proxy address can hold a password.
+        if not delivered.subscription:
+            # Claude Code then takes these from its process environment only. The empty values
+            # are for a version that does not know the switch.
+            pinned |= dict.fromkeys(CLAUDE_REQUEST_ENV, "")
+            del pinned["ANTHROPIC_AUTH_TOKEN"]
             env = {**person_claude_env(delivered), **env, CLAUDE_PROVIDER_MANAGED_ENV: "1"}
-            for name in NETWORK_REDIRECT_ENV:
-                pinned.pop(name)
         handoff = handoff_env("claude", env, settings_env=pinned, models=offered)
     else:
         entry = codex_model_entry(delivered, requested)

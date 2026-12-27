@@ -13,9 +13,11 @@ from unittest.mock import AsyncMock
 import pytest
 
 from omnigent._fork import launch_notes
+from omnigent._fork.omnigent_server_names import codex_server_could_offer
 from omnigent.harnesses.claude_native import bridge, caller_settings
 from omnigent.harnesses.codex_native import app_server
 from omnigent.harnesses.codex_native.app_server import CodexNativeAppServer
+from omnigent.harnesses.codex_native.bridge import codex_home_for_bridge_dir
 from omnigent.mcp_disabled_servers import _codex_cli_overrides
 from omnigent.runner import native
 from omnigent.runner.native import orchestration
@@ -89,6 +91,21 @@ async def test_codex_starts_without_the_servers_that_look_like_omnigents(
 
     assert config.read_text() == before
     assert "omnigent__github" in caplog.text and "Rename the server" in caplog.text
+
+
+def test_a_server_counts_after_its_entry_is_taken_out_again(
+    codex: CodexNativeAppServer, tmp_path: Path
+) -> None:
+    """Codex keeps it running."""
+    bridge_dir = tmp_path / "bridge"
+    home = codex_home_for_bridge_dir(bridge_dir)
+    home.mkdir(parents=True)
+    tool = "mcp__omnigent__github__list"
+    assert not codex_server_could_offer(tool, bridge_dir)
+    (home / "config.toml").write_text('[mcp_servers.omnigent__github]\ncommand = "x"\n')
+    assert codex_server_could_offer(tool, bridge_dir)
+    (home / "config.toml").write_text("")
+    assert codex_server_could_offer(tool, bridge_dir)
 
 
 @pytest.mark.parametrize("terminal", [True, False])

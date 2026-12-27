@@ -23,7 +23,7 @@ from pathlib import Path, PureWindowsPath
 
 from omnigent._platform import IS_WINDOWS
 from omnigent.inner import terminal as terminal_module
-from omnigent.inner.claude_windows import prefer_native_claude_exe
+from omnigent.inner.claude_windows import claude_terminal_program
 from omnigent.inner.datamodel import OSEnvSpec, TerminalEnvSpec
 from omnigent.inner.os_env import OSEnvironment, create_os_environment
 from omnigent.inner.sandbox import SandboxPolicy, resolve_sandbox, with_additional_read_roots
@@ -321,7 +321,7 @@ class PsmuxTerminalInstance(TerminalInstance):
             sandbox_policy=self.pane_env_policy,
         )
 
-        executable = prefer_native_claude_exe(shutil.which(self.command) or self.command)
+        executable = claude_terminal_program(self.command)
         command_args = self._wrap_program_status([executable, *self.args])
         wrapper_unset = psmux_launch_env_unset(self.env_unset, env)
         if wrapper_unset:

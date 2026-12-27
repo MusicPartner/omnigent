@@ -415,10 +415,11 @@ def test_a_virtual_key_claude_sdk_session_pins_its_attribution_headers() -> None
     assert "omnigent-project:p1" in taken.settings_env["ANTHROPIC_CUSTOM_HEADERS"]
 
 
-def test_a_subscription_claude_sdk_session_keeps_the_passthrough_key_out_of_settings() -> None:
+def test_a_subscription_claude_sdk_session_pins_its_passthrough_key_with_the_headers() -> None:
     taken = _claude_sdk_handoff(subscription=True)
-    assert "ANTHROPIC_CUSTOM_HEADERS" not in taken.settings_env
-    assert "x-archestra-virtual-key" in taken.env["ANTHROPIC_CUSTOM_HEADERS"].lower()
+    pinned = taken.settings_env["ANTHROPIC_CUSTOM_HEADERS"]
+    assert pinned == taken.env["ANTHROPIC_CUSTOM_HEADERS"]
+    assert "x-archestra-virtual-key" in pinned.lower() and "omnigent-project:p1" in pinned
 
 
 def test_an_acp_agent_does_not_inherit_the_connection_handoff(
