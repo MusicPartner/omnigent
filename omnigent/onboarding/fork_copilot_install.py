@@ -42,6 +42,8 @@ if TYPE_CHECKING:
 COPILOT_SDK_KEY = "copilot"
 COPILOT_CLI_SLUG = COPILOT_CLI.slug
 COPILOT_CLI_KEY = f"acp:{COPILOT_CLI_SLUG}"
+# Not a harness id: web/src/lib/forkCopilotByHand.ts reads it from the readiness map.
+_INSTALL_BY_HAND_KEY = f"install-by-hand:{COPILOT_CLI_SLUG}"
 
 _COPILOT_CLI_BINARY = COPILOT_CLI.program
 _COPILOT_CLI_WINGET_ID = "GitHub.Copilot"
@@ -181,6 +183,10 @@ def fork_readiness(harnesses: dict[str, Any]) -> dict[str, Any]:
         harnesses = {**harnesses, COPILOT_CLI_KEY: ready}
         if ready is True and "acp" in harnesses:
             harnesses["acp"] = True
+    # The web reads this as: no install or update button here. A host that omits the
+    # agent says the same, so only one that reports it needs to say so.
+    if not _platform.IS_WINDOWS and COPILOT_CLI_KEY in harnesses:
+        harnesses = {**harnesses, _INSTALL_BY_HAND_KEY: False}
     if harnesses.get(COPILOT_SDK_KEY) is True and not copilot_sdk_is_installed():
         harnesses = {**harnesses, COPILOT_SDK_KEY: HARNESS_BINARY_MISSING}
     return harnesses

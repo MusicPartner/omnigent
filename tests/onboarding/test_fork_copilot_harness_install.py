@@ -193,7 +193,12 @@ def test_another_host_reports_the_cli_only_when_it_has_it(
     assert leaf.fork_readiness({"claude": True}) == {"claude": True}
     assert acp_auth.acp_file_mentions_map({}) == {}
     _cli(monkeypatch, _installed_cli(tmp_path))
-    assert leaf.fork_readiness({"claude": True}) == {"claude": True, "acp:copilot-cli": True}
+    # The web offers no install or update here: this host cannot run one.
+    assert leaf.fork_readiness({"claude": True}) == {
+        "claude": True,
+        "acp:copilot-cli": True,
+        "install-by-hand:copilot-cli": False,
+    }
 
 
 def test_the_built_in_agent_starts_the_installed_cli(

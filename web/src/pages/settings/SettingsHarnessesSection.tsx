@@ -79,6 +79,7 @@ import { type SettingsControlProps, settingsControlProps } from "./search/settin
 import * as Details from "./ForkHarnessDetails";
 import * as Rows from "./ForkHarnessRows";
 import { copilotCardLabel, isCopilotAccountHarness } from "@/lib/forkCopilotAccount";
+import { byHandLine } from "@/lib/forkCopilotByHand";
 import type { HarnessRow as HarnessEntry } from "@/lib/harnessRows";
 
 // The harness catalog, derived from the shared native-agent registry so this
@@ -693,7 +694,7 @@ function HarnessCard({
           </Button>
         )}
         {/* The fix dialog falls back to manual setup steps when one-click install isn't available. */}
-        {status.needsSetup && canFix && mode === "install" && (
+        {status.needsSetup && canFix && mode === "install" && !byHandLine(entry.harness, host) && (
           <SetupButton entry={entry} onSetup={() => onFix("install")} />
         )}
       </div>
@@ -987,6 +988,8 @@ function HarnessWarning({
   installable: boolean;
   onFix: (mode: HarnessFixMode) => void;
 }) {
+  // The page's status line already says what to do there.
+  if (byHandLine(entry.harness, host)) return null;
   const copy =
     reason === "cli-unresponsive"
       ? `${entry.name}’s CLI on ${host.name} didn’t respond to a version check. New sessions still try to start it; run it on that machine and finish any setup prompt it shows.`

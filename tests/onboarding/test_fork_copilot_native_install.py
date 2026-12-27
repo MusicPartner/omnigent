@@ -264,6 +264,29 @@ def test_the_host_the_card_and_the_update_button_give_the_start_s_advice(
 
 
 @pytest.mark.parametrize(
+    ("found", "shown"),
+    [("1.0.81", "1.0.81"), (None, None), ("1.0.125", "1.0.129")],
+    ids=["refused", "refused-and-unread", "runs"],
+)
+def test_a_refused_terminal_s_version_is_the_one_shown(
+    monkeypatch: pytest.MonkeyPatch, found: str | None, shown: str | None
+) -> None:
+    """Copilot prints its newest download, which the terminal does not start."""
+    _resolve_to(monkeypatch, "/opt/copilot")
+    _program_answers(monkeypatch, _named(found) if found else "not Copilot")
+    start = SimpleNamespace(state=True, reason=None, program="/opt/copilot")
+    monkeypatch.setattr(harness_report, "acp_start", lambda _key: start)
+    monkeypatch.setattr(harness_report, "starts_another_program", lambda _program: False)
+    monkeypatch.setattr(
+        harness_report, "_program_version", lambda _spec, _program: (True, "1.0.129")
+    )
+
+    row = harness_report._probe_harness(cli.COPILOT_CLI_KEY, cli.copilot_cli_install_spec())
+
+    assert row.installed_version == shown
+
+
+@pytest.mark.parametrize(
     ("terminal", "path", "expected"),
     [
         (True, None, "binary-missing"),

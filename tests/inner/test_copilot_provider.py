@@ -177,8 +177,8 @@ async def test_a_routed_copilot_sdk_session_runs_on_the_provider(
     _ = [event async for event in executor.run_turn([_user("hi", "conv1")], [], "", config)]
     (kwargs,) = routed_sdk_creates
     assert kwargs["model"] == f"omnigent/{selected}"
-    (named,) = kwargs["inference"]["providers"]
-    (model,) = kwargs["inference"]["models"]
+    # The session's own come first; this connection's models span both APIs.
+    named, model = kwargs["inference"]["providers"][0], kwargs["inference"]["models"][0]
     assert model["wire_model"] == selected
     assert named["wire_api"] == wire
     if vision:
@@ -202,8 +202,9 @@ async def test_a_copilot_sdk_session_keeps_its_provider_after_a_failed_turn(
     # The worker builds a new executor after an error; the handoff left the environment.
     _ = [e async for e in build().run_turn([_user("hi", "conv1")], [], "", ExecutorConfig())]
     (kwargs,) = routed_sdk_creates
-    (named,) = kwargs["inference"]["providers"]
-    assert (named["base_url"], named["api_key"]) == (BASE_URL, KEY)
+    for named in kwargs["inference"]["providers"]:
+        assert (named["base_url"], named["api_key"]) == (BASE_URL, KEY)
+    assert kwargs["inference"]["providers"]
 
 
 async def test_an_unrouted_copilot_sdk_session_has_no_provider(
@@ -276,7 +277,7 @@ async def test_a_managed_provider_wins_over_a_gateway_in_the_executor(
     _ = [event async for event in executor.run_turn([_user("hi", "conv1")], [], "")]
     (kwargs,) = routed_sdk_creates
     assert minted == []
-    (named,) = kwargs["inference"]["providers"]
+    named = kwargs["inference"]["providers"][0]
     assert named["base_url"] == BASE_URL
     assert kwargs["model"] == "omnigent/claude-haiku-4.5"
 

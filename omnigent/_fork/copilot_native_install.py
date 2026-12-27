@@ -92,12 +92,14 @@ def _report_row(original: Any, _module: Any) -> Any:
         row = original(key, spec)
         if key != COPILOT_CLI_KEY or row.cannot_start:
             return row
-        advice = leaf.installed_update_advice()
-        if advice is None:
+        refusal = leaf.installed_refusal()
+        if refusal is None:
             return row
+        version, advice = refusal
         # The cards of both agents of this program show the row, so it names the one it is about.
         reason = f"the GitHub Copilot terminal, because {advice}."
-        return dataclasses.replace(row, cannot_start=reason)
+        # The row's own version is the newest download, which the terminal does not start.
+        return dataclasses.replace(row, cannot_start=reason, installed_version=version)
 
     return _probe_harness
 
