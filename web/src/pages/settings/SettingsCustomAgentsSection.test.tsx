@@ -31,7 +31,7 @@ vi.mock("@/lib/agentLabels", () => ({
   capitalizeAgentName: (name: string) => name.charAt(0).toUpperCase() + name.slice(1),
   useAcpHarnessIds: () => new Set(["jcode"]),
   useHarnessLabels: () => ({ "claude-sdk": "Claude SDK" }),
-  useBrainHarnessLabels: () => ({ "claude-sdk": "Claude SDK" }),
+  useBrainHarnessLabels: () => ({ "claude-sdk": "Claude SDK", copilot: "GitHub Copilot" }),
 }));
 vi.mock("@/lib/identity", () => ({ authenticatedFetch: vi.fn() }));
 vi.mock("@/lib/agentBundle", () => ({ buildAgentBundle: vi.fn() }));
@@ -446,6 +446,20 @@ async function openEditor() {
 }
 
 describe("editing custom agents", () => {
+  it("names a terminal harness in the list and the editor, never by its id", async () => {
+    users = [{ ...agent("a1", "research"), harness: "copilot-native" }];
+    mount();
+    expect(await screen.findByRole("cell", { name: "GitHub Copilot" })).toBeVisible();
+    cleanup();
+
+    mount("/settings/custom-agents/a1");
+    const harness = await screen.findByRole("combobox", { name: "Harness" });
+    expect([...harness.querySelectorAll("option")].map((option) => option.textContent)).toEqual([
+      "GitHub Copilot",
+      "Claude SDK",
+      "GitHub Copilot (SDK)",
+    ]);
+  });
   it("renders the create page from its Settings catalog entry, and keeps its names", async () => {
     vi.mocked(authenticatedFetch).mockImplementation(async (input) => {
       const url = new URL(String(input), "http://localhost");

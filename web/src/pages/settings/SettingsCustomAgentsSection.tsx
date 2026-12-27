@@ -7,6 +7,7 @@ import { customAgentsSettingsEnabled } from "@/lib/capabilities";
 import { capitalizeAgentName, useAcpHarnessIds, useHarnessLabels } from "@/lib/agentLabels";
 import { nativeCodingAgentForAgentName } from "@/lib/nativeCodingAgents";
 import { isAcpHarnessAgent } from "@/lib/agentGrouping";
+import { agentHarnessName } from "@/lib/harnessRows";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -159,7 +160,7 @@ export function SettingsCustomAgentsSection() {
             agent={detail.data}
             owned={detail.data.user_owned}
             editable={info.agent_config_edit === true}
-            harness={labels[detail.data.harness ?? ""] ?? detail.data.harness ?? "Unknown"}
+            harness={agentHarnessName(detail.data.harness ?? "", labels) || "Unknown"}
             onDeleted={() => navigate(BASE)}
           />
         ) : (
@@ -295,7 +296,7 @@ export function SettingsCustomAgentsSection() {
                       </Link>
                     </td>
                     <td className="whitespace-nowrap p-2">
-                      {labels[agent.harness ?? ""] ?? agent.harness ?? "Unknown"}
+                      {agentHarnessName(agent.harness ?? "", labels) || "Unknown"}
                     </td>
                     <td className="whitespace-nowrap p-2">{date(agent.created_at)}</td>
                     <td className="whitespace-nowrap p-2">{date(agent.updated_at)}</td>
