@@ -6,7 +6,7 @@ Omnigent's, which the hook spares. The program's own switch leaves the server ou
 session; no file of the person or the project changes. The name ``omnigent`` itself needs no
 switch: Omnigent's own server takes its place.
 
-A start cannot see every server of Codex: a plugin or, before 0.180, a sub-agent's file
+A start cannot see every server of Codex: a plugin or, before 0.149, a sub-agent's file
 brings one along, a file can change later, and a company's file can force one on. So the
 relay looks again when Codex's hook asks about one of Omnigent's tools.
 """
@@ -132,6 +132,7 @@ def _codex_servers(bridge_dir: Path) -> Iterator[str]:
             elsewhere = content.get("mcpServers") if isinstance(content, dict) else None
             if isinstance(elsewhere, str) and (plugin / elsewhere) not in paths:
                 paths.append(plugin / elsewhere)
+    # Codex 0.137 to 0.148 starts the servers of a sub-agent's file; later ones ignore them.
     for folder in (home, *(parent / ".codex" for parent in (cwd, *cwd.parents))):
         for path in folder.glob("agents/**/*.toml"):
             servers = switches._read_codex_config(path, []).get("mcp_servers")
@@ -141,7 +142,9 @@ def _codex_servers(bridge_dir: Path) -> Iterator[str]:
 def codex_server_could_offer(tool: str, bridge_dir: Path) -> bool:
     """Whether a server other than Omnigent's could give a tool the full name *tool*.
 
-    A server that the launch left out counts too: at worst Omnigent's tool is judged twice.
+    A server that the launch left out counts too. Omnigent's tool is then judged twice, the
+    first time by its full name: an allowlist with only ``github__*`` refuses it until the
+    server is renamed.
     """
     try:
         return any(
