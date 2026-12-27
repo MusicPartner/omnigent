@@ -39,12 +39,14 @@ class _Turn:
     :param response_id: Names the open turn on all its status edges; ``""`` between turns.
     :param answered: Whether this model call answered, so its ``turn_end`` is final; ``None``
         before its first message.
+    :param said: Whether the person's last message got text back.
     :param open_calls: Tool calls without a result record.
     :param tail: The last bytes read, to notice that the file was cut.
     """
 
     response_id: str = ""
     answered: bool | None = None
+    said: bool = False
     open_calls: tuple[str, ...] = ()
     tail: bytes = b""
 
@@ -159,12 +161,29 @@ def _follow(
         if not turn.response_id:
             turn.response_id = f"copilot:{uuid}"
             post = [module._TerminalStatus(uuid, "running", None, turn.response_id)]
+    elif kind == "user.message" and data.get("source") != "memory":
+        turn.said = False
     elif kind == "assistant.message":
+        turn.said = turn.said or bool(data.get("content"))
         # One answer can come as several messages, and any of them can ask for a tool.
         turn.answered = turn.answered is not False and not data.get("toolRequests")
     elif kind == "session.task_complete":
         # Autopilot answers with a tool call and writes no message after it.
         turn.answered = True
+        summary = data.get("summary")
+        if not turn.said and isinstance(summary, str) and summary.strip():
+            turn.said = True
+            item = module._MirrorItem(
+                uuid=uuid,
+                item_type="message",
+                item_data={
+                    "role": "assistant",
+                    "agent": agent,
+                    "content": [{"type": "output_text", "text": summary.strip()}],
+                },
+                response_id=turn.response_id or f"copilot:{uuid}",
+            )
+            post = [item]
     elif kind == "tool.execution_start" and isinstance(call_id, str):
         turn.open_calls += (call_id,)
     elif kind == "tool.execution_complete":

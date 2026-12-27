@@ -295,6 +295,14 @@ def test_a_mode_copilot_does_not_confirm_is_refused(
         native_modes.confirm_modes("socket", "main", Modes("assisted"))
 
 
+def test_a_terminal_too_low_for_the_status_line_says_so(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(native_modes, "_CONFIRM_S", 0.1)
+    # Queued messages have pushed the end of the composer and the status line off the screen.
+    _Screen(monkeypatch, f"╻{'▄' * 40}\n┃\n")
+    with pytest.raises(OmnigentError, match="too low to show the permission mode"):
+        native_modes.confirm_modes("socket", "main", Modes("assisted"))
+
+
 def test_the_last_recorded_mode_counts_and_text_that_looks_like_one_does_not(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -522,7 +522,32 @@ _SHAPES = {
             ("session.task_complete", {"summary": "done", "success": True}),
             _TURN_END,
         ],
-        [("call", "task_complete"), ("output", "task_complete", "done"), "idle"],
+        [
+            ("call", "task_complete"),
+            ("output", "task_complete", "done"),
+            ("assistant", "done"),
+            "idle",
+        ],
+    ),
+    # Copilot goes on by itself after its answer, so the summary would be a second one.
+    "autopilot after an answer": (
+        [
+            _says("here it is"),
+            _TURN_END,
+            _TURN_START,
+            _says("", "task_complete"),
+            *_runs("task_complete"),
+            ("session.task_complete", {"summary": "done", "success": True}),
+            _TURN_END,
+        ],
+        [
+            ("assistant", "here it is"),
+            "idle",
+            ("running", "copilot:go-4"),
+            ("call", "task_complete"),
+            ("output", "task_complete", "done"),
+            ("idle", "copilot:go-4"),
+        ],
     ),
     "one answer in several messages": (
         [

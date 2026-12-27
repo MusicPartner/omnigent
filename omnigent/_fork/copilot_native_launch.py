@@ -99,7 +99,8 @@ async def _refuse_what_would_be_ignored(
     if os_env.sandbox is not None and os_env.sandbox.type in _SPAWN_WRAP_BACKENDS:
         raise _not_supported(
             f"The GitHub Copilot terminal cannot run in the {os_env.sandbox.type} sandbox. Turn "
-            "the sandbox off in the agent or choose another agent."
+            "the sandbox off in the agent, lift a policy that forces it (enforce_sandbox), or "
+            "choose another agent."
         )
 
 
