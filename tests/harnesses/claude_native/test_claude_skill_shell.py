@@ -360,6 +360,23 @@ def test_the_host_starts_no_claude_code_older_than_the_minimum(
 
 
 @pytest.mark.parametrize(
+    ("version", "found"), [("2.1.300", "2.1.300"), (None, "of an unreadable version")]
+)
+@pytest.mark.usefixtures("claude_on_the_host")
+def test_a_sub_agents_refusal_names_both_versions_and_the_update(
+    claude_version: dict[str, str | None], version: str | None, found: str
+) -> None:
+    claude_version["version"] = version
+    spec = harness_install.missing_harness_cli("claude-native")
+    assert spec is not None
+    # ``sys_session_send`` quotes the hint only when there is no npm package.
+    assert spec.package is None
+    assert spec.install_hint == (
+        f"`claude update`. Found Claude Code {found}, needed is 2.1.332 or newer"
+    )
+
+
+@pytest.mark.parametrize(
     ("choice", "updates", "continues"),
     [(0, True, True), (0, False, True), (1, True, True), (-1, True, False)],
     ids=["update", "update-fails", "decline", "escape"],

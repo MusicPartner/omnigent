@@ -10,7 +10,7 @@ import pytest
 
 from omnigent._fork import patches
 from omnigent._fork.copilot_modes import MODE_COMMANDS
-from omnigent._fork.subagent_shell_text import as_text
+from omnigent._fork.subagent_shell_text import as_text, for_terminal
 from omnigent.entities import ScheduledTask
 from omnigent.harnesses.claude_native.bridge import _paste_payload_bytes
 from omnigent.runner import subagent_work
@@ -69,8 +69,79 @@ def test_other_text_is_unchanged(text: str) -> None:
     assert as_text(text) == text
 
 
-async def _sent(tool_name: str, arguments: dict[str, object], path: str) -> dict[str, object]:
-    """The JSON body that *tool_name* posts to the server path ending in *path*."""
+_TERMINALS = ("claude-native", "copilot-native")
+_SKILLS = {"my-skill", "yo", "resume"}
+
+
+@pytest.mark.parametrize("harness", [*_TERMINALS, None])
+@pytest.mark.parametrize(
+    "text",
+    [
+        # GitHub Copilot takes each of these as the nearest command, Claude Code some of them.
+        *("/y", "/yo", "/al", "/yloo", "/tmp", "/compct", "/logou", "/perm"),
+        *("/resume", "/experimental", "/collect-debug-logs", "/skills", "/resume x"),
+        *("/yolo", "/unknown", "/unknown with words", "/y/", "/yolo,", " \n/y"),
+        *("/Compact", "/compact\u200b", "\ufeff/compact", "\uff0fcompact", "!whoami"),
+        *("/My-Skill", "/my-skil"),
+    ],
+)
+def test_a_terminal_gets_only_exact_harmless_commands_and_skills(
+    harness: str | None, text: str
+) -> None:
+    assert for_terminal(text, harness, _SKILLS) == _PREFIX + text
+
+
+@pytest.mark.parametrize("harness", [*_TERMINALS, None])
+@pytest.mark.parametrize(
+    "text",
+    [
+        *("/compact", "/compact keep the plan", "/clear", "/context", "/init", "/review"),
+        *(
+            "/my-skill now",
+            "/usr/bin/env is missing",
+            "review this",
+            "Run /yolo yourself",
+            "/",
+            "",
+        ),
+    ],
+)
+def test_a_terminal_gets_the_rest_unchanged(harness: str | None, text: str) -> None:
+    assert for_terminal(text, harness, _SKILLS) == text
+
+
+def test_goal_is_harmless_only_in_claude_code() -> None:
+    assert for_terminal("/goal ship it", "claude-native", set()) == "/goal ship it"
+    assert for_terminal("/goal ship it", "copilot-native", set()) == _PREFIX + "/goal ship it"
+
+
+def test_a_lone_skill_name_cannot_be_corrected_by_copilot() -> None:
+    """Copilot may not have loaded the skill yet, and corrects only a lone word."""
+    assert for_terminal("/my-skill", "claude-native", _SKILLS) == "/my-skill"
+    for harness in ("copilot-native", None):
+        assert for_terminal("/my-skill\n", harness, _SKILLS) == "/my-skill (no arguments)"
+
+
+@pytest.mark.parametrize("harness", ["codex-native", "claude-sdk", "acp:copilot-cli"])
+def test_a_harness_that_corrects_nothing_gets_other_commands_unchanged(harness: str) -> None:
+    for text in ("/unknown", "/y", "/plan", "/my-skill"):
+        assert for_terminal(text, harness, set()) == text
+    assert for_terminal("/yolo", harness, set()) == _PREFIX + "/yolo"
+
+
+async def _sent(
+    tool_name: str,
+    arguments: dict[str, object],
+    path: str,
+    *,
+    harness: str | None = None,
+    skills: tuple[str, ...] | None = None,
+) -> dict[str, object]:
+    """The JSON body that *tool_name* posts to the server path ending in *path*.
+
+    :param harness: The harness of the sessions, or ``None`` when the server names none.
+    :param skills: The skills of the sessions, or ``None`` when the server cannot list them.
+    """
     patches.install()
     bodies: list[dict[str, object]] = []
 
@@ -78,7 +149,12 @@ async def _sent(tool_name: str, arguments: dict[str, object], path: str) -> dict
         if request.method in ("POST", "PATCH") and request.url.path.endswith(path):
             bodies.append(json.loads(request.content))
             return httpx.Response(202, json={"queued": True, "id": _CHILD})
+        if request.url.path == "/v1/skills":
+            assert request.url.params["session_id"] in (_CHILD, "parent")
+            listed = [{"name": name, "description": ""} for name in skills or ()]
+            return httpx.Response(503 if skills is None else 200, json={"skills": listed})
         body = {"id": _CHILD, "agent_id": "worker", "parent_session_id": "parent", "title": "t"}
+        body |= {"harness": harness} if harness else {}
         return httpx.Response(201 if request.method == "POST" else 200, json=body)
 
     transport = httpx.MockTransport(handler)
@@ -114,6 +190,64 @@ async def test_a_message_to_a_child_is_text(
     data = body["data"]
     assert isinstance(data, dict)
     assert data["content"] == [{"type": "input_text", "text": _PREFIX + text}]
+
+
+@pytest.mark.parametrize(
+    ("harness", "skills", "text", "sent"),
+    [
+        ("copilot-native", (), "/yloo", _PREFIX + "/yloo"),
+        ("copilot-native", (), "/compact", "/compact"),
+        ("copilot-native", ("triage",), "/triage", "/triage (no arguments)"),
+        ("copilot-native", ("triage",), "/triage 7", "/triage 7"),
+        ("copilot-native", None, "/triage 7", _PREFIX + "/triage 7"),
+        ("claude-native", ("triage",), "/triage", "/triage"),
+        ("claude-native", ("triage",), "/al", _PREFIX + "/al"),
+        ("codex-native", None, "/triage", "/triage"),
+        (None, None, "/triage", _PREFIX + "/triage"),
+    ],
+)
+async def test_the_childs_harness_and_skills_decide(
+    harness: str | None, skills: tuple[str, ...] | None, text: str, sent: str
+) -> None:
+    arguments = {"session_id": _CHILD, "args": text}
+    body = await _sent("sys_session_send", arguments, "/events", harness=harness, skills=skills)
+    data = body["data"]
+    assert isinstance(data, dict)
+    assert data["content"] == [{"type": "input_text", "text": sent}]
+
+
+@pytest.mark.parametrize(
+    ("harness", "agent_id", "prompt", "stored"),
+    [
+        ("copilot-native", "worker", "/yloo", _PREFIX + "/yloo"),
+        ("copilot-native", "worker", "/triage", "/triage (no arguments)"),
+        ("claude-native", "worker", _TRIGGER + "/triage", _TRIGGER + "/triage"),
+        ("codex-native", "worker", "/other", "/other"),
+        # Another agent may run in any terminal.
+        ("codex-native", "other", "/other", _PREFIX + "/other"),
+        ("claude-native", "other", _TRIGGER + "/triage", _TRIGGER + "/triage (no arguments)"),
+    ],
+)
+async def test_a_scheduled_command_follows_the_agent_that_runs_it(
+    harness: str, agent_id: str, prompt: str, stored: str
+) -> None:
+    arguments = {
+        "name": "n",
+        "prompt": prompt,
+        "rrule": "FREQ=DAILY",
+        "agent_id": agent_id,
+        "project_id": None,
+        "permission_mode": None,
+        "timezone": "UTC",
+    }
+    body = await _sent(
+        "sys_scheduled_task_create",
+        arguments,
+        "/v1/scheduled-tasks",
+        harness=harness,
+        skills=("triage",),
+    )
+    assert body["prompt"] == stored
 
 
 @pytest.mark.parametrize(
