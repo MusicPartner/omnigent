@@ -2039,6 +2039,15 @@ _REAL_HOME_SKILL_DIRS = frozenset(
 
 
 @pytest.fixture(autouse=True)
+def _forget_the_last_servers_picker_agents(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Start without the stores of a server that an earlier test of this process built."""
+    picker = sys.modules.get("omnigent.server.fork_picker_agents")
+    if picker is not None:
+        monkeypatch.setattr(picker, "_context", None)
+        monkeypatch.setattr(picker, "_app", None)
+
+
+@pytest.fixture(autouse=True)
 def _hide_real_user_skills(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep the developer's own skills out of discovery.
 
