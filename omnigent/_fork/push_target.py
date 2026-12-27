@@ -171,10 +171,23 @@ def _tag_words(original: Any, _module: Any) -> Any:
         remote, refspecs, flags = parsed
         words = iter(refspecs)
         # Git reads ``tag v1`` as ``refs/tags/v1``.
-        named = [f"refs/tags/{next(words, '')}" if word == "tag" else word for word in words]
+        named = [
+            f"refs/tags/{next(words, '')}"
+            if word == "tag"
+            else re.sub(r"^((?:[^:]*:)?\+?)tags/", r"\1refs/tags/", word)
+            for word in words
+        ]
+        if any(_covers_tags(word.rpartition(":")[2].lstrip("+")) for word in named):
+            flags = flags | {"--tags"}
         return remote, named, flags
 
     return parse
+
+
+def _covers_tags(ref: str) -> bool:
+    """Whether a pattern such as ``refs/*`` also names tags."""
+    start, star, _ = ref.partition("*")
+    return bool(star) and "refs/tags/".startswith(start)
 
 
 register(
@@ -183,7 +196,7 @@ register(
         "_parse_git_push_args",
         _tag_words,
         "432a8a52b5183648",
-        "see that ``git push <remote> tag <name>`` pushes a tag",
+        "see that ``tag <name>``, ``tags/<name>`` and ``refs/*`` push tags",
     )
 )
 register(

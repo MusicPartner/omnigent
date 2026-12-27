@@ -275,6 +275,8 @@ async def test_the_program_that_started_codex_is_gone(terminal: SimpleNamespace)
     assert answer["permissionDecision"] == "deny"
     assert answer["permissionDecisionReason"].startswith(UNAVAILABLE_REASON)
     assert terminal.policies.asked == []
+    # Nothing can stop a tool that has run, and Codex knows no such answer to it.
+    assert await asyncio.to_thread(terminal.call, "Bash", gone, "PostToolUse") is None
 
 
 async def test_a_session_without_a_server_is_registered_as_before(

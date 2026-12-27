@@ -60,9 +60,24 @@ _UNRESOLVED = (
 
 @pytest.mark.parametrize(
     ("refs", "verdict"),
-    [("tag v1", "DENY"), ("b tag v1", "DENY"), ("-d tag v1", "DENY"), ("tags", "ALLOW")],
+    [
+        ("tag v1", "DENY"),
+        ("b tag v1", "DENY"),
+        ("-d tag v1", "DENY"),
+        ("tags/v1", "DENY"),
+        ("b tags/v1", "DENY"),
+        ("HEAD:tags/v1", "DENY"),
+        ("refs/*", "DENY"),
+        ("refs/*:refs/*", "DENY"),
+        ("refs/t*", "DENY"),
+        ("tags", "ALLOW"),
+        ("fix/tags/v1", "ALLOW"),
+        ("refs/heads/*", "ALLOW"),
+        # Every branch may be written here; with ``write_branches`` a person is asked.
+        ("--all", "ALLOW"),
+    ],
 )
-def test_the_word_tag_names_a_tag_to_push(refs: str, verdict: str) -> None:
+def test_each_spelling_of_a_tag_is_a_tag_to_push(refs: str, verdict: str) -> None:
     policy = github_policy(write_repos=["example/allowed"])
     arguments = {"command": f"git push {_ALLOWED} {refs}"}
     result = policy({"type": "tool_call", "data": {"name": "Bash", "arguments": arguments}})

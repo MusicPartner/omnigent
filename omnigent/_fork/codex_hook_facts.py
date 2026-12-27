@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import functools
 import hashlib
+import io
 import json
 import os
 import secrets
@@ -60,7 +61,6 @@ from types import SimpleNamespace
 from typing import Any
 from weakref import WeakValueDictionary
 
-from omnigent._fork.codex_native_outage import UNAVAILABLE_REASON
 from omnigent._fork.patches import Patch, register
 
 _FLAG = "--ask-launcher"
@@ -322,16 +322,16 @@ def _believe_the_launcher(original: Callable[..., int], module: Any) -> Callable
         flag, _, address = argv[-1].partition("=") if argv else ("", "", "")
         if flag != _FLAG:
             return original(argv)
+        event = "PreToolUse"
         try:
+            raw = sys.stdin.read()
+            sys.stdin = io.StringIO(raw)
+            event = json.loads(raw).get("hook_event_name", event)
             return evaluate(argv[:-1], address)
         except Exception as error:  # noqa: BLE001 - Codex runs a call whose hook fails
-            reason = f"{UNAVAILABLE_REASON} Detail: {type(error).__name__}"
-            answer = {
-                "hookEventName": "PreToolUse",
-                "permissionDecision": "deny",
-                "permissionDecisionReason": reason,
-            }
-            sys.stdout.write(json.dumps({"hookSpecificOutput": answer}))
+            # As upstream answers without a verdict: nothing can stop a tool that has run.
+            answer = module.fail_ask_hook_output(event, type(error).__name__)
+            sys.stdout.write(json.dumps(answer) if answer else "")
             return 0
 
     return _main_evaluate_policy

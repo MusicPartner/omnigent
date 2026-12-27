@@ -6,7 +6,10 @@ from pathlib import Path
 
 import pytest
 
-from omnigent.inner import claude_windows
+from omnigent.errors import OmnigentError
+from omnigent.inner import claude_windows, codex_windows
+from omnigent.inner.windows_links import link_entry
+from omnigent.runner.native.orchestration import _native_terminal_start_error_payload
 
 
 @pytest.mark.parametrize("command", [r"C:\bin\claude.exe", "claude", "custom.cmd"])
@@ -21,6 +24,51 @@ def test_resolves_installed_binary_behind_npm_shim(tmp_path: Path, suffix: str) 
     native.parent.mkdir(parents=True)
     native.write_bytes(b"MZnative")
     assert claude_windows.prefer_native_claude_exe(str(shim)) == str(native)
+
+
+def _pnpm_package(tmp_path: Path, name: str) -> Path:
+    """What pnpm 11 installs: a link to the package, and the folder with its neighbours."""
+    link = tmp_path / "global" / "v11" / "1-2" / "node_modules" / name
+    store = tmp_path / "store" / "links" / name / "1.0.0" / "ab" / "node_modules" / name
+    store.mkdir(parents=True)
+    link.parent.mkdir(parents=True)
+    assert link_entry(link, store)
+    (tmp_path / "bin").mkdir()
+    return store
+
+
+def test_finds_the_native_program_of_a_pnpm_install(tmp_path: Path) -> None:
+    store = _pnpm_package(tmp_path, "@anthropic-ai/claude-code")
+    placeholder = store / "bin" / "claude.exe"
+    placeholder.parent.mkdir()
+    placeholder.write_bytes(b"echo not installed")
+    native = store.with_name("claude-code-win32-x64") / "claude.exe"
+    native.parent.mkdir()
+    native.write_bytes(b"MZnative")
+    shim = tmp_path / "bin" / "claude.CMD"
+    target = r"global\v11\1-2\node_modules\@anthropic-ai\claude-code\bin\claude.exe"
+    shim.write_text(f'@SETLOCAL\n@"%~dp0\\..\\{target}"   %*\n', encoding="utf-8")
+    assert Path(claude_windows.prefer_native_claude_exe(str(shim))).samefile(native)
+    # Where pnpm may run the package's own script, the native program is in the package.
+    placeholder.write_bytes(b"MZnative")
+    assert Path(claude_windows.prefer_native_claude_exe(str(shim))).samefile(placeholder)
+
+
+def test_finds_the_native_codex_of_a_pnpm_install(tmp_path: Path) -> None:
+    store = _pnpm_package(tmp_path, "@openai/codex")
+    native = store.with_name("codex-win32-x64") / "vendor" / "x86_64" / "bin" / "codex.exe"
+    native.parent.mkdir(parents=True)
+    native.write_bytes(b"MZnative")
+    shim = tmp_path / "bin" / "codex.CMD"
+    target = r"global\v11\1-2\node_modules\@openai\codex\bin\codex.js"
+    shim.write_text(
+        '@SETLOCAL\n@IF EXIST "%~dp0\\node.exe" (\n'
+        f'  "%~dp0\\node.exe"  "%~dp0\\..\\{target}" %*\n'
+        f') ELSE (\n  node  "%~dp0\\..\\{target}" %*\n)\n',
+        encoding="utf-8",
+    )
+    found = codex_windows.prefer_native_codex_exe(str(shim))
+    assert found and Path(found).samefile(native)
 
 
 @pytest.mark.parametrize("content", [None, b"#!/bin/sh\n", b""])
@@ -58,8 +106,11 @@ def test_a_terminal_never_starts_the_batch_file(
     shim = tmp_path / "claude.cmd"
     shim.write_text("@echo off\n", encoding="utf-8")
     monkeypatch.setattr(claude_windows, "resolve_cli_binary", lambda name: None)
-    with pytest.raises(RuntimeError, match=r"claude\.ai/install\.ps1"):
+    with pytest.raises(OmnigentError) as refused:
         claude_windows.claude_terminal_program(str(shim))
+    shown = _native_terminal_start_error_payload(refused.value, "Claude", session_id="conv_1")
+    assert "irm https://claude.ai/install.ps1 | iex" in shown["message"][:200]
+    assert str(shim) in shown["message"] and "runner log" not in shown["message"]
     monkeypatch.setattr(claude_windows, "resolve_cli_binary", lambda name: r"C:\bin\claude.exe")
     assert claude_windows.claude_terminal_program(str(shim)) == r"C:\bin\claude.exe"
     assert claude_windows.claude_terminal_program("no-such-program.cmd") == "no-such-program.cmd"

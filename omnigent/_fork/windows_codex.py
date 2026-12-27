@@ -106,6 +106,24 @@ def _find_codex_cli(original: Any, module: Any) -> Any:
     return codex_windows.wrap_find_codex_cli(original)
 
 
+def _build_server(original: Any, module: Any) -> Any:
+    from omnigent.inner import codex_windows
+
+    return codex_windows.wrap_build_server(original)
+
+
+def _cli_missing_message(original: Any, module: Any) -> Any:
+    from omnigent.inner import codex_windows
+
+    return codex_windows.wrap_cli_missing_message(original)
+
+
+def _harness_cli_binary(original: Any, module: Any) -> Any:
+    from omnigent.inner import codex_windows
+
+    return codex_windows.wrap_harness_cli_binary(original)
+
+
 def _clean_codex_env(original: Any, module: Any) -> Any:
     from omnigent.inner import codex_windows
 
@@ -152,6 +170,12 @@ for _attr, _factory, _fp, _why in (
         "dbd949151eb3bc0a",
         "prepare the terminal env for native PowerShell",
     ),
+    (
+        "build_codex_native_server",
+        _build_server,
+        "ad1a30996d930a2c",
+        "say why a Codex that is only a batch file does not start",
+    ),
 ):
     register(Patch(_APP_SERVER, _attr, _factory, _fp, _why))
 register(
@@ -180,6 +204,12 @@ for _attr, _factory, _fp, _why in (
         "prefer the native codex.exe over npm shims",
     ),
     (
+        "CodexExecutor._cli_missing_message",
+        _cli_missing_message,
+        "699d3ad919405d33",
+        "say why a Codex that is only a batch file does not start",
+    ),
+    (
         "_clean_codex_env",
         _clean_codex_env,
         "968b707ac6c9ed24",
@@ -205,6 +235,25 @@ for _attr, _factory, _fp, _why in (
     ),
 ):
     register(Patch(_EXECUTOR, _attr, _factory, _fp, _why))
+register(
+    Patch(
+        f"{_NATIVE}.main",
+        "_find_codex_cli",
+        _find_codex_cli,
+        "75a7f8b3f61f27a1",
+        "do not report a Codex as installed that is only a batch file",
+    )
+)
+register(
+    Patch(
+        "omnigent.onboarding.harness_install",
+        "harness_cli_binary",
+        _harness_cli_binary,
+        "f9b7bfa4124de7d2",
+        "do not report a Codex or Claude as installed that is only a batch file",
+        layer=1,
+    )
+)
 register(
     Patch(
         "omnigent.harnesses.codex_native.hook",
