@@ -43,6 +43,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import TypeAdapter, ValidationError
 
 from omnigent._fork.copilot_sdk import complete_child
+from omnigent._fork.project_connection_title import resolve_title_harness
 from omnigent._fork.repl_terminal_log import log_repl_create_failure
 from omnigent._fork.turn_cancel_log import turn_cancel_log_level
 from omnigent._platform import IS_WINDOWS
@@ -3803,7 +3804,9 @@ def create_runner_app(
             generation=_session_cache_generation(conversation_id),
         )
         try:
-            effective_harness, spawn_env = await _resolve_harness_config(
+            effective_harness, spawn_env = await resolve_title_harness(
+                _resolve_harness_config,
+                server_client,
                 resource_registry=resource_registry,
                 agent_id=resolver_agent_id,
                 spec_resolver=spec_resolver,

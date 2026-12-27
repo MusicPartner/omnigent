@@ -72,18 +72,21 @@ def test_the_claude_wrapper_replaces_ambient_credentials_and_pins_the_endpoint(
     assert handoff._pinned_settings_env == pinned
 
 
-def test_the_settings_payload_gets_the_pin_over_the_callers_env_only_when_routed() -> None:
+def test_the_settings_payload_gets_the_pin_and_no_key_helper_only_when_routed() -> None:
     wrapped = handoff.wrap_claude_settings_payload(
         lambda: json.dumps({"apiKeyHelper": "x", "env": {"A": "1"}})
     )
     assert json.loads(wrapped()) == {"apiKeyHelper": "x", "env": {"A": "1"}}
     handoff._pinned_settings_env.update({"ANTHROPIC_BASE_URL": "https://gateway.example.com"})
     assert json.loads(wrapped()) == {
-        "apiKeyHelper": "x",
+        "apiKeyHelper": "",
         "env": {"A": "1", "ANTHROPIC_BASE_URL": "https://gateway.example.com"},
     }
     nothing = handoff.wrap_claude_settings_payload(lambda: None)
-    assert json.loads(nothing()) == {"env": {"ANTHROPIC_BASE_URL": "https://gateway.example.com"}}
+    assert json.loads(nothing()) == {
+        "apiKeyHelper": "",
+        "env": {"ANTHROPIC_BASE_URL": "https://gateway.example.com"},
+    }
 
 
 def test_the_codex_wrapper_gives_the_executor_its_key_and_provider(

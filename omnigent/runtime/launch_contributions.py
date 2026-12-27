@@ -250,7 +250,7 @@ async def _note_labels_at_turn(
 
 async def session_route_ready(
     session_id: str, harness: str | None, server_client: Any, turn: Mapping[str, Any]
-) -> None:
+) -> SessionLaunchState | None:
     """Wait for the route before a turn builds its spawn environment.
 
     A message can arrive while the session's init is still running. The turn waits
@@ -261,6 +261,7 @@ async def session_route_ready(
     The labels then come from the server, for a harness that a source can route.
 
     :param turn: The message that starts the turn; it can carry a newer value of a label.
+    :returns: The session's state, or ``None`` when no source can route it on this server.
     :raises Exception: When they cannot be read: the session may have a route, and the turn
         would run on the host's own login.
     """
@@ -269,13 +270,19 @@ async def session_route_ready(
     initialized = session_id in _sessions
     state = await _note_labels_at_turn(session_id, harness, server_client, turn)
     if state is None:
-        return
+        return None
     if state.preparing is None:
         state.fetched_for_turn = initialized
     elif state.preparing.done() and state.route is not None and state.route.refusal:
         # A child's init runs before its owner is stored, and a missing key can be added later.
         state.preparing = None
     await asyncio.shield(_preparing(state, session_id, harness))
+    return state
+
+
+def session_launch_state(session_id: str) -> SessionLaunchState | None:
+    """What the runner knows of a session; ``None`` before its init and after it was forgotten."""
+    return _sessions.get(session_id)
 
 
 def forget_session(session_id: str) -> None:
