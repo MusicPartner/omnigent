@@ -28,7 +28,7 @@ import {
 import { useComposerConfigCycleHotkeys } from "@/hooks/useComposerConfigCycleHotkeys";
 import { buildFusionSections } from "@/components/composer/fusionSections";
 import { fusionOption, isFusionModelUid } from "@/lib/devinFusion";
-import { copilotShownModel, effortHeader } from "@/lib/forkCopilotNativeModel";
+import { copilotShownModel, effortNote } from "@/lib/forkCopilotNativeModel";
 import {
   compactModelTriggerLabel,
   formatStatusEffortLabel,
@@ -347,7 +347,8 @@ export const SessionHarnessPicker = memo(function SessionHarnessPicker({
     onSelect: (effort: string) => void,
   ): ComposerConfigSection => ({
     testId: "composer-agent-efforts",
-    header: modelPickerKind === "pi" ? "Thinking level" : effortHeader(modelPickerKind),
+    header: modelPickerKind === "pi" ? "Thinking level" : "Effort",
+    leading: effortNote(modelPickerKind),
     choices: levels.map((effort) => ({
       key: effort,
       label: formatStatusEffortLabel(effort) ?? effort,

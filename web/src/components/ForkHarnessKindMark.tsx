@@ -77,8 +77,9 @@ function KindIcon({
           small
             ? // Hoverable inside an unclickable badge; a row's link overlay stays above it.
               "pointer-events-auto absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full bg-foreground ring-1 ring-background"
-            : // Darker than the text colour in light mode: Solarized's is under 4.5:1.
-              "pointer-events-none absolute -right-1.5 -bottom-1 rounded-sm bg-background px-px text-[7px]/[8px] font-semibold text-[color:color-mix(in_srgb,var(--foreground)_85%,black)] ring-1 ring-border before:content-[attr(data-mark)] dark:text-foreground"
+            : // Inside the icon's sides, so it never runs into the name beside it. Darker than
+              // the text colour in light mode: Solarized's is under 4.5:1.
+              "pointer-events-none absolute right-0 -bottom-1.5 rounded-sm bg-background px-px text-[7px]/[8px] font-semibold text-[color:color-mix(in_srgb,var(--foreground)_85%,black)] ring-1 ring-border before:content-[attr(data-mark)] dark:text-foreground"
         }
       />
     </span>
