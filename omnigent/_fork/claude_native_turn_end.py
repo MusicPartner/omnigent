@@ -464,6 +464,8 @@ class ClaudeIdleHold:
         self._publish = publish
         self._token = 0
         self._since: float | None = None
+        # The last status the terminal's own source reported; pane activity is not one.
+        self._reported: str | None = None
 
     def holds(
         self,
@@ -473,10 +475,19 @@ class ClaudeIdleHold:
         record_activity: bool,
         replay_activity_epoch: int | None,
     ) -> bool:
-        """Return whether to drop this report; a held ``idle`` is published again later."""
+        """Return whether to drop this report; a held ``idle`` is published again later.
+
+        A "running" is checked when it repeats an unchanged report, and when it changes
+        only its message: the source has reported no end since its last "running". A new
+        turn after a reported end is published at once.
+        """
+        unended = False
+        if record_activity:
+            unended = self._reported == "running"
+            self._reported = status
         if (
             (status, blocked_on) == ("running", None)
-            and replay_activity_epoch is not None
+            and (replay_activity_epoch is not None or unended)
             and self._repeats_ended_turn()
         ):
             return True
@@ -501,11 +512,11 @@ class ClaudeIdleHold:
         return str(bridge_dir), read_transcript_path(bridge_dir)
 
     def _repeats_ended_turn(self) -> bool:
-        """Whether an unchanged ``working`` is only the turn that the Stop hook just ended.
+        """Whether a ``working`` is only the turn that the Stop hook just ended.
 
         Claude runs the hook before it reports done. After a reconnect no idle is published,
-        so the replay then passes. So it does after a later hook, such as the one that starts
-        a queued ``/compact``. A dropped replay is read again for as long as Claude says so.
+        so the report then passes. So it does after a later hook, such as the one that starts
+        a queued ``/compact``. A dropped report is read again for as long as Claude says so.
         """
         from omnigent.harnesses.claude_native.forwarder import _last_observer_hook_name
 
@@ -527,7 +538,8 @@ class ClaudeIdleHold:
         if poller is not None:
             recent = age < REPLAY_RECHECK_WINDOW_SECONDS
             delay = REPLAY_RECHECK_SECONDS if recent else REPLAY_RECHECK_SLOW_SECONDS
-            self._loop.call_later(delay, _read_again, poller)
+            # A changed report arrives on the watcher thread.
+            self._loop.call_soon_threadsafe(self._loop.call_later, delay, _read_again, poller)
         return True
 
     def _still_working(
