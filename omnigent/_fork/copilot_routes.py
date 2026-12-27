@@ -17,8 +17,8 @@ from typing import Any
 
 from omnigent.acp_builtin_agents import builtin_started_by
 from omnigent.gateway_models import (
-    COPILOT_AUTO,
     copilot_model_for,
+    is_copilot_auto,
     vendor_family,
     wire_api_for,
 )
@@ -67,7 +67,7 @@ def auto_refusal(route: PreparedRoute, model: str | None) -> str | None:
 
     The CLI would ask the GitHub account for it, and the gateway does not know the name.
     """
-    if model is None or model.strip() != COPILOT_AUTO or model in route.models:
+    if not is_copilot_auto(model) or model in route.models:
         return None
     return (
         "GitHub Copilot was not started: the model auto needs a default model, and the project's "
@@ -199,7 +199,12 @@ def acp_spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
                 "the workspace, so a file there would get the key of the project's connection. "
                 "Use copilot or its full path in the agent's command."
             )
-        if flag := refused_copilot_option(start[1]):
+        flag = refused_copilot_option(start[1])
+        # The option outranks ``COPILOT_MODEL``, so the CLI would ask the GitHub account.
+        requested, _ = native_launch_model(route, executor._argv[1:])
+        if flag is None and auto_refusal(route, requested):
+            flag = f"--model {requested}"
+        if flag:
             raise CopilotProviderError(
                 f"Copilot ACP was not started: its option {flag} could bypass the project's "
                 "connection. Remove the option where the agent's command is set, in the agent "

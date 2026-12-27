@@ -19,6 +19,7 @@ from omnigent.project_connection_models import (
 )
 from omnigent.server.auth import LEVEL_OWNER
 from omnigent.server.feature_flags import resolve_feature_flags
+from tests._helpers.managed_route import routed_labels
 
 if TYPE_CHECKING:
     from omnigent.entities import Conversation
@@ -35,6 +36,10 @@ CID = "a" * 32
 
 def _binding(**extra: object) -> dict[str, object]:
     return {"source": "managed", "connection_id": CID, **extra}
+
+
+def _session(labels: dict[str, str]) -> Conversation:
+    return cast("Conversation", SimpleNamespace(id="s", project_id="p", labels=labels))
 
 
 def _connections(*models: str) -> SimpleNamespace:
@@ -133,7 +138,7 @@ async def test_session_options_use_the_session_owners_project() -> None:
         ),
     )
     request = cast(Request, SimpleNamespace(app=SimpleNamespace(state=state)))
-    conv = cast("Conversation", SimpleNamespace(id="s", project_id="p"))
+    conv = _session(routed_labels("codex+isolated", CID))
     rows = await narrow_model_options_for_project(request, conv, "viewer", "codex-native", ROWS)
     assert rows == [{**ROWS[2], "isDefault": True}]
 
@@ -165,11 +170,39 @@ async def test_a_snapshot_says_why_a_connection_left_no_models(
         ),
     )
     request = cast(Request, SimpleNamespace(app=SimpleNamespace(state=state)))
-    conv = cast("Conversation", SimpleNamespace(id="s", project_id="p"))
+    conv = _session(routed_labels("codex+isolated", CID))
     answer = await snapshot_model_options(
         request if with_request else None, conv, "owner", "codex-native", ROWS
     )
     assert answer == expected
+
+
+@pytest.mark.parametrize("models", [[], ["haiku"]], ids=["no-models", "models"])
+@pytest.mark.parametrize("harness", ["copilot", "copilot-native", "acp:copilot-cli"])
+@pytest.mark.parametrize(
+    "labels", [{}, routed_labels("claude+isolated", CID)], ids=["unrouted", "another-family"]
+)
+async def test_a_session_on_the_persons_own_account_keeps_the_accounts_models(
+    labels: dict[str, str], harness: str, models: list[str]
+) -> None:
+    """Its project's connection is optional, and the session does not use it."""
+    state = SimpleNamespace(
+        feature_flags=resolve_feature_flags({"OMNIGENT_FEATURES": "project_connections"}),
+        project_store=_Store({"connections": {"copilot": _binding()}}),
+        managed_connections_store=_connections(*models),
+    )
+    request = cast(Request, SimpleNamespace(app=SimpleNamespace(state=state)))
+    rows = [{"id": "auto", "isDefault": True}, *ROWS]
+
+    async def answer(session_labels: dict[str, str]) -> tuple[list[dict[str, object]], str | None]:
+        return await snapshot_model_options(
+            request, _session(session_labels), "owner", harness, rows
+        )
+
+    assert await answer(labels) == (rows, None)
+    # The counterpart on the connection.
+    offered, _ = await answer(routed_labels("copilot+isolated", CID))
+    assert [row["id"] for row in offered] == models
 
 
 @pytest.mark.parametrize("enforce", [True, False])

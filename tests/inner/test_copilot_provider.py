@@ -96,18 +96,19 @@ def test_only_an_absent_model_and_auto_use_the_connection_default() -> None:
     assert route_model(copilot_route(BASE_URL, KEY, ({"id": "only"},)), None) == "only"
     assert route_model(copilot_route(BASE_URL, KEY, ()), "any") == "any"
     assert route_model(copilot_route(BASE_URL, KEY, ()), None) is None
-    assert route_model(route, "auto") == "large"
+    assert route_model(route, "auto") == route_model(route, "Auto") == "large"
     # A gateway that has a model of that name serves it.
     listed = copilot_route(BASE_URL, KEY, ({"id": "small", "default": True}, {"id": "auto"}))
     assert route_model(listed, "auto") == "auto"
     assert cli_provider_env(listed, "auto")["COPILOT_MODEL"] == "auto"
 
 
-def test_auto_is_refused_on_a_connection_without_models() -> None:
+@pytest.mark.parametrize("auto", ["auto", "Auto"])
+def test_auto_is_refused_on_a_connection_without_models(auto: str) -> None:
     route = copilot_route(BASE_URL, KEY, ())
     for start_with in (sdk_provider_config, cli_provider_env):
         with pytest.raises(CopilotProviderError, match="offers no models"):
-            start_with(route, route_model(route, "auto"))
+            start_with(route, route_model(route, auto))
 
 
 def test_the_sdk_provider_config_follows_the_model() -> None:
@@ -258,7 +259,8 @@ async def test_a_bare_sub_agent_model_is_called_over_its_own_api(
 
 
 @pytest.mark.parametrize(
-    ("named", "called"), [("auto", "large"), ("small", None), ("large", None), (None, None)]
+    ("named", "called"),
+    [("auto", "large"), ("Auto", "large"), ("small", None), ("large", None), (None, None)],
 )
 async def test_a_sub_agent_on_auto_runs_the_default_when_all_models_share_an_api(
     routed_sdk_creates: list[dict[str, Any]],
@@ -430,6 +432,27 @@ def test_a_routed_acp_agent_that_is_not_the_hosts_copilot_is_not_started(
         monkeypatch.setenv(name, value)
     with pytest.raises(CopilotProviderError, match=refusal):
         _acp(command, {"PATH": "/bin"})
+
+
+@pytest.mark.parametrize("option", ["--model auto", "--model=Auto"])
+def test_a_routed_copilot_cli_agent_is_not_started_on_its_own_auto(
+    monkeypatch: pytest.MonkeyPatch, option: str
+) -> None:
+    """The option outranks ``COPILOT_MODEL``: the CLI would ask the person's GitHub account."""
+    command = f"copilot --acp {option}"
+    monkeypatch.delenv(PROVIDER_ENV, raising=False)
+    assert _acp(command, {"PATH": "/bin"}) == {"PATH": "/bin"}
+
+    for name, value in _handoff().items():
+        monkeypatch.setenv(name, value)
+    with pytest.raises(CopilotProviderError, match=r"option --model [aA]uto could bypass"):
+        _acp(command, {})
+    assert _acp(f"{command} --model small", {})["COPILOT_PROVIDER_API_KEY"] == KEY
+
+    listed = copilot_route(BASE_URL, KEY, (*MODELS, {"id": option[-4:]}))
+    for name, value in provider_handoff_env(listed).items():
+        monkeypatch.setenv(name, value)
+    assert _acp(command, {})["COPILOT_PROVIDER_API_KEY"] == KEY
 
 
 def test_a_routed_copilot_with_a_full_path_is_started(

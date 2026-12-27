@@ -28,6 +28,7 @@ from omnigent.stores.credential_store.sqlalchemy_store import CredentialStore
 from omnigent.stores.file_store.sqlalchemy_store import SqlAlchemyFileStore
 from omnigent.stores.permission_store.sqlalchemy_store import SqlAlchemyPermissionStore
 from omnigent.stores.project_store.sqlalchemy_store import SqlAlchemyProjectStore
+from tests._helpers.managed_route import routed_labels
 from tests.server.routes.test_fork_connection_passthrough import _with_gateway
 from tests.server.test_managed_connection_broker import BODY as WORLD_BODY
 from tests.server.test_managed_connection_broker import World
@@ -150,7 +151,10 @@ async def test_a_session_without_connection_models_says_so_and_asks_no_host(
 ) -> None:
     world, project_id = _lists_nothing(db_uri, [], enforce=True)
     conv = world.sessions.create_conversation(
-        agent_id="ag_" + "0" * 32, project_id=project_id, harness_override="claude-native"
+        agent_id="ag_" + "0" * 32,
+        project_id=project_id,
+        harness_override="claude-native",
+        labels=routed_labels("claude+isolated", "a" * 32),
     )
     world.permissions.grant("owner", conv.id, LEVEL_OWNER)
     state = SimpleNamespace(

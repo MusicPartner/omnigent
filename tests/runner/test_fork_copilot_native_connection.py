@@ -158,6 +158,7 @@ async def test_a_native_copilot_launch_per_kind_of_connection(
         # GitHub's account would choose the model for ``auto``: the connection's default runs.
         ("auto", None, "team-sonnet"),
         (None, ["--model=auto"], "team-sonnet"),
+        (None, ["--model=Auto"], "team-sonnet"),
         (None, ["--model", "auto"], "team-sonnet"),
         # There is no allowlist: an id the connection does not list goes to its gateway.
         ("openai:other", None, "openai:other"),

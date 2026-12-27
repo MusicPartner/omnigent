@@ -452,7 +452,7 @@ def _qualify_sub_agent_models(
     The runtime sends a bare name to the session's provider, whichever API the model speaks.
     *resolve* gives the connection's id for another spelling of a model, and for ``auto``.
     """
-    from omnigent.gateway_models import COPILOT_AUTO
+    from omnigent.gateway_models import is_copilot_auto
 
     inference = options["inference"]
     one_api = len(inference["providers"]) == 1
@@ -473,7 +473,7 @@ def _qualify_sub_agent_models(
         if not isinstance(name, str) or not name.strip() or name in qualified.values():
             return output
         model = resolve(name)
-        target = qualified.get(model) or (model if name.strip() == COPILOT_AUTO else None)
+        target = qualified.get(model) or (model if is_copilot_auto(name) else None)
         if target is None:
             return output
         return {**(output or {}), "modifiedArgs": {**arguments, "model": target}}

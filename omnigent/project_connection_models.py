@@ -14,20 +14,18 @@ from typing import TYPE_CHECKING, Any, Protocol
 from fastapi import Request
 
 from omnigent.gateway_models import (
-    COPILOT_AUTO,
     copilot_model_for,
     default_model_for,
+    is_copilot_auto,
     models_for_family,
 )
 from omnigent.project_connections import (
-    MANAGED_CONNECTION_LABEL_KEY,
-    PROJECT_CONNECTION_LABEL_KEY,
     ProjectConnectionError,
     connections_enabled,
     connections_from_config,
     harness_family,
+    is_routed_for,
     session_project_id,
-    split_routing_label,
 )
 
 if TYPE_CHECKING:
@@ -213,7 +211,8 @@ async def narrow_model_options_for_project(
 
     Projects belong to the session's owner, so a collaborator viewing the
     session sees the same models as the owner. Returns *options* unchanged
-    while the feature is off or neither the session nor its parent has a project.
+    while the feature is off, for a session that does not use the connection, and
+    when neither the session nor its parent has a project.
 
     :param request: The incoming request.
     :param conv: The session's conversation.
@@ -222,7 +221,9 @@ async def narrow_model_options_for_project(
     :param options: The harness's own picker rows.
     """
     unfiled = conv.project_id is None and not getattr(conv, "parent_conversation_id", None)
-    if unfiled or not connections_enabled(request):
+    family = harness_family(harness)
+    routed = family is not None and is_routed_for(family, conv.labels)
+    if unfiled or not routed or not connections_enabled(request):
         return [dict(option) for option in options]
     from omnigent.server.routes._auth_helpers import get_session_owner_id
 
@@ -268,13 +269,11 @@ def wrap_build_session_response(original: Callable[..., Any]) -> Callable[..., A
     @functools.wraps(original)
     def build(*args: Any, **kwargs: Any) -> Any:
         response = original(*args, **kwargs)
-        labels = response.labels
-        family, _ = split_routing_label(labels.get(PROJECT_CONNECTION_LABEL_KEY))
-        if family == "copilot" and labels.get(MANAGED_CONNECTION_LABEL_KEY):
+        if is_routed_for("copilot", response.labels):
             offered = [{"id": row.id, "default": row.isDefault} for row in response.model_options]
             for name in ("model_override", "llm_model"):
-                if getattr(response, name) == COPILOT_AUTO:
-                    setattr(response, name, copilot_model_for(offered, COPILOT_AUTO))
+                if is_copilot_auto(picked := getattr(response, name)):
+                    setattr(response, name, copilot_model_for(offered, picked))
         return response
 
     return build

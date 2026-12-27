@@ -146,6 +146,8 @@ prompt: Help.
         # An ACP agent keeps its own model setting: the web labels the default row.
         in_file = shown if harness == "copilot" else None
         assert (session["llm_model"], session["model_override"]) == (in_file, None)
-        picked = await client.patch(path, json={"model_override": "auto"})
-        assert picked.status_code == 200, picked.text
-        assert (await client.get(path)).json()["model_override"] == shown
+        for auto in ("auto", "Auto"):
+            picked = await client.patch(path, json={"model_override": auto})
+            assert picked.status_code == 200, picked.text
+            shown = "large" if connected else auto
+            assert (await client.get(path)).json()["model_override"] == shown

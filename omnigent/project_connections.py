@@ -604,6 +604,12 @@ def split_routing_label(label_value: str | None) -> tuple[str | None, bool]:
     return family, suffix == _ISOLATED_SUFFIX.lstrip("+")
 
 
+def is_routed_for(family: str, labels: Mapping[str, str]) -> bool:
+    """Whether *labels* route the session through a managed connection of *family*."""
+    routed, _ = split_routing_label(labels.get(PROJECT_CONNECTION_LABEL_KEY))
+    return routed == family and bool(labels.get(MANAGED_CONNECTION_LABEL_KEY))
+
+
 def _found_flag(args: Sequence[str], flags: Sequence[str]) -> str | None:
     """The first of *flags* that *args* use, also as ``--flag=value`` or ``-fvalue``."""
     for arg in args:

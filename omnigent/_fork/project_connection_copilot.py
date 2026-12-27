@@ -14,9 +14,9 @@ from typing import Any
 import httpx
 
 from omnigent._fork.copilot_native_launch import HARNESS
-from omnigent._fork.project_connection_enforce import check_session, is_routed_for
+from omnigent._fork.project_connection_enforce import check_session
 from omnigent.model_routes import PreparedRoute
-from omnigent.project_connections import MANAGED_CONNECTION_LABEL_KEY
+from omnigent.project_connections import MANAGED_CONNECTION_LABEL_KEY, is_routed_for
 from omnigent.runner.harness_connection import delivered_connection, prepare_connection
 from omnigent.runner.managed_connection_delivery import fetch_managed_connection
 from omnigent.runtime.launch_contributions import route_request
