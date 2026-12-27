@@ -74,8 +74,8 @@ def origin_text(url: str) -> str:
 
 #: Why an Archestra model router refuses a key: shown on its 401 and 403.
 ARCHESTRA_KEY_HINT = (
-    "The inference API key must be a virtual chat key with providers or subscriptions mapped "
-    "to it in Archestra; a personal platform API key (Personal Settings > API Keys) is refused."
+    "Use an Archestra virtual chat key with a provider or subscription added to it. Personal "
+    "API keys don't work here."
 )
 
 
@@ -135,8 +135,8 @@ class GatewayPolicy:
         """Why a connection to *gateway_url* cannot be saved, or ``None``."""
         if self.configured and not self.allows(gateway_url):
             return (
-                "This gateway is not on the server's list of allowed gateways "
-                "(managed_connections.allowed_gateway_origins)"
+                "Your administrator has not allowed this gateway. Ask them to add it "
+                "(managed_connections.allowed_gateway_origins)."
             )
         return None
 
@@ -144,8 +144,9 @@ class GatewayPolicy:
         """Why the server cannot call *gateway_url*, or ``None``."""
         if not self.configured:
             return (
-                "The server operator has not allowed any gateway for discovery "
-                "(managed_connections.allowed_gateway_origins)"
+                "This server is not allowed to call a gateway, so models can't be looked up or "
+                "tested. Add the model names yourself, or ask your administrator to set "
+                "managed_connections.allowed_gateway_origins."
             )
         return self.save_problem(gateway_url)
 

@@ -97,8 +97,8 @@ def test_a_session_beside_an_optional_host_binding_says_why_it_has_no_connection
     labels = _resolve(**inputs)
     assert labels.keys() == ({NOTE} if noted else set())
     if noted:
-        assert "runs on the host's own login" in labels[NOTE]
-        assert "bind a managed codex connection" in labels[NOTE]
+        assert "uses the sign-in of its host" in labels[NOTE]
+        assert "choose one in the project's settings" in labels[NOTE]
 
 
 def test_required_project_refuses_only_top_level_sessions_while_on() -> None:
@@ -229,7 +229,7 @@ def test_stored_bundle_is_deleted_when_the_connection_refuses() -> None:
     )
     try:
         metadata = SimpleNamespace(terminal_launch_args=None, labels={})
-        with pytest.raises(ProjectConnectionError, match="enforces it"):
+        with pytest.raises(ProjectConnectionError, match="so the session can't start"):
             persist("conversations", "artifacts", metadata, agent_bundle_location="ag/b")
     finally:
         project_connection_create._UPLOAD_CONNECTION.reset(token)

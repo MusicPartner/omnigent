@@ -1037,7 +1037,7 @@ _BUILTIN_CONTRIBUTION = HarnessContribution(
         "antigravity": "Antigravity",
         "claude-sdk": "Claude SDK",
         "codex": "Codex",
-        "copilot": "Copilot",
+        "copilot": "GitHub Copilot",
         "cursor": "Cursor",
         "devin-native": "Devin",
         "genie": "Genie",

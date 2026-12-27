@@ -82,13 +82,6 @@ class PreparedRoute:
     """The source's own handoff data, opaque to the runtime."""
 
 
-#: What to do with an agent that cannot take a route its project requires: another session
-#: there is refused too.
-USE_AGENT_ELSEWHERE = (
-    "Choose another agent, or use this one in a project that requires no connection."
-)
-
-
 class RouteSource(Protocol):
     @property
     def id(self) -> str: ...

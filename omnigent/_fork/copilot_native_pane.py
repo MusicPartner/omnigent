@@ -13,36 +13,58 @@ import re
 import secrets
 import threading
 import time
+from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from omnigent._fork.copilot_modes import prompt_head
+from omnigent._fork.copilot_native_hook_watch import refusal
+from omnigent._fork.copilot_native_open_calls import (
+    LIST_IS_OPEN,
+    announced,
+    no_question_can_come,
+)
+from omnigent._fork.copilot_native_queue import (
+    Terminal,
+    list_is_open,
+    queued_messages,
+    send_into_turn,
+)
 from omnigent._fork.copilot_native_state import PLAIN_TEXT_MARK
 from omnigent._fork.patches import Patch, register, replaces_upstream
 
 _BRIDGE = "omnigent.harnesses.copilot_native.bridge"
 _INTERRUPT_HINT = "ctrl+c interrupt"
 # A narrow terminal breaks the line inside this hint, at the border of the question.
-_QUESTION_HINT = re.compile(r"esc(?: to)?[\s│┃]+cancel")
+_QUESTION_HINT = re.compile(r"esc[\s│┃]+(?:to[\s│┃]+)?cancel")
 _TRUST_TITLE = "Confirm folder trust"
 _STOP_CONFIRM_S = 2.0
 _TURN_OPENS_S = 5.0
 _SETTLE_SLICE_S = 5.0
 _COMPOSER_MAX_LINES = 10
+# What the composer shows of a longer paste.
+_COLLAPSED = re.compile(r"\[Paste\s+#\d+\s+-\s+\d+\s+lines\]")
 # Stop runs in the runner and typing in the harness process; this file joins them.
 _STOP_FILE = "stop"
-# The CLI lists files while the last word is a mention, and that list takes the Enter.
-_ENDS_WITH_MENTION = re.compile(r"[@#]\S*\s*\Z")
 # "!" runs a shell command that no hook reports, and "&" hands the prompt to GitHub's cloud
 # agent. Copilot ignores blanks in front of both, but not the mark; the paste drops controls.
 _NOT_FOR_THE_MODEL = re.compile(r"[\s\x00-\x1f]*[!&]")
 # A "!" typed at an empty composer opens a mode in which any text runs as such a command.
 # Backspace at the start of the text ends it and changes nothing else, in every other mode too.
-# Enter works there as well, but behind a backslash it is only a line break.
-_SUBMIT = ("C-Home", "BSpace", "Enter")
+# A question can open after any look, and Enter would be its "yes". No question takes Ctrl+Q:
+# it submits the composer, and during a turn it queues the message.
+_SUBMIT = ("C-Home", "BSpace", "C-q")
 _CLEAR_LINE = ("C-End", "C-a", "C-k", "BSpace")
 _COMPOSER_S = 10.0
+_SUBMIT_TRIES = 6
+# How often a message is typed while questions keep taking it, and while it is lost unseen.
+_TYPING_TRIES = 6
+_UNSEEN_TRIES = 2
+_QUEUE_CLOSES_S = 5.0
+# How long a slow screen may still show what a key has closed.
+_SCREEN_S = 1.5
 _QUESTION_BOX = re.compile(r"^(?:[^│┃\n]*[│┃])?╭", re.MULTILINE)
 # The end of the question's box, and what a person's own status line adds.
 _MOST_LINES_UNDER_A_HINT = 10
@@ -58,12 +80,29 @@ def _last_lines(pane: str, count: int) -> list[str]:
     return [line.strip() for line in pane.splitlines() if line.strip()][-count:]
 
 
+_ASKED_WHILE_TYPED = (
+    "Your message was not sent: Copilot asked a question while it was typed. "
+    "Send the message again."
+)
+
+
+class _PasteLostError(RuntimeError):
+    """Nothing of the message is in the composer, so it can be typed again.
+
+    :param asked: Whether a question was seen that took it.
+    """
+
+    def __init__(self, message: str, *, asked: bool) -> None:
+        super().__init__(message)
+        self.asked = asked
+
+
 @dataclass(frozen=True)
 class _Composer:
     """The composer on a screen.
 
     :param text: What it holds; ``None`` when the screen shows it in an unknown form.
-    :param status: Copilot's own status line, under it.
+    :param status: Copilot's own status line, under it; ``""`` when the terminal is too low.
     :param has_the_keys: Whether keys reach it, and not the sidebar.
     """
 
@@ -99,6 +138,20 @@ def _composer(pane: str) -> _Composer | None:
             # first answer is yes. So a rule alone is no composer.
             if composer.text is not None or pattern is _BLOCK_EDGE:
                 return composer
+    return _cut_composer(pane, lines)
+
+
+def _cut_composer(pane: str, lines: list[str]) -> _Composer | None:
+    """Return a composer whose end queued messages have pushed off a low screen."""
+    text: list[str] = []
+    for line in reversed(lines):
+        if line.startswith("╻▄"):
+            shown = "\n".join(reversed(text)).strip()
+            return _Composer(pane, shown, status="", has_the_keys=True) if text else None
+        if line.startswith("┃"):
+            text.append(line[1:].strip())
+        elif text or not _BLOCK_EDGE.fullmatch(line):
+            return None
     return None
 
 
@@ -116,9 +169,9 @@ def _block_text(above: list[str]) -> str | None:
 def _plain_text(above: list[str]) -> str | None:
     text: list[str] = []
     for line in reversed(above):
-        if _PLAIN_EDGE.fullmatch(line):
+        if re.fullmatch("─{3,}", line):
             # The first line starts with the mark of the mode: "!" in shell mode.
-            if text and text[-1][0] in "❯!":
+            if text and text[-1].startswith(("❯", "!")):
                 text[-1] = text[-1][1:]
                 return "\n".join(line.strip() for line in reversed(text)).strip()
             break
@@ -126,10 +179,25 @@ def _plain_text(above: list[str]) -> str | None:
     return None
 
 
+def _typed(pane: str) -> str | None:
+    """Return what the composer holds, ``"?"`` when nobody can tell or it lacks the keys."""
+    composer = _composer(pane)
+    if composer is None:
+        return None
+    return composer.text if composer.text is not None and composer.has_the_keys else "?"
+
+
 def _turn_open(pane: str) -> bool:
     composer = _composer(pane)
+    if composer and not composer.status:
+        # Messages wait only while a turn is open.
+        return queued_messages(pane) > 0
     status = composer.status if composer else "".join(_last_lines(pane, 1))
     return _INTERRUPT_HINT in status
+
+
+def _shows_the_queue(pane: str) -> bool:
+    return not _QUESTION_HINT.search(pane) and _composer(pane) is None and list_is_open(pane)
 
 
 def _question_open(pane: str, module: Any) -> bool:
@@ -175,8 +243,23 @@ def _stop_turn(original: Callable[..., Any], module: Any) -> Any:
         terminal = (info["socket_path"], info["tmux_target"])
         with lock:
             pane = module._capture_pane(*terminal)
+            # Ctrl+C only closes the list of queued messages; a message on its way does that.
+            closes_until = time.monotonic() + _QUEUE_CLOSES_S
+            while _shows_the_queue(pane) and time.monotonic() < closes_until:
+                time.sleep(module._POLL_INTERVAL_S)
+                pane = module._capture_pane(*terminal)
+            if _shows_the_queue(pane):
+                module._run_tmux(terminal[0], "send-keys", "-t", terminal[1], "Escape")
+                time.sleep(module._POLL_INTERVAL_S)
+                pane = module._capture_pane(*terminal)
             if not pane:
                 raise RuntimeError("the copilot terminal cannot be read; nothing was stopped")
+            if not _stoppable(pane, module) and (composer := _composer(pane)):
+                if not composer.status:
+                    raise RuntimeError(
+                        "nothing was stopped, because GitHub Copilot's terminal is too low to "
+                        "show whether it works. Make the terminal higher, then stop again"
+                    )
             # An unchanged pane means the CLI has not read the previous Ctrl+C yet.
             if not _stoppable(pane, module) or pane == unanswered.get(terminal):
                 return
@@ -194,6 +277,8 @@ def _stop_turn(original: Callable[..., Any], module: Any) -> Any:
 
 # The text the current thread is typing into a composer.
 _delivery = threading.local()
+# Held by whoever types into a session's terminal.
+_typing: defaultdict[Path, threading.RLock] = defaultdict(threading.RLock)
 # The last Stop before a message began to wait for the composer.
 _stop_before_wait: dict[Path, str] = {}
 
@@ -203,17 +288,37 @@ def _mark_delivery(original: Callable[..., Any], module: Any) -> Any:
     def inject_user_message(
         bridge_dir: Path, *, content: str, opens_turn: bool = True, **options: Any
     ) -> None:
+        if reason := refusal(bridge_dir):
+            raise RuntimeError(f"Your message was not sent: {reason}")
         stop_before = _stop_before_wait.pop(bridge_dir, None)
         if stop_before is None:
             stop_before = _last_stop(bridge_dir)
 
-        if _ENDS_WITH_MENTION.search(content):
-            content = content.rstrip() + " "
+        if prompt_head(content).startswith("/autopilot"):
+            raise RuntimeError(
+                "Your message was not sent: /autopilot asks a question that only Copilot's "
+                "terminal shows. Type it there, or choose Autopilot for a new session."
+            )
         if _NOT_FOR_THE_MODEL.match(content):
             content = PLAIN_TEXT_MARK + content
-        _delivery.content = content
+        _delivery.content, _delivery.bridge_dir = content, bridge_dir
         try:
-            original(bridge_dir, content=content, **options)
+            # An earlier message can still be on its way through the list of queued ones.
+            if not _typing[bridge_dir].acquire(timeout=module._TMUX_READY_TIMEOUT_S):
+                raise RuntimeError(
+                    "Your message was not sent: Copilot's terminal is busy with an earlier "
+                    "message. Look there, then send the message again."
+                )
+            try:
+                for tried in range(1, _TYPING_TRIES + 1):
+                    try:
+                        original(bridge_dir, content=content, **options)
+                        break
+                    except _PasteLostError as lost:
+                        if tried >= (_TYPING_TRIES if lost.asked else _UNSEEN_TRIES):
+                            raise
+            finally:
+                _typing[bridge_dir].release()
         finally:
             del _delivery.content
         if not opens_turn:
@@ -254,12 +359,27 @@ def _type_only_into_the_composer(original: Callable[..., Any], module: Any) -> A
                     )
                 if _QUESTION_HINT.search(pane):
                     raise not_sent("Copilot waits for an answer in its terminal. Answer there")
+                if _shows_the_queue(pane):
+                    raise not_sent(
+                        "Copilot's terminal shows its list of queued messages. Close it with Esc"
+                    )
                 raise not_sent("Copilot's terminal shows no input box. Check it")
             if composer:
                 original(socket_path, "send-keys", "-t", tmux_target, "Right")
+            elif _shows_the_queue(pane):
+                close_the_queue(socket_path, tmux_target)
             else:
                 questioned = questioned or bool(pane.strip())
             time.sleep(module._POLL_INTERVAL_S)
+
+    def close_the_queue(socket_path: str, tmux_target: str) -> None:
+        """Close the list that a person left open, unless a question could take the key as no."""
+        bridge_dir = _delivery.bridge_dir
+        with announced(bridge_dir, LIST_IS_OPEN):
+            pane = module._capture_pane(socket_path, tmux_target)
+            if _shows_the_queue(pane) and no_question_can_come(bridge_dir, 0.0):
+                original(socket_path, "send-keys", "-t", tmux_target, "Escape")
+                time.sleep(_SCREEN_S)
 
     def clear_composer(socket_path: str, tmux_target: str) -> None:
         """Remove every line that a person, or a message that was not sent, left behind."""
@@ -274,16 +394,64 @@ def _type_only_into_the_composer(original: Callable[..., Any], module: Any) -> A
                 return  # nothing on the screen tells when it is empty
 
     def wait_for_paste(socket_path: str, tmux_target: str) -> tuple[_Composer, bool]:
-        """Return as ``wait_for_composer`` does; raise when the composer stays empty."""
+        """Return as ``wait_for_composer`` does; raise when the message is not in the composer."""
         deadline = time.monotonic() + _COMPOSER_S
         questioned = False
         while True:
             composer, asked = wait_for_composer(socket_path, tmux_target)
             questioned = questioned or asked
-            if composer.text != "" or questioned:
+            if composer.text != "":
                 return composer, questioned
+            if questioned:
+                raise _PasteLostError(_ASKED_WHILE_TYPED, asked=True)
             if time.monotonic() >= deadline:
-                raise not_sent("Copilot's composer did not take it. Check its terminal")
+                reason = "Copilot's composer did not take it. Check its terminal"
+                raise _PasteLostError(str(not_sent(reason)), asked=False)
+            time.sleep(module._POLL_INTERVAL_S)
+
+    def submit(socket_path: str, tmux_target: str, composer: _Composer, content: str) -> None:
+        """Submit the composer, again when a question took the keys."""
+        for _ in range(_SUBMIT_TRIES):
+            if submitted(socket_path, tmux_target, composer, content):
+                break
+        else:
+            raise not_sent("Copilot's composer still holds it. Check its terminal")
+        if _turn_open(composer.screen) and not content.startswith("/"):
+            terminal = Terminal(
+                look=lambda: module._capture_pane(socket_path, tmux_target),
+                press=lambda *keys: original(socket_path, "send-keys", "-t", tmux_target, *keys),
+                typed=_typed,
+                shows_the_list=_shows_the_queue,
+                typing=_typing[_delivery.bridge_dir],
+            )
+            send_into_turn(_delivery.bridge_dir, terminal, composer.screen)
+
+    def submitted(socket_path: str, tmux_target: str, composer: _Composer, content: str) -> bool:
+        """Press the keys once; return whether the composer has let go of its text."""
+        original(socket_path, "send-keys", "-t", tmux_target, *_SUBMIT)
+        # In an empty composer the key opens the queue, so a slow screen gets its time.
+        again_at = time.monotonic() + _SCREEN_S
+        while True:
+            pane = module._capture_pane(socket_path, tmux_target)
+            if _shows_the_queue(pane):
+                return True
+            asked, after = False, _composer(pane)
+            if after is None and content.startswith("/"):
+                return True  # the command opened a page of its own
+            if after is None or not after.has_the_keys:
+                try:
+                    after, asked = wait_for_composer(socket_path, tmux_target)
+                except RuntimeError as error:
+                    from omnigent.inner.executor import InjectionDeliveryAmbiguous
+
+                    raise InjectionDeliveryAmbiguous(
+                        "Your message may not have been sent: Copilot's terminal waits for an "
+                        "answer or shows another page. Look there before you send it again."
+                    ) from error
+            if after.text is None or after.text != composer.text:
+                return True
+            if asked or time.monotonic() >= again_at:
+                return False
             time.sleep(module._POLL_INTERVAL_S)
 
     @functools.wraps(original)
@@ -293,18 +461,24 @@ def _type_only_into_the_composer(original: Callable[..., Any], module: Any) -> A
             tmux_target = args[args.index("-t") + 1]
             if args[0] == "paste-buffer":
                 clear_composer(socket_path, tmux_target)
-            elif args[-1] != "Enter":
+                original(socket_path, *args)
+                # At once, so that a question which took the paste is still seen.
+                _delivery.questioned = wait_for_paste(socket_path, tmux_target)[1]
+                return
+            if args[-1] != "Enter":
                 wait_for_composer(socket_path, tmux_target)
             else:
                 composer, questioned = wait_for_paste(socket_path, tmux_target)
                 # The question may have taken the paste; the composer must show it.
                 needle = module._submit_needle(content)
-                if questioned and (not needle or needle not in composer.screen):
-                    raise RuntimeError(
-                        "Your message was not sent: Copilot asked a question while it was "
-                        "typed. Send the message again."
-                    )
-                args = (*args[:-1], *_SUBMIT)
+                if (questioned or _delivery.questioned) and not (
+                    needle in composer.screen
+                    if needle
+                    else _COLLAPSED.fullmatch(composer.text or "")
+                ):
+                    raise RuntimeError(_ASKED_WHILE_TYPED)
+                submit(socket_path, tmux_target, composer, content)
+                return
         original(socket_path, *args)
 
     return run_tmux
@@ -340,6 +514,8 @@ def _needle_unless_collapsed(original: Callable[..., Any], module: Any) -> Any: 
 def _ready_with_a_composer(original: Callable[..., Any], module: Any) -> Any:
     @functools.wraps(original)
     def wait_for_ready(bridge_dir: Path, **options: Any) -> bool:
+        if refusal(bridge_dir):
+            return False  # no terminal comes; the message is refused with the reason
         _stop_before_wait[bridge_dir] = _last_stop(bridge_dir)
         if _composer(module.capture_copilot_pane(bridge_dir) or ""):
             return True
@@ -372,7 +548,7 @@ register(
         "inject_user_message",
         _mark_delivery,
         "26785a364678cd3b",
-        "stop the turn of a message that was stopped while it was typed; end a mention; "
+        "stop the turn of a message that was stopped while it was typed; "
         "send text that starts with ! or & to the model",
     )
 )
@@ -382,8 +558,8 @@ register(
         "_run_tmux",
         _type_only_into_the_composer,
         "9b1022602ba0227f",
-        "never type a message into a question, where Enter approves a command; "
-        "end shell mode before a message is submitted",
+        "never answer a question with a message: submit with a key no question takes, then "
+        "send it into the running turn; end shell mode before a message is submitted",
         layer=1,
     )
 )

@@ -95,17 +95,14 @@ def test_launch_arguments_cannot_leave_an_enforced_connection(
             project_config=config, harness=harness, executor_auth=None, launch_args=launch_args
         )
 
-    says = (
-        f"option {named} is not allowed" if family == "copilot" else f"select their own {named},"
-    )
-    with pytest.raises(ProjectConnectionError, match=f"{says}.* Start a new session without it"):
+    with pytest.raises(ProjectConnectionError, match=f"the launch argument {named} could"):
         check(_config(family), args)
     check(_config(family, enforce=False), args)
     check(_config(family), ["--model", "team-model", "--", *args])
 
 
 def test_an_auto_harness_is_refused_when_the_project_enforces() -> None:
-    with pytest.raises(ProjectConnectionError, match="enforces"):
+    with pytest.raises(ProjectConnectionError, match="this agent can't use it"):
         require_applicable_connection(
             project_config=_config("claude"),
             harness="auto",
@@ -124,7 +121,7 @@ def test_an_unresolved_harness_is_allowed_when_no_connection_enforces() -> None:
 
 
 def test_a_bare_acp_agent_is_refused_when_the_copilot_connection_enforces() -> None:
-    with pytest.raises(ProjectConnectionError, match="its Copilot connection"):
+    with pytest.raises(ProjectConnectionError, match="Copilot"):
         require_applicable_connection(
             project_config=_config("copilot"),
             harness="acp",
@@ -138,7 +135,7 @@ def test_a_bare_acp_agent_is_refused_when_the_copilot_connection_enforces() -> N
 def test_an_acp_agent_without_a_connection_family_is_refused_when_any_connection_enforces(
     family: str, harness: str
 ) -> None:
-    with pytest.raises(ProjectConnectionError, match="agent cannot be used in this project"):
+    with pytest.raises(ProjectConnectionError, match="this agent can't use it"):
         require_applicable_connection(
             project_config=_config(family),
             harness=harness,
@@ -186,7 +183,7 @@ def test_a_fork_copying_model_settings_runs_the_sources_harness_override() -> No
 def test_an_unrouted_session_cannot_move_into_an_enforcing_project() -> None:
     from omnigent.project_binding import refuse_move_into_enforcing_project
 
-    with pytest.raises(ProjectConnectionError, match="enforces"):
+    with pytest.raises(ProjectConnectionError, match="requires its model connection"):
         refuse_move_into_enforcing_project(routing_label_value=None, new_config=_config("codex"))
 
 

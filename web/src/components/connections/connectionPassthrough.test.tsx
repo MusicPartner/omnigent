@@ -200,15 +200,15 @@ it("warns only on the Copilot passthrough entry for online hosts with unreadable
   renderPage();
 
   const row = within(await screen.findByTestId("managed-connection-passthrough"));
-  const warnings = row.getAllByText(/can't use the GitHub Copilot sign-in/);
+  const warnings = row.getAllByText(/Passthrough can't use the GitHub sign-in/);
   expect(warnings).toHaveLength(2);
-  expect(warnings[0]).toHaveTextContent(/Store host.*credential store.*apps.json or hosts.json/);
+  expect(warnings[0]).toHaveTextContent(/Store host.*credential store.*inference API key/);
   expect(warnings[1]).toHaveTextContent(
-    /Environment host.*GH_TOKEN environment variable.*apps.json or hosts.json/,
+    /Environment host.*GH_TOKEN environment variable.*inference API key/,
   );
   expect(
     within(screen.getByTestId("managed-connection-c1")).queryByText(
-      /can't use the GitHub Copilot sign-in/,
+      /Passthrough can't use the GitHub sign-in/,
     ),
   ).toBeNull();
 });
@@ -218,11 +218,11 @@ describe("the key rows", () => {
     await openForm(MIXED);
     const keys = screen.getByTestId("mc-keys");
     expect(keys).toHaveTextContent(
-      "Used by Claude, Codex, which keep your own sign-in on this machine; the key only identifies you to Archestra.",
+      "Used by Claude, Codex, which keep your own sign-in. The key only tells Archestra who you are.",
     );
     expect(keys).toHaveTextContent("Used by Copilot");
     expect(keys).toHaveTextContent(
-      "These harnesses keep the user's own sign-in; the gateway only receives the passthrough key.",
+      "These harnesses keep your own sign-in. The passthrough key only tells the gateway who you are.",
     );
     expect(screen.getByTestId("mc-passthrough-key-masked")).toHaveTextContent("****1111");
     expect(screen.getByTestId("mc-api-key-masked")).toHaveTextContent("****abcd");
@@ -253,9 +253,7 @@ describe("the key rows", () => {
     };
     api.updateManagedConnection.mockResolvedValue(unused);
     await openForm(unused);
-    expect(
-      screen.getByText(/^Used by Claude, which keeps your own sign-in on this machine/),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/^Used by Claude, which keeps your own sign-in\./)).toBeInTheDocument();
     const removeKey = screen.getByRole("button", { name: "Remove key" });
     expect(removeKey).toHaveClass("border-border");
     fireEvent.click(removeKey);
@@ -359,7 +357,7 @@ describe("models and test", () => {
   it("says a passthrough harness uses its own model list and keeps Discover for the others", async () => {
     await openForm(MIXED);
     expect(screen.getByTestId("mc-passthrough-models")).toHaveTextContent(
-      "Claude, Codex on passthrough: uses its own model list",
+      "Claude and Codex use their own model list",
     );
     expect(screen.getByRole("button", { name: "Discover models" })).toBeEnabled();
     expect(screen.getByTestId("mc-test-group")).toBeInTheDocument();
@@ -368,8 +366,8 @@ describe("models and test", () => {
   it("says Copilot on passthrough needs a model name", async () => {
     await openForm({ ...MIXED, passthrough_families: ["claude", "copilot"] });
     const note = screen.getByTestId("mc-passthrough-models");
-    expect(note).toHaveTextContent("Claude on passthrough: uses its own model list");
-    expect(note).toHaveTextContent("Copilot on passthrough needs at least one model name below");
+    expect(note).toHaveTextContent("Claude uses its own model list");
+    expect(note).toHaveTextContent("For Copilot, add at least one model name below");
   });
 
   it("hides Discover and Test when no harness uses the inference key", async () => {

@@ -173,7 +173,7 @@ def _auto_create_copilot_terminal(original: Any, module: Any) -> Any:
     async def create(session_id: str, *args: Any, server_client: Any, **kwargs: Any) -> Any:
         # Read at each launch: the init's labels can be older than a relaunch.
         session = await module._fetch_native_launch_snapshot(
-            server_client=server_client, session_id=session_id, runtime_label="Copilot"
+            server_client=server_client, session_id=session_id, runtime_label="GitHub Copilot"
         )
         token = current_launch.set(NativeLaunch(session))
         try:

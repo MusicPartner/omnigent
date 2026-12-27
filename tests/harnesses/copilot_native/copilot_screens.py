@@ -165,6 +165,16 @@ x
         "a\n────────",
         True,
     ),
+    "typed-border-and-rule": (
+        """\
+─{120}
+❯ a│─────
+─{120}
+ Interactive · Manual Approval · @ files/sessions · # issues {52}gpt-4.1
+""",
+        "a│─────",
+        True,
+    ),
     "question": (
         """\
 │   3. No, and tell Copilot what to do differently (Esc to stop) {35}│
@@ -220,6 +230,64 @@ x
 ╭─ main │ b
 ─{6}
 x
+""",
+        None,
+        False,
+    ),
+    "question-hint-broken-behind-esc": (
+        """\
+│   2. No, and tell Copilot what to do {6}│
+│   differently (Esc to stop) {15}│
+│ {43}│
+│ ↑/↓ to navigate · enter to select · esc   │
+│ to cancel {33}│
+╰─{43}╯
+""",
+        None,
+        False,
+    ),
+    "agent-list-beside-the-sidebar-own-lines": (
+        """\
+ {36}│─{83}
+ {36}│
+ {36}│ Custom Agents
+ {36}│
+ {36}│ No custom agents found in this workspace yet.
+ {36}│
+ {36}│
+ {36}│ n new agent · ? learn more · esc cancel
+ {36}│
+ {36}│─{83}
+ {36}│LINE one
+ {36}│LINE two
+""",
+        None,
+        False,
+    ),
+    "queued-message": (
+        """\
+ ◉ Searched *.0 in .
+Queued (1) ctrl+q to manage
+ └ STEER now
+ ~\AppData\Local\Temp\PATH\ws
+╻▄{44}
+┃
+╹▀{44}
+ ◉ Working · 22 B ctrl+c interrupt
+""",
+        "",
+        True,
+    ),
+    "list-of-queued-messages": (
+        """\
+│ ─{56} │
+│ 1 item queued {44}│
+│ {58}│
+│ ▸  1  interactive  ssecond steer {25}│
+│ {58}│
+│ ↑/↓ move · space grab · enter edit · x delete · r repeat │
+│ · s send now · esc close {33}│
+╰─{58}╯
 """,
         None,
         False,

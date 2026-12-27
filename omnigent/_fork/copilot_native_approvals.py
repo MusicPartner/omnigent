@@ -14,16 +14,15 @@ from omnigent._fork.patches import Patch, register, replaces_upstream
 
 if TYPE_CHECKING:
     from omnigent._fork.copilot_native_hooks import CopilotHooks
-    from omnigent.harnesses.claude_native.bridge import ClaudeNativeToolRelay
 
 # In memory: the agent can edit the relay's file in the bridge folder.
 _sessions: WeakValueDictionary[Path, CopilotHooks] = WeakValueDictionary()
 
 
-def relay_of(bridge_dir: Path) -> ClaudeNativeToolRelay | None:
-    """Return the running relay of the Copilot session of *bridge_dir*."""
+def hooks_of(bridge_dir: Path) -> CopilotHooks | None:
+    """Return what answers the Copilot session of *bridge_dir*, while its relay runs."""
     hooks = _sessions.get(bridge_dir)
-    return None if hooks is None or hooks.relay._closed.is_set() else hooks.relay
+    return None if hooks is None or hooks.relay._closed.is_set() else hooks
 
 
 @replaces_upstream
@@ -32,9 +31,10 @@ def _http_plugin(original: Callable[..., Path], module: Any) -> Any:
     def write_approval_plugin(bridge_dir: Path, **_options: str) -> Path:
         from omnigent._fork.copilot_native_hooks import EVENTS, hook_headers, hook_url
 
-        session, relay = _sessions.get(bridge_dir), relay_of(bridge_dir)
-        if session is None or relay is None:
+        session = hooks_of(bridge_dir)
+        if session is None:
             raise RuntimeError("the relay that answers Copilot's hooks is not running")
+        relay = session.relay
         module._ensure_secure_bridge_dir(bridge_dir)
         # An older release left its hook command here, with a login to the server.
         for name in (module._APPROVAL_HOOK_ENTRY, module._APPROVAL_HOOK_WRAPPER):

@@ -105,8 +105,8 @@ describe("ProjectSettingsDialog connections", () => {
 
     const claude = screen.getByTestId("project-connection-claude");
     fireEvent.click(claude.querySelector("[role=combobox]") as HTMLElement);
-    fireEvent.click(await screen.findByRole("option", { name: "Managed connection" }));
-    fireEvent.click(screen.getByRole("combobox", { name: "Claude managed connection" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Model connection" }));
+    fireEvent.click(screen.getByRole("combobox", { name: "Claude model connection" }));
     fireEvent.click(await screen.findByRole("option", { name: /Team/ }));
     expect(api.setProjectConnection).not.toHaveBeenCalled();
 
@@ -121,7 +121,7 @@ describe("ProjectSettingsDialog connections", () => {
     await waitFor(() => expect(screen.getByTestId("project-settings-save")).not.toBeDisabled());
     const claude = screen.getByTestId("project-connection-claude");
     fireEvent.click(claude.querySelector("[role=combobox]") as HTMLElement);
-    fireEvent.click(await screen.findByRole("option", { name: "Managed connection" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Model connection" }));
     expect(screen.getByTestId("project-settings-save")).toBeDisabled();
   });
 });

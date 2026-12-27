@@ -37,3 +37,27 @@ def runner_segment_prefix(path: str) -> str | None:
     if _UNC.match(path):
         return "%2F%2F"
     return None
+
+
+def workspace_root(workspace: str | None) -> str:
+    """The form of a recorded workspace that :func:`workspace_holds` compares.
+
+    :param workspace: E.g. ``"/home/u/repo/"`` or ``"C:\\repo"``.
+    :returns: ``"/home/u/repo"`` / ``"C:/repo"``, or ``""`` for no absolute path and for a whole
+        disk (``"/"``, ``"C:\\"``), which would hold every path.
+    """
+    root = (workspace or "").rstrip("/")
+    if _DRIVE.match(f"{root}/"):
+        root = root.replace("\\", "/").rstrip("/")
+        return root if len(root) > len("C:") else ""
+    return root if root.startswith("/") else ""
+
+
+def workspace_holds(root: str, absolute_path: str) -> bool:
+    """Whether *absolute_path* is inside *root*, a non-empty :func:`workspace_root`.
+
+    Windows ignores case, so a drive path does too. ``absolute_path[len(root) + 1:]`` is then the
+    path inside the workspace.
+    """
+    start, prefix = absolute_path[: len(root) + 1], f"{root}/"
+    return start == prefix or (not root.startswith("/") and start.lower() == prefix.lower())

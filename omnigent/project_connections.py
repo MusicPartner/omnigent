@@ -40,8 +40,8 @@ from fastapi import Request
 
 from omnigent.acp_builtin_agents import builtin_acp_harness, builtin_started_by
 from omnigent.errors import HarnessConfigurationError
+from omnigent.gateway_models import FAMILY_LABELS
 from omnigent.inner.copilot_provider import refused_copilot_option
-from omnigent.model_routes import USE_AGENT_ELSEWHERE
 from omnigent.server.feature_flags import Feature
 
 if TYPE_CHECKING:
@@ -102,12 +102,6 @@ _REFUSED_FLAGS = {
     ),
 }
 # What a stored binding without a managed connection names, by family.
-_HOST_REFERENCE = {
-    "codex": "a Codex profile",
-    "claude": "a Claude settings file",
-    "copilot": "a harness configuration",
-}
-
 _CONNECTION_FIELDS = {
     "source",
     "codex_profile",
@@ -287,28 +281,23 @@ def refuse_new_host_binding(config: Mapping[str, Any] | None, family: str, raw: 
     if isinstance(stored, Mapping) and stored.get(family) == raw:
         return
     raise ProjectConnectionError(
-        f"A project cannot use {_HOST_REFERENCE[family]} on the host. Bind a managed {family} "
-        "connection instead; create one under Settings > Model connections."
+        f"Projects no longer support harness configuration for {FAMILY_LABELS[family]}. Choose a "
+        "model connection instead, or create one under Settings > Model connections."
     )
 
 
-def host_configuration_ended(family: str) -> str:
-    """Why a session that started on the host's own harness configuration cannot start again.
-
-    :param family: ``"claude"`` or ``"codex"``.
-    """
-    return (
-        f"This session started on {_HOST_REFERENCE[family]} on the host that its project named. "
-        "Projects no longer support that, so the session cannot start again. Bind a managed "
-        f"{family} connection in the project's settings, or remove the stored one, and start a "
-        "new session."
-    )
+#: Why a session that started on the host's own harness configuration cannot start again.
+HOST_CONFIGURATION_ENDED = (
+    "This session used harness configuration, which projects no longer support, so it can't "
+    "start again. Choose a model connection or None in the project's settings, then start a "
+    "new session."
+)
 
 
 def _host_configuration_unused(family: str) -> str:
     return (
-        f"The project's {family} connection names {_HOST_REFERENCE[family]} on the host, which "
-        "projects no longer support"
+        f"The project uses harness configuration for {FAMILY_LABELS[family]}, which is no longer "
+        "supported"
     )
 
 
@@ -658,9 +647,17 @@ def refused_launch_argument(family: str, launch_args: Sequence[str]) -> str | No
 def without_enforced_connection(family: str) -> ProjectConnectionError:
     """The refusal of a session without the *family* connection its project enforces."""
     return ProjectConnectionError(
-        f"The project enforces its {family} connection, and this session was not set up to "
-        "use it, so it would run on the host's own login. Start a new session in the "
-        "project instead. The session was not started."
+        f"This project requires its {FAMILY_LABELS[family]} connection, and this session doesn't "
+        "use it. Start a new session in the project."
+    )
+
+
+def agent_without_connection(enforced: Sequence[str]) -> ProjectConnectionError:
+    """The refusal of an agent that can use none of the *enforced* families' connections."""
+    names = " and ".join(FAMILY_LABELS[family] for family in enforced)
+    return ProjectConnectionError(
+        f"This project requires its {names} connection, and this agent can't use it. Start a "
+        "session with another agent."
     )
 
 
@@ -672,36 +669,17 @@ def takes_no_connection(harness: str | None) -> bool:
     return (harness or "").split(":")[0] == "acp" and harness_family(harness) is None
 
 
-def unusable_agent(enforced: Sequence[str]) -> str:
-    """Why an agent that takes no connection cannot be used where *enforced* ones are."""
-    names = ", ".join(family.capitalize() for family in enforced)
-    return (
-        f"This agent cannot be used in this project. The project enforces its {names} "
-        "connection, which this agent cannot use, so it would run on the computer's own login. "
-        f"{USE_AGENT_ELSEWHERE}"
-    )
-
-
 def refuse_launch_arguments(family: str, launch_args: Sequence[str]) -> None:
     """Refuse *launch_args* that leave the project's enforced *family* connection.
 
     :raises ProjectConnectionError: Naming the argument.
     """
     argument = refused_launch_argument(family, launch_args)
-    if argument is None:
-        return
-    if family == "copilot":
-        reason = (
-            f"The Copilot option {argument} is not allowed in this session: its project "
-            "enforces a connection, and Omnigent does not know this option as one that "
-            "keeps the session on it."
+    if argument is not None:
+        raise ProjectConnectionError(
+            f"This project requires its {FAMILY_LABELS[family]} connection, and the launch "
+            f"argument {argument} could bypass it. Start a new session without that argument."
         )
-    else:
-        reason = (
-            f"The session's launch arguments select their own {argument}, which "
-            f"conflicts with the project's enforced {family} connection."
-        )
-    raise ProjectConnectionError(f"{reason} Start a new session without it.")
 
 
 def require_applicable_connection(
@@ -738,9 +716,8 @@ def require_applicable_connection(
         return
     if not connection.managed:
         raise ProjectConnectionError(
-            f"{_host_configuration_unused(connection.family)}, and the project enforces it, so "
-            f"the session cannot start. Bind a managed {connection.family} connection in the "
-            "project's settings, or remove the stored one."
+            f"{_host_configuration_unused(connection.family)}, so the session can't start. "
+            "Choose a model connection or None in the project's settings."
         )
     if harness in _NATIVE_HARNESSES:
         refuse_launch_arguments(connection.family, launch_args or [])
@@ -759,14 +736,10 @@ def _refuse_unroutable_harness(
     :raises ProjectConnectionError: When the harness cannot be placed under an enforced connection.
     """
     enforced = [family for family, found in connections.items() if found.enforce]
-    if harness == "auto" and enforced:
-        raise ProjectConnectionError(
-            f"The project enforces its {', '.join(enforced)} connection, so the session "
-            "needs a specific harness: automatic or unknown harness selection could run "
-            "on the host's own login."
-        )
-    if enforced and takes_no_connection(harness):
-        raise ProjectConnectionError(unusable_agent(enforced))
+    if not enforced or harness is None:
+        return
+    if harness == "auto" or takes_no_connection(harness):
+        raise agent_without_connection(enforced)
 
 
 _MAX_PARENTS = 16
@@ -889,9 +862,8 @@ def connection_for_new_session(
     family = harness_family(harness) if executor_auth is None else None
     if family is not None and family in connections_from_config(project.config):
         labels[PROJECT_CONNECTION_NOTE_LABEL_KEY] = (
-            f"{_host_configuration_unused(family)}, so this session runs on the host's own "
-            f"login. To use a connection, bind a managed {family} connection in the project's "
-            "settings and start a new session."
+            f"{_host_configuration_unused(family)}, so this session uses the sign-in of its host. "
+            "To use a connection, choose one in the project's settings and start a new session."
         )
     return labels
 

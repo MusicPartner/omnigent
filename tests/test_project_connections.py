@@ -16,7 +16,6 @@ from omnigent.project_connections import (
     connections_enabled,
     connections_from_config,
     harness_family,
-    host_configuration_ended,
     merge_claude_settings,
     parse_connection,
     project_required,
@@ -39,10 +38,10 @@ HOST_BINDINGS = {
     "claude": {"claude_settings": "/home/u/team-a.json", "isolate_config": False},
 }
 HOST_HARNESSES = [
-    ("codex-native", "codex", "a Codex profile"),
-    ("codex", "codex", "a Codex profile"),
-    ("claude-native", "claude", "a Claude settings file"),
-    ("claude-sdk", "claude", "a Claude settings file"),
+    ("codex-native", "codex"),
+    ("codex", "codex"),
+    ("claude-native", "claude"),
+    ("claude-sdk", "claude"),
 ]
 
 
@@ -52,20 +51,22 @@ def test_a_stored_host_binding_parses_but_cannot_be_saved(family: str, enforce: 
     raw = {**HOST_BINDINGS[family], "enforce": enforce}
     connection = connections_from_config({"connections": {family: raw}})[family]
     assert (connection.managed, connection.enforce) == (False, enforce)
-    with pytest.raises(ProjectConnectionError, match=f"Bind a managed {family} connection"):
+    with pytest.raises(
+        ProjectConnectionError, match=f"harness configuration for {family.title()}"
+    ):
         with_connection({}, family, raw)
 
 
-@pytest.mark.parametrize(("harness", "family", "names"), HOST_HARNESSES)
+@pytest.mark.parametrize(("harness", "family"), HOST_HARNESSES)
 def test_an_enforced_host_binding_refuses_a_new_session_with_the_way_out(
-    harness: str, family: str, names: str
+    harness: str, family: str
 ) -> None:
     config = {"connections": HOST_BINDINGS}
     with pytest.raises(ProjectConnectionError) as refused:
         require_applicable_connection(
             project_config=config, harness=harness, executor_auth=None, launch_args=None
         )
-    for part in (names, "the project enforces it", f"Bind a managed {family} connection"):
+    for part in (family.title(), "can't start", "Choose a model connection or None"):
         assert part in str(refused.value)
     # The agent's own credential still wins.
     require_applicable_connection(
@@ -73,10 +74,8 @@ def test_an_enforced_host_binding_refuses_a_new_session_with_the_way_out(
     )
 
 
-@pytest.mark.parametrize(("harness", "family", "names"), HOST_HARNESSES)
-def test_an_optional_host_binding_leaves_the_session_unrouted(
-    harness: str, family: str, names: str
-) -> None:
+@pytest.mark.parametrize(("harness", "family"), HOST_HARNESSES)
+def test_an_optional_host_binding_leaves_the_session_unrouted(harness: str, family: str) -> None:
     config = {"connections": {family: {**HOST_BINDINGS[family], "enforce": False}}}
     require_applicable_connection(
         project_config=config, harness=harness, executor_auth=None, launch_args=["--profile", "x"]
@@ -160,7 +159,7 @@ def test_other_family_and_no_project_config_change_nothing() -> None:
 
 @pytest.mark.parametrize("existing", [["--profile", "mine"], ["-p", "mine"], ["--profile=mine"]])
 def test_enforce_refuses_launch_args_that_pick_another_codex_profile(existing: list[str]) -> None:
-    with pytest.raises(ProjectConnectionError, match="conflicts"):
+    with pytest.raises(ProjectConnectionError, match="could bypass it"):
         require_applicable_connection(
             project_config=CODEX, harness="codex-native", executor_auth=None, launch_args=existing
         )
@@ -284,13 +283,6 @@ def test_split_selector_args_takes_only_the_familys_flags(
     family: str, args: list[str], remaining: list[str], values: list[str]
 ) -> None:
     assert split_selector_args(args, family) == (remaining, values)
-
-
-@pytest.mark.parametrize("family", ["claude", "codex", "copilot"])
-def test_every_family_says_why_an_old_session_cannot_start_again(family: str) -> None:
-    text = host_configuration_ended(family)
-    assert "the session cannot start again" in text
-    assert f"Bind a managed {family} connection" in text
 
 
 def test_project_settings_merge_keeps_omnigent_hooks_and_permissions(tmp_path: Path) -> None:

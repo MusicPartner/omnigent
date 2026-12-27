@@ -37,17 +37,17 @@ async def _session(client: httpx.AsyncClient, project: str | None, bundle: dict[
 @pytest.mark.parametrize(
     ("bound", "enforce", "before", "after", "refusal"),
     [
-        ("claude", True, "claude-sdk", "pi", "Start a new session with the new agent instead"),
-        ("claude", False, "claude-sdk", "codex", "uses its project's Claude connection"),
+        ("claude", True, "claude-sdk", "pi", "Start a new session with that agent"),
+        ("claude", False, "claude-sdk", "codex", "uses the project's Claude connection"),
         (
             "copilot",
             False,
             "acp:copilot-cli",
             "acp:other",
-            "in a project that requires no connection",
+            "Start a new session with another agent",
         ),
-        ("claude", True, "pi", "claude-sdk", "Start a new session in the project with the new"),
-        ("claude", True, "pi", "acp:other", "agent cannot be used in this project"),
+        ("claude", True, "pi", "claude-sdk", "in the project with the new agent"),
+        ("claude", True, "pi", "acp:other", "Start a session with another agent"),
         ("claude", True, "claude-sdk", "claude-native", None),
         ("claude", True, "pi", "codex", None),
         ("claude", False, "pi", "claude-sdk", None),

@@ -213,7 +213,7 @@ const CARD_LOGIN_MAX = 32;
 
 /**
  * The card's account line in parts: the account it names, all accounts, and the
- * number of models of its own. A token is named by its kind; the list names its variable or
+ * number of custom models. A token is named by its kind; the list names its variable or
  * how it is stored. `undefined` when the machine has no sign-in: the status line says so.
  */
 export function copilotAccountLine(providers: readonly HarnessAccountProvider[]) {
@@ -224,7 +224,7 @@ export function copilotAccountLine(providers: readonly HarnessAccountProvider[])
   if (named.token === "environment") head = "GitHub token from the environment";
   if (named.title) head = named.title;
   const count = providers.filter((provider) => !provider.id.startsWith(GITHUB_PREFIX)).length;
-  const models = count > 0 ? ` (${count} ${count === 1 ? "model" : "models"} of its own)` : "";
+  const models = count > 0 ? ` (${count} custom ${count === 1 ? "model" : "models"})` : "";
   return { head, accounts, models };
 }
 
@@ -251,7 +251,7 @@ export function copilotOwnModels(providers: readonly HarnessAccountProvider[]): 
     const suffix = AUTH_TYPE_TEXT[provider.auth_type];
     return suffix ? `${provider.label} (${suffix})` : provider.label;
   });
-  return `Copilot has ${rows.length} ${rows.length === 1 ? "model" : "models"} of its own: ${items.join(", ")}.`;
+  return `Custom models in Copilot: ${items.join(", ")}.`;
 }
 
 function accountSignInStatus(
@@ -375,5 +375,5 @@ export function connectionModeCopy(
     sign.kind === "credential-store"
       ? "the credential store"
       : `the ${sign.variable} environment variable`;
-  return `This connection can't use the GitHub Copilot sign-in on ${machine}: it's stored in ${source}. It only reads Copilot's apps.json or hosts.json. Use an inference API key if you want to keep this sign-in.`;
+  return `Passthrough can't use the GitHub sign-in on ${machine}, because it's stored in ${source}. Under Settings > Model connections, take Copilot out of "Use a passthrough key for" and add an inference API key.`;
 }

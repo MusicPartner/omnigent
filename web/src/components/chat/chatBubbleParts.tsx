@@ -1435,7 +1435,7 @@ function UserBubble({
             )}
             data-testid="message-awaiting-agent"
           >
-            The agent will read this after its current step
+            The agent will read this after its current step, or when this turn ends
           </span>
         )}
         {bubble.waiting === true && (

@@ -178,7 +178,7 @@ def test_old_chats_on_the_built_ins_id_run_what_they_ran_or_say_why_not(
     assert acp_start("acp:plain").state is True
     start = acp_start("acp:copilot-cli")
     assert start.state is False
-    assert "'Copilot CLI' in that machine's config starts another program" in str(start.reason)
+    assert "'Copilot CLI' in that host's config starts another program" in str(start.reason)
     assert harness_install.harness_setup_hint("acp:copilot-cli") == start.reason
     assert harness_readiness.configured_harness_map()["acp:copilot-cli"] is False
 

@@ -89,7 +89,7 @@ def copilot_sdk_install_spec() -> HarnessInstallSpec:
         from :func:`copilot_sdk_is_installed`.
     """
     return HarnessInstallSpec(
-        "Copilot SDK",
+        "GitHub Copilot (SDK)",
         # A distribution name; the spec's binary is never resolved on PATH.
         COPILOT_SDK_DISTRIBUTION,
         package=None,
@@ -246,13 +246,13 @@ def install_copilot_sdk_for_host() -> HarnessInstallResult:
     if refusal := legacy_sdk_refusal():
         return HarnessInstallResult(False, refusal)
     if not _WEB_INSTALL_LOCK.acquire(blocking=False):
-        return HarnessInstallResult(False, "the Copilot SDK is already being installed")
+        return HarnessInstallResult(False, "GitHub Copilot (SDK) is already being installed.")
     try:
         if copilot_sdk_is_installed():
             return HarnessInstallResult(True, None)
         if not copilot_sdk_installed() and not _install_sdk_extra():
             return HarnessInstallResult(
-                False, "installing the Copilot SDK did not complete; see the host log"
+                False, "GitHub Copilot (SDK) could not be installed. See the log on the host."
             )
         try:
             subprocess.run(
@@ -262,10 +262,13 @@ def install_copilot_sdk_for_host() -> HarnessInstallResult:
             )
         except (OSError, subprocess.SubprocessError):
             return HarnessInstallResult(
-                False, "preparing the Copilot runtime did not complete; see the host log"
+                False,
+                "GitHub Copilot (SDK) could not download its runtime. See the log on the host.",
             )
         if not copilot_sdk_is_installed():
-            return HarnessInstallResult(False, "the Copilot runtime is not cached")
+            return HarnessInstallResult(
+                False, "GitHub Copilot (SDK) is installed, but its runtime is missing. Try again."
+            )
         return HarnessInstallResult(True, None)
     finally:
         _WEB_INSTALL_LOCK.release()

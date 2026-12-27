@@ -28,7 +28,7 @@ from omnigent.inner.copilot_provider import (
 )
 from omnigent.inner.executor import ExecutorConfig
 from omnigent.inner.secret_env import remove_env_names, remove_env_prefix, set_env_values
-from omnigent.model_routes import USE_AGENT_ELSEWHERE, PreparedRoute, RoutedModelInfo
+from omnigent.model_routes import PreparedRoute, RoutedModelInfo
 from omnigent.runtime.launch_contributions import (
     LaunchContribution,
     LaunchRequest,
@@ -150,9 +150,8 @@ def acp_spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
         start = builtin_started_by(executor._config.command)
         if start is None:
             raise CopilotProviderError(
-                "The agent was not started: its session uses the project's Copilot connection, "
-                "and the agent's command does not start the Copilot CLI, so it would run on the "
-                f"computer's own login. {USE_AGENT_ELSEWHERE}"
+                "This session uses the project's Copilot connection, which its agent can't use. "
+                "Start a new session with another agent."
             )
         program = executor._argv[0]
         if os.path.dirname(program) and not os.path.isabs(program):
@@ -163,10 +162,9 @@ def acp_spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
             )
         if flag := refused_copilot_option(start[1]):
             raise CopilotProviderError(
-                f"Copilot was not started: its command has the option {flag}, and Omnigent "
-                "cannot tell whether the session would stay on its project's connection with "
-                "it. Remove the option from the agent's command, under acp.agents in the "
-                "Omnigent config of the computer the session runs on."
+                f"Copilot ACP was not started: its option {flag} could bypass the project's "
+                "connection. Remove the option where the agent's command is set, in the agent "
+                "itself or in ~/.omnigent/config.yaml on its host, then try again."
             )
         remove_env_prefix(env, _CLI_PROVIDER_PREFIX)
         remove_env_names(env, [_CLI_PROVIDERS_CONFIG])
@@ -207,9 +205,8 @@ def native_launch_contribution(request: LaunchRequest) -> LaunchContribution | N
         from omnigent._fork.copilot_native_launch import _not_supported
 
         raise _not_supported(
-            "Copilot was not started: its model is set to auto, which GitHub resolves for the "
-            "signed-in account and not for the project's connection. Pick a model of the "
-            "connection, then start the session again."
+            "GitHub Copilot was not started: the model auto does not work with the project's "
+            "connection. Choose one of the connection's models, then start the session again."
         )
     inherited = [*os.environ, *(request.env or {})]
     return LaunchContribution(

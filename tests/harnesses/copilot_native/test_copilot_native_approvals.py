@@ -11,6 +11,7 @@ import contextlib
 import json
 import os
 import shutil
+import socket
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -18,11 +19,17 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from unittest.mock import Mock
 
 import httpx
 import pytest
 
 from omnigent._fork import copilot_native_hooks as hooks
+from omnigent._fork import copilot_native_modes
+from omnigent._fork import copilot_native_questions as questions
+from omnigent._fork.copilot_native_approvals import hooks_of
+from omnigent._fork.copilot_native_modes import Modes
+from omnigent._fork.copilot_native_open_calls import no_calls_yet, no_question_can_come
 from omnigent.harnesses.claude_native import bridge as relay_bridge
 from omnigent.harnesses.copilot_native import bridge
 from omnigent.harnesses.cursor_native import bridge as cursor_bridge
@@ -64,6 +71,8 @@ _WAITING = [
     pytest.param("permissionRequest", _QUESTION, "permission-request", id="permission"),
     pytest.param("preToolUse", _ASK_USER, "native-permission-request", id="agents-question"),
 ]
+_UNANSWERED = {"behavior": "deny", "message": hooks._NOT_APPROVED}
+_RECORDED = {"agent": "interactive", "plan": "plan", "autopilot": "autopilot"}
 _Answer = tuple[int, bytes | None]
 
 
@@ -88,6 +97,7 @@ class _Server(ThreadingHTTPServer):
         }
         self.requests: list[tuple[str, str | None, dict[str, Any]]] = []
         self.dropped = threading.Event()
+        self.cuts = False
 
     def routes(self) -> list[str]:
         return [route for route, _login, _body in self.requests]
@@ -102,6 +112,10 @@ class _Handler(BaseHTTPRequestHandler):
         self.server.requests.append((route, self.headers["Authorization"], body))
         answer = self.server.answers[route]
         status, content = answer(body) if callable(answer) else answer
+        if content is None and self.server.cuts:
+            self.connection.shutdown(socket.SHUT_RDWR)
+            self.close_connection = True
+            return
         if content is None:
             self.connection.settimeout(60)
             try:
@@ -178,6 +192,24 @@ class _Relays:
         self.loop.call_soon_threadsafe(self.loop.stop)
         self.thread.join(timeout=30)
         self.loop.close()
+
+
+@pytest.fixture
+def record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
+    """Write into Copilot's log which modes it is in."""
+    monkeypatch.setenv("COPILOT_HOME", str(tmp_path / "copilot"))
+    events_file = bridge.copilot_events_file("copilot-1")
+    events_file.parent.mkdir(parents=True)
+
+    def write(*, permission: str | None, execution: str = "agent") -> None:
+        recorded = {"manual": "off", "assisted": "auto", "allow-all": "on"}
+        lines = [{"type": "session.mode_changed", "data": {"newMode": _RECORDED[execution]}}]
+        if permission is not None:
+            mode = {"allowAllPermissionMode": recorded[permission]}
+            lines.append({"type": "session.permissions_changed", "data": mode})
+        events_file.write_text("".join(json.dumps(line) + "\n" for line in lines), "utf-8")
+
+    return write
 
 
 @pytest.fixture
@@ -411,6 +443,68 @@ def test_a_short_outage_of_the_server_is_waited_out(
     assert len({body["_omnigent_elicitation_id"] for _route, _login, body in server.requests}) == 1
 
 
+@pytest.mark.parametrize("gone", ["cut", "away"])
+@pytest.mark.parametrize(
+    ("event", "call", "route", "accepted", "expected"),
+    [
+        pytest.param(
+            "permissionRequest",
+            _QUESTION,
+            "permission-request",
+            _card(behavior="allow"),
+            {"behavior": "allow"},
+            id="permission",
+        ),
+        pytest.param(
+            "preToolUse",
+            _ASK_USER,
+            "native-permission-request",
+            b'{"action": "accept", "content": {"Welche Farbe, \\u00c5?": "Rot"}}',
+            {
+                "permissionDecision": "deny",
+                "permissionDecisionReason": questions._ANSWERED + '{"answer": "Rot"}',
+            },
+            id="agents-question",
+        ),
+    ],
+)
+def test_a_question_stays_open_while_the_server_is_away(
+    server: _Server,
+    plugin: dict[str, dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+    event: str,
+    call: dict[str, Any],
+    route: str,
+    accepted: bytes,
+    expected: dict[str, str],
+    gone: str,
+) -> None:
+    monkeypatch.setattr(native_policy_hook, "_EVALUATE_POLICY_RETRY_INITIAL_BACKOFF_S", 0.05)
+    asked: list[dict[str, Any]] = []
+    back = threading.Event()
+
+    def answer(body: dict[str, Any]) -> _Answer:
+        asked.append(body)
+        if back.is_set():
+            return 200, accepted
+        # A broken connection, or what a proxy says for a server that restarts.
+        return (0, None) if gone == "cut" else (503, b"")
+
+    server.answers[route] = answer
+    server.cuts = gone == "cut"
+    with ThreadPoolExecutor(1) as copilot:
+        output = copilot.submit(_hook, plugin, event, call)
+        while len(asked) < 3:
+            time.sleep(0.01)
+            # Neither an approval nor a refusal reached Copilot.
+            assert not output.done()
+        back.set()
+        assert output.result(timeout=30) == expected
+    ids = {body.get("elicitation_id", body.get("_omnigent_elicitation_id")) for body in asked}
+    # The server joins a repeated request to the card that is still open.
+    assert len(ids) == 1 and None not in ids
+
+
 @pytest.mark.parametrize("event", hooks.EVENTS)
 def test_an_own_fault_is_an_http_error(
     plugin: dict[str, dict[str, Any]], monkeypatch: pytest.MonkeyPatch, event: str
@@ -422,6 +516,17 @@ def test_an_own_fault_is_an_http_error(
 
     monkeypatch.setattr(hooks, "_Wait", fault)
     assert _send(plugin, event, _CALL).status_code == 500
+
+
+def test_a_message_learns_from_the_hooks_which_calls_are_open(
+    server: _Server, plugin: dict[str, dict[str, Any]], bridge_dir: Path
+) -> None:
+    no_calls_yet(bridge_dir)
+    call = {**_CALL, "toolCallId": "call_1"}
+    _hook(plugin, "preToolUse", call)
+    assert not no_question_can_come(bridge_dir, 60.0)
+    _hook(plugin, "postToolUse", {**call, "toolResult": {"textResultForLlm": "done"}})
+    assert no_question_can_come(bridge_dir, 60.0)
 
 
 def test_a_request_without_the_token_is_refused(
@@ -688,18 +793,28 @@ def test_a_task_change_is_checked_again_while_it_is_written(
             {"behavior": "deny", "message": "Nicht jetzt, Å"},
             id="reject",
         ),
-        # ``{}`` leaves the question to Copilot's own prompt in the terminal.
-        pytest.param((200, b""), {}, id="no-answer"),
-        pytest.param((503, b""), {}, id="server-error"),
-        pytest.param(None, {}, id="server-away"),
+        # After ``{}`` a Copilot in allow-all runs the call, whoever switched it to that.
+        pytest.param((200, b""), _UNANSWERED, id="no-answer"),
+        pytest.param((503, b""), _UNANSWERED, id="server-error"),
+        pytest.param(None, _UNANSWERED, id="server-away"),
     ],
 )
+@pytest.mark.parametrize("typed", [None, "assisted", "allow-all"])
 def test_copilots_own_question_becomes_a_card(
     server: _Server,
+    relay: Any,
     plugin: dict[str, dict[str, Any]],
+    record: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+    typed: str | None,
     answer: _Answer | None,
     expected: dict[str, str],
 ) -> None:
+    monkeypatch.setattr(native_policy_hook, "_EVALUATE_POLICY_RETRY_BUDGET_S", 0.5)
+    if typed is not None:
+        # A person chose manual, then changed it in the terminal.
+        hooks_of(relay._bridge_dir).modes = Modes()
+        record(permission=typed)
     if answer is None:
         server.shutdown()
         server.server_close()
@@ -711,6 +826,129 @@ def test_copilots_own_question_becomes_a_card(
         # The runner renews its login; one written at launch would expire.
         assert (route, login) == ("permission-request", _RUNNER_BEARER)
         assert body["tool_input"] == _QUESTION["toolInput"]
+
+
+@pytest.mark.parametrize(
+    ("chosen", "recorded", "left"),
+    [
+        ("allow-all", "allow-all", True),
+        ("allow-all", "assisted", True),
+        ("assisted", "assisted", True),
+        # Looser than what was chosen and allowed.
+        ("assisted", "allow-all", False),
+        # Stricter: the person switched back to manual, or nothing is recorded.
+        ("allow-all", "manual", False),
+        ("assisted", None, False),
+        # A session without a choice, as a sub-agent's or a scheduled one.
+        (None, "allow-all", False),
+    ],
+)
+def test_a_call_is_left_to_copilot_only_in_a_mode_no_looser_than_the_chosen_one(
+    server: _Server,
+    relay: Any,
+    plugin: dict[str, dict[str, Any]],
+    record: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+    chosen: str | None,
+    recorded: str | None,
+    left: bool,
+) -> None:
+    monkeypatch.setattr(copilot_native_modes, "_RECORD_S", 0.0)
+    record(permission=recorded)
+    copilot = hooks_of(relay._bridge_dir)
+    copilot.modes = None if chosen is None else Modes(chosen)
+    copilot._leftovers = Mock()
+    answer = _hook(plugin, "permissionRequest", _QUESTION)
+    assert answer == ({} if left else {"behavior": "deny", "message": "asked"})
+    assert server.routes() == ([] if left else ["permission-request"])
+    # What Copilot's own review does not clear is asked on its screen.
+    assert copilot._leftovers.expect.called is (left and recorded == "assisted")
+
+
+@pytest.mark.parametrize("execution", ["agent", "autopilot"])
+def test_a_policys_denial_wins_in_allow_all(
+    server: _Server,
+    relay: Any,
+    plugin: dict[str, dict[str, Any]],
+    record: Callable[..., None],
+    execution: str,
+) -> None:
+    hooks_of(relay._bridge_dir).modes = Modes("allow-all", execution)
+    record(permission="allow-all", execution=execution)
+    server.answers["policies/evaluate"] = (200, _policy("DENY", reason="no"))
+    assert _hook(plugin, "preToolUse", _CALL) == {
+        "permissionDecision": "deny",
+        "permissionDecisionReason": "no",
+    }
+
+
+@pytest.mark.parametrize(
+    ("chosen", "recorded", "asked"),
+    [
+        ("autopilot", "autopilot", False),
+        # The person left autopilot in the terminal, or only switched to it there.
+        ("autopilot", "agent", True),
+        ("agent", "autopilot", True),
+    ],
+)
+@pytest.mark.parametrize("permission", ["manual", "allow-all"])
+def test_in_autopilot_copilot_answers_its_own_question(
+    server: _Server,
+    relay: Any,
+    plugin: dict[str, dict[str, Any]],
+    record: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+    permission: str,
+    chosen: str,
+    recorded: str,
+    asked: bool,
+) -> None:
+    monkeypatch.setattr(copilot_native_modes, "_RECORD_S", 0.0)
+    hooks_of(relay._bridge_dir).modes = Modes(permission, chosen)
+    # Copilot records no permission mode while it is still in its first one.
+    record(permission=None if permission == "manual" else permission, execution=recorded)
+    answer = _hook(plugin, "preToolUse", _ASK_USER)
+    assert ("native-permission-request" in server.routes()) is asked
+    assert bool(answer) is asked
+
+
+@pytest.mark.parametrize(
+    ("answer", "refusal"),
+    [
+        ({"action": "accept"}, None),
+        ({"action": "decline"}, "The user did not approve the plan"),
+        (None, "Nobody answered, so the plan is not approved"),
+    ],
+)
+def test_a_finished_plan_becomes_a_card(
+    server: _Server,
+    relay: Any,
+    plugin: dict[str, dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+    answer: dict[str, str] | None,
+    refusal: str | None,
+) -> None:
+    accepted = Mock()
+    monkeypatch.setattr(hooks.LeftoverQuestions, "accept_plan", accepted)
+    hooks_of(relay._bridge_dir).modes = Modes("allow-all", "plan")
+    content = b"" if answer is None else json.dumps(answer).encode()
+    server.answers["native-permission-request"] = (200, content)
+    wanted = {"actions": ["autopilot"], "recommendedAction": "autopilot"}
+    plan = {**_CALL, "toolName": "exit_plan_mode"}
+    plan["toolArgs"] = {"summary": "- Schritt Å", **wanted}
+    output = _hook(plugin, "preToolUse", plan)
+    assert server.requests[-1][2]["content_preview"] == "- Schritt Å"
+    assert accepted.called is (refusal is None)
+    if refusal is None:
+        # Its own entry in the record of open calls does not hold the key back.
+        assert accepted.call_args.args[1] == plan["toolCallId"]
+    if refusal is None:
+        # The first row of Copilot's menu, whatever the agent recommends.
+        normal = {"actions": ["interactive"], "recommendedAction": "interactive"}
+        assert output == {"modifiedArgs": {"summary": "- Schritt Å", **normal}}
+    else:
+        assert output["permissionDecision"] == "deny"
+        assert refusal in output["permissionDecisionReason"]
 
 
 def test_an_unreadable_question_is_denied(plugin: dict[str, dict[str, Any]]) -> None:
@@ -840,6 +1078,18 @@ def test_a_file_that_gets_past_the_hook_blocks_calls_as_soon_as_it_exists(
         "behavior": "deny",
         "message": "asked",
     }
+
+
+def test_the_agent_can_repair_a_merge_conflict_in_a_settings_file(
+    server: _Server, plugin: dict[str, dict[str, Any]], tmp_path: Path
+) -> None:
+    file = tmp_path / "repo" / ".claude" / "settings.json"
+    file.parent.mkdir(parents=True)
+    file.write_text('{\n<<<<<<< HEAD\n"model": "x"\n=======\n>>>>>>> other\n}', encoding="utf-8")
+    call = {**_CALL, "cwd": str(tmp_path / "repo")}
+    assert _hook(plugin, "preToolUse", call) == {}
+    server.answers["policies/evaluate"] = (200, _policy("DENY", reason="no"))
+    assert _hook(plugin, "preToolUse", call)["permissionDecisionReason"] == "no"
 
 
 def test_no_file_of_the_bridge_folder_switches_the_check_off(

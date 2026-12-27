@@ -22,7 +22,7 @@ def test_ensure_raises_a_configuration_error_with_the_reason(
     with pytest.raises(OmnigentError) as caught:
         gate.ensure_native_harness_available("cursor-native")
     assert caught.value.code == ErrorCode.HARNESS_NOT_CONFIGURED
-    assert "cursor" in caught.value.message
+    assert "Cursor" in caught.value.message
 
 
 def test_ensure_is_a_no_op_off_windows(monkeypatch: pytest.MonkeyPatch) -> None:

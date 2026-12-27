@@ -13,7 +13,9 @@ from pathlib import Path
 import pytest
 
 from omnigent._fork import copilot_native_pane
+from omnigent._fork.copilot_native_open_calls import LIST_IS_OPEN, answering, no_calls_yet
 from omnigent.harnesses.copilot_native import bridge
+from omnigent.inner.executor import InjectionDeliveryAmbiguous
 from tests.harnesses.copilot_native.copilot_screens import CAPTURED
 
 _BLOCK_EDGE = "╹" + "▀" * 60
@@ -103,7 +105,12 @@ _ASK_USER_FORM = f"""\
 ╰{_RULE}╯"""
 # What a person's own status line can add under Copilot's, or under a question.
 _OWN_LINES = f"╭─ main │ b\n{_RULE}\nx"
-_STOPPABLE = ("own-line-turn", "question-own-line", "question-own-line-with-a-rule")
+_STOPPABLE = (
+    "own-line-turn",
+    "question-own-line",
+    "question-own-line-with-a-rule",
+    "question-hint-broken-behind-esc",
+)
 # A full-screen picker: a rule above its key hints, but no composer.
 _PICKER = (
     f" Select a model\n ❯ gpt-4.1\n{_RULE}\n ↑/↓ to navigate · enter to select · esc to cancel"
@@ -113,8 +120,9 @@ _PICKER = (
 class _Cli:
     """A CLI whose Ctrl+C stops a turn, arms the exit when idle, and then quits.
 
-    Enter in a question approves its command, as in the real one. The composer has a cursor:
-    Enter behind a backslash is a line break, and Backspace at the start ends shell mode.
+    Enter in a question approves its command, and Ctrl+Q does nothing there, as in the real
+    one. Ctrl+Q submits the composer, which has a cursor: Backspace at the start of the text
+    ends shell mode.
     """
 
     def __init__(self, pane: str) -> None:
@@ -173,7 +181,9 @@ class _Cli:
         status = self.status or (_DRAFT_STATUS if self.draft else _IDLE_STATUS)
         empty = "Execute shell command" if self.shell_mode else ""
         mark = "!" if self.shell_mode else "❯"
-        self.pane = _composer(status, draft=self.draft or empty, edge=self.edge, mark=mark)
+        lines = self.draft.count("\n") + 1
+        shown = f"[Paste #1 - {lines} lines]" if lines > 10 else self.draft
+        self.pane = _composer(status, draft=shown or empty, edge=self.edge, mark=mark)
         if self.sidebar:
             width, opened, focused = self.sidebar
             self.pane = _beside_a_sidebar(
@@ -206,19 +216,16 @@ class _Cli:
     def press(self, key: str) -> None:
         self.on_key(key)
         self.keys.append(key)
-        if self.frozen or (self.stuck and key != "Enter"):
+        if self.frozen or (self.stuck and key != "C-q"):
             return
         if self.keys_in_sidebar:
             self.opened_a_session = self.opened_a_session or key == "Enter"
             self.keys_in_sidebar = key != "Right"
             self.show()
-        elif key == "Enter":
-            if "❯ 1. Yes" in self.pane:
-                self.approved = True
-            elif self.draft[: self.cursor].endswith("\\"):
-                self.press("BSpace")
-                self.type("\n")
-            elif (
+        elif key == "Enter" and "❯ 1. Yes" in self.pane:
+            self.approved = True
+        elif key == "C-q" and "❯ 1. Yes" not in self.pane:
+            if (
                 self.file_list
                 and self.cursor == len(self.draft)
                 and self.draft.split()[-1][0] in "@#"
@@ -246,6 +253,7 @@ def bridge_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(bridge, "_PASTE_SETTLE_S", 0)
     monkeypatch.setattr(bridge, "_PASTE_COMMIT_TIMEOUT_S", 0.05)
     monkeypatch.setattr(copilot_native_pane, "_TURN_OPENS_S", 0.5)
+    monkeypatch.setattr(copilot_native_pane, "send_into_turn", lambda *_args: None)
     folder = tmp_path / "root" / "session"
     bridge.prepare_bridge_files(folder)
     bridge.write_tmux_target(folder, socket_path=Path("sock"), tmux_target="cop:0.0")
@@ -418,6 +426,16 @@ def test_a_control_character_does_not_hide_a_shell_command(
     assert [text.rstrip("\n") for text in cli.sent] == ["\u200b !whoami"]
 
 
+@pytest.mark.parametrize("content", ["/autopilot on", " \n/AUTOPILOT fix the bug"])
+def test_a_command_with_a_question_only_the_terminal_shows_is_not_sent(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch, content: str
+) -> None:
+    cli = _connect(monkeypatch, _IDLE)
+    with pytest.raises(RuntimeError, match=r"was not sent: /autopilot .* Type it there"):
+        bridge.inject_user_message(bridge_dir, content=content)
+    assert cli.sent == []
+
+
 # Captured from Copilot 1.0.129: columns, status line, and whether shell mode is on.
 _SCREENS = [
     (45, "Shell · Manual Approval  · esc exit gpt-4.1", True),
@@ -535,13 +553,22 @@ _SIDEBARS = [
 @pytest.mark.parametrize(("pane", "text", "has_the_keys"), CAPTURED.values(), ids=CAPTURED)
 def test_a_captured_screen_is_read(pane: str, text: str | None, has_the_keys: bool) -> None:
     composer = copilot_native_pane._composer(pane)
-    assert copilot_native_pane._question_open(pane, bridge) == (text is None)
+    is_list = copilot_native_pane._shows_the_queue(pane)
+    assert is_list == ("Queued messages" in pane or "item queued" in pane)
+    assert copilot_native_pane._question_open(pane, bridge) == (text is None and not is_list)
     if text is None:
         assert composer is None
     else:
         assert composer is not None
         assert (composer.text, composer.has_the_keys) == (text, has_the_keys)
         assert copilot_native_pane._turn_open(pane) == ("Working" in pane)
+
+
+def test_a_blank_line_beside_the_sidebar_is_no_edge() -> None:
+    pane = _composer(_DRAFT_STATUS, draft="one\n\ntwo", edge=_RULE)
+    composer = copilot_native_pane._composer(_beside_a_sidebar(pane, 36, " " * 36 + "│ gpt-4.1"))
+    assert composer is not None
+    assert composer.text == "one\n\ntwo"
 
 
 def test_a_message_arrives_in_a_composer_drawn_in_an_unknown_form(
@@ -597,8 +624,103 @@ def test_a_message_that_would_not_arrive_alone_is_not_sent(
     cli.show()
     with pytest.raises(RuntimeError, match=f"not sent: .*{reason}"):
         bridge.inject_user_message(bridge_dir, content="please go on", timeout_s=0.05)
-    assert "Enter" not in cli.keys
+    assert "C-q" not in cli.keys
     assert cli.sent == []
+
+
+@pytest.mark.parametrize("seen", [False, True])
+def test_a_message_whose_paste_met_a_question_is_typed_again(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch, seen: bool
+) -> None:
+    monkeypatch.setattr(copilot_native_pane, "_COMPOSER_S", 0.05)
+    cli = _connect(monkeypatch, _IDLE)
+
+    def lose() -> None:
+        cli.on_paste = lambda: None
+        cli.draft, cli.cursor = "", 0
+        cli.show()
+        if seen:
+            composer, cli.pane = cli.pane, _COMMAND_QUESTION
+
+            def answer_soon() -> None:
+                cli.on_capture = lambda: None
+                threading.Timer(0.1, setattr, (cli, "pane", composer)).start()
+
+            cli.on_capture = answer_soon
+
+    cli.on_paste = lose
+    bridge.inject_user_message(bridge_dir, content="please go on")
+    assert cli.sent == ["please go on"]
+    assert not cli.approved
+
+
+@pytest.mark.parametrize("content", ["please go on", "\n".join(["line"] * 14)])
+def test_only_the_message_itself_is_sent_after_a_question(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch, content: str
+) -> None:
+    cli = _connect(monkeypatch, _IDLE)
+
+    def ask() -> None:
+        cli.pane = _COMMAND_QUESTION
+
+        def answer_and_type() -> None:
+            cli.on_capture = lambda: None
+            cli.draft, cli.cursor = "mine", 4
+            threading.Timer(0.1, cli.show).start()
+
+        cli.on_capture = answer_and_type
+
+    cli.on_paste = ask
+    with pytest.raises(RuntimeError, match="asked a question while it was typed"):
+        bridge.inject_user_message(bridge_dir, content=content)
+    assert (cli.sent, cli.approved) == ([], False)
+
+
+def test_a_paste_that_a_question_took_is_not_waited_for(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The wait for the text on the screen is long, and the question is gone by its end.
+    monkeypatch.setattr(bridge, "_PASTE_COMMIT_TIMEOUT_S", 30)
+    monkeypatch.setattr(copilot_native_pane, "_COMPOSER_S", 30)
+    cli = _connect(monkeypatch, _IDLE)
+
+    def ask() -> None:
+        cli.on_paste = lambda: None
+        cli.draft, cli.cursor, cli.pane = "", 0, _COMMAND_QUESTION
+        looks = iter(range(3))
+        cli.on_capture = lambda: None if next(looks, None) is not None else cli.show()
+
+    cli.on_paste = ask
+    began = time.monotonic()
+    bridge.inject_user_message(bridge_dir, content="please go on", opens_turn=False)
+    assert cli.sent == ["please go on"]
+    assert time.monotonic() - began < 15
+
+
+@pytest.mark.parametrize(("questions", "arrives"), [(5, True), (6, False)])
+def test_a_message_is_typed_again_while_questions_keep_taking_it(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch, questions: int, arrives: bool
+) -> None:
+    cli = _connect(monkeypatch, _IDLE)
+    asked: list[str] = []
+
+    def ask() -> None:
+        if len(asked) == questions:
+            return
+        asked.append(cli.draft)
+        cli.draft, cli.cursor, cli.pane = "", 0, _COMMAND_QUESTION
+        looks = iter(range(3))
+        cli.on_capture = lambda: None if next(looks, None) is not None else cli.show()
+
+    cli.on_paste = ask
+    if arrives:
+        bridge.inject_user_message(bridge_dir, content="please go on", opens_turn=False)
+    else:
+        with pytest.raises(RuntimeError, match="asked a question while it was typed"):
+            bridge.inject_user_message(bridge_dir, content="please go on")
+    assert cli.sent == ["please go on"] * arrives
+    assert asked == ["please go on"] * questions
+    assert not cli.approved
 
 
 def test_a_paste_that_went_elsewhere_is_not_reported_as_sent(
@@ -614,7 +736,7 @@ def test_a_paste_that_went_elsewhere_is_not_reported_as_sent(
     cli.on_paste = lose
     with pytest.raises(RuntimeError, match=r"not sent: .*did not take it"):
         bridge.inject_user_message(bridge_dir, content="please go on")
-    assert "Enter" not in cli.keys
+    assert "C-q" not in cli.keys
 
 
 def _fail_captures(cli: _Cli, count: int) -> None:
@@ -642,7 +764,7 @@ def test_a_message_that_was_not_sent_goes_out_once_when_sent_again(
     _fail_captures(cli, 10**9)
     with pytest.raises(RuntimeError, match="could not be read"):
         bridge.inject_user_message(bridge_dir, content=content)
-    assert "Enter" not in cli.keys
+    assert "C-q" not in cli.keys
     cli.capture = readable  # type: ignore[method-assign]
     bridge.inject_user_message(bridge_dir, content=content)
     assert cli.sent == [content]
@@ -699,10 +821,11 @@ def test_a_message_waits_until_the_question_is_answered(
     [
         ("please go on", True, None),
         ("please go on", False, "asked a question while it was typed"),
-        ("\n".join(["line"] * 14), True, "asked a question while it was typed"),
+        ("\n".join(["line"] * 14), True, None),
+        ("\n".join(["line"] * 14), False, "asked a question while it was typed"),
         ("please go on", None, "Copilot waits for an answer in its terminal"),
     ],
-    ids=["draft-kept", "paste-lost", "long-paste-unknown", "never-answered"],
+    ids=["draft-kept", "paste-lost", "long-draft-kept", "long-paste-lost", "never-answered"],
 )
 def test_a_question_that_opens_after_the_paste_gets_no_enter(
     bridge_dir: Path,
@@ -734,8 +857,219 @@ def test_a_question_that_opens_after_the_paste_gets_no_enter(
         with pytest.raises(RuntimeError, match=error):
             bridge.inject_user_message(bridge_dir, content=content)
         assert cli.sent == []
-        assert "Enter" not in cli.keys
+        assert "C-q" not in cli.keys
     assert not cli.approved
+
+
+@pytest.mark.parametrize("key", ["C-Home", "BSpace", "C-q"])
+def test_a_question_that_opens_behind_the_last_look_is_not_answered(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch, key: str
+) -> None:
+    cli = _connect(monkeypatch, _IDLE)
+
+    def ask(pressed: str) -> None:
+        if pressed == key and cli.draft:
+            cli.on_key = lambda _key: None
+            composer, cli.pane = cli.pane, _COMMAND_QUESTION
+
+            def answer_soon() -> None:
+                cli.on_capture = lambda: None
+                threading.Timer(0.2, setattr, (cli, "pane", composer)).start()
+
+            cli.on_capture = answer_soon
+
+    cli.on_key = ask
+    bridge.inject_user_message(bridge_dir, content="please do NOT run it")
+    assert not cli.approved
+    assert cli.sent == ["please do NOT run it"]
+
+
+def test_a_message_does_not_wait_for_ever_for_an_earlier_one(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(bridge, "_TMUX_READY_TIMEOUT_S", 0.05)
+    cli = _connect(monkeypatch, _IDLE)
+    failures: list[BaseException] = []
+
+    def send() -> None:
+        try:
+            bridge.inject_user_message(bridge_dir, content="next")
+        except RuntimeError as error:
+            failures.append(error)
+
+    with copilot_native_pane._typing[bridge_dir]:
+        sender = threading.Thread(target=send)
+        sender.start()
+        sender.join(5)
+    assert "busy with an earlier message" in str(failures[0])
+    assert cli.keys == []
+
+
+def test_a_question_that_nobody_answers_is_reported(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(bridge, "_TMUX_READY_TIMEOUT_S", 0.05)
+    cli = _connect(monkeypatch, _IDLE)
+
+    def ask(pressed: str) -> None:
+        if pressed == "C-Home":
+            cli.pane = _COMMAND_QUESTION
+
+    cli.on_key = ask
+    # The runner sends a message again after any other error, and this one may have arrived.
+    with pytest.raises(InjectionDeliveryAmbiguous, match="waits for an answer"):
+        bridge.inject_user_message(bridge_dir, content="please go on")
+    assert not cli.approved
+    assert cli.sent == []
+
+
+@pytest.mark.parametrize(
+    ("pane", "content", "into_the_turn"),
+    [(_BUSY, "go on", True), (_BUSY, "/model m2", False), (_IDLE, "go on", False)],
+    ids=["turn", "command", "idle"],
+)
+def test_a_message_during_a_turn_is_sent_into_it(
+    bridge_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    pane: str,
+    content: str,
+    into_the_turn: bool,
+) -> None:
+    cli = _connect(monkeypatch, pane)
+    cli.status = _BUSY_STATUS if pane == _BUSY else None
+    sent: list[Path] = []
+    monkeypatch.setattr(
+        copilot_native_pane, "send_into_turn", lambda folder, *_args: sent.append(folder)
+    )
+    bridge.inject_user_message(bridge_dir, content=content)
+    assert cli.sent == [content]
+    assert sent == [bridge_dir] * into_the_turn
+
+
+def test_the_submit_key_is_not_repeated_on_a_slow_screen(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # In an empty composer a second Ctrl+Q would open the list of queued messages.
+    cli = _connect(monkeypatch, _BUSY)
+    capture, stale = cli.capture, [0, ""]
+
+    def slowly(*target: str) -> str:
+        if not cli.sent:
+            stale[1] = capture(*target)
+        elif int(stale[0]) < 20:
+            stale[0] = int(stale[0]) + 1
+            return str(stale[1])
+        return capture(*target)
+
+    cli.capture = slowly  # type: ignore[method-assign]
+    bridge.inject_user_message(bridge_dir, content="please go on")
+    assert cli.sent == ["please go on"]
+    assert cli.keys.count("C-q") == 1
+
+
+@pytest.mark.parametrize("closes_itself", [True, False])
+def test_stop_ends_the_turn_behind_the_list_of_queued_messages(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch, closes_itself: bool
+) -> None:
+    monkeypatch.setattr(copilot_native_pane, "_QUEUE_CLOSES_S", 0.3)
+    cli = _connect(monkeypatch, _BUSY)
+    cli.pane = CAPTURED["list-of-queued-messages"][0]
+    if closes_itself:
+        threading.Timer(0.1, setattr, (cli, "pane", _BUSY)).start()
+
+    def close(key: str) -> None:
+        if key == "Escape":
+            cli.pane = _BUSY
+
+    cli.on_key = close
+    bridge.inject_interrupt(bridge_dir)
+    assert cli.keys == (["C-c"] if closes_itself else ["Escape", "C-c"])
+
+
+def test_a_message_closes_a_list_that_was_left_open(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    no_calls_yet(bridge_dir)
+    monkeypatch.setattr(copilot_native_pane, "_SCREEN_S", 0.01)
+    cli = _connect(monkeypatch, _IDLE)
+    cli.pane = CAPTURED["list-of-queued-messages"][0]
+
+    def close(key: str) -> None:
+        if key == "Escape":
+            cli.show()
+
+    cli.on_key = close
+    bridge.inject_user_message(bridge_dir, content="please go on")
+    assert cli.sent == ["please go on"]
+    assert cli.keys.count("Escape") == 1
+
+
+def test_a_list_left_open_gets_no_escape_while_a_question_can_come(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A question over the list would take the key as its no.
+    no_calls_yet(bridge_dir)
+    with answering(bridge_dir, "preToolUse", {"toolName": "ask_user", "toolCallId": "1"}, {}):
+        pass
+    monkeypatch.setattr(bridge, "_TMUX_READY_TIMEOUT_S", 0.05)
+    cli = _connect(monkeypatch, _IDLE)
+    cli.pane = CAPTURED["list-of-queued-messages"][0]
+    with pytest.raises(RuntimeError, match="list of queued messages"):
+        bridge.inject_user_message(bridge_dir, content="please go on")
+    assert "Escape" not in cli.keys
+    assert not (bridge_dir / LIST_IS_OPEN).exists()
+
+
+_LOW_SCREEN = [
+    "Queued (3) ctrl+q to manage",
+    " └ one",
+    " └ two",
+    " ~/work",
+    "╻▄▄▄▄▄▄▄▄▄▄▄▄",
+    "┃ {draft}",
+    "╹▀▀▀▀▀▀▀▀▀▀▀▀",
+]
+
+
+@pytest.mark.parametrize("cut", [6, 7], ids=["edge-gone", "status-gone"])
+@pytest.mark.parametrize("draft", ["", "half a sentence"])
+def test_a_composer_at_the_end_of_a_low_screen_is_read(cut: int, draft: str) -> None:
+    screen = "\n".join(_LOW_SCREEN[:cut]).format(draft=draft)
+    composer = copilot_native_pane._composer(screen)
+    assert composer is not None
+    assert (composer.text, composer.has_the_keys) == (draft, True)
+    # Messages wait only while a turn is open, so Stop finds it.
+    assert copilot_native_pane._stoppable(screen, bridge)
+    # Also when their number has left a still lower screen.
+    assert copilot_native_pane._stoppable(screen.partition("\n")[2], bridge)
+
+
+def test_stop_says_when_a_low_terminal_does_not_show_whether_copilot_works(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cli = _connect(monkeypatch, "\n".join(_LOW_SCREEN[3:]).format(draft=""))
+    with pytest.raises(RuntimeError, match="Make the terminal higher"):
+        bridge.inject_interrupt(bridge_dir)
+    assert cli.keys == []
+
+
+@pytest.mark.parametrize("cut", [4, 5])
+def test_a_low_screen_without_a_composer_has_none(cut: int) -> None:
+    assert copilot_native_pane._composer("\n".join(_LOW_SCREEN[:cut])) is None
+
+
+def test_a_command_that_opens_a_page_is_not_waited_for(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cli = _connect(monkeypatch, _IDLE)
+
+    def open_page() -> None:
+        if cli.sent:
+            cli.pane = _PICKER
+
+    cli.on_capture = open_page
+    bridge.inject_user_message(bridge_dir, content="/model", opens_turn=False)
+    assert cli.sent == ["/model"]
 
 
 def _stop(bridge_dir: Path) -> None:
@@ -747,7 +1081,7 @@ def _stop(bridge_dir: Path) -> None:
 
 @pytest.mark.parametrize("pane", [_IDLE, _BUSY], ids=["idle", "during-a-turn"])
 @pytest.mark.parametrize("clicks", [1, 5])
-@pytest.mark.parametrize("key", ["C-a", "C-k", "paste", "Enter"])
+@pytest.mark.parametrize("key", ["C-a", "C-k", "paste", "C-q"])
 def test_a_stop_while_a_message_is_typed_is_kept(
     bridge_dir: Path, monkeypatch: pytest.MonkeyPatch, pane: str, clicks: int, key: str
 ) -> None:

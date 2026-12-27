@@ -64,6 +64,10 @@ describe("ApprovalCard — a preview the server cut", () => {
     ["bare JSON", JSON.stringify({ command: COMMAND }).slice(0, 1024)],
     ["free text of exactly the cap", "y".repeat(1024)],
     ["a marked cut", `${"y".repeat(1024)} [truncated]`],
+    [
+      "cut text a tool takes",
+      `apply_patch(${JSON.stringify("y".repeat(2000)).slice(0, 1000)}) [truncated]`,
+    ],
     ["an agent's own title", `Run (all) tests(${JSON.stringify({ text: COMMAND }).slice(0, 300)})`],
   ])("says so for %s", (_label, contentPreview) => {
     render(<ApprovalCard {...props} contentPreview={contentPreview} />);
@@ -160,7 +164,7 @@ describe("ApprovalCard — a preview the server cut", () => {
 });
 
 describe("ApprovalCard — Copilot's questions", () => {
-  it("names Copilot in the title", () => {
+  it("names GitHub Copilot in the title", () => {
     render(
       <ApprovalCard
         {...props}

@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 
+import { nameWithKind } from "@/components/ForkHarnessKindMark";
 import { composerHarnessLabel } from "@/components/composer/sessionPickerInputs";
 import { fetchHarnessCatalog } from "@/lib/agentLabels";
 import { harnessTextName } from "@/lib/forkHarnessNames";
@@ -13,6 +14,10 @@ it.each([
   ["acp:copilot-cli", "Copilot ACP"],
 ] as const)("names %s %s where only text shows", (harness, name) => {
   expect(harnessTextName(harness)).toBe(name);
+});
+
+it("tells the headless Copilot apart in text with the words of its mark", () => {
+  expect(harnessTextName("copilot")).toBe(nameWithKind("GitHub Copilot", "SDK"));
 });
 
 it("puts an own agent's bracketed harness label in one pair of brackets", () => {

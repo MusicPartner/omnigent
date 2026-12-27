@@ -194,7 +194,7 @@ describe("Copilot SDK page", () => {
     expect(screen.getByText(APPS_SENTENCE)).toBeTruthy();
     expect(
       screen.getByText(
-        "Copilot has 1 model of its own: Local model · openai · localhost (does not require an API key).",
+        "Custom models in Copilot: Local model · openai · localhost (does not require an API key).",
       ),
     ).toBeTruthy();
   });
@@ -275,7 +275,7 @@ describe("Copilot SDK page", () => {
 
     const configured = screen.getByText("Configured");
     expect(configured.parentElement).toHaveTextContent(
-      "Configured · GitHub account example-user (1 model of its own)",
+      "Configured · GitHub account example-user (1 custom model)",
     );
   });
 
@@ -341,7 +341,7 @@ describe.each([
     [
       "an account and a model of its own",
       [APPS_SIGN_IN, LOCAL_MODEL],
-      "GitHub account example-user (1 model of its own)",
+      "GitHub account example-user (1 custom model)",
     ],
   ])("names %s once on the card, with nothing more to list", (_case, rows, label) => {
     withRows(...rows);
@@ -445,7 +445,7 @@ describe.each([
   it.each([
     ["an environment token", [ENV_SIGN_IN], "(environment variable GH_TOKEN)"],
     ["one login in two places", [APPS_SIGN_IN, STORE_SIGN_IN], "(credential store, Copilot's"],
-    ["own models", [APPS_SIGN_IN, LOCAL_MODEL], "Copilot has 1 model of its own"],
+    ["own models", [APPS_SIGN_IN, LOCAL_MODEL], "Custom models in Copilot"],
   ])("describes %s on its page", (_case, rows, text) => {
     withRows(...rows);
     renderAt(`/settings/harnesses/${harness}`);
@@ -550,7 +550,7 @@ describe("ACP agents", () => {
     expect(screen.getByRole("tablist").getAttribute("data-variant")).toBe("line");
     expect(screen.getByRole("tab", { name: "MCP servers · 0" })).toBeTruthy();
     const panel = within(screen.getByRole("tabpanel", { name: "MCP servers · 0" }));
-    expect(panel.getByRole("heading", { name: "Passed by Omnigent" })).toBeTruthy();
+    expect(panel.getByRole("heading", { name: "MCP servers from Omnigent" })).toBeTruthy();
     expect(panel.getByText("Omnigent passes no MCP servers to this agent.")).toBeTruthy();
   });
 });
@@ -568,9 +568,9 @@ describe("Harnesses grid", () => {
     renderAt("/settings/harnesses");
 
     const acp = within(screen.getByTestId("harness-acp-rows"));
-    expect(acp.getByText(/Coding agents you can run through Omnigent/)).toBeTruthy();
+    expect(acp.getByText(/Other coding agents you can run/)).toBeTruthy();
     expect(acp.queryByText(/Agent Client Protocol/)).toBeNull();
-    expect(acp.getByText(/GitHub’s coding agent in its own CLI/)).toBeTruthy();
+    expect(acp.getByText(/GitHub’s coding agent over ACP/)).toBeTruthy();
     const grok = within(acp.getByTestId("harness-card-grok"));
     expect(grok.getByText("Configured").parentElement).toHaveTextContent(
       "Configured · person@example.test · plus",
@@ -583,7 +583,7 @@ describe("Harnesses grid", () => {
 
     const command = screen.getByText("omni setup", { selector: "code" });
     expect(command.parentElement).toHaveTextContent(
-      "To add another agent, run omni setup on that machine.",
+      "To add one, run omni setup on the host that should run it.",
     );
   });
 
@@ -596,7 +596,7 @@ describe("Harnesses grid", () => {
     renderAt("/settings/harnesses");
 
     const note = within(screen.getByTestId(`harness-card-${harness}`)).queryByText(
-      "Policies check only what this agent asks permission for.",
+      "Policies check only the actions this agent asks you to approve.",
     );
     expect(note !== null).toBe(noted);
   });
@@ -628,7 +628,7 @@ describe("Harnesses grid", () => {
 
     const cliCard = screen.getByTestId("harness-card-acp:copilot-cli");
     expect(within(cliCard).getByText("Copilot ACP")).toBeTruthy();
-    expect(within(cliCard).getByText("Not reported by this machine")).toBeTruthy();
+    expect(within(cliCard).getByText("Not reported by this host")).toBeTruthy();
     // A footer sits beside a card's link. Native Copilot runs the same CLI and shows its version.
     const footers = (harness: string) =>
       within(

@@ -48,6 +48,8 @@ PERSON = (None, None)
         ("acp:example", None),
         ("copilot", "manual"),
         ("acp:copilot-cli", "manual"),
+        ("copilot-native", "manual"),
+        ("copilot-native", "assisted"),
     ],
 )
 async def test_unattended_review(
@@ -84,7 +86,7 @@ async def test_unattended_review(
     assert created.is_success, created.text
     session = created.json()
     assert session["labels"].get(LABEL) == (harness if mode else None)
-    if harness in COPILOT:
+    if COPILOT.get(harness):
         target = COPILOT[harness]
         assert review_env(session["labels"], target) == {
             f"HARNESS_{target.upper()}_PERMISSION_MODE": mode,
@@ -313,7 +315,9 @@ async def test_a_policy_cannot_write_a_review_label(db_uri: str, key: str) -> No
     assert not {key, "other"} & store.get_conversation(session.id).labels.keys()
 
 
-@pytest.mark.parametrize("harness", ["copilot", "claude-sdk", "codex", "acp:example"])
+@pytest.mark.parametrize(
+    "harness", ["copilot", "copilot-native", "claude-sdk", "codex", "acp:example"]
+)
 async def test_refuse_unrestricted_modes(
     policy_client: httpx.AsyncClient, policy_app: FastAPI, harness: str
 ) -> None:
@@ -328,7 +332,7 @@ async def test_refuse_unrestricted_modes(
         *(
             {"permission_mode": mode}
             for mode in ("bypassPermissions", "dontAsk", "full-access")
-            + (() if harness == "copilot" else ("allow-all",))
+            + (() if harness in COPILOT else ("allow-all",))
         ),
         *(
             {"terminal_launch_args": [arg]}
@@ -346,7 +350,7 @@ async def test_refuse_unrestricted_modes(
         assert response.status_code == 400, extra
 
 
-@pytest.mark.parametrize("harness", ["copilot", "acp:copilot-cli"])
+@pytest.mark.parametrize("harness", list(COPILOT))
 async def test_copilot_modes_are_server_owned_and_flag_gated(
     policy_client: httpx.AsyncClient, policy_app: FastAPI, harness: str
 ) -> None:
@@ -361,11 +365,13 @@ async def test_copilot_modes_are_server_owned_and_flag_gated(
     )
     created = (await client.post("/v1/sessions", json=body)).raise_for_status().json()
     assert created["labels"][MODE] == "allow-all" and created["labels"][EXECUTION] == "plan"
-    target = COPILOT[harness]
-    assert review_env(created["labels"], target) == {
-        f"HARNESS_{target.upper()}_PERMISSION_MODE": "allow-all",
-        EXECUTION_ENV: "plan",
-    }
+    if target := COPILOT[harness]:
+        assert review_env(created["labels"], target) == {
+            f"HARNESS_{target.upper()}_PERMISSION_MODE": "allow-all",
+            EXECUTION_ENV: "plan",
+        }
+    # The worker of the terminal gets nothing: only its launch sets the mode.
+    assert review_env(created["labels"], "copilot-native") == {}
     # An execution mode alone keeps the default review, which is then applied and read back.
     only = await client.post(
         "/v1/sessions", json={"agent_id": agent["id"], "execution_mode": "autopilot"}
@@ -386,7 +392,7 @@ async def test_copilot_modes_are_server_owned_and_flag_gated(
         assert response.status_code == 400, refused
 
 
-@pytest.mark.parametrize("harness", ["copilot", "acp:copilot-cli", "claude-sdk", "claude-native"])
+@pytest.mark.parametrize("harness", [*COPILOT, "claude-sdk", "claude-native"])
 async def test_a_runners_request_cannot_choose_the_review_mode(
     policy_client: httpx.AsyncClient, policy_app: FastAPI, harness: str
 ) -> None:
@@ -477,11 +483,11 @@ async def test_a_choice_cannot_loosen_the_mode_the_copilot_agent_sets(
         assert response.raise_for_status().json()["labels"][MODE] == chosen
     else:
         assert response.status_code == 400
-        assert f"This agent sets permission_mode '{spec_mode}'" in response.text
+        assert "This agent doesn't allow the permission mode" in response.text
 
 
 @pytest.mark.parametrize("harness", ["copilot", "acp:copilot-cli"])
-@pytest.mark.parametrize("override", ["copilot", "acp:copilot-cli"])
+@pytest.mark.parametrize("override", ["copilot", "acp:copilot-cli", "copilot-native"])
 async def test_naming_a_copilot_harness_does_not_lift_the_agents_mode(
     policy_client: httpx.AsyncClient, policy_app: FastAPI, harness: str, override: str
 ) -> None:
@@ -499,7 +505,9 @@ async def test_naming_a_copilot_harness_does_not_lift_the_agents_mode(
         },
     )
     assert response.status_code == 400
-    assert "This agent sets permission_mode" in response.text
+    assert response.json()["error"]["message"] == (
+        "This agent doesn't allow the permission mode Allow all. Choose Manual."
+    )
 
 
 async def test_the_agents_own_mode_limits_only_copilot(
@@ -601,6 +609,11 @@ def test_runner_start_keeps_only_the_strict_modes_once_the_flag_is_off(
     payload = build_runner_session_init_payload(session, server_version="1.0")
     sent = payload[SESSION_INIT_PAYLOAD_KEY]["snapshot"]["labels"]
     assert sent == labelled(*(chosen if enabled else kept))
+    # The launch of a terminal reads them from the session's answer.
+    from omnigent.util import session_lifecycle
+
+    shown = session_lifecycle.labels_with_closed_status(labels, None, conversation_id="conv_1")
+    assert shown == labelled(*(chosen if enabled else kept))
     assert session.labels == labelled(*chosen)
 
 
@@ -880,6 +893,8 @@ async def test_only_a_viewer_who_may_resolve_the_card_counts_as_watching(
     [
         ({LABEL: "copilot", MODE: "assisted"}, True, 780),
         ({LABEL: "acp:copilot-cli", MODE: "allow-all", EXECUTION: "agent"}, True, 780),
+        ({LABEL: "copilot-native", MODE: "assisted"}, True, 780),
+        ({LABEL: "copilot-native", MODE: "manual"}, True, None),
         ({LABEL: "copilot", MODE: "manual"}, True, None),
         ({LABEL: "acp:copilot-cli", MODE: "manual", EXECUTION: "agent"}, True, None),
         ({LABEL: "copilot", MODE: "manual", EXECUTION: "plan"}, True, 780),
@@ -1044,6 +1059,101 @@ async def test_the_card_of_an_automatic_session_ends_after_the_last_person_left(
     response = await asyncio.wait_for(evaluation, timeout=20)
     assert response.raise_for_status().json()["result"] == "POLICY_ACTION_DENY"
     assert not orchestration._harness_parked_elicitations
+
+
+_COPILOT_ASKS = [
+    (
+        "permission-request",
+        {
+            "tool_name": "bash",
+            "tool_input": {"command": "ls"},
+            "_omnigent_elicitation_id": "elicit_copilot_" + "0" * 32,
+        },
+    ),
+    (
+        "native-permission-request",
+        {
+            "elicitation_id": "elicit_copilot_plan_" + "0" * 32,
+            "message": "Approve the plan?",
+            "operation_type": "plan",
+            "policy_name": "copilot_native_plan",
+        },
+    ),
+]
+
+
+@pytest.mark.parametrize("route,question", _COPILOT_ASKS, ids=["call", "plan"])
+@pytest.mark.parametrize(
+    "mode,scheduled,watched,waits",
+    [
+        # Nobody is there: the hook gets its empty answer at once and refuses the call.
+        ("manual", True, False, 0.0),
+        ("assisted", False, False, 0.0),
+        # The card ends once the last person has left.
+        ("manual", True, True, 0.3),
+        # The other Copilots' limit for a card in a mode that goes on without a person.
+        ("allow-all", False, True, 1.0),
+        # A session a person runs by hand waits for them.
+        ("manual", False, False, None),
+        (None, False, False, None),
+    ],
+)
+async def test_native_copilots_own_question_does_not_wait_for_nobody(
+    policy_client: httpx.AsyncClient,
+    policy_app: FastAPI,
+    monkeypatch: pytest.MonkeyPatch,
+    route: str,
+    question: dict[str, Any],
+    mode: str | None,
+    scheduled: bool,
+    watched: bool,
+    waits: float | None,
+) -> None:
+    from omnigent.inner import acp_copilot_policy_hook
+    from omnigent.runtime import get_conversation_store
+
+    flags = resolve_feature_flags({"OMNIGENT_FEATURES": "unattended_sessions"})
+    policy_app.state.feature_flags = flags
+    monkeypatch.setattr("omnigent.server.feature_flags._serving_feature_flags", lambda: flags)
+    monkeypatch.setattr(unattended, "UNWATCHED_CARD_SECONDS", 0.3)
+    monkeypatch.setattr(unattended, "_WATCH_INTERVAL_SECONDS", 0.02)
+    monkeypatch.setattr(acp_copilot_policy_hook, "GATE_REVIEW_SECONDS", 61.0)
+    agent = await create_test_agent(
+        policy_client, executor={"type": "omnigent", "config": {"harness": "copilot-native"}}
+    )
+    body = {"agent_id": agent["id"], **({"permission_mode": mode} if mode else {})}
+    created = await policy_client.post("/v1/sessions", json=body)
+    session_id = created.raise_for_status().json()["id"]
+    if scheduled:
+        get_conversation_store().update_scheduled_run_label(session_id, "run_1", action="begin")
+    watching = {session_id: [PERSON]} if watched else {}
+    monkeypatch.setattr(unattended, "_person_streams", watching)
+    started = asyncio.get_running_loop().time()
+    asked = asyncio.create_task(
+        policy_client.post(f"/v1/sessions/{session_id}/hooks/{route}", json=question)
+    )
+    if waits != 0.0:
+        async with asyncio.timeout(20):
+            while not orchestration._harness_parked_elicitations:
+                await asyncio.sleep(0.02)
+        watching.clear()
+    if waits is None:
+        await asyncio.sleep(1.5)  # custom-lint: disable=sleep-then-assert -- outlast the limits
+        assert not asked.done()
+        elicitation_id = question.get("elicitation_id") or question["_omnigent_elicitation_id"]
+        resolved = await policy_client.post(
+            f"/v1/sessions/{session_id}/events",
+            json={
+                "type": "approval",
+                "data": {"elicitation_id": elicitation_id, "action": "accept"},
+            },
+        )
+        assert resolved.status_code == 202, resolved.text
+    answer = await asyncio.wait_for(asked, timeout=20)
+    assert answer.status_code == 200, answer.text
+    assert bool(answer.content) is (waits is None)
+    if waits is not None:
+        assert asyncio.get_running_loop().time() - started >= waits
 
 
 @pytest.mark.parametrize("stays", [True, False])

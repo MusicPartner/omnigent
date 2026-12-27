@@ -31,6 +31,7 @@ vi.mock("@/lib/identity", () => ({
   getCurrentUserId: vi.fn(() => null),
   resolveIdentity: vi.fn(async () => null),
 }));
+vi.mock("@/lib/agentBundle", () => ({ buildAgentBundle: async () => new File([], "a.tar.gz") }));
 vi.mock("@/store/chatStore", () => ({ setPendingInitialPrompt: vi.fn() }));
 vi.mock("@/hooks/useSandboxModelOptions", async (importOriginal) => ({
   ...(await importOriginal<typeof SandboxModelOptionsModule>()),
@@ -90,7 +91,7 @@ vi.mock("@/hooks/useConversations", async (importOriginal) => ({
 vi.mock("@/lib/agentLabels", async (importOriginal) => ({
   ...(await importOriginal<typeof AgentLabelsModule>()),
   useWorkspaceTrustPreAnsweredHarnesses: () => new Set<string>(),
-  useBrainHarnessLabels: () => ({}),
+  useBrainHarnessLabels: () => ({ "devin-native": "Devin" }),
   useHarnessSetupSteps: () => ({}),
 }));
 
@@ -194,6 +195,62 @@ describe("New Chat with an agent whose file the web can't see", () => {
   });
 });
 
+describe("what New Chat's picker shows", () => {
+  const chip = () => screen.findByTestId("new-chat-landing-permission-chip");
+
+  it("says the agent decides, until a mode is picked", async () => {
+    offer(custom("ag_shown"));
+    renderWithProviders(<NewChatLandingScreen />);
+    const picker = await chip();
+    await waitFor(() => expect(picker).toBeEnabled());
+    expect(picker).toHaveAccessibleName("Permission mode: Agent's mode");
+
+    fireEvent.pointerDown(picker, { button: 0 });
+    fireEvent.click(screen.getByTestId("new-chat-landing-permission-option-default"));
+
+    expect(picker).toHaveAccessibleName("Permission mode: Manual");
+  });
+
+  it("shows Manual for the built-in agent", async () => {
+    renderWithProviders(<NewChatLandingScreen />);
+    const picker = await chip();
+    await waitFor(() => expect(picker).toBeEnabled());
+    expect(picker).toHaveAccessibleName("Permission mode: Manual");
+  });
+});
+
+// Of the harnesses an unsaved agent can pick, only Devin's has a permission picker.
+describe("an unsaved custom agent", () => {
+  it("starts in the picked mode", async () => {
+    offer(CLAUDE, custom("ag_listed"));
+    renderWithProviders(<NewChatLandingScreen />);
+    fireEvent.pointerDown(await screen.findByTestId("new-chat-landing-agent-select"), {
+      button: 0,
+    });
+    fireEvent.click(screen.getByTestId("new-chat-landing-custom-agents"));
+    fireEvent.click(screen.getByTestId("new-chat-landing-create-agent"));
+    fireEvent.change(screen.getByTestId("create-agent-name"), { target: { value: "helper" } });
+    fireEvent.change(screen.getByTestId("create-agent-model"), { target: { value: "m" } });
+    fireEvent.click(screen.getByTestId("create-agent-harness"));
+    fireEvent.click(screen.getByRole("option", { name: "Devin" }));
+    fireEvent.click(screen.getByTestId("create-agent-submit"));
+
+    const picker = await screen.findByTestId("new-chat-landing-permission-chip");
+    await waitFor(() => expect(picker).toBeEnabled());
+    fireEvent.pointerDown(picker, { button: 0 });
+    fireEvent.click(screen.getByTestId("new-chat-landing-permission-option-smart"));
+    fireEvent.change(screen.getByTestId("new-chat-landing-input"), { target: { value: "go" } });
+    await waitFor(() => expect(screen.getByTestId("new-chat-landing-submit")).toBeEnabled());
+    fireEvent.click(screen.getByTestId("new-chat-landing-submit"));
+
+    const sent = () =>
+      vi.mocked(authenticatedFetch).mock.calls.find(([, init]) => init?.body instanceof FormData);
+    await waitFor(() => expect(sent()).toBeDefined());
+    const metadata = JSON.parse((sent()![1]!.body as FormData).get("metadata") as string);
+    expect(metadata.terminal_launch_args).toEqual(flag("smart"));
+  });
+});
+
 const RESTRICTED = ["--disallowedTools", "Bash(rm:*)", "--add-dir", "/x"];
 
 describe("a session-start screen", () => {
@@ -203,24 +260,25 @@ describe("a session-start screen", () => {
     ["a custom agent", custom("ag_review"), undefined],
   ])("sends an untouched Manual only for a file it knows: %s", (_name, agent, sent) => {
     const { result } = renderHook(() =>
-      useClaudeArgs("default", { permission: false }, {}, null, agent),
+      useClaudeArgs("default", { permission: false }, {}, null, agent, false),
     );
-    expect(result.current).toEqual(sent);
+    expect(result.current).toEqual({ args: sent, shown: sent ? "default" : "Not known" });
   });
 });
 
-/** Forks a session of `source` into `target`, picking `picks`; answers the sent launch args. */
-async function forkedArgs(
-  source: {
-    agent?: typeof CLAUDE;
-    target?: typeof CLAUDE;
-    labels?: Record<string, string>;
-    args?: string[];
-    /** Snapshot fields that differ from the bound agent's. */
-    snapshot?: { agentName?: string; subAgentName?: string };
-  },
-  picks: string[] = [],
-): Promise<unknown> {
+interface ForkedSource {
+  agent?: typeof CLAUDE;
+  target?: typeof CLAUDE;
+  labels?: Record<string, string>;
+  args?: string[];
+  /** Snapshot fields that differ from the bound agent's. */
+  snapshot?: { agentName?: string; subAgentName?: string };
+  /** The dialog is "Continue in another directory", whose folder starts empty. */
+  recovery?: boolean;
+}
+
+/** Opens the fork dialog on a session of `source` with `target` picked, then picks `picks`. */
+function renderFork(source: ForkedSource, picks: string[] = []): HTMLElement {
   const agent = source.agent ?? CLAUDE;
   const target = source.target;
   if (target) offer(agent, target);
@@ -240,7 +298,18 @@ async function forkedArgs(
     isLoading: false,
     error: null,
   } as unknown as ReturnType<typeof useSession>);
-  renderWithProviders(<ForkSessionDialog sourceSessionId="conv_src" open onOpenChange={vi.fn()} />);
+  renderWithProviders(
+    <ForkSessionDialog
+      sourceSessionId="conv_src"
+      workspaceRecovery={source.recovery}
+      open
+      onOpenChange={vi.fn()}
+    />,
+  );
+  if (source.recovery) {
+    const directory = screen.getByRole("combobox", { name: "Working directory path" });
+    fireEvent.change(directory, { target: { value: "/work/repo" } });
+  }
   if (target) {
     fireEvent.click(screen.getByTestId("fork-session-agent-select"));
     fireEvent.click(screen.getByTestId(`fork-session-agent-option-${target.id}`));
@@ -249,6 +318,12 @@ async function forkedArgs(
     fireEvent.click(screen.getByTestId("fork-session-config-permission"));
     fireEvent.click(screen.getByRole("option", { name }));
   }
+  return screen.getByTestId("fork-session-config-permission");
+}
+
+/** Forks as `renderFork` sets it up; answers the sent launch args. */
+async function forkedArgs(source: ForkedSource, picks: string[] = []): Promise<unknown> {
+  renderFork(source, picks);
   fireEvent.click(screen.getByTestId("fork-session-submit"));
   return (await postedBody("/v1/sessions/conv_src/fork")).terminal_launch_args;
 }
@@ -276,7 +351,7 @@ describe("forking into Claude Code", () => {
     ["a custom agent's session in Plan", { agent: own, args: flag("plan") }, undefined],
     ["a restricted session", { args: RESTRICTED }, [...RESTRICTED, ...manual]],
     ["a clone's name", { ...clone, args: RESTRICTED }, [...RESTRICTED, ...manual]],
-    ["a sub-agent's session", { ...child, args: RESTRICTED }, undefined],
+    ["a sub-agent's session", { ...child, args: RESTRICTED }, [...RESTRICTED, ...manual]],
     ["a restricted session in Plan", { args: [...RESTRICTED, ...flag("plan")] }, undefined],
     // The picker reads neither one-word spelling, so the stricter modes stay.
     ["a one-word Plan", { args: [...RESTRICTED, "--permission-mode=plan"] }, undefined],
@@ -305,10 +380,40 @@ describe("forking into Claude Code", () => {
       [...RESTRICTED, ...manual],
     ],
     ["a resumed session", { args: ["--resume", "abc"] }, ["Plan"], flag("plan")],
-    ["a sub-agent's session", { ...child, args: RESTRICTED }, ["Plan"], flag("plan")],
+    [
+      "a sub-agent's session",
+      { ...child, args: RESTRICTED },
+      ["Plan"],
+      [...RESTRICTED, ...flag("plan")],
+    ],
     ["another agent's session", { agent: CODEX, target: CLAUDE }, ["Plan"], flag("plan")],
   ])("sends a pick for %s", async (_name, source, picks, sent) => {
     expect(await forkedArgs(source, picks)).toEqual(sent);
+  });
+
+  const live = { "omnigent.claude_native.permission_mode": "plan" };
+  it.each<[string, ForkedSource, string]>([
+    ["a restricted session", { args: RESTRICTED }, "Manual"],
+    ["a sub-agent's session", { ...child, args: RESTRICTED }, "Manual"],
+    ["a session launched in Accept edits", { args: flag("acceptEdits") }, "Accept edits"],
+    ["a one-word Plan", { args: ["--permission-mode=plan"] }, "Plan"],
+    // Nothing can be sent for these, so the server copies the source.
+    ["a resumed session", { args: ["--resume=abc"] }, "Not known"],
+    ["a session with a session ID", { args: ["--session-id", "abc"] }, "Not known"],
+    ["a resumed session in Plan", { args: ["-c", ...flag("plan")] }, "Plan"],
+    ["a skip-permissions resume", { args: ["-c", "--dangerously-skip-permissions"] }, "Bypass"],
+    // The label says where the source is now; the fork starts from its args.
+    ["a session switched to Plan since", { labels: live }, "Not known"],
+  ])("shows what an untouched fork of %s starts in", (_name, source, shown) => {
+    expect(renderFork(source)).toHaveTextContent(shown);
+  });
+
+  it("starts in Manual when Manual is picked over Not known", async () => {
+    const picker = renderFork({ args: ["--resume=abc"] }, ["Manual"]);
+    expect(picker).toHaveTextContent("Manual");
+    fireEvent.click(screen.getByTestId("fork-session-submit"));
+    const body = await postedBody("/v1/sessions/conv_src/fork");
+    expect(body.terminal_launch_args).toEqual(manual);
   });
 
   // Without the source's args a sent mode would replace them.
@@ -333,9 +438,32 @@ describe("forking into Claude Code", () => {
     ["a pick alone, as upstream does", true, flag("default")],
   ])("has %s while the source is not loaded", (_name, picked, sent) => {
     const { result } = renderHook(() =>
-      useClaudeArgs("default", { permission: picked }, undefined, null, CLAUDE),
+      useClaudeArgs("default", { permission: picked }, undefined, null, CLAUDE, true),
     );
-    expect(result.current).toEqual(sent);
+    expect(result.current.args).toEqual(sent);
+  });
+
+  // Continuing a chat whose folder is gone changes nothing that nobody picked.
+  const recorded = { "omnigent.claude_native.permission_mode": "default" };
+  const gone = { recovery: true };
+  it.each<[string, ForkedSource, string[], unknown, string]>([
+    ["a source that names no mode", gone, [], undefined, "Not known"],
+    ["a restricted one", { ...gone, args: RESTRICTED }, [], undefined, "Not known"],
+    ["one in Accept edits", { ...gone, args: flag("acceptEdits") }, [], undefined, "Accept edits"],
+    [
+      "one recorded in Manual",
+      { ...gone, args: RESTRICTED, labels: recorded },
+      [],
+      [...RESTRICTED, ...manual],
+      "Manual",
+    ],
+    ["a pick", { ...gone, args: RESTRICTED }, ["Plan"], [...RESTRICTED, ...flag("plan")], "Plan"],
+  ])("continues %s as it was", async (_name, source, picks, sent, shown) => {
+    const picker = renderFork(source, picks);
+    expect(picker).toHaveTextContent(shown);
+    fireEvent.click(screen.getByTestId("fork-session-submit"));
+    const body = await postedBody("/v1/sessions/conv_src/fork");
+    expect(body.terminal_launch_args).toEqual(sent);
   });
 
   // The server refuses any flag here and asks for approval itself.

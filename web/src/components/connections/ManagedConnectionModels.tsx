@@ -32,6 +32,7 @@ import {
   addDraftModel,
   autoModelWarning,
   harnessNames,
+  harnessNamesAnd,
   mergeDiscovery,
   setDefaultModel,
   toggleModelHarness,
@@ -44,8 +45,8 @@ import {
 } from "@/pages/settings/search/settingsOwnership";
 
 const ARCHESTRA_KEY_HINT =
-  " The inference API key must be a virtual chat key with providers or subscriptions mapped to " +
-  "it in Archestra; a personal platform API key (Personal Settings > API Keys) is refused.";
+  " Use an Archestra virtual chat key with a provider or subscription added to it. Personal API " +
+  "keys don't work here.";
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : "Something went wrong.";
@@ -266,6 +267,7 @@ export function ManagedConnectionModels({
   const autoWarning = connection ? autoModelWarning(connection, "form") : null;
   const inference = harnesses.filter((family) => !passthroughFamilies.includes(family));
   const passthrough = harnesses.filter((family) => passthroughFamilies.includes(family));
+  const ownLists = passthrough.filter((family) => family !== "copilot");
   const blocked = gatewayCallsBlocked(connection, unsaved);
   const canDiscover = inference.length > 0;
   // After a discovery, the inference key has listed models for the harnesses that send it.
@@ -313,11 +315,11 @@ export function ManagedConnectionModels({
             )}
             {passthrough.length > 0 && (
               <p className="text-muted-foreground text-sm" data-testid="mc-passthrough-models">
-                {passthrough.some((family) => family !== "copilot") &&
-                  `${harnessNames(passthrough.filter((family) => family !== "copilot"))} on passthrough: uses its own model list. `}
+                {ownLists.length > 0 &&
+                  `${harnessNamesAnd(ownLists)} ${ownLists.length > 1 ? "use their" : "uses its"} own model list. `}
                 {passthrough.includes("copilot") &&
-                  "Copilot on passthrough needs at least one model name below: it has no default. "}
-                Passthrough models cannot be discovered or tested here.
+                  "For Copilot, add at least one model name below. "}
+                Models of harnesses on a passthrough key can't be looked up or tested here.
               </p>
             )}
             {!canDiscover && (

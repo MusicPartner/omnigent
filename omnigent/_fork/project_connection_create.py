@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from omnigent.errors import ErrorCode, OmnigentError
-from omnigent.model_routes import USE_AGENT_ELSEWHERE
+from omnigent.gateway_models import FAMILY_LABELS
 from omnigent.project_connections import (
     ENFORCED_FAMILIES_LABEL_KEY,
     MANAGED_CONNECTION_LABEL_KEY,
@@ -222,12 +222,11 @@ def _require_connection_kept(
     routed, _ = split_routing_label(conversation.labels.get(PROJECT_CONNECTION_LABEL_KEY))
     if routed is not None:
         if family != routed:
-            advice = "Start a new session with the new agent instead."
-            if takes_no_connection(harness):
-                advice = USE_AGENT_ELSEWHERE
+            # A project that requires a connection refuses a new session with it too.
+            which = "another" if takes_no_connection(harness) else "that"
             raise ProjectConnectionError(
-                f"This session uses its project's {routed.capitalize()} connection, which the "
-                f"new agent cannot use ({harness}). {advice}"
+                f"This session uses the project's {FAMILY_LABELS[routed]} connection, which the "
+                f"new agent can't use. Start a new session with {which} agent."
             )
         return
     project_id = session_project_id(conversation_store, conversation)
@@ -241,9 +240,8 @@ def _require_connection_kept(
     binding = connections_from_config(project.config).get(family or "")
     if binding is not None and binding.enforce:
         raise ProjectConnectionError(
-            f"The project enforces its {binding.family.capitalize()} connection, and this "
-            "session was not set up to use it, so the new agent would run on the computer's "
-            "own login. Start a new session in the project with the new agent instead."
+            f"This project requires its {FAMILY_LABELS[binding.family]} connection, and this "
+            "session doesn't use it. Start a new session in the project with the new agent."
         )
 
 

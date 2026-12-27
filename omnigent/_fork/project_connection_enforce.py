@@ -27,6 +27,7 @@ import httpx
 
 from omnigent._fork.project_connection_launch import server_enabled
 from omnigent._fork.project_connection_runner import server_may_have_connections
+from omnigent.gateway_models import FAMILY_LABELS
 from omnigent.project_connections import (
     ENFORCED_FAMILIES_LABEL_KEY,
     ENFORCED_FAMILIES_UNREAD,
@@ -113,12 +114,13 @@ def wrap_session_init_payload_with_window(original: Any, _module: Any) -> Any:
     return build
 
 
-def unread_project(family: str) -> ProjectConnectionError:
+def unread_project(family: str | None = None) -> ProjectConnectionError:
     """The refusal of a start that could not find out whether the project enforces."""
+    which = f"{FAMILY_LABELS[family]} connection" if family else "connections"
     return ProjectConnectionError(
-        f"Omnigent could not read whether this session's project enforces a {family} "
-        "connection, so the session was not started on the host's own login. Check this "
-        "host's connection to the server, then try again."
+        "The session was not started: Omnigent could not check the project's "
+        f"{which}. Check that the host can reach the server, then "
+        "start the session again."
     )
 
 
@@ -173,7 +175,7 @@ async def read_enforced_families(
     except _NotTheirs:
         return ""
     except (httpx.HTTPError, ValueError, ProjectConnectionError) as exc:
-        raise unread_project("Claude, Codex or Copilot") from exc
+        raise unread_project() from exc
 
 
 class _NotTheirs(ValueError):

@@ -251,7 +251,7 @@ function CentralSettingRow({
       </p>
       {setting.stricter_locally && (
         <p className="text-xs text-muted-foreground">
-          A host may keep this stricter locally, but cannot loosen an enforced value.
+          A host can use a stricter value than the one you enforce, but not a looser one.
         </p>
       )}
     </SettingsItem>

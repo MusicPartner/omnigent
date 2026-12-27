@@ -20,6 +20,11 @@ logger = logging.getLogger(__name__)
 
 PERMISSION_MODES = ("manual", "assisted", "allow-all")
 EXECUTION_MODES = ("agent", "plan", "autopilot")
+# The labels that hold a session's choice. Only the server sets them.
+LABEL = "omnigent.unattended_harness"
+# Keep the persisted key for mixed-version sessions. Only Copilot forwards it to a CLI.
+MODE = "omnigent.copilot_permission_mode"
+EXECUTION = "omnigent.copilot_execution_mode"
 # Set at spawn for a session enrolled in the modes; blank for every other Copilot session.
 EXECUTION_ENV = "HARNESS_COPILOT_EXECUTION_MODE"
 # Slash commands that change what a session may do; a turn must not start with one.
@@ -196,7 +201,7 @@ async def _require_applied(session: Any, requested: str) -> None:  # type: ignor
         result = getattr(session, "permission_mode_result", None)
         reason = f" ({result.reason})" if result is not None and result.reason else ""
         raise RuntimeError(
-            f"Copilot applied the {applied} permission mode, not {requested}{reason}."
+            f"GitHub Copilot applied the {applied} permission mode, not {requested}{reason}."
         )
 
 
@@ -224,7 +229,7 @@ async def verify_session_modes(  # type: ignore[explicit-any]
     wanted = SessionMode(_SDK_EXECUTION[execution])
     await session.rpc.mode.set(ModeSetRequest(mode=wanted))
     if await session.rpc.mode.get() != wanted:
-        raise RuntimeError(f"Copilot did not apply the {execution} execution mode.")
+        raise RuntimeError(f"GitHub Copilot did not apply the {execution} execution mode.")
     if requested:
         await _require_applied(session, requested)
     logger.info(

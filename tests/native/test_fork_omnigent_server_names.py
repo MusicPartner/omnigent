@@ -90,6 +90,22 @@ async def test_codex_starts_without_the_servers_that_look_like_omnigents(
     assert "omnigent__github" in caplog.text and "Rename the server" in caplog.text
 
 
+@pytest.mark.parametrize("terminal", [True, False])
+@pytest.mark.asyncio
+async def test_a_start_from_the_command_line_says_it_there(
+    monkeypatch: pytest.MonkeyPatch,
+    codex: CodexNativeAppServer,
+    capsys: pytest.CaptureFixture[str],
+    terminal: bool,
+) -> None:
+    """``omnigent codex`` starts Codex itself, before there is a chat to write to."""
+    monkeypatch.setattr("sys.stderr.isatty", lambda: terminal)
+
+    await _started_with(codex, monkeypatch)
+
+    assert ("Rename the server" in capsys.readouterr().err) is terminal
+
+
 @pytest.mark.parametrize(
     ("version", "server", "left_out"),
     [

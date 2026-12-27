@@ -88,7 +88,7 @@ async def _fetch_ok(connection_id: str, **kwargs: Any) -> DeliveredConnection:
 
 
 async def _fetch_refused(connection_id: str, **kwargs: Any) -> DeliveredConnection:
-    raise ProjectConnectionError("The project's managed connection cannot be used: declined")
+    raise ProjectConnectionError("The project's connection can't be used: declined")
 
 
 async def test_a_routed_session_gets_the_provider_handoff_on_every_spawn() -> None:
@@ -119,13 +119,13 @@ def test_a_routed_acp_agent_gets_only_a_chosen_model(
 async def test_an_unfetched_key_refuses_the_spawn_with_the_reason() -> None:
     note_session_labels("s1", ROUTED)
     # A routed session whose route was never prepared is refused too.
-    with pytest.raises(ProjectConnectionError, match="was not fetched for this session"):
+    with pytest.raises(ProjectConnectionError, match="could not be read for this session"):
         harness_env("s1", "copilot")
     await prepare("s1", fetch=_fetch_refused)
     with pytest.raises(ProjectConnectionError, match="declined"):
         harness_env("s1", "copilot")
     await prepare("s1", fetch=_fetch_ok, server_url="")
-    with pytest.raises(ProjectConnectionError, match="no server URL"):
+    with pytest.raises(ProjectConnectionError, match="not connected to a server"):
         harness_env("s1", "copilot")
 
 
@@ -137,7 +137,7 @@ async def test_an_unexpected_fetch_failure_refuses_the_spawn_without_its_text(
 
     note_session_labels("s1", ROUTED)
     await prepare("s1", fetch=broken)
-    with pytest.raises(ProjectConnectionError, match="was not fetched for this session"):
+    with pytest.raises(ProjectConnectionError, match="could not be read for this session"):
         harness_env("s1", "copilot")
     assert "ValueError" in caplog.text and "sekrit" not in caplog.text
 
@@ -418,12 +418,11 @@ async def test_a_routed_session_does_not_start_on_a_harness_its_connection_canno
     """Its agent was changed after the session was created."""
     note_session_labels("s1", routed_labels(f"{family}+isolated", CID))
     await prepare("s1", harness, fetch=_fetch_ok)
-    named = f"uses its project's {family.capitalize()} connection"
-    with pytest.raises(ProjectConnectionError, match=named) as refused:
+    # An enforcing project refuses a new session with such an ACP agent, so that is no way out.
+    which = "another" if harness == "acp" else "this"
+    says = f"the project's {family.title()} connection.* Start a new session with {which} agent"
+    with pytest.raises(ProjectConnectionError, match=says):
         harness_env("s1", harness, {})
-    # An enforcing project refuses a new session with this agent, so that is no way out.
-    elsewhere = "in a project that requires no connection" in refused.value.message
-    assert elsewhere is (harness == "acp")
 
 
 @pytest.mark.parametrize(
@@ -433,7 +432,7 @@ async def test_a_routed_session_does_not_start_on_a_harness_its_connection_canno
         ("claude,codex", "codex", {}, "Start a new session in the project"),
         ("copilot", "acp:copilot-cli", {}, "Start a new session in the project"),
         # An ACP agent without a connection of its own could run any model.
-        ("claude", "acp:other", {}, "agent cannot be used in this project"),
+        ("claude", "acp:other", {}, "Start a session with another agent"),
         ("claude", "codex", {}, None),
         ("claude", "claude-native", {}, None),
         ("", "claude-sdk", {}, None),
@@ -447,7 +446,7 @@ def test_a_session_without_the_connection_does_not_start_where_it_is_enforced(
 ) -> None:
     note_session_labels("s1", {ENFORCED_FAMILIES_LABEL_KEY: enforced})
     if refused:
-        with pytest.raises(ProjectConnectionError, match=refused):
+        with pytest.raises(ProjectConnectionError, match=f"This project requires its.* {refused}"):
             _compose(harness, executor)
     else:
         assert _compose(harness, executor) == BUILT
@@ -698,7 +697,8 @@ def test_an_agent_program_that_cannot_apply_the_agents_authentication_is_refused
         assert _handed_over(_spawn("acp:copilot-cli"))
     host_config.write_text(yaml.safe_dump(config))
     with pytest.raises(
-        ProjectConnectionError, match=r"executor\.auth conflicts .* this harness cannot apply it"
+        ProjectConnectionError,
+        match=r"executor\.auth can't be used together with the project's connection\.",
     ) as refused:
         _spawn("acp:copilot-cli", {"auth": ApiKeyAuth(api_key="sk-agent")})
     assert "sk-agent" not in refused.value.message and KEY not in refused.value.message
@@ -773,8 +773,8 @@ async def test_an_enforced_connection_refuses_other_model_access(
     with pytest.raises(ProjectConnectionError) as refused:
         _compose(harness, named)
     text = refused.value.message
-    assert message in text and "which the project enforces" in text
-    assert "turn enforcement off" in text
+    assert message in text and "which the project requires" in text
+    assert 'turn off "Require this connection"' in text
     assert "sk-agent" not in text and KEY not in text
 
 
@@ -791,7 +791,9 @@ async def test_other_model_access_replaces_an_optional_connection(
         _bind_sdk_harnesses(host_config)
     await _route_from_reply(harness, {**reply, "enforced": False})
     if harness.startswith("acp:"):
-        with pytest.raises(ProjectConnectionError, match="this harness cannot apply it"):
+        with pytest.raises(
+            ProjectConnectionError, match="can't be used together with the project's connection\\."
+        ):
             _compose(harness, named)
     else:
         assert _compose(harness, named) == BUILT
@@ -800,9 +802,9 @@ async def test_other_model_access_replaces_an_optional_connection(
 @pytest.mark.parametrize(
     ("reply", "reason"),
     [
-        (None, "server is unreachable"),
-        ({"connected": False}, "not bound"),
-        (KEY_MISSING, "needs an Inference API key"),
+        (None, "can't reach the server"),
+        ({"connected": False}, "no longer use it"),
+        (KEY_MISSING, "no inference API key"),
     ],
 )
 @pytest.mark.usefixtures("host_config")
