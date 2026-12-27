@@ -5,6 +5,7 @@ The screens and records are those of Copilot CLI 1.0.129.
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import json
 import textwrap
@@ -30,12 +31,34 @@ from omnigent.harnesses.copilot_native import bridge
 from omnigent.inner.datamodel import TerminalEnvSpec
 from tests._helpers.polling import poll_until
 
-_PICKER = """╭──────────────────────────────────────────╮
-│ Enable autopilot mode                    │
-│ ❯ 1. Enable all permissions (recommended)│
-│   2. Use Assisted Permissions for this session │
+# Recorded with Copilot 1.0.129 at 45 columns.
+_PICKER = """╭───────────────────────────────────────────╮
+│ Enable autopilot mode                     │
+│ ───────────────────────────────────────── │
+│ judges safe. It can be wrong and is not a │
+│ security boundary.                        │
+│                                           │
+│ ❯ 1. Use Allow All for this session       │
+│   2. Use Assisted Permissions for this    │
+│   session                                 │
 │   3. Use Manual Approval for this session │
-╰──────────────────────────────────────────╯"""
+│   4. Cancel (Esc)                         │
+│                                           │
+│ ↑/↓ to navigate · enter to select · esc   │
+│ to cancel                                 │
+╰───────────────────────────────────────────╯"""
+_TRUST = """╭───────────────────────────────────────────╮
+│ Confirm folder trust                      │
+│ Do you trust the files in this folder?    │
+│                                           │
+│ ❯ 1. Yes                                  │
+│   2. Yes, and remember this folder for    │
+│   future sessions                         │
+│   3. No (Esc)                             │
+│                                           │
+│ ↑/↓ to navigate · enter to select · esc   │
+│ to cancel                                 │
+╰───────────────────────────────────────────╯"""
 
 
 @pytest.mark.parametrize(
@@ -129,17 +152,129 @@ def test_copilots_own_answer_confirms_the_modes(
     assert screen.keys == []
 
 
-def test_autopilot_keeps_the_chosen_permissions(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("own_line", ["", "\n╭─ main │ b\nx"])
+def test_autopilot_keeps_the_chosen_permissions(
+    monkeypatch: pytest.MonkeyPatch, own_line: str
+) -> None:
     """Copilot's own question offers all permissions first."""
     screen = _Screen(monkeypatch, _screen("Manual Approval", "interactive"))
     steps = {
         ("-l", "/autopilot on"): _screen("Manual Approval", "interactive", "/autopilot on"),
-        ("Enter",): _screen("Manual Approval", "interactive").split("╻")[0] + _PICKER,
+        ("Enter",): _screen("Manual Approval", "interactive").split("╻")[0] + _PICKER + own_line,
         ("3",): _screen("Manual Approval", "autopilot"),
     }
     screen.react = steps.get
     native_modes.confirm_modes("socket", "main", Modes("manual", "autopilot"))
     assert screen.keys == list(steps)
+
+
+@pytest.mark.parametrize(("permission", "confirmed"), [("manual", True), ("assisted", False)])
+def test_an_answer_that_a_low_screen_cuts_off_is_completed_by_the_status_line(
+    monkeypatch: pytest.MonkeyPatch, permission: str, confirmed: bool
+) -> None:
+    """Recorded at 60x12."""
+    monkeypatch.setattr(native_modes, "_CONFIRM_S", 0.1)
+    _Screen(
+        monkeypatch,
+        "   requests will require approval. Execution mode:         ┃\n"
+        "   Interactive. Defaults for future sessions: unchanged.   ┃\n"
+        f"╻{'▄' * 40}\n┃\n╹{'▀' * 40}\n Interactive · Manual Approval · / commands   gpt-4.1\n",
+    )
+    with contextlib.nullcontext() if confirmed else pytest.raises(OmnigentError):
+        native_modes.confirm_modes("socket", "main", Modes(permission))
+
+
+def test_no_enter_at_the_start_once_an_input_box_was_seen(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A file can have the trust question's title as its name."""
+    monkeypatch.setattr(native_modes, "_CONFIRM_S", 0.3)
+    screen = _Screen(monkeypatch, f"╻{'▄' * 40}\n┃\n╹{'▀' * 40}\n · / commands   gpt-4.1\n")
+    write = _box("Create file", "Confirm folder trust.md", ("Yes", "No (Esc)"), 70)
+    looks = iter([screen.text] * 2)
+    monkeypatch.setattr(bridge, "_capture_pane", lambda *_target: next(looks, write))
+    with pytest.raises(OmnigentError):
+        native_modes.confirm_modes("socket", "main", Modes())
+    assert screen.keys == []
+
+
+def test_the_status_line_outranks_a_chat_that_quotes_another_mode(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(native_modes, "_CONFIRM_S", 0.1)
+    shown = _screen("Manual Approval", "autopilot").replace(
+        " · / commands", " Interactive · Manual Approval · / commands"
+    )
+    _Screen(monkeypatch, shown)
+    with pytest.raises(OmnigentError, match="did not confirm"):
+        native_modes.confirm_modes("socket", "main", Modes("manual", "autopilot"))
+    native_modes.confirm_modes("socket", "main", Modes())
+    # Copilot's words for Autopilot below Allow All.
+    _Screen(monkeypatch, shown.replace(" Interactive ·", " Autopilot (limited) ·"))
+    native_modes.confirm_modes("socket", "main", Modes("manual", "autopilot"))
+
+
+# Recorded at 40x24, where the sentence wraps, and at 60x12 and 80x8, where it is scrolled off.
+_WRAPPED_TRUST = """╭──────────────────────────────────────╮
+│ Confirm folder trust                 │
+│ ──────────────────────────────────── │
+│ configured by that repository.       │
+│                                      │
+│ Do you trust the files in this       │
+│ folder?                              │
+│                                      │
+│ ❯ 1. Yes                             │
+│                                      │
+│ ↑/↓ to navigate · pgup/pgdn to       │
+│ scroll · enter to select · esc to    │
+│ cancel                               │
+╰──────────────────────────────────────╯"""
+_LOW_TRUST = """╭──────────────────────────────────────────────────────────╮
+│ Confirm folder trust                                     │
+│ ──────────────────────────────────────────────────────── │
+│                                                          │
+│ ❯ 1. Yes                                                 │
+│                                                          │
+│ ↑/↓ to navigate · pgup/pgdn to scroll · enter to select  │
+│ · esc to cancel                                          │
+╰──────────────────────────────────────────────────────────╯"""
+
+
+@pytest.mark.parametrize(
+    "question",
+    [_TRUST, _WRAPPED_TRUST, _LOW_TRUST, _LOW_TRUST.partition("\n")[2]],
+    ids=["45x30", "40x24", "60x12", "80x8"],
+)
+def test_the_folder_is_trusted_once(monkeypatch: pytest.MonkeyPatch, question: str) -> None:
+    screen = _Screen(monkeypatch, question)
+    screen.react = lambda _keys: _screen("Manual Approval", "interactive")
+    native_modes.confirm_modes("socket", "main", Modes())
+    assert screen.keys == [("Enter",)]
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        _TRUST.replace("1. Yes  ", "1. Yes, all"),
+        # The agent wrote the menu into the chat, and Copilot asks something else.
+        f"{_PICKER}\n{_PICKER.replace('Use Allow All', 'Allow all calls')}",
+        _PICKER.replace("3. Use Manual", "3. Use Allow All and Manual"),
+        f"{_PICKER}\n{_PICKER.replace('Enable autopilot mode', 'Choose a mode        ')}",
+    ],
+    ids=["trust", "quoted-menu", "changed-row", "changed-title"],
+)
+def test_a_question_that_an_update_changed_gets_no_key(
+    monkeypatch: pytest.MonkeyPatch, question: str
+) -> None:
+    monkeypatch.setattr(native_modes, "_CONFIRM_S", 0.3)
+    screen = _Screen(monkeypatch, _screen("Manual Approval", "interactive"))
+    screen.react = {
+        ("-l", "/autopilot on"): _screen("Manual Approval", "interactive", "/autopilot on"),
+        ("Enter",): _screen("Manual Approval", "interactive").split("╻")[0] + question,
+    }.get
+    with pytest.raises(OmnigentError, match="does not know, so no key was pressed"):
+        native_modes.confirm_modes("socket", "main", Modes("manual", "autopilot"))
+    assert screen.keys == [("-l", "/autopilot on"), ("Enter",)]
 
 
 @pytest.mark.parametrize(
@@ -181,7 +316,7 @@ def test_the_last_recorded_mode_counts_and_text_that_looks_like_one_does_not(
 # What Copilot asks only in its terminal
 
 _NO_AGAIN = "Yes, and don't ask again for file operations when in this repo (~\\ws)"
-_HINTS = "↑/↓ navigate · ctrl+e explain · enter select · esc cancel"
+_HINTS = "↑/↓ to navigate · ctrl+e explain · enter select · esc cancel"
 
 
 def _box(title: str, body: str, rows: tuple[str, ...], width: int) -> str:
@@ -612,6 +747,49 @@ def test_a_question_with_other_rows_is_only_refused(
     copilot.run(question)
     assert copilot.keys == ["Escape"] and copilot.ran == []
     assert _NOT_PASSED_ON in copilot.told()
+
+
+@pytest.mark.parametrize(
+    ("rows", "keys"),
+    [
+        (("Yes", "No (Esc)"), ["1"]),
+        # At 45 columns Copilot scrolls the second row of a question on a path away.
+        (("Yes",), ["1"]),
+        (("Yes for this session", "No (Esc)"), ["Escape"]),
+        (("Yes, always", "No (Esc)"), ["Escape"]),
+        (("Yes to all",), ["Escape"]),
+    ],
+)
+def test_the_approval_goes_only_to_a_plain_yes(
+    copilot: _Copilot, rows: tuple[str, ...], keys: list[str]
+) -> None:
+    pane = copilot.pane
+
+    def with_other_rows() -> str:
+        return _box("Run", "Get-Date", rows, 70) if copilot.open else pane()
+
+    copilot.pane = with_other_rows
+    copilot.run(_shell("Get-Date"))
+    assert copilot.keys == keys
+
+
+@pytest.mark.parametrize(("first_row", "keys"), [("Yes", ["1"]), ("Yes to all", ["Escape"])])
+def test_a_sidebar_beside_the_rows_does_not_hide_the_yes(
+    copilot: _Copilot, first_row: str, keys: list[str]
+) -> None:
+    pane = copilot.pane
+
+    def beside_sessions() -> str:
+        if not copilot.open:
+            return pane()
+        box = _box("Run", "Get-Date", (first_row, "No (Esc)"), 70).splitlines()
+        return "\n".join(
+            f" ● Task number {number} about pages │{line}" for number, line in enumerate(box)
+        )
+
+    copilot.pane = beside_sessions
+    copilot.run(_shell("Get-Date"))
+    assert copilot.keys == keys
 
 
 def test_an_approval_never_goes_to_another_question(copilot: _Copilot) -> None:
