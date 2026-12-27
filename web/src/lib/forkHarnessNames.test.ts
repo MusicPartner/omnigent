@@ -22,6 +22,9 @@ it("puts an own agent's bracketed harness label in one pair of brackets", () => 
     "Reviewer (GitHub Copilot, SDK)",
   );
   expect(composerHarnessLabel(null, "Reviewer", "codex", labels)).toBe("Reviewer (Codex)");
+  expect(composerHarnessLabel(null, "Reviewer", "kilo", { kilo: "Kilo (work) (beta)" })).toBe(
+    "Reviewer (Kilo, work, beta)",
+  );
 });
 
 it("names the terminal Copilot as the native registry does", () => {
