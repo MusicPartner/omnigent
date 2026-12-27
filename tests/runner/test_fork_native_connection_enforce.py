@@ -386,6 +386,15 @@ async def test_a_claude_session_in_no_project_starts_again_when_it_cannot_be_rea
         await _start("claude", monkeypatch, session, answers=UNREADABLE)
 
 
+@pytest.mark.parametrize("failure", [503, httpx.ReadTimeout("slow")], ids=str)
+async def test_one_failed_read_of_the_project_does_not_refuse_the_start(
+    failure: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = _project("claude", enforce=False)[PROJECT]
+    read = await _start("claude", monkeypatch, FILED, answers={PROJECT: [failure, project]})
+    assert read.count(PROJECT) == 2
+
+
 @pytest.mark.parametrize("failure", [404, 503, httpx.ReadTimeout("slow")], ids=str)
 async def test_a_claude_start_reads_its_session_a_second_time(
     failure: Any, monkeypatch: pytest.MonkeyPatch

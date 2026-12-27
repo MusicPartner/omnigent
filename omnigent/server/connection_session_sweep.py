@@ -309,10 +309,11 @@ def _clear_routing(
     for key in (MANAGED_CONNECTION_LABEL_KEY, PROJECT_CONNECTION_LABEL_KEY):
         if key in conversation.labels:
             conversation_store.delete_label(conversation.id, key)
-    note = f"{_DROPPED[change]}, so its next turn uses the sign-in of its host."
+    # The note stays on the session, so it must still be true after the next turn.
+    note = f"{_DROPPED[change]}, so from its next turn on it uses the sign-in of its host."
     if conversation.model_override:
         conversation_store.update_conversation(conversation.id, _unset_model_override=True)
-        note = f"{note} The model picked from the connection was cleared."
+        note = f"{note} Its model choice was cleared."
     conversation_store.set_labels(conversation.id, {PROJECT_CONNECTION_NOTE_LABEL_KEY: note})
 
 
@@ -330,7 +331,15 @@ async def _end_runner(conversation: Conversation, host_registry: Any) -> bool:
 
 
 async def replace_at_next_turn(conversation: Conversation, conversation_store: Any) -> None:
-    """Mark the runner behind *conversation*, so the next turn starts a new one."""
+    """Mark the runner behind *conversation*, so the next turn starts a new one.
+
+    A sub-agent without a host binding runs in its root's runner, so the root is marked.
+    """
+    if not conversation.host_id and conversation.parent_conversation_id:
+        root = await asyncio.to_thread(
+            conversation_store.get_conversation, conversation.root_conversation_id
+        )
+        conversation = root or conversation
     if conversation.host_id and conversation.runner_id:
         await asyncio.to_thread(
             conversation_store.set_labels,
@@ -451,15 +460,15 @@ async def apply_connection_change(
                 )
             )
             relabelled += moved
-            if not stop and change in _DROPPED:
-                await asyncio.to_thread(_clear_routing, conversation_store, conversation, change)
             running = [task for task in ending if not task.done()]
             if len(running) >= _STOPS_AT_ONCE:
                 await asyncio.wait(running, return_when=asyncio.FIRST_COMPLETED)
-            # A turn may have started since the sessions were listed.
+            # A turn or a model change may have happened since the sessions were listed.
             current = await asyncio.to_thread(conversation_store.get_conversation, conversation.id)
             if current is not None:
                 conversation = current
+            if not stop and change in _DROPPED:
+                await asyncio.to_thread(_clear_routing, conversation_store, conversation, change)
             if not stop and conversation.live_status not in RESTING_STATUSES:
                 await replace_at_next_turn(conversation, conversation_store)
                 kept += 1

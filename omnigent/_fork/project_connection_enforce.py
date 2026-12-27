@@ -223,9 +223,17 @@ async def _project_config(
     """The config of the session's project; a sub-agent is filed in none and uses its parent's."""
 
     async def read(path: str) -> dict[str, Any]:
-        response = await wait_out_rate_limits(
-            lambda: server_client.get(path, timeout=_READ_TIMEOUT_S), budget_s=_READ_TIMEOUT_S
-        )
+        async def get() -> httpx.Response:
+            return await wait_out_rate_limits(
+                lambda: server_client.get(path, timeout=_READ_TIMEOUT_S), budget_s=_READ_TIMEOUT_S
+            )
+
+        try:
+            response: httpx.Response | None = await get()
+        except httpx.TransportError:
+            response = None
+        if response is None or response.is_server_error:
+            response = await get()  # one failed read must not refuse the start
         if response.status_code == 404:
             raise _NotFound(path)
         found = response.raise_for_status().json()
