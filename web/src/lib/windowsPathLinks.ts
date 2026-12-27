@@ -83,3 +83,16 @@ export function windowsDriveSpelling(path: string): string | null {
   const forward = trimmed.replace(/\\/g, "/").replace(/\/+$/, "");
   return forward.endsWith(":") ? `${forward}/` : forward;
 }
+
+/** `/C:/x.png` for a drive path (also `C:%5Cx`), since a sanitizer reads `C:` as a URL scheme. */
+export function shieldDriveImageSrc(src: string): string {
+  return /^[A-Za-z]:(?:\/(?!\/)|\\|%5C)/i.test(src) ? `/${src}` : src;
+}
+
+/** Undoes {@link shieldDriveImageSrc} on a decoded path, with forward slashes. */
+export function unshieldDrivePath(path: string): string {
+  const drivePath = path.slice(1);
+  return path.startsWith("/") && isWindowsAbsolutePath(drivePath)
+    ? normalizeWindowsPath(drivePath)
+    : path;
+}
