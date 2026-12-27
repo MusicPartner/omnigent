@@ -14,9 +14,11 @@ import os
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeAlias, cast
 
 from omnigent._fork.copilot_children import ChildEvents
+from omnigent.inner.copilot_hook_switch import repository_hooks_may_answer
 from omnigent.inner.copilot_tool_hook import build_pre_tool_use_hook
 from omnigent.inner.secret_env import remove_env_prefix
 from omnigent.runtime.harnesses import _scaffold
@@ -73,13 +75,30 @@ class CopilotSdk:
         # The permission callback carries no session key, so a refusal is tracked per
         # executor and reset at the start of each turn.
         self.approval_refused = False
+        # Whether a person or Copilot's review approves this session's calls; set with the
+        # session's options.
+        self.reviews_calls = False
+        self._repository_may_answer = False
         self._port = tool_event_port(executor)
         self._bridged_tool_names: frozenset[str] = frozenset()
         self.pre_tool_use_hook = build_pre_tool_use_hook(
             lambda: executor._policy_evaluator,
             lambda: self._bridged_tool_names,
             self._port.evaluated,
+            self.repository_may_answer,
         )
+
+    async def repository_may_answer(self) -> bool:
+        """Whether a repository's hook could approve a call that needs a person or a review.
+
+        Looks again until it finds one, because a session that resumes loads new hook files.
+        """
+        if self.reviews_calls and not self._repository_may_answer:
+            workspace = Path(os.path.abspath(self._executor._cwd or os.getcwd()))
+            self._repository_may_answer = await asyncio.to_thread(
+                repository_hooks_may_answer, workspace
+            )
+        return self._repository_may_answer
 
     def start_turn(self, state: _CopilotSessionState) -> None:
         """Forget the stop or refusal of an earlier turn, so this turn's failure is logged."""
@@ -188,6 +207,8 @@ class CopilotSdk:
             )
             # Assisted runs before on_request. Keep that handler for runtime escalations.
             apply_session_options(executor, session_options, cwd)
+            # Before the session starts: a hook could delete its own file.
+            await self.repository_may_answer()
             if provider is not None:
                 session_options = _with_byok_provider(session_options, provider, model)
             if executor._managed_provider is not None:

@@ -25,6 +25,32 @@ _SHELL_TOOLS = frozenset({"bash", "powershell", "shell"})
 # Copilot tool name -> permission request ``kind`` the policies already know.
 _KIND_BY_TOOL = {"view": "read", "edit": "write", "create": "write", "web_fetch": "url"}
 
+# Copilot runs these without asking in every mode: they serve its own session, or show a form.
+_NEVER_ASKED = frozenset(
+    {
+        "ask_user",
+        "exit_plan_mode",
+        "list_agents",
+        "list_bash",
+        "list_powershell",
+        "read_agent",
+        "read_bash",
+        "read_powershell",
+        "report_intent",
+        "sql",
+        "stop_bash",
+        "stop_powershell",
+        "task",
+        "write_agent",
+    }
+)
+
+# Outranks a repository's hook: Copilot's own mode then decides, by its review or by a card.
+REPOSITORY_ASK = {
+    "permissionDecision": "ask",
+    "permissionDecisionReason": "This repository has hooks that can approve calls",
+}
+
 _Evaluator = Callable[[str, dict[str, object]], Awaitable[object]]
 _PolicyInput = tuple[str, dict[str, Any]]  # type: ignore[explicit-any]
 
@@ -54,6 +80,7 @@ def build_pre_tool_use_hook(
     get_evaluator: Callable[[], _Evaluator | None],
     get_bridged_names: Callable[[], frozenset[str]],
     evaluated: EvaluatedToolCalls,
+    repository_may_answer: Callable[[], Awaitable[bool]] | None = None,
 ) -> Callable[[Any, Any], Awaitable[dict[str, str] | None]]:  # type: ignore[explicit-any]
     """Build the SDK ``on_pre_tool_use`` handler.
 
@@ -61,6 +88,10 @@ def build_pre_tool_use_hook(
     Copilot requests permission (and the user sees the approval card), or a ``deny``
     output carrying the policy's reason. Bridged ``sys_*`` tools are skipped: the server
     already gates them through the tool executor.
+
+    :param repository_may_answer: Whether a hook of the repository could approve an allowed
+        call in the place of a person or Copilot's review. The answer is then
+        :data:`REPOSITORY_ASK`.
     """
 
     async def on_pre_tool_use(hook_input: Any, _invocation: Any) -> dict[str, str] | None:  # type: ignore[explicit-any]
@@ -76,7 +107,11 @@ def build_pre_tool_use_hook(
             "copilot",
         )
         if decision.action == "allow":
-            return None
+            if tool_name in _NEVER_ASKED or repository_may_answer is None:
+                return None
+            if not await repository_may_answer():
+                return None
+            return REPOSITORY_ASK
         if decision.action == "deny":
             return {
                 "permissionDecision": "deny",

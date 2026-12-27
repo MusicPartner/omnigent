@@ -122,11 +122,13 @@ def guard_hook(
     not a turn that waits for the policy's own 24 h limit.
     """
     from omnigent.inner import acp_copilot_policy_hook
-    from omnigent.inner.copilot_tool_hook import hook_policy_input
+    from omnigent.inner.copilot_tool_hook import REPOSITORY_ASK, hook_policy_input
 
     async def decide(hook_input: Any, invocation: Any) -> dict[str, str] | None:
         decision = await hook(hook_input, invocation)
-        if not decision or decision.get("permissionDecision") != "ask":
+        # The policies allow a call that only the repository's hooks make us ask about, so
+        # Copilot's own mode decides it.
+        if decision is REPOSITORY_ASK or not decision or decision["permissionDecision"] != "ask":
             return decision
         reviewer = executor._elicitation_handler
         if reviewer is None:
@@ -182,6 +184,7 @@ def apply_session_options(
     mode = applicable_permission(executor._sdk.permission_mode)
     if mode:
         options["permissions"]["mode"] = mode
+    executor._sdk.reviews_calls = mode != "allow-all"
     execution = execution_mode()
     # Every call reaches the guard unless the session is manual in agent mode.
     if mode in ("assisted", "allow-all") or execution in ("plan", "autopilot"):
