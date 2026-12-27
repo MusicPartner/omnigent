@@ -62,6 +62,9 @@ class Fleet:
 
     def use(self, app: Any) -> None:
         self.state = app.state
+        # The start of a server sets it; an app of ``client_with`` is not started.
+        hidden = getattr(app.state, "suppressed_agent_names", frozenset())
+        self.state.suppressed_agent_names = hidden
         self.state.host_registry = SimpleNamespace(
             online_host_ids=lambda: list(self.online), get=self.online.get
         )
@@ -206,6 +209,99 @@ async def test_nobody_takes_a_row_that_only_a_saved_default_uses(
 
     assert fleet.harness("my-tool") == "acp:copilot-cli"
     assert await _opened(auth_client, ALICE) == (200, "copilot-cli", "acp:copilot-cli")
+
+
+async def test_a_renamed_row_stays_when_only_a_saved_default_uses_it(
+    fleet: Fleet, auth_client: httpx.AsyncClient
+) -> None:
+    mine = _hello("copilot-cli", my_tool="copilot-cli")
+    await fleet.connect(ALICE, mine)
+    fleet.restart()
+
+    await _chat(auth_client, BOB, MY_TOOL)
+    await fleet.connect(BOB, _hello("copilot-cli--x", my_tool="copilot-cli--x"))
+    assert fleet.harness("my-tool") == "acp:copilot-cli"
+
+    await fleet.connect(ALICE, mine)
+    assert await _opened(auth_client, ALICE) == (200, "copilot-cli", "acp:copilot-cli")
+    await _chat(auth_client, ALICE, MY_TOOL)
+
+
+async def _share_former_id(fleet: Fleet) -> None:
+    """Alice and Bob both had ``my-tool``, which is ``copilot-cli`` on their hosts now."""
+    await fleet.connect(BOB, _hello("my-tool"))
+    for user in (BOB, ALICE):
+        await fleet.connect(user, _hello("copilot-cli", my_tool="copilot-cli"))
+    assert fleet.harness("my-tool") == "acp:my-tool"
+
+
+async def test_a_new_chat_on_a_shared_former_id_uses_the_row_of_the_new_id(
+    fleet: Fleet, auth_client: httpx.AsyncClient
+) -> None:
+    async def chat_agent(user: str) -> str:
+        chat = await _chat(auth_client, user, MY_TOOL)
+        return (await auth_client.get(f"/v1/sessions/{chat}", headers=_as(user))).json()[
+            "agent_id"
+        ]
+
+    before = await _chat(auth_client, ALICE, MY_TOOL)
+    await _share_former_id(fleet)
+    for user in (ALICE, BOB):
+        assert await chat_agent(user) == builtin_agent_id("copilot-cli")
+    assert await _chat_harness(auth_client, ALICE, before) == "acp:my-tool"
+    # Another person, and a person who still has the old id on one host, get what they ask for.
+    assert await chat_agent("carol@example.com") == MY_TOOL
+    await fleet.connect(BOB, _hello("my-tool"), "desktop")
+    assert await chat_agent(BOB) == MY_TOOL
+
+
+async def test_a_new_chat_uses_the_second_row_when_the_new_id_is_another_agents(
+    fleet: Fleet, auth_client: httpx.AsyncClient
+) -> None:
+    carol, taken = "carol@example.com", "copilot-cli--x"
+    fleet.ids[carol] = uuid.uuid4().hex
+    await fleet.connect(carol, _hello(taken))
+    await fleet.connect(carol, _hello("copilot-cli", **{taken: "copilot-cli"}))
+    assert fleet.harness(taken) == "acp:copilot-cli"
+
+    await fleet.connect(BOB, _hello("my-tool"))
+    for user in (BOB, ALICE):
+        await fleet.connect(user, _hello(taken, my_tool=taken))
+    chat = await _chat(auth_client, ALICE, MY_TOOL)
+    assert await _chat_harness(auth_client, ALICE, chat) == f"acp:{taken}"
+
+
+@pytest.mark.parametrize(
+    "asked",
+    [
+        {"execution_mode": "plan"},
+        {"execution_mode": "autopilot"},
+        {"permission_mode": "allow-all"},
+        {"project_id": "d" * 32},
+    ],
+)
+async def test_a_shared_former_id_gets_the_modes_and_the_connection_of_the_new_agent(
+    fleet: Fleet,
+    client_with: Any,  # noqa: F811
+    db_uri: str,
+    asked: dict[str, str],
+) -> None:
+    client = client_with("unattended_sessions,project_connections")
+    fleet.use(client._transport.app)
+    binding = {"source": "managed", "connection_id": "0" * 32, "enforce": True}
+    SqlAlchemyProjectStore(db_uri).create(
+        "d" * 32, "p", ALICE, {"connections": {"copilot": binding}}
+    )
+
+    async def create() -> httpx.Response:
+        body = {"agent_id": MY_TOOL, **asked}
+        return await client.post("/v1/sessions", json=body, headers=_as(ALICE))
+
+    assert (await create()).status_code == 400
+    await _share_former_id(fleet)
+    created = await create()
+    assert created.status_code == 201, created.text
+    assert created.json()["agent_id"] == builtin_agent_id("copilot-cli")
 
 
 async def test_an_agent_with_another_persons_former_id_gets_its_own_row(

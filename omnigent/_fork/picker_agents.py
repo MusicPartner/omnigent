@@ -96,6 +96,24 @@ register(
 )
 
 
+def _chat_agent(original: Any, _module: Any) -> Any:
+    from omnigent.server import fork_picker_agents
+
+    return fork_picker_agents.wrap_validate_session_agent(original)
+
+
+# Only where a chat is created: a schedule compares its chats' agent with the one it stored.
+register(
+    Patch(
+        "omnigent.server.routes._sessions.orchestration",
+        "validate_session_agent",
+        _chat_agent,
+        "0b13c1263261e065",
+        "create a chat asked for by an agent's shared former id on the agent's own row",
+    )
+)
+
+
 def _install_agent(original: Any, _module: Any) -> Any:
     from omnigent.server import fork_picker_agents
 
