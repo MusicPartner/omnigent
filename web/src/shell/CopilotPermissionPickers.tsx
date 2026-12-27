@@ -1,3 +1,4 @@
+import { RouteIcon } from "lucide-react";
 import type { ComponentProps } from "react";
 import { ComposerPermissionPicker } from "@/components/composer/ComposerControls";
 import type { useCopilotPermission } from "./useCopilotPermission";
@@ -25,6 +26,7 @@ export function CopilotPermissionPickers({
       {permission.executionPicker && (
         <ComposerPermissionPicker
           {...permission.executionPicker}
+          icon={RouteIcon}
           loading={loading}
           interactiveWhileLoading={interactiveWhileLoading}
           testIdPrefix="new-chat-landing-execution"

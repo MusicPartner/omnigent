@@ -146,7 +146,8 @@ const effortRow = (level: string) => screen.getByTestId(`composer-agent-effort-$
 const efforts = () => screen.queryByTestId("composer-agent-efforts")?.textContent ?? null;
 const summary = () => screen.getByTestId("composer-agent-model-summary");
 const chip = () => screen.getByTestId("composer-config-gear");
-const NEXT_START = "Effort (when the terminal next starts)";
+// The effort section's heading and the line under it.
+const NEXT_START = "EffortApplies after you restart the session";
 
 it("lists the host's models and offers the effort for the next start, never as current", () => {
   openModels({ llmModel: "model-large", sessionReasoningEffort: "high" });
@@ -214,12 +215,12 @@ it.each([
   {
     pick: () => row("model-mini"),
     change: { modelOverride: "model-mini" },
-    notice: "gets model-mini with your next message, or asks you to restart the session first",
+    notice: "GitHub Copilot uses Mini from your next message.",
   },
   {
     pick: () => effortRow("high"),
     change: { reasoningEffort: "high" },
-    notice: "use high effort when its terminal next starts",
+    notice: "GitHub Copilot uses High effort after you restart the session.",
   },
 ])("saves a pick and says when it applies: $notice", async ({ pick, change, notice }) => {
   const info = vi.spyOn(toast, "info");
@@ -233,6 +234,26 @@ it.each([
   expect(chip()).toHaveTextContent("Large");
   // A pending change would hold back the message that is to carry it.
   expect(entry.getState().pendingModelChange).toBeNull();
+});
+
+// On a connection the terminal has no `/model`: a new model waits for the next start.
+it.each<{ labels: Record<string, string>; restart: boolean }>([
+  { labels: { "omnigent.project_connection": "copilot+isolated" }, restart: false },
+  {
+    labels: {
+      "omnigent.project_connection": "copilot+isolated",
+      "omnigent.managed_connection": "connection-1",
+    },
+    restart: true,
+  },
+])("says whether the model needs a restart: $restart", async ({ labels, restart }) => {
+  const info = vi.spyOn(toast, "info");
+  saved.labels = labels;
+
+  await updateSession(SESSION.id, { modelOverride: "model-mini" });
+
+  const when = restart ? "after you restart the session" : "from your next message";
+  await waitFor(() => expect(info).toHaveBeenCalledWith(`GitHub Copilot uses Mini ${when}.`));
 });
 
 const cleared = [SESSION.id, { reasoningEffort: null }] as const;
@@ -281,6 +302,7 @@ it("leaves the effort to the newer of two model picks", async () => {
       }),
   );
   renderPicker({ sessionReasoningEffort: "high" }, SESSION.id);
+  const info = vi.spyOn(toast, "info");
 
   const older = updateSession(SESSION.id, { modelOverride: "model-small" });
   const newer = updateSession(SESSION.id, { modelOverride: "model-max" });
@@ -288,6 +310,9 @@ it("leaves the effort to the newer of two model picks", async () => {
   await Promise.all([older, newer]);
 
   expect(api.updateSession).toHaveBeenCalledTimes(2);
+  // Only the pick that stands is announced.
+  await waitFor(() => expect(info).toHaveBeenCalledTimes(1));
+  expect(info).toHaveBeenCalledWith(expect.stringContaining("Max"));
 });
 
 it.each([
@@ -367,7 +392,7 @@ it.each([["--effort", "low"], ["--reasoning-effort=low"]])(
 
     await updateSession(SESSION.id, { reasoningEffort: "high" });
 
-    expect(info).toHaveBeenCalledWith(expect.stringContaining("its own effort setting"));
+    expect(info).toHaveBeenCalledWith("This session keeps the effort it was started with.");
   },
 );
 

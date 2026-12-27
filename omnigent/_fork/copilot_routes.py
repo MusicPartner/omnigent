@@ -93,6 +93,20 @@ def sdk_provider_config(route: PreparedRoute, model: str | None) -> dict[str, An
     return config
 
 
+def sdk_other_models(route: PreparedRoute, model: str | None) -> list[dict[str, Any]]:
+    """The connection's other models, when a sub-agent needs one over another API.
+
+    A provider speaks one API, so ``_byok_inference`` names one more for them. Empty when the
+    session's API serves every model: the session then names its own model only.
+    """
+    wire = route_wire_api(route, model)
+    if all(route_wire_api(route, name) == wire for name in route.models):
+        return []
+    return [
+        {**sdk_provider_config(route, name), "id": name} for name in route.models if name != model
+    ]
+
+
 def cli_provider_env(route: PreparedRoute, model: str | None) -> dict[str, str]:
     """The Copilot CLI ``COPILOT_PROVIDER_*`` environment for *model*.
 
@@ -151,7 +165,7 @@ def acp_spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
         if start is None:
             raise CopilotProviderError(
                 "This session uses the project's Copilot connection, which its agent can't use. "
-                "Start a new session with this agent."
+                "Start a new session with another agent."
             )
         program = executor._argv[0]
         if os.path.dirname(program) and not os.path.isabs(program):
@@ -163,8 +177,8 @@ def acp_spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
         if flag := refused_copilot_option(start[1]):
             raise CopilotProviderError(
                 f"Copilot ACP was not started: its option {flag} could bypass the project's "
-                "connection. Remove the option from this agent in ~/.omnigent/config.yaml on "
-                "its host, then try again."
+                "connection. Remove the option where the agent's command is set, in the agent "
+                "itself or in ~/.omnigent/config.yaml on its host, then try again."
             )
         remove_env_prefix(env, _CLI_PROVIDER_PREFIX)
         remove_env_names(env, [_CLI_PROVIDERS_CONFIG])

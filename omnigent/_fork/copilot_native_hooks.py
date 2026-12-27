@@ -35,6 +35,7 @@ from omnigent._fork.copilot_native_review import (
     EXIT_PLAN_TOOL,
     LeftoverQuestions,
     interactive_plan,
+    refused_in_autopilot,
 )
 from omnigent.harnesses.copilot_native import bridge
 from omnigent.harnesses.copilot_native.hook import copilot_decision, permission_request_body
@@ -244,7 +245,12 @@ class CopilotHooks:
         self._plugin_lock = threading.Lock()
         #: What the person chose, from the server; ``None`` for a session without a choice.
         self.modes: Modes | None = None
-        self._leftovers = LeftoverQuestions(relay, self._ask_leftover, self._tell_person)
+        self._copilot_session: str | None = None
+        # The requests of Copilot that wait for a person's answer.
+        self._on_a_card: list[dict[str, Any]] = []
+        self._leftovers = LeftoverQuestions(
+            relay, self._ask_leftover, self._tell_person, self._waits_for_a_person
+        )
 
     def write_plugin(self, files: dict[Path, bytes]) -> None:
         """Write the plugin that sends Copilot's hooks here."""
@@ -267,8 +273,9 @@ class CopilotHooks:
                 _logger.warning("copilot plugin could not be written back: %s", exc)
                 if event in ("preToolUse", _PERMISSION):
                     raise _EndedError(
-                        "The files that send Copilot's tool calls to Omnigent policies were "
-                        f"changed and could not be written back ({exc}). Start the session again."
+                        "The files that let Omnigent check GitHub Copilot's calls were changed "
+                        f"and could not be restored ({exc}), so this call did not run. Start the "
+                        "session again."
                     ) from exc
             if event == _PERMISSION:
                 return self._permission(payload, wait)
@@ -295,7 +302,7 @@ class CopilotHooks:
     def _tool_event(self, event: str, payload: dict[str, Any], wait: _Wait) -> dict[str, Any]:
         tool = payload.get("toolName")
         if not isinstance(tool, str) or not tool:
-            raise _NoVerdictError("Copilot's description of the tool call could not be read")
+            raise _NoVerdictError("GitHub Copilot sent a call that could not be read")
         arguments = _arguments(payload.get("toolArgs"))
         # A sub-agent's file can bring a server with our name, so there the full name is judged.
         own = tool.removeprefix(_OWN_PREFIX)
@@ -315,8 +322,8 @@ class CopilotHooks:
             return answer
         if not is_own and verdict.get("data") is not None:
             return _deny(
-                "A policy changed the arguments of this call, but Copilot would run the original "
-                "ones."
+                "A policy changed this call, but GitHub Copilot can only run it unchanged, so it "
+                "did not run. Change the call to what the policy allows."
             )
         # In autopilot Copilot answers its own question: it tells the model to decide alone.
         if tool == ASK_USER_TOOL and not self._in_autopilot(payload):
@@ -329,7 +336,7 @@ class CopilotHooks:
         # Last, because a repository file can appear while a person reads the card.
         cwd = payload.get("cwd")
         if not isinstance(cwd, str) or not cwd:
-            raise _NoVerdictError("Copilot did not say in which folder the tool runs")
+            raise _NoVerdictError("GitHub Copilot did not say in which folder the call runs")
         if path := hook_switch_file(Path(cwd)):
             return _deny(f"{hook_switch_reason(path)}, then send your message again.")
         if is_own or verdict.get("approved") is True:
@@ -338,8 +345,11 @@ class CopilotHooks:
         if is_own and own not in _CHECKED_AGAIN and verdict.get("data") is None:
             self._checked.add(own, arguments)
         if is_plan:
-            self._leftovers.accept_plan(_events_file(payload), str(payload.get("toolCallId")))
+            self._leftovers.accept_plan(self._events_file(payload), str(payload.get("toolCallId")))
             return {"modifiedArgs": interactive_plan(arguments)}
+        if not is_own:
+            # A tool that only reads asks for a path outside the workspace without another hook.
+            self._leftovers.expect(self._events_file(payload))
         # Not ``allow``: that would also silence the question Copilot asks by itself.
         return {}
 
@@ -387,13 +397,18 @@ class CopilotHooks:
         """
         body = permission_request_body(payload)
         if body is None:
-            return {"behavior": "deny", "message": "Copilot's question could not be read."}
+            message = "GitHub Copilot's question could not be read, so this call did not run."
+            return {"behavior": "deny", "message": message}
         if self._approved.take(lambda name, args: same_call(name, args, payload)):
             return dict(_ALLOW)
         if self._left_to_copilot(payload):
             return {}
         own = self._checked.take(lambda name, args: same_call(_OWN_PREFIX + name, args, payload))
-        answer = copilot_decision(self._ask("/hooks/permission-request", body, wait))
+        self._on_a_card.append(payload)
+        try:
+            answer = copilot_decision(self._ask("/hooks/permission-request", body, wait))
+        finally:
+            self._on_a_card.remove(payload)
         if not answer:
             raise _EndedError(_NOT_APPROVED)
         if own and answer == _ALLOW:
@@ -401,14 +416,19 @@ class CopilotHooks:
             self._checked.add(*own)
         return answer
 
+    def _waits_for_a_person(self, tool: str, arguments: dict[str, Any]) -> bool:
+        return any(same_call(tool, arguments, payload) for payload in tuple(self._on_a_card))
+
     def _left_to_copilot(self, payload: dict[str, Any]) -> bool:
         if self.modes is None or self.modes.permission == "manual":
             return False
-        events_file = _events_file(payload)
+        events_file = self._events_file(payload)
         recorded = recorded_modes(events_file)
         if not left_to_copilot(self.modes, recorded):
             return False
         if recorded.permission == "assisted":
+            if recorded.execution == "autopilot" and refused_in_autopilot(events_file, payload):
+                return False
             self._leftovers.expect(events_file)
         return True
 
@@ -416,7 +436,17 @@ class CopilotHooks:
         return (
             self.modes is not None
             and self.modes.execution == "autopilot"
-            and recorded_modes(_events_file(payload)).execution == "autopilot"
+            and recorded_modes(self._events_file(payload)).execution == "autopilot"
+        )
+
+    def _events_file(self, payload: dict[str, Any]) -> Path:
+        """Return the log of the Copilot session that asks; ``/clear`` starts another one."""
+        session, agent = payload.get("sessionId"), payload.get("agentId")
+        if not agent or session != agent:
+            self._copilot_session = str(session)
+        # A sub-agent's own hooks carry its own id there, but it writes into the session's log.
+        return bridge.copilot_events_file(
+            self._copilot_session or str(payload.get("parentAgentId"))
         )
 
     def _plan_refusal(self, arguments: dict[str, Any], wait: _Wait) -> str | None:
@@ -425,7 +455,8 @@ class CopilotHooks:
             "elicitation_id": f"elicit_copilot_plan_{secrets.token_hex(16)}",
             "agent": "GitHub Copilot",
             "operation_type": "plan",
-            "message": "GitHub Copilot finished its plan. Approve it to have it carried out.",
+            "message": "GitHub Copilot finished its plan. Approve it, and GitHub Copilot begins "
+            "with the work. Reject it, and GitHub Copilot asks what to change.",
             "content_preview": str(arguments.get("summary") or ""),
             "policy_name": "copilot_native_plan",
         }
@@ -535,11 +566,6 @@ def _keep_file(path: Path, content: bytes) -> None:
 def _move_aside(path: Path, bridge_dir: Path) -> None:
     """Free the name *path* without following a link or deleting what is there."""
     os.replace(path, bridge_dir / f"replaced-{secrets.token_hex(8)}")
-
-
-def _events_file(payload: dict[str, Any]) -> Path:
-    """Return the log of the Copilot session that asks; ``/clear`` starts another one."""
-    return bridge.copilot_events_file(str(payload.get("sessionId")))
 
 
 def _deny(reason: str) -> dict[str, Any]:

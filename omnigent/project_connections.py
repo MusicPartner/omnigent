@@ -495,6 +495,8 @@ PROJECT_CONNECTION_LABEL_KEY = "omnigent.project_connection"
 PROJECT_CONNECTION_NOTE_LABEL_KEY = "omnigent.project_connection_note"
 #: Label the server adds to a session's init envelope only: the families its project enforces.
 ENFORCED_FAMILIES_LABEL_KEY = "omnigent.project_connection_enforced"
+#: That label's value when the server could not read the project.
+ENFORCED_FAMILIES_UNREAD = "unknown"
 
 #: Claude Code's provider switches: one that is on sends every request to that provider's
 #: own ``*_BASE_URL``, which Claude Code reads only then.
@@ -659,6 +661,14 @@ def agent_without_connection(enforced: Sequence[str]) -> ProjectConnectionError:
     )
 
 
+def takes_no_connection(harness: str | None) -> bool:
+    """Whether *harness* is an ACP agent that no project connection can serve.
+
+    It could run any model on the host's own login, so an enforcing project refuses it.
+    """
+    return (harness or "").split(":")[0] == "acp" and harness_family(harness) is None
+
+
 def refuse_launch_arguments(family: str, launch_args: Sequence[str]) -> None:
     """Refuse *launch_args* that leave the project's enforced *family* connection.
 
@@ -668,7 +678,7 @@ def refuse_launch_arguments(family: str, launch_args: Sequence[str]) -> None:
     if argument is not None:
         raise ProjectConnectionError(
             f"This project requires its {FAMILY_LABELS[family]} connection, and the launch "
-            f"argument {argument} would bypass it. Start a new session without that argument."
+            f"argument {argument} could bypass it. Start a new session without that argument."
         )
 
 
@@ -728,7 +738,7 @@ def _refuse_unroutable_harness(
     enforced = [family for family, found in connections.items() if found.enforce]
     if not enforced or harness is None:
         return
-    if harness == "auto" or (harness.split(":")[0] == "acp" and not harness_family(harness)):
+    if harness == "auto" or takes_no_connection(harness):
         raise agent_without_connection(enforced)
 
 

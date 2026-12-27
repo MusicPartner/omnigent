@@ -178,8 +178,8 @@ async def test_a_routed_copilot_sdk_session_runs_on_the_provider(
     _ = [event async for event in executor.run_turn([_user("hi", "conv1")], [], "", config)]
     (kwargs,) = routed_sdk_creates
     assert kwargs["model"] == f"omnigent/{selected}"
-    (named,) = kwargs["inference"]["providers"]
-    (model,) = kwargs["inference"]["models"]
+    # The session's own come first; this connection's models span both APIs.
+    named, model = kwargs["inference"]["providers"][0], kwargs["inference"]["models"][0]
     assert model["wire_model"] == selected
     assert named["wire_api"] == wire
     if vision:
@@ -193,6 +193,55 @@ async def test_a_routed_copilot_sdk_session_runs_on_the_provider(
     assert kwargs["github"] == {"capi": {"enabled": False}}
 
 
+async def _routed_session(creates: list[dict[str, Any]], model: str) -> dict[str, Any]:
+    build = copilot_provider.wrap_build_copilot_executor(
+        lambda: CopilotExecutor(github_token="fixture-token")
+    )
+    config = ExecutorConfig(model=model)
+    _ = [event async for event in build().run_turn([_user("hi", "conv1")], [], "", config)]
+    (kwargs,) = creates
+    return kwargs
+
+
+async def test_a_routed_session_names_the_other_apis_provider_for_sub_agents(
+    routed_sdk_creates: list[dict[str, Any]],
+) -> None:
+    inference = (await _routed_session(routed_sdk_creates, "large"))["inference"]
+
+    wires = {named["name"]: named["wire_api"] for named in inference["providers"]}
+    assert wires == {"omnigent": "responses", "omnigent-completions": "completions"}
+    assert [f"{entry['provider']}/{entry['id']}" for entry in inference["models"]] == [
+        "omnigent/large",
+        "omnigent-completions/small",
+        "omnigent-completions/unknown",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("named", "called"),
+    [
+        ("small", "omnigent-completions/small"),
+        ("openai:small", "omnigent-completions/small"),
+        ("large", "omnigent/large"),
+        ("omnigent-completions/small", None),
+        ("another-model", None),
+        (None, None),
+    ],
+)
+async def test_a_bare_sub_agent_model_is_called_over_its_own_api(
+    routed_sdk_creates: list[dict[str, Any]], named: str | None, called: str | None
+) -> None:
+    kwargs = await _routed_session(routed_sdk_creates, "large")
+    hook = kwargs["hooks"]["handlers"]["on_pre_tool_use"]
+    arguments = {"prompt": "x"} if named is None else {"prompt": "x", "model": named}
+
+    output = await hook({"toolName": "task", "toolArgs": arguments}, {})
+
+    assert (output or {}).get("modifiedArgs") == (
+        None if called is None else {"prompt": "x", "model": called}
+    )
+
+
 async def test_a_copilot_sdk_session_keeps_its_provider_after_a_failed_turn(
     routed_sdk_creates: list[dict[str, Any]],
 ) -> None:
@@ -203,8 +252,9 @@ async def test_a_copilot_sdk_session_keeps_its_provider_after_a_failed_turn(
     # The worker builds a new executor after an error; the handoff left the environment.
     _ = [e async for e in build().run_turn([_user("hi", "conv1")], [], "", ExecutorConfig())]
     (kwargs,) = routed_sdk_creates
-    (named,) = kwargs["inference"]["providers"]
-    assert (named["base_url"], named["api_key"]) == (BASE_URL, KEY)
+    for named in kwargs["inference"]["providers"]:
+        assert (named["base_url"], named["api_key"]) == (BASE_URL, KEY)
+    assert kwargs["inference"]["providers"]
 
 
 async def test_an_unrouted_copilot_sdk_session_has_no_provider(
@@ -277,7 +327,7 @@ async def test_a_managed_provider_wins_over_a_gateway_in_the_executor(
     _ = [event async for event in executor.run_turn([_user("hi", "conv1")], [], "")]
     (kwargs,) = routed_sdk_creates
     assert minted == []
-    (named,) = kwargs["inference"]["providers"]
+    named = kwargs["inference"]["providers"][0]
     assert named["base_url"] == BASE_URL
     assert kwargs["model"] == "omnigent/claude-haiku-4.5"
 
@@ -327,7 +377,7 @@ def test_a_routed_copilot_cli_agent_gets_the_provider_environment(
 @pytest.mark.parametrize(
     ("command", "refusal"),
     [
-        ("other-agent acp", "its agent can't use"),
+        ("other-agent acp", "can't use. Start a new session with another agent"),
         ("./copilot --acp", "looked up in the workspace"),
         ("tools/copilot --acp", "looked up in the workspace"),
     ],
@@ -513,5 +563,5 @@ def test_a_routed_copilot_cli_agent_refuses_arguments_that_leave_the_connection(
 
     for name, value in _handoff().items():
         monkeypatch.setenv(name, value)
-    with pytest.raises(copilot_provider.CopilotProviderError, match="project's connection"):
+    with pytest.raises(copilot_provider.CopilotProviderError, match="in the agent itself or in"):
         _acp(command, {"PATH": "/bin"})

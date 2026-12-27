@@ -25,11 +25,13 @@ from typing import Any
 
 import httpx
 
-from omnigent._fork.project_connection_launch import server_enabled
+from omnigent._fork.project_connection_launch import is_routed, server_enabled
 from omnigent._fork.project_connection_runner import server_may_have_connections
+from omnigent._fork.project_connections_topic import rule_of_turn
 from omnigent.gateway_models import FAMILY_LABELS
 from omnigent.project_connections import (
     ENFORCED_FAMILIES_LABEL_KEY,
+    ENFORCED_FAMILIES_UNREAD,
     MANAGED_CONNECTION_LABEL_KEY,
     PROJECT_CONNECTION_LABEL_KEY,
     ProjectConnectionError,
@@ -45,8 +47,6 @@ from omnigent.util.http_retry import wait_out_rate_limits
 
 _logger = logging.getLogger(__name__)
 _READ_TIMEOUT_S = 10.0
-#: The label's value when the server could not read the project.
-_UNREAD = "unknown"
 
 
 @dataclasses.dataclass
@@ -79,11 +79,15 @@ def _enforced_families(conversation: Any, project_store: Any, session_store: Any
         project_id = session_project_id(session_store, conversation)
         owner = connection_owner(session_store, conversation)
         project = project_store.get(project_id, user_id=owner) if project_id else None
-        connections = connections_from_config(project.config) if project is not None else {}
+        return _label_value(project.config if project is not None else {})
     except Exception:  # any store failure; the start then follows what the runner last knew
         _logger.warning("could not read the project of a starting session", exc_info=True)
-        return _UNREAD
-    return ",".join(family for family, found in connections.items() if found.enforce)
+        return ENFORCED_FAMILIES_UNREAD
+
+
+def _label_value(config: dict[str, Any]) -> str:
+    enforced = connections_from_config(config).items()
+    return ",".join(family for family, found in enforced if found.enforce)
 
 
 def wrap_session_init_payload_with_window(original: Any, _module: Any) -> Any:
@@ -111,11 +115,44 @@ def wrap_session_init_payload_with_window(original: Any, _module: Any) -> Any:
     return build
 
 
-def unread_project(family: str) -> ProjectConnectionError:
+async def _rule_for_turn(conversation: Any) -> dict[str, str]:
+    """What the project of *conversation* enforces now, for the runner's next turn.
+
+    While the feature is on it always answers, so a client cannot put an answer of its own
+    into the message. Reads the stores only for a session that is in a project and has no
+    connection.
+    """
+    if not server_enabled() or _stores is None:
+        return {}
+    if not (conversation.project_id or conversation.parent_conversation_id):
+        families = ""
+    elif is_routed(conversation.labels):
+        families = ENFORCED_FAMILIES_UNREAD  # nothing to tell: it follows its connection
+    else:
+        families = await asyncio.to_thread(_enforced_families, conversation, *_stores)
+    return {ENFORCED_FAMILIES_LABEL_KEY: families}
+
+
+def wrap_message_to_runner(original: Any, _module: Any) -> Any:
+    """Tell the runner with each message what the session's project enforces."""
+
+    @functools.wraps(original)
+    async def forward(session_id: str, conv: Any, *args: Any, **kwargs: Any) -> Any:
+        token = rule_of_turn.set(await _rule_for_turn(conv))
+        try:
+            return await original(session_id, conv, *args, **kwargs)
+        finally:
+            rule_of_turn.reset(token)
+
+    return forward
+
+
+def unread_project(family: str | None = None) -> ProjectConnectionError:
     """The refusal of a start that could not find out whether the project enforces."""
+    which = f"{FAMILY_LABELS[family]} connection" if family else "connections"
     return ProjectConnectionError(
         "The session was not started: Omnigent could not check the project's "
-        f"{FAMILY_LABELS[family]} connection. Check that the host can reach the server, then "
+        f"{which}. Check that the host can reach the server, then "
         "start the session again."
     )
 
@@ -157,6 +194,26 @@ async def project_enforces(
     return binding is not None and binding.enforce
 
 
+async def read_enforced_families(
+    session: Mapping[str, Any], server_client: httpx.AsyncClient
+) -> str:
+    """The label's value for a session that a turn reads, as an init would bring it.
+
+    It names nothing for a project of somebody else.
+    """
+    try:
+        return _label_value(await _project_config(server_client, session))
+    except _NotTheirs:
+        return ""
+    except (httpx.HTTPError, ValueError, ProjectConnectionError) as exc:
+        _logger.info("could not read the session's project: %s", type(exc).__name__)
+        return ENFORCED_FAMILIES_UNREAD
+
+
+class _NotTheirs(ValueError):
+    """The project or parent session is not the caller's own."""
+
+
 async def _project_config(
     server_client: httpx.AsyncClient, session: Mapping[str, Any]
 ) -> dict[str, Any]:
@@ -166,6 +223,8 @@ async def _project_config(
         response = await wait_out_rate_limits(
             lambda: server_client.get(path, timeout=_READ_TIMEOUT_S), budget_s=_READ_TIMEOUT_S
         )
+        if response.status_code == 404:
+            raise _NotTheirs(path)
         found = response.raise_for_status().json()
         if not isinstance(found, dict):
             raise ValueError(f"{path} did not answer with an object")
@@ -179,7 +238,9 @@ async def _project_config(
     project = await read(f"/v1/projects/{urllib.parse.quote(session['project_id'], safe='')}")
     config = project.get("config")
     # A project shared with the caller comes with an empty config, whatever it enforces.
-    if project.get("shared") or not isinstance(config, dict):
+    if project.get("shared"):
+        raise _NotTheirs("the project is shared")
+    if not isinstance(config, dict):
         raise ValueError("the project's config cannot be read")
     return config
 
@@ -242,7 +303,9 @@ def wrap_native_launch(family: str, original: Any, module: Any) -> Any:
             session = ctx.session_init.snapshot.model_dump()
             stamped = session["labels"].get(ENFORCED_FAMILIES_LABEL_KEY)
             if stamped is not None:
-                enforced = None if stamped == _UNREAD else family in stamped.split(",")
+                enforced = (
+                    None if stamped == ENFORCED_FAMILIES_UNREAD else family in stamped.split(",")
+                )
                 _check(family, ctx.session_id, session, enforced)
             else:  # the session left its project, or the server has the feature off
                 _last_known.pop((ctx.session_id, family), None)

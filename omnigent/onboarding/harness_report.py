@@ -63,6 +63,8 @@ class HarnessReportRow:
     :param status: One of the statuses in :mod:`omnigent.harness_versions`.
     :param can_update: Whether the update action is offered for this row.
     :param cannot_start: Why an ACP agent's command is refused, in words for the card.
+    :param terminal: The ``installed_version``, ``status`` and ``cannot_start`` that the card
+        of the program's terminal harness shows instead, when they differ.
     """
 
     harness: str
@@ -76,6 +78,7 @@ class HarnessReportRow:
     status: str
     can_update: bool
     cannot_start: str | None = None
+    terminal: dict[str, str | None] | None = None
 
     def as_dict(self) -> dict[str, Any]:
         """Return the JSON-serializable row for the host reply and the REST route."""
@@ -94,6 +97,8 @@ class _ProbedHarness:
     latest_source: LatestVersionSource | None
     updatable: bool
     cannot_start: str | None = None
+    #: The version a terminal harness of this program runs, and why it cannot.
+    terminal: tuple[str | None, str | None] | None = None
 
 
 def harness_install_key_for(harness: str) -> str | None:
@@ -244,6 +249,19 @@ def build_harness_report(
             minimum=harness.minimum_version,
             latest=latest_version,
         )
+        terminal = None
+        if harness.terminal is not None:
+            version, refusal = harness.terminal
+            terminal = {
+                "installed_version": version,
+                "status": classify_harness_version(
+                    binary_present=True,
+                    installed=version,
+                    minimum=harness.minimum_version,
+                    latest=latest_version,
+                ),
+                "cannot_start": refusal,
+            }
         report.append(
             HarnessReportRow(
                 harness=harness.harness,
@@ -264,6 +282,7 @@ def build_harness_report(
                 can_update=harness.updatable
                 and status in (STATUS_TOO_OLD, STATUS_UPDATE_AVAILABLE),
                 cannot_start=harness.cannot_start,
+                terminal=terminal,
             )
         )
     return sorted(report, key=lambda row: row.display.casefold())

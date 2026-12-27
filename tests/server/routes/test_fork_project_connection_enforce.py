@@ -3,18 +3,26 @@
 from __future__ import annotations
 
 import dataclasses
+import json
 from typing import Any
 
+import httpx
 import pytest
 from fastapi import FastAPI
 
 from omnigent._fork import project_connection_enforce, project_connection_launch
 from omnigent.managed_connections import ManagedConnections
-from omnigent.project_connections import ENFORCED_FAMILIES_LABEL_KEY
+from omnigent.project_connections import (
+    ENFORCED_FAMILIES_LABEL_KEY,
+    ENFORCED_FAMILIES_UNREAD,
+    MANAGED_CONNECTION_LABEL_KEY,
+    PROJECT_CONNECTION_LABEL_KEY,
+)
 from omnigent.runner.session_init_protocol import build_runner_session_init_payload
 from omnigent.server import runner_session_init, session_instructions
 from omnigent.server.routes._sessions import helpers, orchestration
-from omnigent.server.routes.sessions import routes_core
+from omnigent.server.routes.sessions import routes_core, routes_events
+from omnigent.server.schemas import SessionEventInput
 from omnigent.stores.permission_store.sqlalchemy_store import SqlAlchemyPermissionStore
 from omnigent.stores.project_store.sqlalchemy_store import SqlAlchemyProjectStore
 from tests.server.routes.test_managed_connections_api import app_and_service  # noqa: F401
@@ -79,6 +87,80 @@ async def test_the_envelope_names_the_families_the_project_enforces_now(
 
     project_connection_launch.configure_server(False)
     assert await _labels_sent(filed) == {"team": "a"}
+
+
+async def test_each_message_tells_the_runner_what_the_project_enforces_now(
+    app_and_service: tuple[FastAPI, ManagedConnections],  # noqa: F811
+    db_uri: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, service = app_and_service
+    store = service.session_store
+    assert store is not None
+    projects = SqlAlchemyProjectStore(db_uri)
+    config = {"connections": {"claude": _binding(True)}}
+    project = projects.create("0" * 32, "p", user_id="alice", config=config)
+    routed = {MANAGED_CONNECTION_LABEL_KEY: "0" * 32, PROJECT_CONNECTION_LABEL_KEY: "claude"}
+
+    def session(labels: dict[str, str] | None = None, **fields: Any) -> str:
+        created = store.create_conversation(labels=labels or {}, **fields)
+        SqlAlchemyPermissionStore(db_uri).grant("alice", created.id, 4)
+        return created.id
+
+    sent: list[dict[str, Any]] = []
+
+    def take(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/events"):
+            sent.append(json.loads(request.content))
+        return httpx.Response(200, json={})
+
+    async def told(session_id: str, *, by_client: bool = True) -> str | None:
+        conversation = store.get_conversation(session_id)
+        assert conversation is not None
+        content = [{"type": "input_text", "text": "hello"}]
+        data: dict[str, Any] = {"role": "user", "content": content}
+        if by_client:  # its own word about the rule does not get through
+            data[ENFORCED_FAMILIES_LABEL_KEY] = "codex"
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(take), base_url="http://runner.example.com"
+        ) as runner:
+            await orchestration._forward_event_to_runner(
+                session_id,
+                conversation,
+                SessionEventInput(type="message", data=data),
+                store,
+                runner,
+                user_authored=True,
+                factory=None,
+            )
+        return sent[-1].get(ENFORCED_FAMILIES_LABEL_KEY)
+
+    filed = session(project_id=project.id)
+    child = session(parent_conversation_id=filed)
+    assert [await told(filed), await told(child)] == ["claude", "claude"]
+    for enforce, says in ((False, ""), (True, "claude")):
+        config = {"connections": {"claude": _binding(enforce)}}
+        projects.update(project.id, user_id="alice", config=config)
+        assert [await told(filed), await told(child)] == [says, says]
+
+    def unreadable(*_args: Any, **_kwargs: Any) -> Any:
+        raise RuntimeError("the store is not reachable")
+
+    unfiled, connected = session(), session(routed, project_id=project.id)
+    monkeypatch.setattr(service.session_store, "get_session_owner", unreadable)
+    assert await told(filed) == ENFORCED_FAMILIES_UNREAD
+    # Neither of these needs the stores.
+    monkeypatch.setattr(project_connection_enforce, "_enforced_families", unreadable)
+    assert [await told(unfiled), await told(connected)] == ["", ENFORCED_FAMILIES_UNREAD]
+    monkeypatch.setattr(project_connection_launch, "_server_enabled", False)
+    assert await told(filed, by_client=False) is None
+
+
+def test_a_skill_command_tells_the_rule_like_a_message() -> None:
+    assert routes_events._dispatch_skill_slash_command_to_runner is (
+        helpers._dispatch_skill_slash_command_to_runner
+    )
+    assert hasattr(helpers._dispatch_skill_slash_command_to_runner, "__fork_original__")
 
 
 def test_every_sender_of_a_session_init_uses_the_wrapped_builder() -> None:

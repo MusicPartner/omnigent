@@ -51,6 +51,31 @@ describe("useHarnessVersions", () => {
     expect(authenticatedFetch).not.toHaveBeenCalled();
   });
 
+  it("gives the terminal Copilot's card the version its terminal runs", async () => {
+    const shared = {
+      ...REPORT_ROW,
+      harness: "acp:copilot-cli",
+      installed_version: "1.0.129",
+      status: "ok",
+      cannot_start: null,
+      terminal: { installed_version: "1.0.81", status: "ok", cannot_start: "Too old." },
+    };
+    vi.mocked(authenticatedFetch).mockImplementation(async () =>
+      json({ object: "harness_report", host_id: "host-1", harnesses: [shared] }),
+    );
+    const { result } = renderHook(() => useHarnessVersions("host-1", true), {
+      wrapper: wrapper(),
+    });
+    await waitFor(() => expect(result.current.forHarness("copilot-native")).not.toBeNull());
+
+    const shown = (harness: string) => {
+      const row = result.current.forHarness(harness)?.row;
+      return [row?.installed_version, row?.cannot_start];
+    };
+    expect(shown("copilot-native")).toEqual(["1.0.81", "Too old."]);
+    expect(shown("acp:copilot-cli")).toEqual(["1.0.129", null]);
+  });
+
   it("loads installed versions on open, without a registry check", async () => {
     const { result } = renderHook(() => useHarnessVersions("host-1", true), {
       wrapper: wrapper(),

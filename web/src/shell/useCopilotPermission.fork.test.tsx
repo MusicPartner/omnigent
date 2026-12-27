@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ComposerPermissionPicker } from "@/components/composer/ComposerControls";
 import { FALLBACK_SERVER_INFO, type ServerInfo } from "@/lib/capabilities";
 import { authenticatedFetch } from "@/lib/identity";
+import { CopilotPermissionPickers } from "./CopilotPermissionPickers";
 import { useCopilotPermission } from "./useCopilotPermission";
 
 vi.mock("@/lib/identity", () => ({ authenticatedFetch: vi.fn() }));
@@ -43,6 +44,30 @@ function Picker({ harness, info = enabled }: { harness: string; info?: ServerInf
     </>
   );
 }
+
+function NewChatPickers() {
+  const permission = useCopilotPermission(enabled, "copilot");
+  return (
+    permission && (
+      <CopilotPermissionPickers
+        permission={permission}
+        loading={false}
+        interactiveWhileLoading={false}
+      />
+    )
+  );
+}
+
+// A narrow screen hides the pickers' labels, so the icons alone tell them apart.
+it("draws the permission and the execution picker with different icons", () => {
+  render(<NewChatPickers />);
+  const icon = (name: RegExp) =>
+    screen.getByRole("button", { name }).querySelector("svg")?.innerHTML;
+
+  expect(icon(/^Permission mode/)).toBeTruthy();
+  expect(icon(/^Execution mode/)).toBeTruthy();
+  expect(icon(/^Execution mode/)).not.toBe(icon(/^Permission mode/));
+});
 
 const COPILOT_PICKER = { button: "Permission mode: Manual", assisted: "Assisted" };
 const POLICY_PICKER = { button: "When a policy asks: Ask me", assisted: "Refuse if I’m away" };

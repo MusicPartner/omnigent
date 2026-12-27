@@ -54,6 +54,7 @@ from omnigent.project_connections import (
     harness_family,
     namespaced_harness,
     split_routing_label,
+    takes_no_connection,
     without_enforced_connection,
 )
 from omnigent.runner.managed_connection_delivery import (
@@ -381,14 +382,17 @@ def _refuse_own_login(request: LaunchRequest, routed: str | None) -> None:
     :raises ProjectConnectionError: For a session with a connection, or in a project that
         enforces one for this harness.
     """
+    executor = getattr(request.spec, "executor", None)
+    harness = namespaced_harness(request.requested_harness, executor)
     if routed is not None:
+        # A project that requires a connection refuses a new session with such an agent too.
+        which = "another" if takes_no_connection(harness) else "this"
         raise ProjectConnectionError(
             f"This session uses the project's {FAMILY_LABELS[routed]} connection, which its agent "
-            "can't use. Start a new session with this agent."
+            f"can't use. Start a new session with {which} agent."
         )
     stamped = (request.labels or {}).get(ENFORCED_FAMILIES_LABEL_KEY, "").split(",")
     enforced = [family for family in FAMILIES if family in stamped]
-    executor = getattr(request.spec, "executor", None)
     if not enforced or getattr(executor, "auth", None) is not None:
         return
     family = harness_family(namespaced_harness(request.requested_harness, executor))

@@ -32,8 +32,15 @@ _ACP_AUTH = "omnigent.onboarding.acp_auth"
 # The hello field, and the attribute of the decoded frame.
 FORMER_IDS = "acp_former_ids"
 _BUILTIN_SLUGS = frozenset(agent.slug for agent in BUILTIN_ACP_AGENTS)
-# The reader that ``_agents`` wraps: the config's entries with the slugs of their names.
-_read_named: Callable[[dict[str, object] | None], list[AcpAgentEntry]]
+
+
+def _read_named(config: dict[str, object] | None) -> list[AcpAgentEntry]:
+    """The config's entries with the slugs of their names: what the installed reader wraps."""
+    from omnigent.onboarding import acp_auth
+
+    read: Callable[[dict[str, object] | None], list[AcpAgentEntry]]
+    read = acp_auth.acp_agents.read_named  # type: ignore[attr-defined]
+    return read(config)
 
 
 def _free_slug(wanted: str, taken: set[str]) -> str:
@@ -99,13 +106,11 @@ def _shown(named: list[AcpAgentEntry]) -> dict[int, AcpAgentEntry]:
 
 
 def _agents(original: Any, _module: Any) -> Any:
-    global _read_named
-    _read_named = original
-
     @functools.wraps(original)
     def acp_agents(config: dict[str, object] | None = None) -> list[AcpAgentEntry]:
         return list(_shown(original(config)).values())
 
+    acp_agents.read_named = original  # type: ignore[attr-defined]
     return acp_agents
 
 

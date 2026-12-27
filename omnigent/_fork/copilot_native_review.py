@@ -1,31 +1,38 @@
-"""Answers for the two questions native Copilot asks only on its screen.
+"""Answers for the questions native Copilot asks only on its screen.
 
 In the assisted mode Copilot's own review comes after the ``permissionRequest`` hook, and what it
-does not clear becomes a question in the terminal. A finished plan is one too. Both get a web
-card; its answer is a key press, as for the other terminals that ask only on their screen.
+does not clear becomes a question in the terminal. In every mode a tool that only reads asks there
+for a path outside the workspace, and a finished plan asks there too. All of them get a web card;
+its answer is a key press, as for the other terminals that ask only on their screen.
 
 The agent writes part of that screen: a file, a command, a path, a plan. So the screen never
 chooses the key, it can only hold one back. Escape refuses every question, and in each question
-that is approved here the first row is "Yes", for this one time.
+that is approved here the first row is "Yes": for this call, and in the assisted mode also for the
+same read of the same file later.
 
-Copilot shows a tool's question in front of an older one on a path or a URL, and a key names no
-question. So before that key the relay holds every answer of a hook, and no other call may be on
-its way to a question.
+A key names no question. Copilot shows a tool's question in front of an older one on a path or a
+URL, and a person can answer one in the terminal at the same moment. So every open question gets
+its card at once, and "Yes" is pressed only when a person approved all of them: whichever it
+meets, it was approved. Before that key the relay holds every answer of a hook, and no other call
+may be on its way to a question. Escape ends the turn with all its calls, or the sub-agent that
+asks, so a refusal is passed on first, and no approved call begins only to be stopped.
 """
 
 from __future__ import annotations
 
 import contextlib
 import logging
+import math
 import re
 import threading
 import time
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from omnigent._fork.copilot_native_modes import log_records
+from omnigent._fork.copilot_native_calls import same_call
 from omnigent._fork.copilot_native_open_calls import (
     _COMMAND_TOOLS,
     _LOG_TAIL,
@@ -35,6 +42,7 @@ from omnigent._fork.copilot_native_open_calls import (
     _open_calls,
     announced,
 )
+from omnigent._fork.copilot_native_state import _read_bytes, _records
 from omnigent.harnesses.copilot_native import bridge
 
 if TYPE_CHECKING:
@@ -44,32 +52,46 @@ _logger = logging.getLogger(__name__)
 
 EXIT_PLAN_TOOL = "exit_plan_mode"
 _REQUESTED, _COMPLETED = "permission.requested", "permission.completed"
-_SUB_AGENT_RUNS, _MODE_CHANGED = "subagent.started", "session.mode_changed"
+_CALL_BEGINS, _CALL_ENDS = "tool.execution_start", "tool.execution_complete"
+_SUB_AGENT_RUNS, _ABORTED = "subagent.started", "abort"
+_MODE_CHANGED = "session.mode_changed"
+# How Autopilot refuses what the review did not clear, instead of asking.
+_NOBODY_TO_ASK = "denied-no-approval-rule-and-could-not-request-from-user"
 _POLL_S = 0.5
-# How long after the last call left to Copilot's review its question can still come.
+_KEY_POLL_S = 0.1
+# How long after the last hook a question can still come.
 _REVIEW_S = 180.0
 _KEY_S = 10.0
 # How long an approval waits for other calls that could still ask.
 _OTHER_CALLS_S = 60.0
+# A tool's new question waits behind the one on the screen. So for a key to that one, a call
+# that did not ask for this long after its last hook counts as past its questions.
+_QUIET_S = 20.0
+# How long the log needs to show everything that one key ended.
+_SETTLE_S = 0.5
+# How long after an approval's key a question can end that this key answered.
+_KEY_LANDS_S = 1.5
 _RENEW_S = 0.5
-_REFUSALS = 3
 _NEEDLE_CHARS = 60
+_SHOWN_CHARS = 200
 _FIRST_ROW, _REFUSE = "1", "Escape"
 # Copilot takes no "Yes" to a long command before its end was on the screen.
 _MORE_TO_VIEW = re.compile(r"pgdn/spacetoviewbeforeapproving|view\d+moretoapprove")
 _PAGES = ("NPage",) * 5
 # The marked row, without its blanks. "Yes, and ..." is never the first one.
 _YES = re.compile(r"1\.Yes(?!,)")
-_ACCEPT_PLAN = re.compile(r"1\.AcceptplanandcontinueinInteractive")
+_PLAN_MENU = "Acceptplanandcontinuein"
+_ACCEPT_PLAN = re.compile(rf"1\.{_PLAN_MENU}Interactive")
 # The questions whose first row is "Yes". The others, as those of extensions, are only refused.
 _APPROVABLE = frozenset({"commands", "write", "mcp", "path", "url"})
 # Copilot shows the questions of tools first, then these; those of one kind in the log's order.
 _SHOWN_LATER = {"hook": 1, "path": 2, "url": 3}
-_NOT_PASSED_ON = "The answer could not be passed on to its terminal."
+_NOT_PASSED_ON = "You approved it, but the answer could not be passed on to its terminal."
 _OTHER_CALL = (
     "You approved it, but another call was still at work, and your answer could have approved "
     "that one instead."
 )
+_GO_ON = "Write what GitHub Copilot should do now, for example to try it again."
 
 
 def _log_end(events_file: Path) -> int:
@@ -77,6 +99,17 @@ def _log_end(events_file: Path) -> int:
     from omnigent._fork.copilot_native_turns import _size
 
     return _size(str(events_file))
+
+
+def _log_tail(events_file: Path, *kinds: str) -> Iterator[dict[str, Any]]:
+    """Yield the last records of *kinds*, the newest first."""
+    try:
+        data = _read_bytes(events_file, max(0, _log_end(events_file) - _LOG_TAIL))
+    except OSError:
+        return
+    for _, record in reversed(_records(data, sub_agents=True)):
+        if record.get("type") in kinds:
+            yield record
 
 
 def _compact(text: str) -> str:
@@ -105,54 +138,72 @@ def _no_hook_answers(bridge_dir: Path) -> Iterator[None]:
 
 
 def _no_other_call_can_ask(
-    bridge_dir: Path, events_file: Path, own_call: str, *, may_wait_behind: bool
+    bridge_dir: Path,
+    events_file: Path,
+    approved: set[str],
+    on_a_card: Callable[[str, dict[str, Any]], bool],
+    quiet_s: float = math.inf,
 ) -> bool:
-    """Whether no call but *own_call* can bring a question while the hooks get no answer.
+    """Whether no call but those *approved* can bring a new question while the hooks get no answer.
 
-    :param may_wait_behind: Whether another call's question may be open already. Its place is
-        known from the log.
+    :param on_a_card: Whether a hook still waits for a person's answer to a call.
+    :param quiet_s: After how many seconds without a hook or a question a call asks no more.
     """
     calls = _open_calls(bridge_dir)
     if calls is None:
         return False
-    others = {call_id: call for call_id, call in calls.items() if call_id != own_call}
+    others = {call_id: call for call_id, call in calls.items() if call_id not in approved}
     if not others:
         return True
     harmless: set[str] = set()
+    last_step = {call_id: call.answered_at for call_id, call in others.items()}
     answers: dict[str, dict[str, Any]] = {}
     asked: set[str] = set()
-    start = max(0, _log_end(events_file) - _LOG_TAIL)
-    for record in log_records(events_file, start, _REQUESTED, _COMPLETED, _SUB_AGENT_RUNS):
+    for record in _log_tail(events_file, _REQUESTED, _COMPLETED, _SUB_AGENT_RUNS, _CALL_BEGINS):
         data = record["data"]
+        call_id = str(data.get("toolCallId"))
         if record["type"] == _COMPLETED:
             answers[data["requestId"]] = record
-            continue
-        if record["type"] == _SUB_AGENT_RUNS:
+        elif record["type"] == _SUB_AGENT_RUNS:
             # The call itself only waits; those of its sub-agent have their own entries.
-            harmless.add(str(data.get("toolCallId")))
-            continue
-        call_id = str(data["permissionRequest"].get("toolCallId"))
-        if call_id in asked or call_id not in others:
-            continue
-        asked.add(call_id)
-        answer = answers.get(data["requestId"])
-        # A file asks for its path first, then for itself, without a hook in between. Only a
-        # command that was approved after its last hook asks nothing more.
-        if (may_wait_behind and answer is None) or (
-            answer is not None and _runs_a_command(others[call_id], data, answer)
-        ):
             harmless.add(call_id)
-    return others.keys() <= harmless
+        elif record["type"] == _CALL_BEGINS:
+            if call_id in others and on_a_card(str(data.get("toolName")), data["arguments"]):
+                harmless.add(call_id)
+        else:
+            call_id = str(data["permissionRequest"].get("toolCallId"))
+            if call_id in asked or call_id not in others:
+                continue
+            asked.add(call_id)
+            answer = answers.get(data["requestId"])
+            # An open question has its card. A file asks for its path first, then for itself,
+            # without a hook in between. Only a command that was approved after its last hook
+            # asks nothing more.
+            if answer is None or _runs_a_command(others[call_id], data, answer):
+                harmless.add(call_id)
+            else:
+                last_step[call_id] = max(last_step[call_id], _written_at(answer))
+    return all(
+        call_id in harmless or (others[call_id].answered_at and time.time() - last >= quiet_s)
+        for call_id, last in last_step.items()
+    )
 
 
 def _runs_a_command(call: _Call, question: dict[str, Any], answer: dict[str, Any]) -> bool:
-    answered_at = datetime.fromisoformat(answer["timestamp"]).timestamp()
     return (
         call.tool in _COMMAND_TOOLS
         and (question.get("promptRequest") or {}).get("kind") == "commands"
-        and (answer["data"].get("result") or {}).get("kind") == "approved"
-        and 0 < call.answered_at < answered_at
+        and _result(answer) == "approved"
+        and 0 < call.answered_at < _written_at(answer)
     )
+
+
+def _result(completed: dict[str, Any]) -> str:
+    return str((completed["data"].get("result") or {}).get("kind"))
+
+
+def _written_at(record: dict[str, Any]) -> float:
+    return datetime.fromisoformat(record["timestamp"]).timestamp()
 
 
 def _asks(pane: str) -> bool:
@@ -176,76 +227,386 @@ def _in_time(done: Callable[[], bool]) -> bool:
     while not done():
         if time.monotonic() >= deadline:
             return False
-        time.sleep(_POLL_S)
+        time.sleep(_KEY_POLL_S)
     return True
 
 
-def _described(request: dict[str, Any]) -> tuple[dict[str, Any], str]:
-    """Return *request* as the ``permissionRequest`` hook would, and what its question shows."""
+def _kind(question: dict[str, Any]) -> str:
+    return str((question.get("promptRequest") or {}).get("kind"))
+
+
+def _described(question: dict[str, Any]) -> dict[str, Any]:
+    """Return *question* as the ``permissionRequest`` hook would send it."""
+    request = question["permissionRequest"]
     kind = str(request.get("kind"))
     if command := request.get("fullCommandText"):
-        return {"toolName": request.get("shellType") or kind, "toolInput": {"command": command}}, (
-            str(command)
-        )
-    fields = {
-        name: request[name]
-        for name in ("fileName", "path", "diff", "url", "serverName", "args")
-        if request.get(name)
-    }
-    subject = request.get("toolName") or request.get("url")
-    path = str(request.get("fileName") or request.get("path") or "")
+        return {"toolName": request.get("shellType") or kind, "toolInput": {"command": command}}
+    if kind == "read" and _kind(question) == "path":
+        kind = "read outside the workspace"
+    fields = ("fileName", "path", "diff", "url", "serverName", "args")
     return {
         "toolName": str(request.get("toolName") or kind),
-        "toolInput": fields,
-    }, str(subject or Path(path).name)
+        "toolInput": {name: request[name] for name in fields if request.get(name)},
+    }
 
 
-def _shown_as(question: dict[str, Any], subject: str) -> str:
-    """Return the text that names the call in its question."""
-    prompt = question.get("promptRequest") or {}
-    if prompt.get("kind") != "mcp":
-        return subject
-    # Copilot's second row. The arguments above it can fill the screen.
-    tool = prompt.get("toolTitle") or prompt.get("toolName")
-    return f'tool "{tool}" from "{prompt.get("serverName")}"'
+def _name(question: dict[str, Any]) -> str:
+    """Return what a notice calls the call of *question*."""
+    request = question["permissionRequest"]
+    fields = ("fullCommandText", "toolName", "url", "fileName", "path", "kind")
+    name = next((str(request[field]) for field in fields if request.get(field)), "")
+    line = " ".join(name.split())
+    return line if len(line) <= _SHOWN_CHARS else line[:_SHOWN_CHARS] + "..."
+
+
+def _shown_as(question: dict[str, Any]) -> str:
+    """Return the text that names the call on the screen of its *question*."""
+    request, prompt = question["permissionRequest"], question.get("promptRequest") or {}
+    if prompt.get("kind") == "mcp":
+        # Copilot's second row. The arguments above it can fill the screen.
+        tool = prompt.get("toolTitle") or prompt.get("toolName")
+        return f'tool "{tool}" from "{prompt.get("serverName")}"'
+    if command := request.get("fullCommandText"):
+        return str(command)
+    path = str(request.get("fileName") or request.get("path") or "")
+    return str(request.get("toolName") or request.get("url") or Path(path).name or path)
+
+
+def _approvable(question: dict[str, Any]) -> bool:
+    """Whether the first row of *question* is a "Yes" that opens nothing else."""
+    request, prompt = question["permissionRequest"], question.get("promptRequest") or {}
+    # For a call that leaves the sandbox the first row can open a folder for good.
+    leaves_sandbox = request.get("requestSandboxBypass") or prompt.get("requestSandboxBypass")
+    return bool(_shown_as(question).strip()) and (
+        prompt.get("kind") in _APPROVABLE and not leaves_sandbox
+    )
+
+
+def refused_in_autopilot(events_file: Path, payload: dict[str, Any]) -> bool:
+    """Whether Autopilot refused the call of *payload* before, because it asks nobody.
+
+    A call that comes again after that gets a card from its hook.
+    """
+    refused: set[str] = set()
+    for record in _log_tail(events_file, _COMPLETED, _CALL_BEGINS):
+        data = record["data"]
+        call_id = str(data.get("toolCallId"))
+        if record["type"] == _COMPLETED:
+            if _result(record) == _NOBODY_TO_ASK:
+                refused.add(call_id)
+        elif call_id in refused and same_call(data["toolName"], data["arguments"], payload):
+            return True
+    return False
+
+
+class _Log:
+    """What Copilot's log says about its questions, from the first hook on."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        end = _log_end(path)
+        start = max(0, end - _LOG_TAIL)
+        # From the last whole line on: another call's question can just be written.
+        self._read_to = start + _read_bytes(path, start).rfind(b"\n") + 1 if end else 0
+        #: The open questions, the oldest first.
+        self.open: dict[str, dict[str, Any]] = {}
+        #: Each question that ended, with the record of its end.
+        self.ended: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {}
+        #: Whether each call that ended was successful.
+        self.calls: dict[str, bool] = {}
+        #: When the main agent's turn was stopped last, and when it got another mode.
+        self.stopped_at = self.mode_changed_at = 0.0
+
+    def read(self) -> None:
+        """Read what is new."""
+        try:
+            data = _read_bytes(self.path, self._read_to)
+        except FileNotFoundError:
+            return
+        for end, record in _records(data, self._read_to, sub_agents=True):
+            self._read_to = end
+            kind, content = record.get("type"), record.get("data") or {}
+            if kind == _REQUESTED:
+                self.open[content["requestId"]] = content
+            elif kind == _COMPLETED:
+                if question := self.open.pop(content["requestId"], None):
+                    self.ended[content["requestId"]] = (question, record)
+            elif kind == _CALL_ENDS:
+                self.calls[str(content.get("toolCallId"))] = bool(content.get("success"))
+            elif kind == _ABORTED and not record.get("agentId"):
+                self.stopped_at = _written_at(record)
+            elif kind == _MODE_CHANGED:
+                self.mode_changed_at = _written_at(record)
+
+    def in_order(self) -> list[str]:
+        """Return the open questions, the one on the screen first."""
+        return sorted(self.open, key=lambda key: _SHOWN_LATER.get(_kind(self.open[key]), 0))
+
+    def have_ended(self, questions: list[str]) -> bool:
+        self.read()
+        return self.ended.keys() >= set(questions)
+
+    def did_not_run(self, question: str) -> bool:
+        ended = self.ended.get(question)
+        return ended is not None and _result(ended[1]).startswith(("denied", "cancelled"))
+
+
+@dataclass
+class _Card:
+    """A question, and what a person answered.
+
+    :param approved: ``None`` until there is an answer.
+    :param why_not: Why the call may not run, when the person did not refuse it.
+    """
+
+    question: dict[str, Any]
+    is_shown: bool = False
+    approved: bool | None = None
+    why_not: str | None = None
+
+
+@dataclass
+class _Plan:
+    """A plan that a person approved and Copilot has not begun yet."""
+
+    call_id: str
+    approved_at: float
+    why_not: str = "The turn ended before GitHub Copilot began with it."
 
 
 class LeftoverQuestions:
-    """Puts on a card what Copilot's review left open, one question after the other."""
+    """Puts on a card what Copilot asks only in its terminal, and passes the answers on."""
 
     def __init__(
         self,
         relay: ClaudeNativeToolRelay,
         ask: Callable[[dict[str, Any], Callable[[], bool]], tuple[bool, str | None]],
         tell: Callable[[str], None],
+        on_a_card: Callable[[str, dict[str, Any]], bool],
     ) -> None:
         """
         :param ask: Shows a card for a question until the second argument says it is gone;
             returns whether it was approved, and why nobody answered it.
         :param tell: Writes a notice into the chat.
+        :param on_a_card: Whether a hook still waits for a person's answer to a call.
         """
         self._relay = relay
         self._ask = ask
         self._tell = tell
+        self._on_a_card = on_a_card
         self._lock = threading.Lock()
         self._until = 0.0
-        # Approved, but another call's question came in front of them.
-        self._approved: set[str] = set()
         self._running = False
+        self._log: _Log
+        self._cards: dict[str, _Card] = {}
+        self._plan: _Plan | None = None
+        # The request each call was approved for.
+        self._approved: dict[str, dict[str, Any]] = {}
+        # The ended questions that were looked at, and the calls of Autopilot that were told.
+        self._seen: set[str] = set()
+        self._told: set[str] = set()
+        # What the next key is for, why it cannot be pressed, and since when.
+        self._due: tuple[tuple[str, str], float] | None = None
+        # The subject that stood on the screen before its question was paged to the end.
+        self._paged = ""
+        # When the last "Yes" was pressed, and until when it can still approve something.
+        self._pressed_at = self._lands_until = 0.0
+
+    def expect(self, events_file: Path) -> None:
+        """Watch for a question, now that a call goes on to Copilot."""
+        with self._lock:
+            self._until = time.monotonic() + _REVIEW_S
+            if not self._running or self._log.path != events_file:
+                self._log, self._plan = _Log(events_file), None
+            if self._running:
+                return
+            self._running = True
+        threading.Thread(target=self._watch, daemon=True).start()
+
+    def accept_plan(self, events_file: Path, call_id: str) -> None:
+        """Accept the plan Copilot is about to show, and go on in its normal mode."""
+        self.expect(events_file)
+        self._plan = _Plan(call_id, time.time())
+
+    def _watch(self) -> None:
+        while not self._relay._closed.is_set():
+            log = self._log
+            try:
+                self._look(log)
+            except Exception:
+                _logger.exception("copilot question could not be answered from the web")
+            key_lands = time.time() <= self._lands_until
+            with self._lock:
+                waits = log.open or self._plan or key_lands
+                if not waits and time.monotonic() >= self._until:
+                    self._running = False
+                    return
+            time.sleep(_KEY_POLL_S if key_lands else _POLL_S)
+
+    def _look(self, log: _Log) -> None:
+        """Do what is next for the open questions, then for the plan."""
+        log.read()
+        self._stop_unseen(log)
+        self._tell_what_autopilot_refused(log)
+        questions = log.in_order()
+        self._cards = {key: self._card(log, key) for key in questions}
+        answers = {card.approved for card in self._cards.values()}
+        if False in answers:
+            self._refuse(log, questions)
+        elif answers == {True}:
+            self._approve(log, questions)
+        elif not questions and self._plan:
+            self._accept(log, self._plan)
+        else:
+            self._due = None
+
+    def _card(self, log: _Log, key: str) -> _Card:
+        question = log.open[key]
+        card = self._cards.get(key)
+        if card is None:
+            # A file or a command asks for a path outside the workspace, then for itself.
+            before = self._approved.get(_call_id(question))
+            same = before == question["permissionRequest"]
+            return _Card(question, is_shown=same, approved=True if same else None)
+        if not card.is_shown:
+            # Still open at the second look: a question that the review answers ends at once.
+            card.is_shown = True
+            threading.Thread(target=self._fill, args=(log, key, card), daemon=True).start()
+        return card
+
+    def _fill(self, log: _Log, key: str, card: _Card) -> None:
+        """Show *card* and wait for the person."""
+        try:
+            approved, why = self._ask(_described(card.question), lambda: key not in log.open)
+        except Exception:
+            _logger.exception("copilot question could not be shown in the web")
+            approved, why = False, "Its approval request could not be shown."
+        if approved and not _approvable(card.question):
+            approved, why = False, _NOT_PASSED_ON
+        if approved:
+            # Its next question comes without a hook, and is about the same.
+            self._approved[_call_id(card.question)] = card.question["permissionRequest"]
+        card.why_not = why
+        card.approved = approved
+
+    def _refuse(self, log: _Log, questions: list[str]) -> None:
+        """End the turn, or the sub-agent, whose question is on the screen."""
+        if log.have_ended(questions[:1]):
+            return  # answered in the terminal; what is open now is another one
+        cards = dict(self._cards)
+        bridge.send_copilot_pane_keys(self._relay._bridge_dir, _REFUSE)
+        refused = _in_time(lambda: log.have_ended(questions[:1]))
+        if refused:
+            time.sleep(_SETTLE_S)
+            log.read()
+        else:
+            bridge.inject_interrupt(self._relay._bridge_dir)
+            _in_time(lambda: log.have_ended(questions))
+        if self._plan and log.stopped_at > self._plan.approved_at:
+            self._plan.why_not = "Another call was not approved, and that ended the turn."
+        for key, card in cards.items():
+            if refused and key in log.open:
+                continue  # another agent's, which goes on
+            why, stopped = card.why_not, log.did_not_run(key)
+            if card.approved:
+                why = "You approved it, but another call was not approved, and that ends the turn."
+            if card.approved is None or (stopped and not why):
+                continue  # its card closes, or the person knows
+            name, why = _name(card.question), why or "You refused it."
+            self._tell(
+                f"GitHub Copilot did not run a call ({name}). {why} {_GO_ON}"
+                if stopped
+                else f"It is not known whether GitHub Copilot ran a call ({name}). {why} "
+                "Look at its terminal."
+            )
+
+    def _approve(self, log: _Log, questions: list[str]) -> None:
+        """Press "Yes" for the first of *questions*, which a person approved one and all."""
+        front = questions[0]
+        question, card = log.open[front], self._cards[front]
+
+        quiet_s = math.inf if _kind(question) in _SHOWN_LATER else _QUIET_S
+
+        def may_go() -> bool:
+            return self._no_other_can_ask(log, _call_id(question), quiet_s)
+
+        def unchanged() -> bool:
+            log.read()
+            return log.in_order() == questions
+
+        why = self._press_first_row(
+            _YES,
+            _shown_as(question),
+            may_go,
+            unchanged,
+            lambda: log.have_ended([front]),
+        )
+        if why and self._is_overdue(front, why):
+            card.approved, card.why_not = False, why
+
+    def _accept(self, log: _Log, plan: _Plan) -> None:
+        def begun() -> bool:
+            # The end of its call comes only after a hook, which waits for the key.
+            return log.mode_changed_at > plan.approved_at or bool(log.calls.get(plan.call_id))
+
+        def ended() -> bool:
+            log.read()
+            return begun() or plan.call_id in log.calls or log.stopped_at > plan.approved_at
+
+        if ended():
+            self._plan = None
+            if not begun():
+                self._tell(
+                    f"GitHub Copilot did not carry out the plan that you approved. {plan.why_not} "
+                    "Write that GitHub Copilot should show the plan again."
+                )
+            return
+        pane = bridge.capture_copilot_pane(self._relay._bridge_dir) or ""
+        if not (_asks(pane) and _PLAN_MENU in _compact(pane)):
+            self._due = None  # still on its way
+            return
+        why = self._press_first_row(
+            _ACCEPT_PLAN,
+            "",
+            lambda: self._no_other_can_ask(log, plan.call_id),
+            lambda: not ended() and not log.open,
+            ended,
+        )
+        if why and self._is_overdue(plan.call_id, why):
+            plan.why_not = why
+            bridge.send_copilot_pane_keys(self._relay._bridge_dir, _REFUSE)
+            if not _in_time(ended):
+                self._plan = None
+                self._tell(
+                    f"GitHub Copilot's plan is still open. {why} Answer it in its terminal."
+                )
+
+    def _is_overdue(self, what: str, why: str) -> bool:
+        """Whether the key for *what* waits too long, always for the same reason."""
+        if not self._due or self._due[0] != (what, why):
+            self._due = ((what, why), time.monotonic())
+        limit_s = _OTHER_CALLS_S if why == _OTHER_CALL else _KEY_S
+        return time.monotonic() - self._due[1] >= limit_s
+
+    def _no_other_can_ask(self, log: _Log, call_id: str, quiet_s: float = math.inf) -> bool:
+        # An approved plan waits behind every question, and a key may meet it.
+        approved = {call_id, *([self._plan.call_id] if self._plan else [])}
+        bridge_dir = self._relay._bridge_dir
+        return _no_other_call_can_ask(bridge_dir, log.path, approved, self._on_a_card, quiet_s)
 
     def _press_first_row(
         self,
         row: re.Pattern[str],
         subject: str,
-        ready: Callable[[], bool],
+        may_go: Callable[[], bool],
+        unchanged: Callable[[], bool],
         done: Callable[[], bool],
-        alone: Callable[[], bool] | None = None,
     ) -> str | None:
-        """Press ``1`` once Copilot marks *row* in the question on *subject*.
+        """Press ``1`` if Copilot marks *row* in the question on *subject*.
 
-        :param ready: Whether this question is the one on the screen, by Copilot's log.
-        :param done: Whether the log shows it as answered.
-        :param alone: Whether no other call can ask, for a question that one could overtake.
+        :param may_go: Whether no other call can ask before the key arrives.
+        :param unchanged: Whether the log still shows what was approved, and nothing else.
+        :param done: Whether the log shows an answer to the question.
         :returns: Why the answer did not arrive, ``None`` when it did.
         """
         bridge_dir = self._relay._bridge_dir
@@ -255,186 +616,70 @@ class LeftoverQuestions:
             """Return the screen while it shows this question."""
             pane = bridge.capture_copilot_pane(bridge_dir) or ""
             marked = row.match(_compact(pane.rpartition("❯")[2]))
-            return _compact(pane) if marked and _asks(pane) and ready() else None
+            return _compact(pane) if marked and _asks(pane) and unchanged() else None
 
-        def press() -> bool:
-            bridge.send_copilot_pane_keys(bridge_dir, _FIRST_ROW)
-            return _in_time(done)
+        text = shown()
+        named = text is not None and (start in text or end in text)
+        if text and _MORE_TO_VIEW.search(text):
+            self._paged = subject if named else ""
+            bridge.send_copilot_pane_keys(bridge_dir, *_PAGES)
+        elif named or (text and self._paged == subject):
+            # First the hold, then the look: a hook that was answered before is in the record.
+            with contextlib.suppress(OSError), _no_hook_answers(bridge_dir):
+                if not may_go():
+                    return _OTHER_CALL
+                if shown() and _is_announced(bridge_dir, KEY_GOES_IN):
+                    self._pressed_at = time.time()
+                    bridge.send_copilot_pane_keys(bridge_dir, _FIRST_ROW)
+                    self._lands_until = time.time() + _KEY_LANDS_S
+                    if _in_time(done):
+                        return None
+        return _NOT_PASSED_ON
 
-        why = _NOT_PASSED_ON
-        began = time.monotonic()
-        limit_s = _KEY_S
-        while time.monotonic() - began < limit_s and ready():
-            text = shown()
-            if text and _MORE_TO_VIEW.search(text):
-                bridge.send_copilot_pane_keys(bridge_dir, *_PAGES)
-            elif text and (start in text or end in text):
-                if alone is None:
-                    return None if press() else why
-                # First the hold, then the look: a hook that was answered before is in the record.
-                with contextlib.suppress(OSError), _no_hook_answers(bridge_dir):
-                    if alone():
-                        why = _NOT_PASSED_ON
-                        if shown() and _is_announced(bridge_dir, KEY_GOES_IN):
-                            return None if press() else why
-                    else:
-                        why, limit_s = _OTHER_CALL, _OTHER_CALLS_S
-            time.sleep(_POLL_S)
-        return why
+    def _stop_unseen(self, log: _Log) -> None:
+        """Stop a call that nobody saw on a card, when the last key can have approved it.
 
-    def accept_plan(self, events_file: Path, call_id: str) -> None:
-        """Accept the plan Copilot is about to show, and go on in its normal mode."""
-        start = _log_end(events_file)
-        threading.Thread(
-            target=self._accept_plan, args=(events_file, start, call_id), daemon=True
-        ).start()
-
-    def _accept_plan(self, events_file: Path, start: int, call_id: str) -> None:
-        bridge_dir = self._relay._bridge_dir
-        why = self._press_first_row(
-            _ACCEPT_PLAN,
-            "",
-            lambda: True,
-            lambda: any(log_records(events_file, start, _MODE_CHANGED)),
-            # A question on a path stands in front of the menu, so none may be open.
-            lambda: _no_other_call_can_ask(
-                bridge_dir, events_file, call_id, may_wait_behind=False
-            ),
-        )
-
-        def asks() -> bool:
-            return _asks(bridge.capture_copilot_pane(bridge_dir) or "")
-
-        # A person may have answered in the terminal, and Escape would stop the turn that runs.
-        if why is None or not asks():
-            return
-        # The first one can meet the question of another call, in front of the menu.
-        for _ in range(_REFUSALS):
-            bridge.send_copilot_pane_keys(bridge_dir, _REFUSE)
-            if _in_time(lambda: not asks()):
-                result = "The plan was not carried out."
-                break
-        else:
-            result = "The plan is still open. Answer it in GitHub Copilot's terminal."
-        self._tell(f"GitHub Copilot's plan could not be accepted. {why} {result}")
-
-    def expect(self, events_file: Path) -> None:
-        """Watch for a question, now that Copilot reviews a call."""
-        with self._lock:
-            self._until = time.monotonic() + _REVIEW_S
-            if self._running:
-                return
-            self._running = True
-        start = _log_end(events_file)
-        threading.Thread(target=self._watch, args=(events_file, start), daemon=True).start()
-
-    def _watch(self, events_file: Path, start: int) -> None:
-        while not self._relay._closed.is_set():
-            questions = _open_questions(events_file, start)
-            if questions:
-                try:
-                    self._answer(questions[0], events_file, start)
-                except Exception:
-                    _logger.exception("copilot question could not be answered from the web")
-            with self._lock:
-                if not questions and time.monotonic() >= self._until:
-                    self._running = False
-                    return
-            time.sleep(_POLL_S)
-
-    def _alone(self, question: dict[str, Any], events_file: Path) -> Callable[[], bool] | None:
-        """Return the check that *question* needs before its key, if another can overtake it."""
-        if (question.get("promptRequest") or {}).get("kind") not in _SHOWN_LATER:
-            return None  # a new question waits behind it
-        own_call = str(question["permissionRequest"].get("toolCallId"))
-        return lambda: _no_other_call_can_ask(
-            self._relay._bridge_dir, events_file, own_call, may_wait_behind=True
-        )
-
-    def _answer(self, question: dict[str, Any], events_file: Path, start: int) -> None:
-        bridge_dir, request_id = self._relay._bridge_dir, question["requestId"]
-
-        def on_screen() -> bool:
-            questions = _open_questions(events_file, start)
-            return bool(questions) and questions[0]["requestId"] == request_id
-
-        def outcome() -> str | None:
-            """Return how the question ended by Copilot's log, ``None`` while it is open."""
-            for record in log_records(events_file, start, _COMPLETED):
-                if record["data"]["requestId"] == request_id:
-                    return str((record["data"].get("result") or {}).get("kind"))
-            return None
-
-        def ended() -> bool:
-            return outcome() is not None
-
-        # In autopilot Copilot refuses it at once by itself.
-        time.sleep(_POLL_S)
-        if not on_screen():
-            return
-        request, subject = _described(question["permissionRequest"])
-        try:
-            if request_id in self._approved:
-                approved, unanswered = True, None
-            else:
-                approved, unanswered = self._ask(request, lambda: not on_screen())
-        except Exception:
-            _logger.exception("copilot question could not be shown in the web")
-            approved, unanswered = False, "Its approval request could not be shown."
-        self._approved.discard(request_id)
-        if approved:
-            unanswered = _NOT_PASSED_ON
-            if subject.strip() and _approvable(question):
-                unanswered = self._press_first_row(
-                    _YES,
-                    _shown_as(question, subject),
-                    on_screen,
-                    ended,
-                    self._alone(question, events_file),
+        A person can answer the question on the screen just before the key, which then meets one
+        that came in this moment.
+        """
+        for key, (question, record) in log.ended.items():
+            if (
+                key not in self._cards
+                and key not in self._seen
+                and self._pressed_at <= _written_at(record) <= self._lands_until
+                and record["data"].get("decisionSource") == "human_response"
+                and _result(record).startswith("approved")
+                and self._approved.get(_call_id(question)) != question["permissionRequest"]
+            ):
+                self._seen.add(key)
+                bridge.inject_interrupt(self._relay._bridge_dir)
+                self._tell(
+                    "Somebody answered in GitHub Copilot's terminal while your approval was on "
+                    f"its way, so a call was approved that had no card ({_name(question)}). The "
+                    "turn was stopped at once. Check whether that call did anything."
                 )
-            if unanswered is None:
                 return
-        # Answered in the terminal, or behind another question: that one gets its card first.
-        if not on_screen():
-            if approved and not ended():
-                self._approved.add(request_id)
-            return
-        bridge.send_copilot_pane_keys(bridge_dir, _REFUSE)
-        if not _in_time(ended):
-            bridge.inject_interrupt(bridge_dir)
-            _in_time(ended)
-        refused = (outcome() or "").startswith(("denied", "cancelled"))
-        if unanswered or not refused:
-            result = (
-                "The call did not run and the turn ended."
-                if refused
-                else "It is not known whether the call ran. Look at GitHub Copilot's terminal."
+
+    def _tell_what_autopilot_refused(self, log: _Log) -> None:
+        for key in log.ended.keys() - self._seen:
+            self._seen.add(key)
+            question, record = log.ended[key]
+            name = _name(question)
+            if _result(record) != _NOBODY_TO_ASK or name in self._told:
+                continue
+            self._told.add(name)
+            # A tool that only reads has no hook that could ask for the approval.
+            how = (
+                "enter /autopilot off in its terminal, then write that GitHub Copilot should"
+                if question["permissionRequest"].get("kind") == "read"
+                else "write that GitHub Copilot should"
             )
             self._tell(
-                f"GitHub Copilot's review did not clear a call ({subject}). "
-                f"{unanswered or 'You refused it.'} {result}"
+                f"GitHub Copilot did not run a call ({name}). The call needs your approval, "
+                f"but in Autopilot GitHub Copilot does not ask for it. To allow it, {how} try "
+                "again. You then get an approval card."
             )
 
 
-def _approvable(question: dict[str, Any]) -> bool:
-    """Whether the first row of *question* allows this one call and nothing else."""
-    request, prompt = question["permissionRequest"], question.get("promptRequest") or {}
-    # For a call that leaves the sandbox the first row can open a folder for good.
-    leaves_sandbox = request.get("requestSandboxBypass") or prompt.get("requestSandboxBypass")
-    return prompt.get("kind") in _APPROVABLE and not leaves_sandbox
-
-
-def _open_questions(events_file: Path, start: int) -> list[dict[str, Any]]:
-    """Return the unanswered questions behind *start*, the one on the screen first."""
-    completed: set[str] = set()
-    questions: list[dict[str, Any]] = []
-    for record in log_records(events_file, start, _REQUESTED, _COMPLETED):
-        data = record["data"]
-        if record["type"] == _COMPLETED:
-            completed.add(data["requestId"])
-        elif data["requestId"] not in completed:
-            questions.insert(0, data)
-    return sorted(
-        questions,
-        key=lambda data: _SHOWN_LATER.get((data.get("promptRequest") or {}).get("kind", ""), 0),
-    )
+def _call_id(question: dict[str, Any]) -> str:
+    return str(question["permissionRequest"].get("toolCallId"))
