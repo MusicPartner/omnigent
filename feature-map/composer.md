@@ -487,7 +487,7 @@ apply only to that side chat. See the [side-chat settings recipe](sessions.md).
   A message sent mid-turn to a native session stays at 70% opacity until the
   agent reads it. On desktop, hovering or focusing the message reveals its
   timestamp, actions, and a right-aligned note above them explaining that the
-  agent will read it after its current step. The note wraps on narrow chats
+  agent will read it after its current step, or when the turn ends. The note wraps on narrow chats
   without shifting the bubble on hover. On touch, these details stay visible
   until read. Reading the message restores full opacity and removes the note.
 - `interrupt-and-send`: while a turn runs, Mod+Alt+Enter (or the zap button on
