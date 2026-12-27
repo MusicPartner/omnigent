@@ -40,6 +40,7 @@ _WHOLE_FORK_GUARDS = {
     "tests/test_fork_patch_listing.py",
     "tests/test_fork_server_parts.py",
     "tests/test_fork_upstream_imports.py",
+    "tests/test_mux_program_fork.py",
 }
 
 

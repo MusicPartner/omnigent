@@ -47,11 +47,13 @@ def _pane_is_running(original: Callable[..., bool], module: Any) -> Callable[...
         """A kept pane holds its session after Copilot ended, so ask the pane too."""
         if not original(socket_path, tmux_target):
             return False
+        from omnigent.native.mux import mux_program
+
         try:
             # Through the bridge module, whose Windows patch reads the output as UTF-8.
             pane = module.subprocess.run(
                 [
-                    "tmux",
+                    mux_program(),
                     "-S",
                     socket_path,
                     "list-panes",
