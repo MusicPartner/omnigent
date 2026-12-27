@@ -334,7 +334,10 @@ def point_former_rows(connections: list[Any]) -> frozenset[str]:
         row = context.agent_store.get_by_name(old)
         if row is None or not _is_host_agent(context, row) or context.former.get(old) == now:
             continue
-        known = context.added_by.get(old, set()) | _stored_owners(old)
+        # As when seeding: the row may belong to someone who has the agent that it runs.
+        known = _stored_owners(old) | (
+            context.added_by.get(old) or _stored_owners(_runs_slug(context, row) or old)
+        )
         if not _is_theirs_alone(row, person, known):
             continue
         app_module._ensure_builtin_agent(
@@ -395,6 +398,41 @@ def _id_now(name: str, user_id: str | None, slugs: set[str] | None) -> str | Non
     """
     now = _context.renamed.get(user_id, {}).get(name) if _context is not None else None
     return now if now in (slugs or ()) else None
+
+
+def _agent_now(agent: Agent, user_id: str | None) -> Agent | None:
+    """Return the row of the id that *agent* has now on the hosts of *user_id*. Blocking.
+
+    ``None`` when *agent* is not a former id of theirs, or their hosts still have it.
+    """
+    context = _context
+    if (
+        context is None
+        or _app is None
+        or agent.name not in context.renamed.get(user_id, {})
+        or not _is_host_agent(context, agent)
+    ):
+        return None
+    slugs = _host_slugs(user_id, _app.state.host_store)
+    now = _id_now(agent.name, user_id, slugs)
+    if now is None or not _missing([agent.name], slugs):
+        return None
+    for name in (now, f"{now}{_SECOND_ROW}"):
+        row = context.agent_store.get_by_name(name)
+        if row is not None and _runs_slug(context, row) == now:
+            return row
+    return None
+
+
+def wrap_validate_session_agent(original: Any) -> Any:
+    """Create a chat that asks for a shared former id on the row of the id it has now."""
+
+    @functools.wraps(original)
+    async def validate_session_agent(*, user_id: str | None, **kwargs: Any) -> Agent:
+        agent = await original(user_id=user_id, **kwargs)
+        return await asyncio.to_thread(_agent_now, agent, user_id) or agent
+
+    return validate_session_agent
 
 
 def _host_agent_names(shown: Iterable[AgentObject]) -> set[str]:
