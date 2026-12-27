@@ -138,7 +138,11 @@ def _listeners_are_ours(module: Any, pid: int | None, listeners: set[int | None]
 def wrap_foreign_listener_check(
     module: Any, original: Callable[[str], bool]
 ) -> Callable[[str], bool]:
-    """Read the listener's owner on Windows, where *original* calls every listener foreign."""
+    """Read the listener's owner on Windows, where *original* calls every listener foreign.
+
+    No listener counts as foreign too. Windows tries a closed loopback port for two seconds,
+    and whoever takes the port in that time would get the request with its login.
+    """
 
     @functools.wraps(original)
     def local_url_has_foreign_listener(server_url: str) -> bool:
@@ -155,6 +159,8 @@ def wrap_foreign_listener_check(
             listeners = _loopback_listeners(module.psutil, url.port, url.hostname)
         except (module.psutil.Error, OSError):
             return False
+        if not listeners:
+            return True
         recorded = module._read_local_server_pid_file()
         pid = recorded[0] if recorded is not None and recorded[1] == url.port else None
         return _listeners_are_ours(module, pid, listeners) is not True
@@ -162,13 +168,44 @@ def wrap_foreign_listener_check(
     return local_url_has_foreign_listener
 
 
+def nothing_listens(module: Any, server_url: str) -> bool:
+    """Whether *server_url*'s port is free, to say why a connection was refused."""
+    url = urlsplit(server_url)
+    try:
+        return url.port is not None and not _loopback_listeners(
+            module.psutil, url.port, url.hostname
+        )
+    except (module.psutil.Error, OSError):
+        return False
+
+
+def forget_dead_server(module: Any, server_url: str) -> None:
+    """Drop the record of a dead local server when the user names *server_url* for a host.
+
+    Another server then has that port, such as IIS or a port proxy under a service account.
+    With the record left, for example by a restart of the PC, every runner would refuse it.
+    """
+    if not module.local_url_is_recorded_server(server_url):
+        return
+    pid, port = module._read_local_server_pid_file()
+    with contextlib.suppress(module.psutil.Error, OSError):
+        if module._pid_alive(pid) and (
+            not _took_over_the_pid(module, pid)
+            # After a clock change the server itself can look younger than its pidfile.
+            or _in_process_tree(module, pid, _loopback_listeners(module.psutil, port))
+        ):
+            return
+        module._LOCAL_SERVER_PID_PATH.unlink()
+        module._logger.info("Dropped the record of a local server that no longer runs")
+
+
 def wrap_listener_ownership(
     module: Any, original: Callable[[int, int], bool | None]
 ) -> Callable[[int, int], bool | None]:
     """Refuse a recorded server's port on Windows when another account listens there.
 
-    *original* trusts every listener on Windows. That answer stays when nothing listens and
-    when Windows cannot list the listeners.
+    *original* trusts every listener on Windows. That answer stays when Windows cannot list
+    the listeners. A port where nothing listens is not the server's, as on Linux.
     """
 
     @functools.wraps(original)
@@ -181,7 +218,7 @@ def wrap_listener_ownership(
             listeners = _loopback_listeners(module.psutil, port)
         except (module.psutil.Error, OSError):
             return original(port, pid)
-        ours = _listeners_are_ours(module, pid, listeners)
+        ours = bool(listeners) and _listeners_are_ours(module, pid, listeners)
         return original(port, pid) if ours else ours
 
     return _listener_ownership

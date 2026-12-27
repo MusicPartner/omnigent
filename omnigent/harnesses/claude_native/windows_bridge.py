@@ -43,6 +43,7 @@ def keep_directory_private(path: Path) -> None:
 
     :param path: Existing directory, e.g. ``omnigent-<id>`` in the temp folder.
     :raises OSError: When *path* is a link or junction, or cannot be made private.
+    :raises RuntimeError: When nothing on its drive can be made private.
     """
     if is_link_or_reparse(path):
         raise OSError(f"{path} is a link or junction")
@@ -59,6 +60,13 @@ def keep_directory_private(path: Path) -> None:
     acl.create_directory(fresh)
     try:
         acl.verify(fresh, directory=True)
+    except OSError as exc:
+        fresh.rmdir()
+        raise RuntimeError(
+            f"refusing to use {path}: its drive keeps no access rights ({exc}), so other "
+            "accounts could read your sessions. Set TEMP to a folder on an NTFS drive."
+        ) from exc
+    try:
         path.rename(path.with_name(f"{path.name}.old-{secrets.token_hex(4)}"))
         fresh.rename(path)
     except OSError:

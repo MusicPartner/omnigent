@@ -123,7 +123,7 @@ def test_a_volume_without_rights_is_refused_and_nothing_moves(
     shared.mkdir()
     _owned_by_another_account(monkeypatch, shared)
     monkeypatch.setattr(_WindowsOwnerAcl, "verify", unsupported)
-    with pytest.raises(RuntimeError, match="no ACLs here"):
+    with pytest.raises(RuntimeError, match=r"no ACLs here.*Set TEMP to a folder on an NTFS drive"):
         bridge._ensure_secure_dir(shared / "claude-native" / "session")
     assert [path.name for path in shared.parent.iterdir()] == [shared.name]
 

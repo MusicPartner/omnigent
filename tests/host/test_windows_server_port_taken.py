@@ -3,22 +3,31 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import logging
 import os
 import socket
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from threading import Thread
+from threading import Event, Thread
 from types import SimpleNamespace
 
 import httpx
 import psutil
 import pytest
+import websockets
 
 import omnigent.cli  # noqa: F401  (installs the fork patches)
-from omnigent.host import local_server
+from omnigent.host import (
+    local_server,
+    windows_daemon,
+    windows_local_server,
+    windows_runner_pool,
+)
 from omnigent.runner import _entry, windows_server_port
 from omnigent.runner.transports.ws_tunnel import serve
+from tests._helpers.polling import poll_until_async
 
 pytestmark = pytest.mark.windows_only
 
@@ -99,13 +108,163 @@ async def test_a_callback_sends_no_login_to_another_account(
     assert server.logins == ["Bearer runner-login"]
 
 
-async def test_an_open_connection_is_checked_once(
+async def test_only_a_new_connection_is_checked(
     server: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _record(os.getpid(), server.port)
-    looked = _set_foreign(monkeypatch, False)
+    looked = _set_foreign(monkeypatch, False, False)
     await _get(server.url, times=3)
-    assert (len(server.logins), len(looked)) == (3, 1)
+    assert (len(server.logins), len(looked)) == (3, 2)
+
+
+async def test_a_port_taken_while_the_callback_connects_gets_no_login(
+    server: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _record(os.getpid(), server.port)
+    _set_foreign(monkeypatch, False, True)
+    with pytest.raises(httpx.ConnectError, match="not verifiably this user's"):
+        await _get(server.url)
+    assert server.logins == []
+
+
+class _OtherAccount:
+    """Takes *port* a moment after the runner looked, and keeps what is sent to it."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, port: int, *, after: float) -> None:
+        self.received: list[bytes] = []
+        self.listening = False
+        self._stop = Event()
+        self._port, self._after = port, after
+        monkeypatch.setattr(
+            windows_local_server, "_run_by_this_account", lambda _psutil, _pids: not self.listening
+        )
+        self._thread = Thread(target=self._run, daemon=True)
+        self._thread.start()
+
+    def _run(self) -> None:
+        self._stop.wait(self._after)
+        with socket.create_server(("127.0.0.1", self._port)) as listener:
+            self.listening = True
+            listener.settimeout(0.05)
+            while not self._stop.is_set():
+                try:
+                    connection, _address = listener.accept()
+                except TimeoutError:
+                    continue
+                with connection:
+                    connection.settimeout(0.5)
+                    self.received.append(connection.recv(65536))
+        self.listening = False
+
+    def leave(self) -> None:
+        self._stop.set()
+        self._thread.join(timeout=10)
+
+
+def _free_port() -> int:
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        return listener.getsockname()[1]
+
+
+@pytest.mark.parametrize("after", [0.2, 0.8, 1.4])
+async def test_a_callback_to_a_stopped_server_does_not_wait_for_the_next_listener(
+    monkeypatch: pytest.MonkeyPatch, after: float
+) -> None:
+    """Windows itself tries a closed port again for two seconds."""
+    port = _free_port()
+    _record(os.getpid(), port)
+    other = _OtherAccount(monkeypatch, port, after=after)
+    try:
+        with pytest.raises(httpx.ConnectError, match="is not running"):
+            await _get(f"http://127.0.0.1:{port}")
+        await poll_until_async(lambda: other.listening)
+        assert other.received == []
+    finally:
+        other.leave()
+
+
+async def test_the_tunnel_waits_for_its_own_server_and_then_comes_back(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    port = _free_port()
+    _record(os.getpid(), port)
+    other = _OtherAccount(monkeypatch, port, after=0.3)
+    logins: list[str | None] = []
+    back = asyncio.Event()
+
+    async def own_server(connection: websockets.ServerConnection) -> None:
+        logins.append(connection.request.headers.get("Authorization"))
+        back.set()
+
+    caplog.set_level(logging.INFO)
+    tunnel = asyncio.create_task(
+        serve.serve_tunnel(
+            None,
+            server_url=f"http://127.0.0.1:{port}",
+            runner_id="runner_0123456789abcdef",
+            runner_version="0.1.0",
+            auth_token="runner-login",
+            tunnel_token="binding",
+        )
+    )
+    try:
+        await poll_until_async(lambda: "not verifiably this user's" in caplog.text)
+        assert other.received == []
+        assert (
+            f"the local Omnigent server at http://127.0.0.1:{port} is not running" in caplog.text
+        )
+        await asyncio.to_thread(other.leave)
+        async with websockets.serve(own_server, "127.0.0.1", port):
+            await asyncio.wait_for(back.wait(), timeout=30)
+        assert logins[0] == "Bearer runner-login"
+    finally:
+        tunnel.cancel()
+        await asyncio.gather(tunnel, return_exceptions=True)
+        await asyncio.to_thread(other.leave)
+
+
+def test_a_free_port_is_not_the_recorded_server() -> None:
+    """A stopping server lives on for a moment after it closed its port."""
+    port = _free_port()
+    _record(os.getpid(), port)
+    assert local_server.local_server_url_if_healthy() is None
+    assert local_server.local_url_has_foreign_listener(f"http://127.0.0.1:{port}") is True
+
+
+@pytest.mark.parametrize(
+    ("pid_state", "own_server", "named_port", "kept"),
+    [
+        ("dead", False, 6767, False),
+        ("reused", False, 6767, False),
+        ("alive", False, 6767, True),
+        ("clock set back", False, 6767, True),
+        ("dead", True, 6767, True),
+        ("dead", False, 8080, True),
+    ],
+)
+def test_a_host_for_another_server_drops_the_record_of_a_dead_one(
+    monkeypatch: pytest.MonkeyPatch, pid_state: str, own_server: bool, named_port: int, kept: bool
+) -> None:
+    """A server of Windows on that port would be refused by every runner otherwise."""
+    pid = os.getpid()
+    born = psutil.Process(pid).create_time()
+    _record(pid, 6767)
+    written = born + (5 if pid_state == "alive" else -5)
+    os.utime(local_server._LOCAL_SERVER_PID_PATH, (written, written))
+    monkeypatch.setattr(local_server, "_pid_alive", lambda _pid: pid_state != "dead")
+    _unreadable_owner(monkeypatch, 6767, pid if pid_state == "clock set back" else 4)
+    monkeypatch.setattr(windows_runner_pool, "attached", lambda _host: contextlib.nullcontext())
+
+    async def run(_host: object) -> None:
+        pass
+
+    monkeypatch.setattr(windows_daemon, "run_host_with_windows_shutdown", run)
+    host = SimpleNamespace(
+        _server_url=f"http://localhost:{named_port}",
+        _server_still_ours=(lambda: True) if own_server else None,
+    )
+    asyncio.run(windows_daemon.run_host(host))
+    assert local_server._LOCAL_SERVER_PID_PATH.exists() is kept
 
 
 async def test_another_loopback_server_is_reached_without_a_check(

@@ -64,8 +64,22 @@ def validate_label(label: str) -> None:
         raise ValueError(f"must not name one of Anthropic's own clients, like {label!r}")
 
 
+def label_refusal(label: str) -> str | None:
+    """Why the central setting's *label* is not sent, for its log line and the Admin page."""
+    try:
+        validate_label(label)
+    except ValueError:
+        return (
+            f"The name {label!r} is refused, because names like it belong to Anthropic's own "
+            "clients. Sessions send no app name from this setting until you change it."
+        )
+    return None
+
+
 WINDOW = Number(minimum=100_000, maximum=1_000_000, unit="tokens")
 LABEL = Text(max_length=64, validator=validate_label)
+# The central setting takes any name and refuses it by label_refusal, which keeps the server up.
+CENTRAL_LABEL = Text(max_length=64)
 
 
 def _parsed(source: str, value_type: ValueType, text: str | None) -> str | None:
@@ -93,7 +107,9 @@ def chosen_label(claude: str | None, central: str | None, local: str | None) -> 
     """
     if claude:
         return _parsed(f"{CLAUDE_LABEL_ENV} in Claude Code's settings", LABEL, claude)
-    return central if central is not None else _parsed(LABEL_SETTING, LABEL, local)
+    if central is not None:
+        return _parsed("the central setting claude_client_label", LABEL, central)
+    return _parsed(LABEL_SETTING, LABEL, local)
 
 
 def _launch_window(environ: Mapping[str, str]) -> str | None:
@@ -307,7 +323,8 @@ registry.register(
             "Claude subscription sign-in. If Claude Code's own settings name an app, that name "
             "is sent."
         ),
-        value_type=LABEL,
+        value_type=CENTRAL_LABEL,
+        refusal=label_refusal,
         default_value="omnigent",
         applies=registry.APPLIES_NEW_SESSIONS,
         capability=CAP_CLAUDE_USAGE,

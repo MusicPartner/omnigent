@@ -49,6 +49,12 @@ def _checked_tunnel(original: Any, module: Any) -> Any:
     return windows_server_port.wrap_targets_recorded_local_server(original, module)
 
 
+def _named_refusal(original: Any, module: Any) -> Any:
+    from omnigent.runner import windows_server_port
+
+    return windows_server_port.wrap_local_listener_is_foreign(original)
+
+
 def _checked_callbacks(original: Any, module: Any) -> Any:
     from omnigent.runner import windows_server_port
 
@@ -123,6 +129,15 @@ register(
         _checked_tunnel,
         "3ca769de0ca450b7",
         "check who listens before the tunnel to the local server sends its login on Windows",
+    )
+)
+register(
+    Patch(
+        "omnigent.runner.transports.ws_tunnel.serve",
+        "_local_listener_is_foreign",
+        _named_refusal,
+        "ffce894e53a468bb",
+        "log that the local server is not running when nothing listens on its port on Windows",
     )
 )
 register(

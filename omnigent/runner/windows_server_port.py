@@ -8,6 +8,7 @@ recorded in the pidfile first looks at who listens. Other servers are reached as
 from __future__ import annotations
 
 import asyncio
+import errno
 import functools
 import sys
 from collections.abc import Callable
@@ -45,16 +46,46 @@ def checks_listener(server_url: str) -> bool:
     return serve._targets_recorded_local_server(server_url)
 
 
-async def _refuse_foreign_listener(server_url: str, event: str, _info: Any) -> None:
-    """httpcore trace: look at the listener before a new connection, not on an open one."""
-    if event != "connection.connect_tcp.started":
+def wrap_local_listener_is_foreign(original: Callable[[str], bool]) -> Callable[[str], bool]:
+    """Say that the server is not running, instead of calling a free port someone else's."""
+
+    @functools.wraps(original)
+    def _local_listener_is_foreign(server_url: str) -> bool:
+        foreign = original(server_url)
+        if foreign and sys.platform == "win32":
+            from omnigent.host import local_server, windows_local_server
+
+            if windows_local_server.nothing_listens(local_server, server_url):
+                raise ConnectionRefusedError(
+                    errno.ECONNREFUSED, f"the local Omnigent server at {server_url} is not running"
+                )
+        return foreign
+
+    return _local_listener_is_foreign
+
+
+async def _refuse_foreign_listener(server_url: str, event: str, info: Any) -> None:
+    """httpcore trace: look at the listener around a new connection, not on an open one.
+
+    Before it, because the port may be free, and after it, before anything is sent, because
+    another account may have taken the port in between.
+    """
+    if event not in ("connection.connect_tcp.started", "connection.connect_tcp.complete"):
         return
     from omnigent.runner.transports.ws_tunnel import serve
 
-    if await asyncio.to_thread(serve._local_listener_is_foreign, server_url):
-        raise httpx.ConnectError(
-            f"The listener at {server_url} is not verifiably this user's local Omnigent server."
-        )
+    refusal: str | None = None
+    try:
+        if await asyncio.to_thread(serve._local_listener_is_foreign, server_url):
+            refusal = (
+                f"the listener at {server_url} is not verifiably this user's local Omnigent server"
+            )
+    except ConnectionRefusedError as exc:
+        refusal = exc.strerror
+    if refusal is not None:
+        if event.endswith("complete"):
+            await info["return_value"].aclose()
+        raise httpx.ConnectError(refusal)
 
 
 def wrap_async_auth_flow(original: Callable[..., Any]) -> Callable[..., Any]:
