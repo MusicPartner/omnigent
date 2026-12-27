@@ -262,7 +262,7 @@ async def test_arguments_replaced_after_creation_cannot_leave_an_enforced_connec
 ) -> None:
     session = {"labels": _routed(family), "terminal_launch_args": args}
     stamped = {**session, "labels": {**_routed(family), ENFORCED_FAMILIES_LABEL_KEY: family}}
-    refusal = f"requires its {family.title()} connection, and the launch argument {named} would"
+    refusal = f"requires its {family.title()} connection, and the launch argument {named} could"
     with pytest.raises(ProjectConnectionError, match=refusal):
         await _start(family, monkeypatch, stamped, envelope=True)
     filed = {**FILED, **session}

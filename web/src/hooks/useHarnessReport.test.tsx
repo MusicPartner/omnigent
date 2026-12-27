@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("@/lib/identity", () => ({ authenticatedFetch: vi.fn() }));
 
 import { authenticatedFetch } from "@/lib/identity";
-import { useHarnessVersions } from "@/hooks/useHarnessReport";
+import { useCopilotTerminalRow, useHarnessVersions } from "@/hooks/useHarnessReport";
 
 const REPORT_ROW = {
   harness: "claude",
@@ -63,13 +63,20 @@ describe("useHarnessVersions", () => {
     vi.mocked(authenticatedFetch).mockImplementation(async () =>
       json({ object: "harness_report", host_id: "host-1", harnesses: [shared] }),
     );
-    const { result } = renderHook(() => useHarnessVersions("host-1", true), {
-      wrapper: wrapper(),
-    });
-    await waitFor(() => expect(result.current.forHarness("copilot-native")).not.toBeNull());
+    const { result } = renderHook(
+      () => ({
+        versions: useHarnessVersions("host-1", true),
+        terminal: useCopilotTerminalRow("host-1", true),
+      }),
+      { wrapper: wrapper() },
+    );
+    await waitFor(() => expect(result.current.terminal.row).toBeDefined());
 
+    expect(result.current.terminal.row?.cannot_start).toBe("Too old.");
+    // One report, one request.
+    expect(requestedUrls()).toHaveLength(1);
     const shown = (harness: string) => {
-      const row = result.current.forHarness(harness)?.row;
+      const row = result.current.versions.forHarness(harness)?.row;
       return [row?.installed_version, row?.cannot_start];
     };
     expect(shown("copilot-native")).toEqual(["1.0.81", "Too old."]);

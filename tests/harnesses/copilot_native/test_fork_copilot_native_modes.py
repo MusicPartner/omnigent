@@ -585,10 +585,16 @@ def test_a_refusal_ends_the_turn_before_an_approved_call_begins(
     copilot: _Copilot, refused: str, answer: _Answer | None
 ) -> None:
     other = _OTHER_CALL if refused == _PATH_CALL else _PATH_CALL
-    copilot.answers = {refused: _NO, **({other: answer} if answer else {})}
     copilot.questions.expect(copilot.log)
     copilot.add(_PATH)
     copilot.add(_OTHER)
+    # Before its card a call has no approval that the refusal could overrule.
+    poll_until(lambda: len(copilot.asked) == 2, timeout_s=5, interval_s=0.01)
+    if answer:
+        copilot.answers[other] = answer
+        cards = copilot.questions._cards.values()
+        poll_until(lambda: any(card.approved for card in cards), timeout_s=5, interval_s=0.01)
+    copilot.answers[refused] = _NO
     copilot.wait()
     assert copilot.ran == [] and "1" not in copilot.keys
     if answer:
@@ -612,12 +618,13 @@ def test_a_key_of_a_person_in_the_terminal_never_moves_an_approval_to_an_unseen_
             copilot.approve(shown)
 
     copilot.before_the_key = person_presses_enter
-    copilot.answers = {_PATH_CALL: _YES}
     copilot.questions.expect(copilot.log)
     copilot.add(_PATH)
     if behind:
         copilot.add(behind)
         poll_until(lambda: len(copilot.asked) == 2, timeout_s=5, interval_s=0.01)
+    copilot.answers[_PATH_CALL] = _YES
+    if behind:
         time.sleep(0.3)
         assert copilot.keys == []
         copilot.answers[_OTHER_CALL] = _YES
@@ -752,9 +759,10 @@ def test_an_approval_never_meets_a_call_whose_hook_is_answered_meanwhile(
 
     def ask_now() -> None:
         if not other:
-            other.append(threading.Thread(target=ask))
-            other[0].start()
-            other[0].join(0.3)
+            thread = threading.Thread(target=ask)
+            thread.start()
+            other.append(thread)
+            thread.join(0.3)
 
     copilot.before_the_key = ask_now
     copilot.answers = {_PATH_CALL: _YES, _OTHER_CALL: _NO}
@@ -980,8 +988,10 @@ def test_a_runner_that_died_holds_no_hook(
     ids=["command", "read"],
 )
 def test_what_autopilot_refuses_is_told_once_with_the_next_step(
-    copilot: _Copilot, question: dict[str, Any], how: str
+    copilot: _Copilot, monkeypatch: pytest.MonkeyPatch, question: dict[str, Any], how: str
 ) -> None:
+    # Autopilot refuses at once. A question that is open at two looks gets a card.
+    monkeypatch.setattr(review, "_POLL_S", 0.2)
     copilot.questions.expect(copilot.log)
     for _ in range(2):
         copilot.add(question)

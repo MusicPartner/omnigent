@@ -3,6 +3,8 @@
  * the headless GitHub Copilot joins the grid, and Copilot ACP keeps its name among the ACP agents.
  */
 import { FORK_HARNESS_NAMES, harnessTextName } from "@/lib/forkHarnessNames";
+import type { Host } from "@/hooks/useHosts";
+import { harnessStatus } from "@/lib/harnessFix";
 import type { HarnessRow } from "@/lib/harnessRows";
 import type { NativeModelOption } from "@/lib/types";
 
@@ -41,6 +43,14 @@ export function forkAcpDisplayNames(
 
 /** ACP agents that always have a row: an older host that doesn't report one shows it as such. */
 export const FORK_ACP_ALWAYS_IDS: readonly string[] = Object.keys(FORK_ACP_DISPLAY_NAMES);
+
+/**
+ * Whether the host's GitHub Copilot is too old for the terminal. The web's Update can't fix it:
+ * the host refuses the install, and Copilot has no update in place.
+ */
+export function terminalOutdated(harness: string, host: Host | null): boolean {
+  return harness === "copilot-native" && harnessStatus(harness, host).reason === "version-too-low";
+}
 
 export const COPILOT_ACP_EFFORT_FAMILY = "copilot-acp";
 

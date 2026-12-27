@@ -11,7 +11,7 @@ Standard library only at import, so plugins can import it during entry-point dis
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 
@@ -88,6 +88,24 @@ class RouteSource(Protocol):
 
     async def can_route(self, harness: str | None, server_client: Any) -> bool:
         """Whether a session of *harness*, a canonical id, may have a route on this server."""
+        ...
+
+    def merged_labels(self, known: Mapping[str, str], new: Mapping[str, str]) -> Mapping[str, str]:
+        """*new* from the server, with what is *known* where the server could not tell."""
+        ...
+
+    async def labels_at_turn(
+        self,
+        labels: Mapping[str, str],
+        turn: Mapping[str, Any],
+        read: Callable[[], Awaitable[Mapping[str, str] | None]],
+    ) -> Mapping[str, str]:
+        """The session's labels for the turn that the message *turn* starts.
+
+        :param read: Asks the server for the session's labels; ``None`` when no source can
+            route the session's harness.
+        :raises Exception: When this source needs a label that nobody could tell.
+        """
         ...
 
     async def prepare(self, request: RouteRequest) -> PreparedRoute | None:

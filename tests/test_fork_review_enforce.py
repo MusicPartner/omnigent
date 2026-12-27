@@ -70,6 +70,11 @@ def test_an_alias_is_routed_like_its_canonical_harness(family: str, harness: str
         ("copilot-native", ["--host=0.0.0.0"], "--host"),
         ("copilot-native", ["--port", "1"], "--port"),
         ("copilot-native", ["-sx"], "-x"),
+        # These take no value, or can do without one.
+        ("copilot-native", ["--banner", "--connect"], "--connect"),
+        ("copilot-native", ["--allow-tool", "--connect"], "--connect"),
+        ("copilot-native", ["--name=x", "--connect"], "--connect"),
+        ("copilot-native", ["-nx", "--connect"], "--connect"),
         ("copilot-native", ["--added-later=team"], "--added-later"),
         ("codex-native", ["--search", "--profile=team"], "--profile"),
         ("codex-native", ["-p", "team"], "-p"),
@@ -90,7 +95,7 @@ def test_launch_arguments_cannot_leave_an_enforced_connection(
             project_config=config, harness=harness, executor_auth=None, launch_args=launch_args
         )
 
-    with pytest.raises(ProjectConnectionError, match=f"the launch argument {named} would"):
+    with pytest.raises(ProjectConnectionError, match=f"the launch argument {named} could"):
         check(_config(family), args)
     check(_config(family, enforce=False), args)
     check(_config(family), ["--model", "team-model", "--", *args])

@@ -377,7 +377,7 @@ def test_a_routed_copilot_cli_agent_gets_the_provider_environment(
 @pytest.mark.parametrize(
     ("command", "refusal"),
     [
-        ("other-agent acp", "its agent can't use"),
+        ("other-agent acp", "can't use. Start a new session with another agent"),
         ("./copilot --acp", "looked up in the workspace"),
         ("tools/copilot --acp", "looked up in the workspace"),
     ],
@@ -563,5 +563,5 @@ def test_a_routed_copilot_cli_agent_refuses_arguments_that_leave_the_connection(
 
     for name, value in _handoff().items():
         monkeypatch.setenv(name, value)
-    with pytest.raises(copilot_provider.CopilotProviderError, match="project's connection"):
+    with pytest.raises(copilot_provider.CopilotProviderError, match="in the agent itself or in"):
         _acp(command, {"PATH": "/bin"})
