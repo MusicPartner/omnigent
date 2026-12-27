@@ -56,6 +56,10 @@ _NO_CEILING_S = 7 * 24 * 3600.0
 
 _BYOK_PROVIDER_NAME = "omnigent"
 
+_STOPPED_REQUEST_NOTE = (
+    "the user stopped this request before it was finished and no longer wants it."
+)
+
 _ASK_USER_UNAVAILABLE = (
     "The user could not be asked this question in the web UI. "
     "Ask it, with its options, in a normal chat message instead."
@@ -513,11 +517,20 @@ def _byok_model(model: str, provider: str, limits: Mapping[str, Any]) -> dict[st
 
 
 def with_file_text(messages: list[Message]) -> list[Message]:
-    """Put attached files into the message text, as the ACP path does; images stay as they are."""
+    """Return the messages as the prompt replays them; the stored history stays as it is.
+
+    Attached files go into the message text, as the ACP path does; images stay as
+    they are. The stop marker becomes a plain note: a content filter in front of
+    some models refuses the whole prompt when it holds the marker's own text.
+    """
     from omnigent.inner.acp_executor import AcpExecutor
+    from omnigent.inner.executor import is_interruption_marker
 
     folded: list[Message] = []
     for message in messages:
+        if is_interruption_marker(message):
+            folded.append({**message, "role": "note", "content": _STOPPED_REQUEST_NOTE})
+            continue
         parts = message.get("content")
         if isinstance(parts, list) and any(
             isinstance(part, dict) and part.get("type") == "input_file" for part in parts

@@ -24,7 +24,13 @@ from omnigent.inner.copilot_executor import (
     gateway_provider_config,
 )
 from omnigent.inner.copilot_provider import wrap_build_copilot_executor
-from omnigent.inner.executor import ExecutorConfig, ExecutorError, Message, TurnComplete
+from omnigent.inner.executor import (
+    INTERRUPTION_MARKER_TEXT,
+    ExecutorConfig,
+    ExecutorError,
+    Message,
+    TurnComplete,
+)
 from omnigent.onboarding import copilot_auth
 from omnigent.runner import create_runner_app
 from omnigent.runtime.harnesses._executor_adapter import ExecutorAdapter
@@ -113,6 +119,36 @@ async def test_attached_files_reach_the_prompt(monkeypatch: pytest.MonkeyPatch) 
     first, replayed = state["sent"]
     assert first == expected
     assert f"user: {expected}\nassistant: done\nuser: next" in replayed
+
+
+async def test_the_stop_marker_is_replayed_as_a_plain_note(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    state = _install_fake_copilot(monkeypatch, [[_ev("ASSISTANT_MESSAGE", content="5")]])
+    marker: Message = {
+        "role": "user",
+        "content": [{"type": "input_text", "text": INTERRUPTION_MARKER_TEXT}],
+    }
+    # A person who quotes the marker inside their own text keeps every word of it.
+    typed = f"What does this mean? {INTERRUPTION_MARKER_TEXT}"
+    history = [_user(typed), marker, _user("Reply with exactly: 5")]
+    executor = CopilotExecutor(github_token="fixture-token")
+    try:
+        _ = [event async for event in executor.run_turn(history, [], "")]
+    finally:
+        await executor.close()
+
+    (sent,) = state["sent"]
+    assert sent == (
+        "Conversation so far:\n"
+        f"user: {typed}\n"
+        "note: the user stopped this request before it was finished and no longer wants it.\n"
+        "user: Reply with exactly: 5\n"
+        "\n"
+        "Respond to the latest user message, using the conversation above as context."
+    )
+    assert history[1] is marker
+    assert marker["content"] == [{"type": "input_text", "text": INTERRUPTION_MARKER_TEXT}]
 
 
 @pytest.mark.parametrize("action", ["accept", "decline", "cancel"])
