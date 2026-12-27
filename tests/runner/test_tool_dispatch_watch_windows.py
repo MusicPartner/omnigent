@@ -15,6 +15,11 @@ from omnigent.inner._proc import process_alive
 from omnigent.runner import app as runner_app
 from omnigent.runner import watch as runner_watch
 from omnigent.runner.tool_dispatch import execute_tool
+from omnigent.tools.builtins.watch import (
+    MAX_WATCH_BASELINE_CHARS,
+    MAX_WATCH_NOTE_CHARS,
+    validate_watch_set_args,
+)
 from tests._helpers.polling import poll_until_async
 from tests.runner.test_tool_dispatch_watch import (
     _FastClock,
@@ -151,3 +156,32 @@ async def test_a_failing_check_is_refused_or_ends_the_watch(
     assert f"[System: watch {watch['watch_id']} failed]" in text
     assert "consecutive_errors=2" in text and "check failed" not in text
     assert json.loads(inbox.get_nowait()["output"])["untrusted_stderr"] == "check failed"
+
+
+@pytest.mark.parametrize(
+    ("arguments", "named"),
+    [
+        ({"interval_seconds": True}, "interval_seconds"),
+        ({"interval_seconds": 1}, "interval_seconds"),
+        ({"ttl_seconds": 1}, "ttl_seconds"),
+        ({"ttl_seconds": 10**400}, "finite"),
+        ({"interval_seconds": -(10**400)}, "finite"),
+        ({"mode": "bogus"}, "mode"),
+        ({"mode": "on_exit_zero", "repeat": True}, "repeat"),
+        ({"baseline": "x" * (MAX_WATCH_BASELINE_CHARS + 1)}, "baseline"),
+        ({"note": "n" * (MAX_WATCH_NOTE_CHARS + 1)}, "note"),
+        ({"command": ""}, "command"),
+        ({"command": "echo hi\x00bad"}, "NUL"),
+        ({"command": "echo \ud800"}, "surrogate"),
+    ],
+)
+async def test_a_watch_refuses_unusable_arguments(arguments: dict[str, Any], named: str) -> None:
+    """Upstream's test of these also starts a lone surrogate, which Windows can."""
+    refusal = validate_watch_set_args({"command": "echo hi", **arguments})
+    assert isinstance(refusal, str)
+    assert named in refusal
+
+
+async def test_a_check_with_a_nul_reports_a_failed_launch() -> None:
+    result = await runner_watch._run_check_command("echo \x00", timeout_seconds=5.0, cwd=None)
+    assert result.error is not None and "failed to launch" in result.error

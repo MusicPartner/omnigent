@@ -598,7 +598,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     env:
       OMNIGENT_SKIP_WEB_UI: "true"
       PSMUX_VERSION: "3.4.0"

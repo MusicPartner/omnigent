@@ -30,3 +30,23 @@ def test_the_built_in_agent_keeps_file_mentions(
     )
 
     assert host._workspace_file_mentions == {"acp:copilot-cli": True}
+
+
+@pytest.mark.parametrize("readable", [True, False], ids=["not a mapping", "unreadable agents"])
+def test_a_broken_acp_block_does_not_stop_the_host(
+    monkeypatch: pytest.MonkeyPatch, readable: bool
+) -> None:
+    def unreadable(_config: object) -> dict[str, bool]:
+        raise ValueError("bad agent entry")
+
+    config = {"acp": "wrong" if readable else {"agents": {}}}
+    monkeypatch.setattr("omnigent.onboarding.provider_config.load_config", lambda: config)
+    if not readable:
+        monkeypatch.setattr("omnigent.onboarding.acp_auth.acp_file_mentions_map", unreadable)
+
+    host = HostProcess(
+        identity=HostIdentity(host_id="host_test", name="test-laptop"),
+        server_url="http://localhost:8000",
+    )
+
+    assert host._workspace_file_mentions == {}

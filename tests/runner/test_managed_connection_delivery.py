@@ -120,10 +120,10 @@ async def test_a_personal_host_runner_asks_for_its_session_with_its_own_credenti
 @pytest.mark.parametrize(
     ("response", "message"),
     [
-        (httpx.Response(401, json={"detail": "unauthenticated"}), "answered 401"),
-        (httpx.Response(404), "answered 404"),
-        (httpx.Response(200, json={"connected": False}), "no longer use it"),
-        (httpx.Response(200, text="not json"), "unreadable"),
+        (httpx.Response(401, json={"detail": f"unauthenticated {KEY}"}), "answered 401"),
+        (httpx.Response(404, text=KEY), "answered 404"),
+        (httpx.Response(200, json={"connected": False, "api_key": KEY}), "no longer use it"),
+        (httpx.Response(200, text=f"not json {KEY}"), "unreadable"),
         (
             httpx.Response(200, json={"connected": True, "base_url": "u", "api_key": ""}),
             "no longer use it",
@@ -140,7 +140,8 @@ async def test_unusable_answers_refuse_without_leaking(
             )
     refusal = str(refused.value)
     assert "require" not in refusal
-    assert "sk-" not in refusal
+    for secret in (KEY, *ENV.values()):
+        assert secret not in refusal
 
 
 async def test_an_unreachable_broker_refuses() -> None:
