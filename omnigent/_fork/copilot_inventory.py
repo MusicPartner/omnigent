@@ -14,6 +14,7 @@ fails the whole inventory.
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 import json
 import logging
@@ -348,6 +349,39 @@ def _with_copilot_skills(
     return resolve_harness_skills
 
 
+def _with_copilot_terminal_skills(
+    original: Callable[[SkillSourceContext, str | None], list[SkillSpec]], module: object
+) -> object:
+    """Add the folders that only Copilot reads, and name each skill as its terminal does."""
+
+    @functools.wraps(original)
+    def resolve_harness_skills(ctx: SkillSourceContext, harness: str | None) -> list[SkillSpec]:
+        from omnigent.harness_aliases import canonicalize_harness
+        from omnigent.spec.parser import _discover_skills, skill_matches_names
+
+        skills = original(ctx, harness)
+        if canonicalize_harness(harness) != "copilot-native" or ctx.skills_filter == "none":
+            return skills
+        folders = [
+            folder / ".github" / "skills" for root in ctx.roots for folder in (root, *root.parents)
+        ]
+        folders.append(Path(copilot_listing_env()["COPILOT_HOME"]) / "skills")
+        wanted = ctx.skills_filter if isinstance(ctx.skills_filter, list) else None
+        for skill in (
+            found for folder in folders for found in _discover_skills(folder, skipped=[])
+        ):
+            if skill.user_invocable and (wanted is None or skill_matches_names(skill, wanted)):
+                skills.append(skill)
+        # Copilot takes the name in the file, not the one of its folder. The first one wins.
+        named: dict[str, SkillSpec] = {}
+        for skill in skills:
+            name = skill.display_name or skill.name
+            named.setdefault(name, dataclasses.replace(skill, name=name, display_name=None))
+        return list(named.values())
+
+    return resolve_harness_skills
+
+
 def _encode_families(original: Callable[[HostFrame], str], module: Any) -> Any:
     """Send the requested families; a request without them reads as upstream's."""
 
@@ -414,5 +448,14 @@ register(
         _with_copilot_skills,
         "8d5c7fce5e6ee96e",
         "list the Copilot CLI's user skills for the Copilot families, not the folder walk",
+    )
+)
+register(
+    Patch(
+        "omnigent.spec.skill_sources",
+        "resolve_harness_skills",
+        _with_copilot_terminal_skills,
+        "8d5c7fce5e6ee96e",
+        "list the skills in the folders that only Copilot's terminal reads",
     )
 )

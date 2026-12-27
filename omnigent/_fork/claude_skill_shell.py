@@ -175,6 +175,29 @@ def _update_hint(install: ModuleType, harness: str | None) -> str | None:
     )
 
 
+def _missing_cli(
+    original: Callable[..., HarnessInstallSpec | None], module: ModuleType
+) -> Callable[..., HarnessInstallSpec | None]:
+    @functools.wraps(original)
+    def missing_harness_cli(
+        harness: str, timeout: float | None = None
+    ) -> HarnessInstallSpec | None:
+        spec = original(harness, timeout)
+        if spec is None or harness not in _TERMINAL_HARNESSES:
+            return spec
+        if not module.harness_cli_binary(module.ANTHROPIC_FAMILY):
+            return spec
+        # A sub-agent's refusal quotes how to install the program; this one is there, but old.
+        found = module.harness_cli_version(module.ANTHROPIC_FAMILY)[0]
+        hint = (
+            f"`claude update`. Found Claude Code {found or 'of an unreadable version'}, "
+            f"needed is {_FIRST_VERSION} or newer"
+        )
+        return replace(spec, package=None, install_hint=hint)
+
+    return missing_harness_cli
+
+
 def _setup_hint(
     original: Callable[[str | None], str], module: ModuleType
 ) -> Callable[[str | None], str]:
@@ -348,6 +371,17 @@ register(
         "bb91af5520623931",
         "raise the oldest supported Claude Code to the one that asks about skill commands",
         # Above the specs that copilot_harness_install adds.
+        layer=1,
+    )
+)
+register(
+    Patch(
+        _INSTALL,
+        "missing_harness_cli",
+        _missing_cli,
+        "4d407fade7066381",
+        "tell an agent whose sub-agent needs a newer Claude Code how to update it",
+        # Above the check of acp_readiness.
         layer=1,
     )
 )

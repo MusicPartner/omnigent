@@ -489,3 +489,49 @@ def test_plugin_wrapper_lists_copilot_rows_only_when_the_request_names_them(
     assert wrapped() == [{"name": "claude-one"}]
     assert wrapped(["copilot"]) == [{"name": "copilot-one"}]
     assert listed == ["plugins"]
+
+
+@pytest.mark.parametrize(
+    ("harness", "skills_filter", "expected"),
+    [
+        ("copilot-native", "all", ["label", "nested", "own", "top"]),
+        ("copilot-native", ["label", "own"], ["label", "own"]),
+        ("copilot-native", "none", []),
+        ("copilot", "all", ["shared"]),
+        ("claude-native", "all", ["shared"]),
+    ],
+)
+def test_the_copilot_terminal_lists_the_folders_that_only_copilot_reads(
+    harness: str,
+    skills_filter: str | list[str],
+    expected: list[str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from omnigent._fork import patches
+    from omnigent.spec.skill_sources import resolve_harness_skills
+
+    patches.install()
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
+    monkeypatch.setenv("COPILOT_HOME", str(tmp_path / "copilot"))
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    for folder, label, extra in (
+        ("top/.github/skills/top", "top", ""),
+        ("top/repo/.github/skills/group/nested", "nested", ""),
+        ("top/repo/.github/skills/internal", "internal", "user-invocable: false\n"),
+        ("copilot/skills/own", "own", ""),
+        # Copilot's terminal takes the name in the file.
+        ("top/repo/.claude/skills/shared", "label", ""),
+    ):
+        skill = tmp_path / folder
+        skill.mkdir(parents=True)
+        text = f"---\nname: {label}\ndescription: d\n{extra}---\nbody\n"
+        (skill / "SKILL.md").write_text(text, encoding="utf-8")
+    ctx = SkillSourceContext(
+        roots=(tmp_path / "top" / "repo",),
+        home=tmp_path / "home",
+        skills_filter=skills_filter,
+        bundle_dir=None,
+    )
+
+    assert sorted(skill.name for skill in resolve_harness_skills(ctx, harness)) == expected
