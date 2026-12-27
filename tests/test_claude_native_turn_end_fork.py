@@ -149,6 +149,85 @@ def test_a_command_claude_runs_itself_leaves_the_turn_as_it_was(
     assert transcript_turn_state(_write(tmp_path / "t.jsonl", records)) is state
 
 
+def _system(content: str, **fields: object) -> dict[str, object]:
+    return {"type": "system", "subtype": "local_command", "content": content, **fields}
+
+
+def _hidden(content: str) -> dict[str, object]:
+    return _typed(content, isMeta=True)
+
+
+# Recorded with Claude Code 2.1.337 and 2.1.358.
+_BASH_INPUT = _typed("<bash-input>sleep 5; echo hi</bash-input>")
+_BASH_OUTPUT = _typed("<bash-stdout>hi</bash-stdout><bash-stderr></bash-stderr>")
+_BIG_OUTPUT = _typed(f"<bash-stdout>{'x' * 200_000}</bash-stdout><bash-stderr></bash-stderr>")
+_CONTEXT = _system("<command-name>/context</command-name>")
+_CONTEXT_OUTPUT = _system("<local-command-stdout>Context usage</local-command-stdout>")
+_CONTEXT_NOTE = _hidden("## Context Usage\n\n**Tokens:** 17.6k / 200k")
+_RENAME = _system("<command-name>/rename</command-name>")
+_RENAME_OUTPUT = _system("<local-command-stdout>Session renamed to: probe</local-command-stdout>")
+_RENAME_NOTE = _hidden(
+    '<system-reminder>\nThe user named this session "probe".\n</system-reminder>'
+)
+_UNKNOWN = {"type": "system", "subtype": "informational", "content": "Unknown command: /todos"}
+_GOAL = _typed("<command-name>/goal</command-name>\n<command-args>say ok</command-args>")
+_GOAL_OUTPUT = _typed("<local-command-stdout>Goal set: say ok</local-command-stdout>")
+_GOAL_PROMPT = _hidden("A session-scoped Stop hook is now active")
+_SKILL_BODY = {**_user({"type": "text", "text": "Simplify the changed code."}), "isMeta": True}
+_DONE = [_PROMPT, _FINAL, {"type": "system", "subtype": "turn_duration"}]
+
+
+@pytest.mark.parametrize(
+    ("records", "state"),
+    [
+        # "respondToBashCommands": false: no reply follows, and the caveat says so.
+        ([*_DONE, _CAVEAT, _BASH_INPUT, _BASH_OUTPUT], TurnState.ENDED),
+        ([*_DONE, _CAVEAT, _BASH_INPUT, _BIG_OUTPUT], TurnState.ENDED),
+        ([_CAVEAT, _BASH_INPUT, _BASH_OUTPUT], TurnState.UNKNOWN),
+        ([_PROMPT, _TOOL_CALL, _CAVEAT, _BASH_INPUT, _BASH_OUTPUT], TurnState.OPEN),
+        # Claude Code's default: the model answers a "!" command.
+        ([*_DONE, _BASH_INPUT, _BASH_OUTPUT], TurnState.OPEN),
+        ([_BASH_INPUT, _BASH_OUTPUT], TurnState.OPEN),
+        ([*_DONE, _BASH_INPUT, _BASH_OUTPUT, _FINAL], TurnState.ENDED),
+        # Commands whose output Claude notes for the model without asking it anything.
+        ([*_DONE, _CONTEXT, _CONTEXT_OUTPUT, _CONTEXT_NOTE], TurnState.ENDED),
+        ([*_DONE, _RENAME, _RENAME_OUTPUT, _RENAME_NOTE], TurnState.ENDED),
+        ([_PROMPT, _TOOL_CALL, _RENAME, _RENAME_OUTPUT, _RENAME_NOTE], TurnState.OPEN),
+        ([_CONTEXT, _CONTEXT_OUTPUT, _CONTEXT_NOTE], TurnState.UNKNOWN),
+        # A hidden record that asks the model for a reply.
+        ([*_DONE, _GOAL, _GOAL_OUTPUT, _GOAL_PROMPT], TurnState.OPEN),
+        ([*_DONE, _SKILL, _SKILL_BODY], TurnState.OPEN),
+        ([_SKILL_BODY], TurnState.OPEN),
+    ],
+)
+def test_a_command_that_starts_no_turn_does_not_keep_it_open(
+    tmp_path: Path, records: list[object], state: TurnState
+) -> None:
+    assert transcript_turn_state(_write(tmp_path / "t.jsonl", records)) is state
+
+
+@pytest.mark.parametrize(
+    ("message", "written"),
+    [
+        ("!sleep 5; echo hi", [_CAVEAT, _BASH_INPUT, _BASH_OUTPUT]),
+        ("/context", [_CONTEXT, _CONTEXT_OUTPUT, _CONTEXT_NOTE]),
+        ("/rename probe", [_RENAME, _RENAME_OUTPUT, _RENAME_NOTE]),
+        ("/color red", [_system("<command-name>/color</command-name>"), _SYSTEM_OUTPUT]),
+        ("/todos", [_UNKNOWN]),
+    ],
+)
+def test_a_sent_command_without_a_turn_is_idle_once_claude_wrote_it(
+    tmp_path: Path, message: str, written: list[object]
+) -> None:
+    key = str(tmp_path)
+    path = _write(tmp_path / "t.jsonl", _DONE)
+    deliver = _marked_delivery(path, lambda *_args, **_kwargs: None)
+    deliver(tmp_path, "/tmp/sock", "main", text=message, needle=message)
+    assert should_hold_idle(path, submit_key=key) is True  # nothing written while it runs
+    _append(path, *written)
+    assert should_hold_idle(path, submit_key=key) is False
+
+
 def test_sidechain_and_bookkeeping_records_are_ignored(tmp_path: Path) -> None:
     records = [
         _PROMPT,
