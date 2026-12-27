@@ -1,6 +1,9 @@
+import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { isFeatureEnabled, type ServerInfo } from "@/lib/capabilities";
 import { isCopilotAccountHarness } from "@/lib/forkCopilotAccount";
+import { builtinHarness } from "@/lib/harnessRows";
+import { authenticatedFetch } from "@/lib/identity";
 
 interface Option {
   value: string;
@@ -23,6 +26,21 @@ const EXECUTION_OPTIONS: readonly Option[] = [
   { value: "autopilot", label: "Autopilot" },
 ];
 
+/** The modes a harness takes, as its row in `/v1/harnesses` declares them. */
+interface DeclaredModes {
+  permission_modes?: string[];
+  execution_modes?: string[];
+}
+
+async function fetchDeclaredModes(): Promise<Record<string, DeclaredModes>> {
+  const response = await authenticatedFetch("/v1/harnesses");
+  if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
+  const { data = [] } = (await response.json()) as {
+    data?: { id: string; capabilities?: DeclaredModes }[];
+  };
+  return Object.fromEntries(data.map((row) => [row.id, row.capabilities ?? {}]));
+}
+
 interface Selection {
   harness: string;
   permission?: Option;
@@ -31,13 +49,22 @@ interface Selection {
 
 export function useCopilotPermission(info: ServerInfo | "loading", harness: string | null) {
   const [selection, setSelection] = useState<Selection | null>(null);
+  const enabled = isFeatureEnabled(info, "unattended_sessions");
+  const copilot = harness !== null && isCopilotAccountHarness(harness);
+  const { data: declaredModes } = useQuery({
+    queryKey: ["copilot-declared-modes"],
+    queryFn: fetchDeclaredModes,
+    staleTime: 30_000,
+    enabled: enabled && copilot,
+  });
+  const declared = harness ? declaredModes?.[builtinHarness(harness)] : undefined;
   if (
     !harness ||
-    // The terminal Copilot asks in its own pane and takes no mode at creation.
-    harness === "copilot-native" ||
-    !isFeatureEnabled(info, "unattended_sessions") ||
+    !enabled ||
+    // An older server declares no modes, and refuses them for the terminal.
+    (harness === "copilot-native" && !declared?.permission_modes) ||
     !(
-      isCopilotAccountHarness(harness) ||
+      copilot ||
       harness === "claude-sdk" ||
       harness === "codex" ||
       (harness.startsWith("acp:") && harness.length > 4)
@@ -46,8 +73,10 @@ export function useCopilotPermission(info: ServerInfo | "loading", harness: stri
     return null;
   }
 
-  const copilot = isCopilotAccountHarness(harness);
-  const options = copilot ? COPILOT_OPTIONS : REVIEW_OPTIONS;
+  const offered = (choices: readonly Option[], modes?: string[]) =>
+    modes ? choices.filter((choice) => modes.includes(choice.value)) : choices;
+  const options = copilot ? offered(COPILOT_OPTIONS, declared?.permission_modes) : REVIEW_OPTIONS;
+  const executions = offered(EXECUTION_OPTIONS, declared?.execution_modes);
   const current = selection?.harness === harness ? selection : null;
   const permission = current?.permission ?? options[0];
   const execution = current?.execution ?? EXECUTION_OPTIONS[0];
@@ -62,7 +91,7 @@ export function useCopilotPermission(info: ServerInfo | "loading", harness: stri
     },
     picker: {
       harness,
-      label: copilot ? "Permission mode" : "Policy questions",
+      label: copilot ? "Permission mode" : "When a policy asks",
       value: permission.label,
       selectedValue: permission.value,
       options,
@@ -74,8 +103,8 @@ export function useCopilotPermission(info: ServerInfo | "loading", harness: stri
           label: "Execution mode",
           value: execution.label,
           selectedValue: execution.value,
-          options: EXECUTION_OPTIONS,
-          onSelect: (value: string) => select(value, EXECUTION_OPTIONS, "execution"),
+          options: executions,
+          onSelect: (value: string) => select(value, executions, "execution"),
         }
       : null,
   };

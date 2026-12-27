@@ -79,7 +79,7 @@ describe("ManagedConnectionsSettings", () => {
     api.listManagedConnections.mockResolvedValue(null);
     renderWithClient(<ManagedConnectionsSettings />);
     expect(await screen.findByTestId("connections-unavailable")).toHaveTextContent(
-      /credential cipher.*OMNIGENT_CREDENTIAL_CIPHER/,
+      /not set up on this server.*OMNIGENT_CREDENTIAL_CIPHER/,
     );
     expect(screen.queryByRole("button", { name: /new connection/i })).toBeNull();
   });
@@ -172,11 +172,7 @@ describe("ManagedConnectionsSettings", () => {
     fireEvent.click(await screen.findByRole("button", { name: /new connection/i }));
     const harnesses = document.querySelector("#mc-harnesses") as HTMLElement;
     expect(harnesses).toHaveTextContent("Claude, Codex");
-    expect(
-      screen.getByText(
-        /Copilot covers GitHub Copilot, in a terminal and without one, and Copilot ACP/,
-      ),
-    ).toBeVisible();
+    expect(screen.getByText(/Copilot means GitHub Copilot and Copilot ACP/)).toBeVisible();
     fireEvent.pointerDown(harnesses, { button: 0, ctrlKey: false });
     fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: "Copilot" }));
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
@@ -232,9 +228,7 @@ describe("ManagedConnectionsSettings", () => {
     expect(
       screen.getByRole("heading", { level: 1, name: "Model connections" }),
     ).toBeInTheDocument();
-    expect(
-      screen.getByText(/Model gateway connections that projects can bind/),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/Gateways that projects can use for their models/)).toBeInTheDocument();
     await screen.findByText("Org gateway");
     expect(screen.getByText("Personal")).toBeInTheDocument();
     expect(screen.getByText("Shared")).toBeInTheDocument();
@@ -385,7 +379,7 @@ describe("ManagedConnectionsSettings", () => {
       },
     ]);
     renderWithClient(<ManagedConnectionsSettings />);
-    const warning = (await screen.findByText(/^Codex has no automatic model/)).closest("p");
+    const warning = (await screen.findByText(/^No model for Codex could/)).closest("p");
     expect(warning?.querySelector("svg")).not.toBeNull();
     expect(warning).toHaveClass("text-[#8f5c0a]", "dark:text-warning");
   });
@@ -454,7 +448,7 @@ describe("ManagedConnectionsSettings", () => {
   it("shows the gateway's rejection from Discover and holds Discover until a route change is saved", async () => {
     api.listManagedConnections.mockResolvedValue([{ ...CONNECTION, backend: "archestra" }]);
     const rejection =
-      "The gateway rejected the inference API key (HTTP 401). The inference API key must be a virtual chat key with providers or subscriptions mapped to it in Archestra; a personal platform API key (Personal Settings > API Keys) is refused. Gateway said: Model router requests require a mapped virtual API key.";
+      "The gateway rejected the inference API key (HTTP 401). Use an Archestra virtual chat key with a provider or subscription added to it. Personal API keys don't work here. Gateway said: Model router requests require a mapped virtual API key.";
     api.discoverManagedConnectionModels.mockRejectedValue(new Error(rejection));
     renderWithClient(<ManagedConnectionsSettings />);
     fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
@@ -481,14 +475,13 @@ describe("ManagedConnectionsSettings", () => {
       },
     ]);
     renderWithClient(<ManagedConnectionsSettings />);
-    const stem =
-      "Codex has no automatic model on this connection: the gateway lists no suitable model or could not be reached. Codex uses its own default";
+    const stem = "No model for Codex could be read from the gateway, so Codex uses its own default";
     expect(
       await screen.findByText(`${stem}. Edit the connection and add a model to choose one.`),
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
     expect(screen.getByTestId("mc-auto-status")).toHaveTextContent(
-      `${stem}; add a model below to choose one.`,
+      `${stem}. Add a model below to choose one.`,
     );
   });
 
@@ -507,14 +500,14 @@ describe("ManagedConnectionsSettings", () => {
     ]);
     renderWithClient(<ManagedConnectionsSettings />);
     const stem =
-      "Claude and Codex have no automatic model on this connection: the gateway lists no suitable model or could not be reached. They use their own defaults";
+      "No model for Claude and Codex could be read from the gateway, so they use their own defaults";
     expect(
       await screen.findByText(`${stem}. Edit the connection and add a model to choose one.`),
     ).toBeInTheDocument();
     expect(screen.queryByText(/copilot/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
     expect(screen.getByTestId("mc-auto-status")).toHaveTextContent(
-      `${stem}; add a model below to choose one.`,
+      `${stem}. Add a model below to choose one.`,
     );
   });
 
@@ -532,8 +525,8 @@ describe("ManagedConnectionsSettings", () => {
       },
     ]);
     renderWithClient(<ManagedConnectionsSettings />);
-    expect(await screen.findByText(/^Codex has no automatic model/)).toBeInTheDocument();
-    expect(screen.queryByText(/Claude has no automatic model/)).toBeNull();
+    expect(await screen.findByText(/^No model for Codex could/)).toBeInTheDocument();
+    expect(screen.queryByText(/No model for Claude/)).toBeNull();
   });
 });
 
@@ -550,9 +543,9 @@ describe("describeTestResult", () => {
 
   it("names the inference key, adds the Archestra key hint and quotes the gateway", () => {
     expect(describeTestResult(failed, "archestra")).toBe(
-      "The gateway rejected the inference API key (HTTP 401). The inference API key must be a " +
-        "virtual chat key with providers or subscriptions mapped to it in Archestra; a personal " +
-        "platform API key (Personal Settings > API Keys) is refused. Gateway said: Model router " +
+      "The gateway rejected the inference API key (HTTP 401). Use an Archestra virtual " +
+        "chat key with a provider or subscription added to it. Personal API keys don't work " +
+        "here. Gateway said: Model router " +
         "requests require a mapped virtual API key.",
     );
     expect(describeTestResult(failed, "generic")).not.toMatch(/Archestra/);
@@ -607,8 +600,8 @@ function chooseSource(family: "claude" | "codex", option: string) {
 /** Picks Managed connection for the family, then the named connection. */
 async function pickManaged(family: "claude" | "codex", label: string, connection: RegExp) {
   await waitFor(() => expect(api.listManagedConnections).toHaveBeenCalled());
-  await chooseSource(family, "Managed connection");
-  fireEvent.click(screen.getByRole("combobox", { name: `${label} managed connection` }));
+  await chooseSource(family, "Model connection");
+  fireEvent.click(screen.getByRole("combobox", { name: `${label} model connection` }));
   fireEvent.click(await screen.findByRole("option", { name: connection }));
 }
 
@@ -640,7 +633,7 @@ describe("ProjectConnectionsSection", () => {
     expect(screen.getAllByRole("button", { name: "Save" })).toHaveLength(1);
   });
 
-  it("shows a managed binding as Bound to the connection's name", async () => {
+  it("shows a managed binding by the connection's name", async () => {
     api.listManagedConnections.mockResolvedValue([CONNECTION]);
     const managedConfig = {
       connections: { claude: { source: "managed", connection_id: "c1", enforce: true } },
@@ -648,20 +641,20 @@ describe("ProjectConnectionsSection", () => {
     renderWithClient(<SectionWithSave projectId="p1" config={managedConfig} />);
     await waitFor(() =>
       expect(screen.getByTestId("project-connection-claude-current")).toHaveTextContent(
-        "Bound: Team gateway",
+        "Uses: Team gateway",
       ),
     );
   });
 
   it.each([
-    [true, "New Codex sessions are refused, because the project enforces it."],
-    [false, "New Codex sessions run on the host's own login."],
+    [true, "New Codex sessions can't start."],
+    [false, "New Codex sessions use the sign-in of their host."],
   ])(
     "explains a stored harness configuration (enforce %s) and keeps it on Save",
     (enforce, text) => {
       renderWithClient(<SectionWithSave projectId="p1" config={hostConfig(enforce)} />);
       const codex = screen.getByTestId("project-connection-codex");
-      expect(codex).toHaveTextContent("a Codex profile on the host");
+      expect(codex).toHaveTextContent("Harness configuration is no longer supported.");
       expect(codex).toHaveTextContent(text);
       expect(codex.querySelector("[role=switch]")).toBeNull();
       fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -719,7 +712,7 @@ describe("ProjectConnectionsSection", () => {
     api.listManagedConnections.mockResolvedValue([]);
     renderWithClient(<SectionWithSave projectId="p1" config={{}} />);
     await waitFor(() => expect(api.listManagedConnections).toHaveBeenCalled());
-    await chooseSource("claude", "Managed connection");
+    await chooseSource("claude", "Model connection");
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     expect(screen.getByText("Pick a connection.")).toBeInTheDocument();
   });
@@ -732,8 +725,8 @@ describe("ProjectConnectionsSection", () => {
     api.setProjectConnection.mockResolvedValue({ id: "p1", name: "P", config: {} });
     renderWithClient(<SectionWithSave projectId="p1" config={{}} />);
     await waitFor(() => expect(api.listManagedConnections).toHaveBeenCalled());
-    await chooseSource("codex", "Managed connection");
-    fireEvent.click(screen.getByRole("combobox", { name: "Codex managed connection" }));
+    await chooseSource("codex", "Model connection");
+    fireEvent.click(screen.getByRole("combobox", { name: "Codex model connection" }));
     // Only the connection that allows Codex is offered.
     expect(screen.queryByRole("option", { name: /Team gateway/ })).toBeNull();
     fireEvent.click(await screen.findByRole("option", { name: /Org gateway/ }));
@@ -753,14 +746,14 @@ describe("ProjectConnectionsSection", () => {
     renderWithClient(<SectionWithSave projectId="p1" config={{}} />);
     await waitFor(() => expect(api.listManagedConnections).toHaveBeenCalled());
     expect(screen.getByTestId("project-connection-copilot-note")).toHaveTextContent(
-      /GitHub Copilot sign-in/,
+      /GitHub sign-in/,
     );
     const copilot = screen.getByTestId("project-connection-copilot");
     fireEvent.click(copilot.querySelector("[role=combobox]") as HTMLElement);
-    const managed = await screen.findByRole("option", { name: "Managed connection" });
+    const managed = await screen.findByRole("option", { name: "Model connection" });
     expect(screen.queryByRole("option", { name: /Harness configuration/ })).toBeNull();
     fireEvent.click(managed);
-    fireEvent.click(screen.getByRole("combobox", { name: "Copilot managed connection" }));
+    fireEvent.click(screen.getByRole("combobox", { name: "Copilot model connection" }));
     fireEvent.click(await screen.findByRole("option", { name: /Team gateway/ }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() =>
@@ -779,6 +772,6 @@ describe("ProjectConnectionsSection", () => {
     const claude = screen.getByTestId("project-connection-claude");
     fireEvent.click(claude.querySelector("[role=combobox]") as HTMLElement);
     await screen.findByRole("option", { name: "None" });
-    expect(screen.queryByRole("option", { name: "Managed connection" })).toBeNull();
+    expect(screen.queryByRole("option", { name: "Model connection" })).toBeNull();
   });
 });

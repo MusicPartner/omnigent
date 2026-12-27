@@ -20,7 +20,7 @@ from omnigent.native import windows_harness_gate as gate
 def test_load_buffer_harnesses_unavailable_on_windows(base: str, spelling: str) -> None:
     reason = gate.native_harness_unavailable_reason(spelling.format(base), windows=True)
 
-    assert reason is not None and "load-buffer" in reason
+    assert reason is not None and "is not available on Windows yet" in reason
 
 
 def test_agy_alias_is_gated() -> None:
@@ -68,7 +68,7 @@ def test_cli_guard_refuses_gated_harness(monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setattr(cli_common, "IS_WINDOWS", True)
     monkeypatch.setattr("omnigent.terminals.psmux.native_terminal_supported", lambda: True)
 
-    with pytest.raises(click.ClickException, match="load-buffer"):
+    with pytest.raises(click.ClickException, match="terminal is not available on Windows yet"):
         cli_common.reject_native_on_windows("cursor")
     # Claude and Codex pass the harness gate but attach the local console, which Windows lacks.
     for harness in ("claude", "codex"):
@@ -110,7 +110,7 @@ def test_launch_command_says_why_before_a_session(
     result = CliRunner().invoke(cli, [argument.format(base) for argument in arguments])
 
     assert result.exit_code == 1
-    assert f"Native {base} is not available on Windows yet" in result.output
+    assert f"The {base.capitalize()} terminal is not available on Windows yet" in result.output
     assert refused_launches == []
 
 
@@ -119,6 +119,6 @@ def test_resume_says_why_before_a_session(refused_launches: list[str], base: str
     from omnigent import resume_dispatch
 
     launch: Any = resume_dispatch._dispatch_wrapper
-    with pytest.raises(click.ClickException, match="load-buffer"):
+    with pytest.raises(click.ClickException, match="terminal is not available on Windows yet"):
         launch(wrapper=f"{base}-native-ui", server="http://localhost:0", session_id="conv_1")
     assert refused_launches == []

@@ -164,6 +164,9 @@ def drop_plugin(executor: Any) -> None:
         plugin.cleanup()
 
 
+_STOPPED = "Copilot ACP was stopped"
+
+
 def hook_tampering(plugin: Path) -> str | None:
     """Describe how a file of the *plugin* was removed or changed, or ``None`` if intact."""
     for name, expected in _plugin_files(plugin).items():
@@ -179,14 +182,13 @@ def hook_tampering(plugin: Path) -> str | None:
     return None
 
 
-def _tampering_error(reason: str) -> ExecutorError:
+def _tampering_error() -> ExecutorError:
     return ExecutorError(
         message=(
-            f"{reason} during the session, so Copilot ACP tool calls could skip Omnigent "
-            "policies. The turn was stopped; the next turn restarts Copilot with the hook "
-            "restored."
+            "A file that policies need to check Copilot ACP was changed or deleted during the "
+            "session. Send your message again."
         ),
-        title="Copilot ACP policy hook was tampered with",
+        title=_STOPPED,
     )
 
 
@@ -199,9 +201,9 @@ def _switched_off(workspace: str, gated: bool) -> str | None:
     if path is None:
         return None
     way_out = (
-        "use Manual permissions outside plan and autopilot mode"
+        "start a session with the permission mode Manual and the execution mode Agent"
         if gated
-        else 'turn off the server setting "Copilot ACP tool calls to policies"'
+        else 'turn off the server setting "Check all Copilot ACP tool calls"'
     )
     return f"{hook_switch_reason(path)}, or {way_out}."
 
@@ -328,14 +330,14 @@ def wrap_run_turn(
         reason = _executor_tampering(self) if running else None
         if reason is not None:
             logger.warning("copilot policy hook: %s; refusing the turn", reason)
-            yield _tampering_error(reason)
+            yield _tampering_error()
             return
         if running and getattr(self, _PLUGIN_ATTR, None) is not None:
             refusal = _switched_off(self._cwd, getattr(self, _GATED_ATTR, False))
             if refusal is not None:
                 logger.warning("copilot policy hook: %s", refusal)
                 # The error drops the process: its session may already run without hooks.
-                yield ExecutorError(message=refusal, title="Copilot could skip the policy hook")
+                yield ExecutorError(message=refusal, title=_STOPPED)
                 return
         turn = original(self, *args, **kwargs)
         try:
@@ -345,7 +347,7 @@ def wrap_run_turn(
                     if reason is not None:
                         logger.warning("copilot policy hook: %s; stopping the turn", reason)
                         await self.interrupt_session("")
-                        yield _tampering_error(reason)
+                        yield _tampering_error()
                         return
                 yield event
         finally:

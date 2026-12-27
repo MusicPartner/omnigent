@@ -432,9 +432,9 @@ def test_a_model_test_reports_the_full_request_path() -> None:
             "archestra",
             "/v1/model-router",
             401,
-            "The gateway rejected the inference API key (HTTP 401). The inference API key must "
-            "be a virtual chat key with providers or subscriptions mapped to it in Archestra; a "
-            "personal platform API key (Personal Settings > API Keys) is refused.",
+            "The gateway rejected the inference API key (HTTP 401). Use an Archestra "
+            "virtual chat key with a provider or subscription added to it. Personal API keys "
+            "don't work here.",
         ),
         ("generic", "/v1", 403, "rejected the inference API key (HTTP 403). Gateway said"),
         (
@@ -475,7 +475,7 @@ def test_an_archestra_router_rejection_carries_its_own_message() -> None:
             _target("archestra", "/v1/model-router"), policy=POLICY, transport=gateway.transport
         )
     assert str(raised.value).endswith(
-        "is refused. Gateway said: Model router requests require a mapped virtual API key "
+        "don't work here. Gateway said: Model router requests require a mapped virtual API key "
         "or LLM OAuth client access token."
     )
 

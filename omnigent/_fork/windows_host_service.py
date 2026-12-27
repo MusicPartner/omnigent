@@ -43,7 +43,7 @@ def _announce_enabled(service: Any, server_url: str | None) -> None:
     click.echo("Omnigent now starts when you sign in to Windows, and is starting now.")
     if service.reenabled_in_startup_apps:
         click.echo("It was turned off in Windows Startup apps; that is on again.")
-    click.echo(f"Server: {server_url or 'this computer only'}")
+    click.echo(f"Server: {server_url or 'this host only'}")
     click.echo(f"Log file: {service.log_path}")
     click.echo("To turn this off, run: omni host disable")
     raise click.exceptions.Exit(0)

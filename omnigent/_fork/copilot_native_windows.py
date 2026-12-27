@@ -67,7 +67,7 @@ def _make_private(folder: Path, remove: Callable[[Path], None] = shutil.rmtree) 
     except OSError as exc:
         raise RuntimeError(
             f"copilot-native bridge path {folder} is not owner-only: others may have written "
-            "to it. Stop the Copilot sessions, delete it and start again."
+            "to it. Stop the GitHub Copilot sessions, delete it and start again."
         ) from exc
 
 

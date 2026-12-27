@@ -25,7 +25,7 @@ export const BRAIN_HARNESS_LABELS: Record<string, string> = {
   cursor: "Cursor",
   pi: "Pi",
   antigravity: "Antigravity",
-  copilot: "Copilot",
+  copilot: "GitHub Copilot",
 };
 
 /** One raw setup step from the server's ``/v1/harnesses`` catalog. */

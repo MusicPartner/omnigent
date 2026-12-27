@@ -36,7 +36,7 @@ def test_an_unrouted_session_has_no_handoff() -> None:
 )
 def test_an_unreadable_handoff_refuses_the_session(raw: str) -> None:
     environ = {HANDOFF_ENV: raw}
-    with pytest.raises(SdkConnectionError, match="not started on the host's own login"):
+    with pytest.raises(SdkConnectionError, match="The agent was not started"):
         handoff.take_handoff(environ)
     assert HANDOFF_ENV not in environ
 

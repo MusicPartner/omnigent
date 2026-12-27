@@ -89,9 +89,9 @@ def _named(version: str) -> str:
         (_named("1.0.119-4"), "1.0.119-4"),
         (_named("1.0.119-beta.1"), "1.0.119-beta.1"),
         ("Update 1.0.200 available\n" + _named("1.0.81"), "1.0.81"),
-        ("GitHub Copilot CLI 1.0.129 Run", "(unknown version)"),
-        ("1.0.129\n", "(unknown version)"),
-        ("", "(unknown version)"),
+        ("GitHub Copilot CLI 1.0.129 Run", "did not report its version"),
+        ("1.0.129\n", "did not report its version"),
+        ("", "did not report its version"),
     ],
     ids=[
         "old",
@@ -120,9 +120,20 @@ def test_the_card_and_the_start_give_the_same_verdict(
         return
     assert ready == "version-too-low"
     assert refusal is not None
-    for part in (f"GitHub Copilot {too_old} at /opt/copilot ", "1.0.119 or newer"):
+    for part in (f"GitHub Copilot {too_old}", "1.0.119 or newer"):
         assert part in refusal
     assert "'copilot --no-auto-update update'" in refusal
+
+
+def test_the_advice_names_the_variable_only_when_it_is_set(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("OMNIGENT_COPILOT_PATH", raising=False)
+    assert "OMNIGENT" not in (fork_copilot_native.update_advice("/opt/copilot", "1.0.81") or "")
+
+    monkeypatch.setenv("OMNIGENT_COPILOT_PATH", "/opt/copilot")
+    advice = fork_copilot_native.update_advice("/opt/copilot", "1.0.81") or ""
+    assert advice.endswith("or remove OMNIGENT_COPILOT_PATH, which names /opt/copilot")
 
 
 def test_a_slow_answer_does_not_ask_for_an_update(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -169,7 +180,7 @@ def test_a_newer_download_beside_an_old_program_does_not_count(
     program = str(_program_with_a_newer_download(tmp_path))
     _resolve_to(monkeypatch, program)
     assert copilot_native_availability() == "version-too-low"
-    assert "GitHub Copilot 1.0.81 at " in (_start_refusal(program) or "")
+    assert "GitHub Copilot 1.0.81 is too old" in (_start_refusal(program) or "")
 
 
 def test_a_program_that_fails_or_is_gone_has_no_version(tmp_path: Path) -> None:
@@ -210,7 +221,7 @@ def test_a_change_behind_an_unchanged_launcher_reaches_the_start_and_the_card(
     assert copilot_native_availability() is True
 
     _program_answers(monkeypatch, _named("1.0.81"))
-    assert "GitHub Copilot 1.0.81 at " in (_start_refusal(str(program)) or "")
+    assert "GitHub Copilot 1.0.81 is too old" in (_start_refusal(str(program)) or "")
     assert copilot_native_availability() == "version-too-low"
 
     # The update that the refusal asked for counts at once.

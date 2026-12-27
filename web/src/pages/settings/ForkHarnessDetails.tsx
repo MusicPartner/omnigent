@@ -39,7 +39,7 @@ export function FamilyList({
 export function PassedMcpServers({ host, harness }: { host: Host; harness: string }) {
   if (!harness.startsWith("acp:")) return null;
   return (
-    <McpGroup title="Passed by Omnigent">
+    <McpGroup title="MCP servers from Omnigent">
       <AcpMcpServers host={host} harness={harness} />
     </McpGroup>
   );
@@ -92,7 +92,7 @@ export function AcpDetailPage({
           </TabsTrigger>
         </TabsList>
         <TabsContent value="mcps">
-          <McpGroup title="Passed by Omnigent">
+          <McpGroup title="MCP servers from Omnigent">
             <AcpMcpServers host={host} harness={entry.harness} />
           </McpGroup>
         </TabsContent>

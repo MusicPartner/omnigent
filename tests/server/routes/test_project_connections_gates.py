@@ -171,7 +171,7 @@ async def test_an_import_into_an_enforcing_project_is_refused_like_a_move(
     )
     assert (stored is None) is (status == 400)
     if status == 400:
-        assert "project enforces a model connection" in imported.text
+        assert "project requires its model connection" in imported.text
 
 
 CODEX_NATIVE_BUNDLE = bundle_files(
@@ -215,14 +215,14 @@ async def test_a_new_session_in_a_project_with_a_host_binding_is_refused_or_note
             CODEX_NATIVE_BUNDLE,
             metadata={"project_id": _stored_project(db_uri, host_project(enforce=enforce))},
         )
-    assert "Bind a managed codex connection" in created.text or not enforce
+    assert "Choose a model connection" in created.text or not enforce
     if enforce:
         assert created.status_code == 400, created.text
         return
     assert created.status_code == 201, created.text
     conv = SqlAlchemyConversationStore(db_uri).get_conversation(created.json()["session_id"])
     assert conv is not None and ROUTING_LABEL not in conv.labels
-    assert "host's own login" in conv.labels[NOTE_LABEL]
+    assert "the sign-in of its host" in conv.labels[NOTE_LABEL]
 
 
 @pytest.mark.parametrize("label", [ROUTING_LABEL, NOTE_LABEL, "omnigent.managed_connection"])

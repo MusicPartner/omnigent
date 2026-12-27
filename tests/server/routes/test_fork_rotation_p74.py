@@ -1,8 +1,12 @@
 """Managed connection key changes at the runner boundary."""
 
+from pathlib import Path
+from types import SimpleNamespace
+
 import pytest
 from fastapi import FastAPI
 
+from omnigent._wrapper_labels import CLAUDE_NATIVE_WRAPPER_VALUE, WRAPPER_LABEL_KEY
 from omnigent.managed_connections import ManagedConnections
 from tests.server.routes.test_fork_connection_session_sweep import (
     _bound_project,
@@ -11,6 +15,7 @@ from tests.server.routes.test_fork_connection_session_sweep import (
 )
 from tests.server.routes.test_managed_connections_api import (
     BODY,
+    HOST,
     _as,
     app_and_service,  # noqa: F401
 )
@@ -89,3 +94,70 @@ async def test_next_turn_after_reconnect_replaces_busy_runner_once(
             )
             assert delivered and delivered["api_key"] == "replacement"
     assert ended_runners == [sid]
+
+
+_SETTINGS = "web/src/components/connections/ProjectConnectionsSection.tsx"
+
+
+async def test_the_switch_says_what_happens_to_sessions_without_the_connection(
+    app_and_service: tuple[FastAPI, ManagedConnections],  # noqa: F811
+    ended_runners: list[str],  # noqa: F811
+    db_uri: str,
+) -> None:
+    """Change the sentence with the behaviour: a terminal ends at its next message, and neither
+    a terminal nor an SDK agent starts again."""
+    from omnigent._fork import patches, rotation  # noqa: F401
+    from omnigent._fork.project_connection_enforce import refuse_enforced_start
+    from omnigent.project_connections import ENFORCED_FAMILIES_LABEL_KEY, ProjectConnectionError
+    from omnigent.runner.harness_connection import spawn_contribution
+    from omnigent.runtime.launch_contributions import LaunchRequest, LaunchStage
+    from omnigent.server.routes.sessions import routes_events
+
+    said = "Sessions that started without it stop at their next message or restart"
+    assert said in (Path(__file__).parents[3] / _SETTINGS).read_text(encoding="utf-8")
+
+    app, service = app_and_service
+    app.state.host_registry = object()
+    store = service.session_store
+    assert store is not None
+    async with _as(app, "root") as client:
+        body = {**BODY, "harnesses": ["claude"]}
+        connection = (await client.post("/v1/managed-connections", json=body)).json()["id"]
+        project = await _bound_project(client, connection, enforce=False)
+        session = store.create_conversation(
+            host_id=HOST,
+            workspace="/work",
+            runner_id="runner-1",
+            project_id=project,
+            labels={WRAPPER_LABEL_KEY: CLAUDE_NATIVE_WRAPPER_VALUE},
+        ).id
+        managed = {"source": "managed", "connection_id": connection, "enforce": True}
+        answer = await client.put(f"/v1/projects/{project}/connections/claude", json=managed)
+        assert answer.status_code == 200, answer.text
+
+    # The next message ends the terminal's runner; only a new start could answer it.
+    patches.apply_to(routes_events)
+    assert await routes_events._maybe_wake_stale_resumable_managed_sandbox(
+        session_id=session,
+        conv=store.get_conversation(session),
+        app_state=app.state,
+        conversation_store=store,
+    )
+    assert ended_runners == [session]
+    with pytest.raises(ProjectConnectionError, match="Start a new session"):
+        refuse_enforced_start("claude", [], routed=False)
+    # An SDK agent's program is not ended, but it does not start again.
+    spec = SimpleNamespace(executor=SimpleNamespace(config={}, auth=None))
+    labels = {ENFORCED_FAMILIES_LABEL_KEY: "claude"}
+    with pytest.raises(ProjectConnectionError, match="Start a new session"):
+        spawn_contribution(
+            LaunchRequest(
+                LaunchStage.WORKER_SPAWN,
+                "claude-sdk",
+                "claude-sdk",
+                session,
+                None,
+                spec,
+                labels=labels,
+            )
+        )

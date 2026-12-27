@@ -78,7 +78,7 @@ async def test_fetch_uses_the_broker_with_the_launch_token_and_connection_id() -
 
 @pytest.mark.parametrize("environ", [{}, {"OMNIGENT_HOST_ID": "h"}, {"OMNIGENT_HOST_TOKEN": "t"}])
 async def test_a_runner_without_any_token_refuses(environ: dict[str, str]) -> None:
-    with pytest.raises(ProjectConnectionError, match="neither a launch token"):
+    with pytest.raises(ProjectConnectionError, match="no valid token"):
         await fetch_managed_connection(
             CID, session_id=SID, server_url="https://x.example.com", environ=environ
         )
@@ -122,11 +122,11 @@ async def test_a_personal_host_runner_asks_for_its_session_with_its_own_credenti
     [
         (httpx.Response(401, json={"detail": "unauthenticated"}), "answered 401"),
         (httpx.Response(404), "answered 404"),
-        (httpx.Response(200, json={"connected": False}), "not visible"),
+        (httpx.Response(200, json={"connected": False}), "no longer use it"),
         (httpx.Response(200, text="not json"), "unreadable"),
         (
             httpx.Response(200, json={"connected": True, "base_url": "u", "api_key": ""}),
-            "not visible",
+            "no longer use it",
         ),
     ],
 )
@@ -139,7 +139,7 @@ async def test_unusable_answers_refuse_without_leaking(
                 CID, session_id=SID, server_url="https://x.example.com", client=client, environ=ENV
             )
     refusal = str(refused.value)
-    assert "enforce" not in refusal
+    assert "require" not in refusal
     assert "sk-" not in refusal
 
 
@@ -148,7 +148,7 @@ async def test_an_unreachable_broker_refuses() -> None:
         raise httpx.ConnectError("down", request=request)
 
     async with _client(handler) as client:
-        with pytest.raises(ProjectConnectionError, match="unreachable"):
+        with pytest.raises(ProjectConnectionError, match="can't reach the server"):
             await fetch_managed_connection(
                 CID, session_id=SID, server_url="https://x.example.com", client=client, environ=ENV
             )
@@ -254,7 +254,7 @@ def test_pin_writes_the_endpoint_into_the_generated_settings_file(
 
 def test_pin_without_env_leaves_args_alone_and_without_settings_refuses() -> None:
     pin_claude_settings_env(["--model", "main"], {})
-    with pytest.raises(ProjectConnectionError, match="no settings file"):
+    with pytest.raises(ProjectConnectionError, match="without a settings file"):
         pin_claude_settings_env(["--model", "main"], {"ANTHROPIC_BASE_URL": "x"})
 
 

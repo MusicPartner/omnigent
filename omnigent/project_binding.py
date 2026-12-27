@@ -12,14 +12,15 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from omnigent.gateway_models import FAMILY_LABELS
 from omnigent.project_connections import (
+    HOST_CONFIGURATION_ENDED,
     MANAGED_CONNECTION_LABEL_KEY,
     PROJECT_CONNECTION_LABEL_KEY,
     PROJECT_CONNECTION_NOTE_LABEL_KEY,
     ProjectConnection,
     ProjectConnectionError,
     connections_from_config,
-    host_configuration_ended,
     split_routing_label,
 )
 
@@ -62,9 +63,8 @@ def refuse_move_into_enforcing_project(
         return
     if any(connection.enforce for connection in _connections(new_config).values()):
         raise ProjectConnectionError(
-            "The project enforces a model connection, and this session started without "
-            "it, so it would keep running on its own credentials. Start a new session in "
-            "the project instead."
+            "This project requires its model connection, and this session doesn't use it. "
+            "Start a new session in the project."
         )
 
 
@@ -91,19 +91,18 @@ def rebind_connection(
             return ConnectionRebind()
         return ConnectionRebind(
             note=(
-                "This session started without a project connection, so it keeps its own "
-                "credentials; the new project's connections apply to new sessions."
+                "This session started without a connection, so it keeps its own sign-in. The new "
+                "project's connections apply to new sessions."
             )
         )
     if managed_label_value is None:
-        return ConnectionRebind(note=host_configuration_ended(family))
+        return ConnectionRebind(note=HOST_CONFIGURATION_ENDED)
     new = new_connections.get(family)
     if new is None or not new.managed:
         return ConnectionRebind(
             note=(
-                f"The session keeps its managed {family} connection, which the new "
-                "project does not bind, so it cannot start until its project binds "
-                "that connection again."
+                f"This session needs a {FAMILY_LABELS[family]} connection, and the new project "
+                "has none, so the session can't start again. Choose one in the project's settings."
             )
         )
     if new.connection_id == managed_label_value:

@@ -538,9 +538,9 @@ def test_a_connection_with_every_harness_on_passthrough_is_not_listed_or_tested(
     gateway = _with_gateway(service, ["openai:gpt-6-luna"])
     # A stored inference API key that no harness sends is not used either.
     created = _create(service, passthrough_families=list(HARNESS_FAMILIES))
-    with pytest.raises(ManagedConnectionError, match="no model list to discover"):
+    with pytest.raises(ManagedConnectionError, match="can't look up models"):
         service.discover(created.id, user_id="alice")
-    with pytest.raises(ManagedConnectionError, match="cannot be tested from the server"):
+    with pytest.raises(ManagedConnectionError, match="can't be tested here"):
         service.run_model_test(created.id, "claude-haiku-5-5", "messages", user_id="alice")
     filled = service.fill_auto_models(created.id, user_id="alice")
     assert filled is not None and filled.auto_models is None
@@ -560,7 +560,7 @@ async def test_a_failed_native_start_stays_on_the_session_as_last_task_error(
     conversation = store.create_conversation(workspace="/work", runner_id="runner-1")
     error = SimpleNamespace(
         code="native_terminal_start_failed",
-        message="Claude on this project's connection keeps your own login and needs a key.",
+        message="This project's connection has no passthrough key, which Claude needs.",
     )
     seen: list[dict[str, str] | None] = []
 

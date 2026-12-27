@@ -253,8 +253,8 @@ registry.register(
         name="outbound_privacy",
         title="Outbound privacy",
         description=(
-            "Stop Omnigent usage telemetry and update checks on every host, and Claude Code, "
-            "Codex and GitHub Copilot telemetry in every runner."
+            "Turns off usage reporting by Omnigent, Claude Code, Codex and GitHub Copilot, and "
+            "Omnigent's own update checks."
         ),
         feature=Feature.OUTBOUND_PRIVACY,
         default_value=True,

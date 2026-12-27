@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 from omnigent import _platform
+from omnigent.inner import copilot_harness
 from omnigent.inner.windows_tool_dialect import WindowsShellDialect
 from omnigent.runtime import tool_events
 from omnigent.runtime.harnesses._executor_adapter import ExecutorAdapter
@@ -402,6 +403,8 @@ _LONG = "Get-ChildItem " + "x" * 400 + "; Remove-Item report.txt"
         ("Bash", {"command": ["x" * 400]}, False),
         ("Write", {"content": "x" * 400}, False),
         ("apply_patch", "x" * 400, False),
+        ("apply_patch", "x" * 1400, False),
+        ("apply_patch", "\ud83d" * 200, False),  # over the limit only once escaped
         ("Bash", {"command": _LONG, "at": object()}, False),  # not JSON
     ],
 )
@@ -411,9 +414,24 @@ def test_a_card_carries_the_whole_call_of_a_command(
     adapter = ExecutorAdapter(executor_factory=lambda: SimpleNamespace())
     card = adapter._permission_card(tool_name, tool_input).model_dump()
     assert card["content_preview"].startswith(f"{tool_name}(")
-    assert len(card["content_preview"]) <= len(tool_name) + 302
+    if isinstance(tool_input, str):
+        cut = len(tool_input) != 400
+        assert card["content_preview"].endswith(" [truncated]") is cut
+    assert len(card["content_preview"]) <= len(f"{tool_name}() [truncated]") + 1000
     extras = {key: card[key] for key in ("tool_name", "tool_input") if key in card}
     assert extras == ({"tool_name": tool_name, "tool_input": tool_input} if whole else {})
+
+
+def test_a_github_copilot_card_keeps_the_name_of_its_policy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    adapters: list[ExecutorAdapter] = []
+    monkeypatch.setattr(ExecutorAdapter, "build", lambda self: adapters.append(self))
+    copilot_harness.create_app()
+    card = adapters[0]._permission_card("shell", {"command": "ls"})
+    assert card.message == "GitHub Copilot wants to use **shell**"
+    # The web finds the title of a card by the start of this name.
+    assert card.policy_name == "copilot_sdk_permission"
 
 
 _FORGED = 'Bash({"command":"git status"})//'

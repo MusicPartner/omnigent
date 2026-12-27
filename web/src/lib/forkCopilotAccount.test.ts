@@ -126,17 +126,17 @@ describe("copilotCardLabel", () => {
   it("counts Copilot's own models instead of listing them", () => {
     const second = { ...LOCAL_MODEL, id: "byok:Second", label: "Second model" };
     expect(copilotCardLabel([APPS_SIGN_IN, LOCAL_MODEL])).toBe(
-      "GitHub account example-user (1 model of its own)",
+      "GitHub account example-user (1 custom model)",
     );
     expect(copilotCardLabel([APPS_SIGN_IN, LOCAL_MODEL, second])).toBe(
-      "GitHub account example-user (2 models of its own)",
+      "GitHub account example-user (2 custom models)",
     );
   });
 
   it("names an environment token by its kind, never by its variable", () => {
     expect(copilotCardLabel([ENV_SIGN_IN])).toBe("GitHub token from the environment");
     expect(copilotCardLabel([ENV_SIGN_IN, LOCAL_MODEL])).toBe(
-      "GitHub token from the environment (1 model of its own)",
+      "GitHub token from the environment (1 custom model)",
     );
   });
 
@@ -318,7 +318,7 @@ describe("copilotOwnModels", () => {
         { id: "byok:Hosted", label: "Hosted · openai", auth_type: "api_key" },
       ]),
     ).toBe(
-      "Copilot has 2 models of its own: Local model · openai · localhost (does not require an API key), Hosted · openai (API key set).",
+      "Custom models in Copilot: Local model · openai · localhost (does not require an API key), Hosted · openai (API key set).",
     );
   });
 
@@ -359,7 +359,7 @@ describe("copilotCredentialCopy", () => {
   it("lists Copilot's own models beneath the sign-in", () => {
     const copy = copilotCredentialCopy(providers(APPS_SIGN_IN, LOCAL_MODEL), "my-laptop");
     expect(copy.details).toEqual([
-      "Copilot has 1 model of its own: Local model · openai · localhost (does not require an API key).",
+      "Custom models in Copilot: Local model · openai · localhost (does not require an API key).",
     ]);
   });
 

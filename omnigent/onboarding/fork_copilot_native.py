@@ -7,6 +7,7 @@ Registered through ``omnigent/_fork/copilot_native_install.py``.
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import time
@@ -27,6 +28,7 @@ COPILOT_NATIVE_HARNESSES = frozenset(
     {COPILOT_NATIVE_HARNESS, "native-copilot", "github-copilot-native"}
 )
 
+_PATH_ENV = "OMNIGENT_COPILOT_PATH"
 # The first version that runs a plugin's hooks in a folder that is not trusted.
 _MIN_VERSION = "1.0.119"
 # Read after the name: a notice in the output can hold another number. A preview has a suffix.
@@ -91,11 +93,11 @@ def update_advice(program: str, version: str | None) -> str | None:
         # A preview counts by its number; one of the minimum itself was built before it.
         if (Version(number), not preview) >= (Version(_MIN_VERSION), True):
             return None
+    found = f"{version} is too old for the terminal" if version else "did not report its version"
+    named = f", or remove OMNIGENT_COPILOT_PATH, which names {program}"
     return (
-        f"GitHub Copilot {version or '(unknown version)'} at {program} cannot send its tool calls "
-        f"to Omnigent policies; {_MIN_VERSION} or newer is needed. Update it with "
-        "'copilot --no-auto-update update', or remove OMNIGENT_COPILOT_PATH if that names this "
-        "program"
+        f"GitHub Copilot {found}; {_MIN_VERSION} or newer is needed. Run "
+        f"'copilot --no-auto-update update'{named if os.environ.get(_PATH_ENV) else ''}"
     )
 
 

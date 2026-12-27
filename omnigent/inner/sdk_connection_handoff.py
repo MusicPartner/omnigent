@@ -125,8 +125,8 @@ def take_handoff(environ: MutableMapping[str, str]) -> SdkConnectionHandoff | No
         )
     except (ValueError, KeyError, TypeError, AttributeError):
         raise SdkConnectionError(
-            "The project's managed connection did not reach the harness; "
-            "the session was not started on the host's own login instead."
+            "The agent was not started: it did not get the settings of the project's connection. "
+            "Start the session again."
         ) from None
 
 

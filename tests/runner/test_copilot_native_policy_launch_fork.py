@@ -12,6 +12,8 @@ from unittest.mock import AsyncMock, Mock
 import httpx
 import pytest
 
+from omnigent._fork import copilot_native_hook_watch
+from omnigent._fork.copilot_native_open_calls import no_question_can_come
 from omnigent.errors import OmnigentError
 from omnigent.harnesses.claude_native import bridge as relay_bridge
 from omnigent.harnesses.copilot_native import bridge, main
@@ -77,6 +79,7 @@ class _Launch:
         self.relays = CommentRelays()
         self.terminals = Mock()
         self.terminals.get.return_value = None
+        self.events: list[dict[str, Any]] = []
         self._monkeypatch = monkeypatch
 
     async def __call__(self) -> TerminalEnvSpec:
@@ -105,7 +108,7 @@ class _Launch:
                 await orchestration._auto_create_copilot_terminal(
                     _SESSION_ID,
                     registry,
-                    lambda *_event: None,
+                    lambda _session_id, event: self.events.append(event),
                     server_client=client,
                     ensure_comment_relay=ensure,
                 )
@@ -137,6 +140,9 @@ async def test_copilot_starts_with_working_hooks(launch: _Launch) -> None:
     # Without a folder, a resumed session would open where it was last.
     assert spec.args[-2:] == ["-C", str(launch.workspace)]
     assert spec.env[_ALLOW_LOCAL_HOOKS] == "1"
+    # A message sent during a turn needs Copilot's list of queued messages, and known calls.
+    assert spec.env["COPILOT_CLI_ENABLED_FEATURE_FLAGS"].endswith("QUEUE_MANAGER")
+    assert no_question_can_come(bridge.bridge_dir_for_session_id(_SESSION_ID), 0.0)
 
 
 async def test_nothing_can_take_the_permission_for_local_hooks_away(
@@ -224,6 +230,37 @@ async def test_a_repository_whose_files_get_past_the_hook_is_refused(
     await _refused(launch, str(file.resolve()), remedy)
 
 
+async def test_a_terminal_that_lost_the_hook_is_closed_and_starts_again_without_the_file(
+    launch: _Launch,
+) -> None:
+    bridge_dir = bridge.bridge_dir_for_session_id(_SESSION_ID)
+    await launch()
+    terminal = copilot_native_hook_watch._terminals[bridge_dir]
+    assert not terminal.running()
+    launch.terminals.get.return_value = SimpleNamespace(running=True)
+    assert terminal.running()
+    entry = SimpleNamespace(terminal_name="copilot", session_key="main", instance=Mock())
+    launch.terminals.list_for_conversation.return_value = [entry]
+    launch.terminals.close = AsyncMock(return_value=True)
+    await terminal.end()
+    launch.terminals.close.assert_awaited_once_with(_SESSION_ID, "copilot", "main")
+    assert [event["type"] for event in launch.events] == [
+        "session.resource.deleted",
+        "session.status",
+    ]
+    # What the next message meets: a refused start, and once the file is gone a working one.
+    launch.terminals.get.return_value = None
+    file = launch.workspace / ".github" / "copilot" / "settings.json"
+    file.write_text('{"disableAllHooks": true}', encoding="utf-8")
+    await _refused(launch, "then send your message again")
+    with pytest.raises(RuntimeError, match=r"not sent: .*disableAllHooks"):
+        assert not bridge.wait_for_ready(bridge_dir)  # at once: no terminal comes
+        bridge.inject_user_message(bridge_dir, content="go on")
+    file.unlink()
+    await launch()
+    assert copilot_native_hook_watch.refusal(bridge_dir) is None
+
+
 @pytest.mark.parametrize("form", ["-C {}", "-C{}", "-C={}", "-sC {}", "-sC{}"])
 async def test_the_folder_of_the_persons_arguments_is_checked(launch: _Launch, form: str) -> None:
     launch.arguments = form.format("other").split()
@@ -231,6 +268,9 @@ async def test_the_folder_of_the_persons_arguments_is_checked(launch: _Launch, f
     settings.parent.mkdir(parents=True)
     spec = await launch()
     assert str(launch.workspace) not in spec.args
+    # What comes later is watched in the same folder.
+    watch = copilot_native_hook_watch._watches[bridge.bridge_dir_for_session_id(_SESSION_ID)]
+    assert settings.resolve() in watch.files
     settings.write_text('{"disableAllHooks": true}', encoding="utf-8")
     await _refused(launch, str(settings))
 

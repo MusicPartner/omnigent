@@ -83,9 +83,8 @@ registry.register(
         name="request_secret",
         title="Secret request tool",
         description=(
-            "Offer the request_secret tool to agents on every runner. The typed "
-            "value is kept in a file until the agent process stops; any other process of the "
-            "same user can read that file."
+            "Let agents ask you for a secret in a hidden field. The value is kept in a file "
+            "until the agent stops; other programs under the same account can read it."
         ),
         feature=Feature.REQUEST_SECRET,
         default_value=False,

@@ -20,6 +20,7 @@ from tests.host.test_git_worktree import git_repo as git_repo
 patches.install()
 
 _ON = '{"disableAllHooks": true}'
+_CONFLICT = "{{\n<<<<<<< HEAD\n{}\n=======\n>>>>>>> other\n}}"
 _FILES = (
     ".github/copilot/settings.json",
     ".github/copilot/settings.local.json",
@@ -98,12 +99,15 @@ def test_a_stray_git_entry_does_not_hide_the_repository(git_repo: Path, stray: s
         ),
         ("", False),
         (b"\xef\xbb\xbf \r\n", False),
-        # What cannot be parsed is not taken for harmless.
+        # What cannot be parsed counts when it names the switch, however it is spelled.
         ('{"disableAllHooks": false', True),
+        (_CONFLICT.format('"disable_all_hooks": true'), True),
+        (_CONFLICT.format(r'"disable\u0041llHook\u0073": true'), True),
+        (_CONFLICT.format(r'"path": "C:\\users\\Hooks"'), False),
         pytest.param("[" * 100_000, True, id="nested too deeply"),
     ],
 )
-def test_only_a_json_true_or_an_unparsable_file_counts(
+def test_only_a_json_true_or_a_damaged_file_with_the_switch_counts(
     tmp_path: Path, text: str | bytes, counts: bool
 ) -> None:
     path = _write(tmp_path, text=text)
@@ -186,8 +190,8 @@ def test_only_hooks_in_the_front_matter_of_an_agent_file_count(
     ("command", "setting", "mode", "advice"),
     [
         ("copilot --acp", True, None, "turn off the server setting"),
-        ("copilot --acp", False, "assisted", "use Manual permissions"),
-        ("copilot --acp", False, "allow-all", "use Manual permissions"),
+        ("copilot --acp", False, "assisted", "with the permission mode Manual"),
+        ("copilot --acp", False, "allow-all", "with the permission mode Manual"),
         ("copilot --acp", False, None, None),
         ("goose acp", True, None, None),
     ],

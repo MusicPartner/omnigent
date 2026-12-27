@@ -136,8 +136,8 @@ def provider_from_env(environ: Mapping[str, str]) -> PreparedRoute | None:
         data = None
     if not isinstance(data, dict) or not isinstance(data.get("base_url"), str) or not key:
         raise CopilotProviderError(
-            "The project's managed connection did not reach the Copilot harness; "
-            "the session was not started on the GitHub Copilot sign-in instead."
+            "GitHub Copilot was not started: it did not get the settings of the project's "
+            "connection. Start the session again."
         )
     models = tuple(m for m in data.get("models") or () if isinstance(m, dict) and m.get("id"))
     headers = data.get("headers")

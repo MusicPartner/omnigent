@@ -18,6 +18,7 @@ from omnigent._fork.patches import Patch, register
 if TYPE_CHECKING:
     from fastapi import Request, Response
 
+    from omnigent._fork.copilot_native_modes import Modes
     from omnigent.inner.datamodel import TerminalEnvSpec
 
 # Copilot drops a hook that calls this machine over plain HTTP, and runs the call, without it.
@@ -42,15 +43,22 @@ def _relay_before_terminal(original: Callable[..., Awaitable[Any]], _module: Any
     async def create(
         session_id: str,
         resource_registry: Any,
-        *args: Any,
+        publish_event: Callable[[str, dict[str, Any]], None],
+        *,
         ensure_comment_relay: Any = None,
         **options: Any,
     ) -> Any:
         import asyncio
 
+        from omnigent._fork.copilot_native_hook_watch import set_terminal
         from omnigent.harnesses.copilot_native import bridge
 
         bridge_dir = bridge.bridge_dir_for_session_id(session_id)
+        set_terminal(
+            bridge_dir,
+            running=lambda: _running_terminal(resource_registry, session_id) is not None,
+            end=functools.partial(_end_terminal, session_id, resource_registry, publish_event),
+        )
         await asyncio.to_thread(_end_orphan, session_id, bridge_dir, resource_registry)
         if ensure_comment_relay is not None and options.get("server_client") is not None:
             bridge.prepare_bridge_files(bridge_dir)
@@ -60,7 +68,7 @@ def _relay_before_terminal(original: Callable[..., Awaitable[Any]], _module: Any
         return await original(
             session_id,
             resource_registry,
-            *args,
+            publish_event,
             ensure_comment_relay=ensure_comment_relay,
             **options,
         )
@@ -68,13 +76,31 @@ def _relay_before_terminal(original: Callable[..., Awaitable[Any]], _module: Any
     return create
 
 
+async def _end_terminal(
+    session_id: str, resource_registry: Any, publish_event: Callable[[str, dict[str, Any]], None]
+) -> None:
+    """End the terminal as "Stop session" does; the next message starts it again."""
+    from omnigent.entities.session_resources import terminal_resource_id
+    from omnigent.runner.tool_dispatch import _publish_terminal_deleted_event
+
+    await resource_registry.close_terminal(session_id, terminal_resource_id("copilot", "main"))
+    _publish_terminal_deleted_event(
+        conversation_id=session_id,
+        terminal_name="copilot",
+        session_key="main",
+        publish_event=publish_event,
+    )
+    publish_event(session_id, {"type": "session.status", "status": "idle"})
+
+
 def _end_orphan(session_id: str, bridge_dir: Path, resource_registry: Any) -> None:
     """End the terminal a runner left behind; its relay is gone, so its calls are blocked."""
     from omnigent.harnesses.copilot_native import bridge
 
-    terminals = resource_registry.terminal_registry
-    current = terminals.get(session_id, "copilot", "main") if terminals is not None else None
-    if (current is not None and current.running) or bridge.read_tmux_info(bridge_dir) is None:
+    if (
+        _running_terminal(resource_registry, session_id) is not None
+        or bridge.read_tmux_info(bridge_dir) is None
+    ):
         return
     with contextlib.suppress(OSError, RuntimeError):
         bridge.kill_session(bridge_dir)
@@ -90,25 +116,60 @@ def _refuse_without_hook(original: Callable[..., Awaitable[Any]], module: Any) -
         if options.get("resource_role") == module.COPILOT_NATIVE_TERMINAL_ROLE:
             import asyncio
 
-            spec = await asyncio.to_thread(_with_working_hooks, session_id, spec)
+            from omnigent._fork.copilot_native_launch import current_launch
+            from omnigent._fork.copilot_native_modes import chosen_modes
+
+            modes = chosen_modes(current_launch.get().session.get("labels") or {})
+            spec = await asyncio.to_thread(_with_working_hooks, session_id, spec, modes)
+            running = _running_terminal(self, session_id)
+            view = await original(self, session_id, terminal_name, session_key, spec, **options)
+            # A terminal that already ran is kept as it is.
+            if modes is not None and "-i" in spec.args and running is None:
+                await _confirm(self, session_id, view.id, modes)
+            return view
         return await original(self, session_id, terminal_name, session_key, spec, **options)
 
     return launch_required_terminal
 
 
-def _with_working_hooks(session_id: str, spec: TerminalEnvSpec) -> TerminalEnvSpec:
+def _running_terminal(registry: Any, session_id: str) -> Any:
+    terminals = registry.terminal_registry
+    terminal = terminals.get(session_id, "copilot", "main") if terminals is not None else None
+    return terminal if terminal is not None and terminal.running else None
+
+
+async def _confirm(registry: Any, session_id: str, terminal_id: str, modes: Modes) -> None:
+    """Close the terminal again unless Copilot confirms *modes*; until then no message goes in."""
+    import asyncio
+
+    from omnigent._fork.copilot_native_modes import confirm_modes
+
+    terminal = _running_terminal(registry, session_id)
+    try:
+        await asyncio.to_thread(confirm_modes, terminal.socket_path, terminal.tmux_target, modes)
+    except BaseException:
+        await registry.close_terminal(session_id, terminal_id)
+        raise
+
+
+def _with_working_hooks(
+    session_id: str, spec: TerminalEnvSpec, modes: Modes | None
+) -> TerminalEnvSpec:
     """Return *spec* as it must start, or raise when tool calls would skip the policies."""
-    from omnigent._fork.copilot_native_approvals import relay_of
+    from omnigent._fork.copilot_native_approvals import hooks_of
+    from omnigent._fork.copilot_native_hook_watch import refuse, watch_from
+    from omnigent._fork.copilot_native_modes import with_modes
+    from omnigent._fork.copilot_native_queue import queue_env
     from omnigent.harnesses.copilot_native import bridge
-    from omnigent.inner.copilot_hook_switch import hook_switch_file, hook_switch_reason
+    from omnigent.inner.copilot_hook_switch import hook_switch_file
     from omnigent.inner.datamodel import OSEnvSpec
 
     # The launch of native Copilot always sets these.
     assert spec.command and isinstance(spec.os_env, OSEnvSpec) and spec.os_env.cwd
-    _require_http_hooks(spec)
+    version = _require_http_hooks(spec)
     bridge_dir = bridge.bridge_dir_for_session_id(session_id)
-    relay = relay_of(bridge_dir)
-    if relay is None or not _relay_answers(relay):
+    hooks = hooks_of(bridge_dir)
+    if hooks is None or not _relay_answers(hooks.relay):
         raise _refusal(
             "The part of Omnigent that checks GitHub Copilot's tool calls against policies does "
             "not answer. Start the session again; if that does not help, restart the Omnigent "
@@ -123,17 +184,22 @@ def _with_working_hooks(session_id: str, spec: TerminalEnvSpec) -> TerminalEnvSp
     workspace = Path(spec.os_env.cwd)
     folder = _start_folder(spec.args)
     for path in filter(None, map(hook_switch_file, {workspace, workspace / (folder or "")})):
-        raise _refusal(f"{hook_switch_reason(path)}, then start the session again.")
+        raise _refusal(refuse(bridge_dir, path))
+    watch_from(bridge_dir, workspace / (folder or ""))
+    hooks.modes = modes
+    if modes is not None:
+        spec = with_modes(spec, modes, version)
     return dataclasses.replace(
         spec,
         # A resumed session would otherwise open in the folder it was last in, unchecked.
         args=[*spec.args, *(() if folder is not None else ("-C", str(workspace)))],
-        env={**spec.env, _ALLOW_LOCAL_HOOKS: "1"},
+        env={**spec.env, **queue_env(bridge_dir, spec.env), _ALLOW_LOCAL_HOOKS: "1"},
         env_unset=[name for name in spec.env_unset if name.upper() != _ALLOW_LOCAL_HOOKS],
     )
 
 
-def _require_http_hooks(spec: TerminalEnvSpec) -> None:
+def _require_http_hooks(spec: TerminalEnvSpec) -> str:
+    """Return the version of Copilot; raise when it cannot send its tool calls to the relay."""
     from omnigent.onboarding.fork_copilot_native import terminal_version, update_advice
 
     if any(argument.partition("=")[0] == "--prefer-version" for argument in spec.args):
@@ -155,6 +221,8 @@ def _require_http_hooks(spec: TerminalEnvSpec) -> None:
         ) from None
     if advice := update_advice(spec.command, version):
         raise _refusal(f"{advice}, then start the session again.")
+    assert version
+    return version
 
 
 def _relay_answers(relay: Any) -> bool:

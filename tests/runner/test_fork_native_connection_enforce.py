@@ -15,7 +15,11 @@ from unittest.mock import Mock
 import httpx
 import pytest
 
-from omnigent._fork import omnigent_server_names, project_connection_enforce
+from omnigent._fork import (
+    launch_notes,
+    omnigent_server_names,
+    project_connection_enforce,
+)
 from omnigent.harnesses.claude_native import bridge as claude_bridge
 from omnigent.harnesses.codex_native import bridge as codex_bridge
 from omnigent.project_connections import ENFORCED_FAMILIES_LABEL_KEY, ProjectConnectionError
@@ -40,8 +44,8 @@ PARENT = "/v1/sessions/conv_parent"
 PROJECT = "/v1/projects/p1"
 ON = {"/v1/info": {"features": {"project_connections": True}}}
 OFF = {"/v1/info": {"features": {"project_connections": False}}}
-WITHOUT = "enforces its {family} connection, and this session was not set up to use it"
-UNREAD = "could not read whether this session's project enforces a {family}"
+WITHOUT = "requires its {family} connection, and this session doesn't use it"
+UNREAD = "could not check the project's {family} connection"
 
 
 @pytest.fixture(autouse=True)
@@ -156,7 +160,7 @@ async def test_every_start_without_the_connection_is_refused_where_the_project_e
         filed = {**filed, "labels": {**labels, ENFORCED_FAMILIES_LABEL_KEY: enforced}}
         filed.pop("project_id", None)
     server = {**_project(family), PARENT: FILED}
-    with pytest.raises(ProjectConnectionError, match=WITHOUT.format(family=family)):
+    with pytest.raises(ProjectConnectionError, match=WITHOUT.format(family=family.title())):
         await _start(family, monkeypatch, filed, answers=server, envelope=envelope)
 
     # The same start with the connection does not read the project.
@@ -180,7 +184,7 @@ async def test_a_refused_start_keeps_the_state_of_the_session_before_it(
     asked: list[str] = []
     server = {**_project(family), f"/v1/sessions/{SESSION}/labels": {"labels": {}}}
 
-    with pytest.raises(ProjectConnectionError, match=WITHOUT.format(family=family)):
+    with pytest.raises(ProjectConnectionError, match=WITHOUT.format(family=family.title())):
         await _start(family, monkeypatch, FILED, answers=server, upstream=True, asked=asked)
 
     assert (folder / package._STATE_FILE).read_text(encoding="utf-8") == "before"
@@ -202,14 +206,14 @@ async def test_a_refused_start_leaves_out_no_server_and_tells_nobody(
         omnigent_server_names._leave_out(["omnigent_"])
         return found
 
-    async def notice(**sent: Any) -> None:
+    def notice(*_session: Any, **sent: Any) -> None:
         done.append(sent["code"])
 
     monkeypatch.setattr(orchestration, reader[family], read_then_leave_out)
-    monkeypatch.setattr(orchestration, "_post_native_launch_notice", notice)
+    monkeypatch.setattr(launch_notes, "hold_note", notice)
     stamp = {ENFORCED_FAMILIES_LABEL_KEY: family} if envelope else {}
     server = _project(family)
-    with pytest.raises(ProjectConnectionError, match=WITHOUT.format(family=family)):
+    with pytest.raises(ProjectConnectionError, match=WITHOUT.format(family=family.title())):
         filed = {**FILED, "labels": stamp}
         await _start(family, monkeypatch, filed, answers=server, envelope=envelope)
     assert done == []
@@ -258,7 +262,7 @@ async def test_arguments_replaced_after_creation_cannot_leave_an_enforced_connec
 ) -> None:
     session = {"labels": _routed(family), "terminal_launch_args": args}
     stamped = {**session, "labels": {**_routed(family), ENFORCED_FAMILIES_LABEL_KEY: family}}
-    refusal = f"select their own {named}, which .* {family} connection. Start a new session"
+    refusal = f"requires its {family.title()} connection, and the launch argument {named} would"
     with pytest.raises(ProjectConnectionError, match=refusal):
         await _start(family, monkeypatch, stamped, envelope=True)
     filed = {**FILED, **session}
@@ -331,7 +335,7 @@ async def test_a_start_that_cannot_read_the_project_follows_what_was_last_known(
             await _start(family, monkeypatch, {"labels": unknown}, envelope=True)
 
     if enforced:
-        with pytest.raises(ProjectConnectionError, match=UNREAD.format(family=family)):
+        with pytest.raises(ProjectConnectionError, match=UNREAD.format(family=family.title())):
             await start()
         # The session was moved out of the project: nothing holds it up any more.
         await _start(family, monkeypatch, {}, envelope=True)
@@ -346,7 +350,7 @@ async def test_a_claude_session_that_cannot_be_read_does_not_fall_back_to_the_ho
     await _start("claude", monkeypatch, {}, answers=unreadable)
     known = {**_routed("claude"), ENFORCED_FAMILIES_LABEL_KEY: "claude"}
     await _start("claude", monkeypatch, {"labels": known}, envelope=True)
-    with pytest.raises(ProjectConnectionError, match=UNREAD.format(family="claude")):
+    with pytest.raises(ProjectConnectionError, match=UNREAD.format(family="Claude")):
         await _start("claude", monkeypatch, {}, answers=unreadable)
 
 

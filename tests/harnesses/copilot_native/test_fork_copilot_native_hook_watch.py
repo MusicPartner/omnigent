@@ -1,0 +1,313 @@
+"""A native Copilot terminal ends when a repository file takes the policy hook away.
+
+Copilot 1.0.119 and 1.0.129 read these files again at /clear, /new and /cd.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from omnigent._fork import copilot_native_hook_watch as hook_watch
+from omnigent._fork import copilot_native_state
+from omnigent.harnesses.copilot_native import bridge, forwarder
+from omnigent.inner import copilot_hook_switch
+
+_OFF = '{"disableAllHooks": true}'
+_CONFLICT = '{\n<<<<<<< HEAD\n"disableAllHooks": true,\n=======\n>>>>>>> other\n}'
+
+
+@dataclass
+class _Terminal:
+    ended: int = 0
+    running: bool = True
+    failures: list[Exception] = field(default_factory=list)
+
+    async def end(self) -> None:
+        if self.failures:
+            raise self.failures.pop()
+        self.ended += 1
+        self.running = False
+
+
+@pytest.fixture
+def bridge_dir(tmp_path: Path) -> Path:
+    folder = tmp_path / "bridge"
+    folder.mkdir()
+    (tmp_path / "repo").mkdir()
+    return folder
+
+
+@pytest.fixture
+def terminal(tmp_path: Path, bridge_dir: Path, monkeypatch: pytest.MonkeyPatch) -> _Terminal:
+    """The terminal of a session in ``repo``."""
+    monkeypatch.setattr(hook_watch, "_LOOK_S", 0.005)
+    monkeypatch.setattr(hook_watch, "_RETRY_S", 0.005)
+    terminal = _Terminal()
+    hook_watch.set_terminal(bridge_dir, running=lambda: terminal.running, end=terminal.end)
+    hook_watch.watch_from(bridge_dir, tmp_path / "repo")
+    return terminal
+
+
+@asynccontextmanager
+async def _watching(bridge_dir: Path) -> AsyncIterator[list[str]]:
+    told: list[str] = []
+
+    async def tell(message: str) -> None:
+        told.append(message)
+
+    recording = _recording(bridge_dir.parent, "first")
+    task = asyncio.create_task(hook_watch.keep_policies(bridge_dir, recording, tell))
+    try:
+        yield told
+    finally:
+        task.cancel()
+
+
+def _recording(root: Path, name: str) -> Path:
+    folder = root / "session-state" / name
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+async def _until(done: Callable[[], object]) -> None:
+    async with asyncio.timeout(10):
+        while not done():
+            await asyncio.sleep(0.005)
+
+
+async def _stays(condition: Callable[[], object], seconds: float = 0.2) -> None:
+    end = asyncio.get_running_loop().time() + seconds
+    while asyncio.get_running_loop().time() < end:
+        assert condition()
+        await asyncio.sleep(0.005)
+
+
+def _write(folder: Path, content: str, name: str = ".github/copilot/settings.json") -> Path:
+    file = folder / name
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(content, encoding="utf-8")
+    return file
+
+
+@pytest.mark.parametrize("name", [".github/copilot/settings.json", ".claude/settings.local.json"])
+async def test_a_file_that_switches_the_hook_off_ends_the_terminal(
+    tmp_path: Path, bridge_dir: Path, terminal: _Terminal, name: str
+) -> None:
+    async with _watching(bridge_dir) as told:
+        file = _write(tmp_path / "repo", _OFF, name)
+        await _until(lambda: told)
+        assert terminal.ended == 1
+        assert str(file.resolve()) in told[0]
+        assert "send your message again: it starts GitHub Copilot again" in told[0]
+        with pytest.raises(RuntimeError, match=r"not sent: .*disableAllHooks"):
+            bridge.inject_user_message(bridge_dir, content="go on")
+        await _stays(lambda: (terminal.ended, len(told)) == (1, 1))
+
+
+async def test_a_new_launch_ends_the_refusal(
+    tmp_path: Path, bridge_dir: Path, terminal: _Terminal
+) -> None:
+    async with _watching(bridge_dir) as told:
+        file = _write(tmp_path / "repo", _OFF)
+        await _until(lambda: told)
+    file.unlink()
+    terminal.running = True
+    hook_watch.watch_from(bridge_dir, tmp_path / "repo")
+    async with _watching(bridge_dir):
+        await _stays(lambda: terminal.ended == 1 and hook_watch.refusal(bridge_dir) is None)
+
+
+@pytest.mark.parametrize("content", ['{"disableAllHooks": false}', "{}", _CONFLICT, None])
+async def test_other_files_change_nothing(
+    tmp_path: Path, bridge_dir: Path, terminal: _Terminal, content: str | None
+) -> None:
+    if content is None:
+        # A person's own settings do not reach the hook, and this folder's parent is not its.
+        _write(tmp_path, _OFF)
+    else:
+        _write(tmp_path / "repo", content)
+    async with _watching(bridge_dir) as told:
+        await _stays(
+            lambda: not told and not terminal.ended and not hook_watch.refusal(bridge_dir)
+        )
+
+
+def test_a_damaged_file_ends_the_terminal_when_it_names_the_switch_and_stays(
+    tmp_path: Path, bridge_dir: Path, terminal: _Terminal, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = 0.0
+    monkeypatch.setattr(hook_watch, "time", SimpleNamespace(monotonic=lambda: now))
+    repo = tmp_path / "repo"
+    watch = hook_watch._watches[bridge_dir]
+    recording = _recording(tmp_path, "first")
+    # A conflict about something else can stay as long as it wants.
+    file = _write(repo, _CONFLICT.replace("disableAllHooks", "model"))
+    for _ in range(2):
+        assert hook_watch._look(watch, recording) is None
+        now += hook_watch._DAMAGED_S + 1
+    file.write_text(_CONFLICT, encoding="utf-8")
+    assert hook_watch._look(watch, recording) is None
+    now += hook_watch._DAMAGED_S - 1
+    assert hook_watch._look(watch, recording) is None
+    # A repair in between starts the time again, as does a file that was away.
+    file.write_text("{}", encoding="utf-8")
+    assert hook_watch._look(watch, recording) is None
+    file.write_text(_CONFLICT, encoding="utf-8")
+    now += 2
+    assert hook_watch._look(watch, recording) is None
+    file.unlink()
+    assert hook_watch._look(watch, recording) is None
+    file.write_text(_CONFLICT, encoding="utf-8")
+    now += hook_watch._DAMAGED_S + 1
+    assert hook_watch._look(watch, recording) is None
+    now += hook_watch._DAMAGED_S + 1
+    assert hook_watch._look(watch, recording) == file.resolve()
+
+
+def test_a_folder_without_access_does_not_hide_the_other_files(
+    tmp_path: Path, bridge_dir: Path, terminal: _Terminal, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    watch = hook_watch._watches[bridge_dir]
+    denied, stat = watch.files[0], Path.stat
+
+    def stat_unless_denied(path: Path, **options: bool) -> os.stat_result:
+        if path == denied:
+            raise PermissionError(path)
+        return stat(path, **options)
+
+    monkeypatch.setattr(Path, "stat", stat_unless_denied)
+    recording = _recording(tmp_path, "first")
+    assert hook_watch._look(watch, recording) is None
+    watch.files[-1].parent.mkdir(parents=True, exist_ok=True)
+    watch.files[-1].write_text(_OFF, encoding="utf-8")
+    assert hook_watch._look(watch, recording) == watch.files[-1]
+
+
+async def test_a_file_is_read_again_only_when_it_changed(
+    tmp_path: Path, bridge_dir: Path, terminal: _Terminal, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    read: list[Path] = []
+    monkeypatch.setattr(copilot_hook_switch, "switches_off", lambda path: bool(read.append(path)))
+    file = _write(tmp_path / "repo", "{}")
+    async with _watching(bridge_dir):
+        await _until(lambda: read)
+        await _stays(lambda: len(read) == 1)
+        os.utime(file, (1, 1))
+        await _until(lambda: len(read) == 2)
+    assert not terminal.ended
+
+
+async def test_a_folder_a_person_moved_copilot_to_is_watched_in_every_recording(
+    tmp_path: Path, bridge_dir: Path, terminal: _Terminal
+) -> None:
+    first, second = _recording(tmp_path, "first"), _recording(tmp_path, "second")
+
+    def write(recording: Path, folder: str) -> None:
+        text = f"id: x\ncwd: {json.dumps(str(tmp_path / folder))}\n"
+        (recording / "workspace.yaml").write_text(text, encoding="utf-8")
+
+    write(first, "repo")
+    (first / "inuse.42.lock").touch()
+    # The recording of another session, which works in such a repository.
+    foreign = _recording(tmp_path, "foreign")
+    write(foreign, "foreign-repo")
+    (foreign / "inuse.7.lock").touch()
+    _write(tmp_path / "foreign-repo", _OFF)
+    file = _write(tmp_path / "other", _OFF)
+    async with _watching(bridge_dir) as told:
+        await _stays(lambda: not told)
+        # /clear, then /cd.
+        write(second, "repo")
+        (first / "inuse.42.lock").unlink()
+        (second / "inuse.42.lock").touch()
+        await _stays(lambda: not told)
+        write(second, "other")
+        await _until(lambda: told)
+    assert str(file.resolve()) in told[0]
+    assert terminal.ended == 1
+
+
+async def test_the_watch_goes_on_after_an_error(
+    tmp_path: Path, bridge_dir: Path, terminal: _Terminal
+) -> None:
+    terminal.failures.append(OSError("busy"))
+    _write(tmp_path / "repo", _OFF)
+    async with _watching(bridge_dir) as told:
+        await _until(lambda: told)
+    assert terminal.ended == 1
+
+
+async def test_the_watch_ends_with_the_terminal(
+    tmp_path: Path, bridge_dir: Path, terminal: _Terminal
+) -> None:
+    terminal.running = False
+    _write(tmp_path / "repo", _OFF)
+    async with asyncio.timeout(10), _watching(bridge_dir) as told:
+        await hook_watch.keep_policies(bridge_dir, _recording(tmp_path, "first"), told.append)
+    assert not told
+    assert not terminal.ended
+
+
+@pytest.mark.parametrize("turn", ["", "copilot:1"], ids=["idle", "turn-open"])
+async def test_the_mirror_tells_the_person_and_fails_the_open_turn(
+    tmp_path: Path,
+    bridge_dir: Path,
+    terminal: _Terminal,
+    monkeypatch: pytest.MonkeyPatch,
+    turn: str,
+) -> None:
+    items, statuses = [], []
+
+    async def post_item(_client: object, *, session_id: str, item: object) -> None:
+        items.append((session_id, item))
+
+    async def post_status(_client: object, *, session_id: str, terminal: object) -> None:
+        statuses.append((session_id, terminal))
+
+    monkeypatch.setattr(forwarder, "_post_conversation_item", post_item)
+    monkeypatch.setattr(forwarder, "_post_external_session_status", post_status)
+    monkeypatch.setattr(copilot_native_state, "_MIRROR_CATCHES_UP_S", 0.05)
+    events = _recording(tmp_path, "first") / "events.jsonl"
+    records = [{"id": "0", "type": "session.start", "data": {}}]
+    if turn:
+        records.append({"id": "1", "type": "assistant.turn_start", "data": {}})
+    events.write_text("".join(json.dumps(record) + "\n" for record in records), encoding="utf-8")
+    forwarder._write_state(bridge_dir, forwarder._ForwardState())
+    _write(tmp_path / "repo", _OFF)
+    mirror = asyncio.create_task(
+        forwarder.forward_copilot_events_to_session(
+            base_url="https://example.test",
+            headers={},
+            session_id="conv_1",
+            bridge_dir=bridge_dir,
+            agent_name="copilot",
+            events_file=events,
+            poll_interval_s=0.005,
+        )
+    )
+    try:
+        await _until(lambda: items and [status for _, status in statuses][-1:] != [None])
+        await _until(lambda: not turn or statuses[-1][1].status == "failed")
+    finally:
+        mirror.cancel()
+    ((session_id, item),) = items
+    assert session_id == "conv_1"
+    assert item.item_type == "error"
+    message = item.item_data["message"]
+    assert message == f"GitHub Copilot was ended in this session. {hook_watch.refusal(bridge_dir)}"
+    if turn:
+        # The web shows one card for both only when they have all of this in common.
+        failed = statuses[-1][1]
+        assert (failed.response_id, failed.output) == (item.response_id, message)
+        assert (item.response_id, item.item_data["code"]) == (turn, "native_turn_error")
+    else:
+        assert statuses == []

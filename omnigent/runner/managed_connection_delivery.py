@@ -132,10 +132,7 @@ def _unavailable(
     :param reason: What is wrong, without a full stop.
     :param remedy: What the person can do about it, as a sentence.
     """
-    return ProjectConnectionError(
-        f"The project's managed connection cannot be used: {reason}. {remedy} "
-        "The session was not started on another credential."
-    )
+    return ProjectConnectionError(f"The project's connection can't be used: {reason}. {remedy}")
 
 
 _CHECK_GATEWAY = (
@@ -143,12 +140,10 @@ _CHECK_GATEWAY = (
 )
 
 
-#: What a session is told when its connection stores no key of the kind its harness
-#: sends, by reply ``problem``: how the harness runs, and the key to add. The cause comes
-#: first: the session's error label keeps only the start of a long message.
+#: The key a session's connection does not store, by reply ``problem``.
 _MISSING_KEY = {
-    PASSTHROUGH_KEY_MISSING: ("keeps your own login and needs a passthrough key", "passthrough"),
-    CONNECTION_KEY_MISSING: ("needs an Inference API key", "Inference API"),
+    PASSTHROUGH_KEY_MISSING: "passthrough key",
+    CONNECTION_KEY_MISSING: "inference API key",
 }
 
 
@@ -170,22 +165,21 @@ def _key_missing(problem: str, family: object, *, enforced: bool) -> ConnectionK
     :param family: The session's harness family from the reply, e.g. ``"codex"``.
     :param enforced: Whether the project allows no other model access.
     """
-    how, key = _MISSING_KEY[problem]
-    harness = FAMILY_LABELS.get(family if isinstance(family, str) else "", "This harness")
+    harness = FAMILY_LABELS.get(family if isinstance(family, str) else "", "this agent")
+    # The cause comes first: the session's error label keeps only the start of a long message.
     return ConnectionKeyMissingError(
-        f"{harness} on this project's connection {how}, and the connection has none. "
-        f"Add the {key} key under Settings > Model connections, then start the session again. "
-        "The session was not started on another key or credential.",
+        f"This project's connection has no {_MISSING_KEY[problem]}, which {harness} needs. Add it "
+        "under Settings > Model connections, then start the session again.",
         enforced=enforced,
     )
 
 
-#: What a Copilot session on a passthrough key is told when this host has no GitHub sign-in.
+#: What a Copilot session on a passthrough key is told when this host has no GitHub sign-in it
+#: can read. ``copilot login`` is no way out: it stores its token in the credential store.
 COPILOT_SIGN_IN_NEEDED = (
-    "Copilot on this project's connection keeps your own GitHub Copilot sign-in, and this "
-    "host has none. Sign in to GitHub Copilot on this host (run `copilot` and use /login), "
-    "then start the session again. The session was not started on the Inference API key or "
-    "another credential."
+    "This project's connection uses your own GitHub sign-in, but the host has none it can read. "
+    'Under Settings > Model connections, take Copilot out of "Use a passthrough key for" and add '
+    "an inference API key, then start the session again."
 )
 
 
@@ -242,9 +236,8 @@ async def fetch_managed_connection(
         binding = (env.get(RUNNER_TUNNEL_BINDING_TOKEN_ENV_VAR) or "").strip()
         if not binding:
             raise _unavailable(
-                "this runner has neither a launch token nor a tunnel binding token to "
-                "authenticate to the server",
-                "Restart Omnigent on this host, then start the session again.",
+                "the host has no valid token for the server",
+                "Restart Omnigent on the host, then start the session again.",
             )
         url = (
             f"{server_url.rstrip('/')}/v1/managed-connections/"
@@ -259,8 +252,8 @@ async def fetch_managed_connection(
         response = await http.get(url, params=params, headers=headers)
     except httpx.HTTPError as exc:
         raise _unavailable(
-            f"the server is unreachable ({type(exc).__name__})",
-            "Check this host's connection to the server, then start the session again.",
+            f"the host can't reach the server ({type(exc).__name__})",
+            "Check the host's network connection, then start the session again.",
         ) from None
     finally:
         if owned:
@@ -283,7 +276,7 @@ async def fetch_managed_connection(
         or not isinstance(data.get("base_url"), str)
     ):
         raise _unavailable(
-            "it is deleted, not visible to the session owner, or not bound",
+            "it was deleted, or the project or you can no longer use it",
             "Choose a connection under Model connections in the project's settings, then start "
             "the session again.",
         )
@@ -455,7 +448,7 @@ def pin_claude_settings_env(claude_args: Sequence[str], env: Mapping[str, str]) 
     _, values = split_selector_args(claude_args, "claude")
     if not values:
         raise ProjectConnectionError(
-            "The managed connection's endpoint cannot be pinned: the launch has no settings file."
+            "The project's connection can't be used: Claude was started without a settings file."
         )
     path = Path(values[-1])
     settings = json.loads(path.read_text(encoding="utf-8"))

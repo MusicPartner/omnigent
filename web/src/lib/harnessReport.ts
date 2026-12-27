@@ -112,7 +112,7 @@ export function harnessVersionStatus(row: HarnessReportRow): HarnessVersionStatu
     return {
       state: "unknown",
       installed,
-      tooltip: `${installed}${minimumPart} · could not be compared`,
+      tooltip: `${installed}${minimumPart} · can't compare versions`,
       right: { text: "Unknown", tone: "muted", icon: null, pill: false },
     };
   }
@@ -121,7 +121,7 @@ export function harnessVersionStatus(row: HarnessReportRow): HarnessVersionStatu
     return {
       state: "check-failed",
       installed,
-      tooltip: `${installed}${minimumPart} · registry unreachable`,
+      tooltip: `${installed}${minimumPart} · can't reach the update server`,
       right: { text: "Couldn't check", tone: "muted", icon: null, pill: false },
     };
   }

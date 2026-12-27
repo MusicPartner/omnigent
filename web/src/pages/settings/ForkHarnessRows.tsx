@@ -15,6 +15,7 @@ import type { HarnessVersions } from "@/hooks/useHarnessReport";
 import type { HarnessVersionView } from "@/lib/harnessReport";
 import { HarnessVersionFooter } from "./HarnessVersionInfo";
 import { buildAcpHarnessRows, rowUnreported, type HarnessRow } from "@/lib/harnessRows";
+import { FORK_HARNESS_NAMES } from "@/lib/forkHarnessNames";
 import { FORK_ACP_ALWAYS_IDS, FORK_GRID_ROWS, forkAcpDisplayNames } from "@/lib/forkHarnessRows";
 import {
   copilotProviders,
@@ -34,6 +35,17 @@ export interface StatusRow {
   signIn?: SignInStatus | null;
 }
 
+/** A row's name beside its icon, whose mark already shows the kind a screen reader is told. */
+export function name(row: HarnessRow): ReactNode {
+  if (row.harness !== "copilot") return row.name;
+  const shown = FORK_HARNESS_NAMES.copilot;
+  return (
+    <>
+      {shown} <span className="sr-only">{row.name.slice(shown.length + 1)}</span>
+    </>
+  );
+}
+
 /** What a fork row says instead of the native status text; null keeps the native text. */
 export function forkStatusText(
   { entry, host, signIn }: StatusRow,
@@ -46,7 +58,7 @@ export function forkStatusText(
     return <span className="text-xs text-amber-600 dark:text-amber-500">{byHand}</span>;
   }
   if (rowUnreported(entry, host)) {
-    return <span className="text-xs text-muted-foreground">Not reported by this machine</span>;
+    return <span className="text-xs text-muted-foreground">Not reported by this host</span>;
   }
   if (entry.kind === "acp" && status.reason === "needs-auth") {
     return <span className="text-xs text-amber-600 dark:text-amber-500">Not signed in</span>;
@@ -93,7 +105,7 @@ export function useHarnessRows(
           description:
             row.harness === CLI
               ? FORK_HARNESS_DESCRIPTIONS[CLI]
-              : "Policies check only what this agent asks permission for.",
+              : "Policies check only the actions this agent asks you to approve.",
         })),
       ].filter((row) => !curatedOut.has(row.harness)),
     [native, sortedHosts, acpHarnessIds, harnessLabels, curatedOut],
@@ -129,8 +141,8 @@ export function HarnessGrid({
             ACP agents
           </h2>
           <p className="text-sm text-muted-foreground">
-            Coding agents you can run through Omnigent with their own command-line tools. To add
-            another agent, run <code>omni setup</code> on that machine.
+            Other coding agents you can run on your hosts. To add one, run <code>omni setup</code>{" "}
+            on the host that should run it.
           </p>
           <div className={className}>{acp.map(children)}</div>
         </section>

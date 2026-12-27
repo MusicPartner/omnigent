@@ -1,4 +1,4 @@
-"""Copilot's approval card gets the whole call, so a cut command can still be read."""
+"""The approval card and the Approve page get the whole call, so a cut command can be read."""
 
 from __future__ import annotations
 
@@ -35,6 +35,7 @@ async def test_copilot_permission_prompt_carries_a_long_commands_whole_input(
         client.post(f"/v1/sessions/{session_id}/hooks/permission-request", json=payload)
     )
     event = await drain_task
+    page = await client.get(f"/v1/sessions/{session_id}/elicitations/{event['elicitation_id']}")
     verdict = await _post_approval(client, session_id, event["elicitation_id"], "accept")
     assert verdict.status_code == 202, verdict.text
     await hook_task
@@ -42,3 +43,5 @@ async def test_copilot_permission_prompt_carries_a_long_commands_whole_input(
     params = event["params"]
     assert payload["tool_input"]["command"] not in params["content_preview"]
     assert params["tool_input"] == payload["tool_input"], params
+    sent = page.json()
+    assert (sent["tool_name"], sent["tool_input"]) == (payload["tool_name"], payload["tool_input"])

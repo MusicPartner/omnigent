@@ -73,8 +73,8 @@ class ConnectionChange(StrEnum):
 #: Changes that remove a session's connection, and what a session that is not stopped
 #: is told: it restarts on the host's own login, so it loses both routing labels.
 _DROPPED = {
-    ConnectionChange.DELETED: "The managed connection this session used was deleted",
-    ConnectionChange.UNBOUND: "This session's managed connection was removed from its project",
+    ConnectionChange.DELETED: "The connection this session used was deleted",
+    ConnectionChange.UNBOUND: "The connection this session used was removed from its project",
     ConnectionChange.PROJECT_DELETED: "The project this session belonged to was deleted",
 }
 
@@ -84,16 +84,16 @@ _STOP_NOTES = {
         "Move it to a project with a connection, or start a new session, to continue."
     ),
     ConnectionChange.DELETED: (
-        "The managed connection this session used was deleted, so the session was stopped. "
-        "Bind another connection to its project to continue."
+        "The connection this session used was deleted, so the session was stopped. "
+        "Choose another connection in the project's settings to continue."
     ),
     ConnectionChange.UNBOUND: (
-        "The managed connection this session used was removed from its project, so the "
-        "session was stopped. Bind a connection to the project again to continue."
+        "The connection this session used was removed from its project, so the session was "
+        "stopped. Choose a connection in the project's settings to continue."
     ),
     ConnectionChange.REPLACED: (
-        "The managed connection this session used was replaced in its project by one the "
-        "session cannot switch to, so the session was stopped. Start a new session to use it."
+        "The connection this session used was replaced in its project by one the session can't "
+        "switch to, so the session was stopped. Start a new session to use the new connection."
     ),
 }
 
@@ -309,7 +309,7 @@ def _clear_routing(
     for key in (MANAGED_CONNECTION_LABEL_KEY, PROJECT_CONNECTION_LABEL_KEY):
         if key in conversation.labels:
             conversation_store.delete_label(conversation.id, key)
-    note = f"{_DROPPED[change]}, so its next turn runs on the host's own login."
+    note = f"{_DROPPED[change]}, so its next turn uses the sign-in of its host."
     if conversation.model_override:
         conversation_store.update_conversation(conversation.id, _unset_model_override=True)
         note = f"{note} The model picked from the connection was cleared."

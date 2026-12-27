@@ -38,7 +38,7 @@ def not_windows(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_sdk_spec_installs_the_copilot_extra_without_a_binary_lookup() -> None:
     spec = leaf.copilot_sdk_install_spec()
-    assert spec.display == "Copilot SDK"
+    assert spec.display == "GitHub Copilot (SDK)"
     assert spec.package is None
     assert spec.install_command == tuple(copilot_install_command())
 
@@ -91,7 +91,7 @@ def test_upstream_ids_keep_their_install_keys() -> None:
 def test_setup_steps_offer_one_click_install_for_the_sdk() -> None:
     steps = install.ui_setup_steps("copilot")
     assert [(s.kind, s.title, s.action, s.status_key) for s in steps] == [
-        ("install", "Install Copilot SDK", "install", "installed")
+        ("install", "Install GitHub Copilot (SDK)", "install", "installed")
     ]
 
 

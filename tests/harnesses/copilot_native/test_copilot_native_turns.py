@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import Mock
 
 import httpx
 import pytest
@@ -23,7 +24,12 @@ from omnigent.harness_capabilities import ForkHistory
 from omnigent.harnesses.copilot_native import bridge, forwarder
 from omnigent.inner import copilot_native_executor as cne
 from omnigent.inner.copilot_provider import copilot_route
-from omnigent.inner.executor import ExecutorConfig, ExecutorError, TurnComplete
+from omnigent.inner.executor import (
+    ExecutorConfig,
+    ExecutorError,
+    InjectionDeliveryAmbiguous,
+    TurnComplete,
+)
 from omnigent.runner.native import orchestration
 from omnigent.server.routes._sessions import common
 from omnigent.server.routes._sessions import orchestration as session_routes
@@ -243,6 +249,20 @@ async def test_the_first_message_of_a_launch_does_not_wait_for_a_record(copilot:
     assert copilot.sent == ["/model unknown", "hi", "/model unknown"]
 
 
+async def test_a_first_message_that_may_have_arrived_is_reported(
+    copilot: _Copilot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unsure(*_args: object, **_options: object) -> None:
+        raise InjectionDeliveryAmbiguous("Your message may not have been sent")
+
+    await copilot.launch("m1")
+    monkeypatch.setattr(cne, "inject_user_message", unsure)
+    for model in (None, "m1"):
+        failed = await copilot.say("hi", model)
+        assert isinstance(failed, ExecutorError)
+        assert failed.message == "Your message may not have been sent"
+
+
 async def test_a_change_that_never_reached_the_terminal_is_sent_again(copilot: _Copilot) -> None:
     await copilot.launch("m1")
     copilot.fails = True
@@ -298,6 +318,29 @@ async def test_a_stop_before_the_typing_is_left_to_the_delivery(
     await copilot.say("Go on.")
     # The delivery ends the turn when this is no longer the last Stop.
     assert copilot.stops_known == [""]
+
+
+@pytest.mark.parametrize("ends", ["refused", "raised"])
+async def test_a_message_that_was_not_typed_leaves_no_stop_for_the_next_one(
+    copilot: _Copilot, monkeypatch: pytest.MonkeyPatch, ends: str
+) -> None:
+    def ready(bridge_dir: Path) -> bool:
+        # As the real one does.
+        pane._stop_before_wait[bridge_dir] = pane._last_stop(bridge_dir)
+        return True
+
+    monkeypatch.setattr(cne, "wait_for_ready", ready)
+    if ends == "refused":
+        await copilot.launch("m1", connection=({"id": "m1"}, {"id": "m2"}))
+        assert isinstance(await copilot.say("hi", "m2"), ExecutorError)
+    else:
+        await copilot.launch("m1")
+        monkeypatch.setattr(cne, "_latest_user_text", Mock(side_effect=ValueError))
+        with pytest.raises(ValueError):
+            await copilot.say("hi", "m1")
+        monkeypatch.undo()
+    assert copilot.sent == []
+    assert copilot.bridge_dir not in pane._stop_before_wait
 
 
 async def test_a_second_message_waits_for_its_own_model_before_the_first_record(
