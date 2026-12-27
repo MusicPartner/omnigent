@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import contextlib
+import functools
 import hashlib
 import json
 import logging
@@ -27,7 +28,14 @@ from typing import TYPE_CHECKING, Any
 import httpx
 
 from omnigent._fork.copilot_native_calls import same_call
+from omnigent._fork.copilot_native_modes import Modes, left_to_copilot, recorded_modes
+from omnigent._fork.copilot_native_open_calls import answering
 from omnigent._fork.copilot_native_questions import ASK_USER_TOOL, ask_person
+from omnigent._fork.copilot_native_review import (
+    EXIT_PLAN_TOOL,
+    LeftoverQuestions,
+    interactive_plan,
+)
 from omnigent.harnesses.copilot_native import bridge
 from omnigent.harnesses.copilot_native.hook import copilot_decision, permission_request_body
 from omnigent.inner.copilot_hook_switch import hook_switch_file, hook_switch_reason
@@ -55,10 +63,17 @@ _ALLOW = {"behavior": "allow"}
 # How long a checked call may take to its next step: Copilot's question, or our own tool.
 _REMEMBER_S = 15.0
 _POLL_S = 0.1
+_TELL_S = 30.0
 # Stop is recorded just before its Ctrl+C, so a request this much later belongs to it too.
 _STOP_REACH_S = 1.0
 # The server checks a changed task once more while it writes it, so these are never marked.
 _CHECKED_AGAIN = frozenset({"sys_scheduled_task_create", "sys_scheduled_task_update"})
+_NOT_APPROVED = (
+    "Nobody answered the approval request, so this call did not run. Do not try it again. Go on "
+    "without it, or end the turn and say what needs an approval."
+)
+_PLAN_REFUSED = "The user did not approve the plan. Ask what to change and end the turn."
+_PLAN_UNANSWERED = "Nobody answered, so the plan is not approved. End the turn with the plan."
 
 # The digest of the relayed call that the hook has checked, for the runner's request to the server.
 checked_call: ContextVar[str | None] = ContextVar("copilot_checked_call", default=None)
@@ -113,8 +128,10 @@ def serve_copilot_hooks(
                 self.send_error(HTTPStatus.UNAUTHORIZED)
                 return
             try:
-                answer = hooks.answer(event, self._read_json_body() or {}, self.connection)
-                self._send_json(answer)
+                body = self._read_json_body() or {}
+                answer = hooks.answer(event, body, self.connection)
+                with answering(relay._bridge_dir, event, body, answer):
+                    self._send_json(answer)
             except (_CallerLeftError, ConnectionError):
                 self.close_connection = True
             except Exception:
@@ -159,9 +176,9 @@ class _Calls[Kept]:
 class _Wait:
     """Waits for one hook request, until something makes its answer pointless."""
 
-    def __init__(self, relay: ClaudeNativeToolRelay, connection: Any) -> None:
+    def __init__(self, relay: ClaudeNativeToolRelay, caller_left: Callable[[], bool]) -> None:
         self._closed = relay._closed
-        self._connection = connection
+        self._caller_left = caller_left
         self._stop_file = relay._bridge_dir / "stop"
         self._last_stop = self._stop()
         self._deadline = native_policy_hook.policy_hook_deadline(bridge.APPROVAL_HOOK_TIMEOUT_S)
@@ -178,23 +195,28 @@ class _Wait:
         """Return the result of *future*, or ``None`` after *pause_s*."""
         pause_ends = None if pause_s is None else time.monotonic() + pause_s
         started = time.time()
-        with selectors.DefaultSelector() as monitor:
-            monitor.register(self._connection, selectors.EVENT_READ)
-            while not future.done():
-                now = time.monotonic()
-                if pause_ends is not None and now >= pause_ends:
-                    return None
-                if monitor.select(0):
-                    raise _CallerLeftError
-                if self._closed.is_set():
-                    raise _EndedError("The Omnigent session ended before this was answered.")
-                pressed = self._stop()
-                if pressed != self._last_stop or 0 <= started - pressed < _STOP_REACH_S:
-                    raise _EndedError("The user stopped this turn.")
-                if now >= self._deadline:
-                    raise _EndedError("Nobody answered in time.")
-                concurrent.futures.wait((future,), timeout=_POLL_S)
+        while not future.done():
+            now = time.monotonic()
+            if pause_ends is not None and now >= pause_ends:
+                return None
+            if self._caller_left():
+                raise _CallerLeftError
+            if self._closed.is_set():
+                raise _EndedError("The Omnigent session ended before this was answered.")
+            pressed = self._stop()
+            if pressed != self._last_stop or 0 <= started - pressed < _STOP_REACH_S:
+                raise _EndedError("The user stopped this turn.")
+            if now >= self._deadline:
+                raise _EndedError("Nobody answered in time.")
+            concurrent.futures.wait((future,), timeout=_POLL_S)
         return future.result()
+
+
+def _readable(connection: Any) -> bool:
+    """Whether *connection* has something to read: after the request, only its end."""
+    with selectors.DefaultSelector() as monitor:
+        monitor.register(connection, selectors.EVENT_READ)
+        return bool(monitor.select(0))
 
 
 class CopilotHooks:
@@ -220,6 +242,9 @@ class CopilotHooks:
         self._ran: _Calls[str] = _Calls(bridge.APPROVAL_HOOK_TIMEOUT_S)
         self._plugin: dict[Path, bytes] = {}
         self._plugin_lock = threading.Lock()
+        #: What the person chose, from the server; ``None`` for a session without a choice.
+        self.modes: Modes | None = None
+        self._leftovers = LeftoverQuestions(relay, self._ask_leftover, self._tell_person)
 
     def write_plugin(self, files: dict[Path, bytes]) -> None:
         """Write the plugin that sends Copilot's hooks here."""
@@ -234,7 +259,7 @@ class CopilotHooks:
 
     def answer(self, event: str, payload: dict[str, Any], connection: Any) -> dict[str, Any]:
         """Return Copilot's answer to one hook *event*; ``{}`` lets Copilot decide."""
-        wait = _Wait(self.relay, connection)
+        wait = _Wait(self.relay, functools.partial(_readable, connection))
         try:
             try:
                 self._keep_plugin()
@@ -293,10 +318,14 @@ class CopilotHooks:
                 "A policy changed the arguments of this call, but Copilot would run the original "
                 "ones."
             )
-        if tool == ASK_USER_TOOL:
+        # In autopilot Copilot answers its own question: it tells the model to decide alone.
+        if tool == ASK_USER_TOOL and not self._in_autopilot(payload):
             return ask_person(
                 arguments, lambda body: self._ask("/hooks/native-permission-request", body, wait)
             )
+        is_plan = tool == EXIT_PLAN_TOOL and self.modes is not None
+        if is_plan and (refusal := self._plan_refusal(arguments, wait)):
+            return _deny(refusal)
         # Last, because a repository file can appear while a person reads the card.
         cwd = payload.get("cwd")
         if not isinstance(cwd, str) or not cwd:
@@ -308,6 +337,9 @@ class CopilotHooks:
         # Only the server can put a policy's changed arguments in place of the original ones.
         if is_own and own not in _CHECKED_AGAIN and verdict.get("data") is None:
             self._checked.add(own, arguments)
+        if is_plan:
+            self._leftovers.accept_plan(_events_file(payload), str(payload.get("toolCallId")))
+            return {"modifiedArgs": interactive_plan(arguments)}
         # Not ``allow``: that would also silence the question Copilot asks by itself.
         return {}
 
@@ -348,23 +380,97 @@ class CopilotHooks:
         return verdict
 
     def _permission(self, payload: dict[str, Any], wait: _Wait) -> dict[str, Any]:
-        """Answer the question Copilot is about to ask in the terminal."""
+        """Answer the question Copilot is about to ask, or in allow-all to skip.
+
+        An empty answer lets it run the call in the looser modes, so without a person's answer
+        this is a denial, whatever the mode.
+        """
         body = permission_request_body(payload)
         if body is None:
             return {"behavior": "deny", "message": "Copilot's question could not be read."}
         if self._approved.take(lambda name, args: same_call(name, args, payload)):
             return dict(_ALLOW)
+        if self._left_to_copilot(payload):
+            return {}
         own = self._checked.take(lambda name, args: same_call(_OWN_PREFIX + name, args, payload))
         answer = copilot_decision(self._ask("/hooks/permission-request", body, wait))
+        if not answer:
+            raise _EndedError(_NOT_APPROVED)
         if own and answer == _ALLOW:
             # The person's answer took longer than the verdict was remembered.
             self._checked.add(*own)
         return answer
 
+    def _left_to_copilot(self, payload: dict[str, Any]) -> bool:
+        if self.modes is None or self.modes.permission == "manual":
+            return False
+        events_file = _events_file(payload)
+        recorded = recorded_modes(events_file)
+        if not left_to_copilot(self.modes, recorded):
+            return False
+        if recorded.permission == "assisted":
+            self._leftovers.expect(events_file)
+        return True
+
+    def _in_autopilot(self, payload: dict[str, Any]) -> bool:
+        return (
+            self.modes is not None
+            and self.modes.execution == "autopilot"
+            and recorded_modes(_events_file(payload)).execution == "autopilot"
+        )
+
+    def _plan_refusal(self, arguments: dict[str, Any], wait: _Wait) -> str | None:
+        """Ask a person to approve the finished plan; return what to tell the agent if not."""
+        body = {
+            "elicitation_id": f"elicit_copilot_plan_{secrets.token_hex(16)}",
+            "agent": "GitHub Copilot",
+            "operation_type": "plan",
+            "message": "GitHub Copilot finished its plan. Approve it to have it carried out.",
+            "content_preview": str(arguments.get("summary") or ""),
+            "policy_name": "copilot_native_plan",
+        }
+        result = self._ask("/hooks/native-permission-request", body, wait)
+        if result is None:
+            return _PLAN_UNANSWERED
+        return None if result.get("action") == "accept" else _PLAN_REFUSED
+
+    def _ask_leftover(
+        self, request: dict[str, Any], gone: Callable[[], bool]
+    ) -> tuple[bool, str | None]:
+        """Show the card of a question that is already in the terminal."""
+        body = permission_request_body(request)
+        assert body is not None
+        try:
+            verdict = self._ask("/hooks/permission-request", body, _Wait(self.relay, gone))
+        except _CallerLeftError:
+            return False, None
+        except _EndedError as exc:
+            return False, str(exc)
+        answer = copilot_decision(verdict)
+        return answer == _ALLOW, None if answer else "Nobody answered the approval request."
+
+    def _tell_person(self, message: str) -> None:
+        """Write a notice into the chat: the turn that ends here has no answer to say it."""
+        item = {"source": "execution", "code": "approval_unanswered", "message": message}
+        event = {
+            "type": "external_conversation_item",
+            "data": {
+                "item_type": "error",
+                "item_data": item,
+                "response_id": f"copilot:{secrets.token_hex(16)}",
+            },
+        }
+        sent = asyncio.run_coroutine_threadsafe(
+            self._client.post(f"{self._url}/events", json=event), self._loop
+        )
+        sent.result(timeout=_TELL_S).raise_for_status()
+
     def _ask(self, route: str, body: dict[str, Any], wait: _Wait) -> dict[str, Any] | None:
         """Show a card and return its answer, ``None`` when nobody could be asked."""
+        # The card stays open while the server is away; the repeated request joins it by its id.
+        budget = native_policy_hook._EVALUATE_POLICY_RETRY_BUDGET_S
         try:
-            return _json_object(self._post(route, body, wait, 0.0))
+            return _json_object(self._post(route, body, wait, budget))
         except _NoVerdictError as exc:
             _logger.warning("copilot question not shown in the web: %s", exc)
             return None
@@ -429,6 +535,11 @@ def _keep_file(path: Path, content: bytes) -> None:
 def _move_aside(path: Path, bridge_dir: Path) -> None:
     """Free the name *path* without following a link or deleting what is there."""
     os.replace(path, bridge_dir / f"replaced-{secrets.token_hex(8)}")
+
+
+def _events_file(payload: dict[str, Any]) -> Path:
+    """Return the log of the Copilot session that asks; ``/clear`` starts another one."""
+    return bridge.copilot_events_file(str(payload.get("sessionId")))
 
 
 def _deny(reason: str) -> dict[str, Any]:

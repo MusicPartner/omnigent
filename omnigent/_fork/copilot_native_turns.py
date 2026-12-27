@@ -236,9 +236,9 @@ def _run_turn(original: Callable[..., Any], module: Any) -> Callable[..., Any]:
     import asyncio
 
     from omnigent.harnesses.cursor_native.bridge import clear_fork_preamble, read_fork_preamble
+    from omnigent.inner.executor import InjectionDeliveryAmbiguous
 
-    @functools.wraps(original)
-    async def run_turn(
+    async def deliver(
         self: Any, messages: list[Any], tools: list[Any], system_prompt: str, config: Any = None
     ) -> AsyncIterator[Any]:
         bridge_dir = self._bridge_dir
@@ -279,11 +279,21 @@ def _run_turn(original: Callable[..., Any], module: Any) -> Callable[..., Any]:
                 events = [
                     event async for event in original(turn, messages, tools, system_prompt, config)
                 ]
-                _stop_before_wait.pop(bridge_dir, None)
                 if framed is not None and isinstance(events[-1], module.TurnComplete):
                     clear_fork_preamble(bridge_dir)
         for event in events:
             yield event
+
+    @functools.wraps(original)
+    async def run_turn(self: Any, *args: Any, **options: Any) -> AsyncIterator[Any]:
+        try:
+            async for event in deliver(self, *args, **options):
+                yield event
+        except InjectionDeliveryAmbiguous as error:
+            yield module.ExecutorError(message=str(error))
+        finally:
+            # Left by a message that was not typed, it would make an old Stop end the next one.
+            _stop_before_wait.pop(self._bridge_dir, None)
 
     return run_turn
 

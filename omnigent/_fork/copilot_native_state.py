@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import functools
 import json
+import secrets
 from collections import deque
 from collections.abc import Awaitable, Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
@@ -218,6 +219,11 @@ def _without_mark(action: _ForwardAction) -> _ForwardAction:
     return action
 
 
+# By recording, the turn a running mirror read last; empty when it has ended.
+_open_turns: dict[Path, str] = {}
+_MIRROR_CATCHES_UP_S = 1.0
+
+
 def wrap_read_new_forward_events(original: Callable[..., Any], module: Any) -> Callable[..., Any]:
     """Read from behind the last posted record, and report turns instead of model calls."""
     # Per recording, the turn at the offsets the caller can ask for next: the new one, or
@@ -263,6 +269,7 @@ def wrap_read_new_forward_events(original: Callable[..., Any], module: Any) -> C
         post = [action for action in post if action.uuid not in seen]
         # A replaced turn can have the old one's size. Posting it can fail, so *before* wins.
         known[events_file] = {end: turn, offset: before} if post else {offset: before, end: turn}
+        _open_turns[events_file] = turn.response_id
         return post, end, text
 
     return read
@@ -327,6 +334,44 @@ def _posted_before(module: Any, events_file: Path) -> _ForwardState:
     return state
 
 
+async def _tell_the_end(
+    module: Any, connection: Mapping[str, Any], events_file: Path, message: str
+) -> None:
+    """Show in the chat why Copilot was ended, and fail the turn that was open.
+
+    :param connection: What the mirror was started with.
+    """
+    import asyncio
+
+    from omnigent.cli_auth import open_server_client
+
+    # The mirror first posts what Copilot wrote last.
+    await asyncio.sleep(_MIRROR_CATCHES_UP_S)
+    turn = _open_turns.get(events_file)
+    # The web shows one card for an item and a status that have all of this in common.
+    item = module._MirrorItem(
+        uuid=secrets.token_hex(16),
+        item_type="error",
+        item_data={"source": "execution", "code": "native_turn_error", "message": message},
+        response_id=turn or f"copilot:{secrets.token_hex(16)}",
+    )
+    async with open_server_client(
+        connection["base_url"],
+        headers=connection["headers"],
+        auth=connection.get("auth"),
+        timeout=module._POST_TIMEOUT_S,
+    ) as client:
+        await module._post_conversation_item(
+            client, session_id=connection["session_id"], item=item
+        )
+        if turn:
+            await module._post_external_session_status(
+                client,
+                session_id=connection["session_id"],
+                terminal=module._TerminalStatus(item.uuid, "failed", message, turn),
+            )
+
+
 def wrap_forward_copilot_events_to_session(
     original: Callable[..., Awaitable[None]], module: Any
 ) -> Callable[..., Awaitable[None]]:
@@ -340,10 +385,22 @@ def wrap_forward_copilot_events_to_session(
     async def forward(*, bridge_dir: Path, events_file: Path, **rest: Any) -> None:
         import asyncio
 
+        from omnigent._fork.copilot_native_hook_watch import keep_policies
+
         if not (bridge_dir / module._STATE_FILE).exists():
             state = await asyncio.to_thread(_posted_before, module, events_file)
             module._write_state(bridge_dir, state)
-        await original(bridge_dir=bridge_dir, events_file=events_file, **rest)
+        watch = asyncio.create_task(
+            keep_policies(
+                bridge_dir,
+                events_file.parent,
+                functools.partial(_tell_the_end, module, rest, events_file),
+            )
+        )
+        try:
+            await original(bridge_dir=bridge_dir, events_file=events_file, **rest)
+        finally:
+            watch.cancel()
 
     return forward
 

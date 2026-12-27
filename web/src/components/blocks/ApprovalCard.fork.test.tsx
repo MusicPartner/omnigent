@@ -160,7 +160,7 @@ describe("ApprovalCard — a preview the server cut", () => {
 });
 
 describe("ApprovalCard — Copilot's questions", () => {
-  it("names Copilot in the title", () => {
+  it("names GitHub Copilot in the title", () => {
     render(
       <ApprovalCard
         {...props}

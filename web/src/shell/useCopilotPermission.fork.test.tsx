@@ -1,10 +1,37 @@
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render as renderPlain, screen } from "@testing-library/react";
+import type { ReactElement } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ComposerPermissionPicker } from "@/components/composer/ComposerControls";
 import { FALLBACK_SERVER_INFO, type ServerInfo } from "@/lib/capabilities";
+import { authenticatedFetch } from "@/lib/identity";
 import { useCopilotPermission } from "./useCopilotPermission";
 
+vi.mock("@/lib/identity", () => ({ authenticatedFetch: vi.fn() }));
+
 const enabled = { ...FALLBACK_SERVER_INFO, features: { unattended_sessions: true } };
+const MODES = {
+  permission_modes: ["manual", "assisted", "allow-all"],
+  execution_modes: ["agent", "plan", "autopilot"],
+};
+
+/** Answer `/v1/harnesses` with these capabilities for each harness. */
+function declare(capabilities: Record<string, object>) {
+  const data = Object.entries(capabilities).map(([id, row]) => ({ id, capabilities: row }));
+  vi.mocked(authenticatedFetch).mockImplementation(async () => Response.json({ data }));
+}
+
+function render(ui: ReactElement) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return renderPlain(ui, {
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    ),
+  });
+}
+
+// An older server, which declares nothing.
+beforeEach(() => declare({}));
 
 function Picker({ harness, info = enabled }: { harness: string; info?: ServerInfo | "loading" }) {
   const permission = useCopilotPermission(info, harness);
@@ -64,6 +91,49 @@ describe("Session launch permissions", () => {
       });
       fireEvent.click(screen.getByRole("menuitemradio", { name: "Agent" }));
       expect(screen.getByRole("status").textContent).toBe('{"permission_mode":"allow-all"}');
+    },
+  );
+
+  it("offers the terminal the same choices and default once the server declares them", async () => {
+    declare({ copilot: MODES, "copilot-native": MODES });
+    render(<Picker harness="copilot-native" />);
+    const permission = await screen.findByRole("button", { name: COPILOT_PICKER.button });
+    // An untouched picker is manual.
+    expect(screen.getByRole("status").textContent).toBe('{"permission_mode":"manual"}');
+    fireEvent.pointerDown(permission, { button: 0 });
+    expect(screen.getAllByRole("menuitemradio").map((item) => item.textContent)).toEqual([
+      "Manual",
+      "Assisted",
+      "Allow all",
+    ]);
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Allow all" }));
+    fireEvent.pointerDown(screen.getByRole("button", { name: "Execution mode: Agent" }), {
+      button: 0,
+    });
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Plan" }));
+    expect(screen.getByRole("status").textContent).toBe(
+      '{"permission_mode":"allow-all","execution_mode":"plan"}',
+    );
+  });
+
+  it("offers only the modes the server declares", async () => {
+    declare({ "copilot-native": { permission_modes: ["manual"], execution_modes: ["agent"] } });
+    render(<Picker harness="copilot-native" />);
+    fireEvent.pointerDown(await screen.findByRole("button", { name: COPILOT_PICKER.button }), {
+      button: 0,
+    });
+    expect(screen.getAllByRole("menuitemradio")).toHaveLength(1);
+  });
+
+  it.each<Record<string, object>>([{}, { "copilot-native": { elicitation: "hook" } }])(
+    "offers the terminal nothing when the server declares %j",
+    async (capabilities) => {
+      declare(capabilities);
+      render(<Picker harness="copilot-native" />);
+      await vi.waitFor(() => expect(authenticatedFetch).toHaveBeenCalled());
+      await Promise.resolve();
+      expect(screen.queryByRole("button")).toBeNull();
+      expect(screen.getByRole("status").textContent).toBe("{}");
     },
   );
 

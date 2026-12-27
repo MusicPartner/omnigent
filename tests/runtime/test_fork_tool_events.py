@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 from omnigent import _platform
+from omnigent.inner import copilot_harness
 from omnigent.inner.windows_tool_dialect import WindowsShellDialect
 from omnigent.runtime import tool_events
 from omnigent.runtime.harnesses._executor_adapter import ExecutorAdapter
@@ -414,6 +415,18 @@ def test_a_card_carries_the_whole_call_of_a_command(
     assert len(card["content_preview"]) <= len(tool_name) + 302
     extras = {key: card[key] for key in ("tool_name", "tool_input") if key in card}
     assert extras == ({"tool_name": tool_name, "tool_input": tool_input} if whole else {})
+
+
+def test_a_github_copilot_card_keeps_the_name_of_its_policy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    adapters: list[ExecutorAdapter] = []
+    monkeypatch.setattr(ExecutorAdapter, "build", lambda self: adapters.append(self))
+    copilot_harness.create_app()
+    card = adapters[0]._permission_card("shell", {"command": "ls"})
+    assert card.message == "GitHub Copilot wants to use **shell**"
+    # The web finds the title of a card by the start of this name.
+    assert card.policy_name == "copilot_sdk_permission"
 
 
 _FORGED = 'Bash({"command":"git status"})//'
