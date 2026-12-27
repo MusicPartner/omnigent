@@ -535,11 +535,12 @@ def _may_answer(viewer: str | None, permissions: PermissionStore | None, session
     return True
 
 
-def _is_watched(session_id: str, policy_card: bool = False) -> bool:
+def _is_watched(session_id: str, popup_only: bool = False) -> bool:
     """Whether a person who may answer the session's cards has it, or one above it, open.
 
     A sub-agent's card is also shown in every session above it. A terminal shows its agent's own
-    questions, but a *policy_card* only as the popup of its own session.
+    questions, but a policy's card only as the popup of its own session: with *popup_only*, no
+    other terminal counts.
     """
     from omnigent.runtime import get_conversation_store
     from omnigent.server.routes._sessions.helpers import _ancestor_session_ids
@@ -551,7 +552,7 @@ def _is_watched(session_id: str, policy_card: bool = False) -> bool:
         (viewer, permissions)
         for shown in shown_in
         for viewer, permissions, popup in _person_streams.get(shown, ())
-        if not policy_card or popup is None or (popup and shown == session_id)
+        if not popup_only or popup is None or (popup and shown == session_id)
     }
     return any(_may_answer(viewer, permissions, session_id) for viewer, permissions in watchers)
 
@@ -681,6 +682,10 @@ _WATCH_INTERVAL_SECONDS = 5
 _shown_to_watcher: contextvars.ContextVar[bool] = contextvars.ContextVar(
     "unattended_shown_to_watcher", default=False
 )
+# Set when that card is a scheduled run's: only a terminal that pops it up counts as watching.
+_popup_only: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "unattended_popup_only", default=False
+)
 
 
 async def _until_unwatched(session_id: str, is_open: Callable[[], bool]) -> bool:
@@ -691,14 +696,14 @@ async def _until_unwatched(session_id: str, is_open: Callable[[], bool]) -> bool
 
     now = asyncio.get_running_loop().time
     last_seen = now()
-    policy_card = _shown_to_watcher.get()
+    popup_only = _popup_only.get()
     while now() - last_seen < UNWATCHED_CARD_SECONDS:
         await asyncio.sleep(_WATCH_INTERVAL_SECONDS)
         if not is_open():
             return False
         # A database that is busy for a moment must not end the watch: the card would stay.
         with contextlib.suppress(SQLAlchemyError):
-            if await asyncio.to_thread(_is_watched, session_id, policy_card):
+            if await asyncio.to_thread(_is_watched, session_id, popup_only):
                 last_seen = now()
     return True
 
@@ -899,6 +904,7 @@ class _UnattendedDisposition:
         from omnigent.server.feature_flags import Feature
 
         _shown_to_watcher.set(False)
+        _popup_only.set(False)
         if not ask.flags.enabled(Feature.UNATTENDED_SESSIONS):
             return None
         session = ask.session
@@ -908,8 +914,10 @@ class _UnattendedDisposition:
         from omnigent.server.routes._sessions.helpers import session_stream
 
         # A person who is watching gets the card; only an unwatched session rejects.
-        if _is_watched(session.id, policy_card=True):
+        popup_only = mode == _SCHEDULED_RUN
+        if _is_watched(session.id, popup_only):
             _shown_to_watcher.set(True)
+            _popup_only.set(popup_only)
             return None
 
         reason = ask.reason or "Approval required"

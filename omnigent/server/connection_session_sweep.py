@@ -330,6 +330,31 @@ async def _end_runner(conversation: Conversation, host_registry: Any) -> bool:
     )
 
 
+async def runner_rests(conversation: Conversation, conversation_store: Any) -> bool:
+    """Whether *conversation* and its sub-agents in the same runner have no turn in progress.
+
+    A root reads idle while a sub-agent in its runner still works.
+    """
+    from omnigent.server.routes._sessions.common import _session_status_cache
+
+    bound = (
+        await asyncio.to_thread(
+            conversation_store.list_conversations_by_runner_id,
+            conversation.runner_id,
+            label_keys=(),
+        )
+        if conversation.runner_id
+        else []
+    )
+    tree = [
+        each for each in bound if each.root_conversation_id == conversation.root_conversation_id
+    ]
+    return all(
+        _session_status_cache.get(each.id, each.live_status) in RESTING_STATUSES
+        for each in (conversation, *tree)
+    )
+
+
 async def replace_at_next_turn(conversation: Conversation, conversation_store: Any) -> None:
     """Mark the runner behind *conversation*, so the next turn starts a new one.
 
@@ -469,7 +494,7 @@ async def apply_connection_change(
                 conversation = current
             if not stop and change in _DROPPED:
                 await asyncio.to_thread(_clear_routing, conversation_store, conversation, change)
-            if not stop and conversation.live_status not in RESTING_STATUSES:
+            if not stop and not await runner_rests(conversation, conversation_store):
                 await replace_at_next_turn(conversation, conversation_store)
                 kept += 1
                 continue

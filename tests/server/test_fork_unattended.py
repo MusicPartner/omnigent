@@ -1583,6 +1583,36 @@ def test_a_terminal_without_a_popup_does_not_watch_a_policys_card(
     assert unattended._is_watched(child.id) is sees_question
 
 
+@pytest.mark.parametrize("scheduled", [False, True], ids=["assisted", "scheduled-run"])
+async def test_only_a_scheduled_runs_card_expires_at_a_terminal_without_a_popup(
+    runtime_init: None, monkeypatch: pytest.MonkeyPatch, scheduled: bool
+) -> None:
+    """A person who started the session is at its terminal: the card waits for them."""
+    from omnigent.runtime import get_conversation_store
+
+    labels = {unattended.LABEL: "copilot-native", unattended.MODE: unattended.REVIEW_MODES[1]}
+    if scheduled:
+        labels = {SCHEDULED_TASK_RUN_LABEL_KEY: "run_1"}
+    session = get_conversation_store().create_conversation(labels=labels)
+    monkeypatch.setattr(unattended, "_WATCH_INTERVAL_SECONDS", 0)
+    monkeypatch.setattr(unattended, "UNWATCHED_CARD_SECONDS", 0.05)
+    popupless = {session.id: [(None, None, False)]}
+    monkeypatch.setattr(unattended, "_person_streams", popupless)
+    assert contextvars.copy_context().run(_refused, session) is scheduled
+
+    # A card shown in a browser that is then closed, the terminal still attached.
+    monkeypatch.setattr(unattended, "_person_streams", {session.id: [PERSON]})
+    context = contextvars.copy_context()
+    assert not context.run(_refused, session)
+    monkeypatch.setattr(unattended, "_person_streams", popupless)
+    checks = iter(range(200))
+    expired = await asyncio.create_task(
+        unattended._until_unwatched(session.id, lambda: next(checks, None) is not None),
+        context=context,
+    )
+    assert expired is scheduled
+
+
 @pytest.mark.parametrize("phase", ["tool_call", "request", "llm_request"])
 async def test_a_policys_own_question_is_never_answered_as_the_terminals(
     policy_app: FastAPI, monkeypatch: pytest.MonkeyPatch, phase: str
