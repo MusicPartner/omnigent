@@ -10,7 +10,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
+import { ForkLoadFailed } from "@/components/ForkLoadFailed";
 import { useConnectionsEnabled, useManagedConnections } from "@/hooks/useConnections";
 import {
   CONNECTION_FAMILIES,
@@ -24,41 +26,29 @@ import {
   type ProjectConnectionDraft,
   readProjectConnection,
 } from "@/lib/connectionsForm";
+import { ToggleRow } from "./ToggleRow";
 import type { ProjectConnectionDrafts } from "./useProjectConnectionDrafts";
 
-function ConnectionModelsNote({ connectionId }: { connectionId: string }) {
+/** What sessions use of the chosen connection, and the way to it. */
+function ConnectionUseNote({
+  connection,
+  family,
+}: {
+  connection: ManagedConnection;
+  family: ConnectionFamily;
+}) {
   return (
-    <p className="text-sm">
-      Models come from the connection.{" "}
+    <p className="text-muted-foreground text-sm">
+      {connection.passthrough_families.includes(family)
+        ? "Sessions use your own sign-in. This connection's key only tells the gateway who you are."
+        : "Sessions use this connection's models and key. Their agent can read the key."}{" "}
       <a
-        className="underline"
-        href={`/settings/connections#connection-${encodeURIComponent(connectionId)}`}
+        className="text-foreground underline"
+        href={`/settings/connections#connection-${encodeURIComponent(connection.id)}`}
       >
         View connection
       </a>
     </p>
-  );
-}
-
-function ToggleRow({
-  label,
-  hint,
-  checked,
-  onChange,
-}: {
-  label: string;
-  hint: string;
-  checked: boolean;
-  onChange: (checked: boolean) => void;
-}) {
-  return (
-    <label className="flex items-center justify-between gap-4">
-      <span className="flex flex-col">
-        <span className="font-medium text-ui">{label}</span>
-        <span className="text-muted-foreground text-sm">{hint}</span>
-      </span>
-      <Switch aria-label={label} checked={checked} onCheckedChange={onChange} />
-    </label>
   );
 }
 
@@ -72,7 +62,7 @@ function FamilyConnection({
 }: {
   family: ConnectionFamily;
   config: object | undefined;
-  /** Managed connections the viewer can bind; `null` when the server offers none. */
+  /** The loaded connections the viewer can choose; `null` when the server offers none. */
   managed: ManagedConnection[] | null;
   draft: ProjectConnectionDraft;
   problem: string | null;
@@ -82,8 +72,13 @@ function FamilyConnection({
   const label = FAMILY_LABELS[family];
   const hostBinding = stored?.source === "harness-native";
   const options = (managed ?? []).filter((c) => c.harnesses.includes(family));
-  const boundConnection = (managed ?? []).find((c) => c.id === stored?.connectionId);
-  const boundMissing = stored?.connectionId != null && boundConnection === undefined;
+  const chosen = options.find((c) => c.id === draft.connectionId);
+  // The stored connection was deleted, isn't shared with the viewer or no longer allows the harness.
+  const lostId =
+    stored?.connectionId && !options.some((c) => c.id === stored.connectionId)
+      ? stored.connectionId
+      : null;
+  const lost = lostId !== null && draft.connectionId === lostId;
 
   return (
     <div
@@ -92,16 +87,13 @@ function FamilyConnection({
     >
       <div className="flex items-center justify-between gap-2">
         <span className="font-medium text-ui">{label}</span>
-        <Badge variant="secondary" data-testid={`project-connection-${family}-current`}>
-          {stored === null
-            ? "No connection"
-            : hostBinding
-              ? "No longer supported"
-              : `Uses: ${boundConnection?.name ?? (managed === null ? "a model connection" : "an unavailable connection")}`}
-        </Badge>
+        {draft.choice !== "managed" && (
+          <Badge variant="secondary" data-testid={`project-connection-${family}-current`}>
+            {draft.choice === "none" ? "No connection" : "No longer supported"}
+          </Badge>
+        )}
       </div>
 
-      {stored?.connectionId && <ConnectionModelsNote connectionId={stored.connectionId} />}
       <Select
         value={draft.choice}
         onValueChange={(v) => set({ choice: v as ProjectConnectionChoice })}
@@ -111,10 +103,10 @@ function FamilyConnection({
         </SelectTrigger>
         <SelectContent>
           <SelectItem value="none">None</SelectItem>
-          {hostBinding && (
-            <SelectItem value="native">Harness configuration (no longer supported)</SelectItem>
+          {hostBinding && <SelectItem value="native">Harness configuration</SelectItem>}
+          {(managed !== null || draft.choice === "managed") && (
+            <SelectItem value="managed">Model connection</SelectItem>
           )}
-          {managed !== null && <SelectItem value="managed">Model connection</SelectItem>}
         </SelectContent>
       </Select>
 
@@ -126,7 +118,6 @@ function FamilyConnection({
 
       {draft.choice === "native" && (
         <p className="text-muted-foreground text-sm">
-          Harness configuration is no longer supported.{" "}
           {stored?.enforce
             ? `New ${label} sessions can't start.`
             : `New ${label} sessions use the sign-in of their host.`}{" "}
@@ -149,19 +140,28 @@ function FamilyConnection({
                   {c.name} ({c.scope})
                 </SelectItem>
               ))}
-              {boundMissing && stored?.connectionId && (
-                <SelectItem value={stored.connectionId}>Unavailable connection</SelectItem>
+              {lostId !== null && (
+                <SelectItem value={lostId}>
+                  {managed?.find((c) => c.id === lostId)?.name ?? "Unavailable connection"}
+                </SelectItem>
               )}
             </SelectContent>
           </Select>
-          {options.length === 0 && (
+          {managed === null ? (
             <p className="text-muted-foreground text-sm">
-              No model connection allows {label}. Create one in Settings › Model connections.
+              Model connections are not set up on this server. Ask your administrator.
             </p>
+          ) : (
+            (lost || options.length === 0) && (
+              <p className="text-muted-foreground text-sm">
+                {lost && `This connection can't be used for ${label} any more. `}
+                {options.length > 0
+                  ? "Choose another."
+                  : `No model connection allows ${label}. Create one in Settings › Model connections.`}
+              </p>
+            )
           )}
-          <p className="text-muted-foreground text-sm">
-            Sessions use the connection&apos;s models and key. Their agent can read the key.
-          </p>
+          {chosen && <ConnectionUseNote connection={chosen} family={family} />}
         </>
       )}
 
@@ -169,12 +169,16 @@ function FamilyConnection({
         <ToggleRow
           label="Require this connection"
           hint="New sessions don't start if this connection can't be used. Sessions that started without it stop at their next message or restart; start new ones."
-          checked={draft.enforce}
-          onChange={(enforce) => set({ enforce })}
-        />
+        >
+          <Switch
+            aria-label="Require this connection"
+            checked={draft.enforce}
+            onCheckedChange={(enforce) => set({ enforce })}
+          />
+        </ToggleRow>
       )}
 
-      {problem && <p className="text-muted-foreground text-sm">{problem}</p>}
+      {problem && options.length > 0 && <p className="text-muted-foreground text-sm">{problem}</p>}
     </div>
   );
 }
@@ -191,28 +195,44 @@ export function ProjectConnectionsSection({
   state: ProjectConnectionDrafts;
 }) {
   const enabled = useConnectionsEnabled();
-  const { data: managed } = useManagedConnections(enabled && projectId !== null);
+  const query = useManagedConnections(enabled && projectId !== null);
+  const managed = query.data;
   if (!enabled || projectId === null) return null;
   return (
     <section className="flex flex-col gap-3" data-testid="project-connections">
       <div className="flex flex-col">
         <h3 className="font-medium text-ui">Model connections</h3>
         <span className="text-muted-foreground text-sm">
-          Where this project's sessions get their model access, per harness. Saved with the dialog's
-          Save.
+          Where this project's sessions get their model access, per harness.
         </span>
       </div>
-      {CONNECTION_FAMILIES.map((family) => (
-        <FamilyConnection
-          key={family}
-          family={family}
-          config={config}
-          managed={managed === undefined ? null : managed}
-          draft={state.drafts[family]}
-          problem={state.problems[family]}
-          set={(patch) => state.setDraft(family, patch)}
-        />
-      ))}
+      {managed !== undefined ? (
+        CONNECTION_FAMILIES.map((family) => (
+          <FamilyConnection
+            key={family}
+            family={family}
+            config={config}
+            managed={managed}
+            draft={state.drafts[family]}
+            problem={state.problems[family]}
+            set={(patch) => state.setDraft(family, patch)}
+          />
+        ))
+      ) : query.isError ? (
+        <ForkLoadFailed what="model connections">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            loading={query.isFetching}
+            onClick={() => void query.refetch()}
+          >
+            Try again
+          </Button>
+        </ForkLoadFailed>
+      ) : (
+        <p className="text-muted-foreground text-sm">Loading connections…</p>
+      )}
     </section>
   );
 }

@@ -112,6 +112,8 @@ export const CENTRAL_SETTINGS_ENTRY = settingsEntry({
   description:
     "Set once for every host and agent. Hosts that cannot apply a setting are listed on its row.",
   keywords: ["enforce", "policy", "hosts", "server"],
+  parts: { retry: "Try again" },
+  presence: { retry: { states: ["loading failed"] } },
   available: whileOn("centralSettings"),
 });
 
@@ -281,6 +283,7 @@ export const MODEL_CONNECTIONS_ENTRY = settingsEntry({
   ],
   parts: {
     new: "New connection",
+    retry: "Try again",
     name: "Name",
     backend: "Backend",
     url: "Gateway URL",
@@ -367,6 +370,7 @@ export const MODEL_CONNECTIONS_ENTRY = settingsEntry({
     save: "new",
   },
   presence: {
+    retry: { states: ["loading failed"] },
     name: FORM,
     backend: FORM,
     url: FORM,

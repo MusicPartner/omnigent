@@ -107,58 +107,54 @@ afterEach(cleanup);
 describe("CentralSettingHostSummary with no hosts", () => {
   it("says no host is connected and loads nothing", () => {
     render(<CentralSettingHostSummary entry={ENTRY} setting={settingWithHosts(0, 0)} />);
-    expect(screen.getByText("No hosts connected.")).toBeVisible();
+    expect(screen.getByText(/^No hosts connected/)).toBeVisible();
     expect(lastOptions()).toEqual({ enabled: false });
   });
 });
 
 describe("CentralSettingHostSummary with one to five hosts", () => {
-  it("names the one applying host inline", () => {
-    mockPage(page({ total: 1, hosts: [host("h9", "only-host", "applies")] }));
-    render(<CentralSettingHostSummary entry={ENTRY} setting={settingWithHosts(1, 0)} />);
-    expect(screen.getByText("Applies on only-host")).toBeVisible();
-    expect(screen.queryByRole("button", { name: /Show all/ })).toBeNull();
-  });
+  it.each(["now", "new_sessions"] as const)(
+    "says on one line where the setting applies and when (%s)",
+    (applies) => {
+      const one = { ...settingWithHosts(1, 0), applies };
+      render(<CentralSettingHostSummary entry={ENTRY} setting={one} />);
+      const line = screen.getByText(/^Applies on 1 host · takes effect/);
+      expect(line).toHaveTextContent(
+        applies === "now" ? "at once" : "when a session starts or is resumed",
+      );
+      expect(screen.queryByRole("button", { name: /Show all/ })).toBeNull();
+      expect(lastOptions()).toEqual({ enabled: false });
+    },
+  );
 
-  it("names the applying hosts and lists the one that cannot apply, grouped by reason", () => {
+  it("counts the hosts and names the one that cannot apply, with the reason", () => {
     mockPage(
       page({
-        total: 4,
-        hosts: [
-          host("a", "host-a", "applies"),
-          host("b", "host-b", "applies"),
-          host("c", "host-c", "applies"),
-          host("d", "dev-laptop", "unsupported", "the setting needs the flag on the host."),
-        ],
+        total: 1,
+        hosts: [host("d", "dev-laptop", "unsupported", "the setting needs the flag on the host.")],
       }),
     );
     render(<CentralSettingHostSummary entry={ENTRY} setting={settingWithHosts(4, 1)} />);
     expect(lastOptions()).toEqual({ enabled: true });
     expect(lastQuery()).toEqual({
       name: "outbound_privacy",
-      status: "all",
+      status: "unsupported",
       query: "",
       offset: 0,
-      limit: 5,
+      limit: 50,
     });
-    expect(screen.getByText("Applies on host-a, host-b, host-c")).toBeVisible();
+    expect(screen.getByText(/^Applies on 3 of 4 hosts · 1 cannot apply/)).toBeVisible();
     expect(screen.getByRole("listitem")).toHaveTextContent(
       "dev-laptop: The setting needs the flag on the host",
     );
     expect(screen.queryByRole("button", { name: /Show all/ })).toBeNull();
-  });
-
-  it("shows the count until the names arrive", () => {
-    mockPage(undefined);
-    render(<CentralSettingHostSummary entry={ENTRY} setting={settingWithHosts(3, 0)} />);
-    expect(screen.getByText("Applies on all 3 hosts")).toBeVisible();
   });
 });
 
 describe("CentralSettingHostSummary with many hosts", () => {
   it("shows the counts, the unsupported hosts grouped by reason, and a Show all button", () => {
     render(<CentralSettingHostSummary entry={ENTRY} setting={setting} />);
-    expect(screen.getByText("Applies on 98 of 100 hosts · 2 cannot apply")).toBeVisible();
+    expect(screen.getByText(/^Applies on 98 of 100 hosts · 2 cannot apply/)).toBeVisible();
     expect(lastOptions()).toEqual({ enabled: true });
     expect(lastQuery()).toEqual({
       name: "outbound_privacy",
@@ -313,6 +309,7 @@ describe("CentralSettingHostSummary host dialog", () => {
     mockPage(undefined, new Error("503 Service Unavailable"));
     render(<CentralSettingHostSummary entry={ENTRY} setting={setting} />);
     const dialog = openAllHosts("Show all 100 hosts");
-    expect(dialog.getByRole("alert")).toHaveTextContent("503 Service Unavailable");
+    expect(dialog.getByRole("alert")).toHaveTextContent("Couldn't load the hosts.");
+    expect(dialog.queryByText(/503/)).toBeNull();
   });
 });

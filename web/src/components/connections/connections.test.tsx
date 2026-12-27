@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -384,6 +384,26 @@ describe("ManagedConnectionsSettings", () => {
     expect(warning).toHaveClass("text-[#8f5c0a]", "dark:text-warning");
   });
 
+  it("offers to load the list again when it could not be loaded, without the server's text", async () => {
+    api.listManagedConnections.mockRejectedValueOnce(new Error("503 upstream timed out"));
+    api.listManagedConnections.mockResolvedValue([CONNECTION]);
+    renderWithClient(<ManagedConnectionsSettings />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't load model connections.");
+    expect(screen.queryByText(/503/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Team gateway")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("says beside Create why it is off, and once that models need a saved connection", async () => {
+    renderWithClient(<ManagedConnectionsSettings />);
+    fireEvent.click(await screen.findByRole("button", { name: /new connection/i }));
+    const create = screen.getByRole("button", { name: "Create connection" });
+    expect(create).toBeDisabled();
+    expect(create).toHaveAccessibleDescription(/\w/);
+    expect(screen.getAllByText(/^Save the connection to look up/)).toHaveLength(1);
+  });
+
   it("names the two keys on the form, not on the list", async () => {
     api.listManagedConnections.mockResolvedValue([{ ...CONNECTION, budget_key: "****wxyz" }]);
     renderWithClient(<ManagedConnectionsSettings />);
@@ -431,18 +451,16 @@ describe("ManagedConnectionsSettings", () => {
     });
   });
 
-  it("names the backends and explains only the one selected", async () => {
+  it("names the backends and points a gateway that has its own away from Generic", async () => {
     renderWithClient(<ManagedConnectionsSettings />);
     fireEvent.click(await screen.findByRole("button", { name: /new connection/i }));
-    expect(screen.getByTestId("mc-backend-hint")).toHaveTextContent(/^Generic works with any/);
-    expect(screen.getByTestId("mc-backend-hint")).not.toHaveTextContent(/Archestra gateway/);
+    expect(screen.getByTestId("mc-backend-hint")).toHaveTextContent(/LiteLLM or Archestra/);
 
     fireEvent.click(screen.getByRole("combobox", { name: "Backend" }));
     const names = (await screen.findAllByRole("option")).map((option) => option.textContent);
     expect(names).toEqual(["Generic", "LiteLLM", "Archestra"]);
     fireEvent.click(screen.getByRole("option", { name: "LiteLLM" }));
-    expect(screen.getByTestId("mc-backend-hint")).toHaveTextContent(/^For a LiteLLM proxy/);
-    expect(screen.getByTestId("mc-backend-hint")).not.toHaveTextContent(/Generic works/);
+    expect(screen.queryByTestId("mc-backend-hint")).toBeNull();
   });
 
   it("shows the gateway's rejection from Discover and holds Discover until a route change is saved", async () => {
@@ -459,7 +477,7 @@ describe("ManagedConnectionsSettings", () => {
       target: { value: "agent-7" },
     });
     expect(screen.getByRole("button", { name: "Discover models" })).toBeDisabled();
-    expect(screen.getAllByText(/Save first: Discover and Test use the saved/)).not.toHaveLength(0);
+    expect(screen.getAllByText(/^Save your changes to look up and test models/)).toHaveLength(1);
   });
 
   it("says when a harness has no automatic model and runs on its own default", async () => {
@@ -591,15 +609,14 @@ function SectionWithSave({ projectId, config }: { projectId: string | null; conf
   );
 }
 
-function chooseSource(family: "claude" | "codex", option: string) {
-  const block = screen.getByTestId(`project-connection-${family}`);
+async function chooseSource(family: "claude" | "codex", option: string) {
+  const block = await screen.findByTestId(`project-connection-${family}`);
   fireEvent.click(block.querySelector("[role=combobox]") as HTMLElement);
-  return screen.findByRole("option", { name: option }).then((item) => fireEvent.click(item));
+  fireEvent.click(await screen.findByRole("option", { name: option }));
 }
 
 /** Picks Managed connection for the family, then the named connection. */
 async function pickManaged(family: "claude" | "codex", label: string, connection: RegExp) {
-  await waitFor(() => expect(api.listManagedConnections).toHaveBeenCalled());
   await chooseSource(family, "Model connection");
   fireEvent.click(screen.getByRole("combobox", { name: `${label} model connection` }));
   fireEvent.click(await screen.findByRole("option", { name: connection }));
@@ -621,9 +638,9 @@ describe("ProjectConnectionsSection", () => {
     expect(screen.queryByTestId("project-connections")).toBeNull();
   });
 
-  it("shows the current binding for each family and no per-harness Save", () => {
+  it("shows the current binding for each family and no per-harness Save", async () => {
     renderWithClient(<SectionWithSave projectId="p1" config={config} />);
-    expect(screen.getByTestId("project-connection-codex-current")).toHaveTextContent(
+    expect(await screen.findByTestId("project-connection-codex-current")).toHaveTextContent(
       "No longer supported",
     );
     expect(screen.getByTestId("project-connection-claude-current")).toHaveTextContent(
@@ -633,17 +650,66 @@ describe("ProjectConnectionsSection", () => {
     expect(screen.getAllByRole("button", { name: "Save" })).toHaveLength(1);
   });
 
-  it("shows a managed binding by the connection's name", async () => {
+  const managedConfig = {
+    connections: { claude: { source: "managed", connection_id: "c1", enforce: true } },
+  };
+
+  it("shows a managed binding once, by the connection's name, with the way to it", async () => {
     api.listManagedConnections.mockResolvedValue([CONNECTION]);
-    const managedConfig = {
-      connections: { claude: { source: "managed", connection_id: "c1", enforce: true } },
-    };
     renderWithClient(<SectionWithSave projectId="p1" config={managedConfig} />);
-    await waitFor(() =>
-      expect(screen.getByTestId("project-connection-claude-current")).toHaveTextContent(
-        "Uses: Team gateway",
-      ),
+    const claude = within(await screen.findByTestId("project-connection-claude"));
+    expect(claude.getAllByText(/Team gateway/)).toHaveLength(1);
+    expect(claude.queryByTestId("project-connection-claude-current")).toBeNull();
+    expect(claude.getByText(/this connection's models and key/)).toBeInTheDocument();
+    expect(claude.getByRole("link", { name: "View connection" })).toHaveAttribute(
+      "href",
+      "/settings/connections#connection-c1",
     );
+  });
+
+  it("does not say that a harness on its own sign-in uses the connection's models", async () => {
+    api.listManagedConnections.mockResolvedValue([
+      { ...CONNECTION, passthrough_families: ["claude"] },
+    ]);
+    renderWithClient(<SectionWithSave projectId="p1" config={managedConfig} />);
+    const claude = await screen.findByTestId("project-connection-claude");
+    expect(claude).toHaveTextContent("your own sign-in");
+    expect(claude).not.toHaveTextContent("models and key");
+  });
+
+  it.each([
+    ["was deleted", []],
+    ["no longer allows the harness", [{ ...CONNECTION, harnesses: ["codex"] }]],
+  ])("says that the chosen connection can't be used when it %s", async (_, connections) => {
+    api.listManagedConnections.mockResolvedValue(connections);
+    renderWithClient(<SectionWithSave projectId="p1" config={managedConfig} />);
+    const claude = within(await screen.findByTestId("project-connection-claude"));
+    expect(claude.getByText(/can't be used for Claude any more/)).toBeInTheDocument();
+    expect(claude.queryByRole("link", { name: "View connection" })).toBeNull();
+  });
+
+  it("shows no choices while the connections load", () => {
+    api.listManagedConnections.mockReturnValue(new Promise(() => {}));
+    renderWithClient(<SectionWithSave projectId="p1" config={managedConfig} />);
+    expect(screen.getByText(/^Loading connections/)).toBeInTheDocument();
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(screen.queryByText(/No model connection allows/)).toBeNull();
+  });
+
+  it("says when the connections could not be loaded, saves none, and loads them again", async () => {
+    api.listManagedConnections.mockRejectedValueOnce(new Error("503 upstream timed out"));
+    api.listManagedConnections.mockResolvedValue([CONNECTION]);
+    renderWithClient(<SectionWithSave projectId="p1" config={managedConfig} />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't load model connections.");
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(screen.queryByText(/No model connection allows|503/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(api.setProjectConnection).not.toHaveBeenCalled();
+    expect(api.clearProjectConnection).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByTestId("project-connection-claude")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it.each([
@@ -651,10 +717,10 @@ describe("ProjectConnectionsSection", () => {
     [false, "New Codex sessions use the sign-in of their host."],
   ])(
     "explains a stored harness configuration (enforce %s) and keeps it on Save",
-    (enforce, text) => {
+    async (enforce, text) => {
       renderWithClient(<SectionWithSave projectId="p1" config={hostConfig(enforce)} />);
-      const codex = screen.getByTestId("project-connection-codex");
-      expect(codex).toHaveTextContent("Harness configuration is no longer supported.");
+      const codex = await screen.findByTestId("project-connection-codex");
+      expect(within(codex).getAllByText(/no longer supported/i)).toHaveLength(1);
       expect(codex).toHaveTextContent(text);
       expect(codex.querySelector("[role=switch]")).toBeNull();
       fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -668,7 +734,7 @@ describe("ProjectConnectionsSection", () => {
     api.setProjectConnection.mockResolvedValue({ id: "p1", name: "P", config: {} });
     renderWithClient(<SectionWithSave projectId="p1" config={config} />);
     await pickManaged("codex", "Codex", /Team gateway/);
-    await chooseSource("codex", "Harness configuration (no longer supported)");
+    await chooseSource("codex", "Harness configuration");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(api.setProjectConnection).not.toHaveBeenCalled();
 
@@ -711,10 +777,11 @@ describe("ProjectConnectionsSection", () => {
   it("blocks Save while an edited binding is incomplete", async () => {
     api.listManagedConnections.mockResolvedValue([]);
     renderWithClient(<SectionWithSave projectId="p1" config={{}} />);
-    await waitFor(() => expect(api.listManagedConnections).toHaveBeenCalled());
     await chooseSource("claude", "Model connection");
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
-    expect(screen.getByText("Pick a connection.")).toBeInTheDocument();
+    expect(screen.getByText(/No model connection allows Claude/)).toBeInTheDocument();
+    // Codex, which chose no connection, has nothing to be told.
+    expect(screen.queryByText(/No model connection allows Codex/)).toBeNull();
   });
 
   it("binds a managed connection that allows the family", async () => {
@@ -724,7 +791,6 @@ describe("ProjectConnectionsSection", () => {
     ]);
     api.setProjectConnection.mockResolvedValue({ id: "p1", name: "P", config: {} });
     renderWithClient(<SectionWithSave projectId="p1" config={{}} />);
-    await waitFor(() => expect(api.listManagedConnections).toHaveBeenCalled());
     await chooseSource("codex", "Model connection");
     fireEvent.click(screen.getByRole("combobox", { name: "Codex model connection" }));
     // Only the connection that allows Codex is offered.
@@ -744,8 +810,7 @@ describe("ProjectConnectionsSection", () => {
     api.listManagedConnections.mockResolvedValue([{ ...CONNECTION, harnesses: ["copilot"] }]);
     api.setProjectConnection.mockResolvedValue({ id: "p1", name: "P", config: {} });
     renderWithClient(<SectionWithSave projectId="p1" config={{}} />);
-    await waitFor(() => expect(api.listManagedConnections).toHaveBeenCalled());
-    expect(screen.getByTestId("project-connection-copilot-note")).toHaveTextContent(
+    expect(await screen.findByTestId("project-connection-copilot-note")).toHaveTextContent(
       /GitHub sign-in/,
     );
     const copilot = screen.getByTestId("project-connection-copilot");
@@ -768,10 +833,17 @@ describe("ProjectConnectionsSection", () => {
   it("offers no managed choice when the server has no cipher", async () => {
     api.listManagedConnections.mockResolvedValue(null);
     renderWithClient(<SectionWithSave projectId="p1" config={{}} />);
-    await waitFor(() => expect(api.listManagedConnections).toHaveBeenCalled());
-    const claude = screen.getByTestId("project-connection-claude");
+    const claude = await screen.findByTestId("project-connection-claude");
     fireEvent.click(claude.querySelector("[role=combobox]") as HTMLElement);
     await screen.findByRole("option", { name: "None" });
     expect(screen.queryByRole("option", { name: "Model connection" })).toBeNull();
+  });
+
+  it("sends a person to the administrator when the server lost its connections", async () => {
+    api.listManagedConnections.mockResolvedValue(null);
+    renderWithClient(<SectionWithSave projectId="p1" config={managedConfig} />);
+    const claude = await screen.findByTestId("project-connection-claude");
+    expect(claude).toHaveTextContent("not set up on this server");
+    expect(claude).not.toHaveTextContent("No model connection allows");
   });
 });

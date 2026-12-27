@@ -1,6 +1,7 @@
 import { useState } from "react";
 
 import { CentralSettingHostSummary } from "@/components/CentralSettingHosts";
+import { ForkLoadFailed } from "@/components/ForkLoadFailed";
 import { SettingsGroup } from "@/components/SettingsGroup";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -42,7 +43,9 @@ export { useCentralSettingsOn } from "@/hooks/forkCentralSettings";
 
 /** Admin section: one row per central setting this server offers. */
 export function ForkCentralSettings() {
-  const { data: settings, error, isLoading } = useCentralSettings();
+  const query = useCentralSettings();
+  const settings = query.data;
+  const stricter = (settings ?? []).filter((setting) => setting.stricter_locally);
   return (
     <SettingsItem entry={CENTRAL_SETTINGS_ENTRY}>
       <SettingsGroup
@@ -53,11 +56,26 @@ export function ForkCentralSettings() {
         contentClassName="flex flex-col gap-4"
       >
         <p className="text-sm text-muted-foreground">{CENTRAL_SETTINGS_ENTRY.description}</p>
-        {isLoading && <p className="text-sm text-muted-foreground">Loading...</p>}
-        {error && (
-          <p role="alert" className="text-sm text-destructive">
-            {error.message}
+        {stricter.length > 0 && (
+          <p className="text-sm text-muted-foreground">
+            A host can be stricter than you, but not looser, with:{" "}
+            {stricter.map((setting) => setting.title).join(", ")}.
           </p>
+        )}
+        {query.isLoading && <p className="text-sm text-muted-foreground">Loading...</p>}
+        {query.error && !settings && (
+          <ForkLoadFailed what="central settings">
+            <Button
+              {...settingsControlProps(CENTRAL_SETTINGS_ENTRY, "retry")}
+              type="button"
+              variant="outline"
+              size="sm"
+              loading={query.isFetching}
+              onClick={() => void query.refetch()}
+            >
+              Try again
+            </Button>
+          </ForkLoadFailed>
         )}
         {settings?.length === 0 && (
           <p className="text-sm text-muted-foreground">No central settings are available.</p>
@@ -182,49 +200,56 @@ function CentralSettingRow({
       data-testid={`central-setting-${setting.name}`}
     >
       <div className="flex flex-col gap-1">
-        <h3 className="text-ui font-medium">{setting.title}</h3>
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          <h3 className="text-ui font-medium">{setting.title}</h3>
+          {setting.pinned ? (
+            <p className="min-w-0 text-sm break-words">
+              <span className="font-medium">{CENTRAL_SETTING_MODE_LABELS[setting.mode]}</span>
+              {" · "}
+              {centralSettingValueText(setting)}
+            </p>
+          ) : (
+            <RadioGroupSegmented
+              {...settingsControlProps(entry, "mode")}
+              value={draft.mode}
+              onValueChange={chooseMode}
+              disabled={save.isPending}
+            >
+              {setting.modes.map((mode) => (
+                <RadioGroupSegment key={mode} value={mode}>
+                  {CENTRAL_SETTING_MODE_LABELS[mode]}
+                </RadioGroupSegment>
+              ))}
+            </RadioGroupSegmented>
+          )}
+        </div>
         <p className="text-sm text-muted-foreground">{setting.description}</p>
-      </div>
-      {setting.pinned ? (
-        <div className="flex flex-col gap-1 text-sm">
-          <p>
-            <span className="font-medium">{CENTRAL_SETTING_MODE_LABELS[setting.mode]}</span>
-            {" · "}
-            {centralSettingValueText(setting)}
-          </p>
-          <p className="text-muted-foreground">
+        {setting.pinned && (
+          <p className="text-sm text-muted-foreground">
             {setting.pinned_source ?? "Set by the server configuration"}
             {setting.pinned_key && (
               <>
                 {": "}
-                <code className="rounded bg-muted px-2 py-1 text-sm">{setting.pinned_key}</code>
+                <code className="rounded bg-muted px-2 py-1 text-sm break-all">
+                  {setting.pinned_key}
+                </code>
               </>
             )}
           </p>
-        </div>
-      ) : (
+        )}
+      </div>
+      {!setting.pinned && (
         <div className="flex flex-col gap-3">
-          <RadioGroupSegmented
-            {...settingsControlProps(entry, "mode")}
-            value={draft.mode}
-            onValueChange={chooseMode}
-            disabled={save.isPending}
-            className="self-start"
-          >
-            {setting.modes.map((mode) => (
-              <RadioGroupSegment key={mode} value={mode}>
-                {CENTRAL_SETTING_MODE_LABELS[mode]}
-              </RadioGroupSegment>
-            ))}
-          </RadioGroupSegmented>
-          <CentralSettingField
-            setting={setting}
-            entry={entry}
-            draft={draft}
-            onChange={setDraft}
-            disabled={save.isPending}
-          />
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <CentralSettingField
+                setting={setting}
+                entry={entry}
+                draft={draft}
+                onChange={setDraft}
+                disabled={save.isPending}
+              />
+            </div>
             <Button
               {...settingsControlProps(entry, "save")}
               size="sm"
@@ -244,16 +269,6 @@ function CentralSettingRow({
         </div>
       )}
       <CentralSettingHostSummary setting={setting} entry={entry} />
-      <p className="text-xs text-muted-foreground">
-        {setting.applies === "new_sessions"
-          ? "Takes effect when a session starts or is resumed."
-          : "Takes effect on hosts immediately, and in a running session after it restarts."}
-      </p>
-      {setting.stricter_locally && (
-        <p className="text-xs text-muted-foreground">
-          A host can use a stricter value than the one you enforce, but not a looser one.
-        </p>
-      )}
     </SettingsItem>
   );
 }

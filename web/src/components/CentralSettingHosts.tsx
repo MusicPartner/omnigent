@@ -25,8 +25,8 @@ import {
   centralSettingHostNameSeparator,
   centralSettingHostRangeText,
   centralSettingHostSummaryText,
-  centralSettingInlineHostsText,
   centralSettingReasonText,
+  centralSettingTimingText,
   groupCentralSettingHostsByReason,
   type CentralSetting,
   type CentralSettingHost,
@@ -62,8 +62,8 @@ function HostGroupLine({ group }: { group: CentralSettingHostGroup }) {
 }
 
 /**
- * Under a setting: the names of a few hosts, or else the counts and the hosts that cannot apply,
- * grouped by reason, and a dialog that pages through every host. Hosts that cannot apply are
+ * Under a setting: how many hosts apply it and when, the hosts that cannot, grouped by reason, and
+ * for more than a few hosts a dialog that pages through every one. Hosts that cannot apply are
  * fetched in one page, so the inline part stays the same size however many hosts connect.
  */
 export function CentralSettingHostSummary({
@@ -75,44 +75,26 @@ export function CentralSettingHostSummary({
 }) {
   const [open, setOpen] = useState(false);
   const summary = setting.host_summary;
-  const namesInline = summary.total <= CENTRAL_SETTING_INLINE_HOST_LIMIT;
-  const hostsQuery = namesInline
-    ? {
-        name: setting.name,
-        status: "all" as const,
-        query: "",
-        offset: 0,
-        limit: CENTRAL_SETTING_INLINE_HOST_LIMIT,
-      }
-    : {
-        name: setting.name,
-        status: "unsupported" as const,
-        query: "",
-        offset: 0,
-        limit: CENTRAL_SETTING_HOST_PAGE_SIZE,
-      };
-  const listed = useCentralSettingHosts(hostsQuery, {
-    enabled: summary.total > 0 && (namesInline || summary.unsupported > 0),
-  });
-  if (summary.total === 0) {
-    return <p className="text-sm text-muted-foreground">No hosts connected.</p>;
-  }
+  const listed = useCentralSettingHosts(
+    {
+      name: setting.name,
+      status: "unsupported",
+      query: "",
+      offset: 0,
+      limit: CENTRAL_SETTING_HOST_PAGE_SIZE,
+    },
+    { enabled: summary.unsupported > 0 },
+  );
   const label = `${setting.title} hosts`;
   const hostsLoaded = listed.data !== undefined;
   const hosts = listed.data?.hosts ?? [];
-  const showNames = namesInline && hostsLoaded;
-  const applyingNames = hosts
-    .filter((host) => host.status === "applies")
-    .map(centralSettingHostLabel);
   const groups = groupCentralSettingHostsByReason(hosts);
   const unsupportedListed = groups.reduce((count, group) => count + group.hosts.length, 0);
   const remaining = hostsLoaded ? summary.unsupported - unsupportedListed : 0;
   return (
     <section aria-label={label} className="flex flex-col gap-2 text-sm">
-      <p>
-        {showNames
-          ? centralSettingInlineHostsText(applyingNames)
-          : centralSettingHostSummaryText(summary)}
+      <p className="text-muted-foreground">
+        {centralSettingHostSummaryText(summary)} · {centralSettingTimingText(setting)}
       </p>
       {groups.length > 0 && (
         <ul className="flex flex-col gap-1">
@@ -124,7 +106,7 @@ export function CentralSettingHostSummary({
       {remaining > 0 && (
         <p className="text-xs text-muted-foreground">and {remaining} more cannot apply</p>
       )}
-      {!namesInline && (
+      {summary.total > CENTRAL_SETTING_INLINE_HOST_LIMIT && (
         <div>
           <Button
             {...settingsControlProps(entry, "hosts", { runtime: String(summary.total) })}
@@ -242,7 +224,7 @@ function CentralSettingHostsList({
       )}
       {error && (
         <p role="alert" className="shrink-0 text-sm text-destructive">
-          {error.message}
+          Couldn&apos;t load the hosts. Close this list and open it again.
         </p>
       )}
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">

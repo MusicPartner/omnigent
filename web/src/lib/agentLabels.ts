@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { FORK_HARNESS_LABELS } from "@/lib/forkHarnessNames";
+import { forkHarnessLabel } from "@/lib/forkHarnessNames";
 import { authenticatedFetch } from "@/lib/identity";
 
 /**
@@ -106,7 +106,7 @@ export async function fetchHarnessCatalog(): Promise<HarnessCatalog> {
   const workspaceTrustPreAnsweredHarnesses = new Set<string>();
   for (const row of body.data ?? []) {
     if (typeof row.id !== "string") continue;
-    if (typeof row.label === "string") labels[row.id] = FORK_HARNESS_LABELS[row.id] ?? row.label;
+    if (typeof row.label === "string") labels[row.id] = forkHarnessLabel(row.id, row.label);
     if (row.capabilities?.integration_mode === ACP_INTEGRATION_MODE) acpHarnesses.add(row.id);
     if (row.capabilities?.workspace_file_mentions === true) fileMentionHarnesses.add(row.id);
     if (row.capabilities?.workspace_trust_preanswered === true)

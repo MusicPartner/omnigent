@@ -310,7 +310,7 @@ describe("ForkCentralSettings", () => {
     ]);
     render(<ForkCentralSettings />, { wrapper: MemoryRouter });
     const hosts = screen.getByRole("region", { name: "Outbound privacy hosts" });
-    expect(within(hosts).getByText("Applies on 98 of 100 hosts · 2 cannot apply")).toBeVisible();
+    expect(within(hosts).getByText(/^Applies on 98 of 100 hosts · 2 cannot apply/)).toBeVisible();
     const failure = within(hosts).getByRole("listitem");
     expect(failure).toHaveTextContent(
       "Old host: Runs an older client that cannot apply central settings",
@@ -360,7 +360,7 @@ describe("ForkCentralSettings", () => {
       }),
     ]);
     render(<ForkCentralSettings />, { wrapper: MemoryRouter });
-    expect(row("outbound_privacy").getByText("Applies on all 3 hosts")).toBeVisible();
+    expect(row("outbound_privacy").getByText(/^Applies on all 3 hosts/)).toBeVisible();
     expect(row("outbound_privacy").queryByRole("listitem")).toBeNull();
     expect(row("outbound_privacy").queryByText(/more$/)).toBeNull();
   });
@@ -368,24 +368,20 @@ describe("ForkCentralSettings", () => {
   it("says when no host is connected", () => {
     mockSettings([boolSetting()]);
     render(<ForkCentralSettings />, { wrapper: MemoryRouter });
-    expect(row("outbound_privacy").getByText("No hosts connected.")).toBeVisible();
+    expect(row("outbound_privacy").getByText(/^No hosts connected/)).toBeVisible();
   });
 
-  it("words the timing note so it does not repeat the hosts line, and notes a stricter host", () => {
-    mockSettings([listSetting, boolSetting({ stricter_locally: true })]);
+  it("says once which settings a host may tighten", () => {
+    mockSettings([listSetting, boolSetting(), onlyOnSetting]);
+    const { unmount } = render(<ForkCentralSettings />, { wrapper: MemoryRouter });
+    const note = screen.getByText(/A host can be stricter/);
+    expect(note).toHaveTextContent("Outbound privacy");
+    expect(note).not.toHaveTextContent(listSetting.title);
+    unmount();
+
+    mockSettings([listSetting]);
     render(<ForkCentralSettings />, { wrapper: MemoryRouter });
-    expect(
-      row("azure_devops_hosts").getByText("Takes effect when a session starts or is resumed."),
-    ).toBeVisible();
-    expect(
-      row("outbound_privacy").getByText(
-        "Takes effect on hosts immediately, and in a running session after it restarts.",
-      ),
-    ).toBeVisible();
-    expect(row("azure_devops_hosts").queryByText(/^Applies to/)).toBeNull();
-    expect(
-      row("outbound_privacy").getByText(/can use a stricter value than the one you enforce/),
-    ).toBeVisible();
+    expect(screen.queryByText(/A host can be stricter/)).toBeNull();
   });
 
   it("shows a save error inline in its row", () => {
@@ -399,13 +395,19 @@ describe("ForkCentralSettings", () => {
     expect(row("outbound_privacy").getByRole("alert")).toHaveTextContent("pinned by the server");
   });
 
-  it("shows a load failure", () => {
+  it("shows a load failure and loads the settings again on request", () => {
+    const refetch = vi.fn();
     vi.mocked(useCentralSettings).mockReturnValue({
       data: undefined,
       error: new Error("503 Service Unavailable"),
       isLoading: false,
+      isFetching: false,
+      refetch,
     } as never);
     render(<ForkCentralSettings />, { wrapper: MemoryRouter });
-    expect(screen.getByRole("alert")).toHaveTextContent("503 Service Unavailable");
+    expect(screen.getByRole("alert")).toHaveTextContent("Couldn't load central settings.");
+    expect(screen.queryByText(/503/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(refetch).toHaveBeenCalledTimes(1);
   });
 });
