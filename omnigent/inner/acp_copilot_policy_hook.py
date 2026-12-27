@@ -201,7 +201,7 @@ def _switched_off(workspace: str, gated: bool) -> str | None:
     if path is None:
         return None
     way_out = (
-        "use Manual permissions outside plan and autopilot mode"
+        "start a session with the permission mode Manual and the execution mode Agent"
         if gated
         else 'turn off the server setting "Check all Copilot ACP tool calls"'
     )

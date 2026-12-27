@@ -129,7 +129,7 @@ export function HarnessVersionFooter({
             }
           />
           {status.state === "newer" && !row.can_update && (
-            <span className="text-muted-foreground">Update manually on this machine</span>
+            <span className="text-muted-foreground">Update manually on this host</span>
           )}
           {row.can_update ? (
             <Tooltip>

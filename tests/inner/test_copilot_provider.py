@@ -327,7 +327,7 @@ def test_a_routed_copilot_cli_agent_gets_the_provider_environment(
 @pytest.mark.parametrize(
     ("command", "refusal"),
     [
-        ("other-agent acp", "does not start the Copilot CLI"),
+        ("other-agent acp", "its agent can't use"),
         ("./copilot --acp", "looked up in the workspace"),
         ("tools/copilot --acp", "looked up in the workspace"),
     ],

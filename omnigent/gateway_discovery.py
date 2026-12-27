@@ -135,8 +135,8 @@ class GatewayPolicy:
         """Why a connection to *gateway_url* cannot be saved, or ``None``."""
         if self.configured and not self.allows(gateway_url):
             return (
-                "This gateway is not on the server's list of allowed gateways "
-                "(managed_connections.allowed_gateway_origins)"
+                "Your administrator has not allowed this gateway. Ask them to add it "
+                "(managed_connections.allowed_gateway_origins)."
             )
         return None
 
@@ -144,8 +144,9 @@ class GatewayPolicy:
         """Why the server cannot call *gateway_url*, or ``None``."""
         if not self.configured:
             return (
-                "Your administrator has not allowed any gateway for discovery "
-                "(managed_connections.allowed_gateway_origins)"
+                "This server is not allowed to call a gateway, so models can't be looked up or "
+                "tested. Add the model names yourself, or ask your administrator to set "
+                "managed_connections.allowed_gateway_origins."
             )
         return self.save_problem(gateway_url)
 

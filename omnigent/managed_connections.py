@@ -110,14 +110,13 @@ _MODEL_FIELDS = {
     "auto",
 }
 _NO_DISCOVERY = (
-    "Every harness of this connection uses the passthrough key and keeps its own login, "
-    "which the server does not hold, so there is no model list to discover. List the model "
-    "names to offer, or leave the list empty to use each harness's own default."
+    "Every harness of this connection uses your own sign-in, which the server doesn't have, so "
+    "it can't look up models. Add the model names yourself, or leave the list empty to use each "
+    "harness's own default."
 )
 _NO_TEST = (
-    "Every harness of this connection uses the passthrough key and keeps its own login, "
-    "which only your host has, so it cannot be tested from the server. Start a session to "
-    "check it."
+    "Every harness of this connection uses your own sign-in, which the server doesn't have, so "
+    "it can't be tested here. Start a session to check it."
 )
 _MAX_KEY = 4096
 _MAX_MODELS = 64
@@ -506,7 +505,7 @@ def _secret(body: Mapping[str, Any], key: str) -> str:
     if value.startswith(_CLAUDE_OAUTH_PREFIX):
         raise ManagedConnectionError(
             f"{key} must not be a Claude.ai OAuth token; use a passthrough key "
-            "so Claude Code keeps its own login"
+            "so Claude Code keeps its own sign-in"
         )
     return value
 

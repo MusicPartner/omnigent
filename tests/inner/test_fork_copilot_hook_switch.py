@@ -186,8 +186,8 @@ def test_only_hooks_in_the_front_matter_of_an_agent_file_count(
     ("command", "setting", "mode", "advice"),
     [
         ("copilot --acp", True, None, "turn off the server setting"),
-        ("copilot --acp", False, "assisted", "use Manual permissions"),
-        ("copilot --acp", False, "allow-all", "use Manual permissions"),
+        ("copilot --acp", False, "assisted", "with the permission mode Manual"),
+        ("copilot --acp", False, "allow-all", "with the permission mode Manual"),
         ("copilot --acp", False, None, None),
         ("goose acp", True, None, None),
     ],

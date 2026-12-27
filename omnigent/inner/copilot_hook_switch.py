@@ -51,14 +51,12 @@ def hook_switch_reason(path: Path) -> str:
     """What the file from :func:`hook_switch_file` does, and how to repair it."""
     if path.suffix.lower() == ".md":
         return (
-            f"{path} is an agent file with hooks of its own or cannot be read. Such hooks could "
-            "change a tool call after Omnigent policies checked it. Remove "
-            '"hooks" from the top of that file'
+            f"Policies can't check this session because of the agent file {path}. Remove "
+            '"hooks" from the top of the file, repair it if it can\'t be read'
         )
     return (
-        f"{path} switches off Copilot's hooks or cannot be read, so Copilot's tool calls "
-        'could skip Omnigent policies. Remove "disableAllHooks" from that file, repair the '
-        "file if it is damaged"
+        f"Policies can't check this session because of the settings file {path}. Remove "
+        '"disableAllHooks" from the file, repair it if it can\'t be read'
     )
 
 

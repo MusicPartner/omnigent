@@ -326,7 +326,7 @@ def test_copilot_passthrough_without_a_sign_in_or_proxy_is_refused() -> None:
     with pytest.raises(ProjectConnectionError) as refused:
         copilot_passthrough_provider(_delivered(passthrough=True), None)
     assert refused.value.message == COPILOT_SIGN_IN_NEEDED
-    assert "Run `copilot login` there" in COPILOT_SIGN_IN_NEEDED
+    assert "copilot login" not in COPILOT_SIGN_IN_NEEDED
     with pytest.raises(ProjectConnectionError, match="no GitHub Copilot proxy"):
         copilot_passthrough_provider(_delivered(passthrough=True, copilot_base_url=""), GITHUB)
 
@@ -426,14 +426,14 @@ _SANDBOX = {"OMNIGENT_HOST_ID": "h1", "OMNIGENT_HOST_TOKEN": "t"}
 @pytest.mark.parametrize(
     ("answer", "environ", "reason", "remedy"),
     [
-        (httpx.Response(200), {}, "neither a launch token", "Restart Omnigent on this host"),
-        (httpx.ConnectError("x"), _SANDBOX, "unreachable (ConnectError)", "Check this host's"),
+        (httpx.Response(200), {}, "no valid token", "Restart Omnigent on the host"),
+        (httpx.ConnectError("x"), _SANDBOX, "can't reach the server (ConnectError)", "network"),
         (httpx.Response(503), _SANDBOX, "answered 503", "ask the server's administrator"),
         (httpx.Response(200, text="<"), _SANDBOX, "unreadable", "ask the server's administrator"),
         (
             httpx.Response(200, json={"connected": False}),
             _SANDBOX,
-            "not bound",
+            "no longer use it",
             "Model connections in the project's settings",
         ),
     ],
@@ -455,8 +455,7 @@ async def test_a_failed_fetch_says_what_to_do_and_claims_no_enforcement(
             )
     message = refused.value.message
     assert reason in message and remedy in message
-    assert "enforce" not in message
-    assert message.endswith("The session was not started on another credential.")
+    assert "require" not in message
 
 
 async def test_the_fetched_reply_carries_the_copilot_proxy_and_the_auth_mode() -> None:
@@ -473,18 +472,10 @@ async def test_the_fetched_reply_carries_the_copilot_proxy_and_the_auth_mode() -
 
 
 @pytest.mark.parametrize(
-    ("problem", "wording", "key"),
+    ("problem", "key"),
     [
-        (
-            PASSTHROUGH_KEY_MISSING,
-            "keeps your own login and needs a passthrough key, and the connection has none",
-            "Add the passthrough key under Settings > Model connections",
-        ),
-        (
-            CONNECTION_KEY_MISSING,
-            "needs an Inference API key, and the connection has none",
-            "Add the Inference API key under Settings > Model connections",
-        ),
+        (PASSTHROUGH_KEY_MISSING, "passthrough key"),
+        (CONNECTION_KEY_MISSING, "inference API key"),
     ],
 )
 @pytest.mark.parametrize(
@@ -499,7 +490,7 @@ async def test_the_fetched_reply_carries_the_copilot_proxy_and_the_auth_mode() -
     ],
 )
 async def test_a_missing_key_refuses_every_harness_with_a_message_on_the_session(
-    problem: str, wording: str, key: str, family: str, harness: str, label: str
+    problem: str, key: str, family: str, harness: str, label: str
 ) -> None:
     from omnigent.runner.native import orchestration as native
 
@@ -507,8 +498,8 @@ async def test_a_missing_key_refuses_every_harness_with_a_message_on_the_session
     with pytest.raises(ProjectConnectionError) as refused:
         await fetch("c1", session_id="s1", server_url=SERVER_URL)
     message = refused.value.message
-    assert message.startswith(f"{label} on this project's connection {wording}.")
-    assert key in message and "then start the session again" in message
+    assert message.startswith(f"This project's connection has no {key}, which {label} needs.")
+    assert "Settings > Model connections, then start the session again" in message
     if harness.endswith("-native"):
         # A native launch fetches at start: the failure carries the refusal, not a
         # pointer to the runner log.

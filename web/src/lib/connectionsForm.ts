@@ -256,7 +256,7 @@ export function withShared(draft: ManagedConnectionDraft, shared: boolean): Mana
 /** What the passthrough key is for, and why it is not a credential. */
 export function passthroughKeyHint(users: readonly ConnectionFamily[]): string {
   const action = users.length === 1 ? "keeps" : "keep";
-  return `Used by ${harnessNames(users)}, which ${action} your own sign-in on this machine; the key only identifies you to Archestra.`;
+  return `Used by ${harnessNames(users)}, which ${action} your own sign-in. The key only tells Archestra who you are.`;
 }
 
 /** What the connection's own key is for: the harnesses that send it, or none. */
@@ -356,7 +356,7 @@ export function autoModelWarning(
       ? "Edit the connection and add a model to choose one."
       : "Add a model below to choose one.";
   return (
-    `No model was found for ${subject} on the gateway, so ` +
+    `No model for ${subject} could be read from the gateway, so ` +
     `${several ? "they use their own defaults" : `${subject} uses its own default`}. ${nextStep}`
   );
 }
@@ -590,7 +590,7 @@ export function managedDraftProblem(
   for (const key of keys) {
     if (!key.needed || key.typed || key.held) continue;
     return moved
-      ? `The gateway is on another machine: enter its ${key.name}.`
+      ? `The gateway has a new address: enter its ${key.name}.`
       : `Enter the ${key.name}.`;
   }
   return null;

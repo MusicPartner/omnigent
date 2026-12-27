@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from omnigent.errors import ErrorCode, OmnigentError
+from omnigent.gateway_models import FAMILY_LABELS
 from omnigent.project_connections import (
     ENFORCED_FAMILIES_LABEL_KEY,
     MANAGED_CONNECTION_LABEL_KEY,
@@ -190,9 +191,8 @@ def refuse_replaced_agent(
     if routed is not None:
         if family != routed:
             raise ProjectConnectionError(
-                f"This session uses its project's {routed} connection, which the new agent's "
-                f"harness {harness} cannot use. Start a new session with that agent instead. The "
-                "agent was not replaced."
+                f"This session uses the project's {FAMILY_LABELS[routed]} connection, which the "
+                "new agent can't use. Start a new session with that agent."
             )
         return
     project_id = session_project_id(conversation_store, conversation)

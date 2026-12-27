@@ -43,7 +43,7 @@ def launch_refusal(capabilities: Collection[str], data: str) -> tuple[object, st
     if not isinstance(harness, str) or not (harness == "acp" or harness.startswith("acp:")):
         return None
     return payload.get("request_id"), (
-        "Omnigent on the agent's computer is too old to check all tool calls of this agent. "
+        "Omnigent on this agent's host is too old to check all of the agent's tool calls. "
         "Update Omnigent there, then try again."
     )
 

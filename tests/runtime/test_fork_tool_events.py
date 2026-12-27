@@ -402,6 +402,8 @@ _LONG = "Get-ChildItem " + "x" * 400 + "; Remove-Item report.txt"
         ("Bash", {"command": ["x" * 400]}, False),
         ("Write", {"content": "x" * 400}, False),
         ("apply_patch", "x" * 400, False),
+        ("apply_patch", "x" * 1400, False),
+        ("apply_patch", "\ud83d" * 200, False),  # over the limit only once escaped
         ("Bash", {"command": _LONG, "at": object()}, False),  # not JSON
     ],
 )
@@ -411,7 +413,10 @@ def test_a_card_carries_the_whole_call_of_a_command(
     adapter = ExecutorAdapter(executor_factory=lambda: SimpleNamespace())
     card = adapter._permission_card(tool_name, tool_input).model_dump()
     assert card["content_preview"].startswith(f"{tool_name}(")
-    assert len(card["content_preview"]) <= len(tool_name) + 302
+    if isinstance(tool_input, str):
+        cut = len(tool_input) != 400
+        assert card["content_preview"].endswith(" [truncated]") is cut
+    assert len(card["content_preview"]) <= len(f"{tool_name}() [truncated]") + 1000
     extras = {key: card[key] for key in ("tool_name", "tool_input") if key in card}
     assert extras == ({"tool_name": tool_name, "tool_input": tool_input} if whole else {})
 

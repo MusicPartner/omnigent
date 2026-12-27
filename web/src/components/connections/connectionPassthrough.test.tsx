@@ -218,11 +218,11 @@ describe("the key rows", () => {
     await openForm(MIXED);
     const keys = screen.getByTestId("mc-keys");
     expect(keys).toHaveTextContent(
-      "Used by Claude, Codex, which keep your own sign-in on this machine; the key only identifies you to Archestra.",
+      "Used by Claude, Codex, which keep your own sign-in. The key only tells Archestra who you are.",
     );
     expect(keys).toHaveTextContent("Used by Copilot");
     expect(keys).toHaveTextContent(
-      "These harnesses keep the user's own sign-in; the gateway only receives the passthrough key.",
+      "These harnesses keep your own sign-in. The passthrough key only tells the gateway who you are.",
     );
     expect(screen.getByTestId("mc-passthrough-key-masked")).toHaveTextContent("****1111");
     expect(screen.getByTestId("mc-api-key-masked")).toHaveTextContent("****abcd");
@@ -253,9 +253,7 @@ describe("the key rows", () => {
     };
     api.updateManagedConnection.mockResolvedValue(unused);
     await openForm(unused);
-    expect(
-      screen.getByText(/^Used by Claude, which keeps your own sign-in on this machine/),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/^Used by Claude, which keeps your own sign-in\./)).toBeInTheDocument();
     const removeKey = screen.getByRole("button", { name: "Remove key" });
     expect(removeKey).toHaveClass("border-border");
     fireEvent.click(removeKey);

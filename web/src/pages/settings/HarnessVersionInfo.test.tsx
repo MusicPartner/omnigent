@@ -122,7 +122,7 @@ describe("HarnessVersionFooter, one case per footer state", () => {
       );
       expect(screen.getByText("2.1.400 available")).toBeTruthy();
       expect(screen.queryByRole("button", { name: "Update Codex" }) !== null).toBe(canUpdate);
-      expect(screen.queryByText("Update manually on this machine") !== null).toBe(!canUpdate);
+      expect(screen.queryByText("Update manually on this host") !== null).toBe(!canUpdate);
     },
   );
 

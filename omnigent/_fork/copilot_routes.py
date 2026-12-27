@@ -150,9 +150,8 @@ def acp_spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
         start = builtin_started_by(executor._config.command)
         if start is None:
             raise CopilotProviderError(
-                "The agent was not started: its session uses the project's Copilot connection, "
-                "and the agent's command does not start the Copilot CLI, so it would run on the "
-                "host's own login. Start a new session with this agent instead."
+                "This session uses the project's Copilot connection, which its agent can't use. "
+                "Start a new session with this agent."
             )
         program = executor._argv[0]
         if os.path.dirname(program) and not os.path.isabs(program):
@@ -165,7 +164,7 @@ def acp_spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
             raise CopilotProviderError(
                 f"Copilot ACP was not started: its option {flag} could bypass the project's "
                 "connection. Remove the option from this agent in ~/.omnigent/config.yaml on "
-                "the computer it runs on, then try again."
+                "its host, then try again."
             )
         remove_env_prefix(env, _CLI_PROVIDER_PREFIX)
         remove_env_names(env, [_CLI_PROVIDERS_CONFIG])

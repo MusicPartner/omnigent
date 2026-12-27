@@ -97,7 +97,7 @@ function FamilyConnection({
             ? "No connection"
             : hostBinding
               ? "No longer supported"
-              : `Bound: ${boundConnection?.name ?? (managed === null ? "managed connection" : "unavailable connection")}`}
+              : `Uses: ${boundConnection?.name ?? (managed === null ? "a model connection" : "an unavailable connection")}`}
         </Badge>
       </div>
 
@@ -114,7 +114,7 @@ function FamilyConnection({
           {hostBinding && (
             <SelectItem value="native">Harness configuration (no longer supported)</SelectItem>
           )}
-          {managed !== null && <SelectItem value="managed">Managed connection</SelectItem>}
+          {managed !== null && <SelectItem value="managed">Model connection</SelectItem>}
         </SelectContent>
       </Select>
 
@@ -126,11 +126,11 @@ function FamilyConnection({
 
       {draft.choice === "native" && (
         <p className="text-muted-foreground text-sm">
-          This setting is no longer supported.{" "}
+          Harness configuration is no longer supported.{" "}
           {stored?.enforce
             ? `New ${label} sessions can't start.`
-            : `New ${label} sessions use the login of the computer they run on.`}{" "}
-          Choose a managed connection, or None.
+            : `New ${label} sessions use the sign-in of their host.`}{" "}
+          Choose a model connection, or None.
         </p>
       )}
 
@@ -140,7 +140,7 @@ function FamilyConnection({
             value={draft.connectionId}
             onValueChange={(connectionId) => set({ connectionId })}
           >
-            <SelectTrigger className="w-full" aria-label={`${label} managed connection`}>
+            <SelectTrigger className="w-full" aria-label={`${label} model connection`}>
               <SelectValue placeholder="Pick a connection" />
             </SelectTrigger>
             <SelectContent>
@@ -156,19 +156,19 @@ function FamilyConnection({
           </Select>
           {options.length === 0 && (
             <p className="text-muted-foreground text-sm">
-              No managed connection allows {label}. Create one in Settings › Model connections.
+              No model connection allows {label}. Create one in Settings › Model connections.
             </p>
           )}
           <p className="text-muted-foreground text-sm">
-            Models come from the connection; sessions use its key, which their agent can read.
+            Sessions use the connection&apos;s models and key. Their agent can read the key.
           </p>
         </>
       )}
 
       {draft.choice === "managed" && (
         <ToggleRow
-          label="Enforce"
-          hint="New sessions don't start if this connection can't be used. Existing sessions keep the login they started with."
+          label="Require this connection"
+          hint="New sessions don't start if this connection can't be used. Sessions that started without it stop at their next message or restart; start new ones."
           checked={draft.enforce}
           onChange={(enforce) => set({ enforce })}
         />

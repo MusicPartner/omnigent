@@ -267,7 +267,7 @@ function ManagedConnectionForm({
 
   const unsaved = connection !== undefined && gatewayDraftUnsaved(connection, draft);
   const storedBudgetKey = stored.budgetKey;
-  const moved = "The gateway is on another machine: enter the key for that gateway.";
+  const moved = "The gateway has a new address: enter the key for it.";
 
   return (
     <form
@@ -282,7 +282,7 @@ function ManagedConnectionForm({
         <div className="flex flex-col gap-4">
           <Row
             label="Name"
-            hint="How this connection is listed when you bind it to a project."
+            hint="The name you see when you choose a connection for a project."
             htmlFor="mc-name"
           >
             <Input
@@ -413,7 +413,8 @@ function ManagedConnectionForm({
               <span className="flex flex-col">
                 <span className="font-medium text-ui">Shared with everyone</span>
                 <span className="text-muted-foreground text-sm">
-                  Every user's projects can bind a shared connection. Only admins can create one.
+                  Everyone can use a shared connection in their projects. Only admins can create
+                  one.
                 </span>
               </span>
               <Switch
@@ -430,7 +431,7 @@ function ManagedConnectionForm({
           {passthroughOffered(draft) && (
             <Row
               label="Use a passthrough key for"
-              hint="These harnesses keep the user's own sign-in; the gateway only receives the passthrough key."
+              hint="These harnesses keep your own sign-in. The passthrough key only tells the gateway who you are."
               htmlFor="mc-passthrough-families"
             >
               <SettingsOwner entry={MODEL_CONNECTIONS_ENTRY} part="passthroughFor">
@@ -632,7 +633,7 @@ function ConnectionRow({
           <DialogHeader>
             <DialogTitle>Delete {connection.name}?</DialogTitle>
             <DialogDescription>
-              Projects bound to this connection lose their model access. This cannot be undone.
+              Projects that use this connection lose their model access. This cannot be undone.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

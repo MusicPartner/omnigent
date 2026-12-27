@@ -302,8 +302,9 @@ registry.register(
         name="claude_client_label",
         title="Claude client label",
         description=(
-            "The app name that Claude SDK sessions send to Anthropic. It is used only with a "
-            "Claude subscription login. A name in Claude Code's own settings is used instead."
+            "The app name that Claude SDK sessions send to Anthropic. It is sent only with a "
+            "Claude subscription sign-in. If Claude Code's own settings name an app, that name "
+            "is sent."
         ),
         value_type=LABEL,
         default_value="omnigent",

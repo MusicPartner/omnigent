@@ -33,7 +33,7 @@ export const HARNESS_UPDATE_CHECK_ENTRY = settingsEntry({
   id: "harness-update-check",
   section: "harnesses",
   label: "Check for updates",
-  description: "Look up the latest version of every harness installed on a machine.",
+  description: "Look up the latest version of every harness installed on a host.",
   keywords: ["harness", "version", "upgrade", "latest"],
   parts: { check: "Check for updates" },
   nameAlternatives: { check: { checking: "Checking for updates" } },
@@ -50,7 +50,7 @@ export const HARNESS_VERSION_ENTRIES = harnessEntryFamily({
       id: `harness-${harness}-version`,
       section: "harnesses",
       label: `${name} version`,
-      description: `The ${name} version installed on a machine, and updating it.`,
+      description: `The ${name} version installed on a host, and updating it.`,
       keywords: ["harness", "update", "upgrade", "latest"],
       parts: {
         installed: "Installed version",
@@ -86,7 +86,7 @@ export const COPILOT_ACCOUNTS_ENTRIES = harnessEntryFamily({
       id: `harness-${harness}-accounts`,
       section: "harnesses",
       label: `${name} accounts`,
-      description: `The GitHub accounts ${name} finds on a machine, and which one it uses.`,
+      description: `The GitHub accounts ${name} finds on a host, and which one it uses.`,
       keywords: ["harness", "github", "sign-in", "account"],
       parts: { all: "All accounts" },
       nameTemplates: {
@@ -115,6 +115,15 @@ export const CENTRAL_SETTINGS_ENTRY = settingsEntry({
   available: whileOn("centralSettings"),
 });
 
+/** What people knew a renamed setting by, so search still finds it. */
+const FORMER_WORDS: Readonly<Record<string, string[]>> = {
+  outbound_privacy: ["telemetry", "self-update traffic"],
+  acp_policy_all_tools: ["Copilot ACP tool calls to policies", "tool-call policies"],
+  azure_devops_server: ["on-premises"],
+  credentials_fail_closed: ["Fail closed on unreadable credentials", "inherited key"],
+  request_secret: ["request_secret"],
+};
+
 type CentralSettingText = Pick<CentralSetting, "name" | "title" | "description" | "value_type">;
 
 function buildCentralSettingEntry({ name, title, description, value_type }: CentralSettingText) {
@@ -123,7 +132,7 @@ function buildCentralSettingEntry({ name, title, description, value_type }: Cent
     section: "admin",
     label: title,
     description,
-    keywords: ["central settings", "enforce", "hosts"],
+    keywords: ["central settings", "enforce", "hosts", ...(FORMER_WORDS[name] ?? [])],
     parts: {
       mode: `${title} mode`,
       value: value_type === "string_list" ? `${title} entries` : title,
@@ -211,8 +220,8 @@ const CENTRAL_SETTINGS = {
     title: "Claude client label",
     value_type: "text",
     description:
-      "The app name that Claude SDK sessions send to Anthropic. It is used only with a Claude " +
-      "subscription login. A name in Claude Code's own settings is used instead.",
+      "The app name that Claude SDK sessions send to Anthropic. It is sent only with a Claude " +
+      "subscription sign-in. If Claude Code's own settings name an app, that name is sent.",
   },
 } as const satisfies Record<string, Omit<CentralSettingText, "name">>;
 
@@ -255,9 +264,11 @@ export const MODEL_CONNECTIONS_ENTRY = settingsEntry({
   path: "/settings/connections",
   label: "Model connections",
   description:
-    "Model gateway connections that projects can bind. Bind one to a project, and the usage of that project’s sessions is booked on it.",
+    "Gateways that projects can use for their models. The usage of a project’s sessions is booked on the connection you choose for it.",
   keywords: [
     "gateway",
+    "managed connection",
+    "bind",
     "provider",
     "api key",
     "litellm",

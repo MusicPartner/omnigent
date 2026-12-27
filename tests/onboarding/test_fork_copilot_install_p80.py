@@ -98,7 +98,7 @@ def test_explicit_sdk_install(monkeypatch, case):
         assert argv == runtime
         nested = install.install_copilot_sdk_for_host()
         assert not nested.installed
-        assert nested.reason == "the Copilot SDK is already being installed"
+        assert nested.reason == "GitHub Copilot (SDK) is already being installed."
         if not cached:
             downloads += 1
             if case == "offline-runtime":

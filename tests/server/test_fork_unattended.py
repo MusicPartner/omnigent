@@ -477,7 +477,7 @@ async def test_a_choice_cannot_loosen_the_mode_the_copilot_agent_sets(
         assert response.raise_for_status().json()["labels"][MODE] == chosen
     else:
         assert response.status_code == 400
-        assert f"This agent uses the permission mode '{spec_mode}'" in response.text
+        assert "This agent doesn't allow the permission mode" in response.text
 
 
 @pytest.mark.parametrize("harness", ["copilot", "acp:copilot-cli"])
@@ -499,7 +499,9 @@ async def test_naming_a_copilot_harness_does_not_lift_the_agents_mode(
         },
     )
     assert response.status_code == 400
-    assert "This agent uses the permission mode" in response.text
+    assert response.json()["error"]["message"] == (
+        "This agent doesn't allow the permission mode Allow all. Choose Manual."
+    )
 
 
 async def test_the_agents_own_mode_limits_only_copilot(

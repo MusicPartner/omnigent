@@ -69,19 +69,20 @@ DELIVERED = {
 KEY_MISSING = {"problem": "connection_key_missing", "enforced": True}
 
 UNREACHABLE = (
-    "The project's managed connection cannot be used: the server is unreachable (ConnectError). "
-    "Check this host's connection to the server, then start the session again. "
-    "The session was not started on another credential."
+    "The project's connection can't be used: the host can't reach the server (ConnectError). "
+    "Check the host's network connection, then start the session again."
 )
-NOT_FETCHED = "The project's managed connection was not fetched for this session; start it again."
-NO_SERVER = "The project's managed connection cannot be used: the runner has no server URL."
+NOT_FETCHED = "The project's connection could not be read for this session. Start it again."
+NO_SERVER = (
+    "The project's connection can't be used: Omnigent on the host is not connected to a server. "
+    "Restart Omnigent there, then start the session again."
+)
 
 
 def _key_missing(harness: str) -> str:
     return (
-        f"{harness} on this project's connection needs an Inference API key, and the connection "
-        "has none. Add the Inference API key under Settings > Model connections, then start the "
-        "session again."
+        f"This project's connection has no inference API key, which {harness} needs. Add it "
+        "under Settings > Model connections, then start the session again."
     )
 
 

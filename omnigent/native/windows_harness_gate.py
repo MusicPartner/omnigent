@@ -80,7 +80,7 @@ def wrap_harness_setup_hint(
             if not native_terminal_supported():
                 return (
                     "psmux was not found on PATH: run "
-                    f"`{cli_invocation(name='omni')} prerequisites --fix` on that machine"
+                    f"`{cli_invocation(name='omni')} prerequisites --fix` on that host"
                 )
         return original(harness)
 

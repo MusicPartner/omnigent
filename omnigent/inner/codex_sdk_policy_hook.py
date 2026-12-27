@@ -190,8 +190,8 @@ def _unchecked_tools(detail: str) -> RuntimeError:
     """What to tell the person when the hook stays off; the log gets *detail*."""
     logger.warning("codex policy gate: %s", detail)
     return RuntimeError(
-        "Codex was not started because policies could not check its tool calls. Update Codex, "
-        "then start the session again."
+        "Codex was not started because policies could not check its tool calls. Start the "
+        "session again. If it keeps happening, tell your administrator."
     )
 
 

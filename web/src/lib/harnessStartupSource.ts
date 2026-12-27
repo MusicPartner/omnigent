@@ -33,7 +33,7 @@ const COPILOT_SDK_PACKAGE = "microsoft-copilot-sdk";
 /** Why a command has no resolved executable; the SDK's default runtime is resolved on first use. */
 export function startupMissingExecutableText(harness: string, startup: HarnessStartup): string {
   if (harness === COPILOT_SDK && startup.command === COPILOT_SDK) {
-    return "Resolved when the Copilot SDK starts its runtime.";
+    return "Found when GitHub Copilot (SDK) starts.";
   }
   return "Executable not found.";
 }
@@ -42,5 +42,5 @@ function copilotSdkSourceText(hostName: string, startup: HarnessStartup): string
   if (startup.command_source === "env") return `From COPILOT_CLI_PATH on ${hostName}.`;
   if (startup.command === COPILOT_SDK_PACKAGE)
     return `GitHub Copilot (SDK) is not installed on ${hostName}.`;
-  return `Default command on ${hostName}; the Copilot SDK downloads its runtime on first use.`;
+  return `Default command on ${hostName}; GitHub Copilot (SDK) downloads what it needs on first use.`;
 }

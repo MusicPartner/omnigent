@@ -375,5 +375,5 @@ export function connectionModeCopy(
     sign.kind === "credential-store"
       ? "the credential store"
       : `the ${sign.variable} environment variable`;
-  return `Passthrough can't use the GitHub sign-in on ${machine}, because it's stored in ${source}. Use the inference API key for Copilot instead.`;
+  return `Passthrough can't use the GitHub sign-in on ${machine}, because it's stored in ${source}. Under Settings > Model connections, take Copilot out of "Use a passthrough key for" and add an inference API key.`;
 }

@@ -570,7 +570,7 @@ describe("Harnesses grid", () => {
     const acp = within(screen.getByTestId("harness-acp-rows"));
     expect(acp.getByText(/Other coding agents you can run/)).toBeTruthy();
     expect(acp.queryByText(/Agent Client Protocol/)).toBeNull();
-    expect(acp.getByText(/GitHub’s coding agent in its own CLI/)).toBeTruthy();
+    expect(acp.getByText(/GitHub’s coding agent over ACP/)).toBeTruthy();
     const grok = within(acp.getByTestId("harness-card-grok"));
     expect(grok.getByText("Configured").parentElement).toHaveTextContent(
       "Configured · person@example.test · plus",
@@ -582,7 +582,9 @@ describe("Harnesses grid", () => {
     renderAt("/settings/harnesses");
 
     const command = screen.getByText("omni setup", { selector: "code" });
-    expect(command.parentElement).toHaveTextContent("To add one, run omni setup on that machine.");
+    expect(command.parentElement).toHaveTextContent(
+      "To add one, run omni setup on the host that should run it.",
+    );
   });
 
   it.each([
@@ -626,7 +628,7 @@ describe("Harnesses grid", () => {
 
     const cliCard = screen.getByTestId("harness-card-acp:copilot-cli");
     expect(within(cliCard).getByText("Copilot ACP")).toBeTruthy();
-    expect(within(cliCard).getByText("Not reported by this machine")).toBeTruthy();
+    expect(within(cliCard).getByText("Not reported by this host")).toBeTruthy();
     // A footer sits beside a card's link. Native Copilot runs the same CLI and shows its version.
     const footers = (harness: string) =>
       within(

@@ -319,7 +319,7 @@ export function ManagedConnectionModels({
                   `${harnessNamesAnd(ownLists)} ${ownLists.length > 1 ? "use their" : "uses its"} own model list. `}
                 {passthrough.includes("copilot") &&
                   "For Copilot, add at least one model name below. "}
-                Passthrough models can't be discovered or tested here.
+                Models of harnesses on a passthrough key can't be looked up or tested here.
               </p>
             )}
             {!canDiscover && (

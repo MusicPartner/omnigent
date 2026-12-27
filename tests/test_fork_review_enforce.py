@@ -90,14 +90,14 @@ def test_launch_arguments_cannot_leave_an_enforced_connection(
             project_config=config, harness=harness, executor_auth=None, launch_args=launch_args
         )
 
-    with pytest.raises(ProjectConnectionError, match=f"select their own {named}, which"):
+    with pytest.raises(ProjectConnectionError, match=f"the launch argument {named} would"):
         check(_config(family), args)
     check(_config(family, enforce=False), args)
     check(_config(family), ["--model", "team-model", "--", *args])
 
 
 def test_an_auto_harness_is_refused_when_the_project_enforces() -> None:
-    with pytest.raises(ProjectConnectionError, match="enforces"):
+    with pytest.raises(ProjectConnectionError, match="this agent can't use it"):
         require_applicable_connection(
             project_config=_config("claude"),
             harness="auto",
@@ -116,7 +116,7 @@ def test_an_unresolved_harness_is_allowed_when_no_connection_enforces() -> None:
 
 
 def test_a_bare_acp_agent_is_refused_when_the_copilot_connection_enforces() -> None:
-    with pytest.raises(ProjectConnectionError, match="copilot"):
+    with pytest.raises(ProjectConnectionError, match="Copilot"):
         require_applicable_connection(
             project_config=_config("copilot"),
             harness="acp",
@@ -130,7 +130,7 @@ def test_a_bare_acp_agent_is_refused_when_the_copilot_connection_enforces() -> N
 def test_an_acp_agent_without_a_connection_family_is_refused_when_any_connection_enforces(
     family: str, harness: str
 ) -> None:
-    with pytest.raises(ProjectConnectionError, match="ACP agent"):
+    with pytest.raises(ProjectConnectionError, match="this agent can't use it"):
         require_applicable_connection(
             project_config=_config(family),
             harness=harness,

@@ -23,7 +23,7 @@ describe("startupSourceText", () => {
   it("says the SDK downloads its runtime when the default runtime is used", () => {
     const text = startupSourceText("copilot", HOST, startup({ command: "copilot" }));
     expect(text).toBe(
-      `Default command on ${HOST}; the Copilot SDK downloads its runtime on first use.`,
+      `Default command on ${HOST}; GitHub Copilot (SDK) downloads what it needs on first use.`,
     );
   });
 
@@ -48,7 +48,7 @@ describe("startupSourceText", () => {
 
   it("explains an unresolved SDK default runtime instead of reporting a missing executable", () => {
     expect(startupMissingExecutableText("copilot", startup({ command: "copilot" }))).toBe(
-      "Resolved when the Copilot SDK starts its runtime.",
+      "Found when GitHub Copilot (SDK) starts.",
     );
     expect(
       startupMissingExecutableText("copilot", startup({ command: "microsoft-copilot-sdk" })),
