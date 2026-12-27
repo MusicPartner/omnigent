@@ -46,6 +46,7 @@ _TOPIC_OWNERS = {
     "codex_native_outage": "policy_parity",
     "codex_sdk_policy": "policy_parity",
     "claude_sdk_policy": "policy_parity",
+    "claude_sdk_shell_note": "windows",
     "acp_copilot_policy": "policy_parity",
     "copilot_cli": "copilot",
     "copilot_acp_effort": "copilot",
@@ -144,6 +145,7 @@ FEATURES: tuple[ForkFeature, ...] = (
         flags=("runner_pool",),
         paths=(
             "omnigent/**/windows_*.py",
+            "omnigent/_fork/claude_sdk_shell_note.py",
             "omnigent/_fork/confined_fs.py",
             "omnigent/_fork/host_workspace_path.py",
             "omnigent/_fork/mux_proxies.py",
