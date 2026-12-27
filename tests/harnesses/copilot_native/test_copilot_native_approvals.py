@@ -11,6 +11,7 @@ import contextlib
 import json
 import os
 import shutil
+import socket
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -25,6 +26,7 @@ import pytest
 
 from omnigent._fork import copilot_native_hooks as hooks
 from omnigent._fork import copilot_native_modes
+from omnigent._fork import copilot_native_questions as questions
 from omnigent._fork.copilot_native_approvals import hooks_of
 from omnigent._fork.copilot_native_modes import Modes
 from omnigent._fork.copilot_native_open_calls import no_calls_yet, no_question_can_come
@@ -95,6 +97,7 @@ class _Server(ThreadingHTTPServer):
         }
         self.requests: list[tuple[str, str | None, dict[str, Any]]] = []
         self.dropped = threading.Event()
+        self.cuts = False
 
     def routes(self) -> list[str]:
         return [route for route, _login, _body in self.requests]
@@ -109,6 +112,10 @@ class _Handler(BaseHTTPRequestHandler):
         self.server.requests.append((route, self.headers["Authorization"], body))
         answer = self.server.answers[route]
         status, content = answer(body) if callable(answer) else answer
+        if content is None and self.server.cuts:
+            self.connection.shutdown(socket.SHUT_RDWR)
+            self.close_connection = True
+            return
         if content is None:
             self.connection.settimeout(60)
             try:
@@ -436,6 +443,68 @@ def test_a_short_outage_of_the_server_is_waited_out(
     assert len({body["_omnigent_elicitation_id"] for _route, _login, body in server.requests}) == 1
 
 
+@pytest.mark.parametrize("gone", ["cut", "away"])
+@pytest.mark.parametrize(
+    ("event", "call", "route", "accepted", "expected"),
+    [
+        pytest.param(
+            "permissionRequest",
+            _QUESTION,
+            "permission-request",
+            _card(behavior="allow"),
+            {"behavior": "allow"},
+            id="permission",
+        ),
+        pytest.param(
+            "preToolUse",
+            _ASK_USER,
+            "native-permission-request",
+            b'{"action": "accept", "content": {"Welche Farbe, \\u00c5?": "Rot"}}',
+            {
+                "permissionDecision": "deny",
+                "permissionDecisionReason": questions._ANSWERED + '{"answer": "Rot"}',
+            },
+            id="agents-question",
+        ),
+    ],
+)
+def test_a_question_stays_open_while_the_server_is_away(
+    server: _Server,
+    plugin: dict[str, dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+    event: str,
+    call: dict[str, Any],
+    route: str,
+    accepted: bytes,
+    expected: dict[str, str],
+    gone: str,
+) -> None:
+    monkeypatch.setattr(native_policy_hook, "_EVALUATE_POLICY_RETRY_INITIAL_BACKOFF_S", 0.05)
+    asked: list[dict[str, Any]] = []
+    back = threading.Event()
+
+    def answer(body: dict[str, Any]) -> _Answer:
+        asked.append(body)
+        if back.is_set():
+            return 200, accepted
+        # A broken connection, or what a proxy says for a server that restarts.
+        return (0, None) if gone == "cut" else (503, b"")
+
+    server.answers[route] = answer
+    server.cuts = gone == "cut"
+    with ThreadPoolExecutor(1) as copilot:
+        output = copilot.submit(_hook, plugin, event, call)
+        while len(asked) < 3:
+            time.sleep(0.01)
+            # Neither an approval nor a refusal reached Copilot.
+            assert not output.done()
+        back.set()
+        assert output.result(timeout=30) == expected
+    ids = {body.get("elicitation_id", body.get("_omnigent_elicitation_id")) for body in asked}
+    # The server joins a repeated request to the card that is still open.
+    assert len(ids) == 1 and None not in ids
+
+
 @pytest.mark.parametrize("event", hooks.EVENTS)
 def test_an_own_fault_is_an_http_error(
     plugin: dict[str, dict[str, Any]], monkeypatch: pytest.MonkeyPatch, event: str
@@ -736,10 +805,12 @@ def test_copilots_own_question_becomes_a_card(
     relay: Any,
     plugin: dict[str, dict[str, Any]],
     record: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
     typed: str | None,
     answer: _Answer | None,
     expected: dict[str, str],
 ) -> None:
+    monkeypatch.setattr(native_policy_hook, "_EVALUATE_POLICY_RETRY_BUDGET_S", 0.5)
     if typed is not None:
         # A person chose manual, then changed it in the terminal.
         hooks_of(relay._bridge_dir).modes = Modes()

@@ -461,8 +461,10 @@ class CopilotHooks:
 
     def _ask(self, route: str, body: dict[str, Any], wait: _Wait) -> dict[str, Any] | None:
         """Show a card and return its answer, ``None`` when nobody could be asked."""
+        # The card stays open while the server is away; the repeated request joins it by its id.
+        budget = native_policy_hook._EVALUATE_POLICY_RETRY_BUDGET_S
         try:
-            return _json_object(self._post(route, body, wait, 0.0))
+            return _json_object(self._post(route, body, wait, budget))
         except _NoVerdictError as exc:
             _logger.warning("copilot question not shown in the web: %s", exc)
             return None
