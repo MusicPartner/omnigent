@@ -351,7 +351,11 @@ import {
   CLAUDE_NATIVE_DEFAULT_PERMISSION_MODE,
   CLAUDE_NATIVE_PERMISSION_MODES,
 } from "@/lib/claudePermissionMode";
-import { claudeManualFields, markClaudeModePick } from "@/lib/forkClaudeLaunchArgs";
+import {
+  claudeManualFields,
+  markClaudeModePick,
+  useUnknownNewChatMode,
+} from "@/lib/forkClaudeLaunchArgs";
 import {
   AGY_NATIVE_DEFAULT_SKIP_MODE,
   AGY_NATIVE_SKIP_MODES,
@@ -4361,6 +4365,11 @@ function NewChatLandingContent({
   // picks native Claude Code or Codex per task. It rides a placeholder wrapper
   // agent for the create call, so the pick lives in pickedHarness alone.
   const smartRoutingHarnessSelected = pickedHarness === AUTO_NATIVE_HARNESS_ID;
+  const unknownMode = useUnknownNewChatMode(
+    selectedAgent,
+    permissionMode,
+    smartRoutingHarnessSelected,
+  );
   const selectedAgentHasAdvancedSettings = agentHasAdvancedSettings(
     selectedAgent,
     brainHarnessLabelsAll,
@@ -4457,6 +4466,7 @@ function NewChatLandingContent({
         ? EFFORT_UNAVAILABLE_PLACEHOLDER
         : normalizeEffortLabel(pickedEffort);
       const permissionValue =
+        unknownMode ??
         CLAUDE_NATIVE_PERMISSION_MODES.find((m) => m.value === permissionMode)?.label ??
         permissionMode;
       return [
@@ -4570,6 +4580,7 @@ function NewChatLandingContent({
     copilotModelOptions,
     pickedEffort,
     permissionMode,
+    unknownMode,
     approvalMode,
     bypassSandbox,
     cursorExecMode,
@@ -7297,6 +7308,11 @@ function NewChatLandingContent({
           bundledGitOptions = { branchName: activeWorktree!.branch!, existingWorktree: true };
         }
         const metadata: Parameters<typeof createBundledSession>[1] = { labels: createLabels };
+        // Of the harnesses an unsaved agent can pick, only Devin's has a permission picker.
+        if (nativeAgentHasCapability(selectedAgent, "devinPermission")) {
+          const devin = DEVIN_NATIVE_PERMISSION_MODES.find((m) => m.value === devinPermissionMode);
+          metadata.terminal_launch_args = devin?.args;
+        }
         if (siblingSourceId) metadata.sibling_source_id = siblingSourceId;
         // The new sandbox's host id, minted client-side as the JSON create does.
         const managedBundleHostId = sandboxSelected ? await managedSandboxHostId(info) : undefined;
@@ -9058,7 +9074,7 @@ function NewChatLandingContent({
                           label={visiblePermissionRow.label}
                           value={visiblePermissionRow.value}
                           harness={smartRoutingHarnessSelected ? null : selectedNativeHarness}
-                          selectedValue={selectedDirectMode}
+                          selectedValue={unknownMode ?? selectedDirectMode}
                           loading={pickerLoading}
                           interactiveWhileLoading={interactiveWhileLoading}
                           disabled={homeProjectSaved}

@@ -31,27 +31,27 @@ KEY_ENV = "OMNIGENT_MANAGED_CONNECTION_KEY"
 # Gateways behind managed connections speak the OpenAI API.
 OPENAI_FAMILY = "openai"
 _ROUTE_SOURCE = "managed-connection"
-# Copilot CLI flags that can open a session on another host, which the connection's
-# environment does not reach, or pick another login. Its server lets every program on this
-# machine open sessions, and those do not use the connection.
-COPILOT_REFUSED_FLAGS = (
-    "--connect",
-    "--cloud",
-    "--environment",
-    "--ahp",
-    "--host-ahp",
-    "--host-environment",
-    "--remote",
-    "--resume",
-    "--continue",
-    "-r",
-    "--session-id",
-    "--auth-token-env",
-    "--config-dir",
-    "--server",
-    "--headless",
-    "--ui-server",
-)
+# The Copilot CLI options a session on a connection may use. Every other one is refused, so an
+# option that a Copilot update adds cannot take the session off the connection unseen. Its help
+# also lists some that do: another host or login (--connect), or a session that may run
+# elsewhere (--resume, --continue, --session-id). The last line is not in its help.
+_COPILOT_OPTIONS = """
+    --acp --add-dir --add-github-mcp-tool --add-github-mcp-toolset --additional-mcp-config --agent
+    --allow-all --allow-all-mcp-server-instructions --allow-all-paths --allow-all-tools
+    --allow-all-urls --allow-tool --allow-url --assisted-approval --attachment --auto-tier
+    --autopilot --available-tools --banner --bash-env --blind --choice --context --decision
+    --deny-tool --deny-url --disable-builtin-mcps --disable-client-telemetry --disable-mcp-server
+    --disallow-temp-dir --dynamic-retrieval --enable-all-github-mcp-tools --enable-mcp-server
+    --enable-memory --excluded-tools --experimental --extension-preload --extension-sdk-path
+    --fleet --help --interactive --log-dir --log-level --max-ai-credits --max-autopilot-continues
+    --mcp-github-auth --mode --model --mouse --name --no-ask-user --no-auto-update --no-bash-env
+    --no-color --no-custom-instructions --no-eager-powershell-resolution --no-experimental
+    --no-mouse --output-format --plan --plugin-dir --prompt --reasoning-effort --sandbox
+    --screen-reader --secret-env-vars --share --share-gist --silent --stream --sync-session
+    --trust-folder --usage-output-file --version --yolo
+    --effort --no-remote --no-remote-export --no-sandbox --prefer-version --stdio --worktree
+"""
+_COPILOT_LETTERS = "Chinpsvw"
 # The harness reads these to build its Databricks gateway or model provider transport.
 _TRANSPORT_ENVS = (
     "HARNESS_COPILOT_GATEWAY",
@@ -66,16 +66,18 @@ class CopilotProviderError(RuntimeError):
     """The runner marked the session as routed but the provider cannot be read."""
 
 
-def found_flag(args: Sequence[str], flags: Sequence[str]) -> str | None:
-    """The first of *flags* that *args* use, also as ``--flag=value`` or ``-fvalue``."""
+def refused_copilot_option(args: Sequence[str]) -> str | None:
+    """The first option in *args* that a session on a connection may not use, without its value."""
     for arg in args:
         if arg == "--":
             break
-        # Copilot's ``-s`` takes no value, so its CLI reads ``-sr`` as ``-s -r``.
-        arg = re.sub(r"^-s+r", "-r", arg)
-        for flag in flags:
-            if arg == flag or arg.startswith(f"{flag}=" if flag.startswith("--") else flag):
-                return flag
+        if arg.startswith("--"):
+            name = arg.partition("=")[0]
+            if name not in _COPILOT_OPTIONS.split():
+                return name
+        # ``-s`` takes no value, so the CLI reads ``-sr`` as ``-s -r``.
+        elif (short := re.match("-s*([^s])", arg)) and short[1] not in _COPILOT_LETTERS:
+            return f"-{short[1]}"
     return None
 
 

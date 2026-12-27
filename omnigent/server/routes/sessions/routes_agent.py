@@ -717,6 +717,13 @@ def register_agent_routes(
                 harness_override=conv.harness_override,
             )
 
+        from omnigent._fork.project_connection_create import refuse_replaced_agent
+
+        # The new harness must stay on the connection of the session's project.
+        await asyncio.to_thread(
+            refuse_replaced_agent, request.app.state, conversation_store, conv, spec
+        )
+
         from omnigent.runner.routing import routing_host_id
         from omnigent.server.runtime_compatibility import (
             registry_services,

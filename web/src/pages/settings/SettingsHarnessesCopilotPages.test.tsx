@@ -160,6 +160,34 @@ it("shows three Copilots, and a fourth only for an entry with other arguments", 
   expect(cards()).toEqual([...three, "harness-card-acp:copilot-cli--review"]);
 });
 
+it("says what policies check for a Copilot entry with other arguments", () => {
+  const configured = { "acp:copilot-cli": true, "acp:copilot-cli--review": true };
+  hosts = [{ ...CLI_ONLY, configured_harnesses: configured }];
+  renderAt("/settings/harnesses");
+  const card = (harness: string) => screen.getByTestId(`harness-card-${harness}`);
+  const checks = "Policies check only what this agent asks permission for.";
+
+  expect(card("acp:copilot-cli--review")).toHaveTextContent(checks);
+  expect(card("acp:copilot-cli")).not.toHaveTextContent(checks);
+});
+
+it.each([
+  ["Work Copilot", "Work Copilot"],
+  ["Copilot-ACP", "Copilot ACP"],
+])("names the card of a Copilot entry the server calls %s %s", async (label, name) => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => Response.json({ data: [{ id: "acp:copilot-cli", label }] })),
+  );
+  hosts = [CLI_ONLY];
+  renderAt("/settings/harnesses");
+
+  await vi.waitFor(() =>
+    expect(screen.getByTestId("harness-card-acp:copilot-cli")).toHaveTextContent(name),
+  );
+  vi.unstubAllGlobals();
+});
+
 describe("Copilot SDK page", () => {
   it("lists its MCP servers, skills and plugins, read-only, from the Copilot configuration", () => {
     hosts = [SDK_ONLY];

@@ -3,7 +3,13 @@
  * one without a terminal shows "SDK" and an ACP agent shows "ACP".
  */
 import { QueryClientContext } from "@tanstack/react-query";
-import { type ComponentType, type SVGProps, useContext } from "react";
+import {
+  type ComponentType,
+  isValidElement,
+  type ReactNode,
+  type SVGProps,
+  useContext,
+} from "react";
 
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import type { AvailableAgent } from "@/hooks/useAvailableAgents";
@@ -12,7 +18,10 @@ import {
   capitalizeAgentName,
   useAcpHarnessIds,
   useHarnessLabels,
+  type HarnessCatalog,
 } from "@/lib/agentLabels";
+import { isBuiltInGenie } from "@/lib/agentGrouping";
+import { forkTextName } from "@/lib/forkHarnessNames";
 import { harnessKind } from "@/lib/harnessRows";
 
 type Icon = ComponentType<SVGProps<SVGSVGElement>>;
@@ -45,9 +54,12 @@ function KindIcon({
   if (kind !== "sdk" && kind !== "acp") return <Glyph {...props} />;
   const mark = MARKS[kind];
   const small = SMALL_ICON.test(props.className ?? "");
-  // A picker reads the agent's name after the icon (an ACP agent's is its catalog label), so
-  // a name that already says the kind is not read twice.
-  const spoken = (kind === "acp" && labels[harness]) || capitalizeAgentName(agentName);
+  // The name read beside the icon: an ACP agent's catalog label, the harness's name where a
+  // Settings row is called after its harness, else the agent's. A kind it says is not read twice.
+  const spoken =
+    (kind === "acp" && labels[harness]) ||
+    (agentName === harness && forkTextName(harness)) ||
+    capitalizeAgentName(agentName);
   const named = new RegExp(`\\b${mark}\\b`).test(spoken);
   // The mark holds no text node: a list such as a select searches its options' text. A screen
   // reader gets the kind from the label.
@@ -63,9 +75,10 @@ function KindIcon({
         aria-hidden={named || undefined}
         className={
           small
-            ? // Above a row's link overlay and inside an unclickable badge, so it can be hovered.
-              "pointer-events-auto absolute -right-0.5 -bottom-0.5 z-[1] size-1.5 rounded-full bg-foreground ring-1 ring-background"
-            : "pointer-events-none absolute -right-1.5 -bottom-1 rounded-sm bg-background px-px text-[7px]/[8px] font-semibold text-foreground ring-1 ring-border before:content-[attr(data-mark)]"
+            ? // Hoverable inside an unclickable badge; a row's link overlay stays above it.
+              "pointer-events-auto absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full bg-foreground ring-1 ring-background"
+            : // Darker than the text colour in light mode: Solarized's is under 4.5:1.
+              "pointer-events-none absolute -right-1.5 -bottom-1 rounded-sm bg-background px-px text-[7px]/[8px] font-semibold text-[color:color-mix(in_srgb,var(--foreground)_85%,black)] ring-1 ring-border before:content-[attr(data-mark)] dark:text-foreground"
         }
       />
     </span>
@@ -92,6 +105,31 @@ function CatalogKindIcon(props: MarkedIconProps) {
 function MarkedIcon(props: MarkedIconProps) {
   // An icon rendered without a query client has the built-in knowledge only.
   return useContext(QueryClientContext) ? <CatalogKindIcon {...props} /> : <KindIcon {...props} />;
+}
+
+/**
+ * The mark on an agent's harness icon, for a place whose own name or text hides it. Reads the
+ * catalog the icon fetched, so it needs no query client and asks for nothing.
+ */
+export function useKindMark(agent: Agent | null | undefined): string | undefined {
+  const client = useContext(QueryClientContext);
+  // The bundle agents and the built-in Genie have their own logos and no mark.
+  if (!agent?.harness || ["polly", "debby", "nessie"].includes(agent.name)) return undefined;
+  if (isBuiltInGenie(agent)) return undefined;
+  const catalog = client?.getQueryData<HarnessCatalog>(["harness-labels"]);
+  const kind = harnessKind(agent.harness, catalog);
+  return kind === "sdk" || kind === "acp" ? MARKS[kind] : undefined;
+}
+
+/** `label` followed by the mark, as in "Reviewer (SDK)", unless it already says it. */
+export function nameWithKind(label: string, mark: string | undefined): string {
+  return mark && !new RegExp(`\\b${mark}\\b`).test(label) ? `${label} (${mark})` : label;
+}
+
+/** The name of a picker row that shows a harness icon: its label and the icon's kind. */
+export function useRowName(label: string, icon: ReactNode): string {
+  const agent = isValidElement<{ agent?: Agent }>(icon) ? icon.props.agent : undefined;
+  return nameWithKind(label, useKindMark(agent));
 }
 
 /** Wraps the icon lookup so every harness icon it answers carries its kind. */

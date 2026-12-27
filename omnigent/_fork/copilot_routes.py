@@ -19,12 +19,11 @@ from omnigent.acp_builtin_agents import builtin_started_by
 from omnigent.gateway_models import match_offered_model, vendor_family, wire_api_for
 from omnigent.inner.copilot_cli_agent import COPILOT_PRIVACY_ENV
 from omnigent.inner.copilot_provider import (
-    COPILOT_REFUSED_FLAGS,
     KEY_ENV,
     PROVIDER_ENV,
     CopilotProviderError,
-    found_flag,
     provider_from_env,
+    refused_copilot_option,
     route_family,
 )
 from omnigent.inner.executor import ExecutorConfig
@@ -135,18 +134,34 @@ def acp_spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
     """Point a Copilot CLI agent at the session's route, when it has one.
 
     The CLI starts on the model the turn asked for (see :func:`wrap_acp_run_turn`).
+
+    :raises CopilotProviderError: When the session has a route and its agent is not this
+        host's Copilot CLI, or has an option that can leave the route.
     """
     if request.harness != "acp":
         return None
     executor = request.executor
     before = request.env or {}
     env = dict(before)
-    route = _routed_provider(executor)
+    route = provider_from_env(os.environ)
     # The handoff itself never reaches the agent; the CLI gets only its own provider variables.
     remove_env_names(env, [KEY_ENV, PROVIDER_ENV])
     if route is not None:
         start = builtin_started_by(executor._config.command)
-        if start and (flag := found_flag(start[1], COPILOT_REFUSED_FLAGS)):
+        if start is None:
+            raise CopilotProviderError(
+                "The agent was not started: its session uses the project's Copilot connection, "
+                "and the agent's command does not start the Copilot CLI, so it would run on the "
+                "host's own login. Start a new session with this agent instead."
+            )
+        program = executor._argv[0]
+        if os.path.dirname(program) and not os.path.isabs(program):
+            raise CopilotProviderError(
+                f"Copilot was not started: its command names {program}, which is looked up in the "
+                "workspace, so a file there would get the key of the project's connection. Use "
+                "copilot or its full path in the agent's command."
+            )
+        if flag := refused_copilot_option(start[1]):
             raise CopilotProviderError(
                 f"Copilot ACP was not started: its option {flag} could bypass the project's "
                 "connection. Remove the option from this agent in ~/.omnigent/config.yaml on "

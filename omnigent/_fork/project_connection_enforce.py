@@ -38,6 +38,7 @@ from omnigent.project_connections import (
     refused_launch_argument,
     session_project_id,
     split_routing_label,
+    without_enforced_connection,
 )
 from omnigent.util.http_retry import wait_out_rate_limits
 
@@ -133,11 +134,7 @@ def refuse_enforced_start(family: str, launch_args: Sequence[str], *, routed: bo
         argument that leaves it.
     """
     if not routed:
-        raise ProjectConnectionError(
-            f"The project enforces its {family} connection, and this session was not set up to "
-            "use it, so it would run on the host's own login. Start a new session in the "
-            "project instead. The session was not started."
-        )
+        raise without_enforced_connection(family)
     try:
         refuse_launch_arguments(family, launch_args)
     except ProjectConnectionError as exc:

@@ -229,6 +229,19 @@ async def test_the_persons_own_no_auto_update_is_not_repeated(start: Callable[..
     assert spec.args.count("--no-auto-update") == 1
 
 
+async def test_each_start_takes_the_effort_saved_by_then(start: Callable[..., Any]) -> None:
+    """A new chat, then the resume a stop, a restart or a new message ends in."""
+    first = await start(reasoning_effort="low")
+    copilot_session = first.args[first.args.index("--session-id") + 1]
+    bridge.copilot_session_state_dir(copilot_session).mkdir(parents=True)
+
+    resumed = await start(reasoning_effort="high", external_session_id=copilot_session)
+
+    assert resumed.args[resumed.args.index("--resume") + 1] == copilot_session
+    for spec, effort in ((first, "low"), (resumed, "high")):
+        assert spec.args[spec.args.index("--reasoning-effort") + 1] == effort
+
+
 @pytest.mark.parametrize("role", [CLAUDE_NATIVE_TERMINAL_ROLE, CODEX_NATIVE_TERMINAL_ROLE, None])
 async def test_another_terminal_launches_exactly_as_it_was_built(role: str | None) -> None:
     registry, launch = _registry()

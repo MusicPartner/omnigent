@@ -191,6 +191,7 @@ FEATURES: tuple[ForkFeature, ...] = (
             "omnigent/runner/copilot_github_token.py",
             "web/src/hooks/forkHarnessInventory.ts",
             "web/src/lib/forkCopilotAccount*",
+            "web/src/lib/forkCopilotNativeModel.ts",
             "web/src/pages/settings/ForkHarnessAccountDetails.test.tsx",
             "web/src/pages/settings/SettingsHarnessesCopilotPages.test.tsx",
             "web/src/shell/CopilotPermissionPickers.tsx",
