@@ -31,7 +31,11 @@ from omnigent._fork.copilot_native_calls import same_call
 from omnigent._fork.copilot_native_modes import Modes, left_to_copilot, recorded_modes
 from omnigent._fork.copilot_native_open_calls import answering
 from omnigent._fork.copilot_native_questions import ASK_USER_TOOL, ask_person
-from omnigent._fork.copilot_native_review import EXIT_PLAN_TOOL, LeftoverQuestions, accept_plan
+from omnigent._fork.copilot_native_review import (
+    EXIT_PLAN_TOOL,
+    LeftoverQuestions,
+    interactive_plan,
+)
 from omnigent.harnesses.copilot_native import bridge
 from omnigent.harnesses.copilot_native.hook import copilot_decision, permission_request_body
 from omnigent.inner.copilot_hook_switch import hook_switch_file, hook_switch_reason
@@ -319,10 +323,9 @@ class CopilotHooks:
             return ask_person(
                 arguments, lambda body: self._ask("/hooks/native-permission-request", body, wait)
             )
-        if tool == EXIT_PLAN_TOOL and self.modes is not None:
-            if refusal := self._plan_refusal(arguments, wait):
-                return _deny(refusal)
-            accept_plan(self.relay._bridge_dir)
+        is_plan = tool == EXIT_PLAN_TOOL and self.modes is not None
+        if is_plan and (refusal := self._plan_refusal(arguments, wait)):
+            return _deny(refusal)
         # Last, because a repository file can appear while a person reads the card.
         cwd = payload.get("cwd")
         if not isinstance(cwd, str) or not cwd:
@@ -334,6 +337,9 @@ class CopilotHooks:
         # Only the server can put a policy's changed arguments in place of the original ones.
         if is_own and own not in _CHECKED_AGAIN and verdict.get("data") is None:
             self._checked.add(own, arguments)
+        if is_plan:
+            self._leftovers.accept_plan(_events_file(payload), str(payload.get("toolCallId")))
+            return {"modifiedArgs": interactive_plan(arguments)}
         # Not ``allow``: that would also silence the question Copilot asks by itself.
         return {}
 

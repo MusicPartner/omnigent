@@ -58,7 +58,11 @@ from omnigent.gateway_models import (
 )
 from omnigent.host.identity_env import HOST_ID_ENV_VAR, HOST_TOKEN_ENV_VAR
 from omnigent.models.claude_model_vocabulary import ALIAS_MODEL_ENV_VARS
-from omnigent.project_connections import ProjectConnectionError, split_selector_args
+from omnigent.project_connections import (
+    CLAUDE_PROVIDER_SWITCHES,
+    ProjectConnectionError,
+    split_selector_args,
+)
 from omnigent.runner.identity import (
     RUNNER_TUNNEL_BINDING_TOKEN_ENV_VAR,
     RUNNER_TUNNEL_TOKEN_HEADER,
@@ -412,14 +416,6 @@ def host_network_env(environ: Mapping[str, str] | None = None) -> dict[str, str]
     return {name: source.get(name, "") for name in NETWORK_REDIRECT_ENV}
 
 
-# Claude Code reads "0" as off for a provider switch; empty headers add none.
-_CLAUDE_ENDPOINT_PINS = {
-    "CLAUDE_CODE_USE_BEDROCK": "0",
-    "CLAUDE_CODE_USE_VERTEX": "0",
-    "CLAUDE_CODE_USE_FOUNDRY": "0",
-}
-
-
 def claude_settings_env(connection: DeliveredConnection) -> dict[str, str]:
     """The non-secret part of :func:`claude_env`, plus the provider switches turned off.
 
@@ -436,7 +432,8 @@ def claude_settings_env(connection: DeliveredConnection) -> dict[str, str]:
     env.pop("ANTHROPIC_AUTH_TOKEN", None)
     return {
         **env,
-        **_CLAUDE_ENDPOINT_PINS,
+        # Claude Code reads "0" as off; empty headers add none.
+        **dict.fromkeys(CLAUDE_PROVIDER_SWITCHES, "0"),
         **host_network_env(),
         "ANTHROPIC_CUSTOM_HEADERS": claude_custom_headers(connection),
     }

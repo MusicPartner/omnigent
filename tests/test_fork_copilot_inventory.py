@@ -301,7 +301,9 @@ def test_skill_wrapper_reports_a_host_without_the_cli_as_not_available(
     skills = host_skills.resolve_harness_skills(ctx, "copilot")
 
     assert skills == []
-    assert warnings == ["Copilot skills not available: no Copilot CLI on this host."]
+    assert warnings == [
+        "Copilot skills not available: GitHub Copilot is not installed on this host."
+    ]
 
 
 def test_skill_wrapper_reports_a_failed_listing_as_a_warning(

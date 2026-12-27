@@ -103,8 +103,8 @@ import {
   type RewindAttachment,
   SIGN_IN_EXPIRED_CODE,
   type SessionItemsPage,
-  updateSession,
 } from "@/lib/sessionsApi";
+import { nativeCodingAgentForHarness, updateSession } from "@/lib/forkCopilotNativeModel";
 import { runSessionTimerMutation, stopSupersededSessionLoop } from "@/lib/sessionTimersApi";
 import { isStaleCursorError } from "@/lib/staleCursor";
 import type {
@@ -254,10 +254,7 @@ import {
   taskNotificationMarkerContent,
   withoutAttachedMarkers,
 } from "@/lib/systemMessage";
-import {
-  isNativeTerminalSession as isNativeTerminalSessionFn,
-  nativeCodingAgentForHarness,
-} from "@/lib/nativeCodingAgents";
+import { isNativeTerminalSession as isNativeTerminalSessionFn } from "@/lib/nativeCodingAgents";
 import {
   appendReplyDraft,
   restoreReplyDraft,

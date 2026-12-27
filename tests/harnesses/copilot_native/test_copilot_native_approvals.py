@@ -929,16 +929,23 @@ def test_a_finished_plan_becomes_a_card(
     refusal: str | None,
 ) -> None:
     accepted = Mock()
-    monkeypatch.setattr(hooks, "accept_plan", accepted)
+    monkeypatch.setattr(hooks.LeftoverQuestions, "accept_plan", accepted)
     hooks_of(relay._bridge_dir).modes = Modes("allow-all", "plan")
     content = b"" if answer is None else json.dumps(answer).encode()
     server.answers["native-permission-request"] = (200, content)
-    plan = {**_CALL, "toolName": "exit_plan_mode", "toolArgs": {"summary": "- Schritt Å"}}
+    wanted = {"actions": ["autopilot"], "recommendedAction": "autopilot"}
+    plan = {**_CALL, "toolName": "exit_plan_mode"}
+    plan["toolArgs"] = {"summary": "- Schritt Å", **wanted}
     output = _hook(plugin, "preToolUse", plan)
     assert server.requests[-1][2]["content_preview"] == "- Schritt Å"
     assert accepted.called is (refusal is None)
     if refusal is None:
-        assert output == {}
+        # Its own entry in the record of open calls does not hold the key back.
+        assert accepted.call_args.args[1] == plan["toolCallId"]
+    if refusal is None:
+        # The first row of Copilot's menu, whatever the agent recommends.
+        normal = {"actions": ["interactive"], "recommendedAction": "interactive"}
+        assert output == {"modifiedArgs": {"summary": "- Schritt Å", **normal}}
     else:
         assert output["permissionDecision"] == "deny"
         assert refusal in output["permissionDecisionReason"]

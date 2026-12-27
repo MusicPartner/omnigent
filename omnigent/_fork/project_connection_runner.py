@@ -57,11 +57,15 @@ async def server_may_have_connections(server_client: httpx.AsyncClient | None) -
 
 
 def wrap_fetch_native_launch_snapshot(original: Any, _module: Any) -> Any:
-    """Drop the routing from a fetched snapshot when the server has the feature off."""
+    """Check a native start's project, and drop the routing when the server has the feature off."""
+    from omnigent._fork.project_connection_enforce import check_read_session
 
     @functools.wraps(original)
     async def fetch(*args: Any, **kwargs: Any) -> dict[str, Any]:
         snapshot = await original(*args, **kwargs)
+        await check_read_session(
+            kwargs.get("session_id", ""), snapshot, kwargs.get("server_client")
+        )
         labels = snapshot.get("labels")
         if not isinstance(labels, dict) or not is_routed(labels):
             return snapshot
@@ -73,12 +77,31 @@ def wrap_fetch_native_launch_snapshot(original: Any, _module: Any) -> Any:
     return fetch
 
 
+class _SessionReader:
+    """The server client of one session read; keeps the answer for the check after it."""
+
+    def __init__(self, server_client: httpx.AsyncClient) -> None:
+        self._client = server_client
+        self.session: dict[str, Any] | None = None
+
+    async def get(self, *args: Any, **kwargs: Any) -> httpx.Response:
+        response = await self._client.get(*args, **kwargs)
+        self.session = response.json() if response.status_code == 200 else None
+        return response
+
+
 def wrap_load_legacy_claude_launch_metadata(original: Any, _module: Any) -> Any:
-    """Drop the routing from Claude launch metadata read without an envelope."""
+    """Check a Claude start read without an envelope, and drop routing the server has off."""
+    from omnigent._fork.project_connection_enforce import check_read_session, starting
 
     @functools.wraps(original)
     async def load(server_client: Any, session_id: str, *args: Any, **kwargs: Any) -> Any:
-        metadata = await original(server_client, session_id, *args, **kwargs)
+        start = starting.get()
+        if start is not None and start.claude_metadata is not None:
+            return start.claude_metadata  # the start runs on what was checked
+        reader = _SessionReader(server_client)
+        metadata = await original(reader, session_id, *args, **kwargs)
+        await check_read_session(session_id, reader.session, server_client)
         if not metadata.plan.routing or not await server_says_connections_off(server_client):
             return metadata
         _logger.info("project connections are off on the server; launching without routing")

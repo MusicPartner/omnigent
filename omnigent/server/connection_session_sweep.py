@@ -14,6 +14,8 @@ launches a new one that fetches the current key, or is refused when none is left
 * A project that swaps the connection for another managed one relabels its sessions to
   the new connection and restarts the idle ones.
 * A project that binds a managed connection again takes its waiting sessions along.
+* A project that starts to enforce a connection marks its terminal sessions without
+  one: the next turn starts a new runner, whose start is refused.
 """
 
 from __future__ import annotations
@@ -27,6 +29,7 @@ from typing import Any
 
 from sqlalchemy import and_, or_, select
 
+from omnigent._wrapper_labels import WRAPPER_LABEL_KEY
 from omnigent.db.db_models import (
     SqlConversation,
     SqlConversationLabel,
@@ -34,6 +37,7 @@ from omnigent.db.db_models import (
     current_workspace_id,
 )
 from omnigent.entities.conversation import Conversation
+from omnigent.native.native_coding_agents import native_coding_agent_for_wrapper_label
 from omnigent.project_binding import rebind_session_project
 from omnigent.project_connections import (
     MANAGED_CONNECTION_LABEL_KEY,
@@ -42,6 +46,7 @@ from omnigent.project_connections import (
     ProjectConnectionError,
     connection_owner,
     connections_from_config,
+    harness_family,
     session_project_id,
     split_routing_label,
 )
@@ -179,6 +184,13 @@ def sessions_on_connection(
 
 def managed_sessions_under(conversation_store: Any, session_ids: list[str]) -> list[Conversation]:
     """*session_ids* and their sub-agents, those with a managed connection's label."""
+    return _sessions_under(conversation_store, session_ids, MANAGED_CONNECTION_LABEL_KEY)
+
+
+def _sessions_under(
+    conversation_store: Any, session_ids: list[str], label_key: str
+) -> list[Conversation]:
+    """*session_ids* and their sub-agents, those with a label named *label_key*."""
     if not isinstance(conversation_store, SqlAlchemyConversationStore):
         return []
     found: list[Conversation] = []
@@ -196,7 +208,7 @@ def managed_sessions_under(conversation_store: Any, session_ids: list[str]) -> l
                     )
                     .where(
                         SqlConversationLabel.workspace_id == current_workspace_id(),
-                        SqlConversationLabel.key == MANAGED_CONNECTION_LABEL_KEY,
+                        SqlConversationLabel.key == label_key,
                         or_(
                             SqlConversation.id.in_(batch),
                             SqlConversation.root_conversation_id.in_(batch),
@@ -208,8 +220,10 @@ def managed_sessions_under(conversation_store: Any, session_ids: list[str]) -> l
     return found
 
 
-def _managed_sessions_in_project(conversation_store: Any, project_id: str) -> list[Conversation]:
-    """Sessions of *project_id*, sub-agents included, with a managed connection's label."""
+def _sessions_in_project(
+    conversation_store: Any, project_id: str, label_key: str
+) -> list[Conversation]:
+    """Sessions of *project_id*, sub-agents included, with a label named *label_key*."""
     if not isinstance(conversation_store, SqlAlchemyConversationStore):
         return []
     with conversation_store._session("select_project_session_ids") as session:
@@ -221,7 +235,7 @@ def _managed_sessions_in_project(conversation_store: Any, project_id: str) -> li
                 )
             )
         )
-    return managed_sessions_under(conversation_store, filed)
+    return _sessions_under(conversation_store, filed, label_key)
 
 
 async def rebind_waiting_sessions(
@@ -232,7 +246,7 @@ async def rebind_waiting_sessions(
     They kept the label of a connection the project had dropped, and could not start.
     """
     for conversation in await asyncio.to_thread(
-        _managed_sessions_in_project, conversation_store, project_id
+        _sessions_in_project, conversation_store, project_id, MANAGED_CONNECTION_LABEL_KEY
     ):
         routing = conversation.labels.get(PROJECT_CONNECTION_LABEL_KEY)
         if split_routing_label(routing)[0] != family:
@@ -246,6 +260,24 @@ async def rebind_waiting_sessions(
             new_project_id=project_id,
         )
         if outcome is not None and outcome.managed_connection_id is not None:
+            await replace_at_next_turn(conversation, conversation_store)
+
+
+async def replace_sessions_without_connection(
+    conversation_store: Any, project_id: str, family: str
+) -> None:
+    """Mark the project's terminal sessions of *family* that run without its connection.
+
+    They started before the project enforced it and run on the host's own login. A terminal
+    start checks the project, so a new runner at the next turn ends that.
+    """
+    for conversation in await asyncio.to_thread(
+        _sessions_in_project, conversation_store, project_id, WRAPPER_LABEL_KEY
+    ):
+        labels = conversation.labels
+        agent = native_coding_agent_for_wrapper_label(labels[WRAPPER_LABEL_KEY])
+        routed, _ = split_routing_label(labels.get(PROJECT_CONNECTION_LABEL_KEY))
+        if agent is not None and harness_family(agent.harness) == family != routed:
             await replace_at_next_turn(conversation, conversation_store)
 
 

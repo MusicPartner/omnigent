@@ -210,7 +210,7 @@ def _require_http_hooks(spec: TerminalEnvSpec) -> str:
         )
     assert spec.command
     try:
-        version = terminal_version(spec.command, _VERSION_TIMEOUT_S)
+        version = terminal_version(spec.command, _VERSION_TIMEOUT_S, reuse=False)
     except subprocess.TimeoutExpired:
         # A slow program is not an old one, so this does not ask for an update.
         raise _refusal(

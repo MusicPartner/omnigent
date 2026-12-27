@@ -21,9 +21,11 @@ import {
   type SettingsDomFinding,
   settingsCoverageProblems,
 } from "@/test/settingsDomAudit";
+import { ForkHarnessReadyStatus } from "../ForkHarnessReadyStatus";
 import { HarnessVersionCheck, HarnessVersionFooter } from "../HarnessVersionInfo";
 import {
   CENTRAL_SETTING_ENTRIES,
+  COPILOT_ACCOUNTS_ENTRIES,
   FORK_SETTINGS,
   HARNESS_VERSION_ENTRIES,
 } from "./catalog/forkSettings";
@@ -181,6 +183,33 @@ function auditHarnessVersions() {
   }
 }
 
+/** Each Copilot harness's account line on a machine with two and with three accounts. */
+function auditCopilotAccounts() {
+  const signIn = (login: string) => ({
+    id: `github:credential-store:${login}`,
+    label: `GitHub account ${login}`,
+    auth_type: "credential store",
+  });
+  for (const logins of [
+    ["first", "second"],
+    ["first", "second", "third"],
+  ]) {
+    show(
+      COPILOT_ACCOUNTS_ENTRIES.entries.map((entry) => (
+        <ForkHarnessReadyStatus
+          key={entry.id}
+          signIn={null}
+          credential="GitHub account first"
+          providers={logins.map(signIn)}
+          accountsEntry={entry}
+        />
+      )),
+    );
+    audit(`copilot accounts, ${logins.length}`);
+    cleanup();
+  }
+}
+
 /** The central settings as the server sends them, each with a value of its type and many hosts. */
 function centralSettings(): CentralSetting[] {
   const typed: Partial<Record<string, object>> = {
@@ -292,6 +321,7 @@ async function auditModelConnections() {
 
 it("finds an owner for every control of the fork's settings, and shows every row and part", async () => {
   auditHarnessVersions();
+  auditCopilotAccounts();
   auditCentralSettings();
   await auditModelConnections();
   expect([...problems, ...settingsCoverageProblems(FORK_SETTINGS, rows, parts)]).toEqual([]);

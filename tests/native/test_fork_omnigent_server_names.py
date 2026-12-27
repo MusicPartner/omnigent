@@ -24,6 +24,7 @@ from tests._helpers.mcp_disabled_servers import (
 )
 from tests.harnesses.claude_native.test_caller_settings import _instance, validator  # noqa: F401
 from tests.harnesses.codex_native.app_server._support import _test_app_server
+from tests.runner.helpers import NullServerClient
 
 OWN = ('mcp_servers.omnigent.command="own"',)
 FOREIGN = ["omnigent-", "omnigent.", "omnigent_", "omnigent__github", "omnigent_x"]
@@ -158,7 +159,7 @@ async def test_the_session_shows_which_server_was_left_out(
     monkeypatch.setattr(orchestration, "_start_claude_relay_after_launch", lambda _ctx: None)
     post = AsyncMock()
     monkeypatch.setattr(orchestration, "_post_native_launch_notice", post)
-    client = object()
+    client = NullServerClient()
 
     # The launch table resolves the adapter from the package.
     view = await getattr(native, adapter)(

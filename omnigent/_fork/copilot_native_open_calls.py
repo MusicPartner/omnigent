@@ -27,6 +27,8 @@ _CALLS_FILE = "open-calls.json"
 #: The sender renews these while they hold, so one that died stops nothing for long.
 MESSAGE_WAITS = "message-waits"
 LIST_IS_OPEN = "queue-list-open"
+#: An approval's key is on its way; whoever sends it ends this, so no hold runs out before.
+KEY_GOES_IN = "approval-key-goes-in"
 _RENEWED_S = 3.0
 _ENDS = ("postToolUse", "postToolUseFailure")
 _ASKED = "permissionRequest"
@@ -94,15 +96,23 @@ def _ends_in_the_recording(bridge_dir: Path) -> tuple[set[str], float]:
     from omnigent._fork.copilot_native_turns import _read_launch, _size
 
     ended: set[str] = set()
+    agent_of: dict[str, object] = {}
     stopped_at = 0.0
     with contextlib.suppress(OSError, ValueError, TypeError):
         if launch := _read_launch(bridge_dir):
             start = max(0, _size(launch.events_file) - _LOG_TAIL)
             data = _read_bytes(Path(launch.events_file), start)
             for _, record in _records(data, sub_agents=True):
-                if record.get("type") == "tool.execution_complete":
+                agent = record.get("agentId")
+                if record.get("type") == "tool.execution_start":
+                    agent_of[str(record["data"].get("toolCallId"))] = agent
+                elif record.get("type") == "tool.execution_complete":
                     ended.add(str(record["data"].get("toolCallId")))
+                elif record.get("type") == "abort" and agent:
+                    # Only this sub-agent stops, and the others work on.
+                    ended.update(call for call, its in agent_of.items() if its == agent)
                 elif record.get("type") == "abort":
+                    ended.update(agent_of)
                     stopped_at = datetime.fromisoformat(record["timestamp"]).timestamp()
     return ended, stopped_at
 
@@ -175,6 +185,8 @@ def answering(
 
 
 def _must_wait(bridge_dir: Path, ended: bool, waited_s: float) -> bool:
+    if _is_announced(bridge_dir, KEY_GOES_IN):
+        return True
     if _is_announced(bridge_dir, LIST_IS_OPEN):
         return waited_s < _LONGEST_HOLD_S
     # Behind the last call the model goes on at once, and would not see the message.
@@ -191,7 +203,8 @@ def _record(
 ) -> None:
     tool, call_id = str(body.get("toolName")), body.get("toolCallId")
     with _writing:
-        calls = _read(bridge_dir)
+        # Without the stopped ones: a long log no longer shows their end later.
+        calls = _open_calls(bridge_dir)
         if calls is None:
             return
         # Copilot leaves the id out of its request for permission.

@@ -13,6 +13,7 @@ import { KiroIcon } from "@/components/icons/KiroIcon";
 import { NessieIcon } from "@/components/icons/NessieIcon";
 import { OpenCodeIcon } from "@/components/icons/OpenCodeIcon";
 import { PiIcon } from "@/components/icons/PiIcon";
+import { withKindMark } from "@/components/ForkHarnessKindMark";
 import type { ComponentType, SVGProps } from "react";
 import type { AvailableAgent } from "@/hooks/useAvailableAgents";
 import { nativeCodingAgentForAvailableAgent } from "@/lib/nativeCodingAgents";
@@ -29,7 +30,7 @@ import { nativeCodingAgentForAvailableAgent } from "@/lib/nativeCodingAgents";
  * @param agent - The catalog entry to render.
  * @returns The icon component to render for the agent.
  */
-export function iconForAgent(
+function glyphForAgent(
   agent: Pick<AvailableAgent, "name" | "harness">,
 ): ComponentType<SVGProps<SVGSVGElement>> {
   if (agent.name === "nessie") return NessieIcon;
@@ -69,3 +70,4 @@ export function iconForAgent(
   if (agent.harness?.includes("antigravity")) return AntigravityIcon;
   return BotIcon;
 }
+export const iconForAgent = withKindMark(glyphForAgent);

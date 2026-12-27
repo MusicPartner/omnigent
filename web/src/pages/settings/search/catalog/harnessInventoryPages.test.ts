@@ -59,11 +59,11 @@ describe("harnessRowEntries", () => {
 
 describe("Copilot harness entries", () => {
   it.each([
-    { harness: "copilot", key: "copilot", name: "GitHub Copilot SDK", action: "Reconfigure" },
+    { harness: "copilot", key: "copilot", name: "GitHub Copilot (SDK)", action: "Reconfigure" },
     {
       harness: "acp:copilot-cli",
       key: "acp-copilot-cli",
-      name: "GitHub Copilot ACP",
+      name: "Copilot ACP",
       action: "Show sign-in steps",
     },
     {
@@ -101,6 +101,25 @@ describe("Copilot harness entries", () => {
   it("has no inventory for a harness the families don't cover", () => {
     expect(harnessInventoryPage("acp:grok")).toBeUndefined();
     expect(harnessInventoryPage("goose-native")).toBeUndefined();
+  });
+});
+
+describe("Plugin search results", () => {
+  // What tests/e2e_ui/appearance/test_settings_search.py counts in the browser. The terminal
+  // Copilot loads the plugins of the same COPILOT_HOME as the other two.
+  it("has one Plugin row for each harness with plugins, on that harness's page", () => {
+    const rows = SETTINGS_ENTRIES.filter(
+      (entry) => entry.section === "harnesses" && entry.label === "Plugin",
+    );
+    expect(rows.map((entry) => [entry.page, entry.harness ?? entry.path])).toEqual([
+      ["Claude Code", "claude-native"],
+      ["Codex", "codex-native"],
+      ["GitHub Copilot", "copilot-native"],
+      ["Cursor", "cursor-native"],
+      ["Pi", "pi-native"],
+      ["GitHub Copilot (SDK)", "/settings/harnesses/copilot"],
+      ["Copilot ACP", "/settings/harnesses/acp%3Acopilot-cli"],
+    ]);
   });
 });
 

@@ -12,12 +12,12 @@ import {
 } from "./forkHarnessRows";
 
 describe("fork grid rows", () => {
-  it("adds the Copilot SDK as an SDK row on the main grid", () => {
+  it("adds the headless GitHub Copilot as an SDK row on the main grid", () => {
     expect(FORK_GRID_ROWS).toEqual([COPILOT_SDK_ROW]);
     expect(COPILOT_SDK_ROW).toMatchObject({
       harness: "copilot",
       kind: "sdk",
-      name: "GitHub Copilot SDK",
+      name: "GitHub Copilot (SDK)",
     });
   });
 });
@@ -38,7 +38,7 @@ describe("fork ACP display names", () => {
       displayNames: FORK_ACP_DISPLAY_NAMES,
     });
     expect(rows.map((row) => [row.harness, row.name])).toEqual([
-      ["acp:copilot-cli", "GitHub Copilot ACP"],
+      ["acp:copilot-cli", "Copilot ACP"],
     ]);
   });
 
@@ -67,5 +67,5 @@ it("names the three Copilot harnesses apart in Settings", () => {
     nativeCodingAgentForHarness("copilot-native")?.displayName,
     COPILOT_SDK_ROW.name,
     FORK_ACP_DISPLAY_NAMES["acp:copilot-cli"],
-  ]).toEqual(["GitHub Copilot", "GitHub Copilot SDK", "GitHub Copilot ACP"]);
+  ]).toEqual(["GitHub Copilot", "GitHub Copilot (SDK)", "Copilot ACP"]);
 });

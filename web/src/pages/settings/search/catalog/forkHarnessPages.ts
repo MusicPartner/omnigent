@@ -2,7 +2,12 @@
 
 import type { HarnessRow } from "@/lib/harnessRows";
 import { harnessEntryKey, harnessPagePath } from "./forkHarnessMembers";
-import { HARNESS_VERSION_ENTRIES, type HarnessVersionEntry } from "./forkSettings";
+import {
+  COPILOT_ACCOUNTS_ENTRIES,
+  type CopilotAccountsEntry,
+  HARNESS_VERSION_ENTRIES,
+  type HarnessVersionEntry,
+} from "./forkSettings";
 import {
   HARNESS_CARD_ENTRIES,
   HARNESS_CREDENTIAL_ENTRIES,
@@ -42,15 +47,23 @@ function entryForRow<Entry extends SettingsEntry>(template: Entry, row: EntryRow
   };
 }
 
-/** The settings entries of one harness's row: its card and version line, its page and credential. */
+/** The settings entries of one harness's row: its card, version and account line, its page and credential. */
 export interface HarnessRowEntries {
   card: ReturnType<typeof HARNESS_CARD_ENTRIES.entry>;
   detail: HarnessDetailEntry;
   credential: HarnessCredentialEntry;
   version: HarnessVersionEntry;
+  /** A Copilot harness's list of accounts. */
+  accounts?: CopilotAccountsEntry;
 }
 
 type EntryRow = Pick<HarnessRow, "harness" | "name" | "description">;
+
+/** The account list's entry, for a Copilot harness. */
+function accountsOf(harness: NativeHarnessId): Pick<HarnessRowEntries, "accounts"> {
+  const member = COPILOT_ACCOUNTS_ENTRIES.members.find((id) => id === harness);
+  return member ? { accounts: COPILOT_ACCOUNTS_ENTRIES.entry(member) } : {};
+}
 
 // A custom row's entries stay the same objects across renders: revealing a searched row
 // runs again for a new entry.
@@ -64,6 +77,7 @@ export function harnessRowEntries(row: EntryRow): HarnessRowEntries {
     detail: HARNESS_DETAIL_ENTRIES.entry(member),
     credential: HARNESS_CREDENTIAL_ENTRIES.entry(member),
     version: HARNESS_VERSION_ENTRIES.entry(member),
+    ...accountsOf(member),
   };
   if (member === row.harness) return catalog;
   const key = JSON.stringify([row.harness, row.name, row.description]);
@@ -74,6 +88,7 @@ export function harnessRowEntries(row: EntryRow): HarnessRowEntries {
       detail: entryForRow(catalog.detail, row),
       credential: entryForRow(catalog.credential, row),
       version: entryForRow(catalog.version, row),
+      ...(catalog.accounts && { accounts: entryForRow(catalog.accounts, row) }),
     };
     customRowEntries.set(key, entries);
   }

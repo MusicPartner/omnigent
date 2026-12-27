@@ -32,7 +32,10 @@ def test_copilot_catalog_and_validation_are_scoped(monkeypatch):
     with TestClient(app) as client:
         response = client.get("/harnesses")
     assert response.status_code == 200
-    assert response.json()["effort_families"] == {"acp:copilot-cli": "copilot-acp"}
+    assert response.json()["effort_families"] == {
+        "acp:copilot-cli": "copilot-acp",
+        "copilot-native": "copilot-acp",
+    }
     assert response.json()["data"] == []
     assert validate_effort_for_harness("max", "acp:copilot-cli") == "max"
     with pytest.raises(ValueError, match="does not support"):

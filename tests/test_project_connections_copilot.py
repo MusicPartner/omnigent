@@ -185,6 +185,26 @@ def test_the_picker_of_a_bound_copilot_session_lists_the_connection_models() -> 
 ENFORCED = {"connections": {"copilot": {**MANAGED, "enforce": True}}}
 
 
+@pytest.mark.parametrize("windows_server", [True, False])
+@pytest.mark.parametrize(
+    "command",
+    [
+        r"C:\Tools\copilot.exe --acp",
+        r"'C:\Program Files\gh\copilot.cmd' --acp",
+        r"\\files.example.com\tools\copilot.exe --acp",
+        "/opt/gh/copilot --acp",
+    ],
+)
+def test_a_hosts_command_names_the_same_program_on_every_server(
+    command: str, windows_server: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("omnigent._platform.IS_WINDOWS", windows_server)
+    executor = _spec("acp:mine").executor
+    executor.config["acp_agent"] = {"name": "Mine", "command": command}
+
+    assert namespaced_harness("acp:mine", executor) == "acp:copilot-cli"
+
+
 @pytest.mark.parametrize(
     ("declared", "embedded", "harness"),
     [

@@ -372,7 +372,7 @@ function ManagedConnectionForm({
           )}
           <Row
             label="Harnesses"
-            hint="Which harnesses a project may use this connection with. Copilot covers native Copilot, the Copilot SDK and the Copilot ACP agent."
+            hint="Which harnesses a project may use this connection with. Copilot covers GitHub Copilot, in a terminal and without one, and Copilot ACP."
             htmlFor="mc-harnesses"
           >
             <SettingsOwner entry={MODEL_CONNECTIONS_ENTRY} part="harnesses">

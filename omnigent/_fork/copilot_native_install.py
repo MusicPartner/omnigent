@@ -69,8 +69,14 @@ def _setup_hint(original: Any, _module: Any) -> Any:
     @functools.wraps(original)
     def harness_setup_hint(harness: str | None) -> str:
         from omnigent.onboarding import fork_copilot_native as leaf
+        from omnigent.onboarding.harness_readiness import native_harness_terminal_supported
 
-        if harness in leaf.COPILOT_NATIVE_HARNESSES and (advice := leaf.installed_update_advice()):
+        # Without psmux that comes first, and upstream's hint names it.
+        if (
+            harness in leaf.COPILOT_NATIVE_HARNESSES
+            and native_harness_terminal_supported(leaf.COPILOT_NATIVE_HARNESS)
+            and (advice := leaf.installed_update_advice())
+        ):
             return advice
         return original(harness)
 
