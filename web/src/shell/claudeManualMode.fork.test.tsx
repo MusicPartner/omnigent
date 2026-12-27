@@ -280,9 +280,8 @@ describe("an unsaved custom agent", () => {
     });
   });
 
-  /** Creates a custom agent on the harness labelled `harness` and leaves New Chat on it. */
+  /** Creates a custom agent on the harness labelled `harness` in the open New Chat. */
   async function draftAgent(harness: string): Promise<void> {
-    renderWithProviders(<NewChatLandingScreen />);
     fireEvent.pointerDown(await screen.findByTestId("new-chat-landing-agent-select"), {
       button: 0,
     });
@@ -309,28 +308,27 @@ describe("an unsaved custom agent", () => {
     return JSON.parse((upload()![1]!.body as FormData).get("metadata") as string);
   }
 
-  it("sends the picked permission mode", async () => {
-    await draftAgent("Devin");
-    fireEvent.pointerDown(screen.getByTestId("new-chat-landing-permission-chip"), { button: 0 });
-    fireEvent.click(screen.getByTestId("new-chat-landing-permission-option-smart"));
-
-    expect(await uploadedMetadata()).toHaveProperty("terminal_launch_args", flag("smart"));
-  });
-
-  // Only the cycle shortcuts pick these for an unsaved agent: no menu lists its models.
-  it("sends the picked model and effort", async () => {
-    await draftAgent("Copilot ACP");
-    const input = screen.getByTestId("new-chat-landing-input");
+  it("sends its picked mode, and no model or effort picked for the agent before", async () => {
+    const builtIn = { display_name: "Copilot ACP", harness: "acp:copilot-cli" };
+    offer(testAgent("ag_acp", "Copilot ACP", builtIn));
+    renderWithProviders(<NewChatLandingScreen />);
+    const input = await screen.findByTestId("new-chat-landing-input");
     const cycle = (code: "KeyM" | "KeyE") =>
       fireEvent.keyDown(input, { code, ctrlKey: true, altKey: true });
     // The first press that finds the loaded models picks the one after the default.
     await waitFor(() => expect(cycle("KeyM")).toBe(false));
     cycle("KeyE");
+    // Both picks show in a preview, which covers the agent picker until it is closed.
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
 
+    await draftAgent("Devin");
+    fireEvent.pointerDown(screen.getByTestId("new-chat-landing-permission-chip"), { button: 0 });
+    fireEvent.click(screen.getByTestId("new-chat-landing-permission-option-smart"));
     const metadata = await uploadedMetadata();
 
-    expect(metadata).toHaveProperty("model_override", "model-b");
-    expect(metadata).toHaveProperty("reasoning_effort", "low");
+    expect(metadata).toHaveProperty("terminal_launch_args", flag("smart"));
+    expect(metadata).not.toHaveProperty("model_override");
+    expect(metadata).not.toHaveProperty("reasoning_effort");
   });
 
   // The permission modes of the SDK harnesses and of Copilot are not offered for an unsaved agent.
@@ -341,6 +339,8 @@ describe("an unsaved custom agent", () => {
     ["Copilot ACP", false],
     ["Devin", true],
   ])("sends nothing that wasn't picked for %s", async (harness, hasModes) => {
+    renderWithProviders(<NewChatLandingScreen />);
+    await screen.findByTestId("new-chat-landing-agent-select");
     await draftAgent(harness);
     expect(screen.queryByTestId("new-chat-landing-permission-chip") !== null).toBe(hasModes);
 

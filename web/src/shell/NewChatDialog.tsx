@@ -7183,7 +7183,7 @@ function NewChatLandingContent({
       const agent = agentList.find((a) => a.id === effectiveAgentId);
       const nativeAgent = nativeCodingAgentForAvailableAgent(agent);
       const nativeLabels = nativeWrapperLabelsForAgent(agent);
-      // What was picked is read from `selectedAgent`: `agentList` holds no unsaved agent.
+      // The picked mode is read from `selectedAgent`: `agentList` holds no unsaved agent.
       const agentSupportsPermissionMode = nativeAgentHasCapability(selectedAgent, "permissionMode");
       const agentSupportsApprovalMode = nativeAgentHasCapability(selectedAgent, "approvalMode");
       const agentSupportsCursorMode = nativeAgentHasCapability(selectedAgent, "cursorMode");
@@ -7192,14 +7192,14 @@ function NewChatLandingContent({
         selectedAgent,
         "devinPermission",
       );
-      const agentSupportsModelPicker = nativeAgentHasCapability(selectedAgent, "modelPicker");
+      const agentSupportsModelPicker = nativeAgentHasCapability(agent, "modelPicker");
       const {
         costControlOverride,
         routingOwnsModel,
         model: normalizedModelOverride,
         effort: normalizedReasoningEffort,
       } = launchModelSettings(
-        selectedAgent,
+        agent,
         nativeCatalogDefaultModel(nativeAgent?.harness, pickerModelOptions),
       );
       // A pinned native pane routes its MODEL at create too: the terminal
@@ -7332,8 +7332,6 @@ function NewChatLandingContent({
         const metadata: Parameters<typeof createBundledSession>[1] = {
           labels: createLabels,
           terminal_launch_args: terminalLaunchArgs,
-          model_override: normalizedModelOverride ?? undefined,
-          reasoning_effort: normalizedReasoningEffort ?? undefined,
         };
         if (siblingSourceId) metadata.sibling_source_id = siblingSourceId;
         // The new sandbox's host id, minted client-side as the JSON create does.

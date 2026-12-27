@@ -1197,8 +1197,6 @@ export async function createBundledSession(
     labels?: Record<string, string>;
     initial_input?: SessionEventInput;
     terminal_launch_args?: string[];
-    model_override?: string;
-    reasoning_effort?: string;
     git?: { branch_name: string; base_branch?: string; existing_worktree?: boolean } | null;
     mcp_registry_services?: string[];
   } = {},
