@@ -2466,7 +2466,10 @@ class SessionResourceRegistry:
                 return False
 
         reader = getattr(instance, "program_status", None)
+        # Claude writes its file in the terminal's own folder; a managed connection has one.
+        folder = instance.env.get("CLAUDE_CONFIG_DIR")
         fallback = SessionStatusPoller(
+            config_dir=Path(folder) if folder else None,
             on_status=on_status,
             on_replay=on_replay,
             pane_pid_getter=(

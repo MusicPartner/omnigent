@@ -77,6 +77,7 @@ _TOPIC_OWNERS = {
     "central_settings.host": "central_settings",
     "signin_expiry": "secrets",
     "project_connections_topic": "connections",
+    "project_connection_claude_files": "connections",
     "rotation": "connections",
     "harness_connections": "connections",
     "launch_stages": "infrastructure",
