@@ -127,7 +127,9 @@ async def test_an_older_claude_starts_without_the_servers_that_look_like_omnigen
     left_out: bool,
 ) -> None:
     isolate_claude_settings(monkeypatch, tmp_path / "claude")
-    monkeypatch.setattr("omnigent._platform.resolve_cli_binary", lambda command: command)
+    monkeypatch.setattr(
+        "omnigent._platform.resolve_cli_binary", lambda command, **_options: command
+    )
     monkeypatch.setattr(
         "omnigent.onboarding.harness_install._harness_cli_version_string",
         lambda *_args, **_options: version,

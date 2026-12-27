@@ -199,6 +199,9 @@ describe("Copilot SDK page", () => {
     renderAt("/settings/harnesses/copilot");
 
     expect(screen.getByRole("tab", { name: "MCP servers · 1" })).toBeTruthy();
+    expect(screen.getByRole("tablist").getAttribute("aria-label")).toBe(
+      "GitHub Copilot (SDK) MCP servers, skills and plugins",
+    );
     // The mark on the icon shows the kind, so only a screen reader gets it beside the name.
     const heading = screen.getByRole("heading", { name: "GitHub Copilot (SDK)" });
     expect(heading.querySelector(".sr-only")).toHaveTextContent("(SDK)");

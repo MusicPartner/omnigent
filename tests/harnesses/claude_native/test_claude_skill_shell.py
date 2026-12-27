@@ -17,7 +17,14 @@ import pytest
 from omnigent._fork import claude_skill_shell
 from omnigent._fork.claude_skill_shell import cover_skill_commands
 from omnigent.harnesses.claude_native import bridge, caller_settings, forwarder
-from omnigent.onboarding import harness_install, harness_readiness, harness_report
+
+# fork_copilot_install binds resolve_cli_binary on import, so import it before a test replaces it.
+from omnigent.onboarding import (
+    fork_copilot_install,  # noqa: F401
+    harness_install,
+    harness_readiness,
+    harness_report,
+)
 from omnigent.runner import native
 from omnigent.runner.native import orchestration
 from tests.harnesses.claude_native.test_caller_settings import _instance, validator  # noqa: F401
@@ -46,7 +53,9 @@ def bridge_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
 def claude_version(monkeypatch: pytest.MonkeyPatch) -> dict[str, str | None]:
     """What ``claude --version`` reports."""
     reported: dict[str, str | None] = {"version": "2.1.332"}
-    monkeypatch.setattr("omnigent._platform.resolve_cli_binary", lambda command: command)
+    monkeypatch.setattr(
+        "omnigent._platform.resolve_cli_binary", lambda command, **_options: command
+    )
     monkeypatch.setattr(
         "omnigent.onboarding.harness_install._harness_cli_version_string",
         lambda *_args, **_options: reported["version"],

@@ -45,7 +45,9 @@ def _program(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, version: str | None, name: str = "claude"
 ) -> Program:
     program = Program(tmp_path / name, version)
-    monkeypatch.setattr("omnigent._platform.resolve_cli_binary", lambda _name: str(program.path))
+    monkeypatch.setattr(
+        "omnigent._platform.resolve_cli_binary", lambda _name, **_options: str(program.path)
+    )
     monkeypatch.setattr(harness_install, "run_isolated", program.run)
     return program
 
@@ -151,7 +153,9 @@ async def test_a_start_waits_only_briefly_for_a_program_that_does_not_answer(
         stand_in = tmp_path / "claude"
         stand_in.write_text(f'#!/bin/sh\necho "$*" >> "{calls}"\nexec sleep 600\n')
         stand_in.chmod(0o755)
-    monkeypatch.setattr("omnigent._platform.resolve_cli_binary", lambda _name: str(stand_in))
+    monkeypatch.setattr(
+        "omnigent._platform.resolve_cli_binary", lambda _name, **_options: str(stand_in)
+    )
 
     begun = time.monotonic()
     settings = await _start(monkeypatch, tmp_path)

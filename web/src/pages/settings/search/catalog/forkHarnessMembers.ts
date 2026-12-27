@@ -39,7 +39,7 @@ export function harnessPagePath(harness: string) {
 /** An ACP row's Credential button: its host has no sign-in flow, so it shows the steps. */
 export const ACP_CREDENTIAL_ACTION = "Show sign-in steps";
 
-/** A Copilot page's tab list named by what its tabs show, as search lists it by that name. */
+/** A Copilot page's tab list, named for screen readers by what its tabs show. */
 function withTabsNamed<Entry extends SettingsEntry>(member: string, entry: Entry): Entry {
   const { id, label, parts } = entry;
   if (

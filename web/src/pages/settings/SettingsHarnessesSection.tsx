@@ -699,7 +699,7 @@ function HarnessCard({
         )}
       </div>
       <p id={descriptionId} className="line-clamp-2 text-sm text-muted-foreground">
-        {Rows.cardDescription(entry, host)}
+        {Rows.cardDescription(entry, host, opensDetail)}
       </p>
     </>
   );
