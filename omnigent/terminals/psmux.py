@@ -56,7 +56,10 @@ def native_terminal_supported() -> bool:
     return not IS_WINDOWS or psmux_on_path() is not None
 
 
-_PSMUX_CLEAN_ENV_SCRIPT = """\
+# psmux reports status 0 for every dead pane, so the launch wrapper records the program's own.
+_PSMUX_EXIT_STATUS_FILE = "exit-status"
+
+_PSMUX_CLEAN_ENV_SCRIPT = f"""\
 import os
 import subprocess
 import sys
@@ -64,7 +67,14 @@ import sys
 unset_count = int(sys.argv[1])
 for name in sys.argv[2:unset_count + 2]:
     os.environ.pop(name, None)
-raise SystemExit(subprocess.call(sys.argv[unset_count + 2:]))
+status = subprocess.call(sys.argv[unset_count + 2:])
+try:
+    folder = os.path.dirname(__file__)
+    with open(os.path.join(folder, "{_PSMUX_EXIT_STATUS_FILE}"), "w") as record:
+        record.write(str(status))
+except OSError:
+    pass
+raise SystemExit(status)
 """
 
 
@@ -254,12 +264,20 @@ class PsmuxTerminalInstance(TerminalInstance):
         await super()._tmux(*args)
 
     def _remember_exit_status(self, fields: str) -> None:
-        """Ignore psmux's placeholder wait status on every pane-death path."""
-        del fields
+        """Take a dead pane's status from the launch wrapper's record, never from psmux.
+
+        No record means unknown: the pane ran without the wrapper, or the wrapper
+        was killed along with its program.
+        """
+        if fields.split()[:1] != ["1"]:
+            return
+        with contextlib.suppress(OSError, ValueError):
+            record = self.private_dir / _PSMUX_EXIT_STATUS_FILE
+            self._last_exit_status = int(record.read_text(encoding="ascii"))
 
     def _exit_status_is_pending(self, fields: str) -> bool:
-        """psmux exposes placeholder status/signal fields, so leave both unknown."""
-        del fields
+        """The record is written before the pane dies; psmux's signal field is a placeholder."""
+        self._remember_exit_status(fields.replace("|", " "))
         return False
 
     def _tmux_session_exists_sync(self) -> bool | None:
@@ -288,6 +306,7 @@ class PsmuxTerminalInstance(TerminalInstance):
         self._last_exit_snapshot = None
         self._last_exit_status = None
         self._last_exit_signal = None
+        (self.private_dir / _PSMUX_EXIT_STATUS_FILE).unlink(missing_ok=True)
         effective_cwd = str(cwd or self.private_dir)
         try:
             launch_environment = self.lifecycle_trace.launch_environment(self.diagnostic_id)
