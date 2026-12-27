@@ -1,4 +1,5 @@
 import { createContext, type ReactNode, useContext, useMemo } from "react";
+import { TriangleAlertIcon } from "lucide-react";
 import { useAcpHarnessIds, useHarnessLabels } from "@/lib/agentLabels";
 import { Link } from "@/lib/routing";
 import { cn } from "@/lib/utils";
@@ -11,18 +12,26 @@ import { harnessRowEntries } from "./search/catalog/forkHarnessPages";
 import { ForkHarnessReadyStatus } from "./ForkHarnessReadyStatus";
 import { SettingsItem } from "./search/SettingsItem";
 import { settingsControlProps } from "./search/settingsControl";
-import type { HarnessVersions } from "@/hooks/useHarnessReport";
+import { type HarnessVersions, useCopilotTerminalRow } from "@/hooks/useHarnessReport";
+import { useServerInfo } from "@/lib/CapabilitiesContext";
+import { isFeatureEnabled } from "@/lib/capabilities";
 import type { HarnessVersionView } from "@/lib/harnessReport";
 import { HarnessVersionFooter } from "./HarnessVersionInfo";
 import { buildAcpHarnessRows, rowUnreported, type HarnessRow } from "@/lib/harnessRows";
 import { FORK_HARNESS_NAMES } from "@/lib/forkHarnessNames";
-import { FORK_ACP_ALWAYS_IDS, FORK_GRID_ROWS, forkAcpDisplayNames } from "@/lib/forkHarnessRows";
+import {
+  FORK_ACP_ALWAYS_IDS,
+  FORK_GRID_ROWS,
+  forkAcpDisplayNames,
+  terminalOutdated,
+} from "@/lib/forkHarnessRows";
 import {
   copilotProviders,
   copilotSignInStatus,
   isCopilotAccountHarness,
   type SignInStatus,
 } from "@/lib/forkCopilotAccount";
+import { byHandLine } from "@/lib/forkCopilotByHand";
 
 const CLI = "acp:copilot-cli";
 
@@ -45,6 +54,51 @@ export function name(row: HarnessRow): ReactNode {
   );
 }
 
+/** An amber status with the warning sign upstream's cards give theirs. */
+function warning(text: string) {
+  return (
+    <span className="flex w-fit items-center gap-1 text-xs text-amber-600 dark:text-amber-500">
+      <TriangleAlertIcon className="size-3.5" aria-hidden />
+      {text}
+    </span>
+  );
+}
+
+/** The host's report on a terminal it lists as too old, as it also does an unread version. */
+function useOutdatedTerminal(host: Host) {
+  const enabled = isFeatureEnabled(useServerInfo(), "harness_install");
+  return useCopilotTerminalRow(host.host_id, enabled);
+}
+
+function TerminalStatus({ host }: { host: Host }) {
+  const { row } = useOutdatedTerminal(host);
+  return warning(row?.installed_version === null ? "Version not read" : "Update needed");
+}
+
+/** The host's own advice: it has both versions and knows of a program named by variable. */
+function TerminalAdvice({ host }: { host: Host }) {
+  const { row, loading } = useOutdatedTerminal(host);
+  if (row?.cannot_start) return `On ${host.name}: ${row.cannot_start}`;
+  return (
+    <>
+      GitHub Copilot on {host.name} needs an update.
+      {!loading && (
+        <>
+          {" "}
+          Run <code>copilot --no-auto-update update</code> there, or change OMNIGENT_COPILOT_PATH if
+          it is set.
+        </>
+      )}
+    </>
+  );
+}
+
+/** What to do about a terminal the host can't use, or null: the line that stands for Update. */
+export function terminalUpdate(harness: string, host: Host | null): ReactNode {
+  if (!host || !terminalOutdated(harness, host)) return null;
+  return <TerminalAdvice host={host} />;
+}
+
 /** What a fork row says instead of the native status text; null keeps the native text. */
 export function forkStatusText(
   { entry, host, signIn }: StatusRow,
@@ -52,14 +106,19 @@ export function forkStatusText(
   enhanced: boolean,
   credential?: string,
 ) {
+  const byHand = byHandLine(entry.harness, host);
+  if (byHand) {
+    return <span className="text-xs text-amber-600 dark:text-amber-500">{byHand}</span>;
+  }
   if (rowUnreported(entry, host)) {
     return <span className="text-xs text-muted-foreground">Not reported by this host</span>;
   }
-  if (entry.kind === "acp" && status.reason === "needs-auth") {
-    return <span className="text-xs text-amber-600 dark:text-amber-500">Not signed in</span>;
-  }
   // The terminal Copilot is a native row with the same account line as the other two.
   const copilot = isCopilotAccountHarness(entry.harness);
+  if (status.reason === "needs-auth" && (copilot || entry.kind === "acp")) {
+    return warning("Not signed in");
+  }
+  if (host && terminalOutdated(entry.harness, host)) return <TerminalStatus host={host} />;
   if (status.ready && (entry.kind !== "native" || copilot)) {
     const account = host?.harness_accounts?.[harnessAccountKey(entry.harness)];
     const ownSignIn = enhanced ? copilotSignInStatus(entry.harness, account) : null;
@@ -69,7 +128,8 @@ export function forkStatusText(
         signIn={signIn === undefined ? ownSignIn : signIn}
         credential={credential}
         providers={copilot && !gateway ? copilotProviders(account, entry.harness) : null}
-        accountsEntry={harnessRowEntries(entry).accounts}
+        // The details page lists the accounts below, so its line has no list of its own.
+        accountsEntry={signIn === undefined ? harnessRowEntries(entry).accounts : undefined}
       />
     );
   }
@@ -173,9 +233,17 @@ export function HarnessCardFrame({
   // A row the host doesn't report has no installed version to show.
   const footer =
     version && !rowUnreported(entry, host) ? (
-      <HarnessVersionFooter version={version} entry={versionEntry} />
+      <HarnessVersionFooter
+        version={version}
+        entry={versionEntry}
+        // "Supported" would be untrue beside "Update needed".
+        statusless={terminalOutdated(entry.harness, host)}
+      />
     ) : null;
-  const refusal = version?.row.cannot_start;
+  // Both Copilot rows get one report, whose reason may be the terminal's: it is an ACP
+  // agent's own only when the agent itself can't start.
+  const stopped = status.reason === "unconfigured" || status.reason === "binary-missing";
+  const refusal = entry.kind === "acp" && stopped ? version?.row.cannot_start : undefined;
   const body = (
     <>
       {children}

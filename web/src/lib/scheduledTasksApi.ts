@@ -102,6 +102,7 @@ export interface ScheduledTask {
   /** Owning user, or `null` in single-user / auth-disabled deployments. */
   ownerUserId: string | null;
   agentId: string;
+  agentName?: string | null;
   /** IANA timezone the RRULE is evaluated in, e.g. `America/Los_Angeles`. */
   timezone: string;
   createdAt: number;
@@ -367,6 +368,7 @@ interface ScheduledTaskWire {
   trigger_config?: Record<string, unknown> | null;
   owner_user_id: string | null;
   agent_id: string;
+  agent_name?: string | null;
   timezone: string;
   created_at: number;
   updated_at: number;
@@ -476,6 +478,7 @@ function taskFromWire(wire: ScheduledTaskWire): ScheduledTask {
     triggerConfig: omnigentEventTriggerFromWire(wire.trigger_config),
     ownerUserId: wire.owner_user_id,
     agentId: wire.agent_id,
+    agentName: wire.agent_name,
     timezone: wire.timezone,
     createdAt: wire.created_at,
     updatedAt: wire.updated_at,

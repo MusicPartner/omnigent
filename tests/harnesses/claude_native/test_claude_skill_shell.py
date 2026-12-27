@@ -354,7 +354,7 @@ def test_the_host_starts_no_claude_code_older_than_the_minimum(
         if supported:
             assert "claude update" not in hint
         else:
-            assert "run `claude update` on that machine" in hint
+            assert "run `claude update` on that host" in hint
             assert "2.1.332 or newer" in hint
             assert (version or "version cannot be read") in hint
 

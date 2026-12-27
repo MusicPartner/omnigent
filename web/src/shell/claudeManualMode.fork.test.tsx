@@ -91,7 +91,7 @@ vi.mock("@/hooks/useConversations", async (importOriginal) => ({
 vi.mock("@/lib/agentLabels", async (importOriginal) => ({
   ...(await importOriginal<typeof AgentLabelsModule>()),
   useWorkspaceTrustPreAnsweredHarnesses: () => new Set<string>(),
-  useBrainHarnessLabels: () => ({ "devin-native": "Devin" }),
+  useBrainHarnessLabels: () => ({ "acp:copilot-cli": "Copilot ACP" }),
   useHarnessSetupSteps: () => ({}),
 }));
 
@@ -103,8 +103,7 @@ const CODEX = testAgent("ag_codex", "codex-native-ui", {
   display_name: "Codex",
   harness: "codex-native",
 });
-// Any other Claude agent: its file may name a `permission_mode`, which the web can't see. Each
-// New Chat case takes an ID of its own, because a pick is remembered by agent.
+// Any other Claude agent: its file may name a `permission_mode`, which the web can't see.
 const custom = (id: string) => testAgent(id, "reviewer", { harness: "claude-native" });
 const flag = (mode: string) => ["--permission-mode", mode];
 
@@ -211,6 +210,41 @@ describe("what New Chat's picker shows", () => {
     expect(picker).toHaveAccessibleName("Permission mode: Manual");
   });
 
+  /** Opens New Chat on a custom agent and picks Manual over "Agent's mode". */
+  async function pickManual(): Promise<HTMLElement> {
+    offer(custom("ag_picked"));
+    renderWithProviders(<NewChatLandingScreen />);
+    const picker = await chip();
+    await waitFor(() => expect(picker).toBeEnabled());
+    fireEvent.pointerDown(picker, { button: 0 });
+    fireEvent.click(screen.getByTestId("new-chat-landing-permission-option-default"));
+    return picker;
+  }
+
+  it("brings a pick back with the draft it was made in", async () => {
+    await pickManual();
+    cleanup();
+    renderWithProviders(<NewChatLandingScreen />);
+
+    const picker = await chip();
+    await waitFor(() => expect(picker).toHaveAccessibleName("Permission mode: Manual"));
+  });
+
+  it("forgets a pick once its chat has started", async () => {
+    await pickManual();
+    fireEvent.change(screen.getByTestId("new-chat-landing-input"), { target: { value: "go" } });
+    await waitFor(() => expect(screen.getByTestId("new-chat-landing-submit")).toBeEnabled());
+    fireEvent.click(screen.getByTestId("new-chat-landing-submit"));
+    await postedBody("/v1/sessions");
+    cleanup();
+    vi.mocked(authenticatedFetch).mockClear();
+
+    const body = await createdBody();
+
+    expect(body).toHaveProperty("terminal_launch_args", null);
+    expect(body.automatic_approval).toBe(false);
+  });
+
   it("shows Manual for the built-in agent", async () => {
     renderWithProviders(<NewChatLandingScreen />);
     const picker = await chip();
@@ -219,35 +253,19 @@ describe("what New Chat's picker shows", () => {
   });
 });
 
-// Of the harnesses an unsaved agent can pick, only Devin's has a permission picker.
-describe("an unsaved custom agent", () => {
-  it("starts in the picked mode", async () => {
-    offer(CLAUDE, custom("ag_listed"));
+describe("New Chat's agent chip", () => {
+  // The built-in ACP agent is called after its harness; a person's own agent is not.
+  it.each([
+    ["ag_acp", "Copilot ACP", "Copilot ACP"],
+    ["ag_own", "Docs writer", "Docs writer, SDK Copilot ACP"],
+  ])("names %s's agent and harness once each", async (id, name, spoken) => {
+    offer(testAgent(id, id, { display_name: name, harness: "acp:copilot-cli" }));
     renderWithProviders(<NewChatLandingScreen />);
-    fireEvent.pointerDown(await screen.findByTestId("new-chat-landing-agent-select"), {
-      button: 0,
-    });
-    fireEvent.click(screen.getByTestId("new-chat-landing-custom-agents"));
-    fireEvent.click(screen.getByTestId("new-chat-landing-create-agent"));
-    fireEvent.change(screen.getByTestId("create-agent-name"), { target: { value: "helper" } });
-    fireEvent.change(screen.getByTestId("create-agent-model"), { target: { value: "m" } });
-    fireEvent.click(screen.getByTestId("create-agent-harness"));
-    fireEvent.click(screen.getByRole("option", { name: "Devin" }));
-    fireEvent.click(screen.getByTestId("create-agent-submit"));
 
-    const picker = await screen.findByTestId("new-chat-landing-permission-chip");
-    await waitFor(() => expect(picker).toBeEnabled());
-    fireEvent.pointerDown(picker, { button: 0 });
-    fireEvent.click(screen.getByTestId("new-chat-landing-permission-option-smart"));
-    fireEvent.change(screen.getByTestId("new-chat-landing-input"), { target: { value: "go" } });
-    await waitFor(() => expect(screen.getByTestId("new-chat-landing-submit")).toBeEnabled());
-    fireEvent.click(screen.getByTestId("new-chat-landing-submit"));
+    const chip = await screen.findByTestId("new-chat-landing-agent-select");
 
-    const sent = () =>
-      vi.mocked(authenticatedFetch).mock.calls.find(([, init]) => init?.body instanceof FormData);
-    await waitFor(() => expect(sent()).toBeDefined());
-    const metadata = JSON.parse((sent()![1]!.body as FormData).get("metadata") as string);
-    expect(metadata.terminal_launch_args).toEqual(flag("smart"));
+    await waitFor(() => expect(chip).toHaveAccessibleName(spoken));
+    expect(chip.textContent?.split("Copilot ACP")).toHaveLength(2);
   });
 });
 

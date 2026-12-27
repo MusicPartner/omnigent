@@ -8,11 +8,13 @@ import {
   copilotCardLabel,
   copilotCredentialCopy,
   copilotOwnModels,
+  copilotProviders,
   copilotSignInStatus,
   forkCredentialCopy,
   githubSignIn,
   isCopilotAccountHarness,
 } from "./forkCopilotAccount";
+import HOST_CASES from "./forkCopilotAccountRows.json";
 
 const APPS_SIGN_IN = {
   id: "github:apps.json",
@@ -160,27 +162,27 @@ describe("a connection that sends another sign-in than the used one", () => {
   };
   const lines = (...rows: (typeof APPS_SIGN_IN)[]) => copilotAccounts(rows).map(copilotAccountText);
 
-  it("says the used account is used without a connection", () => {
+  it("says the used account is used without a model connection", () => {
     expect(lines(APPS_SIGN_IN, used(second))).toEqual([
-      "second-login · credential store · used without a connection",
-      "example-user · Copilot's sign-in file apps.json",
+      "second-login · in use without a model connection",
+      "example-user",
     ]);
   });
 
   it("changes nothing when both are the same account", () => {
     expect(lines(APPS_SIGN_IN, used(STORE_SIGN_IN), second)).toEqual([
-      "example-user · credential store, Copilot's sign-in file apps.json · used",
-      "second-login · credential store",
+      "example-user · in use",
+      "second-login",
     ]);
   });
 
   it("says so for a sign-in file or a token whose account is unknown", () => {
     const unnamed = { ...APPS_SIGN_IN, label: "GitHub sign-in" };
     expect(lines(unnamed, used(STORE_SIGN_IN), second)[0]).toBe(
-      "example-user · credential store · used without a connection",
+      "example-user · in use without a model connection",
     );
     expect(lines(APPS_SIGN_IN, used(ENV_SIGN_IN))[0]).toBe(
-      "GitHub token · environment variable GH_TOKEN · used without a connection",
+      "GitHub token from the environment · in use without a model connection",
     );
   });
 });
@@ -195,12 +197,10 @@ describe("a token stored by omnigent setup", () => {
 
   it("is what the harness without a terminal signs in with", () => {
     const copy = copilotCredentialCopy(providers(...rows), "my-laptop", "copilot");
-    expect(copy.description).toBe(
-      "Signed in to GitHub (stored by omnigent setup in the secret store).",
-    );
+    expect(copy.description).toBe("Signed in to GitHub:");
     expect(copy.details).toEqual([
-      "GitHub token · stored by omnigent setup in the secret store · used",
-      "example-user · credential store",
+      "GitHub token stored by omnigent setup · in use",
+      "example-user",
     ]);
     expect(copilotCardLabel(rows, "copilot")).toBe("GitHub token stored by omnigent setup +1 more");
   });
@@ -219,7 +219,7 @@ describe("a token stored by omnigent setup", () => {
       auth_type: "in the config file",
     };
     const copy = copilotCredentialCopy(providers(written), "my-laptop", "copilot");
-    expect(copy.description).toBe("Signed in to GitHub (set in omnigent's config file).");
+    expect(copy.description).toBe("Signed in to GitHub with a token.");
     expect(copilotCardLabel([written], "copilot")).toBe(
       "GitHub token set in omnigent's config file",
     );
@@ -240,39 +240,35 @@ describe("a sign-in that sessions without a terminal don't take", () => {
     copilotCredentialCopy(providers(...rows, ENV_SIGN_IN), "my-laptop", harness).details;
 
   it("is not said to be used there", () => {
-    expect(lines("copilot").join()).not.toContain("used");
+    expect(lines("copilot").join()).not.toContain("in use");
   });
 
   it("stays marked for the terminal", () => {
-    expect(lines("copilot-native")[0]).toBe("example-user · credential store · used");
+    expect(lines("copilot-native")[0]).toBe("example-user · in use");
   });
 });
 
 describe("copilotAccounts", () => {
   it.each([
-    [
-      "one login in two places",
-      [APPS_SIGN_IN, used(STORE_SIGN_IN)],
-      ["example-user · credential store, Copilot's sign-in file apps.json · used"],
-    ],
+    ["one login in two places", [APPS_SIGN_IN, used(STORE_SIGN_IN)], ["example-user · in use"]],
     [
       "two logins and an environment token",
       [APPS_SIGN_IN, { ...STORE_SIGN_IN, label: "GitHub account second-login" }, used(ENV_SIGN_IN)],
       [
-        "GitHub token · environment variable GH_TOKEN · used without a connection",
-        "second-login · credential store",
-        "example-user · Copilot's sign-in file apps.json",
+        "GitHub token from the environment · in use without a model connection",
+        "second-login",
+        "example-user",
       ],
     ],
     [
       "a sign-in file without a login",
       [{ ...APPS_SIGN_IN, label: "GitHub sign-in" }],
-      ["GitHub account · Copilot's sign-in file apps.json"],
+      ["GitHub account"],
     ],
     [
       "rows without a mark",
       [APPS_SIGN_IN, { ...STORE_SIGN_IN, label: "GitHub account second-login" }],
-      ["second-login · credential store", "example-user · Copilot's sign-in file apps.json"],
+      ["second-login", "example-user"],
     ],
     ["own models only", [LOCAL_MODEL], []],
   ])("lists each account once for %s", (_case, rows, lines) => {
@@ -331,7 +327,7 @@ describe("copilotCredentialCopy", () => {
   it("reads a signed-in apps.json account, with no status override", () => {
     expect(copilotCredentialCopy(providers(APPS_SIGN_IN), "my-laptop")).toEqual({
       label: "GitHub sign-in",
-      description: "Signed in to GitHub as example-user (Copilot's sign-in file apps.json).",
+      description: "Signed in to GitHub as example-user.",
       details: [],
       status: undefined,
     });
@@ -339,20 +335,20 @@ describe("copilotCredentialCopy", () => {
 
   it("reads a credential-store or environment sign-in as signed in", () => {
     expect(copilotCredentialCopy(providers(STORE_SIGN_IN), "my-laptop").description).toBe(
-      "Signed in to GitHub as example-user (credential store).",
+      "Signed in to GitHub as example-user.",
     );
     expect(copilotCredentialCopy(providers(ENV_SIGN_IN), "my-laptop").description).toBe(
-      "Signed in to GitHub (environment variable GH_TOKEN).",
+      "Signed in to GitHub with a token from the environment.",
     );
   });
 
   it("lists every account beneath the one in use", () => {
     const second = used({ ...STORE_SIGN_IN, label: "GitHub account second-login" });
     const copy = copilotCredentialCopy(providers(APPS_SIGN_IN, second), "my-laptop");
-    expect(copy.description).toBe("Signed in to GitHub as second-login (credential store).");
+    expect(copy.description).toBe("Signed in to GitHub:");
     expect(copy.details).toEqual([
-      "second-login · credential store · used without a connection",
-      "example-user · Copilot's sign-in file apps.json",
+      "second-login · in use without a model connection",
+      "example-user",
     ]);
   });
 
@@ -402,9 +398,7 @@ describe("forkCredentialCopy", () => {
       account: providers(APPS_SIGN_IN),
       loginCommand: null,
     });
-    expect(copy?.description).toBe(
-      "Signed in to GitHub as example-user (Copilot's sign-in file apps.json).",
-    );
+    expect(copy?.description).toBe("Signed in to GitHub as example-user.");
   });
 
   it.each([
@@ -432,5 +426,58 @@ describe("forkCredentialCopy", () => {
     expect(
       forkCredentialCopy({ ...acpAgent, harness: "claude-native", kind: "native" }),
     ).toBeNull();
+  });
+});
+
+describe("sign-ins nothing tells apart", () => {
+  it("are listed once: two token variables without a login", () => {
+    const rows = [
+      ENV_SIGN_IN,
+      { ...ENV_SIGN_IN, id: "github:env:GITHUB_TOKEN", label: "GitHub sign-in (GITHUB_TOKEN)" },
+    ];
+    expect(copilotAccounts(rows)).toHaveLength(1);
+  });
+});
+
+// The rows the host's own test makes it send, so a wording changed on one side fails here or there.
+describe("the host's account rows", () => {
+  const account = (login: string | null, inUse: boolean, more: object = {}) =>
+    expect.objectContaining({ login, used: inUse, ...more });
+  const EXPECTED = {
+    "a sign-in file, the credential store and own models": [
+      account("store-user", true, { signInFile: false, usedWithoutConnectionOnly: true }),
+      account("file-user", false, { signInFile: true }),
+    ],
+    "a token variable beside a sign-in file and the credential store": [
+      account(null, true, { token: "environment", usedWithoutConnectionOnly: true }),
+      account("store-user", false, { token: null }),
+      account("file-user", false, { signInFile: true }),
+    ],
+    "a model provider as the backend, without a terminal": [account("store-user", false)],
+    "a token from omnigent's settings, without a terminal": [
+      account(null, true, { token: "setup", title: "GitHub token stored by omnigent setup" }),
+      account("store-user", false),
+    ],
+  };
+
+  it("has a reading for every case in the list", () => {
+    expect(HOST_CASES.map(({ name }) => name)).toEqual(Object.keys(EXPECTED));
+  });
+
+  it.each(HOST_CASES)("reads $name", ({ name, rows, withoutTerminal }) => {
+    const harness = withoutTerminal ? "copilot" : "acp:copilot-cli";
+    const shown = copilotProviders(providers(...rows), harness)!;
+
+    expect(copilotAccounts(shown)).toEqual(EXPECTED[name as keyof typeof EXPECTED]);
+    // The host's codes for a model's key never reach the page.
+    expect(copilotOwnModels(shown) ?? "").not.toMatch(/no_key|api_key|: environment/);
+  });
+
+  it("keeps the terminal's mark where only the harness without one uses another", () => {
+    for (const { rows, withoutTerminal } of HOST_CASES) {
+      if (!withoutTerminal) continue;
+      const shown = copilotProviders(providers(...rows), "acp:copilot-cli")!;
+      expect(copilotAccounts(shown)).toEqual([account("store-user", true)]);
+    }
   });
 });

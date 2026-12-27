@@ -5,6 +5,7 @@ The screens and records are those of Copilot CLI 1.0.129.
 
 from __future__ import annotations
 
+import functools
 import json
 import textwrap
 import threading
@@ -177,7 +178,7 @@ def test_the_last_recorded_mode_counts_and_text_that_looks_like_one_does_not(
     assert native_modes.recorded_modes(log) == Modes("assisted")
 
 
-# What Copilot's review leaves open
+# What Copilot asks only in its terminal
 
 _NO_AGAIN = "Yes, and don't ask again for file operations when in this repo (~\\ws)"
 _HINTS = "↑/↓ navigate · ctrl+e explain · enter select · esc cancel"
@@ -197,6 +198,11 @@ def _create(path: str, content: str = "one\n", kind: str = "write") -> dict[str,
     return {"permissionRequest": request, "promptRequest": {"kind": kind}}
 
 
+def _read(path: str) -> dict[str, Any]:
+    request = {"kind": "read", "path": path, "toolCallId": path}
+    return {"permissionRequest": request, "promptRequest": {"kind": "path"}}
+
+
 def _shell(command: str) -> dict[str, Any]:
     request = {"kind": "shell", "shellType": "powershell", "fullCommandText": command}
     request["toolCallId"] = command
@@ -208,6 +214,10 @@ def _hook(folder: Path, event: str, tool: str, call_id: str | None = None) -> No
     body = {"toolName": tool, **({"toolCallId": call_id} if call_id else {})}
     with open_calls.answering(folder, event, body, {}):
         pass
+
+
+_Answer = tuple[bool, str | None]
+_YES, _NO = (True, None), (False, None)
 
 
 class _Copilot:
@@ -224,26 +234,40 @@ class _Copilot:
         #: Runs between the last look at the screen and the arrival of the key "1".
         self.before_the_key: Callable[[], None] = lambda: None
         self.open: dict[str, dict[str, Any]] = {}
-        self.answers: list[tuple[bool, str | None]] = []
+        self.ids: dict[str, str] = {}
+        #: What a person answers on the card of each call; no entry for not yet.
+        self.answers: dict[str, _Answer] = {}
         self.width = 70
         self.unread_pages = 0
+        #: What the last page shows instead of the call.
+        self.last_page = ""
         self.asked: list[dict[str, Any]] = []
         self.keys: list[str] = []
         self.ran: list[str] = []
         self.saved: list[str] = []
         self.deaf_to: tuple[str, ...] = ()
-        self.interrupt = Mock(side_effect=lambda _dir: self._end("cancelled"))
+        self.interrupt = Mock(side_effect=lambda _dir: self._stop())
         self.tell = Mock()
+        self.on_a_card: Callable[[str, dict[str, Any]], bool] = lambda _tool, _arguments: False
         relay: Any = SimpleNamespace(_bridge_dir=folder, _closed=threading.Event())
-        self.questions = review.LeftoverQuestions(relay, self._ask, self.tell)
+        self.questions = review.LeftoverQuestions(
+            relay, self._ask, self.tell, lambda *call: self.on_a_card(*call)
+        )
         self.pane: Callable[[], str] = self._pane
         monkeypatch.setattr(bridge, "capture_copilot_pane", lambda _dir: self.pane())
         monkeypatch.setattr(bridge, "send_copilot_pane_keys", self._press)
         monkeypatch.setattr(bridge, "inject_interrupt", self.interrupt)
-        monkeypatch.setattr(review, "_POLL_S", 0.01)
-        monkeypatch.setattr(review, "_KEY_S", 0.2)
-        monkeypatch.setattr(review, "_REVIEW_S", 0.3)
-        monkeypatch.setattr(review, "_OTHER_CALLS_S", 5.0)
+        for name, seconds in {
+            "_POLL_S": 0.01,
+            "_KEY_POLL_S": 0.01,
+            "_KEY_S": 0.2,
+            "_REVIEW_S": 0.3,
+            "_OTHER_CALLS_S": 5.0,
+            "_QUIET_S": 0.3,
+            "_SETTLE_S": 0.05,
+            "_KEY_LANDS_S": 0.1,
+        }.items():
+            monkeypatch.setattr(review, name, seconds)
         monkeypatch.setattr(open_calls, "_POLL_S", 0.005)
 
     def _shown(self) -> str | None:
@@ -258,7 +282,10 @@ class _Copilot:
             return f"╻{'▄' * 40}\n┃\n╹{'▀' * 40}\n · / commands   gpt-4.1\n"
         body = self.open[shown]["body"]
         if self.unread_pages:
-            body = "$x = 1\n↓ 9 more lines below · pgdn/space to view before approving"
+            first_page = body if self.last_page else "$x = 1"
+            body = f"{first_page}\n↓ 9 more lines below · pgdn/space to view before approving"
+        elif self.last_page:
+            body = self.last_page
         rows = ("Yes", self.open[shown].get("again", _NO_AGAIN), "No (Esc)")
         return "● the chat\n" + _box("Create file", body, rows, self.width)
 
@@ -269,52 +296,101 @@ class _Copilot:
         shown = self._shown()
         if keys[0] == "NPage":
             self.unread_pages -= 1
-        elif shown and keys[0] not in self.deaf_to and not (keys[0] == "1" and self.unread_pages):
-            if keys[0] in ("1", "2"):
-                self.ran.append(shown)
-                self.saved.extend([shown] if keys[0] == "2" else [])
-                self._end("approved", shown)
-            else:
-                self._end("cancelled")
-        elif not shown and self.plan:
-            self.plan = ()
-            if keys[0] == "1":
-                self._record("session.mode_changed", newMode="interactive")
+        elif keys[0] in self.deaf_to or (keys[0] == "1" and self.unread_pages):
+            pass
+        elif keys[0] == "Escape" and shown and "agent" in self.open[shown]:
+            self.record("abort", self.open[shown]["agent"])
+            self.end("denied-interactively-by-user", shown)
+        elif keys[0] == "Escape":
+            self._stop()
+        elif shown:
+            self.saved.extend([shown] if keys[0] == "2" else [])
+            self.approve(shown)
+        elif self.plan:
+            self._end_plan(True)
 
-    def _record(self, kind: str, agent: str = "", **data: object) -> None:
+    def record(self, kind: str, agent: str = "", **data: object) -> None:
         with self.log.open("a", encoding="utf-8") as log:
             now = datetime.now(UTC).isoformat().replace("+00:00", "Z")
             record = {"id": "r", "timestamp": now, "type": kind, "data": data}
             record |= {"agentId": agent} if agent else {}
             log.write(json.dumps(record) + "\n")
 
-    def _end(self, result: str, *names: str) -> None:
-        # A refusal ends the turn, and with it every other question.
-        for name in names or tuple(self.open):
-            del self.open[name]
-            self._record("permission.completed", requestId=name, result={"kind": result})
+    def approve(self, name: str) -> None:
+        """Let the call run, as after a key on its question."""
+        question = self.open[name]
+        self.end("approved", name)
+        if follows := question.get("follows"):
+            self.add(follows)
+        else:
+            self.ran.append(name)
 
-    def _ask(self, request: dict[str, Any], _gone: Callable[[], bool]) -> tuple[bool, str | None]:
+    def end(self, result: str, name: str) -> None:
+        call = self.open.pop(name)["call"]
+        self.record(
+            "permission.completed",
+            requestId=self.ids[name],
+            toolCallId=call,
+            result={"kind": result},
+            decisionSource="human_response",
+        )
+
+    def _end_plan(self, accepted: bool) -> None:
+        self.plan = ()
+        if accepted:
+            self.record("session.mode_changed", newMode="interactive")
+        # A hook comes before the end of the call.
+        end = functools.partial(self._end_call, "exit_plan_mode", "plan", accepted)
+        threading.Thread(target=end).start()
+
+    def _end_call(self, tool: str, call_id: str, success: bool) -> None:
+        if success:
+            _hook(self.folder, "postToolUse", tool, call_id)
+        self.record("tool.execution_complete", toolCallId=call_id, success=success)
+
+    def _stop(self) -> None:
+        """End the turn: a refusal ends every other question with it."""
+        self.record("abort")
+        for name in tuple(self.open):
+            self.end("cancelled", name)
+        if self.plan:
+            self._end_plan(False)
+
+    def _ask(self, request: dict[str, Any], gone: Callable[[], bool]) -> _Answer:
         self.asked.append(request)
-        return self.answers.pop(0)
+        given = request["toolInput"]
+        name = str(given.get("command") or given.get("fileName") or given.get("path") or "mcp")
+        poll_until(lambda: name in self.answers or gone(), timeout_s=20, interval_s=0.005)
+        return self.answers.get(name, _NO)
 
     def add(self, question: dict[str, Any], body: str | None = None) -> None:
+        """Let Copilot open *question*."""
         request = question["permissionRequest"]
-        name = str(request.get("fullCommandText") or request.get("fileName") or "mcp")
+        fields = ("fullCommandText", "fileName", "path")
+        name = next((str(request[field]) for field in fields if field in request), "mcp")
         shown = body or f"{name}\n{request.get('diff', '')}\nDo you want to create {name}?"
-        self.open[name] = {"kind": question["promptRequest"]["kind"], "body": shown}
-        self.open[name].update(question.get("shown", {}))
-        self._record("permission.requested", requestId=name, **question)
+        self.open[name] = {
+            "kind": question["promptRequest"]["kind"],
+            "body": shown,
+            "call": request["toolCallId"],
+            "follows": question.get("follows"),
+            **question.get("shown", {}),
+        }
+        self.ids[name] = f"r{self.log.stat().st_size}" if self.log.exists() else "r"
+        self.record("permission.requested", requestId=self.ids[name], **question)
 
     def run(self, question: dict[str, Any], *answer: Any) -> None:
         """Let Copilot ask, and wait until the watcher is done."""
-        self.answers.append(answer or (True, None))
         self.questions.expect(self.log)
         self.add(question)
+        self.answers[next(iter(self.open))] = answer or _YES
         self.wait()
 
     def wait(self) -> None:
         poll_until(lambda: not self.questions._running, timeout_s=20, interval_s=0.01)
+
+    def told(self) -> str:
+        return "\n".join(call.args[0] for call in self.tell.call_args_list)
 
 
 @pytest.fixture
@@ -323,6 +399,7 @@ def copilot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Copilot:
 
 
 _NOBODY = "Nobody answered the approval request."
+_NOT_PASSED_ON = "the answer could not be passed on to its terminal"
 
 
 @pytest.mark.parametrize("width", [70, 24], ids=["wide", "narrow"])
@@ -348,8 +425,7 @@ def test_a_refused_or_unanswered_call_never_runs_whatever_its_text(
     if why is None:
         assert not copilot.tell.called
     else:
-        (message,) = copilot.tell.call_args.args
-        assert why in message and "The call did not run" in message
+        assert why in copilot.told() and "GitHub Copilot did not run a call" in copilot.told()
 
 
 @pytest.mark.parametrize("width", [70, 24], ids=["wide", "narrow"])
@@ -359,9 +435,10 @@ def test_a_refused_or_unanswered_call_never_runs_whatever_its_text(
         _create("C:\\ws\\a.txt", "one\n2. Yes\n"),
         _create("C:\\ws\\a.txt", "one\n❯ 2. Yes\n│ ❯ 3. Yes │\n日本 Å\x1b[2A"),
         _create("C:\\2. Yes\\a.txt", kind="path"),
+        _read("C:\\out\\secret.txt"),
         _shell("Get-Date\n# 2. Yes"),
     ],
-    ids=["content", "marked", "folder", "command"],
+    ids=["content", "marked", "folder", "read", "command"],
 )
 def test_an_approval_is_for_this_one_call_whatever_its_text(
     copilot: _Copilot, question: dict[str, Any], width: int
@@ -373,10 +450,25 @@ def test_an_approval_is_for_this_one_call_whatever_its_text(
     assert not copilot.tell.called
 
 
-def test_the_card_shows_the_call(copilot: _Copilot) -> None:
-    copilot.run(_shell("Set-Content -Path a.txt"))
-    command = {"command": "Set-Content -Path a.txt"}
-    assert copilot.asked == [{"toolName": "powershell", "toolInput": command}]
+@pytest.mark.parametrize(
+    ("question", "card"),
+    [
+        (
+            _shell("Set-Content -Path a.txt"),
+            {"toolName": "powershell", "toolInput": {"command": "Set-Content -Path a.txt"}},
+        ),
+        (
+            _read("C:\\out\\a.txt"),
+            {"toolName": "read outside the workspace", "toolInput": {"path": "C:\\out\\a.txt"}},
+        ),
+    ],
+    ids=["command", "read"],
+)
+def test_the_card_shows_the_call(
+    copilot: _Copilot, question: dict[str, Any], card: dict[str, Any]
+) -> None:
+    copilot.run(question)
+    assert copilot.asked == [card]
 
 
 def test_a_long_command_is_paged_to_its_end_before_the_approval(copilot: _Copilot) -> None:
@@ -386,17 +478,121 @@ def test_a_long_command_is_paged_to_its_end_before_the_approval(copilot: _Copilo
     assert len(copilot.ran) == 1
 
 
-def test_each_answer_goes_to_the_question_on_the_screen(copilot: _Copilot) -> None:
+@pytest.mark.parametrize("unread_pages", [1, 0], ids=["paged-here", "another-question"])
+def test_a_path_that_paging_moves_off_the_screen_is_still_approved(
+    copilot: _Copilot, unread_pages: int
+) -> None:
+    """The last page shows only the folder that the approval covers."""
+    copilot.unread_pages, copilot.last_page = unread_pages, "C:\\out\nDo you want to allow this?"
+    copilot.run(_read("C:\\out\\secret.txt"))
+    keys = ["NPage"] * 5 + ["1"] if unread_pages else ["Escape"]
+    assert copilot.keys == keys
+
+
+def test_a_call_that_asks_for_its_path_and_for_itself_gets_one_card(copilot: _Copilot) -> None:
+    path = "C:\\out\\a.txt"
+    copilot.run({**_create(path, kind="path"), "follows": _create(path)})
+    assert len(copilot.asked) == 1 and copilot.keys == ["1", "1"] and copilot.ran == [path]
+
+
+def test_a_second_question_about_something_else_gets_its_own_card(copilot: _Copilot) -> None:
+    path = "C:\\out\\a.txt"
+    copilot.run({**_create(path, kind="path"), "follows": _create(path, "two\n")})
+    assert len(copilot.asked) == 2
+
+
+# A key names no question: another one can take its place on the screen at any moment.
+
+_PATH, _OTHER = _create("C:\\out\\a.txt", kind="path"), _shell("Remove-Item other")
+_PATH_CALL, _OTHER_CALL = "C:\\out\\a.txt", "Remove-Item other"
+
+
+def test_every_open_question_gets_its_card_before_any_key(copilot: _Copilot) -> None:
     """Copilot shows the question on a path after that of a tool, though it asked it first."""
-    copilot.answers = [(True, None), (False, None)]
-    copilot.add(_create("C:\\out\\first.txt", kind="path"))
-    copilot.add(_create("C:\\ws\\second.txt", "C:\\out\\first.txt"))
-    copilot.questions._watch(copilot.log, 0)
-    assert [card["toolInput"]["fileName"][-10:] for card in copilot.asked] == [
-        "second.txt",
-        "\\first.txt",
-    ]
-    assert copilot.ran == ["C:\\ws\\second.txt"]
+    copilot.questions.expect(copilot.log)
+    copilot.add(_PATH)
+    copilot.add(_OTHER)
+    copilot.answers[_OTHER_CALL] = _YES
+    poll_until(lambda: len(copilot.asked) == 2, timeout_s=5, interval_s=0.01)
+    time.sleep(0.3)
+    assert copilot.keys == []
+    copilot.answers[_PATH_CALL] = _YES
+    copilot.wait()
+    assert copilot.ran == [_OTHER_CALL, _PATH_CALL] and copilot.keys == ["1", "1"]
+    assert len(copilot.asked) == 2 and not copilot.tell.called
+
+
+@pytest.mark.parametrize("refused", [_PATH_CALL, _OTHER_CALL])
+@pytest.mark.parametrize("answer", [_YES, None], ids=["approved", "not-yet"])
+def test_a_refusal_ends_the_turn_before_an_approved_call_begins(
+    copilot: _Copilot, refused: str, answer: _Answer | None
+) -> None:
+    other = _OTHER_CALL if refused == _PATH_CALL else _PATH_CALL
+    copilot.questions.expect(copilot.log)
+    copilot.add(_PATH)
+    copilot.add(_OTHER)
+    # Before its card a call has no approval that the refusal could overrule.
+    poll_until(lambda: len(copilot.asked) == 2, timeout_s=5, interval_s=0.01)
+    if answer:
+        copilot.answers[other] = answer
+        cards = copilot.questions._cards.values()
+        poll_until(lambda: any(card.approved for card in cards), timeout_s=5, interval_s=0.01)
+    copilot.answers[refused] = _NO
+    copilot.wait()
+    assert copilot.ran == [] and "1" not in copilot.keys
+    if answer:
+        assert f"({other}). You approved it, but another call was not" in copilot.told()
+    else:
+        assert not copilot.tell.called
+
+
+@pytest.mark.parametrize("behind", [_OTHER, None], ids=["another-call", "nothing"])
+def test_a_key_of_a_person_in_the_terminal_never_moves_an_approval_to_an_unseen_call(
+    copilot: _Copilot, behind: dict[str, Any] | None
+) -> None:
+    """A person answers the question on the screen, then the product's key arrives."""
+    pressed: list[str] = []
+
+    def person_presses_enter() -> None:
+        if not pressed:
+            pressed.append("Enter")
+            shown = copilot._shown()
+            assert shown is not None
+            copilot.approve(shown)
+
+    copilot.before_the_key = person_presses_enter
+    copilot.questions.expect(copilot.log)
+    copilot.add(_PATH)
+    if behind:
+        copilot.add(behind)
+        poll_until(lambda: len(copilot.asked) == 2, timeout_s=5, interval_s=0.01)
+    copilot.answers[_PATH_CALL] = _YES
+    if behind:
+        time.sleep(0.3)
+        assert copilot.keys == []
+        copilot.answers[_OTHER_CALL] = _YES
+    copilot.wait()
+    assert sorted(copilot.ran) == sorted([_PATH_CALL, *([_OTHER_CALL] if behind else [])])
+    assert not copilot.tell.called and not copilot.interrupt.called
+
+
+@pytest.mark.parametrize("lands_after_s", [0.0, 0.3])
+def test_a_call_that_a_misled_key_approved_is_stopped_at_once(
+    copilot: _Copilot, lands_after_s: float
+) -> None:
+    """A tool's question that opens in the very moment has no card yet."""
+    first = _create("C:\\ws\\a.txt")
+
+    def person_presses_enter() -> None:
+        copilot.before_the_key = lambda: None
+        copilot.approve("C:\\ws\\a.txt")
+        copilot.add(_OTHER)
+        time.sleep(lands_after_s)
+
+    copilot.before_the_key = person_presses_enter
+    copilot.run(first)
+    assert copilot.interrupt.called
+    assert f"a call was approved that had no card ({_OTHER_CALL})" in copilot.told()
 
 
 @pytest.mark.parametrize(
@@ -415,7 +611,7 @@ def test_a_question_with_other_rows_is_only_refused(
 ) -> None:
     copilot.run(question)
     assert copilot.keys == ["Escape"] and copilot.ran == []
-    assert "could not be passed on" in copilot.tell.call_args.args[0]
+    assert _NOT_PASSED_ON in copilot.told()
 
 
 def test_an_approval_never_goes_to_another_question(copilot: _Copilot) -> None:
@@ -423,20 +619,25 @@ def test_an_approval_never_goes_to_another_question(copilot: _Copilot) -> None:
     copilot.pane = lambda: other
     copilot.run(_shell("Get-Date"))
     assert copilot.keys == ["Escape"] and copilot.ran == []
-    assert "could not be passed on" in copilot.tell.call_args.args[0]
+    assert _NOT_PASSED_ON in copilot.told()
 
 
 @pytest.mark.parametrize("result", ["approved", None], ids=["answered-there", "no-record"])
 def test_a_call_is_not_said_to_be_stopped_unless_copilots_log_says_so(
     copilot: _Copilot, result: str | None
 ) -> None:
+    def end(_: object) -> None:
+        if result and copilot.open:
+            copilot.end(result, "C:\\ws\\a.txt")
+
     copilot.deaf_to = ("Escape",)
-    copilot.interrupt.side_effect = lambda _dir: result and copilot._end(result)
-    copilot.questions._tell = Mock(side_effect=lambda _text: copilot.open and copilot._end("x"))
+    copilot.interrupt.side_effect = end
+    # Without an end in the log the watcher would go on.
+    copilot.tell.side_effect = lambda _text: copilot.open and copilot.end("x", "C:\\ws\\a.txt")
     copilot.run(_create("C:\\ws\\a.txt"), False, None)
     assert copilot.interrupt.called
-    (message,) = copilot.questions._tell.call_args.args  # type: ignore[attr-defined]
-    assert "It is not known whether the call ran" in message and "did not run" not in message
+    assert "It is not known whether GitHub Copilot ran a call" in copilot.told()
+    assert "did not run" not in copilot.told()
 
 
 @pytest.mark.parametrize("width", [70, 24], ids=["wide", "narrow"])
@@ -453,12 +654,6 @@ def test_a_tool_of_an_mcp_server_is_approved_for_this_one_call(
     copilot.run({"permissionRequest": request, "promptRequest": prompt, "shown": shown})
     assert copilot.keys == ["1"] and copilot.ran == ["mcp"] and copilot.saved == []
     assert not copilot.tell.called
-
-
-# A key names no question, and a tool's question opens in front of an older one on a path.
-
-_PATH, _OTHER = _create("C:\\out\\a.txt", kind="path"), _shell("Remove-Item other")
-_PATH_CALL, _OTHER_CALL = "C:\\out\\a.txt", "Remove-Item other"
 
 
 @pytest.fixture
@@ -483,12 +678,13 @@ def test_an_approval_never_meets_a_call_whose_hook_is_answered_meanwhile(
 
     def ask_now() -> None:
         if not other:
-            other.append(threading.Thread(target=ask))
-            other[0].start()
-            other[0].join(0.3)
+            thread = threading.Thread(target=ask)
+            thread.start()
+            other.append(thread)
+            thread.join(0.3)
 
     copilot.before_the_key = ask_now
-    copilot.answers = [(True, None), (False, None)]
+    copilot.answers = {_PATH_CALL: _YES, _OTHER_CALL: _NO}
     copilot.questions.expect(copilot.log)
     copilot.add(_PATH)
     poll_until(lambda: other, timeout_s=5, interval_s=0.01)
@@ -505,7 +701,7 @@ def test_an_approval_waits_for_a_call_on_its_way_and_is_not_asked_again(
     copilot: _Copilot,
 ) -> None:
     _hook(copilot.folder, "preToolUse", "powershell", _OTHER_CALL)
-    copilot.answers = [(True, None), (True, None)]
+    copilot.answers = {_PATH_CALL: _YES, _OTHER_CALL: _YES}
     copilot.questions.expect(copilot.log)
     copilot.add(_PATH)
     poll_until(lambda: copilot.asked, timeout_s=5, interval_s=0.01)
@@ -520,6 +716,23 @@ def test_an_approval_waits_for_a_call_on_its_way_and_is_not_asked_again(
 
 
 @pytest.mark.usefixtures("open_call")
+def test_an_approval_that_waited_long_outlives_a_look_at_another_screen(copilot: _Copilot) -> None:
+    _hook(copilot.folder, "preToolUse", "powershell", _OTHER_CALL)
+    copilot.answers = {_PATH_CALL: _YES}
+    copilot.questions.expect(copilot.log)
+    copilot.add(_PATH)
+    poll_until(lambda: copilot.asked, timeout_s=5, interval_s=0.01)
+    # Longer than a key may take, but still within the wait for another call.
+    time.sleep(0.4)
+    copilot.pane = lambda: "● the chat"
+    time.sleep(0.05)
+    copilot.pane = copilot._pane
+    copilot.record("tool.execution_complete", toolCallId=_OTHER_CALL)
+    copilot.wait()
+    assert copilot.keys == ["1"] and copilot.ran == [_PATH_CALL] and not copilot.tell.called
+
+
+@pytest.mark.usefixtures("open_call")
 def test_an_approval_that_waited_too_long_is_refused_and_says_why(
     copilot: _Copilot, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -527,9 +740,8 @@ def test_an_approval_that_waited_too_long_is_refused_and_says_why(
     _hook(copilot.folder, "preToolUse", "powershell", _OTHER_CALL)
     copilot.run(_PATH)
     assert copilot.keys == ["Escape"] and copilot.ran == []
-    (message,) = copilot.tell.call_args.args
-    assert "You approved it, but another call was still at work" in message
-    assert "The call did not run and the turn ended" in message
+    assert "did not run a call" in copilot.told()
+    assert "You approved it, but another call was still at work" in copilot.told()
 
 
 @pytest.mark.usefixtures("open_call")
@@ -551,49 +763,61 @@ def test_no_key_without_the_handshake(
 
 def test_the_first_question_can_come_before_copilots_log_exists(copilot: _Copilot) -> None:
     copilot.log.unlink()
+    copilot.questions.expect(copilot.log)
+    copilot.questions._log.read()
+    copilot.log.write_text("", encoding="utf-8")
     copilot.run(_create("C:\\ws\\a.txt"))
     assert copilot.keys == ["1"] and len(copilot.asked) == 1
 
 
-def test_a_plan_can_be_accepted_before_copilots_log_exists(copilot: _Copilot) -> None:
-    copilot.log.unlink()
-    copilot.plan = _PLAN_ROWS
-    copilot.questions.accept_plan(copilot.log, "plan")
-    poll_until(lambda: not copilot.plan, timeout_s=5, interval_s=0.01)
-    assert copilot.keys == ["1"]
+def test_a_question_that_is_just_being_written_gets_its_card(copilot: _Copilot) -> None:
+    copilot.add(_OTHER)
+    line = copilot.log.read_bytes()
+    copilot.log.write_bytes(b'{"id": "r"}\n' + line[:40])
+    copilot.questions.expect(copilot.log)
+    copilot.log.write_bytes(b'{"id": "r"}\n' + line)
+    copilot.answers[_OTHER_CALL] = _YES
+    copilot.wait()
+    assert copilot.ran == [_OTHER_CALL]
 
 
-def test_a_question_that_nothing_overtakes_does_not_wait(copilot: _Copilot) -> None:
+def test_a_question_that_nothing_overtakes_waits_only_a_moment(copilot: _Copilot) -> None:
     _hook(copilot.folder, "preToolUse", "powershell", _OTHER_CALL)
     copilot.run(_create("C:\\ws\\a.txt"))
     assert copilot.keys == ["1"]
 
 
 @pytest.mark.parametrize(
-    ("tool", "steps", "behind", "before"),
+    ("tool", "steps", "harmless"),
     [
-        ("powershell", ["pre"], False, False),
-        ("powershell", ["pre", "ask"], False, False),
-        ("powershell", ["pre", "ask", "question"], True, False),
-        ("powershell", ["pre", "ask", "question", "approved"], True, True),
+        ("powershell", ["pre"], False),
+        ("powershell", ["pre", "ask"], False),
+        ("powershell", ["pre", "ask", "question"], True),
+        ("powershell", ["pre", "ask", "question", "approved"], True),
         # Two commands: the second one's hook may be meant.
-        ("powershell", ["pre", "ask", "question", "approved", "ask"], False, False),
-        ("create", ["pre", "path"], True, False),
+        ("powershell", ["pre", "ask", "question", "approved", "ask"], False),
+        ("create", ["pre", "path"], True),
         # The question on the file itself follows without a hook.
-        ("create", ["pre", "path", "approved"], False, False),
-        ("create", ["pre", "path", "approved", "question", "approved"], False, False),
-        ("ext-echo", ["pre", "ask", "question", "approved"], False, False),
-        ("task", ["pre"], False, False),
-        ("task", ["pre", "sub-agent"], True, True),
-        ("create", ["pre", "path", "ended"], True, True),
+        ("create", ["pre", "path", "approved"], False),
+        ("create", ["pre", "path", "approved", "question", "approved"], False),
+        ("ext-echo", ["pre", "ask", "question", "approved"], False),
+        # Its hook waits for a person, and its answer for the key.
+        ("powershell", ["start", "pre", "card"], True),
+        ("task", ["pre"], False),
+        ("task", ["pre", "sub-agent"], True),
+        ("create", ["pre", "path", "ended"], True),
+        # Long after its last step it is past its questions.
+        ("ext-echo", ["pre", "ask", "quiet"], True),
+        ("create", ["pre", "path", "quiet", "approved"], False),
+        ("create", ["pre", "path", "approved", "quiet"], True),
         # A stop leaves no end of each call, and a later hook of the same tool names no call.
-        ("powershell", ["start", "pre", "ask", "stop", "ask"], True, True),
-        ("powershell", ["sub-start", "pre", "ask", "stop", "ask"], True, True),
-        ("powershell", ["sub-start", "pre", "ask", "sub-stop", "ask"], True, True),
+        ("powershell", ["start", "pre", "ask", "stop", "ask"], True),
+        ("powershell", ["sub-start", "pre", "ask", "stop", "ask"], True),
+        ("powershell", ["sub-start", "pre", "ask", "sub-stop", "ask"], True),
         # Later its stop lies too far back in the log to be read.
-        ("powershell", ["start", "pre", "ask", "stop", "ask", "log-grew"], True, True),
+        ("powershell", ["start", "pre", "ask", "stop", "ask", "log-grew"], True),
         # The stop of a sub-agent leaves the calls of the others open.
-        ("powershell", ["start", "pre", "ask", "sub-stop"], False, False),
+        ("powershell", ["start", "pre", "ask", "sub-stop"], False),
     ],
 )
 def test_which_other_call_can_still_ask(
@@ -601,45 +825,46 @@ def test_which_other_call_can_still_ask(
     monkeypatch: pytest.MonkeyPatch,
     tool: str,
     steps: list[str],
-    behind: bool,
-    before: bool,
+    harmless: bool,
 ) -> None:
-    """*behind*: beside a question on a path. *before*: beside the menu of a plan."""
+    call = {"toolCallId": "other", "toolName": tool, "arguments": {"command": "x"}}
     for number, step in enumerate(steps):
         time.sleep(0.002)
         if step == "pre":
             _hook(copilot.folder, "preToolUse", tool, "other")
         elif step == "ask":
             _hook(copilot.folder, "permissionRequest", tool)
+        elif step == "card":
+            copilot.on_a_card = lambda *asked: asked == (tool, {"command": "x"})
         elif step == "approved":
-            last = str(number - 1)
-            copilot._record("permission.completed", requestId=last, result={"kind": "approved"})
+            last = str(number - (2 if steps[number - 1] == "quiet" else 1))
+            copilot.record("permission.completed", requestId=last, result={"kind": "approved"})
+        elif step == "quiet":
+            time.sleep(0.6)
         elif step == "sub-agent":
-            copilot._record("subagent.started", toolCallId="other")
+            copilot.record("subagent.started", toolCallId="other")
         elif step.endswith("start"):
-            agent = "a1" if step == "sub-start" else ""
-            copilot._record("tool.execution_start", agent, toolCallId="other")
+            copilot.record("tool.execution_start", "a1" if step == "sub-start" else "", **call)
         elif step.endswith("stop"):
-            copilot._record("abort", "a1" if step == "sub-stop" else "")
+            copilot.record("abort", "a1" if step == "sub-stop" else "")
         elif step == "log-grew":
             monkeypatch.setattr(open_calls, "_LOG_TAIL", 0)
         elif step == "ended":
-            copilot._record("tool.execution_complete", toolCallId="other")
+            copilot.record("tool.execution_complete", toolCallId="other")
         else:
             kind = "path" if step == "path" else "commands" if tool == "powershell" else "write"
-            copilot._record(
+            copilot.record(
                 "permission.requested",
                 requestId=str(number),
                 permissionRequest={"toolCallId": "other"},
                 promptRequest={"kind": kind},
             )
-    for may_wait_behind, expected in ((True, behind), (False, before)):
-        assert (
-            review._no_other_call_can_ask(
-                copilot.folder, copilot.log, "own", may_wait_behind=may_wait_behind
-            )
-            is expected
-        )
+    asks = functools.partial(
+        review._no_other_call_can_ask, copilot.folder, copilot.log, {"own"}, copilot.on_a_card
+    )
+    assert asks(0.5) is harmless
+    # A question on a path or a plan stands behind every new one, so there no time is enough.
+    assert asks() is (harmless and "quiet" not in steps)
 
 
 def test_the_hooks_wait_for_as_long_as_the_key_needs(
@@ -655,7 +880,7 @@ def test_the_hooks_wait_for_as_long_as_the_key_needs(
         assert hook.is_alive()
         # The hook that is held is in the record, but without an answer.
         assert not review._no_other_call_can_ask(
-            copilot.folder, copilot.log, "own", may_wait_behind=True
+            copilot.folder, copilot.log, {"own"}, copilot.on_a_card
         )
     hook.join(5)
     assert not hook.is_alive()
@@ -672,6 +897,31 @@ def test_a_runner_that_died_holds_no_hook(
     assert not hook.is_alive()
 
 
+@pytest.mark.parametrize(
+    ("question", "how"),
+    [
+        (_shell("Remove-Item a.txt"), "To allow it, write that GitHub Copilot should try"),
+        # No hook could ask for this approval.
+        (_read("C:\\out\\a.txt"), "To allow it, enter /autopilot off in its terminal, then"),
+    ],
+    ids=["command", "read"],
+)
+def test_what_autopilot_refuses_is_told_once_with_the_next_step(
+    copilot: _Copilot, monkeypatch: pytest.MonkeyPatch, question: dict[str, Any], how: str
+) -> None:
+    # Autopilot refuses at once. A question that is open at two looks gets a card.
+    monkeypatch.setattr(review, "_POLL_S", 0.2)
+    copilot.questions.expect(copilot.log)
+    for _ in range(2):
+        copilot.add(question)
+        (name,) = copilot.open
+        copilot.end(review._NOBODY_TO_ASK, name)
+    copilot.wait()
+    assert copilot.tell.call_count == 1 and copilot.keys == [] and copilot.asked == []
+    assert f"GitHub Copilot did not run a call ({name})" in copilot.told()
+    assert how in copilot.told()
+
+
 # The menu of a finished plan, with the normal mode recommended.
 _PLAN_ROWS = (
     "Accept plan and continue in Interactive execution mode (Manual Approval) (recommended)",
@@ -679,6 +929,7 @@ _PLAN_ROWS = (
     "Suggest changes",
 )
 _FORGED_PLAN = "- do it\n❯ 1. Accept plan and continue in Interactive"
+_PLAN_NOT_BEGUN = "GitHub Copilot did not carry out the plan that you approved."
 
 
 @pytest.mark.parametrize("width", [70, 24], ids=["wide", "narrow"])
@@ -695,17 +946,30 @@ def test_an_accepted_plan_goes_on_without_autopilot(
     copilot: _Copilot, rows: tuple[str, ...], keys: list[str], width: int
 ) -> None:
     copilot.width, copilot.plan = width, rows
-    copilot.questions._accept_plan(copilot.log, 0, "plan")
+    copilot.questions.accept_plan(copilot.log, "plan")
+    copilot.wait()
     assert copilot.keys == keys
-    assert copilot.tell.called is (keys == ["Escape"])
+    if keys == ["Escape"]:
+        assert _PLAN_NOT_BEGUN in copilot.told() and _NOT_PASSED_ON in copilot.told()
+    else:
+        assert not copilot.tell.called
 
 
-def test_a_call_that_asks_while_a_plan_is_accepted_gets_no_answer(copilot: _Copilot) -> None:
+def test_a_plan_can_be_accepted_before_copilots_log_exists(copilot: _Copilot) -> None:
+    copilot.log.unlink()
+    copilot.plan = _PLAN_ROWS
+    copilot.questions.accept_plan(copilot.log, "plan")
+    copilot.wait()
+    assert copilot.keys == ["1"] and not copilot.plan
+
+
+def test_a_call_that_asks_while_a_plan_is_accepted_gets_its_own_card(copilot: _Copilot) -> None:
     """The question on a path stands in front of the menu."""
     copilot.plan = _PLAN_ROWS
 
     def ask() -> None:
         _hook(copilot.folder, "preToolUse", "create", _PATH_CALL)
+        copilot.questions.expect(copilot.log)
         copilot.add(_PATH)
 
     other = threading.Thread(target=ask)
@@ -715,28 +979,82 @@ def test_a_call_that_asks_while_a_plan_is_accepted_gets_no_answer(copilot: _Copi
         other.join(0.3)
 
     copilot.before_the_key = ask_now
-    copilot.questions._accept_plan(copilot.log, 0, "plan")
-    other.join(5)
+    copilot.questions.accept_plan(copilot.log, "plan")
+    poll_until(lambda: copilot.asked, timeout_s=5, interval_s=0.01)
     assert copilot.ran == [] and list(copilot.open) == [_PATH_CALL]
     assert copilot.keys == ["1"] and not copilot.plan and not copilot.tell.called
+    copilot.answers[_PATH_CALL] = _NO
+    copilot.wait()
 
 
-@pytest.mark.parametrize("asks", [True, False], ids=["asks", "on-its-way"])
-def test_a_plan_is_not_accepted_beside_a_call_that_can_ask(
-    copilot: _Copilot, monkeypatch: pytest.MonkeyPatch, asks: bool
+@pytest.mark.parametrize("answer", [_YES, _NO], ids=["approved", "refused"])
+def test_a_question_in_front_of_a_plan_is_answered_first(
+    copilot: _Copilot, answer: _Answer
+) -> None:
+    copilot.plan = _PLAN_ROWS
+    _hook(copilot.folder, "preToolUse", "view", _PATH_CALL)
+    _hook(copilot.folder, "preToolUse", "exit_plan_mode", "plan")
+    copilot.questions.accept_plan(copilot.log, "plan")
+    copilot.add(_read(_PATH_CALL))
+    poll_until(lambda: copilot.asked, timeout_s=5, interval_s=0.01)
+    # Longer than a key may take.
+    time.sleep(0.4)
+    assert copilot.keys == [] and not copilot.tell.called
+    copilot.answers[_PATH_CALL] = answer
+    if answer == _YES:
+        poll_until(lambda: copilot.ran, timeout_s=5, interval_s=0.01)
+        copilot.record("tool.execution_complete", toolCallId=_PATH_CALL, success=True)
+    copilot.wait()
+    if answer == _YES:
+        assert copilot.keys == ["1", "1"] and copilot.ran == [_PATH_CALL]
+        assert not copilot.tell.called
+    else:
+        assert copilot.keys == ["Escape"] and copilot.ran == []
+        assert f"{_PLAN_NOT_BEGUN} Another call was not approved" in copilot.told()
+    assert not copilot.plan
+
+
+def test_a_refusal_for_a_sub_agent_leaves_the_plan_and_the_others(copilot: _Copilot) -> None:
+    """Escape on its question ends only this sub-agent."""
+    copilot.plan = _PLAN_ROWS
+    _hook(copilot.folder, "preToolUse", "exit_plan_mode", "plan")
+    copilot.questions.accept_plan(copilot.log, "plan")
+    copilot.answers = {_OTHER_CALL: _NO, _PATH_CALL: _YES}
+    copilot.add({**_OTHER, "shown": {"agent": "a1"}})
+    copilot.add(_read(_PATH_CALL))
+    poll_until(lambda: copilot.ran, timeout_s=5, interval_s=0.01)
+    copilot.record("tool.execution_complete", toolCallId=_PATH_CALL, success=True)
+    copilot.wait()
+    assert copilot.keys == ["Escape", "1", "1"] and copilot.ran == [_PATH_CALL]
+    assert not copilot.plan and not copilot.tell.called
+
+
+def test_a_plan_is_not_accepted_beside_a_call_on_its_way(
+    copilot: _Copilot, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(review, "_OTHER_CALLS_S", 0.3)
     copilot.plan = _PLAN_ROWS
     _hook(copilot.folder, "preToolUse", "create", _PATH_CALL)
-    if asks:
-        copilot.add(_PATH)
-    copilot.questions._accept_plan(copilot.log, 0, "plan")
-    # The first Escape refuses the question in front of the menu.
-    assert copilot.keys == ["Escape"] * (1 + asks)
-    assert copilot.ran == [] and not copilot.plan
-    assert "The plan was not carried out" in copilot.tell.call_args.args[0]
+    copilot.questions.accept_plan(copilot.log, "plan")
+    copilot.wait()
+    assert copilot.keys == ["Escape"] and not copilot.plan
+    assert _PLAN_NOT_BEGUN in copilot.told()
+    assert "another call was still at work" in copilot.told()
 
 
-def test_a_plan_answered_in_the_terminal_is_left_alone(copilot: _Copilot) -> None:
-    copilot.questions._accept_plan(copilot.log, 0, "plan")
-    assert copilot.keys == [] and not copilot.tell.called
+@pytest.mark.parametrize("accepted", [True, False])
+def test_a_plan_answered_in_the_terminal_is_reported_as_it_ended(
+    copilot: _Copilot, accepted: bool
+) -> None:
+    copilot.questions.accept_plan(copilot.log, "plan")
+    copilot._end_plan(accepted)
+    copilot.wait()
+    assert copilot.keys == []
+    assert copilot.told().startswith(_PLAN_NOT_BEGUN) is not accepted
+
+
+def test_a_plan_that_cannot_be_closed_is_said_to_be_open(copilot: _Copilot) -> None:
+    copilot.plan, copilot.deaf_to = _PLAN_ROWS, ("1", "Escape")
+    copilot.questions.accept_plan(copilot.log, "plan")
+    copilot.wait()
+    assert "GitHub Copilot's plan is still open." in copilot.told()

@@ -12,6 +12,7 @@ import { isAutoHarness, type SetupStepWire } from "@/lib/agentLabels";
 import type { Host } from "@/hooks/useHosts";
 import { isFeatureEnabled, type ServerInfo } from "@/lib/capabilities";
 import { canonicalNativeHarness } from "@/lib/nativeHarnessModes";
+import { installsByHand } from "@/lib/forkCopilotByHand";
 
 /** Whether a step is satisfied, still needed, or not locally determinable. */
 export type SetupStepStatus = "done" | "todo" | "unknown";
@@ -356,7 +357,8 @@ export function harnessInstallableOnHost(
     isFeatureEnabled(info, "harness_install") &&
     !!harness &&
     info.installable_harnesses.includes(harness) &&
-    host?.status === "online"
+    host?.status === "online" &&
+    !installsByHand(harness, host)
   );
 }
 

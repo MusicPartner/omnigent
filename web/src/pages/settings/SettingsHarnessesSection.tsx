@@ -79,6 +79,7 @@ import { type SettingsControlProps, settingsControlProps } from "./search/settin
 import * as Details from "./ForkHarnessDetails";
 import * as Rows from "./ForkHarnessRows";
 import { copilotCardLabel, isCopilotAccountHarness } from "@/lib/forkCopilotAccount";
+import { byHandLine } from "@/lib/forkCopilotByHand";
 import type { HarnessRow as HarnessEntry } from "@/lib/harnessRows";
 
 // The harness catalog, derived from the shared native-agent registry so this
@@ -693,7 +694,7 @@ function HarnessCard({
           </Button>
         )}
         {/* The fix dialog falls back to manual setup steps when one-click install isn't available. */}
-        {status.needsSetup && canFix && mode === "install" && (
+        {status.needsSetup && canFix && mode === "install" && !byHandLine(entry.harness, host) && (
           <SetupButton entry={entry} onSetup={() => onFix("install")} />
         )}
       </div>
@@ -987,6 +988,8 @@ function HarnessWarning({
   installable: boolean;
   onFix: (mode: HarnessFixMode) => void;
 }) {
+  // The page's status line already says what to do there.
+  if (byHandLine(entry.harness, host)) return null;
   const copy =
     reason === "cli-unresponsive"
       ? `${entry.name}’s CLI on ${host.name} didn’t respond to a version check. New sessions still try to start it; run it on that machine and finish any setup prompt it shows.`
@@ -998,6 +1001,7 @@ function HarnessWarning({
             ? `${entry.name} is out of date on ${host.name}. Update it so new sessions can use ${entry.name}.`
             : `${entry.name} isn’t set up on ${host.name}, so new sessions can’t use ${entry.name}.`;
   const { detail } = harnessRowEntries(entry);
+  const byCommand = Rows.terminalUpdate(entry.harness, host);
   const fixKey = fixActionKey(mode, installable);
   const actionLabel =
     fixKey === undefined ? detail.parts.fixAction : detail.nameAlternatives.fixAction[fixKey];
@@ -1005,9 +1009,9 @@ function HarnessWarning({
     <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-ui">
       <div className="flex min-w-0 flex-1 items-start gap-3">
         <TriangleAlertIcon className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-500" />
-        <p>{copy}</p>
+        <p>{byCommand ?? copy}</p>
       </div>
-      {!host.sandbox_provider && reason !== "cli-unresponsive" && (
+      {!host.sandbox_provider && reason !== "cli-unresponsive" && !byCommand && (
         <Button
           size="sm"
           {...settingsControlProps(

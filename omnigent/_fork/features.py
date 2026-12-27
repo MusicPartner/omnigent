@@ -337,6 +337,7 @@ FEATURES: tuple[ForkFeature, ...] = (
             "web/src/pages/settings/ForkHarnessRows.tsx",
             "web/src/pages/settings/HarnessVersionInfo*",
             "web/src/pages/settings/search/catalog/forkHarnessPages.ts",
+            "web/src/pages/settings/search/forkSearchResults.ts",
         ),
         depends=("host_discovery",),
     ),

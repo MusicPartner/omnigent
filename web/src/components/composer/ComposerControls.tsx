@@ -15,6 +15,7 @@ import {
   LaptopIcon,
   Loader2Icon,
   MonitorCloudIcon,
+  type LucideIcon,
 } from "lucide-react";
 import { KeyboardShortcutTooltip } from "@/components/KeyboardShortcut";
 import { Button } from "@/components/ui/button";
@@ -247,6 +248,7 @@ export function ComposerPermissionPicker({
   onSelect,
   testIdPrefix = "composer",
   openNonce = 0,
+  icon: Icon = HandIcon,
 }: {
   label: string;
   value: string;
@@ -267,6 +269,8 @@ export function ComposerPermissionPicker({
   testIdPrefix?: string;
   /** Opens the menu each time this changes to a new nonzero value. */
   openNonce?: number;
+  /** Tells a second picker apart where the labels are hidden. */
+  icon?: LucideIcon;
 }) {
   const inert = disabled || (loading && !interactiveWhileLoading);
   const [open, setOpen] = useState(false);
@@ -299,7 +303,7 @@ export function ComposerPermissionPicker({
               data-mobile-icon-button
               data-permission-concept={permissionModeConcept(harness, selectedValue)}
             >
-              <HandIcon className="size-3 shrink-0" />
+              <Icon className="size-3 shrink-0" />
               {!iconOnly && (
                 <span
                   data-composer-permission-label

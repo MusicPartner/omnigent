@@ -341,3 +341,42 @@ describe("HarnessVersionWarning", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 });
+
+describe("HarnessVersionWarning after a failed request", () => {
+  it("offers the same request again as a button", () => {
+    const retry = vi.fn();
+    renderWithTooltips(
+      <HarnessVersionWarning
+        versions={versions({ checkWarning: "Couldn't load harness versions.", retry })}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+
+    expect(retry).toHaveBeenCalledTimes(1);
+  });
+
+  it("takes the header control's place, so the request has one button", () => {
+    const failed = versions({ checkWarning: "Couldn't load harness versions.", retry: vi.fn() });
+    renderWithTooltips(
+      <>
+        <HarnessVersionCheck versions={failed} />
+        <HarnessVersionWarning versions={failed} />
+      </>,
+    );
+
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual([
+      "Try again",
+    ]);
+  });
+
+  it("has no button for a warning that nothing can retry now", () => {
+    render(
+      <HarnessVersionWarning
+        versions={versions({ checkWarning: "Couldn't check 3 harnesses. Try again later." })}
+      />,
+    );
+
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+});

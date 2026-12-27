@@ -351,11 +351,7 @@ import {
   CLAUDE_NATIVE_DEFAULT_PERMISSION_MODE,
   CLAUDE_NATIVE_PERMISSION_MODES,
 } from "@/lib/claudePermissionMode";
-import {
-  claudeManualFields,
-  markClaudeModePick,
-  useUnknownNewChatMode,
-} from "@/lib/forkClaudeLaunchArgs";
+import { useClaudeNewChatMode } from "@/lib/forkClaudeLaunchArgs";
 import {
   AGY_NATIVE_DEFAULT_SKIP_MODE,
   AGY_NATIVE_SKIP_MODES,
@@ -4365,7 +4361,8 @@ function NewChatLandingContent({
   // picks native Claude Code or Codex per task. It rides a placeholder wrapper
   // agent for the create call, so the pick lives in pickedHarness alone.
   const smartRoutingHarnessSelected = pickedHarness === AUTO_NATIVE_HARNESS_ID;
-  const unknownMode = useUnknownNewChatMode(
+  const { unknownMode, markModePick, manualFields } = useClaudeNewChatMode(
+    draftState,
     selectedAgent,
     permissionMode,
     smartRoutingHarnessSelected,
@@ -4552,7 +4549,11 @@ function NewChatLandingContent({
     }
     if (selectedAgent?.harness != null && selectedAgent.harness in brainHarnessLabelsAll) {
       const active = pickedHarness ?? selectedAgent.harness;
-      return [{ label: "SDK", value: brainHarnessLabelsAll[active] ?? active }, ...routingRow];
+      const sdk = brainHarnessLabelsAll[active] ?? active;
+      // An ACP agent is called after its harness: the name is said once.
+      return sdk === selectedAgent.display_name
+        ? routingRow
+        : [{ label: "SDK", value: sdk }, ...routingRow];
     }
     return routingRow;
   }, [
@@ -5177,7 +5178,7 @@ function NewChatLandingContent({
       return;
     }
     if (!selectedNativeHarness) return;
-    if (remember) markClaudeModePick(effectiveAgentId);
+    if (remember) markModePick(effectiveAgentId);
     if (supportsPermissionMode) setPermissionMode(mode);
     else if (supportsApprovalMode) {
       if (selectedNativeHarness === "codex-native") {
@@ -7308,11 +7309,6 @@ function NewChatLandingContent({
           bundledGitOptions = { branchName: activeWorktree!.branch!, existingWorktree: true };
         }
         const metadata: Parameters<typeof createBundledSession>[1] = { labels: createLabels };
-        // Of the harnesses an unsaved agent can pick, only Devin's has a permission picker.
-        if (nativeAgentHasCapability(selectedAgent, "devinPermission")) {
-          const devin = DEVIN_NATIVE_PERMISSION_MODES.find((m) => m.value === devinPermissionMode);
-          metadata.terminal_launch_args = devin?.args;
-        }
         if (siblingSourceId) metadata.sibling_source_id = siblingSourceId;
         // The new sandbox's host id, minted client-side as the JSON create does.
         const managedBundleHostId = sandboxSelected ? await managedSandboxHostId(info) : undefined;
@@ -7508,7 +7504,7 @@ function NewChatLandingContent({
                           ?.args ?? [])
                       : undefined,
           ...copilotPermission?.createFields,
-          ...claudeManualFields(agent, permissionMode, smartRoutingHarnessSelected),
+          ...manualFields(agent, permissionMode, smartRoutingHarnessSelected),
           // Smart Routing starts the routed CLI in automatic review; Manual asks the
           // server for the routed CLI's explicit manual mode.
           ...(smartRoutingHarnessSelected &&

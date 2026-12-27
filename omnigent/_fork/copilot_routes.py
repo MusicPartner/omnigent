@@ -93,6 +93,20 @@ def sdk_provider_config(route: PreparedRoute, model: str | None) -> dict[str, An
     return config
 
 
+def sdk_other_models(route: PreparedRoute, model: str | None) -> list[dict[str, Any]]:
+    """The connection's other models, when a sub-agent needs one over another API.
+
+    A provider speaks one API, so ``_byok_inference`` names one more for them. Empty when the
+    session's API serves every model: the session then names its own model only.
+    """
+    wire = route_wire_api(route, model)
+    if all(route_wire_api(route, name) == wire for name in route.models):
+        return []
+    return [
+        {**sdk_provider_config(route, name), "id": name} for name in route.models if name != model
+    ]
+
+
 def cli_provider_env(route: PreparedRoute, model: str | None) -> dict[str, str]:
     """The Copilot CLI ``COPILOT_PROVIDER_*`` environment for *model*.
 

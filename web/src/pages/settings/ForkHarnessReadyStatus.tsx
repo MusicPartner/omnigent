@@ -56,7 +56,7 @@ function MoreAccounts({
           </button>
         </TooltipTrigger>
         {/* A portal's clicks still reach the card's link. */}
-        <TooltipContent onClick={(event) => event.stopPropagation()}>
+        <TooltipContent side="bottom" onClick={(event) => event.stopPropagation()}>
           <ul className="flex flex-col gap-1">
             {accounts.map((account) => {
               const text = copilotAccountText(account);

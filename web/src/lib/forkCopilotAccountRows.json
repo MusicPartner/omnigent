@@ -1,0 +1,92 @@
+[
+  {
+    "name": "a sign-in file, the credential store and own models",
+    "signInFile": { "file": "apps.json", "login": "file-user" },
+    "storeLogins": ["store-user"],
+    "lastUsed": "store-user",
+    "providers": [
+      {
+        "name": "work",
+        "type": "openai",
+        "baseUrl": "https://gateway.example.test/v1",
+        "apiKey": "example-key"
+      },
+      { "name": "local", "type": "openai", "baseUrl": "http://local.example.test/v1" }
+    ],
+    "rows": [
+      { "id": "github:apps.json", "label": "GitHub account file-user", "auth_type": "apps.json" },
+      {
+        "id": "github:credential-store:store-user",
+        "label": "GitHub account store-user",
+        "auth_type": "credential store, passthrough cannot use it, used by sessions"
+      },
+      {
+        "id": "byok:work",
+        "label": "work · openai · gateway.example.test",
+        "auth_type": "api_key"
+      },
+      { "id": "byok:local", "label": "local · openai · local.example.test", "auth_type": "no_key" }
+    ]
+  },
+  {
+    "name": "a token variable beside a sign-in file and the credential store",
+    "signInFile": { "file": "hosts.json", "login": "file-user" },
+    "storeLogins": ["store-user"],
+    "environ": {
+      "GH_TOKEN": "example-token",
+      "COPILOT_PROVIDER_BASE_URL": "https://models.example.test/v1"
+    },
+    "rows": [
+      { "id": "github:hosts.json", "label": "GitHub account file-user", "auth_type": "hosts.json" },
+      {
+        "id": "github:credential-store:store-user",
+        "label": "GitHub account store-user",
+        "auth_type": "credential store, passthrough cannot use it"
+      },
+      {
+        "id": "github:env:GH_TOKEN",
+        "label": "GitHub sign-in (GH_TOKEN)",
+        "auth_type": "environment, passthrough cannot use it, used by sessions"
+      },
+      {
+        "id": "env:COPILOT_PROVIDER_BASE_URL",
+        "label": "Environment endpoint · models.example.test",
+        "auth_type": "environment"
+      }
+    ]
+  },
+  {
+    "name": "a model provider as the backend, without a terminal",
+    "storeLogins": ["store-user"],
+    "lastUsed": "store-user",
+    "settings": { "backend": "provider" },
+    "withoutTerminal": true,
+    "rows": [
+      {
+        "id": "github:credential-store:store-user",
+        "label": "GitHub account store-user",
+        "auth_type": "credential store, passthrough cannot use it, used by sessions, not without a terminal"
+      }
+    ]
+  },
+  {
+    "name": "a token from omnigent's settings, without a terminal",
+    "storeLogins": ["store-user"],
+    "lastUsed": "store-user",
+    "environ": { "EXAMPLE_TOKEN": "example-token" },
+    "settings": { "github_token_ref": "env:EXAMPLE_TOKEN" },
+    "withoutTerminal": true,
+    "rows": [
+      {
+        "id": "github:credential-store:store-user",
+        "label": "GitHub account store-user",
+        "auth_type": "credential store, passthrough cannot use it, used by sessions"
+      },
+      {
+        "id": "github:setup-token",
+        "label": "GitHub token stored by omnigent setup",
+        "auth_type": "from an environment variable"
+      }
+    ]
+  }
+]

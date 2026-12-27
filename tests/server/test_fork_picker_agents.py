@@ -6,24 +6,40 @@ import asyncio
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import httpx
 import pytest
 from fastapi import FastAPI
 
 from omnigent._fork.server_app import ForkServer
+from omnigent.cli import _preregister_agent
 from omnigent.db.utils import builtin_agent_id
 from omnigent.onboarding.acp_auth import AcpAgentEntry
 from omnigent.runtime.agent_cache import AgentCache
 from omnigent.server import app as server_app
 from omnigent.server import fork_picker_agents
+from omnigent.server.auth import LEVEL_MANAGE, LEVEL_READ
 from omnigent.server.seeded_agents import SEEDED_AGENTS_ENV
+from omnigent.spec import extract_safe
 from omnigent.stores.agent_store.sqlalchemy_store import SqlAlchemyAgentStore
 from omnigent.stores.artifact_store.local import LocalArtifactStore
 from omnigent.stores.conversation_store.sqlalchemy_store import SqlAlchemyConversationStore
 from omnigent.stores.file_store.sqlalchemy_store import SqlAlchemyFileStore
 from omnigent.stores.host_store import HostStore
+from omnigent.stores.permission_store.sqlalchemy_store import SqlAlchemyPermissionStore
+from omnigent.stores.project_store.sqlalchemy_store import SqlAlchemyProjectStore
+from omnigent.stores.scheduled_task_store.sqlalchemy_store import (
+    SqlAlchemyScheduledTaskStore,
+)
+from tests._helpers.statements import recorded_statements
 from tests.server.integration.test_hosts_api import _HOST_ID, _connect_host
+from tests.server.routes import test_factory_identity_sessions as sessions
+from tests.server.routes.test_factory_identity_sessions import (  # noqa: F401
+    _project_with_identity,
+    client_for,
+)
+from tests.server.routes.test_factory_routes import _share
 
 
 @pytest.fixture()
@@ -350,3 +366,286 @@ def test_a_former_id_changes_no_foreign_or_missing_row(stores: SimpleNamespace) 
     assert fork_picker_agents.point_former_rows([hello]) == frozenset()
     assert stores.agent_store.get_by_name("mine").bundle_location == foreign.bundle_location
     assert stores.agent_store.get_by_name("absent") is None
+
+
+ALICE, BOB = "alice@example.com", "bob@example.com"
+
+
+@pytest.fixture()
+def two_people(
+    stores: SimpleNamespace, auth_app: FastAPI, db_uri: str, monkeypatch: pytest.MonkeyPatch
+) -> SimpleNamespace:
+    """Alice's host has ``my-tool`` and Bob's ``bob-tool``; the server has two agents of its own.
+
+    ``left-over`` is a row from an earlier version whose host is gone.
+    """
+    entry = AcpAgentEntry(slug="house-acp", name="House", command="house --acp")
+    monkeypatch.setattr("omnigent.onboarding.acp_auth.acp_agents", lambda *a, **k: [entry])
+    _seed(stores)
+    fork_picker_agents.seed_advertised_acp_agents({"acp:left-over": True})
+    auth_app.state.suppressed_agent_names = _seed(stores)
+    stores.agent_store.create(uuid.uuid4().hex, "registered", "bundle/x")
+    hosts = auth_app.state.host_store = HostStore(db_uri)
+    ids = {}
+    for owner, slug in ((ALICE, "my-tool"), (BOB, "bob-tool")):
+        ids[owner] = uuid.uuid4().hex
+        # Every host also reports the server's agent; that does not make it a host's.
+        readiness: dict[str, bool | str] = {f"acp:{slug}": True, "acp:house-acp": True}
+        hosts.upsert_on_connect(ids[owner], "laptop", owner, configured_harnesses=readiness)
+        fork_picker_agents.seed_advertised_acp_agents(readiness)
+    return SimpleNamespace(app=auth_app, hosts=hosts, host_ids=ids)
+
+
+def _as(user: str) -> dict[str, str]:
+    return {"X-Forwarded-Email": user}
+
+
+HOST_ADDED = {"my-tool", "bob-tool", "left-over"}
+
+
+async def _offered(client: httpx.AsyncClient, user: str) -> tuple[set[str], set[str]]:
+    """Return the host-added and own agents *user* is offered, and the hidden names they read."""
+    listed = (await client.get("/v1/agents?limit=100", headers=_as(user))).json()
+    names = {agent["name"] for agent in listed["data"]}
+    assert {"house-acp", "registered", "claude-native-ui"} <= names
+    return names & HOST_ADDED, HOST_ADDED & set(listed["suppressed_agent_names"])
+
+
+async def test_a_person_is_offered_only_the_agents_of_their_own_hosts(
+    two_people: SimpleNamespace, auth_client: httpx.AsyncClient
+) -> None:
+    assert await _offered(auth_client, ALICE) == ({"my-tool"}, set())
+    assert await _offered(auth_client, BOB) == ({"bob-tool"}, set())
+
+    for name, status in (("my-tool", 200), ("bob-tool", 404), ("left-over", 404)):
+        url = f"/v1/agents/{builtin_agent_id(name)}"
+        assert (await auth_client.get(url, headers=_as(ALICE))).status_code == status, name
+
+
+async def test_an_agent_leaves_with_its_host_but_its_chats_stay(
+    two_people: SimpleNamespace, auth_client: httpx.AsyncClient
+) -> None:
+    agent_id = builtin_agent_id("my-tool")
+    created = await auth_client.post(
+        "/v1/sessions", json={"agent_id": agent_id}, headers=_as(ALICE)
+    )
+    assert created.status_code == 201, created.text
+
+    # The picker marks the agents of an offline host itself.
+    two_people.hosts.set_offline(two_people.host_ids[ALICE])
+    assert await _offered(auth_client, ALICE) == ({"my-tool"}, set())
+
+    # Named as hidden, or the web would offer it again from Alice's recent chats.
+    two_people.hosts.delete_host(two_people.host_ids[ALICE])
+    assert await _offered(auth_client, ALICE) == (set(), {"my-tool"})
+    assert await _offered(auth_client, BOB) == ({"bob-tool"}, set())
+
+    url = f"/v1/sessions/{created.json()['id']}"
+    session = await auth_client.get(url, headers=_as(ALICE))
+    assert (session.status_code, session.json()["agent_id"]) == (200, agent_id)
+    agent = await auth_client.get(f"{url}/agent", headers=_as(ALICE))
+    assert (agent.json()["name"], agent.json()["harness"]) == ("my-tool", "acp:my-tool")
+
+
+async def test_a_person_cannot_start_an_agent_on_another_persons_host(
+    two_people: SimpleNamespace, auth_client: httpx.AsyncClient
+) -> None:
+    body = {
+        "agent_id": builtin_agent_id("my-tool"),
+        "host_id": two_people.host_ids[ALICE],
+        "workspace": "/work",
+    }
+    started = await auth_client.post("/v1/sessions", json=body, headers=_as(BOB))
+    assert started.status_code in (403, 404), started.text
+
+
+async def test_the_former_id_of_another_persons_agent_is_not_named(
+    two_people: SimpleNamespace, auth_client: httpx.AsyncClient
+) -> None:
+    readiness: dict[str, bool | str] = {"acp:copilot-cli": True}
+    two_people.hosts.upsert_on_connect(
+        two_people.host_ids[ALICE], "laptop", ALICE, configured_harnesses=readiness
+    )
+    hello = _hello("copilot-cli", my_tool="copilot-cli")
+    two_people.app.state.host_registry = SimpleNamespace(
+        online_host_ids=lambda: ["h1"], get=lambda _id: SimpleNamespace(hello=hello)
+    )
+    fork_picker_agents.use_app(two_people.app)
+    await fork_picker_agents.seed_for_connection(SimpleNamespace(hello=hello))
+
+    assert await _offered(auth_client, ALICE) == (set(), set())
+    assert await _offered(auth_client, BOB) == ({"bob-tool"}, set())
+    # Alice's saved default still opens as the agent it became; Bob has no such agent.
+    url = f"/v1/agents/{builtin_agent_id('my-tool')}"
+    assert (await auth_client.get(url, headers=_as(ALICE))).json()["name"] == "copilot-cli"
+    assert (await auth_client.get(url, headers=_as(BOB))).status_code == 404
+
+
+async def test_a_single_user_server_offers_every_agent(
+    stores: SimpleNamespace, app: FastAPI, client: httpx.AsyncClient, db_uri: str
+) -> None:
+    app.state.suppressed_agent_names = _seed(stores)
+    app.state.host_store = HostStore(db_uri)
+    fork_picker_agents.seed_advertised_acp_agents({"acp:left-over": True})
+
+    listed = (await client.get("/v1/agents?limit=100")).json()
+    assert "left-over" in {agent["name"] for agent in listed["data"]}
+    url = f"/v1/agents/{builtin_agent_id('left-over')}"
+    assert (await client.get(url)).status_code == 200
+
+
+@pytest.fixture()
+def client_with(
+    two_people: SimpleNamespace,
+    client_for: Any,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> Any:
+    """Start a server with the given features on the database of ``two_people``."""
+    specs = {k: v for k, v in sessions.AGENT_SPECS.items() if k != sessions.NATIVE_AGENT_ID}
+    monkeypatch.setattr(sessions, "AGENT_SPECS", specs)  # The seeding added that one.
+    return client_for
+
+
+def _add_host_agents(stores: SimpleNamespace, count: int) -> None:
+    """Add *count* agents of a host that is neither Alice's nor Bob's."""
+    bundle = stores.agent_store.get(builtin_agent_id("left-over")).bundle_location
+    for number in range(count):
+        name = f"tool-{number}"
+        stores.agent_store.create(builtin_agent_id(name), name, bundle)
+
+
+async def test_200_agents_of_other_hosts_cost_no_extra_statement(
+    stores: SimpleNamespace,
+    two_people: SimpleNamespace,
+    auth_client: httpx.AsyncClient,
+    db_uri: str,
+) -> None:
+    async def statements() -> int:
+        with recorded_statements(db_uri) as seen:
+            listed = await auth_client.get("/v1/agents?limit=1000", headers=_as(BOB))
+        assert not [a for a in listed.json()["data"] if a["name"].startswith("tool-")]
+        return len(seen)
+
+    few = await statements()
+    _add_host_agents(stores, 200)
+    assert await statements() == few
+
+
+async def test_a_project_role_uses_the_agents_of_the_owners_hosts(
+    stores: SimpleNamespace,
+    two_people: SimpleNamespace,
+    client_with: Any,
+    db_uri: str,
+) -> None:
+    client = client_with("factory")
+    project_id, role_id = await _project_with_identity(client, db_uri, factory_on=True)
+    SqlAlchemyProjectStore(db_uri).update(
+        project_id,
+        user_id=ALICE,
+        config={"host_id": two_people.host_ids[ALICE], "workspace": "/work"},
+    )
+    _share(db_uri, project_id, LEVEL_MANAGE)
+    url = f"/v1/projects/{project_id}/factory/identities/{role_id}/placement"
+
+    async def view() -> tuple[dict[str, Any], list[str]]:
+        with recorded_statements(db_uri) as seen:
+            answer = await client.get(url, headers=_as(BOB))
+        assert answer.status_code == 200, answer.text
+        return answer.json(), seen
+
+    async def choose(name: str) -> httpx.Response:
+        body = {
+            "agent": {"from": "server", "agent_id": builtin_agent_id(name)},
+            "expected": (await view())[0]["expected"],
+        }
+        return await client.put(url, json=body, headers=_as(BOB))
+
+    shown, _ = await view()
+    labels = {choice["label"] for choice in shown["choices"]["agent"]}
+    assert labels & (HOST_ADDED | {"house-acp"}) == {"my-tool", "house-acp"}
+
+    refused = await choose("bob-tool")
+    assert refused.status_code == 422, refused.text
+    assert "does not have this agent" in refused.text
+    assert (await choose("my-tool")).status_code == 200
+    assert "agent" not in (await view())[0]["unavailable"]
+
+    two_people.hosts.delete_host(two_people.host_ids[ALICE])
+    shown, few = await view()
+    assert "does not have this agent" in shown["unavailable"]["agent"]
+    assert shown["agent_name"] == "my-tool"
+
+    _add_host_agents(stores, 200)
+    _, many = await view()
+    assert len([sql for sql in many if "FROM hosts" in sql]) == len(
+        [sql for sql in few if "FROM hosts" in sql]
+    )
+    # The saved agent is no longer on the page of 100, so it is read by itself.
+    assert len(many) <= len(few) + 3
+
+
+async def test_a_schedule_names_an_agent_its_reader_is_not_offered(
+    two_people: SimpleNamespace,
+    client_with: Any,
+    db_uri: str,
+) -> None:
+    schedules = SqlAlchemyScheduledTaskStore(db_uri)
+    client = client_with("automations_v2", scheduled_tasks=schedules)
+    permissions = SqlAlchemyPermissionStore(db_uri)
+    permissions.ensure_user(BOB)
+    names = {uuid.uuid4().hex: "my-tool", uuid.uuid4().hex: "left-over"}
+    for task_id, name in names.items():
+        agent_id = builtin_agent_id(name)
+        schedules.create(task_id, name, "Go", "FREQ=DAILY", ALICE, agent_id, "UTC")
+        permissions.grant_for_scheduled_task(BOB, task_id, LEVEL_READ)
+    two_people.hosts.delete_host(two_people.host_ids[ALICE])
+
+    for user, path in ((BOB, "/v1/scheduled-tasks/shared"), (ALICE, "/v1/scheduled-tasks")):
+        fork_picker_agents._schedule_agents.clear()
+        with recorded_statements(db_uri) as seen:
+            listed = (await client.get(path, headers=_as(user))).json()["scheduled_tasks"]
+        assert {row["id"]: row["agent_name"] for row in listed} == names
+        assert len([sql for sql in seen if "FROM agents" in sql]) == 1
+
+        fork_picker_agents._schedule_agents.clear()
+        for task_id, name in names.items():
+            read = await client.get(f"/v1/scheduled-tasks/{task_id}", headers=_as(user))
+            assert read.json()["agent_name"] == name
+
+
+async def test_an_agent_registered_by_the_operator_is_not_a_hosts(
+    stores: SimpleNamespace,
+    two_people: SimpleNamespace,
+    auth_client: httpx.AsyncClient,
+    tmp_path: Path,
+) -> None:
+    """``server --agent`` with the name of an agent that Alice's host added before."""
+    bundle = server_app._build_acp_bundle(harness="acp:my-tool", name="my-tool")
+    source = extract_safe(bundle, tmp_path / "source")
+    _preregister_agent(source, stores.agent_store, stores.artifact_store, stores.agent_cache)
+
+    assert (await _offered(auth_client, BOB))[0] == {"bob-tool", "my-tool"}
+    assert fork_picker_agents.seed_advertised_acp_agents({"acp:my-tool": True}) == []
+
+
+def test_a_host_cannot_take_over_a_packaged_agent_it_names(stores: SimpleNamespace) -> None:
+    """``genie`` is reserved; ``new-packaged`` is one a later upstream version adds."""
+    _seed(stores)
+    for name in ("genie", "new-packaged"):
+        server_app._ensure_builtin_agent(
+            stores.agent_store,
+            stores.artifact_store,
+            stores.agent_cache,
+            name=name,
+            bundle_bytes=server_app._build_acp_bundle(harness="claude-sdk", name=name),
+        )
+
+    assert (
+        fork_picker_agents.seed_advertised_acp_agents(
+            {"acp:genie": True, "acp:new-packaged": True}
+        )
+        == []
+    )
+    hello = _hello("copilot-cli", genie="copilot-cli", new_packaged="copilot-cli")
+    assert fork_picker_agents.point_former_rows([hello]) == frozenset()
+    assert _row_harness(stores, "genie") == _row_harness(stores, "new-packaged") == "claude-sdk"

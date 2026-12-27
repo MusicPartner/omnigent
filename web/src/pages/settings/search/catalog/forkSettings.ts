@@ -35,8 +35,10 @@ export const HARNESS_UPDATE_CHECK_ENTRY = settingsEntry({
   label: "Check for updates",
   description: "Look up the latest version of every harness installed on a host.",
   keywords: ["harness", "version", "upgrade", "latest"],
-  parts: { check: "Check for updates" },
+  parts: { check: "Check for updates", retry: "Try again" },
   nameAlternatives: { check: { checking: "Checking for updates" } },
+  // Only after a load or a check failed.
+  presence: { retry: { states: ["failed to load"] } },
   available: whileOn("harnessVersions"),
 });
 
