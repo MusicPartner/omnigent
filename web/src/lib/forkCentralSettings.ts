@@ -67,15 +67,6 @@ export const CENTRAL_SETTING_HOST_PAGE_SIZE = 50;
 /** The host dialog shows its search and status filter only above this many hosts. */
 export const CENTRAL_SETTING_HOST_SEARCH_LIMIT = 10;
 
-/** Host names listed after a reason before the rest are counted. */
-export const CENTRAL_SETTING_NAME_PREVIEW_COUNT = 3;
-
-/** The hosts of one reason that cannot apply a setting, for the reason's line under the setting. */
-export interface CentralSettingHostGroup {
-  reason: string;
-  hosts: CentralSettingHost[];
-}
-
 export const CENTRAL_SETTING_HOST_FILTER_LABELS: Record<CentralSettingHostFilter, string> = {
   all: "All",
   applies: "Applies",
@@ -266,17 +257,14 @@ export function centralSettingErrorMessage(status: number, body: unknown): strin
   );
 }
 
-/** The one-line count under a setting: "Applies on all 100 hosts", or the split when some cannot. */
+/** The count under a setting: "Applies on all 100 hosts", or how many hosts cannot apply it. */
 export function centralSettingHostSummaryText(summary: CentralSettingHostSummary): string {
-  const { total, applies, unsupported } = summary;
+  const { total, unsupported } = summary;
   if (total === 0) return "No hosts connected";
-  const hosts = total === 1 ? "host" : "hosts";
-  if (unsupported === 0) {
-    return total === 1 ? "Applies on 1 host" : `Applies on all ${total} hosts`;
+  if (unsupported > 0) {
+    return `${unsupported} ${unsupported === 1 ? "host" : "hosts"} cannot apply this`;
   }
-  const parts = [`Applies on ${applies} of ${total} ${hosts}`];
-  parts.push(`${unsupported} cannot apply`);
-  return parts.join(" · ");
+  return total === 1 ? "Applies on 1 host" : `Applies on all ${total} hosts`;
 }
 
 /** A host's name, or its id when the host has no name. */
@@ -295,55 +283,6 @@ export function centralSettingTimingText(setting: CentralSetting): string {
 export function centralSettingReasonText(reason: string | null): string {
   if (!reason) return "No reason given";
   return reason.charAt(0).toUpperCase() + reason.slice(1);
-}
-
-/** The hosts that cannot apply a setting, grouped by their reason; each group keeps host order. */
-export function groupCentralSettingHostsByReason(
-  hosts: CentralSettingHost[],
-): CentralSettingHostGroup[] {
-  const groups = new Map<string, CentralSettingHost[]>();
-  for (const host of hosts) {
-    if (host.status !== "unsupported") continue;
-    const reason = centralSettingReasonText(host.reason);
-    groups.set(reason, [...(groups.get(reason) ?? []), host]);
-  }
-  return [...groups].map(([reason, groupHosts]) => ({ reason, hosts: groupHosts }));
-}
-
-/** The first few names (or hosts) to show, and how many more there are. */
-export function centralSettingHostNameParts<Item>(
-  items: Item[],
-  previewCount: number = CENTRAL_SETTING_NAME_PREVIEW_COUNT,
-): { shown: Item[]; more: number } {
-  const shown = items.slice(0, previewCount);
-  return { shown, more: items.length - shown.length };
-}
-
-/** The separator before name `index` of `shown`: "and" before the last name when none are left over. */
-export function centralSettingHostNameSeparator(
-  index: number,
-  shownCount: number,
-  more: number,
-): string {
-  if (index === 0) return "";
-  return index === shownCount - 1 && more === 0 ? " and " : ", ";
-}
-
-/** "a, b, c and 2 more", "a and b" or "a": the first few names, the rest counted. */
-export function centralSettingHostNamesText(
-  names: string[],
-  previewCount: number = CENTRAL_SETTING_NAME_PREVIEW_COUNT,
-): string {
-  const { shown, more } = centralSettingHostNameParts(names, previewCount);
-  const joined = shown
-    .map((name, index) => centralSettingHostNameSeparator(index, shown.length, more) + name)
-    .join("");
-  return more > 0 ? `${joined} and ${more} more` : joined;
-}
-
-/** A group's reason without its closing full stop, for the line "hosts: reason". */
-export function centralSettingGroupReasonText(group: CentralSettingHostGroup): string {
-  return group.reason.endsWith(".") ? group.reason.slice(0, -1) : group.reason;
 }
 
 /** The request path for one page of a setting's host list; the filters go in the query string. */

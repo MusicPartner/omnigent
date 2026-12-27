@@ -113,7 +113,7 @@ async def test_the_switch_says_what_happens_to_sessions_without_the_connection(
     from omnigent.runtime.launch_contributions import LaunchRequest, LaunchStage
     from omnigent.server.routes.sessions import routes_events
 
-    said = "Sessions that started without it stop at their next message or restart"
+    said = "Running sessions without it stop at their next message."
     assert said in (Path(__file__).parents[3] / _SETTINGS).read_text(encoding="utf-8")
 
     app, service = app_and_service

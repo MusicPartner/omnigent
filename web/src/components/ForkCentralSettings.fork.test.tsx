@@ -277,80 +277,24 @@ describe("ForkCentralSettings", () => {
     ).toBeVisible();
   });
 
-  it("summarises the hosts and groups the ones that cannot apply by reason", () => {
-    vi.mocked(useCentralSettingHosts).mockReturnValue({
-      data: {
-        name: "outbound_privacy",
-        total: 2,
-        offset: 0,
-        limit: 50,
-        hosts: [
-          {
-            host_id: "h2",
-            name: "Old host",
-            status: "unsupported",
-            reason: "runs an older client that cannot apply central settings.",
-          },
-        ],
-      },
-      error: null,
-      isLoading: false,
-      isPlaceholderData: false,
-    } as never);
+  it("names a host that cannot apply several settings only in their host lists", () => {
+    const host_summary = {
+      total: 3,
+      applies: 2,
+      unsupported: 1,
+      exceptions: [],
+      exceptions_total: 1,
+    };
     mockSettings([
-      boolSetting({
-        host_summary: {
-          total: 100,
-          applies: 98,
-          unsupported: 2,
-          exceptions: [],
-          exceptions_total: 2,
-        },
-      }),
+      boolSetting({ host_summary, mode: "enforced" }),
+      { ...listSetting, host_summary },
     ]);
     render(<ForkCentralSettings />, { wrapper: MemoryRouter });
-    const hosts = screen.getByRole("region", { name: "Outbound privacy hosts" });
-    expect(within(hosts).getByText(/^Applies on 98 of 100 hosts · 2 cannot apply/)).toBeVisible();
-    const failure = within(hosts).getByRole("listitem");
-    expect(failure).toHaveTextContent(
-      "Old host: Runs an older client that cannot apply central settings",
-    );
-    expect(failure).toHaveClass("text-[#8f5c0a]", "dark:text-warning");
-    expect(within(hosts).getByText("and 1 more cannot apply")).toBeVisible();
-    expect(within(hosts).getByRole("button", { name: "Show hosts (100)" })).toBeVisible();
-  });
-
-  it("lists two hosts that share a name as two hosts", () => {
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const reason = "runs an older client that cannot apply central settings.";
-    vi.mocked(useCentralSettingHosts).mockReturnValue({
-      data: {
-        name: "outbound_privacy",
-        total: 2,
-        offset: 0,
-        limit: 50,
-        hosts: [
-          { host_id: "h1", name: "Build host", status: "unsupported", reason },
-          { host_id: "h2", name: "Build host", status: "unsupported", reason },
-        ],
-      },
-      error: null,
-      isLoading: false,
-      isPlaceholderData: false,
-    } as never);
-    mockSettings([
-      boolSetting({
-        host_summary: { total: 2, applies: 0, unsupported: 2, exceptions: [], exceptions_total: 2 },
-      }),
-    ]);
-    render(<ForkCentralSettings />, { wrapper: MemoryRouter });
-    const hosts = screen.getByRole("region", { name: "Outbound privacy hosts" });
-    expect(within(hosts).getByRole("listitem")).toHaveTextContent(
-      "Build host and Build host: Runs an older client",
-    );
-    const keyWarnings = consoleError.mock.calls.filter((args) => args.join(" ").includes("key"));
-    consoleError.mockRestore();
-    expect(keyWarnings).toEqual([]);
+    expect(
+      row("outbound_privacy").getByText("Enforced, but 1 host cannot apply this"),
+    ).toBeVisible();
+    expect(row("azure_devops_hosts").getByText(/^1 host cannot apply this/)).toBeVisible();
+    expect(screen.queryByRole("listitem")).toBeNull();
   });
 
   it("says when every host applies, with no exception list", () => {

@@ -112,7 +112,7 @@ export const CENTRAL_SETTINGS_ENTRY = settingsEntry({
   section: "admin",
   label: "Central settings",
   description:
-    "Set once for every host and agent. Hosts that cannot apply a setting are listed on its row.",
+    "Set once for every host and agent. Hosts that cannot apply a setting are counted on its row.",
   keywords: ["enforce", "policy", "hosts", "server"],
   parts: { retry: "Try again" },
   presence: { retry: { states: ["loading failed"] } },
