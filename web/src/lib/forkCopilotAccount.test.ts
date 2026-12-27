@@ -8,11 +8,13 @@ import {
   copilotCardLabel,
   copilotCredentialCopy,
   copilotOwnModels,
+  copilotProviders,
   copilotSignInStatus,
   forkCredentialCopy,
   githubSignIn,
   isCopilotAccountHarness,
 } from "./forkCopilotAccount";
+import HOST_CASES from "./forkCopilotAccountRows.json";
 
 const APPS_SIGN_IN = {
   id: "github:apps.json",
@@ -434,5 +436,48 @@ describe("sign-ins nothing tells apart", () => {
       { ...ENV_SIGN_IN, id: "github:env:GITHUB_TOKEN", label: "GitHub sign-in (GITHUB_TOKEN)" },
     ];
     expect(copilotAccounts(rows)).toHaveLength(1);
+  });
+});
+
+// The rows the host's own test makes it send, so a wording changed on one side fails here or there.
+describe("the host's account rows", () => {
+  const account = (login: string | null, inUse: boolean, more: object = {}) =>
+    expect.objectContaining({ login, used: inUse, ...more });
+  const EXPECTED = {
+    "a sign-in file, the credential store and own models": [
+      account("store-user", true, { signInFile: false, usedWithoutConnectionOnly: true }),
+      account("file-user", false, { signInFile: true }),
+    ],
+    "a token variable beside a sign-in file and the credential store": [
+      account(null, true, { token: "environment", usedWithoutConnectionOnly: true }),
+      account("store-user", false, { token: null }),
+      account("file-user", false, { signInFile: true }),
+    ],
+    "a model provider as the backend, without a terminal": [account("store-user", false)],
+    "a token from omnigent's settings, without a terminal": [
+      account(null, true, { token: "setup", title: "GitHub token stored by omnigent setup" }),
+      account("store-user", false),
+    ],
+  };
+
+  it("has a reading for every case in the list", () => {
+    expect(HOST_CASES.map(({ name }) => name)).toEqual(Object.keys(EXPECTED));
+  });
+
+  it.each(HOST_CASES)("reads $name", ({ name, rows, withoutTerminal }) => {
+    const harness = withoutTerminal ? "copilot" : "acp:copilot-cli";
+    const shown = copilotProviders(providers(...rows), harness)!;
+
+    expect(copilotAccounts(shown)).toEqual(EXPECTED[name as keyof typeof EXPECTED]);
+    // The host's codes for a model's key never reach the page.
+    expect(copilotOwnModels(shown) ?? "").not.toMatch(/no_key|api_key|: environment/);
+  });
+
+  it("keeps the terminal's mark where only the harness without one uses another", () => {
+    for (const { rows, withoutTerminal } of HOST_CASES) {
+      if (!withoutTerminal) continue;
+      const shown = copilotProviders(providers(...rows), "acp:copilot-cli")!;
+      expect(copilotAccounts(shown)).toEqual([account("store-user", true)]);
+    }
   });
 });

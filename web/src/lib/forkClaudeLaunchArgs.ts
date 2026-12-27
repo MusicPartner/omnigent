@@ -1,7 +1,7 @@
 // "Manual" for Claude Code: with no flag it starts in the person's `defaultMode`, else in `auto`.
 // An agent file's own `permission_mode` beats an untouched picker. A picker shows the mode the
 // session starts in, or says that the web can't tell.
-import { useMemo, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { agentRootName } from "@/lib/forkHarness";
 import {
   CLAUDE_NATIVE_DEFAULT_PERMISSION_MODE,
@@ -9,9 +9,6 @@ import {
   claudePermissionModeFromSession,
 } from "@/lib/claudePermissionMode";
 import { nativeAgentHasCapability, nativeCodingAgentForHarness } from "@/lib/nativeCodingAgents";
-
-/** Whether an untouched "Manual" also replaces the `defaultMode` in the person's own settings. */
-const UNTOUCHED_MANUAL_BEATS_DEFAULT_MODE = true;
 
 // Picker texts that are no mode: neither the web nor the request decides it, or (New Chat) an
 // agent file the web can't see does, with Manual where it names none.
@@ -26,54 +23,57 @@ const flag = (mode: string) => ["--permission-mode", mode];
 const CONVERSATION_FLAG =
   /^(--(session-id|resume|continue|from-pr|teleport|fork-session)(=|$)|-[rc])/;
 
-/** Agents whose "Manual" the person picked in New Chat, by ID. */
-const pickedInNewChat = new Set<string | null>();
-const pickListeners = new Set<() => void>();
-
-/** Record a permission pick made in New Chat's picker. */
-export function markClaudeModePick(agentId: string | null): void {
-  pickedInNewChat.add(agentId);
-  pickListeners.forEach((listen) => listen());
-}
-
-function watchPicks(listen: () => void) {
-  pickListeners.add(listen);
-  return () => void pickListeners.delete(listen);
-}
-
 /** The stock agent's file names no mode; the web can't see into any other agent's file. */
 const isStockClaude = (name: string) => agentRootName(name) === STOCK_CLAUDE_AGENT;
+
+type NewChatAgent = (Parameters<typeof nativeAgentHasCapability>[0] & { id: string }) | undefined;
+
+/** A parked New Chat draft's mode picks, by agent ID, held for the draft's slot. */
+const parkedPicks = new WeakMap<object, Set<string | null>>();
 
 /**
  * New Chat's extra create fields for Manual. A pick, or the stock agent, sends the flag. Another
  * agent's untouched picker sends `automatic_approval: false` with an explicit null for the args,
  * so the server adds the flag unless the agent file names a mode.
  */
-export function claudeManualFields(
-  agent: (Parameters<typeof nativeAgentHasCapability>[0] & { id: string }) | undefined,
+function createFields(
+  agent: NewChatAgent,
   mode: string,
   smartRouting: boolean,
+  picks: ReadonlySet<string | null>,
 ): { terminal_launch_args?: string[] | null; automatic_approval?: false } {
   if (smartRouting || mode !== CLAUDE_NATIVE_DEFAULT_PERMISSION_MODE) return {};
   if (!agent || !nativeAgentHasCapability(agent, "permissionMode")) return {};
-  if (pickedInNewChat.has(agent.id)) return { terminal_launch_args: flag(mode) };
-  if (!UNTOUCHED_MANUAL_BEATS_DEFAULT_MODE) return {};
-  if (isStockClaude(agent.name)) return { terminal_launch_args: flag(mode) };
+  if (picks.has(agent.id) || isStockClaude(agent.name)) return { terminal_launch_args: flag(mode) };
   return { automatic_approval: false, terminal_launch_args: null };
 }
 
-/** What New Chat's picker shows in place of `mode` when its create names none, else `null`. */
-export function useUnknownNewChatMode(
-  agent: Parameters<typeof claudeManualFields>[0],
+/**
+ * New Chat's side of Manual: what its picker shows in place of `mode` when its create names none,
+ * and the create's fields. A pick belongs to the draft it was made in: a parked draft brings it
+ * back, and the next draft starts without it.
+ */
+export function useClaudeNewChatMode(
+  slot: { draft: object | null },
+  agent: NewChatAgent,
   mode: string,
   smartRouting: boolean,
-): string | null {
-  // Picking the "default" that is already set changes no state, so the pick itself renders.
-  useSyncExternalStore(watchPicks, () => pickedInNewChat.size);
-  if (smartRouting || mode !== CLAUDE_NATIVE_DEFAULT_PERMISSION_MODE) return null;
-  if (!agent || !nativeAgentHasCapability(agent, "permissionMode")) return null;
-  if (claudeManualFields(agent, mode, smartRouting).terminal_launch_args) return null;
-  return UNTOUCHED_MANUAL_BEATS_DEFAULT_MODE ? AGENT_MODE : UNKNOWN_MODE;
+) {
+  const [picks] = useState(() => (slot.draft && parkedPicks.get(slot)) || new Set<string | null>());
+  useEffect(() => void parkedPicks.set(slot, picks), [slot, picks]);
+  // Picking the "default" that is already set changes no other state, so the pick renders.
+  const [, setPickCount] = useState(0);
+  const manualFields = (picked: NewChatAgent, pickedMode: string, routed: boolean) =>
+    createFields(picked, pickedMode, routed, picks);
+  const fields = manualFields(agent, mode, smartRouting);
+  return {
+    unknownMode: "automatic_approval" in fields ? AGENT_MODE : null,
+    markModePick: (agentId: string | null) => {
+      picks.add(agentId);
+      setPickCount(picks.size);
+    },
+    manualFields,
+  };
 }
 
 /** The fork dialog's options: "Not known" is listed only while the picker shows it. */
@@ -98,8 +98,7 @@ function createArgs(
   if (mode !== CLAUDE_NATIVE_DEFAULT_PERMISSION_MODE) return flag(mode);
   if (pickedNow || remembered.terminalLaunchArgs?.length) return flag(mode);
   // The web can see an agent file's mode only for the stock agent.
-  const known = UNTOUCHED_MANUAL_BEATS_DEFAULT_MODE && agent && isStockClaude(agent.name);
-  return known ? flag(mode) : undefined;
+  return agent && isStockClaude(agent.name) ? flag(mode) : undefined;
 }
 
 /** The mode the server's copy of a source's `args` starts in, in any spelling. */
@@ -130,7 +129,7 @@ function forkArgs(
   const manual = mode === CLAUDE_NATIVE_DEFAULT_PERMISSION_MODE;
   const role = isRole(source);
   if (manual && role) return picked ? [] : undefined;
-  if (!picked && !(manual && UNTOUCHED_MANUAL_BEATS_DEFAULT_MODE)) return undefined;
+  if (!picked && !manual) return undefined;
   const alone = picked ? flag(mode) : undefined;
   // The source is still loading.
   if (!source) return alone;
