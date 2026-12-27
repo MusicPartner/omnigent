@@ -3,29 +3,38 @@
 from __future__ import annotations
 
 import dataclasses
+import inspect
 import json
+import uuid
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
 import pytest
 from fastapi import FastAPI
 
-from omnigent._fork import project_connection_enforce, project_connection_launch
+from omnigent._fork import (
+    project_connection_copilot,
+    project_connection_enforce,
+    project_connection_launch,
+)
 from omnigent.managed_connections import ManagedConnections
 from omnigent.project_connections import (
     ENFORCED_FAMILIES_LABEL_KEY,
     ENFORCED_FAMILIES_UNREAD,
     MANAGED_CONNECTION_LABEL_KEY,
     PROJECT_CONNECTION_LABEL_KEY,
+    ProjectConnectionError,
 )
 from omnigent.runner.session_init_protocol import build_runner_session_init_payload
 from omnigent.server import runner_session_init, session_instructions
 from omnigent.server.routes._sessions import helpers, orchestration
 from omnigent.server.routes.sessions import routes_core, routes_events
 from omnigent.server.schemas import SessionEventInput
+from omnigent.stores.agent_store.sqlalchemy_store import SqlAlchemyAgentStore
 from omnigent.stores.permission_store.sqlalchemy_store import SqlAlchemyPermissionStore
 from omnigent.stores.project_store.sqlalchemy_store import SqlAlchemyProjectStore
-from tests.server.routes.test_managed_connections_api import app_and_service  # noqa: F401
+from tests.server.routes.test_managed_connections_api import _as, app_and_service  # noqa: F401
 
 
 @pytest.fixture(autouse=True)
@@ -156,11 +165,81 @@ async def test_each_message_tells_the_runner_what_the_project_enforces_now(
     assert await told(filed, by_client=False) is None
 
 
+async def test_a_person_with_whom_the_project_is_shared_starts_copilot_on_their_own_login(
+    app_and_service: tuple[FastAPI, ManagedConnections],  # noqa: F811
+    db_uri: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each runner asks the server's real routes, signed in as the owner of its session."""
+    app, service = app_and_service
+    store = service.session_store
+    assert store is not None
+    projects = SqlAlchemyProjectStore(db_uri)
+    config = {"connections": {"copilot": _binding(True)}}
+    project = projects.create("0" * 32, "p", user_id="alice", config=config)
+    shared_with = ["bob"]
+
+    def shared_projects(user_id: str, _ids: list[str]) -> list[tuple[Any, int]]:
+        return [(project, 2)] if user_id in shared_with else []
+
+    sharing = SimpleNamespace(may_be_enabled=lambda: True, shared_projects=shared_projects)
+    monkeypatch.setattr(app.state, "factory", sharing, raising=False)
+    fetched: list[str] = []
+    monkeypatch.setattr(
+        project_connection_copilot,
+        "fetch_managed_connection",
+        lambda id_, **_: fetched.append(id_),
+    )
+    monkeypatch.setattr(project_connection_enforce, "_last_known", {})
+
+    async def start(user: str, session_id: str, session: dict[str, Any] | None = None) -> Any:
+        async with _as(app, user) as runner:
+            if session is None:
+                answer = await runner.get(f"/v1/sessions/{session_id}?include_items=false")
+                assert answer.status_code == 200, answer.text
+                session = answer.json()
+            assert session is not None
+            return await project_connection_copilot.native_copilot_route(
+                session_id, runner, session
+            )
+
+    filed: dict[str, str] = {}
+    for user in ("alice", "bob"):
+        agent = SqlAlchemyAgentStore(db_uri).create(uuid.uuid4().hex, user, "bundle")
+        created = store.create_conversation(agent_id=agent.id, project_id=project.id)
+        SqlAlchemyPermissionStore(db_uri).grant(user, created.id, 4)
+        filed[user] = created.id
+
+    assert await start("bob", filed["bob"]) is None
+    refused = "requires its Copilot connection"
+    with pytest.raises(ProjectConnectionError, match=refused):
+        await start("alice", filed["alice"])
+    shared_with.clear()
+    assert await start("bob", filed["bob"]) is None
+
+    # The runner read the session just before the project was deleted.
+    before = {"project_id": project.id, "labels": {}}
+    assert projects.delete(project.id, user_id="alice")
+    with pytest.raises(ProjectConnectionError, match=refused):
+        await start("alice", filed["alice"], before)
+    assert await start("alice", filed["alice"]) is None
+    assert fetched == []
+
+
 def test_a_skill_command_tells_the_rule_like_a_message() -> None:
     assert routes_events._dispatch_skill_slash_command_to_runner is (
         helpers._dispatch_skill_slash_command_to_runner
     )
     assert hasattr(helpers._dispatch_skill_slash_command_to_runner, "__fork_original__")
+
+
+def test_the_senders_of_a_message_still_add_the_fields_that_carry_the_rule() -> None:
+    """Without them the runner asks the server at every turn, which nobody would notice."""
+    for sender in (
+        orchestration._forward_event_to_runner,
+        helpers._dispatch_skill_slash_command_to_runner,
+    ):
+        assert "**host_chrome_turn_flag()" in inspect.getsource(sender.__fork_original__)
 
 
 def test_every_sender_of_a_session_init_uses_the_wrapped_builder() -> None:
