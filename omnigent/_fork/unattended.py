@@ -472,7 +472,11 @@ VIEWER_HEADER = "x-omnigent-viewer"
 REPL_VIEWER = "repl"
 # Who has each session open, and where their access is stored; a client that does not say what it
 # is does not count. A viewer is ``None`` without sign-in and for the user of a local server.
-_person_streams: dict[str, list[tuple[str | None, PermissionStore | None]]] = {}
+# The last value tells a stream (``None``) from a terminal, and whether that terminal pops up
+# a policy's card.
+_person_streams: dict[str, list[tuple[str | None, PermissionStore | None, bool | None]]] = {}
+# The terminals that show a policy's card; the runner has no popup for the others.
+_POPUP_HARNESSES = ("claude-native", "codex-native", "opencode-native")
 
 
 def _opened_by_person(request: Request, viewer: str | None) -> bool:
@@ -498,10 +502,12 @@ def _sent_by_person(connection: HTTPConnection, viewer: str | None) -> bool:
 
 
 @contextlib.contextmanager
-def _watching(session_id: str, connection: HTTPConnection, viewer: str | None) -> Iterator[None]:
+def _watching(
+    session_id: str, connection: HTTPConnection, viewer: str | None, popup: bool | None = None
+) -> Iterator[None]:
     """Count *viewer* as a person who has the session open."""
     # Without a viewer nothing is looked up, and upstream's stand-in has no app.
-    watcher = (viewer, connection.app.state.permission_store if viewer else None)
+    watcher = (viewer, connection.app.state.permission_store if viewer else None, popup)
     _person_streams.setdefault(session_id, []).append(watcher)
     try:
         yield
@@ -529,10 +535,11 @@ def _may_answer(viewer: str | None, permissions: PermissionStore | None, session
     return True
 
 
-def _is_watched(session_id: str) -> bool:
+def _is_watched(session_id: str, policy_card: bool = False) -> bool:
     """Whether a person who may answer the session's cards has it, or one above it, open.
 
-    A sub-agent's card is also shown in every session above it.
+    A sub-agent's card is also shown in every session above it. A terminal shows its agent's own
+    questions, but a *policy_card* only as the popup of its own session.
     """
     from omnigent.runtime import get_conversation_store
     from omnigent.server.routes._sessions.helpers import _ancestor_session_ids
@@ -540,7 +547,12 @@ def _is_watched(session_id: str) -> bool:
     if not _person_streams:
         return False
     shown_in = (session_id, *_ancestor_session_ids(get_conversation_store(), session_id))
-    watchers = {watcher for shown in shown_in for watcher in _person_streams.get(shown, ())}
+    watchers = {
+        (viewer, permissions)
+        for shown in shown_in
+        for viewer, permissions, popup in _person_streams.get(shown, ())
+        if not policy_card or popup is None or (popup and shown == session_id)
+    }
     return any(_may_answer(viewer, permissions, session_id) for viewer, permissions in watchers)
 
 
@@ -585,16 +597,18 @@ def _count_typing_person(original: Callable[..., Any], _module: object) -> Calla
 
         # The attach route authorized this user, and lets only the owner type.
         viewer = attribution_user(current_user_id())
-        agents = {
-            terminal_resource_id(each.terminal_name, "main") for each in NATIVE_CODING_AGENTS
+        popups = {
+            terminal_resource_id(each.terminal_name, "main"): each.harness in _POPUP_HARNESSES
+            for each in NATIVE_CODING_AGENTS
         }
+        popup = popups.get(websocket.path_params.get("terminal_id"))
         counted: contextlib.AbstractContextManager[None] = contextlib.nullcontext()
         if (
-            websocket.path_params.get("terminal_id") in agents
+            popup is not None
             and websocket.query_params.get("read_only", "false").lower() == "false"
             and _sent_by_person(websocket, viewer)
         ):
-            counted = _watching(websocket.path_params["session_id"], websocket, viewer)
+            counted = _watching(websocket.path_params["session_id"], websocket, viewer, popup)
         with counted:
             return await original(websocket, *args, **kwargs)
 
@@ -677,13 +691,14 @@ async def _until_unwatched(session_id: str, is_open: Callable[[], bool]) -> bool
 
     now = asyncio.get_running_loop().time
     last_seen = now()
+    policy_card = _shown_to_watcher.get()
     while now() - last_seen < UNWATCHED_CARD_SECONDS:
         await asyncio.sleep(_WATCH_INTERVAL_SECONDS)
         if not is_open():
             return False
         # A database that is busy for a moment must not end the watch: the card would stay.
         with contextlib.suppress(SQLAlchemyError):
-            if await asyncio.to_thread(_is_watched, session_id):
+            if await asyncio.to_thread(_is_watched, session_id, policy_card):
                 last_seen = now()
     return True
 
@@ -737,26 +752,55 @@ def end_unwatched_card(
         task.add_done_callback(_card_watchers.discard)
 
 
+async def _clear_expired_card(session_id: str, ids: Mapping[str, Any]) -> None:
+    """Take an expired card away at once: upstream keeps it for a retry that will not come, and
+    a click on it meanwhile would be answered "no" unheard."""
+    import asyncio
+
+    from omnigent.server.routes._sessions.helpers import (
+        _publish_elicitation_resolved,
+        _publish_elicitation_resolved_to_ancestors,
+    )
+
+    elicitation_id = ids["elicitation_id"]
+    _publish_elicitation_resolved(session_id, elicitation_id, reason="unanswered")
+    if store := ids.get("conversation_store"):
+        await asyncio.to_thread(
+            _publish_elicitation_resolved_to_ancestors,
+            store,
+            session_id,
+            elicitation_id,
+            reason="unanswered",
+        )
+
+
 async def _while_answerable[Answer](
-    card: Coroutine[Any, Any, Answer],
+    card: Callable[..., Coroutine[Any, Any, Answer]],
     session_id: str,
+    ids: dict[str, Any],
     deadline: float | None,
     watched: bool,
     expired: Answer,
 ) -> Answer:
-    """Await *card* until *deadline*, and with *watched* until nobody has the session open."""
-    import asyncio
+    """Await *card* until *deadline*, and with *watched* until nobody has the session open.
 
+    *ids* are the keyword arguments of *card*, which needs a known id to be taken away.
+    """
+    import asyncio
+    import secrets
+
+    ids["elicitation_id"] = ids.get("elicitation_id") or f"elicit_{secrets.token_hex(16)}"
     limit = asyncio.timeout_at(deadline)
     watcher = None
     try:
         async with limit:
             if watched:
                 watcher = asyncio.create_task(_expire_when_unwatched(session_id, limit))
-            return await card
+            return await card(**ids)
     except TimeoutError:
         if not limit.expired():
             raise
+        await _clear_expired_card(session_id, ids)
         return expired
     finally:
         if watcher is not None:
@@ -795,8 +839,9 @@ def _bound_ask_hold(original: Callable[..., Any], _module: object) -> Callable[.
             return False
         # An expired card is cleared as an unanswered one; approving it later applies nothing.
         return await _while_answerable(
-            original(request, session_id=session_id, phase=phase, **kwargs),
+            functools.partial(original, request, session_id=session_id, phase=phase),
             session_id,
+            kwargs,
             deadline,
             watched,
             False,
@@ -863,7 +908,7 @@ class _UnattendedDisposition:
         from omnigent.server.routes._sessions.helpers import session_stream
 
         # A person who is watching gets the card; only an unwatched session rejects.
-        if _is_watched(session.id):
+        if _is_watched(session.id, policy_card=True):
             _shown_to_watcher.set(True)
             return None
 
@@ -1030,23 +1075,23 @@ def _bound_own_card(original: Callable[..., Any], _module: object) -> Callable[.
         from omnigent.server.feature_flags import Feature, FeatureFlags
         from omnigent.server.schemas import ElicitationResult
 
-        card = functools.partial(original, request, session_id=session_id, params=params, **kwargs)
+        card = functools.partial(original, request, session_id=session_id, params=params)
         asker = params.policy_name or ""
         # A policy's name is free text, but only a policy's card has one of these phases.
         answers_no = asker.startswith(("claude_native_", "codex_native_")) and (
             params.phase not in ("tool_call", "request", "llm_request")
         )
         if not answers_no and not asker.startswith("copilot_native_"):
-            return await card()
+            return await card(**kwargs)
         flags = getattr(request.app.state, "feature_flags", FeatureFlags())
         if not flags.enabled(Feature.UNATTENDED_SESSIONS):
-            return await card()
+            return await card(**kwargs)
         session = await asyncio.to_thread(get_conversation_store().get_conversation, session_id)
         if session is None:
-            return await card()
+            return await card(**kwargs)
         mode = await asyncio.to_thread(_automatic_mode, session)
         if answers_no and mode != _SCHEDULED_RUN:
-            return await card()
+            return await card(**kwargs)
         # Claude tells its agent the feedback; the mark is for the answer to Codex.
         no = {"unattended_rejection": _NOBODY_WATCHES, "feedback": _NOBODY_WATCHES}
         refusal = ElicitationResult(action="cancel", content=no) if answers_no else None
@@ -1055,7 +1100,9 @@ def _bound_own_card(original: Callable[..., Any], _module: object) -> Callable[.
         else:
             bound = gate_wait(session.labels)
             deadline = None if bound is None else asyncio.get_running_loop().time() + bound
-            answer = await _while_answerable(card(), session_id, deadline, bool(mode), refusal)
+            answer = await _while_answerable(
+                card, session_id, kwargs, deadline, bool(mode), refusal
+            )
         if mode and refusal and answer is refusal:
             _publish_refused_question(session_id, params.model_dump(), mode)
         return answer
