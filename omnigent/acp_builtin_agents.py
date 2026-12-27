@@ -31,9 +31,16 @@ _STARTED_BY_WINDOWS = (".exe", ".cmd", ".bat")
 # A command that starts with a drive or a network share is a Windows host's, wherever it is read.
 _WINDOWS_PATH = re.compile(r"\s*[\"']?(?:[a-z]:[\\/]|\\\\)", re.IGNORECASE)
 VARIANT_SEPARATOR = "--"
+# Not a harness id: in a host's readiness map it says that ``acp`` is ready only through a
+# built-in agent, and that the host's config lists none.
+NO_CONFIGURED_AGENT_KEY = "no-configured-agent:acp"
 # The server and the web ignore a longer slug.
 MAX_ACP_SLUG_LENGTH = 48
 _SLUG_PATTERN = re.compile(r"[a-z0-9]+(?:--?[a-z0-9]+)*")
+
+
+class UnnamedAcp(str):
+    """The harness id ``acp`` of an agent that leaves the choice to the host's config."""
 
 
 class BuiltinAcpAgent(NamedTuple):

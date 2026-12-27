@@ -179,7 +179,10 @@ def test_a_windows_host_reports_the_cli_without_a_config_block(
         "acp": installed,
         "acp:copilot-cli": installed or "binary-missing",
         "claude": True,
+        # The server then refuses an agent that names no ACP agent.
+        **({"no-configured-agent:acp": False} if installed else {}),
     }
+    assert "no-configured-agent:acp" not in leaf.fork_readiness({"acp": True})
     # An older server sends only "acp" for the launch check.
     for harness in ("acp", "acp:copilot-cli"):
         assert harness_readiness.harness_is_configured(harness) is installed

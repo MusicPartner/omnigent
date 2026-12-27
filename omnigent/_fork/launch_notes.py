@@ -66,14 +66,9 @@ async def post_note(
         _logger.warning("could not store the note %s of session %s", code, session_id)
 
 
-def hold_note(
-    client: httpx.AsyncClient | None, session_id: str, *, code: str, note: str, about: str = ""
-) -> None:
-    """Store *note* when the session's next turn has ended."""
-    held = _held.setdefault(session_id, _Held())
-    held.posts[f"{code}:{about}"] = functools.partial(
-        post_note, client, session_id, code=code, note=note, about=about
-    )
+def hold(session_id: str, key: str, post: Callable[[], Awaitable[None]]) -> None:
+    """Run *post* when the session's next turn has ended, once for each *key*."""
+    _held.setdefault(session_id, _Held()).posts[key] = post
 
 
 def _after_a_turn(original: Callable[..., None], _module: Any) -> Callable[..., None]:

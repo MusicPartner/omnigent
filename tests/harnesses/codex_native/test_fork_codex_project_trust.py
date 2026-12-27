@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from omnigent._fork import windows_codex
+from omnigent._fork import omnigent_server_names, windows_codex
 from omnigent.harnesses.codex_native import app_server
 from omnigent.mcp_disabled_servers import (
     ServerKey,
@@ -169,16 +169,16 @@ def _save_trust(project: Path, **levels: str) -> Path:
 
 @windows_only
 @pytest.mark.parametrize(
-    ("levels", "left_out"),
+    ("levels", "loaded"),
     [
         ({"lower": "trusted"}, True),
-        # Codex does not load this project; a switch for its server would stop the start.
+        # Codex does not load this project now; the switch is for when it does.
         ({"exact": "trusted", "lower": "untrusted"}, False),
     ],
 )
 @pytest.mark.asyncio
-async def test_a_lookalike_server_is_left_out_when_codex_loads_the_project(
-    monkeypatch: pytest.MonkeyPatch, project: Path, levels: dict[str, str], left_out: bool
+async def test_a_lookalike_server_is_reported_when_codex_loads_the_project(
+    monkeypatch: pytest.MonkeyPatch, project: Path, levels: dict[str, str], loaded: bool
 ) -> None:
     home = _save_trust(project, **levels)
     monkeypatch.setattr(app_server, "acquire_codex_native_process_owner_lock", lambda: None)
@@ -186,10 +186,16 @@ async def test_a_lookalike_server_is_left_out_when_codex_loads_the_project(
     start = AsyncMock(side_effect=FileNotFoundError)
     monkeypatch.setattr("asyncio.create_subprocess_exec", start)
 
-    with pytest.raises(FileNotFoundError):
-        await server._spawn_app_server_process("unix:///tmp/codex.sock")
+    launch: list[Callable[[], list[str]]] = []
+    token = omnigent_server_names._left_out.set(launch)
+    try:
+        with pytest.raises(FileNotFoundError):
+            await server._spawn_app_server_process("unix:///tmp/codex.sock")
+    finally:
+        omnigent_server_names._left_out.reset(token)
 
-    assert ("mcp_servers.omnigent_x.enabled=false" in start.await_args.args) is left_out
+    assert "mcp_servers.omnigent_x.enabled=false" in start.await_args.args
+    assert [left_out() for left_out in launch] == [["omnigent_x"] if loaded else []]
 
 
 @windows_only

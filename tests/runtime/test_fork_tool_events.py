@@ -422,6 +422,38 @@ def test_a_card_carries_the_whole_call_of_a_command(
     assert extras == ({"tool_name": tool_name, "tool_input": tool_input} if whole else {})
 
 
+@pytest.mark.parametrize("key", ["cmd", "commands", "script", "chars"])
+def test_a_card_shows_a_whole_command_under_another_key(key: str) -> None:
+    adapter = ExecutorAdapter(executor_factory=lambda: SimpleNamespace())
+    card = adapter._permission_card("exec_command", {"workdir": "/work", key: _LONG}).model_dump()
+    # The web shows the text of ``command`` as the command and the rest beside it.
+    assert card["tool_name"] == "exec_command"
+    assert card["tool_input"] == {"command": _LONG, "workdir": "/work"}
+
+
+@pytest.mark.parametrize(
+    "tool_input",
+    [
+        {"command": ["pwsh", "-Command", _LONG * 9]},
+        {"cwd": "/work", "commands": [_LONG] * 9},
+        {"program": "pwsh", "args": ["-Command", _LONG * 9]},
+        # Both are shown, so neither may take the place of the other.
+        {"command": ["pwsh", _LONG * 9], "cmd": "ls"},
+    ],
+)
+def test_a_card_shows_a_whole_command_in_parts(tool_input: dict[str, Any]) -> None:
+    adapter = ExecutorAdapter(executor_factory=lambda: SimpleNamespace())
+    card = adapter._permission_card("shell", tool_input).model_dump()
+    assert json.loads(card["content_preview"][len("shell(") : -1]) == tool_input
+
+
+def test_a_command_in_parts_too_long_to_carry_says_that_it_is_cut() -> None:
+    adapter = ExecutorAdapter(executor_factory=lambda: SimpleNamespace())
+    card = adapter._permission_card("shell", {"command": ["pwsh", "x" * 70_000]}).model_dump()
+    assert card["content_preview"].endswith(") [truncated]")
+    assert len(card["content_preview"]) < 66_000
+
+
 def test_a_github_copilot_card_keeps_the_name_of_its_policy(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -445,7 +477,7 @@ _HUGE = "Remove-Item x; " + "x" * 70_000
         ("Run the tests", {"command": "ls"}, True, 'Run the tests({"command": "ls"})'),
         # A title that could pass for a call stays out of the preview.
         (_FORGED, {"command": "rm x"}, True, 'Bash({"command": "rm x"})'),
-        (_FORGED, {"cmd": "rm x"}, False, 'Tool({"cmd": "rm x"})'),
+        (_FORGED, {"path": "x"}, False, 'Tool({"path": "x"})'),
         (_FORGED, "rm x", False, 'Tool("rm x")'),
         # Too long to carry: the preview shows the start of the command, whatever comes first.
         (

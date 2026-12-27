@@ -258,6 +258,58 @@ async def test_a_later_launch_names_the_acp_agent_and_the_snapshot_stays_short(
     assert created["harness"] == "acp"
 
 
+# What a host reports that has the built-in GitHub Copilot and no agents in its config.
+_BUILT_IN_ONLY: dict[str, HarnessAvailability] = {
+    "acp": True,
+    "acp:copilot-cli": True,
+    "no-configured-agent:acp": False,
+}
+
+
+@pytest.mark.parametrize("route", ["json", "bundle"])
+@pytest.mark.parametrize(
+    ("config", "created"),
+    [({"harness": "acp"}, False), ({"harness": "acp:copilot-cli"}, True), (_EMBEDDED, True)],
+    ids=["unnamed", "named", "embedded"],
+)
+async def test_an_agent_that_names_no_acp_agent_is_refused_before_it_starts(
+    client: httpx.AsyncClient,
+    db_uri: str,
+    launches: list[HostLaunchRunnerFrame],
+    route: str,
+    config: dict[str, object],
+    created: bool,
+) -> None:
+    _report(db_uri, _BUILT_IN_ONLY)
+
+    response = await _create(client, route, config)
+
+    assert response.status_code == (201 if created else 412), response.text
+    assert len(launches) == created
+    if not created:
+        message = response.json()["error"]["message"]
+        assert "acp:copilot-cli" in message and "omni setup" in message
+
+
+async def test_a_later_launch_on_such_a_host_is_refused_too(
+    client: httpx.AsyncClient, app: FastAPI, launches: list[HostLaunchRunnerFrame]
+) -> None:
+    agent = await create_test_agent(
+        client, executor={"type": "omnigent", "config": {"harness": "acp"}}
+    )
+    created = (await client.post("/v1/sessions", json={"agent_id": agent["id"]})).json()
+    app.state.host_registry.get(_HOST_ID).hello.configured_harnesses = _BUILT_IN_ONLY
+
+    response = await client.post(
+        f"/v1/hosts/{_HOST_ID}/runners",
+        json={"session_id": created["id"], "workspace": _PLACE["workspace"]},
+    )
+
+    assert response.status_code == 412, response.text
+    assert "acp:copilot-cli" in response.json()["error"]["message"]
+    assert launches == []
+
+
 @pytest.mark.parametrize("route", ["json", "bundle"])
 @pytest.mark.parametrize("state", ["binary-missing", False])
 async def test_the_create_check_uses_the_state_of_the_sessions_own_agent(

@@ -6,7 +6,7 @@ host starts. An older Claude Code opens a dialog on the hook's name, so where on
 start (a wrapper, an unread version), its own setting turns these commands off. Claude Code
 reads that setting once, at its start. The person is told when a skill lost a command to it.
 
-The Claude SDK is not held to this version.
+The Claude SDK is not held to this version, so ``omni setup`` still manages its credentials.
 """
 
 from __future__ import annotations
@@ -185,6 +185,38 @@ def _setup_hint(
     return harness_setup_hint
 
 
+def _prompt_install(original: Callable[..., bool], _module: ModuleType) -> Callable[..., bool]:
+    @functools.wraps(original)
+    def _prompt_install_harness(family: str, **options: Any) -> bool:
+        from omnigent.onboarding import harness_install as install
+        from omnigent.onboarding.interactive import console, select
+
+        binary = install.harness_cli_binary(family)
+        found = install.harness_cli_version(family)[0]
+        spec = install.harness_install_spec(family)
+        if family != install.ANTHROPIC_FAMILY or not (spec and binary and found):
+            return original(family, **options)
+        if install._harness_cli_version_satisfies(spec, binary):
+            return original(family, **options)
+        choice = select(
+            f"Claude Code {found} is too old for terminal sessions, which need {_FIRST_VERSION} "
+            "or newer. The Claude SDK works with it. Update it now?",
+            ["Yes — update it", "No — continue to the credentials"],
+            descriptions=[
+                "Runs Claude Code's installer, then continues to the credentials.",
+                "Claude terminal sessions stay unavailable until you run `claude update`.",
+            ],
+            clear_on_exit=True,
+        )
+        if choice == 0 and not install.install_harness_cli(family):
+            console.print(
+                "  [red]Update failed.[/red] Run it yourself: [bold]claude update[/bold]"
+            )
+        return choice >= 0
+
+    return _prompt_install_harness
+
+
 def _prepare(
     original: Callable[..., Awaitable[None]], module: ModuleType
 ) -> Callable[..., Awaitable[None]]:
@@ -317,6 +349,15 @@ register(
         "raise the oldest supported Claude Code to the one that asks about skill commands",
         # Above the specs that copilot_harness_install adds.
         layer=1,
+    )
+)
+register(
+    Patch(
+        "omnigent.cli_config",
+        "_prompt_install_harness",
+        _prompt_install,
+        "a5532fd9f2ad7604",
+        "let people who use only the Claude SDK decline the update of Claude Code",
     )
 )
 register(

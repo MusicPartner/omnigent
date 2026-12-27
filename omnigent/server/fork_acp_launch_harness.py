@@ -6,6 +6,9 @@ web offers the ACP controls by that name.
 
 A host on an older version accepts the full id: it shortens it to ``acp`` itself, and an
 inference binding for ``acp`` also serves ``acp:<slug>``.
+
+An agent with only ``acp`` starts the first agent in the host's config, so it is refused on a
+host that lists none, also when that host has the built-in GitHub Copilot.
 """
 
 from __future__ import annotations
@@ -17,6 +20,8 @@ from collections.abc import Mapping
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any
 
+from omnigent.acp_builtin_agents import COPILOT_CLI, NO_CONFIGURED_AGENT_KEY, UnnamedAcp
+from omnigent.errors import ErrorCode, OmnigentError
 from omnigent.harness_aliases import canonicalize_harness
 
 if TYPE_CHECKING:
@@ -26,6 +31,11 @@ _logger = logging.getLogger(__name__)
 
 # The session a request is launching and its harness id, read before the frame is encoded.
 _launching: ContextVar[tuple[str, str] | None] = ContextVar("acp_launch_harness", default=None)
+_NAMES_NO_AGENT = (
+    "the agent does not name an ACP agent, and that host's config lists none. Set the agent's "
+    f"harness to acp:{COPILOT_CLI.slug} to use GitHub Copilot, or add an ACP agent with "
+    "`omni setup` on that host"
+)
 
 
 class AcpHarness(str):
@@ -41,7 +51,17 @@ def full_harness_id(spec: AgentSpec, override: str | None) -> str:
     """
     from omnigent.server.routes.sandbox_inference import actual_harness
 
-    return "acp" if "acp_agent" in spec.executor.config else actual_harness(spec, override)
+    if "acp_agent" in spec.executor.config:
+        return "acp"
+    harness = actual_harness(spec, override)
+    return UnnamedAcp(harness) if harness == "acp" else harness
+
+
+def unnamed_refusal(harness: str | None, readiness: Mapping[str, object] | None) -> str | None:
+    """Return why *harness* cannot start on a host with *readiness* that lists no ACP agent."""
+    if isinstance(harness, UnnamedAcp) and readiness and NO_CONFIGURED_AGENT_KEY in readiness:
+        return _NAMES_NO_AGENT
+    return None
 
 
 def keep_full_id(harness: str | None, spec: AgentSpec | None, override: str | None) -> str | None:
@@ -88,14 +108,21 @@ def _session_harness_id(session_id: str) -> str | None:
     return full_harness_id(spec, conv.harness_override)
 
 
-async def remember_launch(session_id: str) -> None:
-    """Read the harness id of the session that is about to launch, off the event loop."""
+async def remember_launch(session_id: str, readiness: Mapping[str, object] | None) -> None:
+    """Read the harness id of the session that is about to launch, off the event loop.
+
+    :raises OmnigentError: when a host with *readiness* has no agent for it.
+    """
     try:
         harness = await asyncio.to_thread(_session_harness_id, session_id)
     except Exception:
         # The frame then keeps the short id, and the host checks only that.
         _logger.warning("Could not read the harness id of a launching session", exc_info=True)
         harness = None
+    if reason := unnamed_refusal(harness, readiness):
+        raise OmnigentError(
+            f"The session cannot start: {reason}.", code=ErrorCode.HARNESS_NOT_CONFIGURED
+        )
     _launching.set((session_id, harness) if harness else None)
 
 

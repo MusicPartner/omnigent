@@ -24,6 +24,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from omnigent._fork import launch_notes
+from omnigent._fork.codex_server_switches import (
+    complete_switches,
+    project_servers,
+    switched_off,
+)
 from omnigent._fork.patches import Patch, register
 
 if TYPE_CHECKING:
@@ -32,8 +37,10 @@ if TYPE_CHECKING:
 _logger = logging.getLogger(__name__)
 # 2.1.250 does not name the server yet; the versions between were not checked.
 _CLAUDE_NAMES_THE_SERVER = "2.1.290"
-# The servers left out of the launch that runs now.
-_left_out: ContextVar[list[str] | None] = ContextVar("omnigent_servers_left_out", default=None)
+# For the launch that runs now: what tells, at any time, which servers it left out.
+_left_out: ContextVar[list[Callable[[], list[str]]] | None] = ContextVar(
+    "omnigent_servers_left_out", default=None
+)
 
 
 def _codex_prefix(server: str) -> str:
@@ -60,12 +67,13 @@ def _note(servers: Iterable[str]) -> str:
     )
 
 
-def _leave_out(servers: list[str]) -> None:
+def _leave_out(servers: list[str], left_out: Callable[[], list[str]] | None = None) -> None:
+    """Say that *servers* are switched off; *left_out* names those that would run otherwise."""
     if servers:
         _logger.warning("%s", _note(servers))
-        names = _left_out.get()
-        if names is not None:
-            names.extend(name for name in servers if name not in names)
+        launch = _left_out.get()
+        if launch is not None:
+            launch.append(left_out or (lambda: servers))
         elif sys.stderr.isatty():
             # ``omnigent codex`` starts Codex itself; there is no chat yet to write to.
             print(_note(servers), file=sys.stderr)
@@ -80,22 +88,30 @@ def _without_lookalikes(
 
         # Runs for every start, also the one without the person's own switches.
         launch_args, cwd = self._mcp_launch_context()
+        cwd = cwd.absolute()
         overrides = (*switches.codex_config_overrides(launch_args), *self.config_overrides)
-        try:
-            servers = _lookalikes(
-                switches._codex_server_names(
-                    self.codex_home.resolve(), cwd.absolute(), overrides, []
-                )
-            )
-        except (OSError, ValueError, RuntimeError, RecursionError):
-            _logger.warning("Could not read the names of Codex's MCP servers", exc_info=True)
-            servers = []
-        _leave_out(servers)
+
+        def loaded() -> list[str]:
+            """The lookalikes Codex would start now without us; it can trust the folder later."""
+            home = self.codex_home.resolve()
+            # A second start of the same launch has our switches already.
+            off = switched_off(switches._codex_cli_overrides(overrides, home / "config.toml"))
+            try:
+                return _lookalikes(switches._codex_server_names(home, cwd, overrides, []) - off)
+            except (OSError, ValueError, RuntimeError, RecursionError):
+                _logger.warning("Could not read the names of Codex's MCP servers", exc_info=True)
+                return []
+
+        servers = sorted({*loaded(), *_lookalikes(project_servers(cwd))})
+        _leave_out(servers, loaded)
         off = switches._codex_disable_overrides(
             servers, overrides, self.codex_home / "config.toml"
         )
         if off:
             self.config_overrides = [*(o for o in self.config_overrides if o not in off), *off]
+        self.config_overrides = complete_switches(
+            self.config_overrides, self.codex_home, cwd, launch_args
+        )
         await original(self, resolved_listen)
 
     return spawn
@@ -233,20 +249,26 @@ def _telling_the_person(
 ) -> Callable[..., Awaitable[Any]]:
     @functools.wraps(original)
     async def launch(ctx: Any) -> Any:
-        servers: list[str] = []
-        token = _left_out.set(servers)
+        launch: list[Callable[[], list[str]]] = []
+        token = _left_out.set(launch)
         try:
             view = await original(ctx)
         finally:
             _left_out.reset(token)
-        if servers:
-            launch_notes.hold_note(
-                ctx.server_client,
-                ctx.session_id,
-                code="mcp_server_name_reserved",
-                note=_note(servers),
-                about=",".join(servers),
-            )
+
+        async def tell() -> None:
+            servers = sorted({name for left_out in launch for name in left_out()})
+            if servers:
+                await launch_notes.post_note(
+                    ctx.server_client,
+                    ctx.session_id,
+                    code="mcp_server_name_reserved",
+                    note=_note(servers),
+                    about=",".join(servers),
+                )
+
+        if launch:
+            launch_notes.hold(ctx.session_id, "mcp_server_name_reserved", tell)
         return view
 
     return launch
