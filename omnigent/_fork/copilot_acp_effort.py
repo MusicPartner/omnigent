@@ -319,7 +319,12 @@ register(
     Patch(
         "omnigent.server.routes.harnesses",
         "EFFORT_FAMILIES",
-        lambda original, _module: (*original, (_HARNESS, "copilot-acp")),
+        # Both GitHub Copilot programs take the levels of the picked model.
+        lambda original, _module: (
+            *original,
+            (_HARNESS, "copilot-acp"),
+            ("copilot-native", "copilot-acp"),
+        ),
         None,
         "advertise the Copilot effort family even without a server-local picker row",
     )
