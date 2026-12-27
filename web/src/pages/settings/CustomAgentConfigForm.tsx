@@ -16,7 +16,6 @@ import {
 } from "@/components/ui/dialog";
 import { useCustomAgentConfig, usePatchCustomAgent } from "@/hooks/useCustomAgents";
 import { useBrainHarnessLabels } from "@/lib/agentLabels";
-import { agentHarnessName } from "@/lib/harnessRows";
 import {
   agentConfigDraft,
   agentConfigPatch,
@@ -210,16 +209,11 @@ export function CustomAgentConfigForm({
                   onChange={(e) => setDraft({ ...draft, harness: e.target.value })}
                 >
                   {!Object.hasOwn(labels, draft.harness) && (
-                    <option value={draft.harness}>
-                      {agentHarnessName(draft.harness, labels) || "Unspecified"}
-                    </option>
+                    <option value={draft.harness}>{draft.harness || "Unspecified"}</option>
                   )}
                   {Object.entries(labels).map(([value, label]) => (
                     <option key={value} value={value}>
-                      {/* "(SDK)" where the agent's own terminal harness is listed beside it. */}
-                      {label === agentHarnessName(draft.harness, labels) && value !== draft.harness
-                        ? `${label} (SDK)`
-                        : label}
+                      {label}
                     </option>
                   ))}
                 </select>

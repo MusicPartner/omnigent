@@ -191,6 +191,8 @@ describe("agentHarnessName", () => {
     ["claude-sdk", "Claude SDK"],
     ["acp:zed-agent", "Zed"],
     ["acp:copilot-cli", "Copilot ACP"],
+    // The id a host on older code derived from the entry's name.
+    ["acp:copilot-acp", "Copilot ACP"],
     ["acp:copilot-cli--review", "Review"],
     ["acp:grok", "Grok"],
     ["unheard-of", "unheard-of"],
