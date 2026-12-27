@@ -12,7 +12,7 @@ import dataclasses
 import functools
 import logging
 import os
-from collections.abc import AsyncGenerator, Callable, Sequence
+from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
 from typing import Any
 
 from omnigent.acp_builtin_agents import builtin_started_by
@@ -187,6 +187,33 @@ def _routed_provider(executor: Any) -> PreparedRoute | None:
     return provider_from_env(os.environ) if drives_copilot_cli(executor) else None
 
 
+def _sign_in_env(executor: Any, env: Mapping[str, str]) -> dict[str, str]:
+    """The person's GitHub token variables for Copilot ACP on its own account.
+
+    Its environment is deny-by-default, so without them it would miss a token that the
+    other GitHub Copilot agents on this host use.
+    """
+    from omnigent.inner.copilot_cli_agent import drives_copilot_cli
+    from omnigent.onboarding.copilot_auth import (
+        COPILOT_TOKEN_ENV_VARS,
+        copilot_github_token_ref,
+        resolve_copilot_github_token,
+    )
+
+    if not drives_copilot_cli(executor):
+        return {}
+    program = executor._argv[0]
+    # A program looked up in the workspace would hand a file there the token.
+    if os.path.dirname(program) and not os.path.isabs(program):
+        return {}
+    if any(env.get(name) for name in COPILOT_TOKEN_ENV_VARS):
+        return {}  # the agent's own ``env_passthrough`` names one
+    ref = copilot_github_token_ref() or ""
+    if ref.startswith("env:") and (token := resolve_copilot_github_token()):
+        return {COPILOT_TOKEN_ENV_VARS[0]: token}
+    return {name: os.environ[name] for name in COPILOT_TOKEN_ENV_VARS if os.environ.get(name)}
+
+
 def acp_spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
     """Point a Copilot CLI agent at the session's route, when it has one.
 
@@ -236,6 +263,8 @@ def acp_spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
             raise CopilotProviderError(refusal)
         setattr(executor, _SPAWNED_MODEL_ATTR, model)
         set_env_values(env, cli_provider_env(route, model, "Copilot ACP"))
+    else:
+        set_env_values(env, _sign_in_env(executor, env))
     return env_replacement(before, env)
 
 
