@@ -300,7 +300,8 @@ async def test_arguments_that_stay_on_the_connection_start(
         pytest.param(FILED, _project("copilot"), id="another-family-is-enforced"),
         pytest.param(FILED, {PROJECT: {"config": {}}}, id="none-bound"),
         pytest.param(FILED, {**OFF, PROJECT: 404}, id="feature-off"),
-        pytest.param(FILED, {PROJECT: 503}, id="never-known-and-not-readable"),
+        pytest.param(FILED, {PROJECT: 404}, id="project-not-found"),
+        pytest.param(CHILD, {PARENT: 404}, id="parent-not-found"),
         pytest.param(
             FILED, {PROJECT: {"config": {}, "shared": True}}, id="shared-with-the-caller"
         ),
@@ -318,28 +319,33 @@ async def test_a_session_is_left_alone_where_nothing_is_known_to_be_enforced(
 
 
 @pytest.mark.parametrize("family", FAMILIES)
-@pytest.mark.parametrize("lost", ["project", "envelope"])
-@pytest.mark.parametrize("enforced", [True, False])
+@pytest.mark.parametrize("lost", [404, 503, httpx.ConnectError("refused"), "envelope"], ids=str)
+@pytest.mark.parametrize("enforced", [True, False, None])
 async def test_a_start_that_cannot_read_the_project_follows_what_was_last_known(
-    enforced: bool, lost: str, family: str, monkeypatch: pytest.MonkeyPatch
+    enforced: bool | None, lost: Any, family: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    known = {**_routed(family), ENFORCED_FAMILIES_LABEL_KEY: family if enforced else ""}
-    await _start(family, monkeypatch, {"labels": known}, envelope=True)
+    if enforced is not None:
+        known = {**_routed(family), ENFORCED_FAMILIES_LABEL_KEY: family if enforced else ""}
+        await _start(family, monkeypatch, {"labels": known}, envelope=True)
 
-    async def start() -> None:
-        if lost == "project":
-            down = httpx.ConnectError("refused")
-            await _start(family, monkeypatch, FILED, answers={PROJECT: down})
-        else:
-            unknown = {ENFORCED_FAMILIES_LABEL_KEY: "unknown"}
+    async def start(labels: dict[str, str]) -> None:
+        if lost == "envelope":
+            unknown = {**labels, ENFORCED_FAMILIES_LABEL_KEY: "unknown"}
             await _start(family, monkeypatch, {"labels": unknown}, envelope=True)
+        else:
+            session = {**FILED, "labels": labels}
+            await _start(family, monkeypatch, session, answers={PROJECT: lost})
 
-    if enforced:
-        with pytest.raises(ProjectConnectionError, match=UNREAD.format(family=family.title())):
-            await start()
-        # The session was moved out of the project: nothing holds it up any more.
-        await _start(family, monkeypatch, {}, envelope=True)
-    await start()
+    refusal = {True: WITHOUT, None: None if lost == 404 else UNREAD}.get(enforced)
+    if refusal is None:
+        await start({})
+    else:
+        with pytest.raises(ProjectConnectionError, match=refusal.format(family=family.title())):
+            await start({})
+    await start(_routed(family))  # on its connection nothing needs to be known
+    # Moved out of the project, or the project was deleted: nothing holds it up any more.
+    await _start(family, monkeypatch, {}, envelope=True)
+    await _start(family, monkeypatch, {})
 
 
 async def test_a_claude_session_that_cannot_be_read_does_not_fall_back_to_the_host_login(
@@ -347,11 +353,16 @@ async def test_a_claude_session_that_cannot_be_read_does_not_fall_back_to_the_ho
 ) -> None:
     """Upstream starts Claude with defaults then, which drops the session's connection too."""
     unreadable = {f"/v1/sessions/{SESSION}": 503}
-    await _start("claude", monkeypatch, {}, answers=unreadable)
-    known = {**_routed("claude"), ENFORCED_FAMILIES_LABEL_KEY: "claude"}
-    await _start("claude", monkeypatch, {"labels": known}, envelope=True)
-    with pytest.raises(ProjectConnectionError, match=UNREAD.format(family="Claude")):
-        await _start("claude", monkeypatch, {}, answers=unreadable)
+    for known in (None, "claude", ""):
+        if known is not None:
+            labels = {**_routed("claude"), ENFORCED_FAMILIES_LABEL_KEY: known}
+            await _start("claude", monkeypatch, {"labels": labels}, envelope=True)
+        if known == "":
+            await _start("claude", monkeypatch, {}, answers=unreadable)
+        else:
+            with pytest.raises(ProjectConnectionError, match=UNREAD.format(family="Claude")):
+                await _start("claude", monkeypatch, {}, answers=unreadable)
+        await _start("claude", monkeypatch, {}, answers={**unreadable, **OFF})
 
 
 @pytest.mark.parametrize("family", FAMILIES)

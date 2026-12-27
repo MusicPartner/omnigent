@@ -19,6 +19,7 @@ import httpx
 import pytest
 import yaml
 
+from omnigent._fork import project_connection_runner
 from omnigent._fork.copilot_routes import route_model
 from omnigent.errors import OmnigentError
 from omnigent.inner import sdk_connection_handoff
@@ -963,6 +964,10 @@ async def test_a_message_during_session_init_starts_on_the_sessions_connection(
         ("claude-sdk", None, 200, True, "own login", 500, ""),
         ("claude-sdk", None, 404, True, "own login", None, ""),
         ("claude-sdk", None, 200, True, "refused", 500, "claude"),
+        # Not found can mean that this user may not see it.
+        ("claude-sdk", None, 200, True, "own login", 404, ""),
+        ("claude-sdk", None, 200, True, "own login", 404, "unknown"),
+        ("claude-sdk", None, 200, True, "refused", 404, "claude"),
     ],
 )
 async def test_a_message_without_a_session_init_never_leaves_the_sessions_connection(
@@ -1076,15 +1081,28 @@ _UNKNOWN = "could not check the project's connections"
         pytest.param("", [("unknown", 500, _RUNS), ("", 500, _RUNS)], 1, id="allowed-goes-on"),
         pytest.param("claude", [("unknown", 500, _REFUSED)], 1, id="refused-stays-refused"),
         pytest.param("unknown", [("unknown", 500, _UNKNOWN), ("", 500, _RUNS)], 1, id="no-idea"),
+        # A project that is not found: gone, or hidden from this user.
+        pytest.param(
+            "claude",
+            [(None, 404, _REFUSED), (None, 404, _REFUSED), ("", 404, _RUNS)],
+            2,
+            id="hidden-stays-refused",
+        ),
+        pytest.param(
+            "", [(None, 404, _RUNS), (None, _enforcing("claude"), _REFUSED)], 2, id="found-again"
+        ),
+        pytest.param("claude", [(None, 404, _REFUSED), (None, "gone", _RUNS)], 1, id="deleted"),
         # A session in no project.
         pytest.param("absent", [("", 500, _RUNS), (None, 500, _RUNS)], 0, id="no-project"),
     ],
 )
 @pytest.mark.usefixtures("host_config")
 async def test_a_change_of_the_projects_rule_counts_at_the_next_turn(
-    init: str | None, turns: list[tuple[str | None, dict[str, Any] | int, str]], asked: int
+    init: str | None,
+    turns: list[tuple[str | None, dict[str, Any] | int | str, str]],
+    asked: int,
 ) -> None:
-    project: dict[str, Any] | int = 500
+    project: dict[str, Any] | int | str = 500
     projects_read = 0
     requests: list[str] = []
 
@@ -1098,7 +1116,8 @@ async def test_a_change_of_the_projects_rule_counts_at_the_next_turn(
             if isinstance(project, int):
                 return httpx.Response(project)
             return httpx.Response(200, json=project)
-        return httpx.Response(200, json={"id": "s1", "project_id": "p1", "labels": {}})
+        filed_in = None if project == "gone" else "p1"  # deleting a project unfiles its sessions
+        return httpx.Response(200, json={"id": "s1", "project_id": filed_in, "labels": {}})
 
     if init is not None:
         labels = {} if init == "absent" else {ENFORCED_FAMILIES_LABEL_KEY: init}
@@ -1122,6 +1141,30 @@ async def test_a_change_of_the_projects_rule_counts_at_the_next_turn(
                     await turn()
     assert projects_read == asked
     assert bool(requests) is bool(asked)
+
+
+@pytest.mark.parametrize(("known", "ends"), [("", _RUNS), ("claude", _REFUSED)])
+@pytest.mark.usefixtures("host_config")
+async def test_a_turn_with_a_known_rule_does_not_wait_for_a_slow_server(
+    known: str, ends: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(project_connection_runner, "_NEW_RULE_TIMEOUT_S", 0.05)
+
+    async def hang(_request: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(30)
+        raise AssertionError("the turn waited for the server")
+
+    note_session_labels("s1", {ENFORCED_FAMILIES_LABEL_KEY: known})
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(hang), base_url="http://server.example.com"
+    ) as server_client:
+        ready = launch_contributions.session_route_ready("s1", "claude-sdk", server_client, {})
+        await asyncio.wait_for(ready, 5)
+    if ends == _RUNS:
+        assert _compose("claude-sdk", {}) == BUILT
+    else:
+        with pytest.raises(ProjectConnectionError, match=ends):
+            _compose("claude-sdk", {})
 
 
 @pytest.mark.parametrize("known", ["claude", "unknown"])

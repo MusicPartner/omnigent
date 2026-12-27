@@ -6,9 +6,15 @@ start is checked again: a session without the connection would run on the host's
 and some arguments leave the connection.
 
 The server names the families the project enforces in the init envelope. A start without an
-envelope reads the session, and only then its project. A start that cannot find out follows
-what the runner last knew of the session, so a session whose project never enforced
-anything is not held up. Native Copilot shares the project read and the refusals.
+envelope reads the session, and only then its project. Native Copilot has no envelope and
+shares this check. What an answer means is the same for every start and for a turn:
+
+- Only a project of the session's own user can enforce, as at creation. One that is shared
+  with the user enforces nothing for them.
+- "Not found" can also mean "not yours", so the last known rule stays. Where none is known,
+  nothing is enforced. Deleting a project takes its sessions out, which ends the rule.
+- Without an answer the last known rule stays. Where none is known, a start that could leave
+  a connection is refused.
 """
 
 from __future__ import annotations
@@ -176,18 +182,20 @@ def refuse_enforced_start(family: str, launch_args: Sequence[str], *, routed: bo
     refuse_launch_arguments(family, launch_args)
 
 
-async def project_enforces(
-    family: str, session: Mapping[str, Any], server_client: httpx.AsyncClient
+async def _project_enforces(
+    family: str, session: Mapping[str, Any], server_client: httpx.AsyncClient, known: bool | None
 ) -> bool | None:
     """Whether the project of *session* enforces *family*; ``None`` when it cannot be read.
 
-    :param session: The session as the server has it now.
+    :param known: What the runner last knew, for a project that is not found.
     """
     if not await server_may_have_connections(server_client):
         return False
     try:
         config = await _project_config(server_client, session)
         binding = connections_from_config(config).get(family)
+    except _NotFound:
+        return bool(known)
     except (httpx.HTTPError, ValueError, ProjectConnectionError) as exc:
         _logger.info("could not read the session's project: %s", type(exc).__name__)
         return None
@@ -196,22 +204,22 @@ async def project_enforces(
 
 async def read_enforced_families(
     session: Mapping[str, Any], server_client: httpx.AsyncClient
-) -> str:
+) -> str | None:
     """The label's value for a session that a turn reads, as an init would bring it.
 
-    It names nothing for a project of somebody else.
+    ``None`` when the project is not found.
     """
     try:
         return _label_value(await _project_config(server_client, session))
-    except _NotTheirs:
-        return ""
+    except _NotFound:
+        return None
     except (httpx.HTTPError, ValueError, ProjectConnectionError) as exc:
         _logger.info("could not read the session's project: %s", type(exc).__name__)
         return ENFORCED_FAMILIES_UNREAD
 
 
-class _NotTheirs(ValueError):
-    """The project or parent session is not the caller's own."""
+class _NotFound(ValueError):
+    """The project or parent session is gone, or not for the caller to see."""
 
 
 async def _project_config(
@@ -224,7 +232,7 @@ async def _project_config(
             lambda: server_client.get(path, timeout=_READ_TIMEOUT_S), budget_s=_READ_TIMEOUT_S
         )
         if response.status_code == 404:
-            raise _NotTheirs(path)
+            raise _NotFound(path)
         found = response.raise_for_status().json()
         if not isinstance(found, dict):
             raise ValueError(f"{path} did not answer with an object")
@@ -236,10 +244,9 @@ async def _project_config(
     if not session.get("project_id"):
         return {}
     project = await read(f"/v1/projects/{urllib.parse.quote(session['project_id'], safe='')}")
-    config = project.get("config")
-    # A project shared with the caller comes with an empty config, whatever it enforces.
     if project.get("shared"):
-        raise _NotTheirs("the project is shared")
+        return {}  # somebody else's, so it enforces nothing for the caller
+    config = project.get("config")
     if not isinstance(config, dict):
         raise ValueError("the project's config cannot be read")
     return config
@@ -248,19 +255,46 @@ async def _project_config(
 def _check(
     family: str, session_id: str, session: Mapping[str, Any], enforced: bool | None
 ) -> None:
-    """Refuse the start of *session* when its project enforces *family*, or last did."""
-    known = (session_id, family)
+    """Refuse the start of *session* when its project enforces *family*, or last did.
+
+    :param enforced: ``None`` when the project could not be read.
+    """
     if enforced is None:
-        if _last_known.get(known):
-            raise unread_project(family)
+        enforced = _last_known.get((session_id, family))
+    else:
+        _last_known[session_id, family] = enforced
+    if enforced is False:
         return
-    _last_known[known] = enforced
-    if enforced:
+    try:
         refuse_enforced_start(
             family,
             session.get("terminal_launch_args") or [],
             routed=is_routed_for(family, session.get("labels") or {}),
         )
+    except ProjectConnectionError:
+        if enforced is None:
+            raise unread_project(family) from None
+        raise
+
+
+async def check_session(
+    family: str, session_id: str, session: Mapping[str, Any], server_client: httpx.AsyncClient
+) -> None:
+    """Check a native start of *family* against its session, as the server has it now.
+
+    The project is read only for a session that could leave its connection.
+
+    :raises ProjectConnectionError: When the start would leave an enforced connection.
+    """
+    if not (session.get("project_id") or session.get("parent_session_id")):
+        return
+    args = session.get("terminal_launch_args") or []
+    routed = is_routed_for(family, session.get("labels") or {})
+    if routed and refused_launch_argument(family, args) is None:
+        return
+    known = _last_known.get((session_id, family))
+    enforced = await _project_enforces(family, session, server_client, known)
+    _check(family, session_id, session, enforced)
 
 
 async def check_read_session(
@@ -268,8 +302,7 @@ async def check_read_session(
 ) -> None:
     """Check the native start in progress against the session a loader just read.
 
-    Does nothing outside a native Claude or Codex start. The project is read only for a
-    session that could leave its connection.
+    Does nothing outside a native Claude or Codex start.
 
     :param session: The server's answer, or ``None`` when the session could not be read.
     :raises ProjectConnectionError: When the start would leave an enforced connection.
@@ -277,18 +310,11 @@ async def check_read_session(
     start = starting.get()
     if start is None:
         return
-    family = start.family
-    if session is None:
-        _check(family, session_id, {}, None)
-    elif session.get("project_id") or session.get("parent_session_id"):
-        args = session.get("terminal_launch_args") or []
-        if (
-            is_routed_for(family, session.get("labels") or {})
-            and refused_launch_argument(family, args) is None
-        ):
-            return
-        enforced = await project_enforces(family, session, server_client)
-        _check(family, session_id, session, enforced)
+    if session is not None:
+        await check_session(start.family, session_id, session, server_client)
+    elif _last_known.get((session_id, start.family)) is not False:
+        if await server_may_have_connections(server_client):
+            raise unread_project(start.family)
 
 
 def wrap_native_launch(family: str, original: Any, module: Any) -> Any:

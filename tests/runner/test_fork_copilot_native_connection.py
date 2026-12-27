@@ -251,12 +251,12 @@ UNKNOWN = "could not check the project's Copilot connection"
             ENFORCED,
             id="sub-agent-moved-in-with-its-parent",
         ),
-        pytest.param(FILED, {**ON, "/v1/projects/p1": 404}, UNKNOWN, id="project-not-readable"),
+        pytest.param(FILED, {**ON, "/v1/projects/p1": 404}, None, id="project-not-found"),
         pytest.param(FILED, {**ON, "/v1/projects/p1": {}}, UNKNOWN, id="project-without-config"),
         pytest.param(
             FILED,
             {**ON, "/v1/projects/p1": {"config": {}, "shared": True}},
-            UNKNOWN,
+            None,
             id="project-only-shared-with-the-caller",
         ),
         pytest.param(
@@ -265,7 +265,8 @@ UNKNOWN = "could not check the project's Copilot connection"
             UNKNOWN,
             id="server-unreachable",
         ),
-        pytest.param(CHILD, {**ON, PARENT: 404}, UNKNOWN, id="parent-not-readable"),
+        pytest.param(CHILD, {**ON, PARENT: 404}, None, id="parent-not-found"),
+        pytest.param(CHILD, {**ON, PARENT: 503}, UNKNOWN, id="parent-not-readable"),
         pytest.param(FILED, {"/v1/info": 503, **_project()}, ENFORCED, id="features-unknown"),
         pytest.param(FILED, {**ON, **_project(enforce=False)}, None, id="optional"),
         pytest.param(FILED, {**ON, **_project("claude")}, None, id="only-claude-is-enforced"),
@@ -286,6 +287,23 @@ async def test_a_session_without_a_connection_starts_only_where_none_is_enforced
         return
     with pytest.raises(ProjectConnectionError, match=refusal):
         await start(answers=answers, **session)
+
+
+@pytest.mark.parametrize("answer", [404, 503])
+@pytest.mark.parametrize("enforced", [True, False])
+async def test_a_project_without_an_answer_keeps_what_the_last_start_found(
+    enforced: bool,
+    answer: int,
+    start: Callable[..., Any],  # noqa: F811
+) -> None:
+    for answers in (_project(enforce=enforced), {"/v1/projects/p1": answer}):
+        if enforced:
+            with pytest.raises(ProjectConnectionError, match=ENFORCED):
+                await start(answers={**ON, **answers}, **FILED)
+        else:
+            assert _seen_by_copilot(await start(answers={**ON, **answers}, **FILED)) == HOST
+    # A deleted project has no sessions any more.
+    assert _seen_by_copilot(await start(answers=ON)) == HOST
 
 
 LONG_FLAGS = (
@@ -347,7 +365,8 @@ async def test_stored_arguments_cannot_take_a_session_off_an_enforced_connection
     ("session", "answers", "refusal"),
     [
         pytest.param(CHILD, {**_project(), PARENT: FILED}, "argument --connect", id="sub-agent"),
-        pytest.param(FILED, {"/v1/projects/p1": 404}, UNKNOWN, id="project-not-readable"),
+        pytest.param(FILED, {"/v1/projects/p1": 503}, UNKNOWN, id="project-not-readable"),
+        pytest.param(FILED, {"/v1/projects/p1": 404}, None, id="project-not-found"),
         pytest.param({}, {}, None, id="in-no-project"),
     ],
 )

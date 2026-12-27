@@ -18,7 +18,12 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from omnigent import harness_plugins
-from omnigent._fork import copilot_native_launch, copilot_native_modes, copilot_native_policy
+from omnigent._fork import (
+    copilot_native_launch,
+    copilot_native_modes,
+    copilot_native_policy,
+    project_connection_enforce,
+)
 from omnigent._fork.copilot_modes import EXECUTION, LABEL, MODE
 from omnigent._fork.copilot_native_approvals import hooks_of
 from omnigent._fork.copilot_native_modes import Modes
@@ -127,6 +132,7 @@ def start(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Callable[
     yield run
     relays.close()
     forget_sessions()
+    project_connection_enforce._last_known.clear()
 
 
 @pytest.fixture
