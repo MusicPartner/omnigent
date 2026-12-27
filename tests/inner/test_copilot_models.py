@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import sys
 import types
 from pathlib import Path
@@ -33,8 +34,6 @@ class _FakeClient:
 
     async def list_models(self) -> list[object]:
         if _FakeClient.hang:
-            import asyncio
-
             await asyncio.sleep(60)
         return list(_FakeClient.models)
 
@@ -172,8 +171,61 @@ async def test_handler_serves_copilot_rows_and_falls_back() -> None:
         HostModelOptionsFrame(request_id="r2", harness="copilot")
     )
     assert failed.status == "failed"
-    assert "unsupported" in (failed.error or "")
+    assert "could not be read" in (failed.error or "")
     _cleanup_host(host)
+
+
+async def test_a_slow_listing_is_answered_in_time_and_still_fills_the_catalog(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    release = asyncio.Event()
+
+    async def slow(self: _FakeClient) -> list[object]:
+        await release.wait()
+        return list(_FakeClient.models)
+
+    monkeypatch.setattr(_FakeClient, "list_models", slow)
+    monkeypatch.setattr(copilot_models, "ANSWER_WITHIN_S", 0.05)
+    host = _make_host_process()
+    first = await host._handle_model_options(
+        HostModelOptionsFrame(request_id="r1", harness="copilot")
+    )
+    assert first.status == "failed"
+    assert "still loading" in (first.error or "")
+
+    release.set()
+    await asyncio.gather(*copilot_models._listings)
+    second = await host._handle_model_options(
+        HostModelOptionsFrame(request_id="r2", harness="copilot")
+    )
+    assert second.status == "ok"
+    assert len(_FakeClient.instances) == 1
+    _cleanup_host(host)
+
+
+async def test_the_cli_probe_gets_the_sign_in_variables_and_a_cache_key_of_the_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from omnigent.harnesses.copilot_native import main as copilot_native
+    from omnigent.inner import acp_models
+    from omnigent.inner.acp_executor import AcpAgentConfig
+
+    asked: list[tuple[tuple[str, ...], str | None]] = []
+
+    async def cli_rows(_harness: str, config: AcpAgentConfig, *, user: str | None) -> None:
+        asked.append((config.env_passthrough, user))
+
+    monkeypatch.setattr(copilot_cli_login, "copilot_cli_login_user", lambda: "someone")
+    monkeypatch.setattr(acp_models, "acp_model_rows", cli_rows)
+    monkeypatch.setattr(copilot_native, "resolve_copilot_executable", lambda: "copilot.exe")
+    for token in ("gho_one", "gho_two"):
+        monkeypatch.setenv("GH_TOKEN", token)
+        await copilot_models._cli_model_listing()
+
+    assert [names for names, _user in asked] == [("GH_TOKEN",), ("GH_TOKEN",)]
+    users = [str(user) for _names, user in asked]
+    assert users[0] != users[1]
+    assert not any("gho_" in user for user in users)
 
 
 async def test_handler_serves_the_same_rows_for_copilot_native() -> None:
@@ -222,6 +274,19 @@ async def test_without_the_sdk_the_cli_lists_the_models_of_copilot_native_only(
     assert asked == ["copilot.exe --acp --no-auto-update"]
     assert users == ["someone"]
     _cleanup_host(host)
+
+
+async def test_a_program_under_another_name_is_refused_and_logged(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from omnigent.harnesses.copilot_native import main as copilot_native
+
+    monkeypatch.setattr(copilot_native, "resolve_copilot_executable", lambda: "my-copilot.exe")
+
+    rows, reason = await copilot_models._cli_model_listing()
+
+    assert rows is None and "not called 'copilot'" in (reason or "")
+    assert "my-copilot.exe" in caplog.text
 
 
 @pytest.mark.parametrize(

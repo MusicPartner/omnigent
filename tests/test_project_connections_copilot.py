@@ -8,7 +8,14 @@ from types import SimpleNamespace
 
 import pytest
 
+from omnigent._fork.copilot_routes import acp_spawn_contribution, native_launch_contribution
+from omnigent.errors import OmnigentError
 from omnigent.harness_aliases import canonicalize_harness
+from omnigent.inner.copilot_provider import (
+    CopilotProviderError,
+    copilot_route,
+    provider_handoff_env,
+)
 from omnigent.managed_connections import ManagedConnectionError, _validate_harnesses
 from omnigent.project_connection_models import managed_model_ids, project_model_options
 from omnigent.project_connections import (
@@ -25,10 +32,48 @@ from omnigent.project_connections import (
     split_routing_label,
     with_connection,
 )
+from omnigent.runtime.launch_contributions import LaunchRequest, LaunchStage
 
 CID = "0123456789abcdef0123456789abcdef"
 MANAGED = {"source": "managed", "connection_id": CID}
 CONFIG = {"connections": {"copilot": MANAGED}}
+
+
+@pytest.mark.parametrize(
+    ("harness", "agent"), [("copilot-native", "GitHub Copilot"), ("acp", "Copilot ACP")]
+)
+def test_a_connection_without_models_starts_no_agent_without_a_pick(
+    harness: str, agent: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    handoff = provider_handoff_env(copilot_route("https://gateway.example.com/v1", "sk-x", ()))
+    for name, value in handoff.items():
+        monkeypatch.setenv(name, value)
+
+    def start(*args: str) -> None:
+        if harness == "acp":
+            executor = SimpleNamespace(
+                _config=SimpleNamespace(command="copilot --acp"),
+                _argv=["copilot", "--acp", *args],
+            )
+            acp_spawn_contribution(
+                LaunchRequest(
+                    LaunchStage.AGENT_PROCESS, "acp", "acp", None, handoff, executor=executor
+                )
+            )
+        else:
+            native_launch_contribution(
+                LaunchRequest(
+                    LaunchStage.NATIVE_SESSION, harness, harness, None, handoff, args=args
+                )
+            )
+
+    with pytest.raises((CopilotProviderError, OmnigentError)) as refused:
+        start()
+    assert str(refused.value).startswith(f"{agent} was not started:")
+    assert "offers no models and none was picked" in str(refused.value)
+    assert "Settings > Model connections" in str(refused.value)
+    # A picked model starts.
+    start("--model", "team-gpt")
 
 
 @pytest.mark.parametrize(

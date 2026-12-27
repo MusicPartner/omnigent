@@ -3,15 +3,23 @@
 The modes live in :mod:`omnigent.inner.copilot_cli_modes`, the managed route in
 :mod:`omnigent._fork.copilot_routes`. A turn is also checked against the policy hook of
 :mod:`omnigent.inner.acp_copilot_policy_hook`, the outermost wrapper around it.
+
+Also here: what a model look-up starts and leaves behind, and the person's Copilot variables
+that a host passes to its runners.
 """
 
 # ruff: noqa: ARG001
 
 from __future__ import annotations
 
+import functools
+import logging
+import shutil
+import uuid
 from typing import Any
 
 from omnigent._fork.patches import Patch, register
+from omnigent.inner.copilot_cli_agent import drives_copilot_cli
 from omnigent.runtime.launch_contributions import (
     LaunchContribution,
     LaunchContributor,
@@ -21,6 +29,62 @@ from omnigent.runtime.launch_contributions import (
 )
 
 _EXECUTOR = "omnigent.inner.acp_executor"
+_logger = logging.getLogger(__name__)
+
+
+def _disabled_mcp_args(program: str) -> list[str]:
+    """A ``--disable-mcp-server`` option for each MCP server the person has configured."""
+    from omnigent._fork.copilot_inventory import CopilotListingError, copilot_mcp_servers
+
+    try:
+        servers = copilot_mcp_servers(shutil.which(program) or program)
+    except CopilotListingError as exc:
+        _logger.warning("The model look-up starts the MCP servers: %s", exc)
+        return []
+    return [arg for server in servers for arg in ("--disable-mcp-server", server.summary["name"])]
+
+
+async def _remove_session_folder(session_id: str) -> None:
+    """Delete the folder Copilot keeps for *session_id*."""
+    from omnigent.harnesses.copilot_native.bridge import copilot_session_state_dir
+    from omnigent.native.windows_bridge_cleanup import remove_with_retries
+
+    try:
+        if str(uuid.UUID(session_id)) != session_id.lower():
+            return
+    except ValueError:
+        return
+    folder = copilot_session_state_dir(session_id)
+    # A link would lead the delete somewhere else.
+    if folder.resolve().parent == folder.parent.resolve():
+        await remove_with_retries([folder], timeout=2)
+
+
+def _quiet_model_probe(original: Any, module: Any) -> Any:
+    """A model look-up starts none of the person's MCP servers and leaves no session folder."""
+
+    @functools.wraps(original)
+    def probe_executor_class() -> type:
+        base: Any = original()
+
+        class _QuietProbe(base):
+            async def _start_process(self) -> None:
+                import asyncio
+
+                if drives_copilot_cli(self):
+                    self._argv += await asyncio.to_thread(_disabled_mcp_args, self._argv[0])
+                await super()._start_process()
+
+            async def close(self) -> None:
+                # Closing forgets the id, so read it first.
+                session_id = self._session_id if drives_copilot_cli(self) else None
+                await super().close()
+                if session_id:
+                    await _remove_session_folder(session_id)
+
+        return _QuietProbe
+
+    return probe_executor_class
 
 
 def _modes(wrapper: str) -> Any:
@@ -89,3 +153,25 @@ for _attr, _factory, _fingerprint, _why in (
     ),
 ):
     register(Patch(_EXECUTOR, _attr, _factory, _fingerprint, _why))
+register(
+    Patch(
+        "omnigent.inner.acp_models",
+        "_probe_executor_class",
+        _quiet_model_probe,
+        None,
+        "start no MCP server and keep no session folder in a Copilot model look-up",
+    )
+)
+register(
+    Patch(
+        "omnigent.host.connect",
+        "_RUNNER_ENV_ALLOWLIST",
+        # The runner starts the same Copilot as the host's model list, with the person's folders.
+        lambda original, _module: (
+            original | {"OMNIGENT_COPILOT_PATH", "COPILOT_CUSTOM_INSTRUCTIONS_DIRS"}
+        ),
+        None,
+        "forward the person's Copilot program and instruction folders to runners",
+        layer=1,
+    )
+)

@@ -28,6 +28,15 @@ _logger = logging.getLogger(__name__)
 COPILOT_HARNESS = "copilot"
 COPILOT_NATIVE_HARNESS = "copilot-native"
 LIST_MODELS_TIMEOUT_S = 20.0
+# The server gives up after 15 s, so the host answers before that while the look-up goes on.
+ANSWER_WITHIN_S = 13.0
+_STILL_LOADING = "The model list is still loading. Open the list again."
+_NO_LIST = (
+    "No model list: it could not be read on this host. Check that GitHub Copilot is installed "
+    "and signed in there."
+)
+# Keeps a look-up alive that outlasts its answer, so that it fills the catalog.
+_listings: set[asyncio.Task[tuple[list[dict[str, object]] | None, str | None]]] = set()
 # A failed listing is answered from memory for this long; a new credential kind probes at once.
 FAILURE_RETRY_AFTER_S = 60.0
 _recent_failures: dict[str, tuple[float, str | None]] = {}
@@ -209,6 +218,7 @@ async def _cli_model_listing() -> tuple[list[dict[str, object]] | None, str | No
     from omnigent.inner.acp_models import acp_model_rows
     from omnigent.inner.copilot_cli_agent import is_copilot_command
     from omnigent.native.shell import shell_join
+    from omnigent.onboarding.copilot_auth import COPILOT_TOKEN_ENV_VARS
     from omnigent.onboarding.copilot_cli_login import copilot_cli_login_user
 
     try:
@@ -219,14 +229,24 @@ async def _cli_model_listing() -> tuple[list[dict[str, object]] | None, str | No
     command = shell_join([executable, "--acp", "--no-auto-update"])
     if not is_copilot_command(command):
         # Under another name the probe would run without the privacy switch.
+        _logger.warning("No model list: OMNIGENT_COPILOT_PATH names %s, not 'copilot'", executable)
         return None, (
             "No model list: OMNIGENT_COPILOT_PATH on this host names a program that is not "
             "called 'copilot', and Omnigent asks only that one for its models."
         )
+    # The probe's environment is deny-by-default, so the sign-in variables are named.
+    tokens = tuple(name for name in COPILOT_TOKEN_ENV_VARS if os.environ.get(name))
+    user = copilot_cli_login_user()
+    if tokens:
+        # Another token can be another account; only a hash of it goes into the cache key.
+        values = "\0".join(os.environ[name] for name in tokens)
+        user = f"{user}:{_account_key('ambient-token', values)}"
     rows = await acp_model_rows(
         COPILOT_NATIVE_HARNESS,
-        AcpAgentConfig(command=command, name="GitHub Copilot", omnigent_mcp=False),
-        user=copilot_cli_login_user(),
+        AcpAgentConfig(
+            command=command, name="GitHub Copilot", omnigent_mcp=False, env_passthrough=tokens
+        ),
+        user=user,
     )
     if rows:
         return rows, None
@@ -234,6 +254,23 @@ async def _cli_model_listing() -> tuple[list[dict[str, object]] | None, str | No
         "GitHub Copilot gave no model list. It may not be signed in, or it did not start "
         "or answer in time; the host log has the details. Run `copilot login` on this host."
     )
+
+
+async def _listing(harness: str) -> tuple[list[dict[str, object]] | None, str | None]:
+    rows, error = await copilot_model_listing()
+    if harness == COPILOT_NATIVE_HARNESS and not _sdk_installed():
+        rows, error = await _cli_model_listing()
+    return rows, error
+
+
+async def _listing_in_time(harness: str) -> tuple[list[dict[str, object]] | None, str | None]:
+    """The listing, or a "still loading" reason when it takes longer than the server waits."""
+    task = asyncio.create_task(_listing(harness))
+    _listings.add(task)
+    task.add_done_callback(_listings.discard)
+    # ``wait`` leaves the task running; a repeated look-up joins its probe in the catalog store.
+    done, _ = await asyncio.wait({task}, timeout=ANSWER_WITHIN_S)
+    return task.result() if done else (None, _STILL_LOADING)
 
 
 def wrap_handle_model_options(original: Callable[..., Awaitable[Any]]) -> Callable[..., Any]:
@@ -247,9 +284,7 @@ def wrap_handle_model_options(original: Callable[..., Awaitable[Any]]) -> Callab
 
             harness = canonicalize_harness(frame.harness) or frame.harness
             if harness in (COPILOT_HARNESS, COPILOT_NATIVE_HARNESS):  # one account, one list
-                rows, error = await copilot_model_listing()
-                if harness == COPILOT_NATIVE_HARNESS and not _sdk_installed():
-                    rows, error = await _cli_model_listing()
+                rows, error = await _listing_in_time(harness)
                 if rows:
                     return HostModelOptionsResultFrame(
                         request_id=frame.request_id,
@@ -257,10 +292,10 @@ def wrap_handle_model_options(original: Callable[..., Awaitable[Any]]) -> Callab
                         models=rows,
                         routable_models=[str(row["id"]) for row in rows],
                     )
-                if error:
-                    return HostModelOptionsResultFrame(
-                        request_id=frame.request_id, status="failed", error=error
-                    )
+                # Upstream would answer that model options are unsupported for Copilot.
+                return HostModelOptionsResultFrame(
+                    request_id=frame.request_id, status="failed", error=error or _NO_LIST
+                )
         return await original(self, frame)
 
     return wrapper
