@@ -26,7 +26,7 @@ _SHELL_TOOLS = frozenset({"bash", "powershell", "shell"})
 _KIND_BY_TOOL = {"view": "read", "edit": "write", "create": "write", "web_fetch": "url"}
 
 # Copilot runs these without asking in every mode: they serve its own session, or show a form.
-_NEVER_ASKED = frozenset(
+NEVER_ASKED = frozenset(
     {
         "ask_user",
         "exit_plan_mode",
@@ -107,7 +107,7 @@ def build_pre_tool_use_hook(
             "copilot",
         )
         if decision.action == "allow":
-            if tool_name in _NEVER_ASKED or repository_may_answer is None:
+            if tool_name in NEVER_ASKED or repository_may_answer is None:
                 return None
             if not await repository_may_answer():
                 return None

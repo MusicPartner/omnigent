@@ -40,6 +40,7 @@ as the plugin (see :mod:`omnigent.inner.copilot_hook_switch`).
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import json
 import logging
@@ -54,6 +55,7 @@ from omnigent.inner import acp_policy_server_setting as server_setting
 from omnigent.inner.copilot_cli_agent import drives_copilot_cli as drives_copilot_cli
 from omnigent.inner.copilot_cli_agent import is_copilot_command
 from omnigent.inner.copilot_hook_switch import (
+    all_hooks_are_off,
     hook_switch_file,
     hook_switch_reason,
     repository_hooks_may_answer,
@@ -258,6 +260,7 @@ def spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
             or (
                 getattr(executor, "_policy_evaluator", None) is not None
                 and repository_hooks_may_answer(Path(executor._cwd))
+                and not all_hooks_are_off(Path(executor._cwd))
             )
         ):
             env.update(_rely_on_hook(executor, gated))
@@ -324,11 +327,16 @@ def wrap_sandbox_launch(
     return _sandbox_launch
 
 
-def lost_hook(executor: Any) -> ExecutorError | None:
+async def lost_hook(executor: Any) -> ExecutorError | None:
     """Why *executor*'s running Copilot CLI can no longer rely on its plugin, if it had one.
 
-    An agent file counts as soon as it is there: Copilot can use it in the same turn.
+    An agent file counts as soon as it is there: Copilot can use it in the same turn. Reading
+    all those files takes long enough to hold up the event loop.
     """
+    return await asyncio.to_thread(_lost_hook, executor)
+
+
+def _lost_hook(executor: Any) -> ExecutorError | None:
     plugin = getattr(executor, _PLUGIN_ATTR, None)
     if plugin is None:
         return None
@@ -351,7 +359,7 @@ def wrap_run_turn(
         proc = getattr(self, "_proc", None)
         running = proc is not None and proc.returncode is None
         # A respawn writes a new plugin, so only a live process can rely on a tampered one.
-        if running and (error := lost_hook(self)):
+        if running and (error := await lost_hook(self)):
             # The error drops the process: its session may already run without hooks.
             yield error
             return
@@ -359,7 +367,7 @@ def wrap_run_turn(
         try:
             async for event in turn:
                 if isinstance(event, (ToolCallRequest, ToolCallComplete)):
-                    if error := lost_hook(self):
+                    if error := await lost_hook(self):
                         await self.interrupt_session("")
                         yield error
                         return
@@ -401,7 +409,7 @@ def wrap_decide_permission(
 
     @functools.wraps(original)
     async def _decide_permission(self: Any, params: _Params) -> _Decision:
-        if lost_hook(self):
+        if await lost_hook(self):
             return False, None
         plain, from_hook = strip_hook_reason(params)
         # Only this executor's own hook may skip the card; any other hook's request keeps it.

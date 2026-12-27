@@ -43,7 +43,24 @@ _TERMINAL_PREFIX = "omnigent-terminal-"
 
 
 def _is_runner_temp_dir(directory: Path) -> bool:
-    return directory.name.startswith((_RUNNER_SPECS_PREFIX, *_UNOWNED_PREFIXES, _TERMINAL_PREFIX))
+    return directory.name.startswith(
+        (_RUNNER_SPECS_PREFIX, *_UNOWNED_PREFIXES, _TERMINAL_PREFIX)
+    ) or _holds_claude_settings(directory)
+
+
+def _holds_claude_settings(directory: Path) -> bool:
+    """Whether a Claude SDK session on a project's connection put its settings there.
+
+    Its command line names them. Such a folder with only a key stays: Claude gets that path in
+    base64, so nobody can see whether it is in use.
+    """
+    if not directory.name.startswith("omnigent-claude-key-"):
+        return False
+    try:
+        with (directory / "key").open("rb") as file:
+            return file.read(1) == b"{"
+    except OSError:
+        return False
 
 
 def _is_copilot_leftover(directory: Path) -> bool:

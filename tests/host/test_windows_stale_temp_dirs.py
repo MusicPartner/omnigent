@@ -82,6 +82,22 @@ def test_a_dir_named_by_a_live_process_is_kept(tmp_path: Path) -> None:
     assert not unused.exists()
 
 
+def test_the_settings_a_dead_claude_sdk_session_left_are_removed(tmp_path: Path) -> None:
+    """They can hold the key of the project's connection."""
+    running, dead, plain_key = (
+        _make_dir(tmp_path, f"omnigent-claude-key-{name}", mtime=_OLD) for name in "abc"
+    )
+    for folder, text in ((running, '{"env":{}}'), (dead, '{"env":{}}'), (plain_key, "sk-x")):
+        (folder / "key").write_text(text, encoding="utf-8")
+        os.utime(folder / "key", (_OLD, _OLD))
+        os.utime(folder, (_OLD, _OLD))
+
+    assert _run(tmp_path, _process("claude.exe", "--settings", str(running / "key"))) == 1
+    assert running.exists() and not dead.exists()
+    # Claude's command line has the path of a plain key only in base64, so it may be in use.
+    assert plain_key.exists()
+
+
 def test_a_runner_spec_cache_is_kept_while_its_runner_id_is_running(tmp_path: Path) -> None:
     live = _make_dir(tmp_path, "runner-specs-runner_live-ab12cd34", mtime=_OLD)
     dead = _make_dir(tmp_path, "runner-specs-runner_dead-ab12cd34", mtime=_OLD)

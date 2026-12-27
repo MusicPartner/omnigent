@@ -52,7 +52,9 @@ class AssistedGate(CodexPolicyGate):
             "permissionDecision": "deny",
             "permissionDecisionReason": "Copilot policy check failed",
         }
-        if not isinstance(payload, dict) or not payload.get("toolName") or lost_hook(self._owner):
+        if not isinstance(payload, dict) or not payload.get("toolName"):
+            return denied
+        if await lost_hook(self._owner):
             return denied
         name, arguments = hook_policy_input(payload["toolName"], payload.get("toolArgs"))
         try:
