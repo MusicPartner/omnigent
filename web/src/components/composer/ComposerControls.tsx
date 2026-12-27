@@ -29,6 +29,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { useMenuGuardedTooltip } from "@/hooks/useMenuGuardedTooltip";
+import { useQuietFocusReturn } from "@/hooks/useQuietFocusReturn";
 import { cn } from "@/lib/utils";
 import { permissionModeConcept } from "@/lib/nativeHarnessModes";
 import {
@@ -274,6 +275,7 @@ export function ComposerPermissionPicker({
 }) {
   const inert = disabled || (loading && !interactiveWhileLoading);
   const [open, setOpen] = useState(false);
+  const quietReturn = useQuietFocusReturn();
   const appliedOpenNonce = useRef(openNonce);
   useEffect(() => {
     if (!openNonce || openNonce === appliedOpenNonce.current) return;
@@ -287,7 +289,7 @@ export function ComposerPermissionPicker({
         label={disabled && disabledReason ? disabledReason : `${label}: ${value}`}
         keys={shortcut}
       >
-        <span className="flex min-w-0">
+        <span className="flex min-w-0" {...quietReturn.triggerProps}>
           <DropdownMenuTrigger asChild disabled={inert}>
             <button
               type="button"
@@ -329,6 +331,7 @@ export function ComposerPermissionPicker({
           if (document.activeElement?.closest('[role="menu"][data-state="open"]')) {
             event.preventDefault();
           }
+          quietReturn.onCloseAutoFocus(event);
         }}
       >
         <div className="px-2 py-1 text-xs text-muted-foreground">{label}</div>
