@@ -87,7 +87,7 @@ _SEAMS: dict[str, Counter[str]] = {
         {"omnigent._fork.question_answers": 1}
     ),
     "server/routes/sessions/routes_events.py": Counter(
-        {"omnigent._fork.session_delete_runner_stop": 1}
+        {"omnigent._fork.session_delete_runner_stop": 1, "omnigent._fork.unattended": 1}
     ),
     "server/routes/sessions/routes_resources.py": Counter(
         {"omnigent._fork.windows_browse_path": 1}
