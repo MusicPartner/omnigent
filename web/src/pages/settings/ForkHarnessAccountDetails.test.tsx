@@ -723,11 +723,21 @@ describe("a GitHub Copilot the terminal can't use", () => {
     outdated({ installed_version: null, status: "unknown", cannot_start: "Not reported." });
     renderAt("/settings/harnesses");
 
+    // Said once, in the status line.
     expect(cell("copilot-native").getByText("Version unknown")).toBeTruthy();
-    expect(
-      cell("copilot-native").getByText("Version unknown. Open for the update command."),
-    ).toBeTruthy();
+    expect(cell("copilot-native").getAllByText(/Version unknown/)).toHaveLength(1);
+    expect(cell("copilot-native").getByText("Open for the update command.")).toBeTruthy();
     expect(screen.queryByText("Update needed")).toBeNull();
+  });
+
+  it("names no update command on a card that cannot be opened", () => {
+    outdated({ installed_version: "1.0.90", cannot_start: ADVICE });
+    hosts = hosts.map((listed) => ({ ...listed, sandbox_provider: "modal" }));
+    renderAt("/settings/harnesses");
+
+    expect(cell("copilot-native").queryByRole("link")).toBeNull();
+    expect(cell("copilot-native").getByText("Too old to start sessions.")).toBeTruthy();
+    expect(screen.queryByText(/update command/)).toBeNull();
   });
 
   it("gives the host's own advice on the terminal's page, with no button that would fail", () => {

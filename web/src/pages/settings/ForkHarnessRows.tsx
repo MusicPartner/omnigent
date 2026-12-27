@@ -75,21 +75,26 @@ function TerminalStatus({ host }: { host: Host }) {
   return warning(row?.installed_version === null ? "Version unknown" : "Update needed");
 }
 
-function TerminalDescription({ host, usual }: { host: Host; usual: string }) {
+interface TerminalDescriptionProps {
+  host: Host;
+  usual: string;
+  /** Whether the card opens the page that shows the command. */
+  opens: boolean;
+}
+
+function TerminalDescription({ host, usual, opens }: TerminalDescriptionProps) {
   const { row, loading } = useOutdatedTerminal(host);
   if (loading) return usual;
   const open = "Open for the update command.";
-  // Without the host's report nothing says which of the two it is.
-  if (!row) return open;
-  return row.installed_version === null
-    ? `Version unknown. ${open}`
-    : `Too old to start sessions. ${open}`;
+  // The status line says that a version is unread; without a report nothing says which it is.
+  if (!row || row.installed_version === null) return opens ? open : usual;
+  return opens ? `Too old to start sessions. ${open}` : "Too old to start sessions.";
 }
 
-/** A card's description line; a terminal the host can't use says what to do in its place. */
-export function cardDescription(entry: HarnessRow, host: Host | null): ReactNode {
+/** A card's description line; a terminal the host can't use says what is wrong in its place. */
+export function cardDescription(entry: HarnessRow, host: Host | null, opens: boolean): ReactNode {
   if (!host || !terminalOutdated(entry.harness, host)) return entry.description;
-  return <TerminalDescription host={host} usual={entry.description} />;
+  return <TerminalDescription host={host} usual={entry.description} opens={opens} />;
 }
 
 /** The host's own advice: it has both versions and knows of a program named by variable. */
