@@ -27,6 +27,9 @@ COPILOT_LOGIN_HINT = (
     "(COPILOT_GITHUB_TOKEN / GH_TOKEN, or `omnigent setup`)."
 )
 
+# The short name standing alone, with the "GitHub" of "Copilot GitHub token".
+_SHORT_NAME = re.compile(r"(?<!GitHub )\bCopilot\b(?: GitHub(?= token))?(?![-\w])")
+
 
 def _config_path() -> Path:
     home = os.environ.get("COPILOT_HOME")
@@ -118,9 +121,14 @@ def named_setup_rows(
     ]
 
 
-def named_setup_header(header: str) -> str:
-    """A Copilot setup page's header, which starts with the short name."""
-    return f"{COPILOT_NAME}{header.removeprefix('Copilot')}"
+def named_setup_texts(header: str, status: str | None) -> tuple[str, str | None]:
+    """A Copilot setup page's header and status line, with the product under its full name.
+
+    Only the first mention changes, so a provider the person named "Copilot" stays.
+    """
+    if status is not None:
+        status = _SHORT_NAME.sub(COPILOT_NAME, status, count=1)
+    return _SHORT_NAME.sub(COPILOT_NAME, header, count=1), status
 
 
 def _configured_host() -> str | None:

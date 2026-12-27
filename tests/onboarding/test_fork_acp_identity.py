@@ -144,6 +144,39 @@ def test_no_reader_shows_an_old_spelling_and_a_save_keeps_it(
 
 
 @pytest.mark.parametrize(
+    "names",
+    [
+        ["CoPilot ACP", "Copilot-ACP"],
+        ["CoPilot ACP", "Copilot ACP"],
+        ["Copilot ACP", "CoPilot ACP"],
+    ],
+)
+def test_a_save_keeps_two_spellings_of_the_built_in(
+    names: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("OMNIGENT_CONFIG_HOME", str(tmp_path))
+    config = _config(*((name, "copilot --acp") for name in names))
+    (tmp_path / "config.yaml").write_text(yaml.safe_dump(config))
+
+    saved = acp_auth.acp_agents_settings(acp_auth.acp_agents())["acp"]["agents"]  # type: ignore[index]
+
+    assert [entry["name"] for entry in saved] == names
+
+
+@pytest.mark.parametrize(
+    ("setting", "arguments"),
+    [({"model": "small"}, ""), ({"env_passthrough": ["EXAMPLE_TOKEN"]}, ""), ({}, " --model x")],
+)
+def test_an_old_spelling_with_its_own_settings_keeps_its_name(
+    setting: dict[str, object], arguments: str
+) -> None:
+    config = _config(("Plain", "copilot --acp"), ("Copilot CLI", f"copilot --acp{arguments}"))
+    config["acp"]["agents"][1].update(setting)  # type: ignore[index]
+
+    assert [agent.name for agent in acp_auth.acp_agents(config)][-1] == "Copilot CLI"
+
+
+@pytest.mark.parametrize(
     "setting",
     [
         {"model": "small"},

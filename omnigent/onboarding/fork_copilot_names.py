@@ -37,22 +37,3 @@ def shown_acp_entry(entry: AcpAgentEntry) -> AcpAgentEntry:
     if not _ACP_SPELLINGS.fullmatch(entry.name):
         return entry
     return dataclasses.replace(entry, name=COPILOT_ACP_NAME)
-
-
-def as_in_config(saved: list[AcpAgentEntry], named: list[AcpAgentEntry]) -> list[AcpAgentEntry]:
-    """Return *saved* with the config's own spelling where an entry was shown under another name.
-
-    :param saved: The entries about to be written, as they were shown.
-    :param named: The entries as the config names them.
-    """
-    in_config = {(entry.name, entry.command) for entry in named}
-    spelled = {
-        (shown.name, shown.command): entry.name
-        for entry in named
-        if (shown := shown_acp_entry(entry)).name != entry.name
-        and (shown.name, shown.command) not in in_config
-    }
-    return [
-        dataclasses.replace(entry, name=spelled.get((entry.name, entry.command), entry.name))
-        for entry in saved
-    ]

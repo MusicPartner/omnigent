@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 from omnigent._fork.patches import Patch, register
 from omnigent.acp_builtin_agents import (
     BUILTIN_ACP_AGENTS,
+    COPILOT_CLI,
     MAX_ACP_SLUG_LENGTH,
     VARIANT_SEPARATOR,
     builtin_started_by,
@@ -105,12 +106,23 @@ def _shown(named: list[AcpAgentEntry]) -> dict[int, AcpAgentEntry]:
     return {index: assigned[index] for index in sorted(place.values())}
 
 
+def _as_shown(entry: AcpAgentEntry) -> AcpAgentEntry:
+    """Return *entry* under the built-in agent's name where it is that agent as it comes.
+
+    One with its own settings keeps its name, as does one that runs under another id, so no
+    two entries are shown alike.
+    """
+    from omnigent.onboarding.fork_copilot_names import shown_acp_entry
+
+    if entry.slug != COPILOT_CLI.slug or _has_own_settings(entry):
+        return entry
+    return shown_acp_entry(entry)
+
+
 def _agents(original: Any, _module: Any) -> Any:
     @functools.wraps(original)
     def acp_agents(config: dict[str, object] | None = None) -> list[AcpAgentEntry]:
-        from omnigent.onboarding.fork_copilot_names import shown_acp_entry
-
-        return [shown_acp_entry(entry) for entry in _shown(original(config)).values()]
+        return [_as_shown(entry) for entry in _shown(original(config)).values()]
 
     acp_agents.read_named = original  # type: ignore[attr-defined]
     return acp_agents
@@ -121,12 +133,19 @@ def _settings(original: Any, _module: Any) -> Any:
 
     @functools.wraps(original)
     def acp_agents_settings(entries: list[AcpAgentEntry]) -> dict[str, object]:
-        from omnigent.onboarding.fork_copilot_names import as_in_config
-
         named = _read_named(None)
         shown = _shown(named)
         in_config = [(entry.name, entry.command) for entry in named]
-        saved = as_in_config(list(entries), named)
+        # An entry shown under another name is written with the config's own.
+        renamed = {
+            (answered.slug, answered.name): entry.name
+            for entry in shown.values()
+            if (answered := _as_shown(entry)).name != entry.name
+        }
+        saved = [
+            dataclasses.replace(entry, name=renamed.get((entry.slug, entry.name), entry.name))
+            for entry in entries
+        ]
         for index, entry in enumerate(named):
             # An import can bring an entry that is in the config but not shown.
             present = [(e.name, e.command) for e in saved].count(in_config[index])

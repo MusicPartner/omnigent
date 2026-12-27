@@ -281,7 +281,8 @@ export function useHarnessEffortFamilies(enabled = true): Record<string, string>
 export function capitalizeAgentName(name: string): string {
   if (name.length === 0) return name;
   // `copilot-acp` is the id a host on older code derived from the entry's name.
-  if (/^copilot-(cli|acp)(--|$)/.test(name))
-    return capitalizeAgentName(name.slice(13) || FORK_HARNESS_NAMES["acp:copilot-cli"]);
-  return name.charAt(0).toUpperCase() + name.slice(1);
+  if (/^copilot-(cli|acp)$/.test(name)) return FORK_HARNESS_NAMES["acp:copilot-cli"];
+  // An entry set up differently is shown by its own name, never as the built-in.
+  const own = name.replace(/^copilot-(cli|acp)--/, "");
+  return own.charAt(0).toUpperCase() + own.slice(1);
 }

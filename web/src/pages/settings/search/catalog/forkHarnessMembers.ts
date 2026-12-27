@@ -20,6 +20,11 @@ export const FORK_HARNESS_DESCRIPTIONS = {
   "acp:copilot-cli": "GitHub’s coding agent over ACP. You can change the model during a session.",
 } as const;
 
+/** Words that find a Copilot harness without being shown: the product's former name. */
+export function hiddenSearchWords(harness: string): string[] {
+  return harnessInventoryFamily(harness) === "copilot" ? ["Copilot CLI"] : [];
+}
+
 /**
  * A harness id as an entry id spells it: a settings hash splits on `:`, so `acp:grok` becomes
  * `acp-grok`. Native ids are unchanged.
@@ -59,7 +64,11 @@ export function harnessEntryFamily<const Member extends string, const Entry exte
   return settingsEntryFamily<Member, Entry>({
     ...spec,
     build: (member) => {
-      const entry = withTabsNamed(member, spec.build(member));
+      const built = withTabsNamed(member, spec.build(member));
+      const entry = {
+        ...built,
+        keywords: [...(built.keywords ?? []), ...hiddenSearchWords(member)],
+      };
       if (NATIVE_CODING_AGENTS.some((agent) => agent.harness === member)) return entry;
       const { harness, id, parts, revealedBy } = entry;
       return {

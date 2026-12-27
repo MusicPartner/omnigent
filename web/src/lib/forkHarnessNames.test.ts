@@ -46,7 +46,9 @@ it("shows no old spelling of a Copilot name", () => {
     const shown = forkHarnessLabel(id, label);
     return [shown, mixedListLabel(id, { [id]: shown })!];
   });
-  const slugs = ["copilot-cli", "copilot-acp", "copilot-cli--copilot-acp"];
+  const slugs = ["copilot-cli", "copilot-acp"];
+  // An entry with its own settings does not read as the built-in.
+  expect(capitalizeAgentName("copilot-cli--copilot-acp")).toBe("Copilot-acp");
   const shown = [...labels, ...slugs.map(capitalizeAgentName)];
 
   expect(shown.filter((name) => /CoPilot|Github Copilot|Copilot CLI/.test(name))).toEqual([]);

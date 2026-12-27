@@ -64,6 +64,12 @@ describe("the fork's settings in Settings search", () => {
     expect(found("Copilot ACP", {})).toContain("harness-acp-copilot-cli-detail");
   });
 
+  it("finds the Copilot harnesses by hidden words and their kind", () => {
+    const pages = ["harness-copilot-detail", "harness-acp-copilot-cli-detail"];
+    expect(found("Copilot CLI", {})).toEqual(expect.arrayContaining(pages));
+    expect(found("SDK", {})).toContain("harness-copilot-detail");
+  });
+
   it("leads a model connections result to that page, outside the Harnesses page", () => {
     expect(settingsItemPath(MODEL_CONNECTIONS_ENTRY, "new")).toBe(
       "/settings/connections#model-connections:new",

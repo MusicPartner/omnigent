@@ -3289,7 +3289,7 @@ def _manage_copilot_harness() -> None:
         copilot_token_removal_settings,
         gh_cli_github_token,
     )
-    from omnigent.onboarding.copilot_cli_login import copilot_login_credential, named_setup_header
+    from omnigent.onboarding.copilot_cli_login import copilot_login_credential, named_setup_texts
     from omnigent.onboarding.interactive import select
 
     # Offer the install once on entry (not per loop iteration) when the SDK is
@@ -3366,7 +3366,7 @@ def _manage_copilot_harness() -> None:
             header = "Copilot — using your GitHub CLI login"
         else:
             header = "Copilot — no GitHub token yet"
-        header = named_setup_header(header)
+        header, status = named_setup_texts(header, status)
         idx = select(header, [r.label for r in rows], clear_on_exit=True, status=status)
         if idx < 0:  # Esc / q
             return
@@ -3459,7 +3459,7 @@ def _set_copilot_databricks() -> str | None:
         names = list(existing)
         labels = [f"{n} (profile {existing[n].profile})" for n in names]
         idx = select(
-            "Copilot — choose a Databricks workspace",
+            "GitHub Copilot — choose a Databricks workspace",
             [*labels, "+ Add another workspace", "← Back"],
             clear_on_exit=True,
         )

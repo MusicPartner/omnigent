@@ -1,7 +1,7 @@
 // Settings entries for the harness rows only a host knows: the custom ACP agents it reports.
 
 import type { HarnessRow } from "@/lib/harnessRows";
-import { harnessEntryKey, harnessPagePath } from "./forkHarnessMembers";
+import { harnessEntryKey, harnessPagePath, hiddenSearchWords } from "./forkHarnessMembers";
 import {
   COPILOT_ACCOUNTS_ENTRIES,
   type CopilotAccountsEntry,
@@ -34,9 +34,11 @@ export function catalogHarness(harness: string): NativeHarnessId {
 /** The template's entry renamed for a custom ACP agent, which search doesn't list. */
 function entryForRow<Entry extends SettingsEntry>(template: Entry, row: EntryRow): Entry {
   const rename = (text: string) => text.replaceAll(harnessName(ACP_TEMPLATE), row.name);
-  const { description, page, parts } = template;
+  const { description, page, parts, keywords } = template;
+  const copilotOnly = hiddenSearchWords(ACP_TEMPLATE);
   return {
     ...template,
+    keywords: keywords?.filter((word) => !copilotOnly.includes(word)),
     id: template.id.replace(harnessEntryKey(ACP_TEMPLATE), harnessEntryKey(row.harness)),
     label: rename(template.label),
     ...(page !== undefined && { ...harnessPagePath(row.harness), page: row.name }),

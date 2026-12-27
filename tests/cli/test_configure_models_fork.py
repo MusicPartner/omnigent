@@ -34,7 +34,7 @@ def _copilot_row(monkeypatch, *, gh_token, copilot_login, stored_token=False):
         lambda host=None: copilot_login,
     )
     options, selectable, descriptions, _, _max_visible = _capture_setup_overview(monkeypatch)
-    index = _overview_row_names(options, selectable).index("Copilot")
+    index = _overview_row_names(options, selectable).index("GitHub Copilot")
     return Text.from_markup(options[index]).plain, Text.from_markup(descriptions[index]).plain
 
 
