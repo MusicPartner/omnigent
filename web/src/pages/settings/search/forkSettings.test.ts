@@ -12,6 +12,7 @@ import {
   MODEL_CONNECTIONS_ENTRY,
 } from "./catalog/forkSettings";
 import { harnessOfSettingsEntry } from "./catalog/harnesses";
+import { forkSearchResults } from "./forkSearchResults";
 import type { SettingsAvailability } from "./catalog/types";
 import { settingsItemPath } from "./settingsControl";
 import { searchSettings, settingsSearchTargets } from "./settingsSearchIndex";
@@ -127,4 +128,39 @@ it("titles the central settings as the server registers them", () => {
   expect(CENTRAL_SETTING_ENTRIES.entries.map((entry) => entry.label).toSorted()).toEqual(
     registered.toSorted(),
   );
+});
+
+describe("the Settings search results shown", () => {
+  function shown(query: string) {
+    const availability = {
+      adminView: true,
+      integrationProviders: {},
+      forkFeatures: { centralSettings: true, modelConnections: true, harnessVersions: true },
+    } as unknown as SettingsAvailability;
+    const targets = settingsSearchTargets(SETTINGS_ENTRIES, SECTIONS, availability);
+    return forkSearchResults(searchSettings(query, targets)).map((result) => result.target);
+  }
+
+  it("starts with the card of every harness the query names", () => {
+    expect(
+      shown("copilot")
+        .slice(0, 3)
+        .map((target) => target.key)
+        .sort(),
+    ).toEqual(["harness-acp-copilot-cli", "harness-copilot", "harness-copilot-native"]);
+  });
+
+  it.each(["copilot", "claude"])("never lists one title twice for one harness: %s", (query) => {
+    const listed = shown(query)
+      .slice(0, 10)
+      .filter((target) => target.label.toLowerCase().includes(query))
+      .map((target) => target.label);
+    expect(new Set(listed).size).toBe(listed.length);
+  });
+
+  it("keeps rows that share a title on different pages, and the best match first", () => {
+    const plugins = shown("plugin").filter((target) => target.label === "Plugin");
+    expect(plugins.length).toBeGreaterThan(3);
+    expect(shown("Copilot ACP version")[0]?.key).toBe("harness-acp-copilot-cli-version");
+  });
 });

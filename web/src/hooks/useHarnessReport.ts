@@ -58,6 +58,8 @@ export interface HarnessVersions {
   checkedAt: number | null;
   /** Plain-words warning about the last load or check, or null. */
   checkWarning: string | null;
+  /** Sends the failed request again; absent when the warning is not a failed request. */
+  retry?: () => void;
   /** Runs the latest-version check, or re-runs it when one already ran. */
   checkForUpdates: () => void;
   /** The version line for a settings harness slug; null when the host does not report it. */
@@ -126,9 +128,7 @@ export function useHarnessVersions(hostId: string | null, enabled: boolean): Har
 
   let checkWarning: string | null = null;
   if (report.isError) {
-    checkWarning = checkLatest
-      ? "Couldn't check for updates. Try again."
-      : "Couldn't load harness versions. Try again.";
+    checkWarning = checkLatest ? "Couldn't check for updates." : "Couldn't load harness versions.";
   } else if (checkLatest && failedLookups > 0) {
     checkWarning = `Couldn't check ${failedLookups} ${
       failedLookups === 1 ? "harness" : "harnesses"
@@ -141,6 +141,7 @@ export function useHarnessVersions(hostId: string | null, enabled: boolean): Har
     checking: checkLatest && report.isFetching,
     checkedAt: latestCheckTime(rows),
     checkWarning,
+    retry: report.isError ? () => void report.refetch() : undefined,
     checkForUpdates: () => {
       if (checkLatest) void report.refetch();
       else setCheckedHostId(hostId);

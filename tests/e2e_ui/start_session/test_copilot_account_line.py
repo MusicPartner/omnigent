@@ -90,8 +90,8 @@ def test_copilot_card_names_one_account_and_lists_both(
     card.get_by_role("button", name="+1 more account").click()
     expect(page.get_by_role("tooltip").get_by_role("listitem")).to_have_text(
         [
-            "second-login · credential store · used without a connection",
-            "example-user · credential store, Copilot's sign-in file apps.json",
+            "second-login · in use without a model connection",
+            "example-user",
         ]
     )
     expect(page).to_have_url(re.compile(r"/settings/harnesses$"))

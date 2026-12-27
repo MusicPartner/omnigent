@@ -165,7 +165,7 @@ const LOCAL_MODEL = {
   auth_type: "no_key",
 };
 
-const APPS_SENTENCE = "Signed in to GitHub as example-user (Copilot's sign-in file apps.json).";
+const APPS_SENTENCE = "Signed in to GitHub as example-user.";
 
 function host(overrides: Partial<Host>): Host {
   return {
@@ -209,9 +209,7 @@ describe("Copilot SDK page", () => {
     renderAt("/settings/harnesses/copilot");
     openSettingsTab();
 
-    expect(
-      screen.getByText("Signed in to GitHub as example-user (credential store)."),
-    ).toBeTruthy();
+    expect(screen.getByText("Signed in to GitHub as example-user.")).toBeTruthy();
     expect(screen.queryByText(/model connections|connections? needs? attention/i)).toBeNull();
   });
 
@@ -225,7 +223,7 @@ describe("Copilot SDK page", () => {
     renderAt("/settings/harnesses/copilot");
     openSettingsTab();
 
-    expect(screen.getByText("Signed in to GitHub (environment variable GH_TOKEN).")).toBeTruthy();
+    expect(screen.getByText("Signed in to GitHub with a token from the environment.")).toBeTruthy();
   });
 
   it("reports no GitHub sign-in neutrally and explains when one is needed", () => {
@@ -238,13 +236,13 @@ describe("Copilot SDK page", () => {
     renderAt("/settings/harnesses/copilot");
     openSettingsTab();
 
-    const statuses = screen.getAllByText("Not signed in to GitHub");
-    expect(statuses).toHaveLength(2);
-    expect(statuses.every((status) => !status.className.includes("amber"))).toBe(true);
+    // Said once, by the page's status line; the card says only when a sign-in is needed.
+    const status = screen.getByText("Not signed in to GitHub");
+    expect(status.className).not.toContain("amber");
     expect(screen.queryByText("Configured")).toBeNull();
     const command = screen.getByText("copilot login", { selector: "code" });
-    expect(command.parentElement).toHaveTextContent(
-      "Not signed in to GitHub. Sign-in is only needed for Copilot's GitHub models and connections that use your own sign-in. To sign in, run copilot login on my-laptop.",
+    expect(command.parentElement?.textContent).toBe(
+      "Sign-in is only needed for Copilot's GitHub models and connections that use your own sign-in. To sign in, run copilot login on my-laptop.",
     );
   });
 
@@ -258,9 +256,7 @@ describe("Copilot SDK page", () => {
         "Not reported by my-laptop. Update Omnigent on my-laptop to see its GitHub sign-in.",
       ),
     ).toBeTruthy();
-    const statuses = screen.getAllByText("Sign-in not reported");
-    expect(statuses).toHaveLength(2);
-    expect(statuses.every((status) => !status.className.includes("amber"))).toBe(true);
+    expect(screen.getByText("Sign-in not reported").className).not.toContain("amber");
     expect(screen.queryByText("Configured")).toBeNull();
   });
 
@@ -353,10 +349,7 @@ describe.each([
     expect(within(card()).queryByRole("button", { name: /more/ })).toBeNull();
   });
 
-  const BOTH = [
-    "second-login · credential store · used without a connection",
-    "example-user · credential store, Copilot's sign-in file apps.json",
-  ];
+  const BOTH = ["second-login · in use without a model connection", "example-user"];
 
   it.each([
     ["keyboard focus", (more: HTMLElement) => fireEvent.focus(more)],
@@ -410,8 +403,8 @@ describe.each([
     renderAt(`/settings/harnesses/${harness}`);
     openSettingsTab();
 
-    expect(screen.getByText("second-login · credential store")).toBeTruthy();
-    expect(screen.queryByText(/· used/)).toBeNull();
+    expect(screen.getByText("second-login")).toBeTruthy();
+    expect(screen.queryByText(/in use/)).toBeNull();
   });
 
   it("shows a stored setup token only where sessions take it", () => {
@@ -435,16 +428,15 @@ describe.each([
     renderAt(`/settings/harnesses/${harness}`);
     openSettingsTab();
 
-    expect(screen.getByRole("button", { name: "+1 more account" })).toBeTruthy();
-    expect(
-      screen.getByText("Signed in to GitHub as second-login (credential store)."),
-    ).toBeTruthy();
+    // The page lists the accounts itself, so its header line has no list of its own.
+    expect(screen.queryByRole("button", { name: /more/ })).toBeNull();
+    expect(screen.getByText("Signed in to GitHub:")).toBeTruthy();
     for (const line of BOTH) expect(screen.getByText(line)).toBeTruthy();
   });
 
   it.each([
-    ["an environment token", [ENV_SIGN_IN], "(environment variable GH_TOKEN)"],
-    ["one login in two places", [APPS_SIGN_IN, STORE_SIGN_IN], "(credential store, Copilot's"],
+    ["an environment token", [ENV_SIGN_IN], "with a token from the environment"],
+    ["one login in two places", [APPS_SIGN_IN, STORE_SIGN_IN], "as example-user."],
     ["own models", [APPS_SIGN_IN, LOCAL_MODEL], "Custom models in Copilot"],
   ])("describes %s on its page", (_case, rows, text) => {
     withRows(...rows);
@@ -675,5 +667,74 @@ describe("Claude page", () => {
     openSettingsTab();
 
     expect(screen.queryByText("Model connections")).toBeNull();
+  });
+});
+
+// The terminal needs a newer GitHub Copilot than Copilot ACP does, and both report one program.
+describe("a GitHub Copilot too old for the terminal", () => {
+  function tooOld() {
+    hosts = [
+      host({
+        configured_harnesses: { "copilot-native": "version-too-low", "acp:copilot-cli": true },
+        harness_accounts: {
+          copilot: providersAccount(APPS_SIGN_IN),
+          "acp:copilot-cli": providersAccount(APPS_SIGN_IN),
+        },
+      }),
+    ];
+    versions = {
+      "acp:copilot-cli": versionView("acp:copilot-cli", "GitHub Copilot", {
+        cannot_start: "the GitHub Copilot terminal, because it is too old.",
+      }),
+    };
+  }
+  const cell = (harness: string) =>
+    within(screen.getByTestId(`harness-card-${harness}`).parentElement as HTMLElement);
+
+  it("marks the terminal's card for an update and leaves Copilot ACP's alone", () => {
+    tooOld();
+    renderAt("/settings/harnesses");
+
+    const terminal = cell("copilot-native");
+    expect(terminal.getByText("Update needed").className).toContain("amber");
+    expect(terminal.queryByText("Supported")).toBeNull();
+    expect(terminal.getByText("Installed 1.0.0")).toBeTruthy();
+    const acp = cell("acp:copilot-cli");
+    expect(acp.getByText("Configured")).toBeTruthy();
+    expect(acp.queryByText(/too old/)).toBeNull();
+    expect(screen.queryByText(/Can’t start/)).toBeNull();
+  });
+
+  it("says on the terminal's page how to update, with no button that would fail", () => {
+    tooOld();
+    renderAt("/settings/harnesses/copilot-native");
+    openSettingsTab();
+
+    const command = screen.getByText("copilot --no-auto-update update", { selector: "code" });
+    expect(command.parentElement).toHaveTextContent("on my-laptop");
+    expect(screen.queryByRole("button", { name: "Update" })).toBeNull();
+    // The sign-in is fine.
+    expect(screen.getByText("Configured")).toBeTruthy();
+    expect(screen.queryByText("Needs reconfiguration")).toBeNull();
+  });
+});
+
+describe("a Copilot harness that needs a sign-in", () => {
+  it.each([
+    ["copilot", "copilot"],
+    ["copilot-native", "copilot"],
+    ["acp:copilot-cli", "acp:copilot-cli"],
+  ])("says so the same way on the %s card", (harness, accountKey) => {
+    hosts = [
+      host({
+        configured_harnesses: { [harness]: "needs-auth" },
+        harness_accounts: { [accountKey]: providersAccount() },
+      }),
+    ];
+    renderAt("/settings/harnesses");
+
+    const status = within(screen.getByTestId(`harness-card-${harness}`)).getByText("Not signed in");
+    expect(status.className).toContain("amber");
+    expect(status.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
   });
 });

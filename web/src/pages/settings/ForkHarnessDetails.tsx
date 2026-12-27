@@ -16,6 +16,7 @@ import { useHarnessSetupSteps } from "@/lib/agentLabels";
 import { forkCredentialCopy } from "@/lib/forkCopilotAccount";
 import { harnessAccountKey } from "@/lib/nativeHarnessModes";
 import type { HarnessRow } from "@/lib/harnessRows";
+import { terminalOutdated } from "@/lib/forkHarnessRows";
 import { harnessFixMode, type harnessStatus } from "@/lib/harnessFix";
 
 // Where a family's rows come from, shown above each of its lists.
@@ -205,7 +206,6 @@ export function CredentialPanel({
   action,
   entry,
   host,
-  acp,
   account,
   forkCopy,
   missingExecutable,
@@ -222,11 +222,13 @@ export function CredentialPanel({
     ) : (
       forkCopy.description
     );
-  const ready = harnessReady && !missingExecutable;
-  // Shown in place of "Configured" when the machine has no sign-in to report.
-  const signIn = harnessReady ? forkCopy?.status : undefined;
-  const warning = credentialProblem || signIn?.tone === "warning";
-  const showStatus = statusOffered && !missingExecutable && !(acp && credentialProblem);
+  // A terminal that is too old is still signed in.
+  const signedIn = harnessReady || terminalOutdated(entry.harness, host);
+  const ready = signedIn && !missingExecutable;
+  // The page's status line or this card's title already says what is wrong with a sign-in.
+  const unsaid = !credentialProblem && !(signedIn && forkCopy?.status);
+  const showStatus = statusOffered && !missingExecutable && unsaid;
+  const warning = credentialProblem;
   const body = (
     <>
       <span
@@ -264,14 +266,10 @@ export function CredentialPanel({
         <span
           className={cn(
             "text-xs",
-            signIn?.tone === "neutral"
-              ? "text-muted-foreground"
-              : ready && !signIn
-                ? "text-green-600 dark:text-green-400"
-                : "text-amber-600 dark:text-amber-500",
+            ready ? "text-green-600 dark:text-green-400" : "text-amber-600 dark:text-amber-500",
           )}
         >
-          {signIn ? signIn.text : ready ? "Configured" : statusLabel}
+          {ready ? "Configured" : statusLabel}
         </span>
       ) : null}
     </>
