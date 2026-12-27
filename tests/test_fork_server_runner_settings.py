@@ -19,6 +19,7 @@ from omnigent.host.connect import _build_runner_env
 from omnigent.host.frames import (
     HARNESS_NOT_CONFIGURED_ERROR_CODE,
     HOST_CAPABILITIES,
+    HostHelloFrame,
     HostLaunchRunnerFrame,
     decode_host_frame,
     encode_host_frame,
@@ -255,7 +256,8 @@ def _write(store: CentralSettingsStore, name: str, mode: str, value: object) -> 
 
 async def _launch() -> dict[str, object]:
     """One launch as each server launch path runs it: admit, then encode on the event loop."""
-    await HostRegistry().admit_launch(SimpleNamespace(), "conv_1")  # type: ignore[arg-type]
+    conn = SimpleNamespace(hello=HostHelloFrame("0.1.0", 1, "example"))
+    await HostRegistry().admit_launch(conn, "conv_1")  # type: ignore[arg-type]
     return json.loads(encode_host_frame(_frame()))
 
 

@@ -77,6 +77,47 @@ def test_every_parametrized_entry_is_a_collected_case() -> None:
     assert not missing, f"registry case ids that no test collects: {missing}"
 
 
+def test_a_test_may_end_while_its_host_still_imports_the_pr_panel(tmp_path: Path) -> None:
+    """In a fresh process, with an import of the PR panel that outlasts the test."""
+    (tmp_path / "slow_pr_panel.py").write_text(
+        "import sys, threading, time\n"
+        "from importlib.machinery import PathFinder, SourceFileLoader\n"
+        "import pytest\n"
+        "ended = threading.Event()\n"
+        "class Slow(SourceFileLoader):\n"
+        "    def exec_module(self, module):\n"
+        "        if ended.wait(20):\n"
+        "            print('HALF LOADED', file=sys.__stderr__, flush=True)\n"
+        "            time.sleep(1)\n"
+        "        super().exec_module(module)\n"
+        "class Finder:\n"
+        "    def find_spec(self, name, path=None, target=None):\n"
+        "        if name == 'omnigent.runner.gh_call_tally':\n"
+        "            spec = PathFinder.find_spec(name, path)\n"
+        "            spec.loader = Slow(name, spec.origin)\n"
+        "            return spec\n"
+        "sys.meta_path.insert(0, Finder())\n"
+        "@pytest.hookimpl(tryfirst=True)\n"
+        "def pytest_runtest_teardown():\n"
+        "    ended.set()\n",
+        encoding="utf-8",
+    )
+    target = "tests/host/test_harness_startup_acp.py::test_values_never_appear_in_startup_frame"
+    path = os.pathsep.join(filter(None, [str(tmp_path), os.environ.get("PYTHONPATH")]))
+    plugin = ("-p", "slow_pr_panel")
+    result = subprocess.run(
+        [sys.executable, "-m", "pytest", "-qs", "-p", "no:cacheprovider", *plugin, target],
+        cwd=REPO_ROOT,
+        env={**os.environ, "PYTHONPATH": path},
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    assert "HALF LOADED" in result.stderr
+    assert result.returncode == 0, result.stdout
+
+
 @pytest.mark.parametrize(
     "target",
     sorted(
