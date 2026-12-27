@@ -1,7 +1,8 @@
-"""A policy's reason, returned to an ACP agent whose unattended session rejected the call."""
+"""The reason returned to an ACP agent whose unattended session rejected the call."""
 
 from __future__ import annotations
 
+import contextvars
 import functools
 from collections.abc import Callable
 from typing import TYPE_CHECKING
@@ -11,6 +12,18 @@ from omnigent.inner.tool_event_wrappers import POLICY_REFUSAL
 
 if TYPE_CHECKING:
     from omnigent.inner.acp_executor import AcpExecutor
+    from omnigent.server.schemas import ElicitationResult
+
+# The reason an unwatched session refused the card this task asked for.
+_UNANSWERED: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "acp_unattended_answer", default=None
+)
+
+
+def note_elicitation_answer(result: ElicitationResult) -> None:
+    """Record why the server answered this task's card itself, or that a person did."""
+    reason = (result.content or {}).get("unattended_rejection")
+    _UNANSWERED.set(reason if result.action == "cancel" and isinstance(reason, str) else None)
 
 
 def wrap_permission_outcome(
@@ -20,10 +33,14 @@ def wrap_permission_outcome(
 
     @functools.wraps(original)
     def permission_outcome(params: dict, *, allow: bool, option_id: str | None = None) -> dict:
-        refusal = POLICY_REFUSAL.get()
+        refusal, unanswered = POLICY_REFUSAL.get(), _UNANSWERED.get()
         POLICY_REFUSAL.set(None)
+        _UNANSWERED.set(None)
+        reason = None if allow else unanswered
         if refusal and refusal.reason and refusal.data == {"unattended_rejection": True}:
-            feedback = {"ai.omnigent/policyFeedback": refusal.reason}
+            reason = refusal.reason
+        if reason:
+            feedback = {"ai.omnigent/policyFeedback": reason}
             return {**reject_once(executor_class, params), "_meta": feedback}
         return original(params, allow=allow, option_id=option_id)
 

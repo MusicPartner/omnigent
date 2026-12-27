@@ -834,6 +834,122 @@ class _UnattendedDisposition:
 register_ask_disposition(_UnattendedDisposition())
 
 
+# What a refused question says where no policy gave a reason, as for a policy without one.
+_NO_REASON = "Approval required"
+
+
+def _serving_flag_on() -> bool:
+    """Whether this server is running with unattended sessions turned on, read live."""
+    from omnigent.server import feature_flags
+
+    current = feature_flags._serving_feature_flags
+    if current is None:
+        return False
+    try:
+        return current().enabled(feature_flags.Feature.UNATTENDED_SESSIONS)
+    except Exception:  # noqa: BLE001 - a failing provider reads as off, the safe default
+        return False
+
+
+async def refuse_unwatched_question(
+    session_id: str,
+    event: Mapping[str, Any],
+    conversation_store: ConversationStore,
+    *,
+    registers_later: bool = False,
+) -> bool:
+    """Answer "no" to a card no policy asked for, when an automatic session has nobody watching.
+
+    For an agent's own permission or question and an MCP server's form. ``True`` keeps the card
+    off the stream. A shown card gets the same "no" once nobody watched it for the usual limit.
+
+    :param registers_later: The asker starts waiting only after it has this request's reply, so
+        the answer is sent a moment later.
+    """
+    import asyncio
+
+    from omnigent.runtime import pending_elicitations
+
+    elicitation_id = event.get("elicitation_id")
+    if not isinstance(elicitation_id, str) or not _serving_flag_on():
+        return False
+    session = await asyncio.to_thread(conversation_store.get_conversation, session_id)
+    if session is None:
+        return False
+    mode = await asyncio.to_thread(_automatic_mode, session)
+    if mode is None:
+        return False
+    watched = await asyncio.to_thread(_is_watched, session_id)
+
+    async def answer() -> None:
+        from omnigent.server.routes._sessions.common import get_server_runner_router
+        from omnigent.server.routes._sessions.helpers import session_stream
+        from omnigent.server.routes._sessions.orchestration import _resolve_elicitation
+
+        def is_open() -> bool:
+            card = pending_elicitations.lookup(elicitation_id, conversation_id=session_id)
+            return card is not None
+
+        if watched:
+            if not await _until_unwatched(session_id, is_open):
+                return
+        elif registers_later:
+            await asyncio.sleep(_WATCH_INTERVAL_SECONDS)
+        params = event.get("params") or {}
+        tool = str(params.get("content_preview") or "").partition("(")[0] or "question"
+        phase = params.get("phase") or "tool_call"
+        session_stream.publish(
+            session_id,
+            {
+                "type": "response.policy_denied",
+                "conversation_id": session_id,
+                "phase": phase,
+                "tool": tool,
+                "kind": "question",
+                "mode": mode,
+                "reason": f"{tool} (question, {mode}): {_NO_REASON}",
+            },
+        )
+        # "cancel", not "decline": a declined card also interrupts the turn.
+        verdict = {
+            "elicitation_id": elicitation_id,
+            "action": "cancel",
+            "content": {"unattended_rejection": _NO_REASON},
+        }
+        router = get_server_runner_router()
+        await _resolve_elicitation(session_id, verdict, router, conversation_store)
+
+    task = asyncio.create_task(answer())
+    _card_watchers.add(task)
+    task.add_done_callback(_card_watchers.discard)
+    return not watched
+
+
+def _note_unattended_answer(original: Callable[..., Any], _module: object) -> Callable[..., Any]:
+    """In the harness process, keep the reason of that "no" for an agent that can be told it."""
+
+    @functools.wraps(original)
+    async def elicit(self: Any, *args: Any, **kwargs: Any) -> Any:
+        from omnigent.inner.acp_policy_feedback import note_elicitation_answer
+
+        result = await original(self, *args, **kwargs)
+        note_elicitation_answer(result)
+        return result
+
+    return elicit
+
+
+register(
+    Patch(
+        "omnigent.runtime.harnesses._scaffold",
+        "TurnContext.elicit",
+        _note_unattended_answer,
+        "7863bde387c5724d",
+        "an ACP agent is told why its own question was refused in an unwatched session",
+    )
+)
+
+
 def _bound_copilot_card(original: Callable[..., Any], _module: object) -> Callable[..., Any]:
     """End native Copilot's own questions, which no policy asked, when nobody can answer them.
 
