@@ -1166,6 +1166,27 @@ def test_a_read_only_loop_or_condition_is_allowed(command: str) -> None:
     assert set(_decisions(command, "Bash").values()) == {"ALLOW"}
 
 
+@pytest.mark.parametrize("tool", ["PowerShell", "Bash"])
+@pytest.mark.parametrize(
+    ("command", "policy", "expected"),
+    [
+        ('pwsh -c "git push --force" origin', "push", "DENY"),
+        ('powershell -Command "git push --force" origin main', "push", "DENY"),
+        ('pwsh "git push --force" origin', "push", "DENY"),
+        ('pwsh -c "Remove-Item -Recurse -Force" C:/', "dangerous command", "DENY"),
+        ('pwsh -c git commit -m "a; git push --force"', "push", "DENY"),
+        # The words with their quotes are still read as well.
+        ("pwsh -c 'C:/ -r' 'gh pr merge 1 --admin'", "dangerous command", "DENY"),
+        ("pwsh -c 'git log' --oneline", "push", "ALLOW"),
+        ('pwsh -c Write-Output "a b"', "push", "ALLOW"),
+    ],
+)
+def test_words_behind_the_quoted_text_of_powershell_do_not_hide_it(
+    tool: str, command: str, policy: str, expected: str
+) -> None:
+    assert _decisions(command, tool)[policy] == expected
+
+
 def test_split_command_segments_adds_the_command_behind_reserved_words() -> None:
     command = "if ! x; then time ! git push; else time -p y; fi; do; echo do z; done > f"
     assert split_command_segments(command) == [
@@ -1363,7 +1384,7 @@ def test_winpty_is_judged_by_the_command_it_runs(wrapper: str, command: str, too
 @pytest.mark.parametrize(
     ("command", "expected"),
     [
-        ("winpty bash <<'EOF'\npwsh -c 'git push --force origin main' 2>&1\nEOF", "ASK"),
+        ("winpty bash <<'EOF'\npwsh -c 'git push --force origin main' 2>&1\nEOF", "DENY"),
         ("winpty -Xplain /usr/bin/bash -s <<'EOF'\nls\nEOF", "ASK"),
         ("bash -c 'winpty cat' <<'EOF'\nls\nEOF", "ASK"),
         ("winpty bash <<'EOF'\ngit push --force origin main\nEOF", "DENY"),

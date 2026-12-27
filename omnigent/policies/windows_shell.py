@@ -1703,7 +1703,10 @@ def _command_texts(
 ) -> list[str]:
     """Rebuild a command line from tokens; a single token is a full command, or a variable's."""
     if len(tokens) > 1:
-        return [subprocess.list2cmdline(tokens)]
+        quoted = subprocess.list2cmdline(tokens)
+        # PowerShell runs the words joined with spaces; the quoted text only adds questions.
+        joined = [" ".join(tokens)] if shell == "pwsh" else []
+        return list(dict.fromkeys([*joined, quoted]))
     values = _variable_texts(tokens[0], analysis, literals, for_powershell=shell == "pwsh")
     if not values:
         return [tokens[0]]
