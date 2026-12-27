@@ -6,8 +6,10 @@ early. The transcript tail tells the two cases apart: a pending tool call, a
 tool result nobody answered yet, or an assistant text still being followed by
 more output means the turn is open; an assistant record that ends the turn, or a
 user interrupt, means it is over. A reply whose end marker is not written yet
-settles after a few seconds without transcript writes. :class:`ClaudeIdleHold`
-applies this to one terminal's status reports.
+settles after a few seconds without transcript writes. A command that asks the
+model nothing (``/context``, a ``!`` command with its reply switched off) leaves
+the turn as it was. :class:`ClaudeIdleHold` applies this to one terminal's status
+reports.
 
 The opposite also happens: from about Claude Code 2.1.337, the turn that starts a background
 command keeps reporting ``working`` over OSC 7501 until the command ends. Claude's status file
@@ -62,6 +64,10 @@ _FINAL_STOP_REASONS = frozenset({"end_turn", "stop_sequence", "max_tokens", "ref
 _COMMAND_TAGS = ("<command-name>", "<command-message>")
 _COMMAND_OUTPUT_TAGS = ("<local-command-stdout>", "<local-command-stderr>")
 _COMMAND_CAVEAT_TAG = "<local-command-caveat>"
+# The records of a "!" command. With the caveat before them no reply follows.
+_SHELL_TAGS = ("<bash-input>", "<bash-stdout>", "<bash-stderr>")
+# How Claude notes a command it does not know.
+_UNKNOWN_COMMAND = "Unknown command: "
 
 
 class TurnState(Enum):
@@ -126,13 +132,17 @@ def _text(record: dict[str, object]) -> str:
     return "".join(str(b.get("text", "")) for b in _blocks(record) if b.get("type") == "text")
 
 
-def _last_state(lines: list[str]) -> TurnState | None:
+def _last_state(lines: list[str], whole_file: bool) -> TurnState | None:
     """Classify the last conversation record, looking past commands Claude ran itself.
 
     ``/mcp`` and the like leave a caveat, a command and an output record that no model
-    answers. A command without output is a skill, which starts a turn.
+    answers. A command without output is a skill, which starts a turn. Two shapes need
+    the record before them: a ``!`` command gets a reply unless the caveat precedes it,
+    and a hidden record right after a ``system`` command output (``/context``,
+    ``/rename``) is a note of that command, else it is a prompt, such as a skill's text.
     """
     output_follows = False
+    shell = note = False  # records seen whose meaning the record before them decides
     for line in reversed(lines):
         try:
             record = json.loads(line)
@@ -140,8 +150,21 @@ def _last_state(lines: list[str]) -> TurnState | None:
             continue  # a record still being written
         if not isinstance(record, dict) or record.get("isSidechain") is True:
             continue
-        if record.get("type") in {"user", "system"}:
-            text = _text(record)
+        kind = record.get("type")
+        if kind in {"user", "system", "assistant"}:
+            text = "" if kind == "assistant" else _text(record)
+            if note:
+                if not (kind == "system" and text.startswith(_COMMAND_OUTPUT_TAGS)):
+                    return TurnState.OPEN
+                note = False
+            if kind == "user" and text.startswith(_SHELL_TAGS):
+                shell = True
+                continue
+            if shell:
+                if not text.startswith(_COMMAND_CAVEAT_TAG):
+                    return TurnState.OPEN
+                shell = False
+                continue
             if text.startswith(_COMMAND_OUTPUT_TAGS):
                 output_follows = True
                 continue
@@ -150,9 +173,14 @@ def _last_state(lines: list[str]) -> TurnState | None:
             if output_follows and text.startswith(_COMMAND_TAGS):
                 output_follows = False
                 continue
-        if (state := _classify(record)) is not None:
-            return state
-    return None
+        if (state := _classify(record)) is None:
+            continue
+        if state is TurnState.OPEN and record.get("isMeta") is True:
+            note = True
+            continue
+        return state
+    # A window that starts later may still hold the record that decides.
+    return TurnState.OPEN if whole_file and (shell or note) else None
 
 
 def transcript_turn_state(path: Path) -> TurnState:
@@ -168,7 +196,7 @@ def transcript_turn_state(path: Path) -> TurnState:
             lines, whole_file = _read_tail(path, size)
         except OSError:
             return TurnState.UNKNOWN
-        if (state := _last_state(lines)) is not None:
+        if (state := _last_state(lines, whole_file)) is not None:
             return state
         if whole_file or size >= _MAX_TAIL_BYTES:
             return TurnState.UNKNOWN
@@ -259,7 +287,10 @@ def wrap_paste_and_submit(original: Callable[..., None], bridge: Any) -> Callabl
 
 
 def _is_command_record(record: dict[str, object]) -> bool:
-    return record.get("type") == "user" and _text(record).startswith(
+    kind = record.get("type")
+    if kind == "system" and _text(record).startswith(_UNKNOWN_COMMAND):
+        return True
+    return kind in {"user", "system"} and _text(record).startswith(
         (*_COMMAND_TAGS, *_COMMAND_OUTPUT_TAGS, _COMMAND_CAVEAT_TAG)
     )
 
@@ -279,8 +310,10 @@ def _conversation_after(path: Path, offset: int, *, commands: bool) -> bool:
             continue
         if (
             isinstance(record, dict)
-            and _classify(record) is not None
+            and record.get("isSidechain") is not True
             and _is_command_record(record) is commands
+            # Claude writes many commands as "system" records, which say nothing of a turn.
+            and (commands or _classify(record) is not None)
         ):
             return True
     return False
