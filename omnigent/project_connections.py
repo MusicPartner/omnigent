@@ -40,7 +40,7 @@ from fastapi import Request
 
 from omnigent.acp_builtin_agents import builtin_acp_harness, builtin_started_by
 from omnigent.errors import HarnessConfigurationError
-from omnigent.inner.copilot_provider import COPILOT_REFUSED_FLAGS, found_flag
+from omnigent.inner.copilot_provider import refused_copilot_option
 from omnigent.server.feature_flags import Feature
 
 if TYPE_CHECKING:
@@ -87,7 +87,8 @@ _PROVIDER_HARNESSES: dict[str, HarnessFamily] = {
 # The CLI flags that pick a model account of the harness's own.
 _SELECTOR_FLAGS = {"codex": ("--profile", "-p"), "claude": ("--settings",)}
 # The CLI flags an enforced connection refuses: another account or provider, or a session
-# that runs in the vendor's cloud or desktop app on the person's own login.
+# that runs in the vendor's cloud or desktop app on the person's own login. Copilot has a
+# list of what it may get instead (``refused_copilot_option``).
 _REFUSED_FLAGS = {
     "codex": (*_SELECTOR_FLAGS["codex"], "--oss", "--cloud"),
     "claude": (
@@ -98,7 +99,6 @@ _REFUSED_FLAGS = {
         "--environment",
         "--desktop",
     ),
-    "copilot": COPILOT_REFUSED_FLAGS,
 }
 # What a stored binding without a managed connection names, by family.
 _HOST_REFERENCE = {
@@ -612,12 +612,25 @@ def split_routing_label(label_value: str | None) -> tuple[str | None, bool]:
     return family, suffix == _ISOLATED_SUFFIX.lstrip("+")
 
 
+def _found_flag(args: Sequence[str], flags: Sequence[str]) -> str | None:
+    """The first of *flags* that *args* use, also as ``--flag=value`` or ``-fvalue``."""
+    for arg in args:
+        if arg == "--":
+            break
+        for flag in flags:
+            if arg == flag or arg.startswith(f"{flag}=" if flag.startswith("--") else flag):
+                return flag
+    return None
+
+
 def refused_launch_argument(family: str, launch_args: Sequence[str]) -> str | None:
     """The first of *launch_args* that takes a native session off its enforced connection.
 
     :param launch_args: What a person or agent supplied, without Omnigent's own arguments.
     :returns: The argument as the message names it, e.g. ``"--oss"``, or ``None``.
     """
+    if family == "copilot":
+        return refused_copilot_option(launch_args)
     if family == "claude":
         from omnigent.harnesses.claude_native.caller_settings import _CLAUDE_REQUIRED_VALUE_FLAGS
 
@@ -627,7 +640,7 @@ def refused_launch_argument(family: str, launch_args: Sequence[str]) -> str | No
             for before, arg in zip(("", *launch_args), launch_args, strict=False)
             if arg != "--" or before not in _CLAUDE_REQUIRED_VALUE_FLAGS
         ]
-    flag = found_flag(launch_args, _REFUSED_FLAGS[family])
+    flag = _found_flag(launch_args, _REFUSED_FLAGS[family])
     if flag is None and family == "codex":
         from omnigent.harnesses.codex_native.launch_args import codex_config_overrides
 
@@ -637,6 +650,15 @@ def refused_launch_argument(family: str, launch_args: Sequence[str]) -> str | No
             if key in ("model_provider", "profile"):
                 return f"-c {key}"
     return flag
+
+
+def without_enforced_connection(family: str) -> ProjectConnectionError:
+    """The refusal of a session without the *family* connection its project enforces."""
+    return ProjectConnectionError(
+        f"The project enforces its {family} connection, and this session was not set up to "
+        "use it, so it would run on the host's own login. Start a new session in the "
+        "project instead. The session was not started."
+    )
 
 
 def refuse_launch_arguments(family: str, launch_args: Sequence[str]) -> None:

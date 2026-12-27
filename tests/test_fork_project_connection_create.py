@@ -177,6 +177,21 @@ async def test_scheduled_run_without_a_required_project_fails_the_fire() -> None
     assert raised.value.error_code == "project_connection_refused"
 
 
+async def test_scheduled_run_fails_when_the_feature_cannot_be_read() -> None:
+    """The run would otherwise start without the connection its project may enforce."""
+    launch_options = project_connection_create.wrap_scheduled_launch_options(
+        _no_permission_mode, fire
+    )
+    task = SimpleNamespace(
+        id="t", agent_id="ag", user_id="owner", project_id="p", permission_mode=None
+    )
+    deps = _fire_deps("project_connections")
+    deps.app_state.feature_flags = SimpleNamespace(enabled=lambda _feature: 1 / 0)
+    with pytest.raises(fire._CannotLaunchScheduledFire, match="could not read") as raised:
+        await launch_options(deps, task, **_fire_agent())
+    assert raised.value.error_code == "project_connection_refused"
+
+
 def test_run_copied_from_a_session_drops_the_sources_routing_labels() -> None:
     dropped = project_connection_create.wrap_run_copy_dropped_label_keys(
         source_session.run_copy_dropped_label_keys, fire

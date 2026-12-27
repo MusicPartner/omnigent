@@ -185,6 +185,25 @@ def test_the_picker_of_a_bound_copilot_session_lists_the_connection_models() -> 
 ENFORCED = {"connections": {"copilot": {**MANAGED, "enforce": True}}}
 
 
+@pytest.mark.parametrize(
+    "launch_args",
+    [
+        ["--model", "team-gpt", "--effort", "high", "--allow-all-tools"],
+        ["--allow-tool=shell(git:*)", "--deny-tool", "shell(git push)", "--add-dir", "docs"],
+        ["-n", "my session", "-i", "Fix the bug", "--mode=plan", "--no-auto-update"],
+        ["-sC", "docs", "-nCat", "--no-remote", "--yolo", "-"],
+        ["--name=x", "--", "--connect"],
+    ],
+)
+def test_an_enforced_connection_takes_the_options_that_stay_on_it(launch_args: list[str]) -> None:
+    require_applicable_connection(
+        project_config=ENFORCED,
+        harness="copilot-native",
+        executor_auth=None,
+        launch_args=launch_args,
+    )
+
+
 @pytest.mark.parametrize("windows_server", [True, False])
 @pytest.mark.parametrize(
     "command",
