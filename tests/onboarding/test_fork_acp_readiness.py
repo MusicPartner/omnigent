@@ -389,7 +389,7 @@ def test_the_built_in_copilot_agent_is_not_ready_where_its_batch_file_cannot_sta
 def test_the_version_of_a_runner_is_not_the_version_of_its_agent(
     tmp_path: Path, bin_dir: Path
 ) -> None:
-    commands = ("npx -y agent", "uvx agent", "python3.12 -m agent", "node agent.js")
+    commands = ("npx -y agent", "uvx agent", "python3.12 -m agent", "node agent.js", "gh agent")
     for command in commands:
         _install(bin_dir, command.split()[0], "print('9.9.9')")
     _install(bin_dir, "nodegent")

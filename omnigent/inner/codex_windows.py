@@ -19,10 +19,12 @@ from omnigent.inner.windows_powershell import prepare_native_powershell_env
 from omnigent.native import shell as native_shell
 
 
-def prefer_native_codex_exe(resolved: str) -> str:
+def prefer_native_codex_exe(resolved: str, *, on_path: bool = True) -> str:
     """Resolve an npm ``.cmd``/``.bat`` codex shim to the native binary, if found.
 
     :param resolved: Path returned by :func:`resolve_cli_binary` for ``"codex"``.
+    :param on_path: Whether a ``codex.exe`` on ``PATH`` may stand in when the shim has
+        none below it; ``False`` for a configured path, which names one installation.
     :returns: A native ``codex.exe`` path when one can be found, else ``resolved``.
     """
     path = Path(resolved)
@@ -41,7 +43,7 @@ def prefer_native_codex_exe(resolved: str) -> str:
         if candidate.is_file():
             return str(candidate)
 
-    native_on_path = resolve_cli_binary("codex.exe")
+    native_on_path = resolve_cli_binary("codex.exe") if on_path else None
     return native_on_path or resolved
 
 

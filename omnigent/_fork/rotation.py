@@ -12,9 +12,9 @@ def _rotate_before_dispatch(original: Any, module: Any) -> Any:
         import asyncio
 
         from omnigent.server.connection_session_sweep import (
-            RESTING_STATUSES,
             STALE_RUNNER_LABEL,
             _end_runner,
+            runner_rests,
         )
 
         if await original(
@@ -29,12 +29,10 @@ def _rotate_before_dispatch(original: Any, module: Any) -> Any:
         if not stale:
             return False
         if stale == conv.runner_id:
-            status = module._session_status_cache.get(session_id, conv.live_status)
-            if status not in RESTING_STATUSES:
+            if not await runner_rests(conv, conversation_store):
                 module._logger.info(
-                    "session %s keeps its runner on a superseded connection: status %s",
+                    "session %s keeps its runner on a superseded connection: a turn runs in it",
                     session_id,
-                    status,
                 )
                 return False
             # Unpin first so even a reconnecting tunnel cannot take the next turn.

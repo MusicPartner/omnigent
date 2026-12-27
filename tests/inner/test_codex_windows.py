@@ -38,6 +38,25 @@ def test_prefer_native_codex_exe_finds_vendor_exe_behind_cmd_shim(tmp_path: Path
     assert codex_windows.prefer_native_codex_exe(str(shim)) == str(native)
 
 
+@pytest.mark.parametrize("vendored", [True, False], ids=["vendor-exe", "own-wrapper"])
+def test_a_configured_codex_shim_runs_only_the_exe_installed_beside_it(
+    vendored: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from omnigent.inner import codex_harness
+
+    shim = tmp_path / "codex.cmd"
+    shim.write_text("@echo off\n", encoding="utf-8")
+    native = tmp_path / "node_modules/@openai/codex/vendor/x/codex.exe"
+    if vendored:
+        native.parent.mkdir(parents=True)
+        native.write_bytes(b"")
+    monkeypatch.setattr(codex_windows, "resolve_cli_binary", lambda name: r"C:\other\codex.exe")
+    monkeypatch.setenv("OMNIGENT_CODEX_PATH", str(shim))
+
+    expected = native if vendored and os.name == "nt" else shim
+    assert codex_harness.resolve_harness_path("codex") == str(expected)
+
+
 def test_prefer_native_codex_exe_handles_uppercase_cmd_suffix(tmp_path: Path) -> None:
     shim = tmp_path / "npm" / "codex.CMD"
     native = shim.parent / "node_modules" / "@openai" / "codex" / "vendor" / "win" / "codex.exe"
