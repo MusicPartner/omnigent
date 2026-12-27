@@ -12,7 +12,7 @@ native terminal, is wired in :mod:`omnigent._fork.copilot_routes`.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
 from omnigent._fork.copilot_native_launch import current_launch, prepare_launch
@@ -40,18 +40,20 @@ class ManagedConnectionRoutes:
             server_client
         )
 
-    def labels_unread(self, labels: Mapping[str, str]) -> bool:
-        from omnigent.project_connections import (
-            ENFORCED_FAMILIES_LABEL_KEY,
-            ENFORCED_FAMILIES_UNREAD,
-            MANAGED_CONNECTION_LABEL_KEY,
-        )
+    def merged_labels(self, known: Mapping[str, str], new: Mapping[str, str]) -> Mapping[str, str]:
+        from omnigent._fork.project_connection_runner import with_known_rule
 
-        # A session with a connection does not depend on what its project enforces.
-        return (
-            labels.get(ENFORCED_FAMILIES_LABEL_KEY) == ENFORCED_FAMILIES_UNREAD
-            and MANAGED_CONNECTION_LABEL_KEY not in labels
-        )
+        return with_known_rule(known, new)
+
+    async def labels_at_turn(
+        self,
+        labels: Mapping[str, str],
+        turn: Mapping[str, Any],
+        read: Callable[[], Awaitable[Mapping[str, str] | None]],
+    ) -> Mapping[str, str]:
+        from omnigent._fork.project_connection_runner import labels_with_rule_of_turn
+
+        return await labels_with_rule_of_turn(labels, turn, read)
 
     async def prepare(self, request: RouteRequest) -> PreparedRoute | None:
         from omnigent.runner import harness_connection

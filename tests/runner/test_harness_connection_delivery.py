@@ -959,8 +959,10 @@ async def test_a_message_during_session_init_starts_on_the_sessions_connection(
         ("claude-sdk", None, 200, True, "refused", _enforcing("claude"), "unknown"),
         ("claude-sdk", None, 200, True, "own login", _enforcing("codex"), "unknown"),
         ("claude-sdk", None, 200, True, "refused", 500, "unknown"),
-        # What the init named is not read again.
+        # No answer now: what the init named stays.
         ("claude-sdk", None, 200, True, "own login", 500, ""),
+        ("claude-sdk", None, 404, True, "own login", None, ""),
+        ("claude-sdk", None, 200, True, "refused", 500, "claude"),
     ],
 )
 async def test_a_message_without_a_session_init_never_leaves_the_sessions_connection(
@@ -1034,3 +1036,119 @@ async def test_a_message_without_a_session_init_never_leaves_the_sessions_connec
 
     handed_over = [_handed_over(env) for *_, env in manager.get_client_calls]
     assert handed_over == ([] if outcome == "refused" else [outcome == "routed"])
+
+
+_NONE: dict[str, Any] = {"config": {}}
+_RUNS, _REFUSED = "runs", "requires its Claude connection"
+_UNKNOWN = "could not check the project's connections"
+
+
+@pytest.mark.parametrize(
+    ("init", "turns", "asked"),
+    [
+        # What the message says, what the server would answer, and how the turn ends.
+        pytest.param("", [("", 500, _RUNS), ("claude", 500, _REFUSED)], 0, id="switched-on"),
+        pytest.param("claude", [("claude", 500, _REFUSED), ("", 500, _RUNS)], 0, id="off"),
+        pytest.param(
+            None,
+            [("claude", _enforcing("claude"), _REFUSED), ("", 500, _RUNS), ("codex", 500, _RUNS)],
+            1,
+            id="off-after-a-restart",
+        ),
+        pytest.param(
+            None,
+            [("", _NONE, _RUNS), ("claude", 500, _REFUSED)],
+            1,
+            id="switched-on-after-a-restart",
+        ),
+        pytest.param(None, [("", 500, _RUNS)], 1, id="the-message-knows-what-the-read-cannot"),
+        # The runner started these turns itself.
+        pytest.param(
+            "claude",
+            [(None, _enforcing("claude"), _REFUSED), (None, _NONE, _RUNS)],
+            2,
+            id="own-off",
+        ),
+        pytest.param(
+            "", [(None, _NONE, _RUNS), (None, _enforcing("claude"), _REFUSED)], 2, id="own-on"
+        ),
+        # Nobody can read the project for a moment.
+        pytest.param("", [("unknown", 500, _RUNS), ("", 500, _RUNS)], 1, id="allowed-goes-on"),
+        pytest.param("claude", [("unknown", 500, _REFUSED)], 1, id="refused-stays-refused"),
+        pytest.param("unknown", [("unknown", 500, _UNKNOWN), ("", 500, _RUNS)], 1, id="no-idea"),
+        # A session in no project.
+        pytest.param("absent", [("", 500, _RUNS), (None, 500, _RUNS)], 0, id="no-project"),
+    ],
+)
+@pytest.mark.usefixtures("host_config")
+async def test_a_change_of_the_projects_rule_counts_at_the_next_turn(
+    init: str | None, turns: list[tuple[str | None, dict[str, Any] | int, str]], asked: int
+) -> None:
+    project: dict[str, Any] | int = 500
+    projects_read = 0
+    requests: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        nonlocal projects_read
+        requests.append(request.url.path)
+        if request.url.path == "/v1/info":
+            return httpx.Response(200, json={"features": {"project_connections": True}})
+        if request.url.path == "/v1/projects/p1":
+            projects_read += 1
+            if isinstance(project, int):
+                return httpx.Response(project)
+            return httpx.Response(200, json=project)
+        return httpx.Response(200, json={"id": "s1", "project_id": "p1", "labels": {}})
+
+    if init is not None:
+        labels = {} if init == "absent" else {ENFORCED_FAMILIES_LABEL_KEY: init}
+        note_session_labels("s1", labels)
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(answer), base_url="http://server.example.com"
+    ) as server_client:
+        for told, project, ends in turns:
+            message = {} if told is None else {ENFORCED_FAMILIES_LABEL_KEY: told}
+
+            async def turn(message: dict[str, str] = message) -> None:
+                await launch_contributions.session_route_ready(
+                    "s1", "claude-sdk", server_client, message
+                )
+                assert _compose("claude-sdk", {}) == BUILT
+
+            if ends == _RUNS:
+                await turn()
+            else:
+                with pytest.raises(ProjectConnectionError, match=ends):
+                    await turn()
+    assert projects_read == asked
+    assert bool(requests) is bool(asked)
+
+
+@pytest.mark.parametrize("known", ["claude", "unknown"])
+@pytest.mark.usefixtures("host_config")
+async def test_a_server_that_switched_connections_off_requires_nothing_any_more(
+    known: str,
+) -> None:
+    """Such a server says nothing about the project in its messages."""
+    asked: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.path)
+        return httpx.Response(200, json={"features": {"project_connections": False}})
+
+    note_session_labels("s1", {ENFORCED_FAMILIES_LABEL_KEY: known})
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(answer), base_url="http://server.example.com"
+    ) as server_client:
+        for _turn in range(2):
+            await launch_contributions.session_route_ready("s1", "claude-sdk", server_client, {})
+            assert _compose("claude-sdk", {}) == BUILT
+    assert asked == ["/v1/info"]
+
+
+def test_an_init_that_could_not_read_the_project_keeps_the_known_rule() -> None:
+    for known in ("", "claude"):
+        note_session_labels("s1", {ENFORCED_FAMILIES_LABEL_KEY: known})
+        note_session_labels("s1", {ENFORCED_FAMILIES_LABEL_KEY: "unknown", "team": "a"})
+        labels = launch_contributions._sessions["s1"].labels
+        assert labels == {ENFORCED_FAMILIES_LABEL_KEY: known, "team": "a"}

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 from collections.abc import Iterable
+from contextvars import ContextVar
 from typing import Any
 
 from omnigent._fork.patches import Patch, register
@@ -210,6 +211,45 @@ register(
         "a starting session tells the runner which connections its project enforces",
     )
 )
+
+
+def _message_to_runner(original: Any, module: Any) -> Any:
+    from omnigent._fork import project_connection_enforce
+
+    return project_connection_enforce.wrap_message_to_runner(original, module)
+
+
+#: What the message that is being sent to a runner tells it about the project.
+rule_of_turn: ContextVar[dict[str, str] | None] = ContextVar("project_rule_of_turn", default=None)
+
+
+# Here and not in a leaf: a runner loads the wrapped module too, and needs nothing of the server.
+def _host_chrome_turn_flag(original: Any, _module: Any) -> Any:
+    @functools.wraps(original)
+    def fields() -> dict[str, Any]:
+        return {**original(), **(rule_of_turn.get() or {})}
+
+    return fields
+
+
+_RULE_WITH_EACH_MESSAGE = "a change of what a project enforces counts at the session's next turn"
+for _module_name, _attr, _factory, _fingerprint in (
+    (_ORCHESTRATION, "_forward_event_to_runner", _message_to_runner, "45d15235821b453a"),
+    (
+        "omnigent.server.routes._sessions.helpers",
+        "_dispatch_skill_slash_command_to_runner",
+        _message_to_runner,
+        "da99b16a33b1477c",
+    ),
+    # Both spread these fields into the message, after what the client sent.
+    (
+        "omnigent.tools.browser_agent_tools",
+        "host_chrome_turn_flag",
+        _host_chrome_turn_flag,
+        "592261765d639404",
+    ),
+):
+    register(Patch(_module_name, _attr, _factory, _fingerprint, _RULE_WITH_EACH_MESSAGE))
 
 
 def _reject_reserved_labels(original: Any, module: Any) -> Any:

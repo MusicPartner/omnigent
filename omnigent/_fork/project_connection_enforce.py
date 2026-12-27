@@ -25,8 +25,9 @@ from typing import Any
 
 import httpx
 
-from omnigent._fork.project_connection_launch import server_enabled
+from omnigent._fork.project_connection_launch import is_routed, server_enabled
 from omnigent._fork.project_connection_runner import server_may_have_connections
+from omnigent._fork.project_connections_topic import rule_of_turn
 from omnigent.gateway_models import FAMILY_LABELS
 from omnigent.project_connections import (
     ENFORCED_FAMILIES_LABEL_KEY,
@@ -114,6 +115,38 @@ def wrap_session_init_payload_with_window(original: Any, _module: Any) -> Any:
     return build
 
 
+async def _rule_for_turn(conversation: Any) -> dict[str, str]:
+    """What the project of *conversation* enforces now, for the runner's next turn.
+
+    While the feature is on it always answers, so a client cannot put an answer of its own
+    into the message. Reads the stores only for a session that is in a project and has no
+    connection.
+    """
+    if not server_enabled() or _stores is None:
+        return {}
+    if not (conversation.project_id or conversation.parent_conversation_id):
+        families = ""
+    elif is_routed(conversation.labels):
+        families = ENFORCED_FAMILIES_UNREAD  # nothing to tell: it follows its connection
+    else:
+        families = await asyncio.to_thread(_enforced_families, conversation, *_stores)
+    return {ENFORCED_FAMILIES_LABEL_KEY: families}
+
+
+def wrap_message_to_runner(original: Any, _module: Any) -> Any:
+    """Tell the runner with each message what the session's project enforces."""
+
+    @functools.wraps(original)
+    async def forward(session_id: str, conv: Any, *args: Any, **kwargs: Any) -> Any:
+        token = rule_of_turn.set(await _rule_for_turn(conv))
+        try:
+            return await original(session_id, conv, *args, **kwargs)
+        finally:
+            rule_of_turn.reset(token)
+
+    return forward
+
+
 def unread_project(family: str | None = None) -> ProjectConnectionError:
     """The refusal of a start that could not find out whether the project enforces."""
     which = f"{FAMILY_LABELS[family]} connection" if family else "connections"
@@ -164,18 +197,17 @@ async def project_enforces(
 async def read_enforced_families(
     session: Mapping[str, Any], server_client: httpx.AsyncClient
 ) -> str:
-    """The label's value for a session that a turn reads because no init brought it.
+    """The label's value for a session that a turn reads, as an init would bring it.
 
-    Like the init's, it names nothing for a project of somebody else.
-
-    :raises ProjectConnectionError: When the project cannot be read.
+    It names nothing for a project of somebody else.
     """
     try:
         return _label_value(await _project_config(server_client, session))
     except _NotTheirs:
         return ""
     except (httpx.HTTPError, ValueError, ProjectConnectionError) as exc:
-        raise unread_project() from exc
+        _logger.info("could not read the session's project: %s", type(exc).__name__)
+        return ENFORCED_FAMILIES_UNREAD
 
 
 class _NotTheirs(ValueError):

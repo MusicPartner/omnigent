@@ -145,12 +145,14 @@ building_route: ContextVar[PreparedRoute | None] = ContextVar("building_route", 
 
 def note_session_labels(session_id: str, labels: Mapping[str, str] | None) -> None:
     """Record the labels of a session's init envelope."""
-    frozen = MappingProxyType(dict(labels or {}))
+    new: Mapping[str, str] = labels or {}
     state = _sessions.get(session_id)
     if state is None:
-        _sessions[session_id] = SessionLaunchState(frozen)
-    else:
-        state.labels = frozen
+        _sessions[session_id] = SessionLaunchState(MappingProxyType(dict(new)))
+        return
+    for source in route_sources():
+        new = source.merged_labels(state.labels, new)
+    state.labels = MappingProxyType(dict(new))
 
 
 def route_request(session_id: str, harness: str | None, labels: Mapping[str, str]) -> RouteRequest:
@@ -205,11 +207,6 @@ async def prepare_session(session_id: str, harness: str | None) -> None:
 TURN_LABEL = "session"
 
 
-def _labels(session_id: str) -> Mapping[str, str] | None:
-    state = _sessions.get(session_id)
-    return state.labels if state is not None else None
-
-
 async def _can_have_route(harness: str | None, server_client: Any) -> bool:
     for source in route_sources():
         if await source.can_route(harness, server_client):
@@ -217,20 +214,43 @@ async def _can_have_route(harness: str | None, server_client: Any) -> bool:
     return False
 
 
-async def _note_stored_labels(session_id: str, server_client: Any) -> None:
-    """Record the session's labels from the server, unless an init brings them meanwhile."""
-    from omnigent.runner.native.orchestration import _fetch_native_launch_snapshot
+async def _note_labels_at_turn(
+    session_id: str, harness: str | None, server_client: Any, turn: Mapping[str, Any]
+) -> SessionLaunchState | None:
+    """Record the session's labels as of *turn*, unless an init brings them meanwhile."""
+    answer: list[Mapping[str, str] | None] = []
 
-    before = _labels(session_id)
-    snapshot = await _fetch_native_launch_snapshot(
-        server_client=server_client, session_id=session_id, runtime_label=TURN_LABEL
-    )
-    now = _labels(session_id)
-    if now is None or now is before:
-        note_session_labels(session_id, snapshot.get("labels"))
+    async def read() -> Mapping[str, str] | None:
+        from omnigent.runner.native.orchestration import _fetch_native_launch_snapshot
+
+        if not answer:
+            labels = None
+            if await _can_have_route(harness, server_client):
+                snapshot = await _fetch_native_launch_snapshot(
+                    server_client=server_client, session_id=session_id, runtime_label=TURN_LABEL
+                )
+                labels = snapshot.get("labels") or {}
+            answer.append(labels)
+        return answer[0]
+
+    state = _sessions.get(session_id)
+    before = state.labels if state is not None else None
+    labels = before if before is not None else await read()
+    if labels is None:
+        return _sessions.get(session_id)
+    for source in route_sources():
+        labels = await source.labels_at_turn(labels, turn, read)
+    now = _sessions.get(session_id)
+    if now is None:
+        now = _sessions[session_id] = SessionLaunchState(labels)
+    if now.labels is before or now.labels is labels:
+        now.labels = MappingProxyType(dict(labels))
+    return now
 
 
-async def session_route_ready(session_id: str, harness: str | None, server_client: Any) -> None:
+async def session_route_ready(
+    session_id: str, harness: str | None, server_client: Any, turn: Mapping[str, Any]
+) -> None:
     """Wait for the route before a turn builds its spawn environment.
 
     A message can arrive while the session's init is still running. The turn waits
@@ -238,23 +258,20 @@ async def session_route_ready(session_id: str, harness: str | None, server_clien
     gets no answer from any source and does not wait.
 
     A turn can also arrive with no init at all: it failed, or the runner forgot the session.
-    The labels then come from the server, for a harness that a source can route; so they do
-    when the server could not tell the init one that a source needs.
+    The labels then come from the server, for a harness that a source can route.
 
+    :param turn: The message that starts the turn; it can carry a newer value of a label.
     :raises Exception: When they cannot be read: the session may have a route, and the turn
         would run on the host's own login.
     """
     import asyncio
 
-    state = _sessions.get(session_id)
-    if state is None or any(source.labels_unread(state.labels) for source in route_sources()):
-        if await _can_have_route(harness, server_client):
-            await _note_stored_labels(session_id, server_client)
-            state = _sessions[session_id]
-        if state is None:
-            return
-    elif state.preparing is None:
-        state.fetched_for_turn = True
+    initialized = session_id in _sessions
+    state = await _note_labels_at_turn(session_id, harness, server_client, turn)
+    if state is None:
+        return
+    if state.preparing is None:
+        state.fetched_for_turn = initialized
     elif state.preparing.done() and state.route is not None and state.route.refusal:
         # A child's init runs before its owner is stored, and a missing key can be added later.
         state.preparing = None

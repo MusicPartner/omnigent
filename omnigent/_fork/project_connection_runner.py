@@ -14,13 +14,14 @@ from __future__ import annotations
 import dataclasses
 import functools
 import logging
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
 import httpx
 
 from omnigent._fork.project_connection_launch import is_routed, without_routing
 from omnigent._fork.project_connection_native import ClaudeLaunchPlan
-from omnigent.project_connections import ENFORCED_FAMILIES_LABEL_KEY
+from omnigent.project_connections import ENFORCED_FAMILIES_LABEL_KEY, ENFORCED_FAMILIES_UNREAD
 from omnigent.runtime.launch_contributions import TURN_LABEL
 from omnigent.util.http_retry import wait_out_rate_limits
 
@@ -56,6 +57,51 @@ async def server_may_have_connections(server_client: httpx.AsyncClient | None) -
     """Whether a session can have a connection: not when the server answers without the feature."""
     features = await _server_features(server_client)
     return features is None or bool(features.get("project_connections"))
+
+
+def with_known_rule(known: Mapping[str, str], new: Mapping[str, str]) -> Mapping[str, str]:
+    """*new* labels; where the server could not read the project, with the rule *known* before."""
+    rule = known.get(ENFORCED_FAMILIES_LABEL_KEY)
+    if rule is None or new.get(ENFORCED_FAMILIES_LABEL_KEY) != ENFORCED_FAMILIES_UNREAD:
+        return new
+    return {**new, ENFORCED_FAMILIES_LABEL_KEY: rule}
+
+
+async def labels_with_rule_of_turn(
+    labels: Mapping[str, str],
+    turn: Mapping[str, Any],
+    read: Callable[[], Awaitable[Mapping[str, str] | None]],
+) -> Mapping[str, str]:
+    """*labels* with what the session's project enforces at this *turn*.
+
+    The server's message says it. Only a turn without its word asks: one that the runner
+    starts itself, or a message of a server that could not read the project. Without an
+    answer the last known rule stays.
+
+    :raises Exception: When no rule was ever known: the turn could leave an enforced connection.
+    """
+    known = labels.get(ENFORCED_FAMILIES_LABEL_KEY)
+    told = turn.get(ENFORCED_FAMILIES_LABEL_KEY)
+    # Without the label the session is in no project; with a connection it follows that one.
+    if is_routed(labels) or (known is None and not told):
+        return labels
+    if isinstance(told, str) and told != ENFORCED_FAMILIES_UNREAD:
+        return {**labels, ENFORCED_FAMILIES_LABEL_KEY: told}
+    try:
+        now = await read()
+    except Exception:
+        if known == ENFORCED_FAMILIES_UNREAD:
+            raise
+        _logger.warning("could not read the session; its last known rule stays", exc_info=True)
+        return labels
+    if now is None:  # no connections on this server any more, or none for this harness
+        return {key: text for key, text in labels.items() if key != ENFORCED_FAMILIES_LABEL_KEY}
+    now = with_known_rule(labels, now)
+    if now.get(ENFORCED_FAMILIES_LABEL_KEY) == ENFORCED_FAMILIES_UNREAD:
+        from omnigent._fork.project_connection_enforce import unread_project
+
+        raise unread_project()
+    return now
 
 
 def wrap_fetch_native_launch_snapshot(original: Any, _module: Any) -> Any:
