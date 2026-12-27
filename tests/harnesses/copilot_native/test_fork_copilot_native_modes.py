@@ -184,6 +184,36 @@ def test_an_answer_that_a_low_screen_cuts_off_is_completed_by_the_status_line(
         native_modes.confirm_modes("socket", "main", Modes(permission))
 
 
+def test_no_enter_at_the_start_once_an_input_box_was_seen(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A file can have the trust question's title as its name."""
+    monkeypatch.setattr(native_modes, "_CONFIRM_S", 0.3)
+    screen = _Screen(monkeypatch, f"╻{'▄' * 40}\n┃\n╹{'▀' * 40}\n · / commands   gpt-4.1\n")
+    write = _box("Create file", "Confirm folder trust.md", ("Yes", "No (Esc)"), 70)
+    looks = iter([screen.text] * 2)
+    monkeypatch.setattr(bridge, "_capture_pane", lambda *_target: next(looks, write))
+    with pytest.raises(OmnigentError):
+        native_modes.confirm_modes("socket", "main", Modes())
+    assert screen.keys == []
+
+
+def test_the_status_line_outranks_a_chat_that_quotes_another_mode(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(native_modes, "_CONFIRM_S", 0.1)
+    shown = _screen("Manual Approval", "autopilot").replace(
+        " · / commands", " Interactive · Manual Approval · / commands"
+    )
+    _Screen(monkeypatch, shown)
+    with pytest.raises(OmnigentError, match="did not confirm"):
+        native_modes.confirm_modes("socket", "main", Modes("manual", "autopilot"))
+    native_modes.confirm_modes("socket", "main", Modes())
+    # Copilot's words for Autopilot below Allow All.
+    _Screen(monkeypatch, shown.replace(" Interactive ·", " Autopilot (limited) ·"))
+    native_modes.confirm_modes("socket", "main", Modes("manual", "autopilot"))
+
+
 # Recorded at 40x24, where the sentence wraps, and at 60x12 and 80x8, where it is scrolled off.
 _WRAPPED_TRUST = """╭──────────────────────────────────────╮
 │ Confirm folder trust                 │

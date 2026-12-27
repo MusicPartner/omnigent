@@ -256,8 +256,12 @@ def _question_open(pane: str, module: Any) -> bool:
     if len(_last_lines(pane[hints[-1] :], len(pane))) > _MOST_LINES_UNDER_A_HINT:
         return False
     boxes = [box.start() for box in _QUESTION_BOX.finditer(pane, 0, hints[-1])]
-    question = pane[boxes[-1] if boxes else 0 :]
-    return not _asks_for_trust(question, module)
+    if not boxes:
+        return not _asks_for_trust(pane, module)
+    # Its title begins the box; in the box of another question it is only quoted.
+    question = re.sub(r"[\s│┃─╭╮]+", "", pane[boxes[-1] :])
+    quoted = question.removeprefix("".join(_TRUST_TITLE.split()))
+    return quoted == question and "".join(module._TRUST_PROMPT_NEEDLE.split()) not in question
 
 
 def _stoppable(pane: str, module: Any) -> bool:

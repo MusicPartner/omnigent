@@ -51,6 +51,9 @@ _SHOWN_PERMISSION = {
     "allow-all": "Allow All",
 }
 _SHOWN_EXECUTION = {"agent": "interactive", "plan": "plan", "autopilot": "autopilot"}
+_STATUS_MODES = re.compile(
+    rf"(Interactive|Plan|Autopilot)(?: \(limited\))? · ({'|'.join(_SHOWN_PERMISSION.values())})"
+)
 _RECORDED_PERMISSION = {"off": "manual", "auto": "assisted", "on": "allow-all"}
 
 
@@ -149,13 +152,12 @@ def confirm_modes(socket_path: str, tmux_target: str, modes: Modes) -> None:
     while time.monotonic() < deadline and bridge._session_alive(socket_path, tmux_target):
         pane = bridge._capture_pane(socket_path, tmux_target)
         composer = _composer(pane)
+        # The trust question comes before the first input box; a later one can quote it.
+        trusted = trusted or composer is not None
         shown = _shown_modes(pane)
-        if composer and shown[1] and not shown[0]:
-            # A low screen cuts the start of the answer off; the status line names the policy too.
-            policies = (
-                policy for policy in _SHOWN_PERMISSION.values() if policy in composer.status
-            )
-            shown = (next(policies, "").lower(), shown[1])
+        if composer and shown[1] and (status := _STATUS_MODES.search(composer.status)):
+            # A low screen cuts the answer off, and a resumed chat can quote another one.
+            shown = (status[2].lower(), status[1].lower())
         if shown == wanted:
             return
         # A question without a key of ours is the person's, who can answer it until the end.
