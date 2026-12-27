@@ -760,6 +760,8 @@ async def test_a_scheduled_runs_question_is_refused_unless_a_person_watches(
     assert verdict["reason"] in stream.publish.call_args.args[1]["reason"]
 
 
+# What a refused question says; no policy blocked it and no approval would help.
+_NOBODY = "Nobody is watching this session, so the question was answered no."
 _CARD = {
     "type": "response.elicitation_request",
     "elicitation_id": "elicit_own",
@@ -806,13 +808,13 @@ async def test_an_agents_own_question_is_answered_no_in_an_unwatched_run(
     assert refused
     denied = stream.publish.call_args.args[1]
     assert denied["type"] == "response.policy_denied"
-    assert denied["reason"] == "git status (question, scheduled run): Approval required"
+    assert denied["reason"] == f"git status (question, scheduled run): {_NOBODY}"
     assert resolve.await_args.args[:2] == (
         "conv_1",
         {
             "elicitation_id": "elicit_own",
             "action": "cancel",
-            "content": {"unattended_rejection": "Approval required"},
+            "content": {"unattended_rejection": _NOBODY},
         },
     )
 
@@ -846,10 +848,10 @@ async def test_a_watched_question_ends_only_after_the_person_left(
 @pytest.mark.parametrize(
     "action,content,told",
     [
-        ("cancel", {"unattended_rejection": "Approval required"}, True),
+        ("cancel", {"unattended_rejection": _NOBODY}, True),
         ("cancel", None, False),
         # A person's own refusal carries no reason of the server's.
-        ("decline", {"unattended_rejection": "Approval required"}, False),
+        ("decline", {"unattended_rejection": _NOBODY}, False),
     ],
 )
 async def test_an_acp_agent_is_told_why_the_server_answered(
@@ -863,7 +865,7 @@ async def test_an_acp_agent_is_told_why_the_server_answered(
     note_elicitation_answer(ElicitationResult(action=action, content=content))
     outcome = AcpExecutor._permission_outcome(params, allow=False)
 
-    assert (outcome.get("_meta") == {"ai.omnigent/policyFeedback": "Approval required"}) is told
+    assert (outcome.get("_meta") == {"ai.omnigent/policyFeedback": _NOBODY}) is told
     assert outcome["outcome"] == {"outcome": "selected", "optionId": "no"}
     # Used once: the next request of the agent says nothing by itself.
     assert "_meta" not in AcpExecutor._permission_outcome(params, allow=False)
@@ -1296,6 +1298,176 @@ async def test_native_copilots_own_question_does_not_wait_for_nobody(
     assert bool(answer.content) is (waits is None)
     if waits is not None:
         assert asyncio.get_running_loop().time() - started >= waits
+
+
+def _claude_decision(answer: dict[str, Any]) -> dict[str, Any]:
+    return {"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": answer}}
+
+
+_CLAUDE_NO = _claude_decision({"behavior": "deny", "message": _NOBODY})
+_QUESTION = {"question": "Which one?", "options": [{"label": "A"}, {"label": "B"}]}
+# Each terminal's own question: its hook, what it sends, the answer "no" and the banner's tool.
+_TERMINAL_ASKS = {
+    "claude-call": (
+        "claude-native",
+        "permission-request",
+        {"tool_name": "Bash", "tool_input": {"command": "ls"}},
+        _CLAUDE_NO,
+        "Bash",
+    ),
+    "claude-question": (
+        "claude-native",
+        "permission-request",
+        {"tool_name": "AskUserQuestion", "tool_input": {"questions": [_QUESTION]}},
+        _CLAUDE_NO,
+        "AskUserQuestion",
+    ),
+    "claude-form": (
+        "claude-native",
+        "claude-elicitation",
+        {"message": "Which one?", "requested_schema": {"type": "object", "properties": {}}},
+        {"hookSpecificOutput": {"hookEventName": "Elicitation", "action": "cancel"}},
+        "question",
+    ),
+    # "decline", not "cancel", which would also end the turn.
+    "codex-call": (
+        "codex-native",
+        "codex-elicitation-request",
+        {
+            "id": 1,
+            "method": "item/commandExecution/requestApproval",
+            "params": {"command": "echo (a)"},
+        },
+        {"decision": "decline"},
+        "question",
+    ),
+    "codex-question": (
+        "codex-native",
+        "codex-elicitation-request",
+        {
+            "id": 2,
+            "method": "item/tool/requestUserInput",
+            "params": {"questions": [{"id": "which", **_QUESTION}]},
+        },
+        {"answers": {}},
+        "question",
+    ),
+    "codex-form": (
+        "codex-native",
+        "codex-elicitation-request",
+        {
+            "id": 3,
+            "method": "mcpServer/elicitation/request",
+            "params": {"mode": "form", "message": "Which one?", "requestedSchema": {}},
+        },
+        {"action": "decline", "content": None, "_meta": None},
+        "question",
+    ),
+}
+
+
+@pytest.mark.parametrize("ask", _TERMINAL_ASKS)
+@pytest.mark.parametrize(
+    "case",
+    ["unwatched", "person-leaves", "watched", "flag-off", "by-hand"],
+)
+async def test_a_terminals_own_question_does_not_wait_for_nobody(
+    policy_client: httpx.AsyncClient,
+    policy_app: FastAPI,
+    monkeypatch: pytest.MonkeyPatch,
+    ask: str,
+    case: str,
+) -> None:
+    from omnigent.runtime import get_conversation_store, session_stream
+
+    harness, route, question, refusal, tool = _TERMINAL_ASKS[ask]
+    flags = resolve_feature_flags(
+        {"OMNIGENT_FEATURES": "" if case == "flag-off" else "unattended_sessions"}
+    )
+    policy_app.state.feature_flags = flags
+    monkeypatch.setattr("omnigent.server.feature_flags._serving_feature_flags", lambda: flags)
+    monkeypatch.setattr(unattended, "UNWATCHED_CARD_SECONDS", 0.3)
+    monkeypatch.setattr(unattended, "_WATCH_INTERVAL_SECONDS", 0.02)
+    interrupt = AsyncMock()
+    monkeypatch.setattr(routes_hooks, "_forward_session_change_to_runner", interrupt)
+    published: list[dict[str, Any]] = []
+    publish = session_stream.publish
+    monkeypatch.setattr(
+        session_stream,
+        "publish",
+        lambda session_id, event: (published.append(event), publish(session_id, event))[1],
+    )
+    agent = await create_test_agent(
+        policy_client, executor={"type": "omnigent", "config": {"harness": harness}}
+    )
+    created = await policy_client.post("/v1/sessions", json={"agent_id": agent["id"]})
+    session_id = created.raise_for_status().json()["id"]
+    if case != "by-hand":
+        get_conversation_store().update_scheduled_run_label(session_id, "run_1", action="begin")
+    watching = {session_id: [PERSON]} if case in ("person-leaves", "watched") else {}
+    monkeypatch.setattr(unattended, "_person_streams", watching)
+
+    asked = asyncio.create_task(
+        policy_client.post(f"/v1/sessions/{session_id}/hooks/{route}", json=question)
+    )
+    refused = case in ("unwatched", "person-leaves")
+    if case != "unwatched":
+        async with asyncio.timeout(20):
+            while not orchestration._harness_parked_elicitations:
+                await asyncio.sleep(0.02)
+    if case == "person-leaves":
+        watching.clear()
+    elif not refused:
+        await asyncio.sleep(0.6)  # custom-lint: disable=sleep-then-assert -- outlast the limit
+        assert not asked.done()
+        (elicitation_id,) = orchestration._harness_parked_elicitations
+        resolved = await policy_client.post(
+            f"/v1/sessions/{session_id}/events",
+            json={
+                "type": "approval",
+                "data": {"elicitation_id": elicitation_id, "action": "cancel"},
+            },
+        )
+        assert resolved.status_code == 202, resolved.text
+    answer = (await asyncio.wait_for(asked, timeout=20)).raise_for_status().json()
+
+    interrupt.assert_not_awaited()
+    denied = [event for event in published if event["type"] == "response.policy_denied"]
+    if refused:
+        assert answer == refusal
+        assert [(event["tool"], event["reason"]) for event in denied] == [
+            (tool, f"{tool} (question, scheduled run): {_NOBODY}")
+        ]
+    else:
+        # A person's own answer stays theirs: no reason of the server's, no banner.
+        assert denied == []
+        assert _NOBODY not in json.dumps(answer)
+        if ask == "codex-call":
+            assert answer == {"decision": "cancel"}
+    cards = [event for event in published if event["type"] == "response.elicitation_request"]
+    assert bool(cards) is (case != "unwatched")
+
+
+async def test_a_policys_own_question_is_never_answered_as_the_terminals(
+    policy_app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from omnigent.server.schemas import ElicitationRequestParams
+
+    policy_app.state.feature_flags = resolve_feature_flags(
+        {"OMNIGENT_FEATURES": "unattended_sessions"}
+    )
+    looked_up = Mock(side_effect=AssertionError("the policy's card has its own rule"))
+    monkeypatch.setattr("omnigent.runtime.get_conversation_store", looked_up)
+    original = AsyncMock(return_value="the card's answer")
+    params = ElicitationRequestParams(
+        mode="form", message="Go on?", phase="tool_call", policy_name="claude_native_guard"
+    )
+
+    answer = await unattended._bound_own_card(original, None)(
+        Mock(app=policy_app), session_id="conv_1", params=params
+    )
+
+    assert answer == "the card's answer"
 
 
 @pytest.mark.parametrize("stays", [True, False])

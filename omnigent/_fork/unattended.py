@@ -834,8 +834,29 @@ class _UnattendedDisposition:
 register_ask_disposition(_UnattendedDisposition())
 
 
-# What a refused question says where no policy gave a reason, as for a policy without one.
-_NO_REASON = "Approval required"
+# What a refused question says: no policy blocked it, and no approval would help.
+_NOBODY_WATCHES = "Nobody is watching this session, so the question was answered no."
+
+
+def _publish_refused_question(session_id: str, params: Mapping[str, Any], mode: str) -> None:
+    from omnigent.server.routes._sessions.helpers import session_stream
+
+    preview = str(params.get("content_preview") or "")
+    # Codex's preview is its request as JSON, which names no tool.
+    tool = "" if preview.startswith("{") else preview.partition("(")[0]
+    tool = tool or "question"
+    session_stream.publish(
+        session_id,
+        {
+            "type": "response.policy_denied",
+            "conversation_id": session_id,
+            "phase": params.get("phase") or "tool_call",
+            "tool": tool,
+            "kind": "question",
+            "mode": mode,
+            "reason": f"{tool} (question, {mode}): {_NOBODY_WATCHES}",
+        },
+    )
 
 
 def _serving_flag_on() -> bool:
@@ -883,7 +904,6 @@ async def refuse_unwatched_question(
 
     async def answer() -> None:
         from omnigent.server.routes._sessions.common import get_server_runner_router
-        from omnigent.server.routes._sessions.helpers import session_stream
         from omnigent.server.routes._sessions.orchestration import _resolve_elicitation
 
         def is_open() -> bool:
@@ -895,26 +915,12 @@ async def refuse_unwatched_question(
                 return
         elif registers_later:
             await asyncio.sleep(_WATCH_INTERVAL_SECONDS)
-        params = event.get("params") or {}
-        tool = str(params.get("content_preview") or "").partition("(")[0] or "question"
-        phase = params.get("phase") or "tool_call"
-        session_stream.publish(
-            session_id,
-            {
-                "type": "response.policy_denied",
-                "conversation_id": session_id,
-                "phase": phase,
-                "tool": tool,
-                "kind": "question",
-                "mode": mode,
-                "reason": f"{tool} (question, {mode}): {_NO_REASON}",
-            },
-        )
+        _publish_refused_question(session_id, event.get("params") or {}, mode)
         # "cancel", not "decline": a declined card also interrupts the turn.
         verdict = {
             "elicitation_id": elicitation_id,
             "action": "cancel",
-            "content": {"unattended_rejection": _NO_REASON},
+            "content": {"unattended_rejection": _NOBODY_WATCHES},
         }
         router = get_server_runner_router()
         await _resolve_elicitation(session_id, verdict, router, conversation_store)
@@ -950,10 +956,11 @@ register(
 )
 
 
-def _bound_copilot_card(original: Callable[..., Any], _module: object) -> Callable[..., Any]:
-    """End native Copilot's own questions, which no policy asked, when nobody can answer them.
+def _bound_own_card(original: Callable[..., Any], _module: object) -> Callable[..., Any]:
+    """End a terminal's own questions, which no policy asked, when nobody can answer them.
 
-    Its hook refuses the call after an empty answer and says so to the agent.
+    Copilot's hook refuses the call after an empty answer and says so to the agent. Claude and
+    Codex would ask in their terminal then, so they get a "no".
     """
 
     @functools.wraps(original)
@@ -962,9 +969,15 @@ def _bound_copilot_card(original: Callable[..., Any], _module: object) -> Callab
 
         from omnigent.runtime import get_conversation_store
         from omnigent.server.feature_flags import Feature, FeatureFlags
+        from omnigent.server.schemas import ElicitationResult
 
         card = functools.partial(original, request, session_id=session_id, params=params, **kwargs)
-        if not (params.policy_name or "").startswith("copilot_native_"):
+        asker = params.policy_name or ""
+        # A policy's name is free text, but only a policy's card has one of these phases.
+        answers_no = asker.startswith(("claude_native_", "codex_native_")) and (
+            params.phase not in ("tool_call", "request")
+        )
+        if not answers_no and not asker.startswith("copilot_native_"):
             return await card()
         flags = getattr(request.app.state, "feature_flags", FeatureFlags())
         if not flags.enabled(Feature.UNATTENDED_SESSIONS):
@@ -972,12 +985,19 @@ def _bound_copilot_card(original: Callable[..., Any], _module: object) -> Callab
         session = await asyncio.to_thread(get_conversation_store().get_conversation, session_id)
         if session is None:
             return await card()
-        automatic = await asyncio.to_thread(_automatic_mode, session) is not None
-        if automatic and not await asyncio.to_thread(_is_watched, session_id):
-            return None
-        bound = gate_wait(session.labels)
-        deadline = None if bound is None else asyncio.get_running_loop().time() + bound
-        return await _while_answerable(card(), session_id, deadline, automatic, None)
+        mode = await asyncio.to_thread(_automatic_mode, session)
+        # Claude tells its agent the feedback; the mark is for the answer to Codex.
+        no = {"unattended_rejection": _NOBODY_WATCHES, "feedback": _NOBODY_WATCHES}
+        refusal = ElicitationResult(action="cancel", content=no) if answers_no else None
+        if mode and not await asyncio.to_thread(_is_watched, session_id):
+            answer = refusal
+        else:
+            bound = gate_wait(session.labels)
+            deadline = None if bound is None else asyncio.get_running_loop().time() + bound
+            answer = await _while_answerable(card(), session_id, deadline, bool(mode), refusal)
+        if mode and refusal and answer is refusal:
+            _publish_refused_question(session_id, params.model_dump(), mode)
+        return answer
 
     return wait
 
@@ -986,8 +1006,31 @@ register(
     Patch(
         "omnigent.server.routes._sessions.orchestration",
         "_publish_and_wait_for_harness_elicitation",
-        _bound_copilot_card,
+        _bound_own_card,
         "9a3060d81127fa51",
-        "native Copilot's own question does not wait for a person who is not there",
+        "a terminal's own question does not wait for a person who is not there",
+    )
+)
+
+
+def _codex_goes_on(original: Callable[..., Any], _module: object) -> Callable[..., Any]:
+    """Send Codex that "no" as "decline": after "cancel" it also ends the turn."""
+
+    @functools.wraps(original)
+    def build_response(self: Any, result: Any) -> Any:
+        if result.action == "cancel" and "unattended_rejection" in (result.content or {}):
+            result = result.model_copy(update={"action": "decline"})
+        return original(self, result)
+
+    return build_response
+
+
+register(
+    Patch(
+        "omnigent.server.routes._codex_elicitation",
+        "CodexElicitationRequest.build_response",
+        _codex_goes_on,
+        "76c8f555ccd140d7",
+        "a Codex turn goes on after its question was refused in an unwatched session",
     )
 )
