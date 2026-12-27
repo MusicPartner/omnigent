@@ -7618,3 +7618,14 @@ def _newer_claude_code_expectations(
 ) -> None:
     if adapt := _NEWER_CLAUDE_CODE.get(_base_nodeid(request)):
         adapt(request, monkeypatch)
+
+
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    MarkerEntry(
+        f"{_COPILOT_EXECUTOR}test_session_restart_on_tools_change",
+        "skip",
+        "a changed tool set resumes the session, which keeps the conversation "
+        "(test_copilot_executor_fork.py)",
+    ),
+)

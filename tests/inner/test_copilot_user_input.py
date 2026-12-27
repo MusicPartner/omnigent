@@ -97,6 +97,40 @@ async def test_a_question_the_form_cannot_show_tells_the_model_to_ask_in_chat(
     assert seen == []
 
 
+@pytest.mark.parametrize(
+    ("result", "answer"),
+    [
+        ({"action": "accept", "content": {"Free text?": "do it"}}, "do it"),
+        ({"action": "decline"}, "dismissed the question"),
+        ({"action": "cancel"}, "normal chat message"),
+        ({"action": "accept"}, "normal chat message"),
+    ],
+    ids=["typed", "dismissed", "no-turn", "client-without-the-form"],
+)
+async def test_a_question_without_choices_gets_a_text_card(
+    result: dict[str, Any], answer: str
+) -> None:
+    seen: list[ElicitationRequestParams] = []
+
+    async def form(elicitation_id: str, params: ElicitationRequestParams) -> ElicitationResult:
+        seen.append(params)
+        return ElicitationResult(**result)
+
+    executor, choices_form = _executor({"answers": {}})
+    executor._form_elicitation_handler = form
+
+    response = await executor._sdk.on_user_input_request(
+        {"question": "Free text?", "choices": []}, _INVOCATION
+    )
+
+    assert answer in str(response["answer"])
+    assert choices_form == []
+    (params,) = seen
+    assert params.phase == "pre_tool_use"
+    (question,) = params.model_dump()["ask_user_question"]["questions"]
+    assert question["question"] == "Free text?" and question["options"] == []
+
+
 async def test_without_a_bridge_the_model_is_told_to_ask_in_chat() -> None:
     executor, _ = _executor(None)
 

@@ -9,7 +9,12 @@ import pytest
 
 from omnigent._fork.copilot_sdk import complete_child
 from omnigent.inner.copilot_executor import CopilotExecutor
-from omnigent.inner.executor import SubAgentCompleted, SubAgentStarted, TurnComplete
+from omnigent.inner.executor import (
+    SubAgentCompleted,
+    SubAgentStarted,
+    SubAgentToolCall,
+    TurnComplete,
+)
 from tests.harnesses.claude_native.forwarder.test_subagent_delivery import (
     _subagent_assistant_record,
 )
@@ -283,6 +288,14 @@ async def test_copilot_child_usage(monkeypatch: pytest.MonkeyPatch) -> None:
                     inputTokens=10,
                     outputTokens=2,
                 ),
+                _ev(
+                    "TOOL_EXECUTION_START",
+                    agentId="worker",
+                    toolCallId="child-call",
+                    toolName="view",
+                    arguments={"path": "a.py"},
+                ),
+                _ev("ASSISTANT_MESSAGE", agentId="worker", content="found it"),
                 _ev("SUBAGENT_COMPLETED", agentId="worker", toolCallId="call"),
                 _ev("ASSISTANT_USAGE", model="parent", inputTokens=1),
                 _ev("ASSISTANT_MESSAGE_DELTA", deltaContent="done"),
@@ -295,7 +308,14 @@ async def test_copilot_child_usage(monkeypatch: pytest.MonkeyPatch) -> None:
     finally:
         await executor.close()
     assert SubAgentStarted(child_key="call", title="Worker") in events
+    assert (
+        SubAgentToolCall(
+            child_key="call", call_id="child-call", name="view", args={"path": "a.py"}
+        )
+        in events
+    )
     child = next(event for event in events if isinstance(event, SubAgentCompleted))
+    assert child.summary == "found it"
     parent = next(event for event in events if isinstance(event, TurnComplete))
     assert parent.usage and parent.usage["total_tokens"] == 1
     from unittest.mock import Mock

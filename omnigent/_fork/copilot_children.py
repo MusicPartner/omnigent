@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from omnigent.inner.executor import SubAgentCompleted, SubAgentStarted
+from omnigent.inner.executor import SubAgentCompleted, SubAgentStarted, SubAgentToolCall
 from omnigent.server.schemas import SubagentCompletedEvent
 
 
@@ -41,9 +41,9 @@ class ChildEvents:
         event: object,
         kind: str,
         data: dict[str, Any],  # type: ignore[explicit-any]
-    ) -> SubAgentStarted | Child | None:
-        """The start or completion an owned *event* reports; ``None`` for one only counted."""
-        from omnigent.inner.copilot_executor import _accumulate_usage
+    ) -> SubAgentStarted | SubAgentToolCall | Child | None:
+        """What an owned *event* adds to the child's row; ``None`` for one only counted."""
+        from omnigent.inner.copilot_executor import _accumulate_usage, _coerce_args
 
         agent_id = getattr(event, "agent_id", None)
         if kind.endswith("SUBAGENT_STARTED"):
@@ -58,9 +58,19 @@ class ChildEvents:
             child = self._running.pop(agent_id or data["toolCallId"], None)
             if child is not None:
                 child.ok = not (kind.endswith("SUBAGENT_FAILED") or data.get("cancelled"))
-                child.summary = data.get("error", "")
+                child.summary = data.get("error") or child.summary
                 child.model = data.get("firstDispatchedModel") or data.get("model") or child.model
             return child
+        if agent_id and kind.endswith("TOOL_EXECUTION_START") and data.get("toolCallId"):
+            return SubAgentToolCall(
+                child_key=self._running[agent_id].child_key,
+                call_id=str(data["toolCallId"]),
+                name=str(data.get("toolName") or "tool"),
+                args=_coerce_args(data.get("arguments")),
+            )
+        if agent_id and kind.endswith("ASSISTANT_MESSAGE") and data.get("content"):
+            # The child's last message is its answer.
+            self._running[agent_id].summary = str(data["content"])
         if agent_id and kind.endswith(("ASSISTANT_USAGE", "SUBAGENT_CONFIGURED")):
             child = self._running[agent_id]
             child.model = data.get("model") or child.model

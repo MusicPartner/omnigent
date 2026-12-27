@@ -91,6 +91,29 @@ async def test_send_user_image_as_inline_attachment(
         assert received == [("sdk-session-1", image), ("sdk-session-1", None)]
 
 
+async def test_a_changed_tool_set_keeps_the_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The browser tools come and go with the web viewer; the conversation must stay."""
+    answers = [[_ev("ASSISTANT_MESSAGE", content=text)] for text in ("one", "two", "three")]
+    state = _install_fake_copilot(monkeypatch, answers)
+    shell = {"name": "sys_os_shell", "description": "", "parameters": {"type": "object"}}
+    browser = {**shell, "name": "browser_click"}
+    executor = CopilotExecutor(github_token="fixture-token")
+    try:
+        for tools, text in (([shell], "first"), ([shell, browser], "second"), ([], "third")):
+            _ = [event async for event in executor.run_turn([_user(text)], tools, "SYS")]
+    finally:
+        await executor.close()
+
+    assert len(state["create_kwargs"]) == 1
+    assert state["sent"] == ["first", "second", "third"]
+    resumed = [
+        [tool.name for tool in options["tools"]["definitions"]]
+        for _, options in state["resume_calls"]
+    ]
+    # An empty list removes the old tools.
+    assert resumed == [["sys_os_shell", "browser_click"], []]
+
+
 async def test_attached_files_reach_the_prompt(monkeypatch: pytest.MonkeyPatch) -> None:
     state = _install_fake_copilot(monkeypatch, [[_ev("ASSISTANT_MESSAGE", content="done")]])
     message = _user("")
@@ -102,10 +125,15 @@ async def test_attached_files_reach_the_prompt(monkeypatch: pytest.MonkeyPatch) 
             "filename": "b.pdf",
             "file_data": "data:application/pdf;base64,QQ==",
         },
+        {
+            "type": "input_file",
+            "filename": "c.json",
+            "file_data": "data:application/json;base64,e30=",
+        },
     ]
     expected = (
         "Read these.\n--- attached file: a.csv ---\na,b\n--- end of a.csv ---\n"
-        "[attached file: b.pdf]"
+        "[attached file: b.pdf]\n--- attached file: c.json ---\n{}\n--- end of c.json ---"
     )
     executor = CopilotExecutor(github_token="fixture-token")
     try:
