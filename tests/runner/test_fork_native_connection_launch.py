@@ -123,6 +123,11 @@ class Launched:
     """The process does not see the person's own login files."""
     argv: tuple[str, ...] = ()
     settings: dict[str, Any] = field(default_factory=dict)
+    """The ``env`` of the session's own settings file."""
+    process: dict[str, str | None] = field(default_factory=dict)
+    """Everything the launch sets for the process, over the host's own login."""
+    file: dict[str, Any] = field(default_factory=dict)
+    """The session's own settings file."""
 
 
 @pytest.fixture
@@ -137,6 +142,7 @@ def runner_host(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     monkeypatch.setattr("omnigent.inference_config.load_runtime_inference_config", dict)
     monkeypatch.setattr("omnigent.config.load_effective_config", dict)
     monkeypatch.setenv("OMNIGENT_RUNNER_WORKSPACE", str(workspace))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "person"))
     monkeypatch.delenv("DATABRICKS_CONFIG_PROFILE", raising=False)
     monkeypatch.setattr(
         project_connection_native,
@@ -234,7 +240,9 @@ async def _start_claude(case: Case, monkeypatch: pytest.MonkeyPatch, workspace: 
     launched.isolated = "CLAUDE_CONFIG_DIR" in child
     launched.argv = tuple(spec.args)
     settings = Path(spec.args[spec.args.index("--settings") + 1])
-    launched.settings = json.loads(settings.read_text(encoding="utf-8")).get("env") or {}
+    launched.process = child
+    launched.file = json.loads(settings.read_text(encoding="utf-8"))
+    launched.settings = launched.file.get("env") or {}
     return launched
 
 

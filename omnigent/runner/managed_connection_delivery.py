@@ -57,6 +57,7 @@ from omnigent.gateway_models import (
     wire_api_for,
 )
 from omnigent.host.identity_env import HOST_ID_ENV_VAR, HOST_TOKEN_ENV_VAR
+from omnigent.inner.sdk_connection_handoff import CLAUDE_SUBAGENT_MODEL_ENV
 from omnigent.models.claude_model_vocabulary import ALIAS_MODEL_ENV_VARS
 from omnigent.project_connections import (
     CLAUDE_PROVIDER_SWITCHES,
@@ -397,6 +398,47 @@ NETWORK_REDIRECT_ENV = (
 )
 
 
+#: The network variables a host-managed Claude Code takes from no settings file. Those that turn
+#: certificate checks off are left out: the connection's key travels over these requests.
+_CLAUDE_NETWORK_ENV = (
+    *NETWORK_REDIRECT_ENV,
+    "SSL_CERT_DIR",
+    "CURL_CA_BUNDLE",
+    "GIT_SSL_CAINFO",
+    "PIP_CERT",
+    "CARGO_HTTP_CAINFO",
+    "CLAUDE_CODE_CERT_STORE",
+    "CLAUDE_CODE_CLIENT_CERT",
+    "CLAUDE_CODE_CLIENT_KEY",
+    "CLAUDE_CODE_CLIENT_KEY_PASSPHRASE",
+    "CLAUDE_CODE_PROXY_RESOLVES_HOSTS",
+)
+
+
+def person_claude_env(connection: DeliveredConnection) -> dict[str, str]:
+    """The network variables and sub-agent model of the person's own Claude settings.
+
+    Never the project's: a repository must not name a proxy or a certificate. A name is given
+    in every spelling the session knows, so that none of them keeps the host's value. The
+    model is left out when the connection does not offer it.
+
+    :param connection: The fetched connection.
+    """
+    from omnigent.onboarding.ambient import read_claude_user_settings_with_sources
+
+    env = (read_claude_user_settings_with_sources()[0] or {}).get("env")
+    given = {
+        str(name).upper(): value
+        for name, value in (env.items() if isinstance(env, dict) else ())
+        if isinstance(value, str)
+    }
+    carried = {name: given[name.upper()] for name in _CLAUDE_NETWORK_ENV if name.upper() in given}
+    model = offered_claude_name(
+        models_for_family(connection.models, "claude"), given.get(CLAUDE_SUBAGENT_MODEL_ENV)
+    )
+    return {**carried, CLAUDE_SUBAGENT_MODEL_ENV: model} if model else carried
+
+
 def host_network_env(environ: Mapping[str, str] | None = None) -> dict[str, str]:
     """The proxy and CA variables as the host process set them; empty means unset.
 
@@ -417,17 +459,20 @@ def claude_settings_env(connection: DeliveredConnection) -> dict[str, str]:
     or provider. The inference key itself stays in the process environment. The
     custom headers are pinned too (empty when none), so a settings file cannot add
     or replace one; a subscription connection's passthrough key, which only names
-    the person, is in them and so in the session's private settings file.
+    the person, is in them and so in the session's private settings file. A proxy or CA in
+    the person's own settings is pinned over the host's, as Claude Code itself orders them.
 
     :param connection: The fetched connection.
     """
     env = claude_env(connection)
     env.pop("ANTHROPIC_AUTH_TOKEN", None)
+    network = host_network_env()
+    network |= {k: v for k, v in person_claude_env(connection).items() if k in network}
     return {
         **env,
         # Claude Code reads "0" as off; empty headers add none.
         **dict.fromkeys(CLAUDE_PROVIDER_SWITCHES, "0"),
-        **host_network_env(),
+        **network,
         "ANTHROPIC_CUSTOM_HEADERS": claude_custom_headers(connection),
     }
 

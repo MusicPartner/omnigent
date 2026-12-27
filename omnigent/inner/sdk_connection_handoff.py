@@ -140,6 +140,8 @@ def _apply(environ: MutableMapping[str, str], handoff: SdkConnectionHandoff) -> 
 #: It also ignores the person's own login, so a connection on that login cannot use it.
 CLAUDE_PROVIDER_MANAGED_ENV = "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST"
 
+CLAUDE_SUBAGENT_MODEL_ENV = "CLAUDE_CODE_SUBAGENT_MODEL"
+
 # Claude settings env of the routed session; empty when the session is not routed.
 _pinned_settings_env: dict[str, str] = {}
 
@@ -204,6 +206,9 @@ def wrap_claude_user_settings(original: Callable[..., Any]) -> Callable[..., Any
         }
         if "ANTHROPIC_AUTH_TOKEN" in _pinned_settings_env:
             dropped.discard("CLAUDE_CODE_OAUTH_TOKEN")  # the own login that the connection uses
+        else:
+            # The handoff has the model when it is offered; the key needs its certificate checks.
+            dropped |= {CLAUDE_SUBAGENT_MODEL_ENV, "NODE_TLS_REJECT_UNAUTHORIZED"}
         # Windows takes a name in any letter case.
         kept = {name: value for name, value in env.items() if name.upper() not in dropped}
         return kept, sources, False

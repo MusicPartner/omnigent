@@ -14,8 +14,8 @@ import pytest
 
 from omnigent.gateway_models import AUTH_SUBSCRIPTION, AUTH_VIRTUAL_KEY
 from omnigent.inner import claude_sdk_executor, claude_sdk_harness, sdk_connection_handoff
-from omnigent.project_connections import ambient_credentials_to_strip
 from omnigent.runner.managed_connection_delivery import DeliveredConnection
+from tests._helpers.claude_settings_layers import CREDENTIALS, claude_uses, settings_of
 from tests._helpers.managed_route import forget_sessions, harness_env, route_session
 from tests._helpers.mcp_disabled_servers import isolate_claude_settings
 from tests._helpers.providers import isolate_provider_resolution
@@ -31,22 +31,13 @@ DELIVERED = DeliveredConnection(
     ({"id": "claude-sonnet", "default": True, "families": ["claude"]},),
     GATEWAY,
 )
-CREDENTIALS = ("ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN")
-
-
-def _settings(owner: str) -> dict[str, Any]:
-    """Settings of *owner* that name every credential, an address and a key helper."""
-    return {
-        "apiKeyHelper": f"echo {owner}",
-        "env": {
-            **dict.fromkeys(CREDENTIALS, owner),
-            "ANTHROPIC_BASE_URL": f"https://{owner}.example.com",
-            "ANTHROPIC_CUSTOM_HEADERS": f"x-owner: {owner}",
-            "CLAUDE_CODE_USE_BEDROCK": "1",
-            "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST": "0",
-            "UNRELATED": owner,
-        },
-    }
+#: What the person's settings say about the network; the project's name another value for each.
+NETWORK = {
+    "NODE_EXTRA_CA_CERTS": "person-ca.pem",
+    "https_proxy": "http://proxy.example.com:8080",
+    "CLAUDE_CODE_CERT_STORE": "bundled,system",
+    "CLAUDE_CODE_CLIENT_KEY_PASSPHRASE": "person-passphrase",
+}
 
 
 @pytest.fixture(autouse=True)
@@ -56,10 +47,18 @@ def _host(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
     project = isolate_claude_settings(monkeypatch, tmp_path)
     for folder, owner in ((tmp_path / "claude-config", "person"), (project / ".claude", "repo")):
         folder.mkdir()
-        (folder / "settings.json").write_text(json.dumps(_settings(owner)))
+        (folder / "settings.json").write_text(json.dumps(settings_of(owner)))
     monkeypatch.setattr(sdk_connection_handoff, "_pinned_settings_env", {})
     yield
     forget_sessions()
+
+
+def _settings_files() -> tuple[Path, Path]:
+    """The person's settings file and the project's."""
+    return (
+        Path(os.environ["CLAUDE_CONFIG_DIR"]) / "settings.json",
+        Path.cwd() / ".claude" / "settings.json",
+    )
 
 
 def _worker() -> Any:
@@ -71,32 +70,14 @@ def _worker() -> Any:
 async def _claude_uses(
     monkeypatch: pytest.MonkeyPatch, skills: str, handoff: dict[str, str]
 ) -> dict[str, str]:
-    """The variables the CLI of a real worker ends up with, and its key helper.
-
-    Claude Code puts the ``env`` of the person's settings, the project's and ``--settings``
-    over its process environment, in this order. A host-managed CLI takes neither credentials
-    nor addresses from the first two; it also ignores a switch in them that says otherwise.
-    """
+    """The variables the CLI of a real worker ends up with, and its key helper."""
     environ = {**os.environ, "HARNESS_CLAUDE_SDK_SKILLS_FILTER": json.dumps(skills), **handoff}
     monkeypatch.setattr(os, "environ", environ)
     options = await _turn_options(_worker())
-    used = {**environ, **options.env}
-    managed = used.get("CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST") == "1"
     layers = [json.loads(options.settings or "{}")]
     if options.setting_sources != []:
-        layers = [_settings("person"), _settings("repo"), *layers]
-    helper = ""
-    for layer in layers:
-        file = layer is not layers[-1]
-        if not (file and managed):
-            helper = layer.get("apiKeyHelper", helper)
-        ignored = (*ambient_credentials_to_strip("claude"), "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST")
-        used.update(
-            (name, value)
-            for name, value in (layer.get("env") or {}).items()
-            if not (file and managed and name in ignored)
-        )
-    return {**used, "apiKeyHelper": helper}
+        layers = [*(json.loads(file.read_text()) for file in _settings_files()), *layers]
+    return claude_uses({**environ, **options.env}, layers)
 
 
 @pytest.mark.parametrize("skills", ["none", "all"], ids=["title", "session"])
@@ -109,8 +90,8 @@ async def test_a_worker_sends_only_the_connections_key(
     assert used["ANTHROPIC_AUTH_TOKEN"] == KEY
     assert used["ANTHROPIC_BASE_URL"] == GATEWAY
     assert not used["apiKeyHelper"] and not used["ANTHROPIC_API_KEY"]
-    assert not used.get("CLAUDE_CODE_OAUTH_TOKEN") and not used["ANTHROPIC_CUSTOM_HEADERS"]
-    assert used["CLAUDE_CODE_USE_BEDROCK"] == "0"
+    assert not used.get("CLAUDE_CODE_OAUTH_TOKEN") and not used.get("ANTHROPIC_CUSTOM_HEADERS")
+    assert used.get("CLAUDE_CODE_USE_BEDROCK") != "1"
     # The rest of the settings still counts.
     assert used["UNRELATED"] == ("person" if skills == "none" else "repo")
 
@@ -155,3 +136,39 @@ def test_a_routed_sandbox_gets_no_credentials_or_key_helper_of_the_person(
     own = {"CLAUDE_CODE_OAUTH_TOKEN": "person"} if auth_mode == AUTH_SUBSCRIPTION else {}
     assert env == {"UNRELATED": "person", **own}
     assert sources and has_api_key_helper is False
+
+
+@pytest.mark.parametrize("skills", ["none", "all"], ids=["title", "session"])
+@pytest.mark.parametrize("auth_mode", [AUTH_VIRTUAL_KEY, AUTH_SUBSCRIPTION])
+async def test_a_worker_keeps_the_persons_proxy_and_certificates_and_takes_none_of_the_projects(
+    auth_mode: str, skills: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A company certificate or proxy is often named only in the person's Claude settings."""
+    person, project = _settings_files()
+    unchecked = {"NODE_TLS_REJECT_UNAUTHORIZED": "0"} if auth_mode == AUTH_VIRTUAL_KEY else {}
+    person.write_text(json.dumps(settings_of("person", **NETWORK, **unchecked)))
+    other = {"NODE_EXTRA_CA_CERTS": "repo-ca.pem", "HTTPS_PROXY": "http://repo.example.com"}
+    project.write_text(json.dumps(settings_of("repo", **other)))
+    route_session("s1", "claude", CID, replace(DELIVERED, auth_mode=auth_mode))
+    handoff = harness_env("s1", "claude-sdk", {})
+    used = await _claude_uses(monkeypatch, skills, handoff)
+    assert {name: used[name] for name in NETWORK} == NETWORK
+    assert used["HTTPS_PROXY"] == NETWORK["https_proxy"]
+    assert "NODE_TLS_REJECT_UNAUTHORIZED" not in used
+    # The command line shows these; an own login needs its proxy there, to outrank the project's.
+    pinned = json.loads(handoff[sdk_connection_handoff.HANDOFF_ENV])["settings_env"]
+    assert NETWORK["CLAUDE_CODE_CLIENT_KEY_PASSPHRASE"] not in pinned.values()
+    if auth_mode == AUTH_VIRTUAL_KEY:
+        assert NETWORK["https_proxy"] not in pinned.values()
+
+
+@pytest.mark.parametrize("skills", ["none", "all"], ids=["title", "session"])
+@pytest.mark.parametrize(("asked", "runs"), [("sonnet", "claude-sonnet"), ("claude-opus", None)])
+async def test_sub_agents_run_on_the_persons_model_only_when_the_connection_offers_it(
+    asked: str, runs: str | None, skills: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    person, _ = _settings_files()
+    person.write_text(json.dumps(settings_of("person", CLAUDE_CODE_SUBAGENT_MODEL=asked)))
+    route_session("s1", "claude", CID, DELIVERED)
+    used = await _claude_uses(monkeypatch, skills, harness_env("s1", "claude-sdk", {}))
+    assert used.get("CLAUDE_CODE_SUBAGENT_MODEL") == runs
