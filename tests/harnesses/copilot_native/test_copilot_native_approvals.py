@@ -869,6 +869,9 @@ def test_a_finished_plan_becomes_a_card(
     assert server.requests[-1][2]["content_preview"] == "- Schritt Å"
     assert accepted.called is (refusal is None)
     if refusal is None:
+        # Its own entry in the record of open calls does not hold the key back.
+        assert accepted.call_args.args[1] == plan["toolCallId"]
+    if refusal is None:
         # The first row of Copilot's menu, whatever the agent recommends.
         normal = {"actions": ["interactive"], "recommendedAction": "interactive"}
         assert output == {"modifiedArgs": {"summary": "- Schritt Å", **normal}}

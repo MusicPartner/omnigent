@@ -338,7 +338,7 @@ class CopilotHooks:
         if is_own and own not in _CHECKED_AGAIN and verdict.get("data") is None:
             self._checked.add(own, arguments)
         if is_plan:
-            self._leftovers.accept_plan(_events_file(payload))
+            self._leftovers.accept_plan(_events_file(payload), str(payload.get("toolCallId")))
             return {"modifiedArgs": interactive_plan(arguments)}
         # Not ``allow``: that would also silence the question Copilot asks by itself.
         return {}
