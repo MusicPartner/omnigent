@@ -37,8 +37,21 @@ export function FamilyList({
 }
 
 /** The MCP servers Omnigent passes an ACP harness, above its own; no other harness has any. */
-export function PassedMcpServers({ host, harness }: { host: Host; harness: string }) {
-  if (!harness.startsWith("acp:")) return null;
+export function PassedMcpServers({
+  host,
+  harness,
+  ownFailed,
+}: {
+  host: Host;
+  harness: string;
+  /** The harness's own list below could not be loaded either. */
+  ownFailed: boolean;
+}) {
+  const passes = harness.startsWith("acp:");
+  const { error } = useHarnessStartup(host.host_id, harness, passes);
+  // When both fail, the line below says it once for the tab; a 404 says something else.
+  const saidBelow = ownFailed && error && !(error instanceof ApiError && error.status === 404);
+  if (!passes || saidBelow) return null;
   return (
     <McpGroup title="MCP servers from Omnigent">
       <AcpMcpServers host={host} harness={harness} />

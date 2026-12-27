@@ -27,12 +27,16 @@ export function nativeCodingAgentForHarness(harness: string | null | undefined) 
   return harness === HARNESS ? undefined : upstreamAgentForHarness(harness);
 }
 
+/** The picker's model and effort page on a phone, where the menu's usual cap hid the efforts. */
+export const PHONE_PAGE_CLASS =
+  "max-h-[min(70vh,var(--radix-dropdown-menu-content-available-height))]";
+
 /** The line under the effort menu's title in a running session. */
 export function effortNote(kind: NativeModelPickerKind | null): ReactNode {
   return kind === "copilot"
     ? createElement(
         "div",
-        { className: "px-2 pb-1 text-xs text-muted-foreground" },
+        { className: "px-2 pb-1 text-xs whitespace-normal text-muted-foreground" },
         "Applies after you restart the session",
       )
     : undefined;

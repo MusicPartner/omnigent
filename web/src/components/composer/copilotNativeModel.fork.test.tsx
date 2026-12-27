@@ -55,6 +55,8 @@ vi.mock("@/hooks/useHosts", () => ({
     return { data: harness === "copilot-native" ? HOST_MODELS : undefined };
   },
 }));
+const viewport = vi.hoisted(() => ({ phone: false }));
+vi.mock("@/hooks/useIsMobileViewport", () => ({ useIsMobileViewport: () => viewport.phone }));
 // What `/v1/harnesses` declares; an older server declares nothing for native Copilot.
 const catalog = vi.hoisted(() => ({ effortFamilies: {} as Record<string, string> }));
 vi.mock("@/lib/agentLabels", async (importOriginal) => ({
@@ -82,6 +84,7 @@ let saved: Partial<Session>;
 
 beforeEach(() => {
   catalog.effortFamilies = { "copilot-native": "copilot-acp" };
+  viewport.phone = false;
   saved = { harness: "copilot-native", hostId: "host-1", codexModelOptions: HOST_MODELS };
   api.updateSession.mockImplementation(async (_id, change) => ({
     ...Object.assign(saved, change),
@@ -160,6 +163,16 @@ it("lists the host's models and offers the effort for the next start, never as c
   expect(chip()).toHaveTextContent("Large");
   expect(chip()).not.toHaveTextContent("High");
   expect(screen.queryByTestId("composer-agent-model-default")).toBeNull();
+});
+
+it.each([
+  ["the phone's settings page", true],
+  ["the desktop's menu", false],
+])("raises the height cap for %s: %s", (_name, phone) => {
+  viewport.phone = phone;
+  openModels({ llmModel: "model-large" });
+
+  expect(screen.getByTestId("composer-agent-menu").className.includes("70vh")).toBe(phone);
 });
 
 it("offers no effort where the server declares none for native Copilot", () => {
