@@ -14,18 +14,25 @@ other harnesses, only the guarded commands become text.
 from __future__ import annotations
 
 import json
+import logging
 import re
 import unicodedata
 import urllib.parse
-from collections.abc import Awaitable, Callable, Set
+from collections.abc import Awaitable, Callable, Iterable, Set
+from contextvars import ContextVar
 from functools import wraps
 from types import ModuleType
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
+from weakref import WeakKeyDictionary
 
 from omnigent._fork.patches import Patch, register
 
 if TYPE_CHECKING:
     import httpx
+
+    from omnigent.spec.types import SkillSpec
+
+_logger = logging.getLogger(__name__)
 
 _PREFIX = "[Message from an agent]\n"
 # The commands of a terminal that an agent may use, spelled exactly like this.
@@ -38,6 +45,12 @@ _HARMLESS = {
 }
 # Copilot corrects only a command without arguments.
 _NO_ARGUMENTS = " (no arguments)"
+# How the runner itself finds a session's skills, by its client of the server.
+_RUNNER_SKILLS: WeakKeyDictionary[
+    httpx.AsyncClient, Callable[[str], Awaitable[list[SkillSpec]]]
+] = WeakKeyDictionary()
+# What the tool call that is running has to tell its agent.
+_notes: ContextVar[list[str] | None] = ContextVar("subagent_text_notes", default=None)
 _TASK_WRITES = ("sys_scheduled_task_create", "sys_scheduled_task_update")
 # Commands, with their aliases, that act without a tool call. From the command lists of Claude
 # Code 2.1.358 and GitHub Copilot 1.0.129, and of Qwen Code and Kiro.
@@ -107,6 +120,8 @@ def for_terminal(message: str, harness: str | None, skills: Set[str]) -> str:
     typed = re.match(r"\s*/(\S+)\s*(\S?)", message)
     name, arguments = typed.groups() if typed else ("", "")
     harmless = _HARMLESS[harness] if harness else set.intersection(*_HARMLESS.values())
+    if name == "model" and re.search(r"\s[^\w\s]", message):
+        return _PREFIX + message  # Copilot's ``--repo`` and ``--local`` write a settings file.
     if name in harmless:
         return message
     # A skill file can be newer than the skills that the program has loaded. Its name must then
@@ -134,10 +149,36 @@ async def _session(client: httpx.AsyncClient, session_id: str) -> dict[str, obje
 
 
 async def _skills(client: httpx.AsyncClient, session_id: str) -> set[str]:
+    """The names of the session's skills, empty when no list could be read.
+
+    The server has no list for a sub-agent, which has no host and folder of its own there. The
+    runner knows its folder.
+    """
     listed = (await _read(client, "/v1/skills", session_id=session_id)).get("skills")
-    rows = listed if isinstance(listed, list) else []
-    names = (skill.get("name") for skill in rows if isinstance(skill, dict))
+    if isinstance(listed, list):
+        names: Iterable[object] = (row.get("name") for row in listed if isinstance(row, dict))
+    elif find := _RUNNER_SKILLS.get(client):
+        try:
+            names = [skill.name for skill in await find(session_id)]
+        except Exception:  # the message still goes, as text
+            _logger.warning("Could not list the skills of session %s", session_id, exc_info=True)
+            names = ()
+    else:
+        names = ()
     return {name for name in names if isinstance(name, str)}
+
+
+def _note(message: str, sent: str, skills: Set[str]) -> str | None:
+    """What the agent that wrote *message* has to know when its command became text."""
+    if not sent.startswith(_PREFIX) or not _may_be_command(message):
+        return None
+    why = (
+        "it is not a skill there, or not a command that an agent may use"
+        if skills or as_text(message) == sent
+        else "no skills were found there, or no list of them could be read"
+    )
+    command = _visible(message).split()[0][:80]
+    return f"`{command}` arrives as plain text and does not run: {why}."
 
 
 def _harness(session: dict[str, object]) -> str | None:
@@ -167,9 +208,51 @@ def _child_message(
             else block
             for block in content
         ]
-        return await original(server_client, session_id, content=blocks, created_by=created_by)
+        response = await original(server_client, session_id, content=blocks, created_by=created_by)
+        if (notes := _notes.get()) is not None and response.status_code < 400:
+            found = (_note(text, for_terminal(text, harness, skills), skills) for text in texts)
+            notes.extend(note for note in found if note)
+        return response
 
     return post
+
+
+def _with_note(result: str, note: str) -> str:
+    """The *result* of a tool with *note* in it, unless the tool failed."""
+    try:
+        handle = json.loads(result)
+    except ValueError:
+        return result
+    if not isinstance(handle, dict) or "error" in handle:
+        return result
+    return json.dumps({**handle, "note": note})
+
+
+def _tells_the_agent(
+    original: Callable[..., Awaitable[str]], _module: ModuleType
+) -> Callable[..., Awaitable[str]]:
+    @wraps(original)
+    async def execute(*args: object, **options: object) -> str:
+        notes: list[str] = []
+        token = _notes.set(notes)
+        try:
+            result = await original(*args, **options)
+        finally:
+            _notes.reset(token)
+        return _with_note(result, " ".join(notes)) if notes else result
+
+    return execute
+
+
+def _remember_runner_skills(
+    original: Callable[..., None], _module: ModuleType
+) -> Callable[..., None]:
+    @wraps(original)
+    def register_routes(app: object, **options: Any) -> None:
+        _RUNNER_SKILLS[options["server_client"]] = options["_resolve_session_skills"]
+        original(app, **options)
+
+    return register_routes
 
 
 def _task_prompt(
@@ -184,6 +267,7 @@ def _task_prompt(
         conversation_id: str | None = None,
         **options: object,
     ) -> str:
+        note = None
         if tool_name in _TASK_WRITES:
             from omnigent.server.scheduled.schedule import strip_trigger_header
 
@@ -202,33 +286,58 @@ def _task_prompt(
                         harness = _harness(own)
                     skills = await _skills(server_client, conversation_id)
                 safe = for_terminal(sent, harness, skills)
+                note = _note(sent, safe, skills)
                 if safe.startswith(_PREFIX):
                     arguments = json.dumps({**args, "prompt": _PREFIX + prompt})
                 elif safe != sent:
                     arguments = json.dumps({**args, "prompt": prompt.rstrip() + _NO_ARGUMENTS})
-        return await original(
+        result = await original(
             tool_name,
             arguments,
             server_client=server_client,
             conversation_id=conversation_id,
             **options,
         )
+        return _with_note(result, note) if note else result
 
     return execute
 
 
-for _attr, _factory, _fingerprint, _why in (
+for _module, _attr, _factory, _fingerprint, _why in (
     (
+        "omnigent.runner.tool_dispatch",
         "_post_child_message_event",
         _child_message,
         "689fba49d14738d8",
         "send a sub-agent a shell command or a command that changes its rights as text",
     ),
     (
+        "omnigent.runner.tool_dispatch",
+        "_execute_subagent_tool",
+        _tells_the_agent,
+        "11908e29fe630347",
+        "tell an agent when its command reached the sub-agent as text",
+    ),
+    (
+        "omnigent.runner.tool_dispatch",
+        "_execute_session_create",
+        _tells_the_agent,
+        "10c1718b5caac49f",
+        "tell an agent when its command reached the new session as text",
+    ),
+    (
+        "omnigent.runner.tool_dispatch",
         "_execute_scheduled_task_tool",
         _task_prompt,
         "97e09b01a27f96ff",
         "store such a command in an agent's scheduled prompt as text",
     ),
+    (
+        "omnigent.runner.app",
+        "register_model_option_routes",
+        _remember_runner_skills,
+        "46ce61e53bb1e696",
+        "find the skills of a sub-agent, for which the server has no list",
+    ),
 ):
-    register(Patch("omnigent.runner.tool_dispatch", _attr, _factory, _fingerprint, _why))
+    register(Patch(_module, _attr, _factory, _fingerprint, _why))
