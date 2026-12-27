@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -293,7 +294,8 @@ def _acp_env(executor: Any, inherited: dict[str, str]) -> dict[str, str]:
 
 
 def _acp(command: str, inherited: dict[str, str]) -> dict[str, str]:
-    return _acp_env(SimpleNamespace(_config=SimpleNamespace(command=command)), inherited)
+    config = SimpleNamespace(command=command)
+    return _acp_env(SimpleNamespace(_config=config, _argv=command.split()), inherited)
 
 
 @pytest.mark.parametrize(
@@ -320,8 +322,35 @@ def test_a_routed_copilot_cli_agent_gets_the_provider_environment(
     # A provider the user configured elsewhere cannot take precedence over the connection.
     assert "COPILOT_PROVIDER_BEARER_TOKEN" not in env
     assert "COPILOT_PROVIDERS_CONFIG" not in env
-    # Other ACP agents never see the connection.
-    assert _acp("other-agent acp", {"PATH": "/bin"}) == {"PATH": "/bin"}
+
+
+@pytest.mark.parametrize(
+    ("command", "refusal"),
+    [
+        ("other-agent acp", "does not start the Copilot CLI"),
+        ("./copilot --acp", "looked up in the workspace"),
+        ("tools/copilot --acp", "looked up in the workspace"),
+    ],
+)
+def test_a_routed_acp_agent_that_is_not_the_hosts_copilot_is_not_started(
+    monkeypatch: pytest.MonkeyPatch, command: str, refusal: str
+) -> None:
+    monkeypatch.delenv(PROVIDER_ENV, raising=False)
+    assert _acp(command, {"PATH": "/bin"}) == {"PATH": "/bin"}
+
+    for name, value in _handoff().items():
+        monkeypatch.setenv(name, value)
+    with pytest.raises(CopilotProviderError, match=refusal):
+        _acp(command, {"PATH": "/bin"})
+
+
+def test_a_routed_copilot_with_a_full_path_is_started(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    for name, value in _handoff().items():
+        monkeypatch.setenv(name, value)
+    program = (tmp_path / "copilot").as_posix()
+    assert _acp(f"{program} --acp", {})["COPILOT_PROVIDER_API_KEY"] == KEY
 
 
 def test_a_routed_copilot_cli_agent_drops_other_spellings_on_windows(
@@ -360,6 +389,7 @@ class _FakeCliExecutor:
         self._config = SimpleNamespace(
             command="copilot --acp", name="Copilot", model=None, default_model=None
         )
+        self._argv = ["copilot", "--acp"]
         self._proc: SimpleNamespace | None = None
         self._active_model: str | None = None
         self._mcp = self._Mcp()
@@ -471,7 +501,9 @@ def test_the_model_matches_the_connection_under_another_spelling() -> None:
     assert route_model(route, "gpt-9") == "gpt-9"
 
 
-@pytest.mark.parametrize("args", ["--cloud", "--resume=abc", "-s --config-dir /tmp/other"])
+@pytest.mark.parametrize(
+    "args", ["--cloud", "--resume=abc", "-s --config-dir /tmp/other", "--port=1", "--added-later"]
+)
 def test_a_routed_copilot_cli_agent_refuses_arguments_that_leave_the_connection(
     monkeypatch: pytest.MonkeyPatch, args: str
 ) -> None:

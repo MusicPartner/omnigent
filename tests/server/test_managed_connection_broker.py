@@ -108,6 +108,13 @@ async def test_refuses_a_session_of_another_harness_family(world: World) -> None
     assert await world.ask("alice", created.id, session) is None
 
 
+async def test_refuses_a_session_in_a_project_of_somebody_else(world: World) -> None:
+    """Sharing the project with the session's owner does not share its connection."""
+    shared = world.service.create({**BODY, "shared": True}, user_id="root", allow_shared=True)
+    session = world.session("bob", H1, world.project("alice", _binding(shared.id)))
+    assert await world.ask("bob", shared.id, session) is None
+
+
 async def test_refuses_a_session_without_a_project(world: World) -> None:
     created = world.service.create(BODY, user_id="alice", allow_shared=False)
     world.project("alice", _binding(created.id))
