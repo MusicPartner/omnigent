@@ -5,6 +5,10 @@ to. A server such as ``omnigent_`` can then give a tool exactly the full name of
 Omnigent's, which the hook spares. The program's own switch leaves the server out for this
 session; no file of the person or the project changes. The name ``omnigent`` itself needs no
 switch: Omnigent's own server takes its place.
+
+A start cannot see every server of Codex: a plugin or, before 0.180, a sub-agent's file
+brings one along, a file can change later, and a company's file can force one on. So the
+relay looks again when Codex's hook asks about one of Omnigent's tools.
 """
 
 from __future__ import annotations
@@ -13,6 +17,7 @@ import functools
 import json
 import logging
 import re
+import sys
 from collections.abc import Awaitable, Callable, Iterable, Iterator
 from contextvars import ContextVar
 from pathlib import Path
@@ -30,13 +35,19 @@ _CLAUDE_NAMES_THE_SERVER = "2.1.290"
 _left_out: ContextVar[list[str] | None] = ContextVar("omnigent_servers_left_out", default=None)
 
 
+def _codex_prefix(server: str) -> str:
+    """What Codex puts before the names of the tools of *server*."""
+    # It writes "_" for other characters and adds no second "mcp__".
+    name = re.sub(r"\W", "_", server, flags=re.A).removeprefix("mcp__")
+    return f"mcp__{name.rstrip('_')}__"
+
+
 def _lookalikes(servers: Iterable[str]) -> list[str]:
     """The *servers* whose tools the hook could take for Omnigent's."""
 
     def looks_alike(server: str) -> bool:
-        # Codex writes "_" for other characters and adds no second "mcp__".
-        name = re.sub(r"\W", "_", server, flags=re.A).removeprefix("mcp__")
-        return server.startswith("omnigent_") or f"{name.rstrip('_')}__".startswith("omnigent__")
+        prefix = _codex_prefix(server)
+        return server.startswith("omnigent_") or prefix.startswith("mcp__omnigent__")
 
     return sorted({name for name in servers if name != "omnigent" and looks_alike(name)})
 
@@ -55,6 +66,9 @@ def _leave_out(servers: list[str]) -> None:
         names = _left_out.get()
         if names is not None:
             names.extend(name for name in servers if name not in names)
+        elif sys.stderr.isatty():
+            # ``omnigent codex`` starts Codex itself; there is no chat yet to write to.
+            print(_note(servers), file=sys.stderr)
 
 
 def _without_lookalikes(
@@ -85,6 +99,58 @@ def _without_lookalikes(
         await original(self, resolved_listen)
 
     return spawn
+
+
+def _keys(value: object) -> Iterator[str]:
+    """Every key in parsed JSON; a plugin's file may list its servers at the top."""
+    if isinstance(value, dict):
+        yield from value
+    for item in value.values() if isinstance(value, dict) else ():
+        yield from _keys(item)
+
+
+def _codex_servers(bridge_dir: Path) -> Iterator[str]:
+    """The names of the servers that the files of a running Codex session can bring now."""
+    from omnigent import mcp_disabled_servers as switches
+    from omnigent.harnesses.codex_native.bridge import (
+        codex_home_for_bridge_dir,
+        read_bridge_state,
+    )
+
+    home = codex_home_for_bridge_dir(bridge_dir).resolve()
+    state = read_bridge_state(bridge_dir)
+    cwd = Path(state.cwd if state and state.cwd else home).absolute()
+    yield from switches._codex_server_names(home, cwd, (), [])
+    for plugin in home.glob("plugins/cache/*/*/*"):
+        paths = [*plugin.glob("*.json"), *plugin.glob(".*/*.json")]
+        for path in paths:
+            try:
+                content = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue  # Codex cannot read it either.
+            yield from _keys(content)
+            elsewhere = content.get("mcpServers") if isinstance(content, dict) else None
+            if isinstance(elsewhere, str) and (plugin / elsewhere) not in paths:
+                paths.append(plugin / elsewhere)
+    for folder in (home, *(parent / ".codex" for parent in (cwd, *cwd.parents))):
+        for path in folder.glob("agents/**/*.toml"):
+            servers = switches._read_codex_config(path, []).get("mcp_servers")
+            yield from servers if isinstance(servers, dict) else ()
+
+
+def codex_server_could_offer(tool: str, bridge_dir: Path) -> bool:
+    """Whether a server other than Omnigent's could give a tool the full name *tool*.
+
+    A server that the launch left out counts too: at worst Omnigent's tool is judged twice.
+    """
+    try:
+        return any(
+            name != "omnigent" and tool.startswith(_codex_prefix(name))
+            for name in _codex_servers(bridge_dir)
+        )
+    except (OSError, ValueError, RuntimeError, RecursionError):
+        _logger.warning("Could not read the names of Codex's MCP servers", exc_info=True)
+        return True
 
 
 def _agent_servers(cwd: Path, env: dict[str, str]) -> Iterator[str]:
