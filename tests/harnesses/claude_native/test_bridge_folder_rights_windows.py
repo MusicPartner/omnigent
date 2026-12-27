@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import subprocess
 from pathlib import Path
 
@@ -14,27 +15,29 @@ from omnigent.inner import windows_private_path
 pytestmark = pytest.mark.windows_only
 
 
-@pytest.fixture
-def shared(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+@pytest.fixture(params=["*S-1-1-0:(OI)(CI)F", "*S-1-5-11:(OI)(CI)M"], ids=["full", "modify"])
+def shared(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+) -> Path:
     """The folder ``omnigent-<id>`` in a TEMP that every account may write to."""
-    _grant_everyone(tmp_path)
+    # "modify" is a TEMP on a drive for data, whose rights do not include setting an owner.
+    subprocess.run(
+        ["icacls", str(tmp_path), "/inheritance:r", "/grant", request.param],
+        check=True,
+        capture_output=True,
+    )
     shared = tmp_path / bridge._BRIDGE_ROOT_PARENT.name
     monkeypatch.setattr(bridge, "_TRUSTED_PARENT", tmp_path)
     monkeypatch.setattr(bridge, "_BRIDGE_ROOT", shared / "claude-native")
     return shared
 
 
-def _grant_everyone(path: Path) -> None:
-    subprocess.run(
-        ["icacls", str(path), "/grant", "*S-1-1-0:(OI)(CI)F"], check=True, capture_output=True
-    )
-
-
-def _grants(path: Path) -> int:
-    """Count the "name:(rights)" entries; a private path has one, the user's own."""
-    return subprocess.run(
+def _rights(path: Path) -> list[str]:
+    """The rights of each account that has any, without the inheritance marks."""
+    listing = subprocess.run(
         ["icacls", str(path)], check=True, capture_output=True, text=True, errors="replace"
-    ).stdout.count(":(")
+    ).stdout
+    return re.findall(r":(?:\((?:OI|CI|I)\))*(\([A-Z,]+\))", listing)
 
 
 def _owned_by_another_account(monkeypatch: pytest.MonkeyPatch, folder: Path) -> None:
@@ -48,7 +51,8 @@ def _owned_by_another_account(monkeypatch: pytest.MonkeyPatch, folder: Path) -> 
 def test_a_new_session_folder_is_private(shared: Path) -> None:
     session = shared / "claude-native" / "session"
     bridge._ensure_secure_dir(session)
-    assert [_grants(path) for path in (shared, shared / "claude-native", session)] == [1, 1, 1]
+    for path in (shared, shared / "claude-native", session):
+        assert _rights(path) == ["(F)"], path
 
 
 @pytest.mark.parametrize("linked", ["shared", "root", "session"])
@@ -72,10 +76,9 @@ def test_an_older_versions_folder_becomes_private_and_keeps_its_sessions(shared:
     running = shared / "claude-native" / "running"
     running.mkdir(parents=True)
     (running / "bridge.json").write_text('{"token": "kept"}', encoding="utf-8")
-    assert _grants(running / "bridge.json") > 1
     bridge._ensure_secure_dir(shared / "claude-native" / "session")
-    assert _grants(shared) == 1
-    assert _grants(running / "bridge.json") == 1
+    assert _rights(shared) == ["(F)"]
+    assert _rights(running / "bridge.json") == ["(F)"]
     assert (running / "bridge.json").read_text(encoding="utf-8") == '{"token": "kept"}'
 
 
@@ -89,7 +92,7 @@ def test_a_folder_another_account_made_first_is_moved_aside(
     _owned_by_another_account(monkeypatch, shared)
     bridge._ensure_secure_dir(session)
     assert list(session.iterdir()) == []
-    assert _grants(shared) == 1
+    assert _rights(shared) == ["(F)"]
     (aside,) = shared.parent.glob(f"{shared.name}.*")
     assert (aside / "claude-native" / "session" / "bridge.json").is_file()
 
@@ -138,8 +141,8 @@ def test_the_users_data_folder_is_left_alone(
     home = tmp_path / "home"
     home.mkdir()
     _winapi.CreateJunction(str(data), str(home / ".omnigent"))
-    before = _grants(data)
+    before = _rights(data)
     monkeypatch.setattr(codex_bridge, "bridge_root", lambda: home / ".omnigent" / "codex-native")
     bridge._ensure_secure_dir(home / ".omnigent" / "codex-native" / "session")
     assert (data / "codex-native" / "session").is_dir()
-    assert _grants(data) == before
+    assert _rights(data) == before

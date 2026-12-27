@@ -16,6 +16,7 @@ from pathlib import Path
 
 from omnigent.inner.claude_sdk_key_file import _WindowsOwnerAcl
 
+_ERROR_ACCESS_DENIED = 5
 _FILE_OBJECT = 1
 _OWNER_SECURITY_INFORMATION = 0x1
 _DACL_SECURITY_INFORMATION = 0x4
@@ -71,17 +72,18 @@ def protect_private_path(path: Path, *, directory: bool) -> None:
             pointer,
         ]
         owner.security.SetNamedSecurityInfoW.restype = wintypes.DWORD
-        result = owner.security.SetNamedSecurityInfoW(
-            str(path),
-            _FILE_OBJECT,
-            _OWNER_SECURITY_INFORMATION
-            | _DACL_SECURITY_INFORMATION
-            | _PROTECTED_DACL_SECURITY_INFORMATION,
-            owner_sid,
-            None,
-            dacl,
-            None,
-        )
+        rights = _DACL_SECURITY_INFORMATION | _PROTECTED_DACL_SECURITY_INFORMATION
+
+        def restrict(information: int) -> int:
+            return owner.security.SetNamedSecurityInfoW(
+                str(path), _FILE_OBJECT, information, owner_sid, None, dacl, None
+            )
+
+        result = restrict(_OWNER_SECURITY_INFORMATION | rights)
+        if result == _ERROR_ACCESS_DENIED:
+            # A drive for data grants users Modify, which cannot set the owner, not even to the
+            # present one; the owner may still set the rights. verify() reads both back.
+            result = restrict(rights)
         if result:
             raise OSError(result, f"Could not restrict {path.name} to the current user")
     finally:
