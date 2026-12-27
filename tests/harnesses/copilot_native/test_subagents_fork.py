@@ -248,7 +248,7 @@ def _terminal_died(session: _Session) -> None:
     exits: list[object] = []
     SessionResourceRegistry.set_terminal_exit_publisher(registry, exits.append)  # type: ignore[arg-type]
     for name in ("shell", "copilot"):
-        event = SimpleNamespace(session_id="conv_1", terminal_name=name)
+        event = SimpleNamespace(session_id="conv_1", terminal_name=name, exit_status=None)
         registry._terminal_exit_publisher(event)
         assert exits[-1] is event
         assert subagents._live["conv_1"].cli_gone is (name == "copilot")
