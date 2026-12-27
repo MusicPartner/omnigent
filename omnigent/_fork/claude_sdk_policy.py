@@ -16,11 +16,10 @@ from __future__ import annotations
 import functools
 import json
 import logging
-import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
-from omnigent._fork.omnigent_tool_names import ForeignTool
+from omnigent._fork.omnigent_tool_names import ForeignTool, claude_spelling
 from omnigent._fork.patches import Patch, register
 
 _logger = logging.getLogger(__name__)
@@ -129,11 +128,7 @@ def _noting_own_tools(
     @functools.wraps(original)
     def run_turn(self: Any, messages: Any, tools: Any, *args: Any, **kwargs: Any) -> Any:
         own = vars(self).setdefault("_fork_own_tools", set())
-        # Claude replaces the characters it does not accept in a tool name.
-        own.update(
-            "mcp__omnigent__" + re.sub(r"[^a-zA-Z0-9_-]", "_", str(tool.get("name")))
-            for tool in tools
-        )
+        own.update("mcp__omnigent__" + claude_spelling(str(tool.get("name"))) for tool in tools)
         return original(self, messages, tools, *args, **kwargs)
 
     return run_turn

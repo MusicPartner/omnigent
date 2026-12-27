@@ -414,6 +414,10 @@ def test_the_acp_agent_env_composes_connection_privacy_and_hook(
     copilot = command.startswith("copilot")
     base = _upstream(AcpExecutor._build_spawn_env)(executor)
 
+    if routed and not copilot:
+        with pytest.raises(copilot_provider.CopilotProviderError, match="own login"):
+            executor._build_spawn_env()
+        return
     env = executor._build_spawn_env()
 
     expected = {key: value for key, value in base.items() if key not in handoff}

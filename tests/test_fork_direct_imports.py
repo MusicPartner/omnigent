@@ -72,6 +72,10 @@ _SEAMS: dict[str, Counter[str]] = {
     "server/routes/_sessions/orchestration.py": Counter(
         {"omnigent._fork.declined_elicitations": 1, "omnigent._fork.unattended": 1}
     ),
+    # Only the bundle route has both the session and the new agent's parsed bundle.
+    "server/routes/sessions/routes_agent.py": Counter(
+        {"omnigent._fork.project_connection_create": 1}
+    ),
     "server/routes/sessions/routes_core.py": Counter(
         {
             "omnigent._fork.project_connection_create": 1,

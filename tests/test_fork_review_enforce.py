@@ -66,6 +66,11 @@ def test_an_alias_is_routed_like_its_canonical_harness(family: str, harness: str
         ("copilot-native", ["--session-id", "task-1"], "--session-id"),
         ("copilot-native", ["--auth-token-env=OTHER_LOGIN"], "--auth-token-env"),
         ("copilot-native", ["--config-dir", "other"], "--config-dir"),
+        # Copilot's help lists none of these, nor what a later version adds.
+        ("copilot-native", ["--host=0.0.0.0"], "--host"),
+        ("copilot-native", ["--port", "1"], "--port"),
+        ("copilot-native", ["-sx"], "-x"),
+        ("copilot-native", ["--added-later=team"], "--added-later"),
         ("codex-native", ["--search", "--profile=team"], "--profile"),
         ("codex-native", ["-p", "team"], "-p"),
         ("codex-native", ["--oss"], "--oss"),
@@ -88,7 +93,7 @@ def test_launch_arguments_cannot_leave_an_enforced_connection(
     with pytest.raises(ProjectConnectionError, match=f"select their own {named}, which"):
         check(_config(family), args)
     check(_config(family, enforce=False), args)
-    check(_config(family), ["--model", "team-model", "--remote-example", "--", *args])
+    check(_config(family), ["--model", "team-model", "--", *args])
 
 
 def test_an_auto_harness_is_refused_when_the_project_enforces() -> None:
@@ -411,9 +416,8 @@ def test_a_subscription_claude_sdk_session_keeps_the_passthrough_key_out_of_sett
     assert "x-archestra-virtual-key" in taken.env["ANTHROPIC_CUSTOM_HEADERS"].lower()
 
 
-@pytest.mark.parametrize("command", ["copilot --acp", "other-agent acp"])
 def test_an_acp_agent_does_not_inherit_the_connection_handoff(
-    command: str, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from types import SimpleNamespace
 
@@ -439,7 +443,9 @@ def test_an_acp_agent_does_not_inherit_the_connection_handoff(
         "acp",
         None,
         inherited,
-        executor=SimpleNamespace(_config=SimpleNamespace(command=command)),
+        executor=SimpleNamespace(
+            _config=SimpleNamespace(command="copilot --acp"), _argv=["copilot", "--acp"]
+        ),
     )
     contribution = copilot_routes.acp_spawn_contribution(request)
     assert contribution is not None
