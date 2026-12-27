@@ -39,7 +39,9 @@ def test_cli_guard_depends_on_psmux(harness, supported, monkeypatch):
     monkeypatch.setattr("omnigent.terminals.psmux.native_terminal_supported", lambda: supported)
     if supported and harness == "cursor":
         # Cursor's load-buffer bridge is unverified on psmux, so the guard still refuses.
-        with pytest.raises(click.ClickException, match="load-buffer"):
+        with pytest.raises(
+            click.ClickException, match="Cursor terminal is not available on Windows"
+        ):
             cli_common.reject_native_on_windows(harness)
     elif supported:
         # psmux can host the terminal, but the CLI cannot attach this console on Windows.

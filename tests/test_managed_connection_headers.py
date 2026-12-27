@@ -141,9 +141,9 @@ def test_a_subscription_connection_has_nothing_to_discover_or_test_server_side(
 ) -> None:
     created = _create(service)
     assert created.unserved_families(created.models) == []
-    with pytest.raises(ManagedConnectionError, match="no model list to discover"):
+    with pytest.raises(ManagedConnectionError, match="can't look up models"):
         service.discover(created.id, user_id="alice")
-    with pytest.raises(ManagedConnectionError, match="cannot be tested from the server"):
+    with pytest.raises(ManagedConnectionError, match="can't be tested here"):
         service.run_model_test(created.id, "claude-haiku-5-5", "messages", user_id="alice")
     filled = service.fill_auto_models(created.id, user_id="alice")
     assert filled is not None and filled.models == () and filled.auto_models is None
