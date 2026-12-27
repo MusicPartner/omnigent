@@ -78,8 +78,9 @@ _FIRST_ROW, _REFUSE = "1", "Escape"
 # Copilot takes no "Yes" to a long command before its end was on the screen.
 _MORE_TO_VIEW = re.compile(r"pgdn/spacetoviewbeforeapproving|view\d+moretoapprove")
 _PAGES = ("NPage",) * 5
-# The marked row, without its blanks. "Yes, and ..." is never the first one.
-_YES = re.compile(r"1\.Yes(?!,)")
+# The marked row, without its blanks: "Yes" and no word more, whatever a newer Copilot offers.
+# Behind it stands the second row, or the key hints where a low screen has scrolled that away.
+_YES = re.compile(r"1\.Yes(?=2\.|↑/↓)")
 _PLAN_MENU = "Acceptplanandcontinuein"
 _ACCEPT_PLAN = re.compile(rf"1\.{_PLAN_MENU}Interactive")
 # The questions whose first row is "Yes". The others, as those of extensions, are only refused.

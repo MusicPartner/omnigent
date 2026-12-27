@@ -34,8 +34,20 @@ _OTHER_MODE = ("--allow-", "--yolo", "--autopilot", "--plan", "--mode=")
 _OTHER_INPUT = ("-i", "--interactive", "-p", "--prompt")
 _CONFIRM_S = 90.0
 _POLL_S = 0.3
+# A question that our keys answer is gone long before.
+_UNKNOWN_S = 10.0
 # The first records are written while the first message is already on its way.
 _RECORD_S = 2.0
+# An update can change Copilot's questions. A key goes only to the text it was proved on, with
+# Copilot 1.0.129; any other text gets none, and the start ends with a note.
+_MARKED_YES = re.compile(r"❯ 1\. Yes\s*[│┃]?\s*$", re.MULTILINE)
+# Copilot asks this only with manual approval; the first row would allow everything.
+_AUTOPILOT_TITLE = "Enableautopilotmode"
+_AUTOPILOT_ROWS = (
+    "❯1.UseAllowAllforthissession2.UseAssistedPermissionsforthissession"
+    "3.UseManualApprovalforthissession4.Cancel(Esc)"
+)
+_KEEP_MANUAL = "3"
 _SHOWN_PERMISSION = {
     "manual": "Manual Approval",
     "assisted": "Assisted Permissions",
@@ -101,22 +113,36 @@ def _shown_modes(pane: str) -> tuple[str, str]:
     return (permission or [""])[-1], (execution or [""])[-1]
 
 
+def _asks_for_autopilot(pane: str) -> bool:
+    """Whether Copilot asks exactly what our key was proved on; a chat can only quote it."""
+    from omnigent._fork.copilot_native_pane import _QUESTION_HINT, _question_open
+    from omnigent.harnesses.copilot_native import bridge
+
+    if not _question_open(pane, bridge):
+        return False
+    # The last box above the last hint: a person's own status line can stand under it.
+    *_, hint = _QUESTION_HINT.finditer(pane)
+    box = pane[: hint.start()].rpartition("╭")[2]
+    question = re.sub(r"[\s│┃─╮]+", "", box)
+    return question.startswith(_AUTOPILOT_TITLE) and _AUTOPILOT_ROWS in question
+
+
 def confirm_modes(socket_path: str, tmux_target: str, modes: Modes) -> None:
     """Wait until Copilot shows *modes* on its screen; raise when it does not.
 
     Autopilot follows here and not as an option: below allow-all Copilot asks which permissions
     to use, and as an option that question would hold the first message.
     """
-    from omnigent._fork.copilot_native_pane import _composer
+    from omnigent._fork.copilot_native_pane import _QUESTION_HINT, _composer
     from omnigent.harnesses.copilot_native import bridge
 
     def keys(*names: str) -> None:
         bridge._run_tmux(socket_path, "send-keys", "-t", tmux_target, *names)
 
-    policy = _SHOWN_PERMISSION[modes.permission]
-    wanted = (policy.lower(), _SHOWN_EXECUTION[modes.execution])
+    wanted = (_SHOWN_PERMISSION[modes.permission].lower(), _SHOWN_EXECUTION[modes.execution])
     to_autopilot = "/autopilot on"
     trusted = typed = entered = answered = False
+    asks_since: float | None = None
     deadline = time.monotonic() + _CONFIRM_S
     while time.monotonic() < deadline and bridge._session_alive(socket_path, tmux_target):
         pane = bridge._capture_pane(socket_path, tmux_target)
@@ -124,19 +150,27 @@ def confirm_modes(socket_path: str, tmux_target: str, modes: Modes) -> None:
         shown = _shown_modes(pane)
         if shown == wanted:
             return
-        if not trusted and bridge._TRUST_PROMPT_NEEDLE in pane:
+        now = time.monotonic()
+        asks_since = None if composer or not _QUESTION_HINT.search(pane) else asks_since or now
+        if asks_since and now - asks_since >= _UNKNOWN_S:
+            raise _not_supported(
+                "GitHub Copilot asks something at its start that Omnigent does not know, so no "
+                "key was pressed and it was stopped. Run 'copilot' in this folder in a terminal "
+                "of your own and answer it there, or choose another execution mode. Then start "
+                "the session again."
+            )
+        if not trusted and bridge._TRUST_PROMPT_NEEDLE in pane and _MARKED_YES.search(pane):
             keys("Enter")
             trusted = True
         elif modes.execution == "autopilot" and shown == (wanted[0], "interactive"):
-            row = re.search(rf"(\d)\. Use {policy} for this session", pane)
             if not typed and composer and composer.text == "":
                 keys("-l", to_autopilot)
                 typed = True
             elif not entered and composer and composer.text == to_autopilot:
                 keys("Enter")
                 entered = True
-            elif entered and not answered and row:
-                keys(row[1])
+            elif entered and not answered and _asks_for_autopilot(pane):
+                keys(_KEEP_MANUAL)
                 answered = True
         time.sleep(_POLL_S)
     raise _not_supported(

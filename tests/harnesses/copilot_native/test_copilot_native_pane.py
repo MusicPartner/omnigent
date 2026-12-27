@@ -5,6 +5,7 @@ The screens are those of Copilot CLI 1.0.129, with shorter lines.
 
 from __future__ import annotations
 
+import textwrap
 import threading
 import time
 from collections.abc import Callable
@@ -182,7 +183,8 @@ class _Cli:
         empty = "Execute shell command" if self.shell_mode else ""
         mark = "!" if self.shell_mode else "❯"
         lines = self.draft.count("\n") + 1
-        shown = f"[Paste #1 - {lines} lines]" if lines > 10 else self.draft
+        tail = "\n".join(textwrap.wrap(self.draft, 60)[-10:]) if lines == 1 else self.draft
+        shown = f"[Paste #1 - {lines} lines]" if lines > 10 else tail
         self.pane = _composer(status, draft=shown or empty, edge=self.edge, mark=mark)
         if self.sidebar:
             width, opened, focused = self.sidebar
@@ -320,6 +322,25 @@ def test_stop_acts_on_a_turn_or_a_question_only(
     cli = _connect(monkeypatch, pane)
     bridge.inject_interrupt(bridge_dir, timeout_s=0.5)
     assert cli.keys == keys
+
+
+@pytest.mark.parametrize("hint", ["cancel", "clear"])
+@pytest.mark.parametrize(("looks", "keys"), [(9, ["C-c", "C-c"]), (1, ["C-c"])])
+def test_stop_also_stops_the_turn_behind_the_agents_own_question(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch, hint: str, looks: int, keys: list[str]
+) -> None:
+    """Ctrl+C there cancels the question only; one look can still show a turn that has ended."""
+    cli = _connect(monkeypatch, _ASK_USER_FORM.replace("esc cancel", f"esc {hint}"))
+    turn = iter([_BUSY] * looks)
+
+    def go_on() -> None:
+        if cli.keys == ["C-c"]:
+            cli.pane = next(turn, _IDLE)
+
+    cli.on_capture = go_on
+    bridge.inject_interrupt(bridge_dir)
+    assert cli.keys == keys
+    assert not cli.quit and cli.pane == _IDLE
 
 
 @pytest.mark.parametrize("pane", [_BUSY, _COMMAND_QUESTION], ids=["turn", "question"])
@@ -798,10 +819,39 @@ def test_a_message_never_answers_a_question(
 ) -> None:
     monkeypatch.setattr(bridge, "_TMUX_READY_TIMEOUT_S", 0.05)
     cli = _connect(monkeypatch, question)
-    with pytest.raises(RuntimeError, match="not sent: Copilot"):
+    with pytest.raises(RuntimeError, match="not sent: GitHub Copilot"):
         bridge.inject_user_message(bridge_dir, content="please do NOT run it", timeout_s=0.05)
     assert cli.keys == []
     assert not cli.approved
+
+
+@pytest.mark.parametrize("draft", ["", "half a sentence"])
+def test_a_message_ends_the_normal_mode_of_the_vim_keys(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch, draft: str
+) -> None:
+    cli = _connect(monkeypatch, _IDLE)
+    cli.status = f" -- NORMAL -- ·{_IDLE_STATUS}"
+    cli.type(draft)
+
+    def insert(key: str) -> None:
+        if key == "i":
+            cli.status = f" -- INSERT -- ·{_IDLE_STATUS}"
+            cli.show()
+
+    cli.on_key = insert
+    bridge.inject_user_message(bridge_dir, content="please go on", opens_turn=False)
+    assert cli.sent == ["please go on"]
+    assert cli.keys.count("i") == 1
+
+
+def test_a_normal_mode_that_stays_is_named_with_the_key_to_press(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(copilot_native_pane, "_SCREEN_S", 0.02)
+    cli = _connect(monkeypatch, _composer(f" -- NORMAL -- ·{_IDLE_STATUS}"))
+    with pytest.raises(RuntimeError, match=r"vim keys .* Press i in its terminal"):
+        bridge.inject_user_message(bridge_dir, content="please go on")
+    assert "i" in cli.keys and "C-q" not in cli.keys and cli.draft == ""
 
 
 def test_a_message_waits_until_the_question_is_answered(
@@ -816,6 +866,10 @@ def test_a_message_waits_until_the_question_is_answered(
     assert not cli.approved
 
 
+# The composer shows ten lines, so the start of this one is not on the screen.
+_PARAGRAPH = " ".join(f"word{number}" for number in range(300))
+
+
 @pytest.mark.parametrize(
     ("content", "kept", "error"),
     [
@@ -823,9 +877,19 @@ def test_a_message_waits_until_the_question_is_answered(
         ("please go on", False, "asked a question while it was typed"),
         ("\n".join(["line"] * 14), True, None),
         ("\n".join(["line"] * 14), False, "asked a question while it was typed"),
+        (_PARAGRAPH, True, None),
+        (_PARAGRAPH, False, "asked a question while it was typed"),
         ("please go on", None, "Copilot waits for an answer in its terminal"),
     ],
-    ids=["draft-kept", "paste-lost", "long-draft-kept", "long-paste-lost", "never-answered"],
+    ids=[
+        "draft-kept",
+        "paste-lost",
+        "long-draft-kept",
+        "long-paste-lost",
+        "paragraph-kept",
+        "paragraph-lost",
+        "never-answered",
+    ],
 )
 def test_a_question_that_opens_after_the_paste_gets_no_enter(
     bridge_dir: Path,

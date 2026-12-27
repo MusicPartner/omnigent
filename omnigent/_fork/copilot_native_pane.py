@@ -37,8 +37,9 @@ from omnigent._fork.patches import Patch, register, replaces_upstream
 
 _BRIDGE = "omnigent.harnesses.copilot_native.bridge"
 _INTERRUPT_HINT = "ctrl+c interrupt"
-# A narrow terminal breaks the line inside this hint, at the border of the question.
-_QUESTION_HINT = re.compile(r"esc[\s│┃]+(?:to[\s│┃]+)?cancel")
+# A narrow terminal breaks the line inside this hint, at the border of the question. "Clear"
+# stands there while the question's own text field holds text.
+_QUESTION_HINT = re.compile(r"esc[\s│┃]+(?:to[\s│┃]+)?(?:cancel|clear)")
 _TRUST_TITLE = "Confirm folder trust"
 _STOP_CONFIRM_S = 2.0
 _TURN_OPENS_S = 5.0
@@ -57,11 +58,14 @@ _NOT_FOR_THE_MODEL = re.compile(r"[\s\x00-\x1f]*[!&]")
 # it submits the composer, and during a turn it queues the message.
 _SUBMIT = ("C-Home", "BSpace", "C-q")
 _CLEAR_LINE = ("C-End", "C-a", "C-k", "BSpace")
+# In this mode of Copilot's vim keys a paste is lost. No question takes the "i" that ends it.
+_VIM_NORMAL = "-- NORMAL --"
 _COMPOSER_S = 10.0
 _SUBMIT_TRIES = 6
 # How often a message is typed while questions keep taking it, and while it is lost unseen.
 _TYPING_TRIES = 6
 _UNSEEN_TRIES = 2
+_VIM_TRIES = 3
 _QUEUE_CLOSES_S = 5.0
 # How long a slow screen may still show what a key has closed.
 _SCREEN_S = 1.5
@@ -80,8 +84,30 @@ def _last_lines(pane: str, count: int) -> list[str]:
     return [line.strip() for line in pane.splitlines() if line.strip()][-count:]
 
 
+# So much of a longer message must be on the screen to tell it from what a person typed.
+_ENOUGH_CHARS = 20
+
+
+def _holds(composer: _Composer, content: str, needle: str) -> bool:
+    """Whether the composer shows *content*; of a long paragraph it shows only the end.
+
+    :param needle: A part that identifies *content*, for text that Copilot shows changed.
+    """
+    if len(content.splitlines()) > _COMPOSER_MAX_LINES:
+        return _COLLAPSED.fullmatch(composer.text or "") is not None
+    text = composer.screen if composer.text is None else composer.text
+    shown, whole, part = (
+        "".join(each.replace(PLAIN_TEXT_MARK, "").split()) for each in (text, content, needle)
+    )
+    return (
+        shown == whole
+        or (len(shown) >= _ENOUGH_CHARS and shown in whole)
+        or (bool(part) and part in shown)
+    )
+
+
 _ASKED_WHILE_TYPED = (
-    "Your message was not sent: Copilot asked a question while it was typed. "
+    "Your message was not sent: GitHub Copilot asked a question while it was typed. "
     "Send the message again."
 )
 
@@ -265,12 +291,21 @@ def _stop_turn(original: Callable[..., Any], module: Any) -> Any:
                 return
             module._run_tmux(terminal[0], "send-keys", "-t", terminal[1], "C-c")
             unanswered[terminal] = pane
+            asked, goes_on = _question_open(pane, module), 0
             deadline = time.monotonic() + _STOP_CONFIRM_S
             while time.monotonic() < deadline:
                 time.sleep(module._POLL_INTERVAL_S)
-                if not _stoppable(module._capture_pane(*terminal), module):
+                pane = module._capture_pane(*terminal)
+                if not _stoppable(pane, module):
                     del unanswered[terminal]
                     return
+                # The agent goes on after its own question is cancelled. A second look, because
+                # a turn that just ended can still be on the screen.
+                goes_on = goes_on + 1 if asked and _turn_open(pane) else 0
+                if goes_on == 2:
+                    module._run_tmux(terminal[0], "send-keys", "-t", terminal[1], "C-c")
+                    unanswered[terminal], asked = pane, False
+                    deadline = time.monotonic() + _STOP_CONFIRM_S
 
     return inject_interrupt
 
@@ -296,7 +331,7 @@ def _mark_delivery(original: Callable[..., Any], module: Any) -> Any:
 
         if prompt_head(content).startswith("/autopilot"):
             raise RuntimeError(
-                "Your message was not sent: /autopilot asks a question that only Copilot's "
+                "Your message was not sent: /autopilot asks a question that only GitHub Copilot's "
                 "terminal shows. Type it there, or choose Autopilot for a new session."
             )
         if _NOT_FOR_THE_MODEL.match(content):
@@ -306,7 +341,7 @@ def _mark_delivery(original: Callable[..., Any], module: Any) -> Any:
             # An earlier message can still be on its way through the list of queued ones.
             if not _typing[bridge_dir].acquire(timeout=module._TMUX_READY_TIMEOUT_S):
                 raise RuntimeError(
-                    "Your message was not sent: Copilot's terminal is busy with an earlier "
+                    "Your message was not sent: GitHub Copilot's terminal is busy with an earlier "
                     "message. Look there, then send the message again."
                 )
             try:
@@ -352,18 +387,23 @@ def _type_only_into_the_composer(original: Callable[..., Any], module: Any) -> A
                 return composer, questioned
             if time.monotonic() >= deadline:
                 if composer:
-                    raise not_sent("Copilot's sidebar has the keys. Press Right in its terminal")
+                    raise not_sent(
+                        "GitHub Copilot's sidebar has the keys. Press Right in its terminal"
+                    )
                 if not pane.strip():
                     raise not_sent(
-                        "Copilot's terminal could not be read. Check that it still runs"
+                        "GitHub Copilot's terminal could not be read. Check that it still runs"
                     )
                 if _QUESTION_HINT.search(pane):
-                    raise not_sent("Copilot waits for an answer in its terminal. Answer there")
+                    raise not_sent(
+                        "GitHub Copilot waits for an answer in its terminal. Answer there"
+                    )
                 if _shows_the_queue(pane):
                     raise not_sent(
-                        "Copilot's terminal shows its list of queued messages. Close it with Esc"
+                        "GitHub Copilot's terminal shows its list of queued messages. Close it "
+                        "with Esc"
                     )
-                raise not_sent("Copilot's terminal shows no input box. Check it")
+                raise not_sent("GitHub Copilot's terminal shows no input box. Check it")
             if composer:
                 original(socket_path, "send-keys", "-t", tmux_target, "Right")
             elif _shows_the_queue(pane):
@@ -381,12 +421,29 @@ def _type_only_into_the_composer(original: Callable[..., Any], module: Any) -> A
                 original(socket_path, "send-keys", "-t", tmux_target, "Escape")
                 time.sleep(_SCREEN_S)
 
+    def leave_vim_normal(socket_path: str, tmux_target: str) -> None:
+        """Take a message where a person left Copilot's vim keys in the normal mode."""
+        for _ in range(_VIM_TRIES):
+            again_at = time.monotonic() + _SCREEN_S
+            sent = False
+            while time.monotonic() < again_at:
+                composer = wait_for_composer(socket_path, tmux_target)[0]
+                if not composer.status.startswith(_VIM_NORMAL):
+                    return
+                if not sent:
+                    original(socket_path, "send-keys", "-t", tmux_target, "i")
+                    sent = True
+                time.sleep(module._POLL_INTERVAL_S)
+        raise not_sent("GitHub Copilot's vim keys are in the normal mode. Press i in its terminal")
+
     def clear_composer(socket_path: str, tmux_target: str) -> None:
         """Remove every line that a person, or a message that was not sent, left behind."""
         deadline = time.monotonic() + _COMPOSER_S
         while (text := wait_for_composer(socket_path, tmux_target)[0].text) != "":
             if text and time.monotonic() >= deadline:
-                raise not_sent("the text in Copilot's composer could not be removed. Remove it")
+                raise not_sent(
+                    "the text in GitHub Copilot's input box could not be removed. Remove it"
+                )
             keys = _CLEAR_LINE * _COMPOSER_MAX_LINES
             original(socket_path, "send-keys", "-t", tmux_target, *keys)
             time.sleep(module._POLL_INTERVAL_S)
@@ -405,7 +462,7 @@ def _type_only_into_the_composer(original: Callable[..., Any], module: Any) -> A
             if questioned:
                 raise _PasteLostError(_ASKED_WHILE_TYPED, asked=True)
             if time.monotonic() >= deadline:
-                reason = "Copilot's composer did not take it. Check its terminal"
+                reason = "GitHub Copilot's input box did not take it. Check its terminal"
                 raise _PasteLostError(str(not_sent(reason)), asked=False)
             time.sleep(module._POLL_INTERVAL_S)
 
@@ -415,7 +472,7 @@ def _type_only_into_the_composer(original: Callable[..., Any], module: Any) -> A
             if submitted(socket_path, tmux_target, composer, content):
                 break
         else:
-            raise not_sent("Copilot's composer still holds it. Check its terminal")
+            raise not_sent("GitHub Copilot's input box still holds it. Check its terminal")
         if _turn_open(composer.screen) and not content.startswith("/"):
             terminal = Terminal(
                 look=lambda: module._capture_pane(socket_path, tmux_target),
@@ -445,8 +502,8 @@ def _type_only_into_the_composer(original: Callable[..., Any], module: Any) -> A
                     from omnigent.inner.executor import InjectionDeliveryAmbiguous
 
                     raise InjectionDeliveryAmbiguous(
-                        "Your message may not have been sent: Copilot's terminal waits for an "
-                        "answer or shows another page. Look there before you send it again."
+                        "Your message may not have been sent: GitHub Copilot's terminal waits for "
+                        "an answer or shows another page. Look there before you send it again."
                     ) from error
             if after.text is None or after.text != composer.text:
                 return True
@@ -460,6 +517,7 @@ def _type_only_into_the_composer(original: Callable[..., Any], module: Any) -> A
         if content is not None and args[0] in ("send-keys", "paste-buffer"):
             tmux_target = args[args.index("-t") + 1]
             if args[0] == "paste-buffer":
+                leave_vim_normal(socket_path, tmux_target)
                 clear_composer(socket_path, tmux_target)
                 original(socket_path, *args)
                 # At once, so that a question which took the paste is still seen.
@@ -471,11 +529,7 @@ def _type_only_into_the_composer(original: Callable[..., Any], module: Any) -> A
                 composer, questioned = wait_for_paste(socket_path, tmux_target)
                 # The question may have taken the paste; the composer must show it.
                 needle = module._submit_needle(content)
-                if (questioned or _delivery.questioned) and not (
-                    needle in composer.screen
-                    if needle
-                    else _COLLAPSED.fullmatch(composer.text or "")
-                ):
+                if (questioned or _delivery.questioned) and not _holds(composer, content, needle):
                     raise RuntimeError(_ASKED_WHILE_TYPED)
                 submit(socket_path, tmux_target, composer, content)
                 return
