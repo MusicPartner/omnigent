@@ -4,6 +4,9 @@ Upstream drops ``mcp__omnigent__`` before it compares, so a listed ``github__*``
 ``mcp__omnigent__github__<tool>`` of a server named ``omnigent__github``. Omnigent's own tools of
 that form reach the policies without the prefix, so a prefixed name with a further ``__`` is
 foreign. The policy cannot tell any other prefixed name: it does not know the session's tools.
+
+Qwen asks about Omnigent's own tools with the prefix too and does not name the server, so there
+a policy must list ``mcp__omnigent__github__*`` as well to allow them.
 """
 
 from __future__ import annotations

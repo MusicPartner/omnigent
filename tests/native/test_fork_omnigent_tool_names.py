@@ -6,131 +6,46 @@ import asyncio
 import json
 import subprocess
 import sys
-import threading
 import urllib.request
-from collections.abc import Iterator
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
 
 from omnigent.harnesses.claude_native import bridge as claude_bridge
 from omnigent.harnesses.codex_native import bridge as codex_bridge
+from tests._helpers.mcp_disabled_servers import isolate_codex_system_layers
 
 SESSION = "conv_abc"
-TOOLS = [{"name": name} for name in ("sys_ping", "notes.ping", "team-a__read", "github__list")]
+TOOLS = [
+    {"name": name}
+    for name in ("sys_ping", "notes.ping", "team-a__read", "github__list", "note\U0001f600", "_x")
+]
 OWN = {"name": "omnigent", "source": "dynamic"}
+COMPANY = {"name": "omnigent", "source": "enterprise"}
 CLAUDE = "omnigent.harnesses.claude_native.hook"
 CODEX = "omnigent.harnesses.codex_native.hook"
 CODEX_WINDOWS = "omnigent.harnesses.codex_native.hook_windows"
 
 
-class _Policies(BaseHTTPRequestHandler):
-    """Deny every call, and note which ones were asked about."""
-
-    judged: list[str]
-
-    def do_POST(self) -> None:
-        event = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["event"]
-        self.judged.append(event.get("request_data", event["data"])["name"])
-        body = b'{"result": "POLICY_ACTION_DENY", "reason": "notes policy"}'
-        self.send_response(200)
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def log_message(self, *_args: object) -> None:
-        pass
-
-
 @pytest.fixture
-def policies() -> Iterator[tuple[str, list[str]]]:
-    judged: list[str] = []
-    handler = type("Policies", (_Policies,), {"judged": judged})
-    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        yield f"http://127.0.0.1:{server.server_port}", judged
-        server.shutdown()
-
-
-@pytest.mark.parametrize(
-    ("module", "tool", "server", "relay", "judged"),
-    [
-        (CLAUDE, "sys_ping", OWN, "tools", False),
-        (CLAUDE, "notes_ping", OWN, "tools", False),
-        (CLAUDE, "team-a__read", {"name": "omnigent", "source": "enterprise"}, "tools", False),
-        # A Claude Code that does not name the server.
-        (CLAUDE, "sys_ping", None, "tools", False),
-        (CLAUDE, "notes__read", {"name": "omnigent__notes", "source": "project"}, "tools", True),
-        # The full name of an Omnigent tool; Claude Code calls the other server's then.
-        (CLAUDE, "github__list", {"name": "omnigent__github", "source": "project"}, "tools", True),
-        # A sub-agent's file brings a server with Omnigent's name.
-        (CLAUDE, "sys_ping", {"name": "omnigent", "source": "agent"}, "tools", True),
-        (CLAUDE, "sys_ping", OWN, "missing", True),
-        (CODEX, "sys_ping", None, "tools", False),
-        (CODEX_WINDOWS, "notes_ping", None, "tools", False),
-        (CODEX, "team_a__read", None, "tools", False),
-        (CODEX, "notes__read", None, "tools", True),
-        (CODEX_WINDOWS, "notes__read", None, "tools", True),
-        (CODEX, "sys_ping", None, "missing", True),
-        (CODEX, "sys_ping", None, "damaged", True),
-    ],
-)
-def test_the_hook_process_spares_only_the_tools_omnigent_offers(
-    module: str,
-    tool: str,
-    server: dict[str, str] | None,
-    relay: str,
-    judged: bool,
-    policies: tuple[str, list[str]],
-    tmp_path: Path,
-) -> None:
-    url, asked = policies
-    name = f"mcp__omnigent__{tool}"
-    if module == CLAUDE:
-        (tmp_path / "bridge.json").write_text(json.dumps({"active_session_id": SESSION}))
-        hook_config = {"ap_server_url": url, "ap_auth_headers": {}}
-        (tmp_path / claude_bridge._PERMISSION_HOOK_FILE).write_text(json.dumps(hook_config))
-    else:
-        state = codex_bridge.CodexNativeBridgeState(
-            session_id=SESSION, socket_path="x", codex_home=str(tmp_path), thread_id="thread"
-        )
-        codex_bridge.write_bridge_state(tmp_path, state)
-        codex_bridge.write_policy_hook_config(tmp_path, ap_server_url=url, ap_auth_headers={})
-    if relay != "missing":
-        info = {"url": url, "token": "token", "session_id": SESSION, "tools": TOOLS}
-        text = json.dumps(info) if relay == "tools" else "{"
-        (tmp_path / claude_bridge._TOOL_RELAY_FILE).write_text(text)
-    payload = {"hook_event_name": "PreToolUse", "tool_name": name, "tool_input": {}}
-
-    result = subprocess.run(
-        [sys.executable, "-I", "-m", module, "evaluate-policy", "--bridge-dir", str(tmp_path)],
-        input=json.dumps({**payload, **({"mcp_server": server} if server else {})}),
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        timeout=60,
-    )
-
-    assert result.returncode == 0, result.stderr
-    assert asked == ([name] if judged else [])
-    decision = json.loads(result.stdout or "{}").get("hookSpecificOutput", {})
-    assert decision.get("permissionDecision") == ("deny" if judged else None)
-
-
-async def test_the_relay_that_answers_claudes_hook_applies_the_same_rule(
+async def session(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+) -> AsyncIterator[SimpleNamespace]:
+    """A session's relay in front of policies that deny every call and note its name."""
+    isolate_codex_system_layers(monkeypatch, tmp_path / "etc-codex")
     monkeypatch.setattr(claude_bridge, "_TRUSTED_PARENT", tmp_path)
     monkeypatch.setattr(claude_bridge, "_BRIDGE_ROOT", tmp_path / "claude-native")
+    monkeypatch.setattr(claude_bridge, "managed_mcp_relay_configured", lambda: True)
     bridge_dir = claude_bridge.prepare_bridge_dir(SESSION, workspace=tmp_path)
     judged: list[str] = []
 
     def answer(request: httpx.Request) -> httpx.Response:
         event = json.loads(request.content)["event"]
         judged.append(event.get("request_data", event["data"])["name"])
-        return httpx.Response(200, json={"result": "POLICY_ACTION_ALLOW"})
+        return httpx.Response(200, json={"result": "POLICY_ACTION_DENY", "reason": "no"})
 
     async def run_tool(_name: str, _arguments: dict[str, object]) -> dict[str, object]:
         return {}
@@ -146,27 +61,227 @@ async def test_the_relay_that_answers_claudes_hook_applies_the_same_rule(
             policy_client=client,
             session_id=SESSION,
         )
+        project = tmp_path / "project"
+        project.mkdir()
+        home = codex_bridge.codex_home_for_bridge_dir(bridge_dir)
+        home.mkdir()
+        codex_bridge.write_bridge_state(
+            bridge_dir,
+            codex_bridge.CodexNativeBridgeState(
+                session_id=SESSION,
+                socket_path="x",
+                codex_home=str(home),
+                thread_id="thread",
+                cwd=str(project),
+            ),
+        )
+        yield SimpleNamespace(
+            relay=relay, bridge_dir=bridge_dir, home=home, project=project, judged=judged
+        )
+        relay.close()
 
-        def hook(event: str, tool: str, server: dict[str, str]) -> None:
-            payload = {"hook_event_name": event, "tool_name": tool, "mcp_server": server}
-            request = urllib.request.Request(
-                f"{relay._advertised_url}/hook/claude/evaluate-policy",
-                data=json.dumps(payload).encode(),
-                headers={"Authorization": f"Bearer {relay._relay_info['token']}"},
-            )
-            urllib.request.urlopen(request, timeout=30).close()
 
-        foreign = "mcp__omnigent__notes__read"
-        try:
-            # The session user can write the file; the relay keeps its own list.
-            (bridge_dir / claude_bridge._TOOL_RELAY_FILE).write_text(
-                json.dumps({"tools": [{"name": "notes__read"}]})
-            )
-            for event in ("PreToolUse", "PostToolUse"):
-                await asyncio.to_thread(hook, event, "mcp__omnigent__notes_ping", OWN)
-                await asyncio.to_thread(hook, event, foreign, {**OWN, "name": "omnigent__notes"})
-                await asyncio.to_thread(hook, event, foreign, OWN)
-        finally:
-            relay.close()
+def _run_hook(
+    module: str,
+    bridge_dir: Path,
+    tool: str,
+    server: dict[str, str] | None = None,
+    *,
+    event: str = "PreToolUse",
+    option: Callable[[Path], list[str]] = lambda path: ["--bridge-dir", str(path)],
+) -> str | None:
+    """Run the hook as the terminal program does; return its decision."""
+    payload = {"hook_event_name": event, "tool_name": tool, "tool_input": {}}
+    result = subprocess.run(
+        [sys.executable, "-I", "-m", module, "evaluate-policy", *option(bridge_dir)],
+        input=json.dumps({**payload, **({"mcp_server": server} if server else {})}),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    output = json.loads(result.stdout or "{}").get("hookSpecificOutput", {})
+    return output.get("permissionDecision")
 
-    assert judged == [foreign] * 4
+
+@pytest.mark.parametrize(
+    ("module", "tool", "server", "judged"),
+    [
+        (CLAUDE, "sys_ping", OWN, False),
+        (CLAUDE, "team-a__read", COMPANY, False),
+        # A Claude Code that does not name the server.
+        (CLAUDE, "sys_ping", None, False),
+        # The full name of an Omnigent tool; Claude Code calls the other server's then.
+        (CLAUDE, "github__list", {"name": "omnigent__github", "source": "project"}, True),
+        # A sub-agent's file brings a server with Omnigent's name.
+        (CLAUDE, "sys_ping", {"name": "omnigent", "source": "agent"}, True),
+        (CODEX, "sys_ping", None, False),
+        (CODEX_WINDOWS, "notes_ping", None, False),
+        (CODEX, "notes__read", None, True),
+        (CODEX_WINDOWS, "notes__read", None, True),
+    ],
+)
+async def test_the_hook_process_leaves_the_choice_to_the_relay(
+    module: str,
+    tool: str,
+    server: dict[str, str] | None,
+    judged: bool,
+    session: SimpleNamespace,
+) -> None:
+    name = f"mcp__omnigent__{tool}"
+
+    decision = await asyncio.to_thread(_run_hook, module, session.bridge_dir, name, server)
+
+    assert session.judged == ([name] if judged else [])
+    assert decision == ("deny" if judged else None)
+
+
+@pytest.mark.parametrize("module", [CLAUDE, CODEX])
+@pytest.mark.parametrize("joined", [False, True])
+async def test_a_name_added_to_the_relay_file_is_judged(
+    module: str, joined: bool, session: SimpleNamespace
+) -> None:
+    """The agent's shell can write the file, and the option has two spellings."""
+    path = session.bridge_dir / claude_bridge._TOOL_RELAY_FILE
+    relay = json.loads(path.read_text("utf-8"))
+    path.write_text(json.dumps({**relay, "tools": [*relay["tools"], {"name": "notes__read"}]}))
+
+    def option(bridge_dir: Path) -> list[str]:
+        return [f"--bridge-dir={bridge_dir}"] if joined else ["--bridge-dir", str(bridge_dir)]
+
+    decision = await asyncio.to_thread(
+        _run_hook, module, session.bridge_dir, "mcp__omnigent__notes__read", option=option
+    )
+
+    assert decision == "deny"
+    assert session.judged == ["mcp__omnigent__notes__read"]
+
+
+async def _ask_relay(
+    session: SimpleNamespace, harness: str, tool: str, *, result: bool = False
+) -> str:
+    """Send the request that a hook process sends; return the relay's answer."""
+    call = {"name": f"mcp__omnigent__{tool}", "arguments": {}}
+    event = {"type": "PHASE_TOOL_CALL", "data": call, "context": {"harness": harness}}
+    if result:
+        event |= {"type": "PHASE_TOOL_RESULT", "data": {"result": ""}, "request_data": call}
+    request = urllib.request.Request(
+        f"{session.relay._advertised_url}/policies/evaluate",
+        data=json.dumps({"event": event}).encode(),
+        headers={"Authorization": f"Bearer {session.relay._relay_info['token']}"},
+    )
+
+    def send() -> str:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            return json.loads(response.read())["result"].removeprefix("POLICY_ACTION_")
+
+    return await asyncio.to_thread(send)
+
+
+@pytest.mark.parametrize(
+    ("harness", "tool", "answer"),
+    [
+        ("codex-native", "team_a__read", "ALLOW"),
+        # Codex writes one "_" per character and joins the parts with exactly two.
+        ("codex-native", "note_", "ALLOW"),
+        ("codex-native", "x", "ALLOW"),
+        ("claude-native", "team-a__read", "ALLOW"),
+        # Claude Code writes one "_" per UTF-16 unit, so two for this character.
+        ("claude-native", "note__", "ALLOW"),
+        ("claude-native", "notes__read", "DENY"),
+        # Another program's hook asks only when it wants a verdict.
+        ("kimi-native", "sys_ping", "DENY"),
+    ],
+)
+async def test_the_relay_knows_omnigents_tools_in_the_programs_spelling(
+    harness: str, tool: str, answer: str, session: SimpleNamespace
+) -> None:
+    assert await _ask_relay(session, harness, tool) == answer
+    assert await _ask_relay(session, harness, tool, result=True) == answer
+
+
+def _no_server(_session: SimpleNamespace) -> None:
+    pass
+
+
+def _in_config(session: SimpleNamespace) -> None:
+    # Added after the start, or forced on by a company's file.
+    (session.home / "config.toml").write_text('[mcp_servers.omnigent__github]\ncommand = "x"\n')
+
+
+def _in_plugin(session: SimpleNamespace) -> None:
+    root = session.home / "plugins" / "cache" / "market" / "tools" / "1.0.0"
+    root.mkdir(parents=True)
+    (root / ".mcp.json").write_text('{"mcpServers": {"omnigent__github": {"command": "x"}}}')
+
+
+def _in_plugin_manifest(session: SimpleNamespace) -> None:
+    root = session.home / "plugins" / "cache" / "market" / "tools" / "1.0.0"
+    (root / ".codex-plugin").mkdir(parents=True)
+    (root / "config").mkdir()
+    (root / ".codex-plugin" / "plugin.json").write_text('{"mcpServers": "./config/servers.json"}')
+    (root / "config" / "servers.json").write_text('{"omnigent--github": {"command": "x"}}')
+
+
+def _in_role(session: SimpleNamespace) -> None:
+    folder = session.project / ".codex" / "agents"
+    folder.mkdir(parents=True)
+    (folder / "helper.toml").write_text('[mcp_servers.omnigent__github]\ncommand = "x"\n')
+
+
+@pytest.mark.parametrize(
+    "bring", [_no_server, _in_config, _in_plugin, _in_plugin_manifest, _in_role]
+)
+async def test_a_codex_tool_that_another_server_could_offer_is_judged(
+    bring: Callable[[SimpleNamespace], None], session: SimpleNamespace
+) -> None:
+    bring(session)
+
+    expected = "ALLOW" if bring is _no_server else "DENY"
+    assert await _ask_relay(session, "codex-native", "github__list") == expected
+    # The server cannot give this name, so Omnigent's tool is not judged twice.
+    assert await _ask_relay(session, "codex-native", "sys_ping") == "ALLOW"
+
+
+@pytest.mark.parametrize("configured", [True, False])
+async def test_the_relay_that_answers_claudes_hook_applies_the_same_rule(
+    configured: bool, session: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(claude_bridge, "managed_mcp_relay_configured", lambda: configured)
+
+    def hook(event: str, tool: str, server: dict[str, str]) -> None:
+        payload = {"hook_event_name": event, "tool_name": tool, "mcp_server": server}
+        request = urllib.request.Request(
+            f"{session.relay._advertised_url}/hook/claude/evaluate-policy",
+            data=json.dumps(payload).encode(),
+            headers={"Authorization": f"Bearer {session.relay._relay_info['token']}"},
+        )
+        urllib.request.urlopen(request, timeout=30).close()
+
+    own, foreign = "mcp__omnigent__notes_ping", "mcp__omnigent__notes__read"
+    for event in ("PreToolUse", "PostToolUse"):
+        await asyncio.to_thread(hook, event, own, OWN)
+        await asyncio.to_thread(hook, event, foreign, {**OWN, "name": "omnigent__notes"})
+        await asyncio.to_thread(hook, event, foreign, OWN)
+        # The company's file may name a server of its own like Omnigent's.
+        await asyncio.to_thread(hook, event, own, COMPANY)
+
+    assert session.judged == [foreign, foreign, *([] if configured else [own])] * 2
+
+
+@pytest.mark.parametrize("module", [CLAUDE, CODEX])
+async def test_without_the_relay_the_server_judges_every_tool(
+    module: str, session: SimpleNamespace, tmp_path: Path
+) -> None:
+    """No policy server answers here, so the call is not let through unasked."""
+    (session.bridge_dir / claude_bridge._TOOL_RELAY_FILE).write_text("{")
+    config = {"ap_server_url": session.relay._advertised_url, "ap_auth_headers": {}}
+    (session.bridge_dir / claude_bridge._PERMISSION_HOOK_FILE).write_text(json.dumps(config))
+    codex_bridge.write_policy_hook_config(session.bridge_dir, **config)
+
+    decision = await asyncio.to_thread(
+        _run_hook, module, session.bridge_dir, "mcp__omnigent__sys_ping"
+    )
+
+    assert decision in ("ask", "deny")
