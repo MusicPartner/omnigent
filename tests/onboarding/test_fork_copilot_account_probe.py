@@ -825,3 +825,37 @@ def test_a_stored_reference_to_the_listed_variable_is_not_a_second_account(
 
     assert ("github:setup-token" in [row["id"] for row in providers]) is listed
     assert "github:env:GH_TOKEN" in _used(providers)
+
+
+# The web reads words out of these rows, so its test reads the same list.
+_SHARED_CASES: list[dict[str, Any]] = json.loads(
+    (Path(__file__).parents[2] / "web/src/lib/forkCopilotAccountRows.json").read_text("utf-8")
+)
+
+
+@pytest.mark.parametrize("case", _SHARED_CASES, ids=lambda case: case["name"])
+def test_the_host_sends_the_rows_the_web_reads(tmp_path: Path, case: dict[str, Any]) -> None:
+    xdg = tmp_path / "xdg"
+    if sign_in := case.get("signInFile"):
+        _write_json(
+            _sign_in_dir(xdg) / sign_in["file"],
+            {"github.com": {"user": sign_in["login"], "oauth_token": SECRET_TOKEN}},
+        )
+    if last_used := case.get("lastUsed"):
+        _last_used(tmp_path, last_used)
+    if settings := case.get("settings"):
+        _copilot_setting(tmp_path, **settings)
+    environ = {"XDG_CONFIG_HOME": str(xdg), **case.get("environ", {})}
+    if providers := case.get("providers"):
+        path = _write_json(tmp_path / "providers.json", providers)
+        environ["COPILOT_PROVIDERS_CONFIG"] = str(path)
+    targets = [f"https://github.com:{login}.copilot-cli" for login in case["storeLogins"]]
+
+    account = probe.copilot_account(
+        environ=environ,
+        home=tmp_path,
+        list_targets=lambda _filter: targets,
+        without_terminal=case.get("withoutTerminal", False),
+    )
+
+    assert account["providers"] == case["rows"]
