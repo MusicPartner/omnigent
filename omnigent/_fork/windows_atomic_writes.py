@@ -15,9 +15,11 @@ def _retry_replace(original: Any, module: Any) -> Any:
     return windows_file_locks.wrap_retry_on_sharing_violation(original)
 
 
-# Only writers that let PermissionError propagate: a helper that swallows OSError
+# Only functions that let PermissionError propagate: a helper that swallows OSError
 # itself would never reach the retry.
 _ATOMIC_WRITERS = (
+    ("omnigent.harnesses.claude_native.bridge", "_read_json_file"),
+    ("omnigent.harnesses.claude_native.bridge", "_write_private_file"),
     ("omnigent.harnesses.claude_native.forwarder", "_write_json_atomic"),
     ("omnigent.harnesses.claude_native.state", "write_launch_state"),
     ("omnigent.harnesses.claude_native.state", "redirect_launch_state"),
@@ -32,6 +34,8 @@ _ATOMIC_WRITERS = (
 )
 _FINGERPRINTS = {
     ("omnigent.config", "save_global_config"): "66d6880f8d7173d9",
+    ("omnigent.harnesses.claude_native.bridge", "_read_json_file"): "2202aab64a4d0f50",
+    ("omnigent.harnesses.claude_native.bridge", "_write_private_file"): "99eb418693ba05ff",
     ("omnigent.harnesses.claude_native.forwarder", "_write_json_atomic"): "277a2af9be18ccd5",
     ("omnigent.harnesses.claude_native.state", "write_launch_state"): "5770e9dfeff2d156",
     ("omnigent.harnesses.claude_native.state", "redirect_launch_state"): "54d56f15cb702407",
