@@ -66,6 +66,7 @@ _TOPIC_OWNERS = {
     "omnigent_server_names": "policy_parity",
     "omnigent_tool_names": "policy_parity",
     "codex_hook_facts": "policy_parity",
+    "codex_config_paths": "policy_parity",
     "turn_end_questions": "policy_parity",
     "windows_claude_diagnostics": "windows",
     "windows_pi": "windows",
@@ -237,6 +238,7 @@ FEATURES: tuple[ForkFeature, ...] = (
         paths=(
             "omnigent/_fork/acp_copilot_policy.py",
             "omnigent/_fork/acp_question.py",
+            "omnigent/_fork/codex_config_paths.py",
             "omnigent/_fork/codex_hook_facts.py",
             "omnigent/_fork/codex_native_outage.py",
             "omnigent/_fork/claude_sdk_policy.py",
@@ -258,6 +260,7 @@ FEATURES: tuple[ForkFeature, ...] = (
             "omnigent/inner/acp_policy_feedback.py",
             "omnigent/inner/acp_policy_server_setting.py",
             "omnigent/inner/acp_question_tool.py",
+            "omnigent/inner/codex_config_files.py",
             "omnigent/inner/codex_sdk_async_question.py",
             "omnigent/inner/codex_sdk_policy_hook.py",
             "omnigent/inner/codex_sdk_question.py",
