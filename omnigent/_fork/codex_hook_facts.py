@@ -286,10 +286,12 @@ async def _switch_off_other_hooks(server: Any, client: Any, module: Any) -> None
             # The hash does not cover the folder: the same text runs another repository's own
             # script. The person's own hooks are a copy here, so their keys differ.
             anywhere = hook.get("source") != "project"
+            # On Windows, a folder opens under any spelling of its letters.
+            here = os.path.normcase(hook["key"])
             given = [
                 on
                 for key, (known, on) in trusted.items()
-                if known == digest and (anywhere or key == hook["key"])
+                if known == digest and (anywhere or os.path.normcase(key) == here)
             ]
             allowed = any(given)
             server.hooks_left_off += not given
