@@ -46,6 +46,8 @@ HOOK_MODULE = "omnigent.inner.codex_sdk_policy_hook"
 ENDPOINT_FILE = "omnigent_policy_gate.json"
 _OWNER_ATTR = "_omnigent_policy_owner"
 _SERVER_JUDGED_ATTR = "_omnigent_server_judged_tools"
+# Every agent has it, so an API caller's own tool of this name never reaches Codex.
+_ON_EVERY_AGENT = "load_skill"
 _PRE_TOOL_USE = "PreToolUse"
 # A server-side ASK parks until a human answers, so Codex waits as long as the
 # native policy hook does; the deciding policy's ask_timeout is the real cap.
@@ -402,19 +404,24 @@ def _end_codex_without_an_answer(
 
 
 def server_judged_tools(tools: Iterable[Mapping[str, object]]) -> frozenset[str]:
-    """The ``server__tool`` names in *tools* that the runner calls through the server.
+    """The names in *tools*, beside ``sys_`` ones, that the runner calls through the server.
 
-    The runner lists them flat. A tool of the API caller has a ``function`` object, and loses its
-    ``type`` with it: the caller runs that one, so only the hook can judge it. Codex's names for
-    its own MCP tools start with ``mcp__``.
+    The runner lists ``server__tool`` names flat. A tool of the API caller has a ``function``
+    object, and loses its ``type`` with it: the caller runs that one, so only the hook can judge
+    it. Codex's names for its own MCP tools start with ``mcp__``. Omnigent's other tools look like
+    the caller's here, so the hook judges them too, except the one that every agent has.
     """
     return frozenset(
         name
         for tool in tools
-        if tool.get("type") == "function" and "function" not in tool
         if isinstance(name := tool.get("name"), str)
-        and "__" in name
-        and not name.startswith("mcp__")
+        if name == _ON_EVERY_AGENT
+        or (
+            tool.get("type") == "function"
+            and "function" not in tool
+            and "__" in name
+            and not name.startswith("mcp__")
+        )
     )
 
 

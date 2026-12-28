@@ -31,6 +31,8 @@ from omnigent.inner.codex_sdk_policy_hook import (
 from omnigent.inner.codex_worker import CodexWorkerLaunch
 from omnigent.runner.proxy_mcp_manager import ProxyMcpManager
 from omnigent.runtime.harnesses._executor_adapter import _normalize_tool_schemas
+from omnigent.spec.types import AgentSpec
+from omnigent.tools.manager import ToolManager
 
 _FORCE_PUSH = {"command": "git push --force origin HEAD:main"}
 _REACHABLE_WORKER = SimpleNamespace(sandboxed=False, allow_network=True, close=lambda: None)
@@ -108,28 +110,32 @@ async def test_only_tools_that_the_server_judges_are_left_to_it() -> None:
     async with httpx.AsyncClient(transport=transport, base_url="http://server") as client:
         proxy = ProxyMcpManager("conv_1", client)
         from_the_runner = (await proxy._schemas_at(None, budget_s=0)).schemas
+    of_every_agent = ToolManager(AgentSpec(spec_version=1, name="agent")).get_tool_schemas()
     from_the_caller = [
         {"type": "function", "function": {"name": "caller__say"}},
         {"type": "function", "name": "caller__both", "function": {"name": "caller__both"}},
+        # An agent without this tool leaves the name to the caller's own.
+        {"type": "function", "function": {"name": "web_fetch"}},
     ]
-    tools = _normalize_tool_schemas([*from_the_runner, *from_the_caller])
+    tools = _normalize_tool_schemas([*from_the_runner, *of_every_agent, *from_the_caller])
     owner = _Owner("POLICY_ACTION_ALLOW")
     gate = CodexPolicyGate(owner)
+    # ``mcp__say`` could also be a tool that Codex runs itself.
+    only_by_the_hook = ["mcp__say", "caller__say", "caller__both", "web_fetch"]
 
     async def judged_by_the_hook() -> list[object]:
         owner.calls.clear()
-        # ``mcp__say`` could also be a tool that Codex runs itself.
-        for name in ("echo__say", "mcp__say", "caller__say", "caller__both", "Bash"):
+        for name in ("echo__say", "load_skill", *only_by_the_hook, "Bash"):
             await gate.decide(_pre_tool_use(name, {}))
         return [data["name"] for _phase, data in owner.calls]
 
     run_turn = policy_hook.wrap_run_turn(lambda *_args: None)
     run_turn(owner, [], tools, "")
     shell = "PowerShell" if IS_WINDOWS else "Bash"
-    assert await judged_by_the_hook() == ["mcp__say", "caller__say", "caller__both", shell]
+    assert await judged_by_the_hook() == [*only_by_the_hook, shell]
     # A later turn without the server's tools leaves nothing to it.
     run_turn(owner, [], [], "")
-    assert "echo__say" in await judged_by_the_hook()
+    assert {"echo__say", "load_skill"} <= set(await judged_by_the_hook())
 
 
 def test_a_users_mcp_server_named_omnigent_is_evaluated() -> None:
