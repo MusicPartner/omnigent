@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import asyncio
 import functools
-import hashlib
 import importlib.metadata
 import importlib.util
 import logging
@@ -61,8 +60,10 @@ def _credential() -> tuple[str, str | None, str | None]:
 
 def _account_key(kind: str, token: str | None) -> str:
     """Identify the account behind the credential without storing the token itself."""
-    if token:
-        return hashlib.sha256(token.encode()).hexdigest()[:16]
+    from omnigent.onboarding.copilot_refused_token import token_mark
+
+    if mark := token_mark(token):
+        return mark
     if kind == "cli-login":
         from omnigent.onboarding.copilot_cli_login import copilot_cli_login_user
 
