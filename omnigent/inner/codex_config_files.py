@@ -24,20 +24,27 @@ def missing_files(config: dict[str, Any], folder: Path) -> dict[str, str]:
 
 def read_config(path: Path) -> dict[str, Any]:
     try:
-        return tomllib.loads(path.read_text(encoding="utf-8"))
+        # As Codex does, accept the byte order mark that some Windows editors write.
+        return tomllib.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         return {}  # Codex says what is wrong with it.
 
 
 def missing_config_files(home: Path, cwd: Path) -> list[str]:
-    """Name each setting of *home* and of the repository around *cwd* whose file is missing."""
+    """Name each setting of *home*, and of a trusted repository around *cwd*, without its file."""
+    from omnigent.mcp_disabled_servers import _canonical_git_root, _codex_layer_trusted
+
+    config = read_config(home / "config.toml")
     found = [
         f"{name} names a missing file: {path}"
-        for name, path in missing_files(read_config(home / "config.toml"), home).items()
+        for name, path in missing_files(config, home).items()
     ]
     folders = [cwd, *cwd.parents]
     root = next((i for i, folder in enumerate(folders) if (folder / ".git").exists()), 0)
+    trust = (config.get("projects"), folders[root], _canonical_git_root(cwd))
     for folder in folders[: root + 1]:
+        if not _codex_layer_trusted(trust[0], folder, *trust[1:]):
+            continue
         file = folder / ".codex" / "config.toml"
         for name, path in missing_files(read_config(file), file.parent).items():
             found.append(f"{name} names a missing file: {path} (in {file})")

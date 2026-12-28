@@ -7,6 +7,7 @@ and one missing file makes Codex refuse the whole configuration.
 
 from __future__ import annotations
 
+import copy
 import functools
 from collections.abc import Callable
 from pathlib import Path
@@ -27,7 +28,8 @@ def _point_to_the_person(target: Path, source: Path) -> None:
 
     if not (before := read_config(target)):
         return
-    config = tomlkit.parse(target.read_text(encoding="utf-8"))
+    # Not as a tomlkit document: that loses settings beside dotted keys and split tables.
+    config = copy.deepcopy(before)
     # The copy is made once: take over what the person has corrected since.
     person = read_config(source)
     for name in missing_files(before, source.parent):
@@ -35,12 +37,12 @@ def _point_to_the_person(target: Path, source: Path) -> None:
             config[name] = person[name]
         else:
             del config[name]
-    here, there = config.unwrap(), config.unwrap()
+    here, there = copy.deepcopy(config), copy.deepcopy(config)
     _resolve_profile_paths(here, target.parent)
     _resolve_profile_paths(there, source.parent)
     if here != there:  # else each path is the same from both folders, and stays as it is written
         _resolve_profile_paths(config, source.parent)
-    if config.unwrap() != before:
+    if config != before:
         _write_private_config(target, tomlkit.dumps(config))
 
 
