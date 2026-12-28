@@ -38,9 +38,10 @@ from typing import TYPE_CHECKING, Any, Literal, LiteralString, TypeGuard, cast
 
 from fastapi import Request
 
-from omnigent.acp_builtin_agents import builtin_acp_harness, builtin_started_by
+from omnigent.acp_builtin_agents import builtin_started_by
 from omnigent.errors import HarnessConfigurationError
 from omnigent.gateway_models import FAMILY_LABELS
+from omnigent.harness_entries import harness_entry
 from omnigent.inner.copilot_provider import refused_copilot_option
 from omnigent.server.feature_flags import Feature
 
@@ -67,23 +68,6 @@ PROJECT_REQUIRED_KEY = "project_required"
 
 HarnessFamily = Literal["claude", "codex", "copilot"]
 FAMILIES: tuple[HarnessFamily, ...] = ("claude", "codex", "copilot")
-
-# Harnesses that run the session's launch arguments.
-_NATIVE_HARNESSES: dict[str, HarnessFamily] = {
-    "claude-native": "claude",
-    "codex-native": "codex",
-    "copilot-native": "copilot",
-}
-# The Claude and Codex SDK harnesses take a managed connection through their
-# environment (``omnigent.inner.sdk_connection_handoff``).
-_SDK_HARNESSES: dict[str, HarnessFamily] = {"claude-sdk": "claude", "codex": "codex"}
-# Harnesses that take a managed connection as a BYOK provider: the Copilot SDK
-# through its session ``provider``, the Copilot CLI over ACP through its
-# ``COPILOT_PROVIDER_*`` environment (see ``omnigent.inner.copilot_provider``).
-_PROVIDER_HARNESSES: dict[str, HarnessFamily] = {
-    "copilot": "copilot",
-    "acp:copilot-cli": "copilot",
-}
 
 # The CLI flags that pick a model account of the harness's own.
 _SELECTOR_FLAGS = {"codex": ("--profile", "-p"), "claude": ("--settings",)}
@@ -178,14 +162,8 @@ def harness_family(harness: str | None) -> HarnessFamily | None:
     :param harness: A harness name or alias, e.g. ``"claude-native"``, ``"claude"``
         or ``"github-copilot"``.
     """
-    harness = builtin_acp_harness(harness) or _resolved_harness(harness)
-    if harness is None:
-        return None
-    return (
-        _NATIVE_HARNESSES.get(harness)
-        or _SDK_HARNESSES.get(harness)
-        or _PROVIDER_HARNESSES.get(harness)
-    )
+    entry = harness_entry(_resolved_harness(harness))
+    return entry.program if entry else None
 
 
 def namespaced_harness(harness: str | None, executor: object | None) -> str | None:
@@ -725,7 +703,8 @@ def require_applicable_connection(
             f"{_host_configuration_unused(connection.family)}, so the session can't start. "
             "Choose a model connection or None in the project's settings."
         )
-    if harness in _NATIVE_HARNESSES:
+    entry = harness_entry(harness)
+    if entry is not None and entry.kind == "terminal":  # it runs the launch arguments
         refuse_launch_arguments(connection.family, launch_args or [])
 
 

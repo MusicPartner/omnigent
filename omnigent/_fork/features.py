@@ -495,8 +495,9 @@ FEATURES: tuple[ForkFeature, ...] = (
             "omnigent/features_cli.py",
             # Shared by Copilot and the connections: the route contract and the model rules.
             "omnigent/gateway_models.py",
-            # Which built-in agent an ACP entry is; every feature with rules per agent asks it.
+            # Which program and kind a harness id is; every feature with rules per program asks.
             "omnigent/acp_builtin_agents.py",
+            "omnigent/harness_entries.py",
             # The Copilot harness, the policy hook and outbound privacy act on this one agent.
             "omnigent/inner/copilot_cli_agent.py",
             "omnigent/model_routes.py",

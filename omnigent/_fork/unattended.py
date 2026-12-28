@@ -20,6 +20,7 @@ from omnigent._fork.copilot_modes import (
 )
 from omnigent._fork.patches import Patch, register
 from omnigent.acp_builtin_agents import builtin_acp_harness
+from omnigent.harness_entries import harness_entry
 from omnigent.runtime.launch_contributions import (
     LaunchContribution,
     LaunchContributor,
@@ -206,9 +207,8 @@ def _keep_spec_mode(spec: AgentSpec, labels: Mapping[str, str]) -> None:
     own = spec.executor.config.get("permission_mode")
     harness = spec.executor.config.get("harness")
     # Both Copilot harnesses read this key; a mode for another harness says nothing here.
-    if labels.get(LABEL) not in COPILOT or (
-        (builtin_acp_harness(harness) or harness) not in COPILOT
-    ):
+    entry = harness_entry(harness)
+    if labels.get(LABEL) not in COPILOT or entry is None or entry.program != "copilot":
         return
     if own in _NO_SPEC_MODE:
         return
@@ -388,17 +388,17 @@ register(
 )
 
 
-def _modes_off() -> bool:
-    """Whether this server is running and has the Copilot modes turned off, read live."""
+def _serving_flag() -> bool | None:
+    """Whether this server has unattended sessions on, read live; ``None`` outside a server."""
     from omnigent.server import feature_flags
 
     current = feature_flags._serving_feature_flags
     if current is None:
-        return False
+        return None
     try:
-        return not current().enabled(feature_flags.Feature.UNATTENDED_SESSIONS)
+        return current().enabled(feature_flags.Feature.UNATTENDED_SESSIONS)
     except Exception:  # noqa: BLE001 - a failing provider reads as off, the safe default
-        return True
+        return False
 
 
 def _labels_with_flag_off(labels: Mapping[str, str]) -> dict[str, str]:
@@ -424,7 +424,7 @@ def wrap_session_init_payload(
 
     @functools.wraps(original)
     def build(conversation: Conversation, **kwargs: Any) -> Any:
-        if {MODE, EXECUTION} & conversation.labels.keys() and _modes_off():
+        if {MODE, EXECUTION} & conversation.labels.keys() and _serving_flag() is False:
             labels = _labels_with_flag_off(conversation.labels)
             conversation = dataclasses.replace(conversation, labels=labels)
         return original(conversation, **kwargs)
@@ -438,7 +438,7 @@ def _labels_in_force(original: Callable[..., dict[str, str]], _module: object) -
     @functools.wraps(original)
     def labels_with_closed_status(*args: Any, **kwargs: Any) -> dict[str, str]:
         labels = original(*args, **kwargs)
-        if {MODE, EXECUTION} & labels.keys() and _modes_off():
+        if {MODE, EXECUTION} & labels.keys() and _serving_flag() is False:
             return _labels_with_flag_off(labels)
         return labels
 
@@ -710,6 +710,14 @@ async def _until_unwatched(session_id: str, is_open: Callable[[], bool]) -> bool
     return True
 
 
+def _card_is_open(session_id: str, elicitation_id: str) -> Callable[[], bool]:
+    from omnigent.runtime import pending_elicitations
+
+    return lambda: (
+        pending_elicitations.lookup(elicitation_id, conversation_id=session_id) is not None
+    )
+
+
 async def _expire_when_unwatched(session_id: str, limit: asyncio.Timeout) -> None:
     import asyncio
 
@@ -733,16 +741,11 @@ def end_unwatched_card(
     import asyncio
 
     async def end() -> None:
-        from omnigent.runtime import pending_elicitations
         from omnigent.server.routes._sessions.common import get_server_runner_router
         from omnigent.server.routes._sessions.helpers import _apply_pending_policy_ask_writes
         from omnigent.server.routes._sessions.orchestration import _resolve_elicitation
 
-        def is_open() -> bool:
-            card = pending_elicitations.lookup(elicitation_id, conversation_id=session.id)
-            return card is not None
-
-        if not await _until_unwatched(session.id, is_open):
+        if not await _until_unwatched(session.id, _card_is_open(session.id, elicitation_id)):
             return
         verdict = {"elicitation_id": elicitation_id, "action": "cancel"}
         # The writes go first, so an approval that arrives meanwhile finds nothing to apply.
@@ -999,19 +1002,6 @@ def _publish_refused_question(session_id: str, params: Mapping[str, Any], mode: 
     )
 
 
-def _serving_flag_on() -> bool:
-    """Whether this server is running with unattended sessions turned on, read live."""
-    from omnigent.server import feature_flags
-
-    current = feature_flags._serving_feature_flags
-    if current is None:
-        return False
-    try:
-        return current().enabled(feature_flags.Feature.UNATTENDED_SESSIONS)
-    except Exception:  # noqa: BLE001 - a failing provider reads as off, the safe default
-        return False
-
-
 async def refuse_unwatched_question(
     session_id: str,
     event: Mapping[str, Any],
@@ -1029,10 +1019,8 @@ async def refuse_unwatched_question(
     """
     import asyncio
 
-    from omnigent.runtime import pending_elicitations
-
     elicitation_id = event.get("elicitation_id")
-    if not isinstance(elicitation_id, str) or not _serving_flag_on():
+    if not isinstance(elicitation_id, str) or not _serving_flag():
         return False
     session = await asyncio.to_thread(conversation_store.get_conversation, session_id)
     if session is None:
@@ -1046,12 +1034,8 @@ async def refuse_unwatched_question(
         from omnigent.server.routes._sessions.common import get_server_runner_router
         from omnigent.server.routes._sessions.orchestration import _resolve_elicitation
 
-        def is_open() -> bool:
-            card = pending_elicitations.lookup(elicitation_id, conversation_id=session_id)
-            return card is not None
-
         if watched:
-            if not await _until_unwatched(session_id, is_open):
+            if not await _until_unwatched(session_id, _card_is_open(session_id, elicitation_id)):
                 return
         elif registers_later:
             await asyncio.sleep(_WATCH_INTERVAL_SECONDS)

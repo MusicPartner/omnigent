@@ -13,6 +13,7 @@ from omnigent import harness_plugins
 from omnigent._fork import acp_identity, patches
 from omnigent._fork.acp_identity import FORMER_IDS, former_ids
 from omnigent.acp_builtin_agents import builtin_acp_harness
+from omnigent.harness_entries import harness_entry
 from omnigent.host import frames
 from omnigent.inner.acp_copilot_policy_hook import drives_copilot_cli
 from omnigent.onboarding import (
@@ -275,6 +276,28 @@ def test_old_chats_on_the_built_ins_id_run_what_they_ran_or_say_why_not(
 )
 def test_an_id_names_its_built_in(harness: str | None, built_in: str | None) -> None:
     assert builtin_acp_harness(harness) == built_in
+
+
+@pytest.mark.parametrize(
+    ("harness", "entry"),
+    [
+        ("claude-native", ("claude", "terminal")),
+        ("claude", ("claude", "headless")),
+        ("codex", ("codex", "headless")),
+        ("native-copilot", ("copilot", "terminal")),
+        ("github-copilot", ("copilot", "headless")),
+        ("acp:copilot-cli--review", ("copilot", "acp")),
+        # Another agent of a similar name, and one whose command is not known.
+        ("acp:copilot-client", None),
+        ("acp", None),
+        ("pi-native", None),
+        (None, None),
+    ],
+)
+def test_an_id_tells_its_program_and_kind(
+    harness: str | None, entry: tuple[str, str] | None
+) -> None:
+    assert harness_entry(harness) == entry
 
 
 @pytest.fixture
