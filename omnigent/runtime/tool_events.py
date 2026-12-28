@@ -259,13 +259,17 @@ def apply_dialects(event: ToolCallEvent, call: PolicyToolCall) -> PolicyToolCall
 def ask_disposition(
     flags: FeatureFlags,
     session: Conversation,
-    tool: str,
+    tool: str | None,
     result: PolicyResult,
     phase: str,
     elicitation_id: str | None = None,
 ) -> AskDisposition | None:
-    """The first provider's rejection of an ASK *result*, or ``None`` to show the card."""
-    ask = PolicyAsk(session, flags, tool, phase, result.reason, result.ask_kind, elicitation_id)
+    """The first provider's rejection of an ASK *result*, or ``None`` to show the card.
+
+    An ask without a *tool*, such as one about a model request, goes by its phase.
+    """
+    name = tool or phase
+    ask = PolicyAsk(session, flags, name, phase, result.reason, result.ask_kind, elicitation_id)
     return next((d for p in _ask_dispositions.items() if (d := p.disposition(ask))), None)
 
 

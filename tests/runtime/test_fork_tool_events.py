@@ -117,6 +117,19 @@ def test_the_first_disposition_that_rejects_wins() -> None:
     assert ask_disposition(None, None, "tool", result, "tool_call") == AskDisposition("no")  # type: ignore[arg-type]
 
 
+def test_an_ask_without_a_tool_goes_by_its_phase() -> None:
+    class Provider:
+        id = "names"
+
+        def disposition(self, ask: Any) -> AskDisposition | None:
+            return AskDisposition(ask.tool)
+
+    result = SimpleNamespace(reason="r", ask_kind=None)
+    tool_events.register_ask_disposition(Provider())
+    settled = ask_disposition(None, None, None, result, "llm_request")  # type: ignore[arg-type]
+    assert settled == AskDisposition("llm_request")
+
+
 def test_an_ask_without_a_disposition_shows_its_card() -> None:
     result = SimpleNamespace(reason="r", ask_kind=None)
     assert ask_disposition(None, None, "tool", result, "tool_call") is None  # type: ignore[arg-type]

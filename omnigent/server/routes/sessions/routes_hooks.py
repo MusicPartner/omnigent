@@ -1655,12 +1655,7 @@ def register_hooks_routes(
                         flags = request.app.state.feature_flags
                         tool = data.get("name") if isinstance(data, dict) else None
                         if settled := ask_disposition(
-                            flags,
-                            conv,
-                            tool or phase.value,
-                            result,
-                            phase.value,
-                            hook_elicitation_id,
+                            flags, conv, tool, result, phase.value, hook_elicitation_id
                         ):
                             denied = json.dumps(settled.native_hook_body())
                             return Response(content=denied, media_type="application/json")
