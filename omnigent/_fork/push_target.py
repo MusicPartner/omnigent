@@ -9,6 +9,7 @@ import functools
 import os
 import re
 import subprocess
+from dataclasses import replace
 from typing import Any
 
 from omnigent._fork.patches import Patch, register
@@ -39,7 +40,7 @@ _PUSH = re.compile(
     rf"[ \t]*(?:{_HARMLESS}{_THEN})*(?:{_POSIX_ASSIGNMENT}[ \t]+)*"
     r"(?P<push>git(?:\.exe)?[ \t]+push[ \t]+"
     r"(?:(?:-[uvqfn]+|--(?:set-upstream|force|force-with-lease|dry-run|tags|delete))[ \t]+)*"
-    r"(?P<alias>[a-zA-Z0-9_][a-zA-Z0-9_.-]*)(?P<refs>(?:[ \t]+[a-zA-Z0-9_./:+-]+)*))"
+    r"(?P<alias>[a-zA-Z0-9_][a-zA-Z0-9_.-]*)(?:[ \t]+[a-zA-Z0-9_./:+-]+)*)"
     rf"(?:{_TO_NOWHERE}|{_TO_LOG})*(?:{_THEN}{_HARMLESS})*[ \t]*",
     re.ASCII,
 )
@@ -48,6 +49,15 @@ _POWERSHELL_TOOLS = frozenset({"PowerShell", "powershell", "pwsh"})
 _TARGET = "_host_git_push"
 # The values that Git reads as off.
 _OFF = frozenset({"", "false", "no", "off", "0"})
+# Settings that change where a push goes, whatever address it is given.
+_REDIRECTS = frozenset({"url", "pushurl", "insteadof", "pushinsteadof", "path"})
+_COMMAND_LINE_SETTING = re.compile(
+    r"push\.(?:default|followtags|recursesubmodules)|submodule\.recurse"
+    r"|remote\..+\.(?:url|pushurl|push|mirror)|url\..+\.(?:push)?insteadof"
+    r"|include(?:if\..+)?\.path",
+    re.DOTALL,
+)
+_SENDS_MORE = "git push with a setting that sends more, or elsewhere"
 
 
 def _push_settings(alias: str, cwd: str) -> dict[str, str]:
@@ -55,7 +65,7 @@ def _push_settings(alias: str, cwd: str) -> dict[str, str]:
     remote = alias.replace(".", r"\.")
     names = (
         rf"^(remote\.{remote}\.(url|push|mirror)"
-        r"|push\.(default|followtags|recursesubmodules))$"
+        r"|push\.(default|followtags|recursesubmodules)|submodule\.recurse)$"
     )
     listed = subprocess.run(
         ["git", "config", "-z", "--get-regexp", names],
@@ -68,28 +78,70 @@ def _push_settings(alias: str, cwd: str) -> dict[str, str]:
     if listed.returncode != 1:  # 1: none is set
         listed.check_returncode()
     entries = (entry.partition("\n") for entry in listed.stdout.split("\0") if entry)
-    # A name without any value is on.
-    return {name.rpartition(".")[2]: value if has else "true" for name, has, value in entries}
+    # A name without any value is on. ``submodule.recurse`` and ``push.recurseSubmodules`` are one
+    # setting to a push: the last of the two counts.
+    return {
+        name.rpartition(".")[2].removesuffix("submodules"): value if has else "true"
+        for name, has, value in entries
+    }
 
 
-def _sends_what_it_names(alias: str, refs: list[str], cwd: str) -> bool:
-    """Whether a push of *refs* to *alias* sends these refs, to the remote only."""
-    settings = _push_settings(alias, cwd)
-    # Without an address there Git reads the remote from a file, which can name refs as well.
-    if not settings.get("url") or "push" in settings:
-        return False
+def _command_line_settings(options: list[str]) -> dict[str, str]:
+    """The same settings from ``-c`` and ``--config-env`` among Git's global *options*."""
+    from omnigent.policies.builtins.github import _GIT_GLOBAL_VALUE_OPTS
+
+    settings: dict[str, str] = {}
+    words = iter(options)
+    for word in words:
+        if word in _GIT_GLOBAL_VALUE_OPTS:
+            option, entry = word, next(words, "")
+        elif word.startswith("--config-env="):
+            option, _, entry = word.partition("=")
+        else:
+            option, entry = word[:2], word[2:]
+        if option == "--config-env":  # the value is in a variable that is not known here
+            name, has, value = entry.rpartition("=")[0], "", ""
+        elif option == "-c":
+            name, has, value = entry.partition("=")
+        else:
+            continue
+        if _COMMAND_LINE_SETTING.fullmatch(name.lower()):
+            key = name.lower().rpartition(".")[2].removesuffix("submodules")
+            settings[key] = value if has else "matching" if key == "default" else "true"
+    return settings
+
+
+def _sends_more(settings: dict[str, str], refs: list[str]) -> bool:
+    """Whether *settings* make a push that names *refs* send others, or push a submodule."""
+    if "push" in settings:
+        return True
     if any(settings.get(name, "").lower() not in _OFF for name in ("mirror", "followtags")):
-        return False
+        return True
     # Submodules have remotes of their own.
-    if settings.get("recursesubmodules", "").lower() not in {*_OFF, "check"}:
+    if settings.get("recurse", "").lower() not in {*_OFF, "check"}:
+        return True
+    return not refs and settings.get("default") == "matching"
+
+
+def _sends_what_it_names(alias: str, arguments: list[str], cwd: str) -> bool:
+    """Whether a push with *arguments* to *alias* sends the refs it names, to the remote only."""
+    from omnigent.policies.builtins import github
+
+    # The policy's own reading, so that both take the same words for refs.
+    parsed = github._parse_git_push_args(arguments)
+    if parsed is None:
         return False
-    refs = [ref for ref in refs if not ref.startswith("-")]
+    _remote, refs, flags = parsed
+    settings = _push_settings(alias, cwd)
+    if "--recurse-submodules" in flags:
+        settings["recurse"] = "true"
+    # Without an address there Git reads the remote from a file, which can name refs as well.
+    if not settings.get("url") or _sends_more(settings, refs):
+        return False
     if not refs:
-        return settings.get("default") != "matching"
-    # The name of a local tag pushes that tag, and the policy would read it as a branch, except
-    # after the word ``tag``.
-    bare = (ref for before, ref in zip(["", *refs], refs, strict=False) if before != "tag")
-    tags = {f"refs/tags/{name}" for ref in bare for name in ref.lstrip("+").split(":") if name}
+        return True
+    # The name of a local tag pushes that tag, and the policy would read it as a branch.
+    tags = {f"refs/tags/{name}" for ref in refs for name in ref.lstrip("+").split(":") if name}
     found = subprocess.check_output(
         ["git", "for-each-ref", "--format=%(refname)", *tags],
         cwd=cwd,
@@ -111,7 +163,7 @@ def _resolve(data: dict[str, Any], cwd: str, match: re.Match[str]) -> dict[str, 
             timeout=3,
             encoding="utf-8",
         ).splitlines()
-        as_named = _sends_what_it_names(match["alias"], match["refs"].split(), cwd)
+        as_named = _sends_what_it_names(match["alias"], match["push"].split()[2:], cwd)
     except (OSError, subprocess.SubprocessError, UnicodeError):
         return data
     if len(urls) != 1 or not as_named:
@@ -234,6 +286,55 @@ def _covers_tags(ref: str) -> bool:
     return bool(star) and "refs/tags/".startswith(start)
 
 
+def _mark_configured_push(original: Any, module: Any) -> Any:
+    @functools.wraps(original)
+    def classify(tokens: list[str]) -> Any:
+        operation = original(tokens)
+        if operation is None or operation.kind != "write":
+            return operation
+        subcommand = module._git_subcommand_index(tokens)
+        settings = _command_line_settings(tokens[1:subcommand])
+        parsed = module._parse_git_push_args(tokens[subcommand + 1 :])
+        if settings.keys() & _REDIRECTS or _sends_more(settings, parsed[1] if parsed else []):
+            return replace(operation, detail=_SENDS_MORE)
+        return operation
+
+    return classify
+
+
+def _ask_for_configured_push(original: Any, _module: Any) -> Any:
+    @functools.wraps(original)
+    def classify(command: str, _depth: int = 0) -> Any:
+        operations = original(command, _depth)
+        # Beside the push itself, so that a refused target or a force push stays refused.
+        asked = [
+            replace(operation, kind="unparseable")
+            for operation in operations
+            if operation.kind == "write" and operation.detail == _SENDS_MORE
+        ]
+        return [*operations, *asked]
+
+    return classify
+
+
+register(
+    Patch(
+        "omnigent.policies.builtins.github",
+        "_classify_git",
+        _mark_configured_push,
+        "251e6a6a976baf66",
+        "see ``-c`` and ``--config-env`` settings that make a push send more, or elsewhere",
+    )
+)
+register(
+    Patch(
+        "omnigent.policies.builtins.github",
+        "_classify_shell_command",
+        _ask_for_configured_push,
+        "a5ad36d62f7d43f1",
+        "ask for a push that such a setting widens",
+    )
+)
 register(
     Patch(
         "omnigent.policies.builtins.github",

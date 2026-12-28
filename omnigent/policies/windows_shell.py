@@ -249,8 +249,24 @@ _PS_LITERAL_ASSIGNMENT = re.compile(
     r"(?=[ \t]*(?:[;\r\n}]|$)|[ \t]+#)"
 )
 _PS_LITERAL_ELEMENT = re.compile(_PS_QUOTED_LITERAL)
+# What is only text, also with a ``$name`` in it: strings without ``$( )``, and a file's content.
+_PS_TEXT_STRING = r"""(?:'(?:[^']|'')*+'|"(?:[^"$`]|\$(?!\()|"")*+")"""
+_PS_TEXT_ARRAY = rf"@\(\s*+{_PS_TEXT_STRING}(?:[ \t]*+(?:,|\r?\n)\s*+{_PS_TEXT_STRING})*+\s*+\)"
+_PS_FILE_TEXT = (
+    rf"\[(?:System\.)?IO\.File\]::ReadAllText\([ \t]*+{_PS_TEXT_STRING}[ \t]*+\)(?:\.\w++)?+"
+)
+_PS_TEXT_END = re.compile(r"(?=[ \t]*(?:[;\r\n|]|\Z)|[ \t]+#)")
+_PS_TEXT_ASSIGNMENT = re.compile(
+    rf"[ \t]*=[ \t]*(?P<value>{_PS_TEXT_ARRAY}|{_PS_TEXT_STRING}|{_PS_FILE_TEXT})"
+    rf"{_PS_TEXT_END.pattern}",
+    re.I,
+)
+_PS_FILE_STATEMENT = re.compile(_PS_FILE_TEXT + _PS_TEXT_END.pattern, re.I)
+_PS_HERE_STRING_PLACE = re.compile(r"\s*+(?P<assigned>\$\w++[ \t]*+=[ \t]*+)?+")
+_PS_SOME_TEXT = "'text with a $value'"  # stands in for a statement that is only text
 _PS_LITERAL_SCAN = re.compile(
     r"""(?P<comment>(?<![^\s;|&(){}])(?:<\#[\s\S]*?(?:\#>|\Z)|\#[^\n]*))"""
+    r"|(?P<here>@'[ \t]*+\r?\n)"
     rf"""|(?P<quoted>'(?:[^']|'')*'|"(?:[^"`]|`[\s\S]|"")*")"""
     rf"|{_VARIABLE_REFERENCE}|{_SPLAT.pattern}|`(?:\r?\n|[\s\S])|[;\n(){{}}\[\]]"
 )
@@ -766,26 +782,51 @@ def _split_with_pipes(
     return statements
 
 
-def _powershell_literals(text: str) -> tuple[_PowerShellLiterals, str]:
-    """Collect single top-level literal assignments and mask their non-command RHS."""
+def _powershell_literals(text: str, *, exact: bool) -> tuple[_PowerShellLiterals, str]:
+    """Collect single top-level literal assignments and mask their non-command RHS.
+
+    An *exact* text has no here-string left: ``@'`` there is a word with a string in it.
+    """
     literals: _PowerShellLiterals = {}
     seen: set[str] = set()
     masked: list[str] = []
-    depth = boundary = end = list_end = 0
+    depth = boundary = end = list_end = closing = 0
     written = False
     indirect_write = _PS_INDIRECT_WRITE.search(text) is not None
-    for token in _PS_LITERAL_SCAN.finditer(text):
-        start = token.start()
-        if start < end or token["comment"] is not None:
+
+    def mask(value_start: int, value_end: int, stand_in: str) -> None:
+        nonlocal end
+        if "function:" in text[value_start:value_end].lower():  # judged as it stands
+            stand_in = text[value_start:value_end]
+        masked.extend((text[end:value_start], stand_in))
+        end = value_end
+
+    position = 0
+    while token := _PS_LITERAL_SCAN.search(text, max(position, end)):
+        start, position = token.span()
+        if token["comment"] is not None:
             continue
         word = token[0]
-        if token["quoted"] is not None:
+        if token["here"] is not None:
+            place = None if exact else _PS_HERE_STRING_PLACE.fullmatch(text, boundary, start)
+            if 0 <= closing < token.end() - 1:  # else it is still ahead, or there is none
+                closing = text.find("\n'@", token.end() - 1)
+            if place and closing >= 0 and _PS_TEXT_END.match(text, closing + 3):
+                mask(start, closing + 3, "$null" if place["assigned"] else _PS_SOME_TEXT)
+            else:  # read on at its quote, so that no second assignment is taken for text
+                indirect_write |= exact or closing < 0
+                position = start + 1
+        elif token["quoted"] is not None:
             if word.startswith('"'):
                 indirect_write |= "$(" in word
                 seen.update(
                     match[0].lstrip("${").rstrip("}").lower()
                     for match in _VARIABLE_HEAD.finditer(word)
                 )
+        elif word == "[" and (
+            (read := _PS_FILE_STATEMENT.match(text, start)) and not text[boundary:start].strip()
+        ):
+            mask(start, read.end(), _PS_SOME_TEXT)
         elif word in "({[":
             depth += 1
         elif word in ")}]":
@@ -825,6 +866,12 @@ def _powershell_literals(text: str) -> tuple[_PowerShellLiterals, str]:
                     end = assignment.end()
             elif scope or written or text[max(0, start - 2) : start] in ("++", "--"):
                 literals.pop(name, None)
+                if at_start and (kept := _PS_TEXT_ASSIGNMENT.match(text, token.end())):
+                    seen.update(
+                        (used["braced"] or used["plain"]).lower()
+                        for used in _VARIABLE_HEAD.finditer(kept["value"])
+                    )
+                    mask(kept.start("value"), kept.end("value"), "$null")
             seen.add(name)
     return ({} if indirect_write else literals), "".join([*masked, text[end:]])
 
@@ -880,7 +927,7 @@ def _read_text(
                     analysis.unanalysable.append(message)
     literals = None
     if powershell:
-        literals, text = _powershell_literals(text)
+        literals, text = _powershell_literals(text, exact=analysis.exact is True)
     sources: dict[int, list[str]] = {}
     embedded: list[str] = []
     split = _split_with_pipes(
@@ -897,6 +944,10 @@ def _read_text(
         analysis.other_writer |= OTHER_WRITER.search(written) is not None
         for words in (*(statement.tokens for statement in split), *plain):
             _remember_literals(words, analysis)
+    # Bash goes on with a string at ``\"``, where the splitter ends it: ``"\"(start|stop)\""``.
+    start_is_text = bash and not any(
+        _command_name(word) == "start" for words in plain for word in words
+    )
     for statement in split:
         tokens = statement.tokens
         if (
@@ -907,6 +958,9 @@ def _read_text(
         ):
             # PowerShell prints a string; what a subexpression in it runs is in ``embedded``.
             _check_function_drive(tokens, analysis, literals)
+            sources[statement.level] = tokens
+            continue
+        if start_is_text and statement.level and tokens == ["start"]:
             sources[statement.level] = tokens
             continue
         behind: list[list[str]] = []

@@ -438,7 +438,9 @@ async def test_a_routed_session_does_not_start_on_a_harness_its_connection_canno
         ("claude", "claude-native", {}, None),
         ("", "claude-sdk", {}, None),
         ("unknown", "claude-sdk", {}, None),
-        ("claude", "claude-sdk", {"auth": ApiKeyAuth(api_key="sk-agent")}, None),
+        ("claude", "claude-sdk", {"auth": ApiKeyAuth(api_key="sk-agent")}, "own sign-in"),
+        ("claude", "acp:other", {"auth": ApiKeyAuth(api_key="sk-agent")}, "another agent"),
+        ("codex", "claude-sdk", {"auth": ApiKeyAuth(api_key="sk-agent")}, None),
     ],
 )
 @pytest.mark.usefixtures("host_config")

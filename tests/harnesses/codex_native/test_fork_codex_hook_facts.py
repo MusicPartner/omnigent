@@ -30,6 +30,7 @@ import pytest
 
 from omnigent._fork import codex_hook_facts, launch_notes
 from omnigent._fork.codex_native_outage import UNAVAILABLE_REASON
+from omnigent._platform import IS_WINDOWS
 from omnigent.errors import ErrorCode, OmnigentError
 from omnigent.harnesses.claude_native import bridge as claude_bridge
 from omnigent.harnesses.codex_native import app_server, bridge, forwarder
@@ -95,6 +96,8 @@ async def terminal(
     monkeypatch.setattr(bridge, "_BRIDGE_ROOT", tmp_path / "codex-native")
     monkeypatch.setattr(claude_bridge, "_TRUSTED_PARENT", tmp_path)
     monkeypatch.setattr(claude_bridge, "_BRIDGE_ROOT", tmp_path / "claude-native")
+    # Every test starts its Codex at the same address.
+    monkeypatch.setattr(codex_hook_facts, "_sessions", {})
     spawned = SimpleNamespace(argv=[], env={})
 
     async def spawn(*argv: str, **options: Any) -> object:
@@ -508,7 +511,8 @@ def persons_codex(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         + "".join(f"{k} = {json.dumps(v)}\n" for k, v in entry.items())
         for key, entry in state.items()
     )
-    (home / "config.toml").write_text(text, encoding="utf-8")
+    # With the byte order mark that some Windows editors write.
+    (home / "config.toml").write_text(text, encoding="utf-8-sig")
     monkeypatch.setenv("CODEX_HOME", str(home))
     return home
 
@@ -551,6 +555,20 @@ async def test_only_hooks_that_the_person_trusted_run_beside_the_check(
     else:  # The person at the terminal reviews all but what passes as Omnigent's.
         assert on == {"ours", "company", "planted, trusted before"}
         assert "planted with our name" not in left_to_review
+
+
+async def test_a_repository_is_trusted_under_any_spelling_that_opens_it(
+    terminal: SimpleNamespace, persons_codex: Path
+) -> None:
+    server = await terminal.start(terminal.policies.url)
+    server.trust_all_hooks = True
+    hooks = _hooks_of_files(server)
+    hooks["REPO/A"] = {**hooks.pop("repo/a"), "key": "REPO/A"}
+
+    await _trust(server, terminal, _codex_with(hooks, server.cwd))
+
+    assert hooks["REPO/A"]["enabled"] is IS_WINDOWS
+    assert hooks["repo/b"]["enabled"] is False
 
 
 async def test_no_terminal_starts_when_a_planted_hook_stays_on(
@@ -637,6 +655,32 @@ async def test_a_terminal_without_its_check_does_not_start(
         assert "policies could not check its tool calls" in shown["message"][:200]
         assert "start the session again: config.toml:2:4" in shown["message"][:200]
         assert "runner log" not in shown["message"]
+
+
+@pytest.mark.parametrize(
+    "said", ["The file is not there. (os error 2)", "broken.toml:2:4: no value"]
+)
+async def test_a_configuration_that_codex_cannot_read_is_named_first(
+    said: str, terminal: SimpleNamespace
+) -> None:
+    """Codex 0.180 names neither the setting nor the path of a missing model catalog."""
+    server = await terminal.start(terminal.policies.url)
+    config = server.codex_home / "config.toml"
+    config.write_text('model_catalog_json = "gone.json"\n', encoding="utf-8")
+    entry = {"cwd": str(server.cwd), "hooks": [], "errors": [{"path": "x", "message": said}]}
+    client = SimpleNamespace(request=AsyncMock(return_value={"result": {"data": [entry]}}))
+
+    with pytest.raises(RuntimeError) as failed:
+        await server._trust_policy_hooks(client=client)
+    with pytest.raises(OmnigentError) as refused:
+        server._disable_policy_hook(f"Codex policy hook could not be trusted: {failed.value}")
+
+    shown = _native_terminal_start_error_payload(refused.value, "Codex", session_id=SESSION)
+    message = shown["message"]
+    assert message.startswith("Codex was not started, because it cannot read its configuration.")
+    missing = f"model_catalog_json names a missing file: {server.codex_home}"
+    cause = missing if "os error" in said else said
+    assert f"start the session again: {cause}" in refused.value.message
 
 
 class _Socket:

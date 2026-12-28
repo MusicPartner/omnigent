@@ -175,6 +175,8 @@ class PolicyAsk:
     phase: str
     reason: str | None
     ask_kind: str | None
+    # The card's id when the hook that asks keeps it over its retries.
+    elicitation_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -255,10 +257,19 @@ def apply_dialects(event: ToolCallEvent, call: PolicyToolCall) -> PolicyToolCall
 
 
 def ask_disposition(
-    flags: FeatureFlags, session: Conversation, tool: str, result: PolicyResult, phase: str
+    flags: FeatureFlags,
+    session: Conversation,
+    tool: str | None,
+    result: PolicyResult,
+    phase: str,
+    elicitation_id: str | None = None,
 ) -> AskDisposition | None:
-    """The first provider's rejection of an ASK *result*, or ``None`` to show the card."""
-    ask = PolicyAsk(session, flags, tool, phase, result.reason, result.ask_kind)
+    """The first provider's rejection of an ASK *result*, or ``None`` to show the card.
+
+    An ask without a *tool*, such as one about a model request, goes by its phase.
+    """
+    name = tool or phase
+    ask = PolicyAsk(session, flags, name, phase, result.reason, result.ask_kind, elicitation_id)
     return next((d for p in _ask_dispositions.items() if (d := p.disposition(ask))), None)
 
 

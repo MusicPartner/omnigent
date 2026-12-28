@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from types import SimpleNamespace
-from typing import cast
+from typing import Any, cast
 
 import pytest
 from fastapi import Request
@@ -68,10 +68,6 @@ def test_an_enforced_host_binding_refuses_a_new_session_with_the_way_out(
         )
     for part in (family.title(), "can't start", "Choose a model connection or None"):
         assert part in str(refused.value)
-    # The agent's own credential still wins.
-    require_applicable_connection(
-        project_config=config, harness=harness, executor_auth=object(), launch_args=None
-    )
 
 
 @pytest.mark.parametrize(("harness", "family"), HOST_HARNESSES)
@@ -133,18 +129,16 @@ def test_harness_family_covers_native_and_sdk_harnesses() -> None:
     assert harness_family(None) is None
 
 
-def test_agent_executor_auth_wins_over_the_project_connection() -> None:
-    sentinel = object()
-    require_applicable_connection(
-        project_config=CODEX,
-        harness="codex-native",
-        executor_auth=sentinel,
-        launch_args=["--model", "m"],
-    )
-    # Even an SDK harness under enforce is left alone: the agent chose its credential.
-    require_applicable_connection(
-        project_config=CODEX, harness="codex", executor_auth=sentinel, launch_args=None
-    )
+@pytest.mark.parametrize("harness", ["codex-native", "codex", "acp:other", "auto"])
+def test_an_agents_own_auth_wins_only_over_a_connection_that_is_not_enforced(
+    harness: str,
+) -> None:
+    agent: dict[str, Any] = {"harness": harness, "executor_auth": object(), "launch_args": None}
+    optional = {"connections": {"codex": {**MANAGED, "enforce": False}}}
+    require_applicable_connection(project_config=optional, **agent)
+    says = "own sign-in" if harness.startswith("codex") else "another agent"
+    with pytest.raises(ProjectConnectionError, match=f"requires its Codex connection.*{says}"):
+        require_applicable_connection(project_config=CODEX, **agent)
 
 
 def test_other_family_and_no_project_config_change_nothing() -> None:

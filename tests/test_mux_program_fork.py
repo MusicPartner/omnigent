@@ -10,7 +10,6 @@ import pytest
 from omnigent._fork.mux_proxies import MUX_PROXIED_MODULES
 from omnigent.native import mux as native_mux
 from omnigent.native.windows_harness_gate import PSMUX_UNVERIFIED_LOAD_BUFFER_HARNESSES
-from omnigent.windows_cli_common import _LOCAL_ATTACH_HARNESSES
 
 _SOURCE_ROOT = Path(native_mux.__file__).resolve().parents[1]
 _HELPER_FILE = Path(native_mux.__file__).resolve()
@@ -47,10 +46,6 @@ _REFUSED_DIRS = {
     _SOURCE_ROOT / "harnesses" / f"{name}_native"
     for name in PSMUX_UNVERIFIED_LOAD_BUFFER_HARNESSES
 }
-# Only the console attach spawns tmux there; ``windows_cli_common`` refuses it on Windows.
-_REFUSED_ATTACH_PATHS = {
-    _module_path(f"omnigent.harnesses.{name}_native.main") for name in _LOCAL_ATTACH_HARNESSES
-}
 # Supported literal argv shapes; the module proxy rewrites both at call time.
 _PROXIED_SHAPES = {
     "asyncio": re.compile(r'asyncio\.create_subprocess_exec\(\s*"tmux"'),
@@ -63,7 +58,10 @@ _PROXIED_ARGV_HEADS = {
     "omnigent.harnesses.codex_native.process_registry": 2,
     "omnigent.harnesses.qwen_native.bridge": 1,
     "omnigent.harnesses.copilot_native.bridge": 3,
-    **{f"omnigent.harnesses.{name}_native.main": 1 for name in ("pi", "qwen")},
+    **{
+        f"omnigent.harnesses.{name}_native.main": 1
+        for name in ("claude", "codex", "copilot", "pi", "qwen")
+    },
 }
 
 
@@ -101,7 +99,7 @@ def test_no_literal_tmux_argv_outside_the_helper() -> None:
     for path in sorted(_SOURCE_ROOT.rglob("*.py")):
         if path in {_HELPER_FILE, _CLAUDE_BRIDGE_PATH} or path in _PROXIED_PATHS:
             continue
-        if path.parent in _REFUSED_DIRS or path in _REFUSED_ATTACH_PATHS:
+        if path.parent in _REFUSED_DIRS:
             continue
         text = path.read_text(encoding="utf-8")
         for match in _LITERAL_ARGV.finditer(text):

@@ -7,12 +7,14 @@ picked it, which the fork does not copy.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
 from omnigent._fork.project_connection_create import ROUTING_LABEL_KEYS
+from omnigent._fork.project_connection_smart_routing import refuse_smart_routing
 from omnigent.project_connections import (
     MANAGED_CONNECTION_LABEL_KEY,
     PROJECT_CONNECTION_LABEL_KEY,
@@ -158,6 +160,11 @@ async def connect_fork(
     :returns: The labels to drop, the launch args, and whether those override the source's.
     :raises ProjectConnectionError: When enforce cannot be satisfied for the fork.
     """
+    # Only a continuation keeps its source's Smart Routing.
+    if continuation_harness is not None and project_id and connections_enabled(request):
+        project = await asyncio.to_thread(project_store.get, project_id, user_id=user_id)
+        if project is not None:
+            refuse_smart_routing(source, project.config)
     override, override_set = launch_args
     if override_set:
         started_with = override

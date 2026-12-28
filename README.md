@@ -216,8 +216,8 @@ backend instead of the POSIX `tmux`/PTY backend; terminal capture, input, and
 embedded web attach use that backend. Embedded terminal attach uses the
 control-mode bridge and needs psmux 3.4 or later; `omni prerequisites --fix`
 installs or upgrades it. Agents run under a Windows **Job Object** for
-process-tree containment. `omni claude` and `omni codex` local terminal attach
-is not supported on Windows; use the web UI terminal.
+process-tree containment. `omni claude`, `omni codex` and `omni run` show the
+terminal in your console through `psmux`.
 
 What is **not** available on Windows (use Linux/macOS, or WSL, for these):
 

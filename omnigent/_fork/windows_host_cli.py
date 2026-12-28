@@ -8,7 +8,7 @@ import functools
 import sys
 from typing import Any
 
-from omnigent._fork.patches import Patch, passthrough, register
+from omnigent._fork.patches import Patch, passthrough, register, replaces_upstream
 
 _POPUP = "omnigent.native.native_cost_popup"
 _LOCAL_SERVER = "omnigent.host.local_server"
@@ -36,6 +36,15 @@ def _dispatch_native_terminal(original: Any, module: Any) -> Any:
     from omnigent import windows_cli_common
 
     return windows_cli_common.wrap_dispatch_native_terminal(original)
+
+
+@replaces_upstream
+def _attach_local_terminal(original: Any, module: Any) -> Any:
+    if sys.platform != "win32":
+        return passthrough(original)
+    from omnigent import windows_cli_common
+
+    return windows_cli_common.wrap_attach_local_terminal(original)
 
 
 def _resolve_hook_for_key(original: Any, module: Any) -> Any:
@@ -130,7 +139,7 @@ register(
         "_dispatch_native_terminal_harness",
         _dispatch_native_terminal,
         "9713be36220d5e5a",
-        "omni run refuses the console attach that omni claude and omni codex refuse",
+        "omni run refuses what omni claude and omni codex refuse",
     )
 )
 register(
@@ -139,7 +148,16 @@ register(
         "resolve_hook_for_key",
         _resolve_hook_for_key,
         "7c0f7b284f358bd1",
-        "omni resume and omni run --resume refuse the console attach that omni claude refuses",
+        "omni resume and omni run --resume refuse what omni claude refuses",
+    )
+)
+register(
+    Patch(
+        "omnigent.harnesses.claude_native.main",
+        "attach_local_terminal",
+        _attach_local_terminal,
+        "41906a32bc05accc",
+        "refuse a console attach over the network, which needs termios",
     )
 )
 register(

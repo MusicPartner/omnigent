@@ -30,7 +30,7 @@ import secrets
 import shlex
 import socket
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
 from contextvars import ContextVar
 from pathlib import Path
 from threading import Lock
@@ -45,6 +45,9 @@ logger = logging.getLogger(__name__)
 HOOK_MODULE = "omnigent.inner.codex_sdk_policy_hook"
 ENDPOINT_FILE = "omnigent_policy_gate.json"
 _OWNER_ATTR = "_omnigent_policy_owner"
+_SERVER_JUDGED_ATTR = "_omnigent_server_judged_tools"
+# Every agent has it. An API caller's tool of this name is left out (caller_tool_names.py).
+ON_EVERY_AGENT = "load_skill"
 _PRE_TOOL_USE = "PreToolUse"
 # A server-side ASK parks until a human answers, so Codex waits as long as the
 # native policy hook does; the deciding policy's ask_timeout is the real cap.
@@ -59,6 +62,10 @@ _STARTING_GATE: ContextVar[CodexPolicyGate | None] = ContextVar(
     "codex_sdk_policy_gate", default=None
 )
 _VERSION_CACHE: dict[tuple[str, tuple[int, int, int, int]], tuple[int, int, int] | None] = {}
+CONFIG_UNREADABLE = (
+    "Codex was not started, because it cannot read its configuration. Correct this, then start "
+    "the session again: "
+)
 # Where Codex's configuration errors repeat the file: the line itself, or the refused value.
 _QUOTED_LINES = re.compile(r"\n(?: *\d* *\|.*\n)+")
 _QUOTED_VALUE = re.compile(
@@ -187,7 +194,8 @@ class CodexPolicyGate:
         name = str(payload.get("tool_name") or "")
         # Omnigent's own tools are gated where they are dispatched. They reach Codex under their
         # bare names, so an MCP server named ``omnigent`` here is the user's own.
-        if name.startswith("sys_"):
+        # The server judges the tools of the agent's MCP servers when the runner calls them.
+        if name.startswith("sys_") or name in getattr(self._owner, _SERVER_JUDGED_ATTR, ()):
             return None
         event = ToolCallEvent(
             harness="codex",
@@ -293,13 +301,11 @@ class CodexPolicyGate:
 def _unchecked_tools(detail: str, config_errors: str = "") -> RuntimeError:
     """What to tell the person when the hook stays off; the log gets *detail*."""
     logger.warning("codex policy gate: %s", detail)
-    remedy = (
-        f"Correct Codex's configuration, then start the session again: {config_errors}"
-        if config_errors
-        else "Start the session again. If it keeps happening, tell your administrator."
-    )
+    if config_errors:
+        return RuntimeError(CONFIG_UNREADABLE + config_errors)
     return RuntimeError(
-        f"Codex was not started because policies could not check its tool calls. {remedy}"
+        "Codex was not started because policies could not check its tool calls. Start the session "
+        "again. If it keeps happening, tell your administrator."
     )
 
 
@@ -313,7 +319,17 @@ def _without_quotes(text: str) -> str:
     return sanitize_diagnostic_text(_QUOTED_VALUE.sub(r"\1", _QUOTED_LINES.sub(": ", text)))
 
 
-def codex_config_errors(listed: dict[str, Any]) -> str:
+def _missing_files(text: str, home: Path, cwd: Path) -> str:
+    """The settings behind a *text* of Codex that says only that some file is missing."""
+    from omnigent.inner.codex_config_files import missing_config_files
+
+    # Windows translates the words, not the number: no such file, no such folder.
+    if not re.search(r"\(os error [23]\)", text):
+        return ""
+    return "; ".join(missing_config_files(home, cwd))
+
+
+def codex_config_errors(listed: dict[str, Any], home: Path, cwd: Path) -> str:
     """Why Codex could not load its configuration, from a ``hooks/list`` answer.
 
     Codex then lists no hook at all and runs on its defaults.
@@ -322,10 +338,13 @@ def codex_config_errors(listed: dict[str, Any]) -> str:
     messages = [
         str(error.get("message")) for entry in entries for error in entry.get("errors", [])
     ]
-    return "; ".join(dict.fromkeys(map(_without_quotes, messages)))
+    named = (_missing_files(text, home, cwd) or _without_quotes(text) for text in messages)
+    return "; ".join(dict.fromkeys(named))
 
 
-async def trust_policy_hooks(request: CodexRequestFn, *, cwd: str) -> list[dict[str, Any]]:
+async def trust_policy_hooks(
+    request: CodexRequestFn, *, home: Path, cwd: str
+) -> list[dict[str, Any]]:
     """Trust the gate's hook (app-server threads skip untrusted hooks); raise if it stays off.
 
     :returns: The hook as Codex lists it.
@@ -341,7 +360,7 @@ async def trust_policy_hooks(request: CodexRequestFn, *, cwd: str) -> list[dict[
     def found(listed: dict[str, object]) -> list[dict[str, Any]]:
         ours = _our_hooks_from_list(listed, cwd, HOOK_MODULE)
         if not ours:
-            errors = codex_config_errors(listed)
+            errors = codex_config_errors(listed, home, Path(cwd))
             raise _unchecked_tools(
                 f"hook was not discovered: {_hooks_list_diagnostics(listed, cwd)}. "
                 f"Codex's configuration errors: {errors or 'none'}",
@@ -382,6 +401,39 @@ def _end_codex_without_an_answer(
         session._note_transport_closed(CHECK_ENDED, clean_eof=False)
 
     session._events.put = watched
+
+
+def server_judged_tools(tools: Iterable[Mapping[str, object]]) -> frozenset[str]:
+    """The names in *tools*, beside ``sys_`` ones, that the runner calls through the server.
+
+    The runner lists ``server__tool`` names flat. A tool of the API caller has a ``function``
+    object, and loses its ``type`` with it: the caller runs that one, so only the hook can judge
+    it. Codex's names for its own MCP tools start with ``mcp__``. Omnigent's other tools look like
+    the caller's here, so the hook judges them too, except the one that every agent has.
+    """
+    return frozenset(
+        name
+        for tool in tools
+        if isinstance(name := tool.get("name"), str)
+        if name == ON_EVERY_AGENT
+        or (
+            tool.get("type") == "function"
+            and "function" not in tool
+            and "__" in name
+            and not name.startswith("mcp__")
+        )
+    )
+
+
+def wrap_run_turn(original: Callable[..., Any]) -> Callable[..., Any]:
+    """Tell the gate which of the turn's tools the server judges."""
+
+    @functools.wraps(original)
+    def run_turn(self: Any, messages: Any, tools: Any, *args: Any, **kwargs: Any) -> Any:
+        setattr(self, _SERVER_JUDGED_ATTR, server_judged_tools(tools))
+        return original(self, messages, tools, *args, **kwargs)
+
+    return run_turn
 
 
 def attach_policy_owner(session: object, owner: object) -> None:
@@ -430,6 +482,27 @@ def wrap_ensure_app_session(original: Callable[..., Any]) -> Callable[..., Any]:
     return _ensure_app_session
 
 
+async def _start_or_name_the_file(
+    module: Any, original: Callable[[Any], Any], session: Any
+) -> None:
+    from omnigent.errors import HarnessTransportClosedError
+    from omnigent.inner.codex_config_files import missing_config_files
+
+    try:
+        await original(session)
+    except HarnessTransportClosedError as ended:
+        # Codex drops its whole configuration, also the provider that the launch selects, and
+        # then ends over that provider. The session's home is gone by now: ask its source.
+        if not any("Model provider" in line for line in session._recent_stderr):
+            raise
+        source = module._codex_home_config_source_from_env(
+            session._home_env_var, session._home_dir_name
+        )
+        if not (missing := missing_config_files(source, Path(session._cwd or os.getcwd()))):
+            raise
+        raise RuntimeError(CONFIG_UNREADABLE + "; ".join(missing)) from ended
+
+
 def wrap_start_unchecked(module: Any, original: Callable[[Any], Any]) -> Callable[[Any], Any]:
     """Run a policy gate for the session's lifetime and trust its hook once Codex is up."""
 
@@ -437,13 +510,14 @@ def wrap_start_unchecked(module: Any, original: Callable[[Any], Any]) -> Callabl
     async def _start_unchecked(self: Any) -> None:
         gate = None if self._started else await _gate_for(module, self)
         if gate is None:
-            await original(self)
+            await _start_or_name_the_file(module, original, self)
             return
         token = _STARTING_GATE.set(gate)
         try:
-            await original(self)
+            await _start_or_name_the_file(module, original, self)
             if gate.registered and self._started:
-                hooks = await trust_policy_hooks(self._request, cwd=self._cwd or os.getcwd())
+                home, cwd = self._codex_home_dir, self._cwd or os.getcwd()
+                hooks = await trust_policy_hooks(self._request, home=home, cwd=cwd)
                 _end_codex_without_an_answer(module, self, gate, hooks)
         except BaseException:
             gate.close()
@@ -474,7 +548,10 @@ def wrap_request(original: Callable[..., Any]) -> Callable[..., Any]:
                 error = None
             if not isinstance(error, dict) or "message" not in error:
                 raise
-        raise RuntimeError(str({**error, "message": _without_quotes(str(error["message"]))}))
+        said = str(error["message"])
+        missing = _missing_files(said, self._codex_home_dir, Path(self._cwd or os.getcwd()))
+        message = CONFIG_UNREADABLE + missing if missing else _without_quotes(said)
+        raise RuntimeError(str({**error, "message": message}))
 
     return _request
 
