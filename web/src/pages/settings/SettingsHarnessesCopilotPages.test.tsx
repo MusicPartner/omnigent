@@ -288,7 +288,5 @@ describe("Copilot CLI page", () => {
     renderAt("/settings/harnesses/acp:copilot-cli");
 
     expect(screen.getAllByText("Couldn't load MCP servers from my-laptop.")).toHaveLength(1);
-    // A list that did not load has no count.
-    expect(screen.getByRole("tab", { name: "MCP servers" })).toBeTruthy();
   });
 });

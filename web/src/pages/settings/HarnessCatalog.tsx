@@ -287,9 +287,7 @@ export function HarnessCatalog({
               className="flex-none"
               data-testid={`harness-tab-${k.id}`}
             >
-              {loading || failed(k.id)
-                ? k.label
-                : `${k.label}${INVENTORY_COUNT_SEPARATOR}${own[k.id].length}`}
+              {loading ? k.label : `${k.label}${INVENTORY_COUNT_SEPARATOR}${own[k.id].length}`}
             </TabsTrigger>
           ))}
           <TabsTrigger value="settings" className="flex-none" data-testid="harness-tab-settings">
@@ -636,7 +634,7 @@ function McpList({
   if (!supported || unavailableReason || !probed)
     return (
       <>
-        {probed && unavailableReason && <Notice>{unavailableReason}</Notice>}
+        {unavailableReason && <Notice>{unavailableReason}</Notice>}
         <SettingsDataRegion entry={MCP_SERVER_LIST_ENTRIES.entry(harness)} region="listed">
           <ul className="flex flex-col gap-2">
             {servers.map((server) => (

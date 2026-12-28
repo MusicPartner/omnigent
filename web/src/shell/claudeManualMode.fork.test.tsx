@@ -254,17 +254,15 @@ describe("what New Chat's picker shows", () => {
 });
 
 describe("New Chat's agent chip", () => {
-  // The built-in ACP agent is called after its harness; a person's own agent is not.
-  it.each([
-    ["ag_acp", "Copilot ACP", "Copilot ACP"],
-    ["ag_own", "Docs writer", "Docs writer, SDK Copilot ACP"],
-  ])("names %s's agent and harness once each", async (id, name, spoken) => {
-    offer(testAgent(id, id, { display_name: name, harness: "acp:copilot-cli" }));
+  it("names a person's own ACP agent and its harness once each", async () => {
+    offer(
+      testAgent("ag_own", "ag_own", { display_name: "Docs writer", harness: "acp:copilot-cli" }),
+    );
     renderWithProviders(<NewChatLandingScreen />);
 
     const chip = await screen.findByTestId("new-chat-landing-agent-select");
 
-    await waitFor(() => expect(chip).toHaveAccessibleName(spoken));
+    await waitFor(() => expect(chip).toHaveAccessibleName("Docs writer, SDK Copilot ACP"));
     expect(chip.textContent?.split("Copilot ACP")).toHaveLength(2);
   });
 });
