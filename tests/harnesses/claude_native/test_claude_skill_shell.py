@@ -132,13 +132,15 @@ def test_the_registered_hook_answers_with_the_policy_verdict(
 
 
 @pytest.mark.parametrize(
-    ("command", "version", "covered_by"),
+    ("command", "version", "covered_by", "blocks"),
     [
-        ("claude", "2.1.332", "hook"),
-        ("C:/tools/claude.exe", "2.1.358", "hook"),
-        ("claude", "2.1.331", "setting"),
-        ("claude", None, "setting"),
-        ("company-wrapper", "9.0.0", "setting"),
+        ("claude", "2.1.332", "hook", True),
+        ("C:/tools/claude.exe", "2.1.358", "hook", True),
+        ("claude", "2.1.331", "setting", False),
+        # Not known to be old: the oldest supported one already blocks on a failed hook.
+        ("claude", None, "setting", True),
+        ("claude", "unreadable", "setting", True),
+        ("company-wrapper", "9.0.0", "setting", True),
     ],
 )
 def test_an_older_claude_gets_the_setting_and_never_the_unknown_hook(
@@ -147,6 +149,7 @@ def test_an_older_claude_gets_the_setting_and_never_the_unknown_hook(
     command: str,
     version: str | None,
     covered_by: str,
+    blocks: bool,
 ) -> None:
     claude_version["version"] = version
     path = _settings(bridge_dir)
@@ -161,7 +164,7 @@ def test_an_older_claude_gets_the_setting_and_never_the_unknown_hook(
     calls = [hook for group in after["hooks"]["PreToolUse"] for hook in group["hooks"]]
     blocking = [hook for hook in calls if hook.pop("onFailure", None) == "block"]
     # Only the policy hook of a tool call blocks when it fails, never the one of a message.
-    assert ["evaluate-policy" in str(hook) for hook in blocking] == [True] * (covered_by == "hook")
+    assert ["evaluate-policy" in str(hook) for hook in blocking] == [True] * blocks
     assert after == before
 
 

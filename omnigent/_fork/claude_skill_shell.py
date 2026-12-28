@@ -48,8 +48,8 @@ _NOTE = (
 )
 
 
-def _is_current(command: str) -> bool:
-    """Whether *command* is Claude Code itself, in :data:`_FIRST_VERSION` or later."""
+def _is_current(command: str) -> bool | None:
+    """Whether Claude Code is :data:`_FIRST_VERSION` or later; ``None`` when it cannot be told."""
     from packaging.version import InvalidVersion, Version
 
     from omnigent._platform import resolve_cli_binary
@@ -57,12 +57,12 @@ def _is_current(command: str) -> bool:
     binary = resolve_cli_binary(command)
     # A wrapper's --version need not be Claude Code's.
     if Path(command).stem != "claude" or binary is None:
-        return False
+        return None
     found = claude_version(binary)
     try:
-        return found is not None and Version(found) >= Version(_FIRST_VERSION)
+        return None if found is None else Version(found) >= Version(_FIRST_VERSION)
     except InvalidVersion:
-        return False
+        return None
 
 
 # The real program needs at most 0.9 s, also on a machine at its limit. The start of a terminal
@@ -112,7 +112,8 @@ def _is_script(binary: str) -> bool:
 def cover_skill_commands(bridge_dir: Path, command: str) -> None:
     """Add the hook, or the setting for an older *command*, to the session's settings file.
 
-    With the hook, a tool call whose own policy hook fails does not run either.
+    A tool call whose own policy hook fails does not run either, unless *command* is known to
+    be older: the oldest Claude Code that a terminal supports has that key.
     """
     from omnigent.harnesses.claude_native import bridge
 
@@ -123,7 +124,15 @@ def cover_skill_commands(bridge_dir: Path, command: str) -> None:
     # Registered together with the policy hooks, only for a session that has a server.
     if "PermissionRequest" not in settings.get("hooks", {}):
         return
-    if _is_current(command):
+    current = _is_current(command)
+    if current is not False:
+        # Claude Code runs a call whose hook crashed. A message stays open: its hook would
+        # lock the person out without a reason, and the calls that follow are still judged.
+        for group in settings["hooks"]["PreToolUse"]:
+            for entry in group["hooks"]:
+                if "evaluate-policy" in str(entry):
+                    entry["onFailure"] = "block"
+    if current:
         hook = {
             "type": "command",
             "command": sys.executable,
@@ -134,12 +143,6 @@ def cover_skill_commands(bridge_dir: Path, command: str) -> None:
             "onFailure": "block",
         }
         settings["hooks"]["PreSkillShellCommand"] = [{"hooks": [hook]}]
-        # Claude Code runs a call whose hook crashed. A message stays open: its hook would
-        # lock the person out without a reason, and the calls that follow are still judged.
-        for group in settings["hooks"]["PreToolUse"]:
-            for entry in group["hooks"]:
-                if "evaluate-policy" in str(entry):
-                    entry["onFailure"] = "block"
     else:
         _logger.warning(
             "%s did not show in time that it is Claude Code %s or later: shell commands inside "
