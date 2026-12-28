@@ -273,7 +273,7 @@ map an area, remove it here in the same change.
 - Bundled agents and the Copilot harness: `omnigent polly`, `omnigent debby`,
   `omnigent copilot`
 - Installing reusable agents: `omnigent agent`
-- Windows host checks and release flags: `omnigent prerequisites`, `omnigent features`
+- Release flags of this host, and the check of the Windows programs it needs: `omnigent features`
 - Integrations, extensions, and remote sandboxes: `omnigent integration`,
   `omnigent extensions`, `omnigent sandbox`
 
