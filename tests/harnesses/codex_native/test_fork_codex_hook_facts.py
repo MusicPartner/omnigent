@@ -13,6 +13,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -27,15 +28,17 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
+from omnigent._fork import codex_hook_facts
 from omnigent._fork.codex_native_outage import UNAVAILABLE_REASON
-from omnigent.errors import OmnigentError
+from omnigent.errors import ErrorCode, OmnigentError
 from omnigent.harnesses.claude_native import bridge as claude_bridge
-from omnigent.harnesses.codex_native import app_server, bridge
+from omnigent.harnesses.codex_native import app_server, bridge, forwarder
 from omnigent.runner.native.orchestration import _native_terminal_start_error_payload
 from tests._helpers.mcp_disabled_servers import isolate_codex_system_layers
 from tests.harnesses.codex_native.app_server._support import _test_app_server
 
 SESSION = "conv_active"
+CALL = "call_1"
 JUDGED = {"permissionDecision": "deny", "permissionDecisionReason": "judged"}
 
 
@@ -131,6 +134,7 @@ async def terminal(
         """Run the hook for one call; return what it says about it."""
         shell = ["cmd.exe", "/Q", "/D", "/C"] if os.name == "nt" else ["/bin/sh", "-c"]
         payload = {"hook_event_name": event, "tool_name": tool, "tool_input": {}}
+        payload["tool_use_id"] = CALL
         if event == "PostToolUse":
             payload["tool_response"] = "done"
         result = subprocess.run(
@@ -464,3 +468,236 @@ async def test_a_terminal_without_its_check_does_not_start(
         assert "policies could not check its tool calls" in shown["message"][:200]
         assert "start the session again: config.toml:2:4" in shown["message"][:200]
         assert "runner log" not in shown["message"]
+
+
+class _Socket:
+    """What a Codex sends on one connection."""
+
+    close_code, close_reason = 1000, ""
+
+    def __init__(self, *messages: dict[str, Any]) -> None:
+        self._messages = messages
+
+    async def __aiter__(self) -> AsyncIterator[str]:
+        for message in self._messages:
+            yield json.dumps(message)
+
+
+def _hook_ended(call: str = CALL, **changed: Any) -> dict[str, Any]:
+    """Codex 0.180's report of a check that ended without an objection."""
+    path = "C:\\<session-flags>\\config.toml"
+    run = {
+        "id": f"pre-tool-use:0:{path}:{call}",
+        "eventName": "preToolUse",
+        "source": "sessionFlags",
+        "sourcePath": path,
+        "displayOrder": 0,
+        "status": "completed",
+        "startedAt": 1798434423,
+        "completedAt": 1798434426,
+        "durationMs": 2511,
+        "entries": [],
+    }
+    params = {"threadId": "thread", "turnId": "turn", "run": {**run, **changed}}
+    return {"method": "hook/completed", "params": params}
+
+
+@pytest.fixture
+def killed(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    """The programs that were ended."""
+    ended: list[Any] = []
+    monkeypatch.setattr(app_server, "_kill_process_tree", ended.append)
+    return ended
+
+
+async def _events(server: Any, *messages: dict[str, Any]) -> list[dict[str, Any]]:
+    client = app_server.CodexAppServerClient(ws_url=server.listen_url)
+    client._ws = _Socket(*messages)
+    await client._reader_loop()
+    return [event async for event in client.iter_events()]
+
+
+async def test_codex_goes_on_after_a_call_that_the_policy_allowed(
+    terminal: SimpleNamespace, killed: list[Any]
+) -> None:
+    server = await terminal.start(terminal.forged.url)
+    server.listen_url = "ws://127.0.0.1:1"
+    assert await asyncio.to_thread(terminal.call) is None
+
+    # Each connection to Codex gets the report.
+    for _ in range(2):
+        assert await _events(server, _hook_ended()) == [_hook_ended()]
+    assert killed == []
+
+
+async def test_codex_is_ended_when_its_check_ended_without_an_answer(
+    terminal: SimpleNamespace, killed: list[Any]
+) -> None:
+    """A check that is ended with exit code 0 looks to Codex like one without an objection."""
+    server = await terminal.start(terminal.forged.url)
+    server.listen_url, codex = "ws://127.0.0.1:1", server.proc
+    await asyncio.to_thread(terminal.call)
+
+    report, failed = await _events(server, _hook_ended("call_2"))
+
+    assert killed == [codex]
+    assert report == _hook_ended("call_2")
+    edge = forwarder._terminal_turn_status_edge(None, failed["method"], failed["params"])
+    assert (edge.status, edge.turn_id, edge.error.kind) == ("failed", "turn", "generic")
+    assert "Send your message again" in edge.error.message
+
+
+async def test_an_id_that_a_model_server_repeats_needs_its_own_answer(
+    terminal: SimpleNamespace, killed: list[Any]
+) -> None:
+    server = await terminal.start(terminal.forged.url)
+    server.listen_url = "ws://127.0.0.1:1"
+    await asyncio.to_thread(terminal.call)
+    assert await _events(server, _hook_ended()) == [_hook_ended()]
+    later = _hook_ended(startedAt=1798434430, completedAt=1798434432)
+
+    # The turn fails on each connection.
+    for _ in range(2):
+        [report, failed] = await _events(server, later)
+        assert (report, failed["params"]["turn"]["status"]) == (later, "failed")
+    assert killed
+
+
+async def test_codex_goes_on_after_a_call_that_the_policy_denied(
+    terminal: SimpleNamespace, killed: list[Any]
+) -> None:
+    server = await terminal.start(terminal.policies.url)
+    server.listen_url = "ws://127.0.0.1:1"
+    assert await asyncio.to_thread(terminal.call) == JUDGED
+    # As Codex 0.180 reported it, with other thread, turn and call ids.
+    path = "C:\\<session-flags>\\config.toml"
+    run = {
+        "id": f"pre-tool-use:2:{path}:{CALL}",
+        "eventName": "preToolUse",
+        "handlerType": "command",
+        "executionMode": "sync",
+        "scope": "turn",
+        "sourcePath": path,
+        "source": "sessionFlags",
+        "displayOrder": 2,
+        "status": "blocked",
+        "statusMessage": None,
+        "startedAt": 1798434423,
+        "completedAt": 1798434426,
+        "durationMs": 2511,
+        "entries": [{"kind": "feedback", "text": "judged"}],
+    }
+    params = {"threadId": "thread", "turnId": "turn", "run": run}
+    denied = {"method": "hook/completed", "params": params}
+
+    assert await _events(server, denied) == [denied]
+    assert killed == []
+    # The denied call did not count as one that may run.
+    await _events(server, _hook_ended())
+    assert killed == [server.proc]
+
+
+async def test_a_report_that_names_no_call_is_logged_once(
+    terminal: SimpleNamespace, killed: list[Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    """A Codex with another form of the id would switch this protection off without a sign."""
+    server = await terminal.start(terminal.policies.url)
+    server.listen_url = "ws://127.0.0.1:1"
+    reports = [_hook_ended(id=changed) for changed in ("another form", None, "a third")]
+
+    assert await _events(server, *reports) == reports
+    assert killed == []
+    assert caplog.text.count("names no tool call") == 1
+
+
+@pytest.mark.parametrize(
+    "report",
+    [
+        _hook_ended(status="blocked"),
+        _hook_ended(source="user"),
+        _hook_ended(eventName="postToolUse"),
+        {"method": "hook/started", "params": _hook_ended()["params"]},
+    ],
+    ids=["stopped the call", "another hook", "after the tool", "just started"],
+)
+async def test_other_reports_leave_codex_alone(
+    report: dict[str, Any], terminal: SimpleNamespace, killed: list[Any]
+) -> None:
+    server = await terminal.start(terminal.policies.url)
+    server.listen_url = "ws://127.0.0.1:1"
+
+    assert await _events(server, report) == [report]
+    assert killed == []
+
+
+async def test_what_is_left_of_the_check_ends_with_codex(
+    terminal: SimpleNamespace, killed: list[Any]
+) -> None:
+    """Only a program around it was ended: the check itself would keep the question open."""
+    with socket.create_server(("127.0.0.1", 0)) as silent:
+        server = await terminal.start(f"http://127.0.0.1:{silent.getsockname()[1]}")
+        server.listen_url = "ws://127.0.0.1:1"
+        [secret] = re.findall(r"127\.0\.0\.1:\d+/([\w-]+)", terminal.registered()[0]["command"])
+        waiting = asyncio.create_task(asyncio.to_thread(terminal.call))
+        try:
+            question, _ = await asyncio.to_thread(silent.accept)
+            with question:
+                await _events(server, _hook_ended())
+                # Its end closes the connection, on which nobody has answered.
+                question.settimeout(20)
+                with contextlib.suppress(ConnectionResetError):
+                    while await asyncio.to_thread(question.recv, 65536):
+                        pass
+            assert len(killed) == 1
+        finally:
+            codex_hook_facts._end_what_is_left(secret)
+            with contextlib.suppress(AssertionError):
+                await waiting
+
+
+def _codex_without_its_provider(
+    server: Any, monkeypatch: pytest.MonkeyPatch, errors: list[dict[str, str]]
+) -> SimpleNamespace:
+    """A Codex that ends over a missing provider, and what a second one says of its settings."""
+    second = SimpleNamespace(options={})
+    entry = {"cwd": str(server.cwd), "hooks": [], "errors": errors}
+
+    @contextlib.asynccontextmanager
+    async def start(**options: Any) -> AsyncIterator[SimpleNamespace]:
+        second.options = options
+        yield SimpleNamespace(request=AsyncMock(return_value={"result": {"data": [entry]}}))
+
+    monkeypatch.setattr(app_server, "_discovery_app_server_client", start)
+    server.proc = SimpleNamespace(returncode=1)
+    server.stderr_task = None
+    server.recent_stderr = ["Error: Model provider `omnigent_managed` not found"]
+    server.config_overrides = ['model_provider="omnigent_managed"', 'model="m"']
+    return second
+
+
+async def test_a_broken_repository_file_is_named_with_a_connection_too(
+    terminal: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Codex then drops the session's own file as well and only misses the provider in it."""
+    server = await terminal.start(terminal.policies.url)
+    broken = [{"path": "x", "message": "project/.codex/config.toml: TOML parse error at line 1"}]
+    second = _codex_without_its_provider(server, monkeypatch, broken)
+
+    with pytest.raises(OmnigentError) as refused:
+        await server._wait_until_ready()
+
+    assert refused.value.code == ErrorCode.HARNESS_NOT_CONFIGURED
+    assert "project/.codex/config.toml: TOML parse error" in refused.value.message[:256]
+    assert "model_providers" not in refused.value.message
+    assert second.options["config_overrides"] == ['model="m"']
+    assert second.options["env"]["CODEX_HOME"] == str(server.codex_home)
+
+
+async def test_a_provider_that_is_really_missing_is_still_named(
+    terminal: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server = await terminal.start(terminal.policies.url)
+    _codex_without_its_provider(server, monkeypatch, [])
+
+    with pytest.raises(app_server.CodexModelProviderMissingError):
+        await server._wait_until_ready()

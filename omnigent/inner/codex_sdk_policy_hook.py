@@ -7,6 +7,10 @@ the payload over loopback to a :class:`CodexPolicyGate` in the executor
 process, and the gate asks the executor's tool-event port (so a server-side ASK still
 parks for a human). An unreachable gate denies the call.
 
+Codex runs a call when a program ended its hook: PowerShell does not wait for the hook, so its
+exit code is lost. The gate therefore remembers the calls that it let run, and Codex is ended when
+it reports the end of the hook for any other call. The command can have started a moment before.
+
 Not Windows-specific: the wrappers in :mod:`omnigent._fork.codex_sdk_policy`
 apply on every platform. Shell calls are named ``PowerShell`` on Windows.
 """
@@ -20,6 +24,7 @@ import functools
 import json
 import logging
 import os
+import re
 import secrets
 import shlex
 import socket
@@ -27,6 +32,7 @@ import sys
 from collections.abc import Callable
 from contextvars import ContextVar
 from pathlib import Path
+from threading import Lock
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -43,11 +49,73 @@ _PRE_TOOL_USE = "PreToolUse"
 # native policy hook does; the deciding policy's ask_timeout is the real cap.
 HOOK_TIMEOUT_SECONDS = 86400
 _CONNECT_TIMEOUT_SECONDS = 10.0
+CHECK_ENDED = (
+    "Codex was ended, because a program ended Omnigent's check of a tool call before it had an "
+    "answer. Send your message again to start Codex again."
+)
 # Set while a session starts so the worker-preparation wrapper can register the hook.
 _STARTING_GATE: ContextVar[CodexPolicyGate | None] = ContextVar(
     "codex_sdk_policy_gate", default=None
 )
 _VERSION_CACHE: dict[tuple[str, tuple[int, int, int, int]], tuple[int, int, int] | None] = {}
+# Where Codex's configuration errors repeat the file: the line itself, or the refused value.
+_QUOTED_LINES = re.compile(r"\n(?: *\d* *\|.*\n)+")
+_QUOTED_VALUE = re.compile(
+    r"""(invalid (?:type|value): [a-z ]+|unknown variant) (?:".*"|`.*`)(?=, expected)"""
+)
+
+
+class LetRun:
+    """The calls that the policy hook of one Codex let run, compared with Codex's reports.
+
+    Codex runs a call when its hook ends without an objection, also when a program ended the hook.
+    An id counts for one report, because a model server can repeat ids. An interrupted call has no
+    report, so its id stays.
+    """
+
+    def __init__(self) -> None:
+        self._calls: list[str] = []
+        # What each report meant: every connection to Codex gets the same ones.
+        self._reports: dict[tuple[object, ...], bool] = {}
+        self._lock = Lock()
+        self._warned = False
+
+    def add(self, call: str) -> None:
+        with self._lock:
+            self._calls.append(call)
+
+    def ended_unanswered(
+        self, message: dict[str, Any], ours: Callable[[dict[str, Any]], bool]
+    ) -> bool:
+        """Whether *message* reports our hook without an objection for a call it did not let run.
+
+        :param ours: Tells from the ``run`` of a report whether it is about our hook.
+        """
+        if message.get("method") != "hook/completed":
+            return False
+        params = message["params"]
+        run = params["run"]
+        if run.get("eventName") != "preToolUse" or not ours(run):
+            return False
+        call = str(run.get("id")).partition(f"{run.get('sourcePath')}:")[2]
+        if not call:
+            if not self._warned:
+                self._warned = True
+                logger.warning(
+                    "Codex's report of a policy hook names no tool call (%s). Codex will not be "
+                    "ended when a program ends the hook before it has an answer.",
+                    run.get("id"),
+                )
+            return False
+        times = (run.get(name) for name in ("startedAt", "completedAt", "durationMs"))
+        report = (params.get("threadId"), params.get("turnId"), run["id"], *times)
+        with self._lock:
+            if report not in self._reports:
+                known = call in self._calls
+                if known:
+                    self._calls.remove(call)
+                self._reports[report] = not known and run.get("status") == "completed"
+            return self._reports[report]
 
 
 def _deny(reason: str) -> dict[str, object] | None:
@@ -76,6 +144,7 @@ class CodexPolicyGate:
         self.own_tools = True
         # A signer relays the model traffic of a session whose sandbox has no network.
         self.signed = False
+        self.let_run = LetRun()
 
     async def start(self) -> None:
         self._server = await asyncio.start_server(self._serve, "127.0.0.1", 0)
@@ -142,7 +211,10 @@ class CodexPolicyGate:
             if not isinstance(token, str) or not secrets.compare_digest(token, self._token):
                 logger.warning("codex policy gate: rejected a request with a bad token")
                 return
-            output = await self.decide(request.get("payload"))
+            payload = request.get("payload")
+            output = await self.decide(payload)
+            if output is None and (call := payload.get("tool_use_id")):
+                self.let_run.add(call)
             writer.write(json.dumps({"output": output}).encode("utf-8"))
             await writer.drain()
         except Exception:
@@ -161,7 +233,12 @@ class CodexPolicyGate:
         if command is None:
             argv = [python, "-I", "-m", HOOK_MODULE, "evaluate-policy"]
             command = shlex.join([*argv, "--bridge-dir", str(codex_home)])
-        hook = {"type": "command", "command": command, "timeout": HOOK_TIMEOUT_SECONDS}
+        hook = {
+            "type": "command",
+            "command": command,
+            "timeout": HOOK_TIMEOUT_SECONDS,
+            "onFailure": "block",
+        }
         return {"hooks": {_PRE_TOOL_USE: [{"hooks": [hook]}]}}
 
     def register(self, codex_home: Path, launch: CodexWorkerLaunch) -> None:
@@ -215,7 +292,8 @@ def _unchecked_tools(detail: str, config_errors: str = "") -> RuntimeError:
 def codex_config_errors(listed: dict[str, Any]) -> str:
     """Why Codex could not load its configuration, from a ``hooks/list`` answer.
 
-    Codex then lists no hook at all and runs on its defaults.
+    Codex then lists no hook at all and runs on its defaults. Its messages repeat lines and values
+    of the file, which can be secrets; the file, the position and the reason stay.
     """
     from omnigent.harnesses.diagnostics import sanitize_diagnostic_text
 
@@ -223,11 +301,15 @@ def codex_config_errors(listed: dict[str, Any]) -> str:
     messages = [
         str(error.get("message")) for entry in entries for error in entry.get("errors", [])
     ]
-    return sanitize_diagnostic_text("; ".join(dict.fromkeys(messages)))
+    reasons = (_QUOTED_VALUE.sub(r"\1", _QUOTED_LINES.sub(": ", text)) for text in messages)
+    return sanitize_diagnostic_text("; ".join(dict.fromkeys(reasons)))
 
 
-async def trust_policy_hooks(request: CodexRequestFn, *, cwd: str) -> None:
-    """Trust the gate's hook (app-server threads skip untrusted hooks); raise if it stays off."""
+async def trust_policy_hooks(request: CodexRequestFn, *, cwd: str) -> list[dict[str, Any]]:
+    """Trust the gate's hook (app-server threads skip untrusted hooks); raise if it stays off.
+
+    :returns: The hook as Codex lists it.
+    """
     from omnigent.harnesses.codex_native.app_server import (
         _TRUSTED_HOOK_STATUSES,
         _hooks_list_diagnostics,
@@ -236,7 +318,7 @@ async def trust_policy_hooks(request: CodexRequestFn, *, cwd: str) -> None:
         _untrusted_hook_detail,
     )
 
-    def untrusted(listed: dict[str, object]) -> list[dict[str, object]]:
+    def found(listed: dict[str, object]) -> list[dict[str, Any]]:
         ours = _our_hooks_from_list(listed, cwd, HOOK_MODULE)
         if not ours:
             errors = codex_config_errors(listed)
@@ -245,15 +327,41 @@ async def trust_policy_hooks(request: CodexRequestFn, *, cwd: str) -> None:
                 f"Codex's configuration errors: {errors or 'none'}",
                 errors,
             )
-        return [hook for hook in ours if hook.get("trustStatus") not in _TRUSTED_HOOK_STATUSES]
+        return ours
 
-    pending = untrusted(await request("hooks/list", {"cwds": [cwd]}))
-    if not pending:
-        return
-    await _persist_hook_trust(request, pending)
-    still = untrusted(await request("hooks/list", {"cwds": [cwd]}))
-    if still:
-        raise _unchecked_tools(f"hook still untrusted: {_untrusted_hook_detail(still)}")
+    def untrusted(hooks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [hook for hook in hooks if hook.get("trustStatus") not in _TRUSTED_HOOK_STATUSES]
+
+    ours = found(await request("hooks/list", {"cwds": [cwd]}))
+    if pending := untrusted(ours):
+        await _persist_hook_trust(request, pending)
+        ours = found(await request("hooks/list", {"cwds": [cwd]}))
+        if still := untrusted(ours):
+            raise _unchecked_tools(f"hook still untrusted: {_untrusted_hook_detail(still)}")
+    return ours
+
+
+def _end_codex_without_an_answer(
+    module: Any, session: Any, gate: CodexPolicyGate, hooks: list[dict[str, Any]]
+) -> None:
+    """End Codex when one of *hooks* ends for a call that *gate* did not let run."""
+    # Codex numbers all hooks, and its reports carry the same numbers as its list.
+    listed = [(hook.get("sourcePath"), hook.get("displayOrder")) for hook in hooks]
+    put = session._events.put
+
+    def ours(run: dict[str, Any]) -> bool:
+        return (run.get("sourcePath"), run.get("displayOrder")) in listed
+
+    async def watched(message: dict[str, Any]) -> None:
+        if not gate.let_run.ended_unanswered(message, ours):
+            await put(message)
+            return
+        # First of all: Codex starts the command a moment after this report.
+        module._kill_process_tree(session._proc)
+        logger.warning("Codex was ended: its policy hook ended without an answer")
+        session._note_transport_closed(CHECK_ENDED, clean_eof=False)
+
+    session._events.put = watched
 
 
 def attach_policy_owner(session: object, owner: object) -> None:
@@ -315,7 +423,8 @@ def wrap_start_unchecked(module: Any, original: Callable[[Any], Any]) -> Callabl
         try:
             await original(self)
             if gate.registered and self._started:
-                await trust_policy_hooks(self._request, cwd=self._cwd or os.getcwd())
+                hooks = await trust_policy_hooks(self._request, cwd=self._cwd or os.getcwd())
+                _end_codex_without_an_answer(module, self, gate, hooks)
         except BaseException:
             gate.close()
             raise

@@ -69,6 +69,7 @@ def test_a_policy_governed_session_gates_codex_tools_before_other_hooks(
     policy_hook = pre_tool_use[0]["hooks"][0]
     assert f"-I -m {codex_sdk_policy_hook.HOOK_MODULE} evaluate-policy" in policy_hook["command"]
     assert policy_hook["timeout"] == codex_sdk_policy_hook.HOOK_TIMEOUT_SECONDS
+    assert policy_hook["onFailure"] == "block"
     assert pre_tool_use[-1] == _USER_HOOKS["hooks"]["PreToolUse"][0]
     assert home.payload["hooks"]["Stop"] == _USER_HOOKS["hooks"]["Stop"]
 
