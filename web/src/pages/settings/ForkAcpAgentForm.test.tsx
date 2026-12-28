@@ -177,6 +177,68 @@ describe("ACP agents in Settings", () => {
     expect(sent()).toMatchObject({ url: `${URL}/goose`, method: "DELETE" });
   });
 
+  it("fetches the harness names and New Chat's agents again after a change", async () => {
+    renderSection();
+    const keys = [["harness-labels"], ["available-agents-catalog"], ["available-agents", "a"]];
+    for (const key of keys) client.setQueryData(key, {});
+    const { user, dialog } = await openDialog();
+    await user.click(dialog.getByRole("button", { name: "Delete" }));
+    await user.click(dialog.getByRole("button", { name: "Delete agent" }));
+
+    await waitFor(() =>
+      expect(keys.map((key) => client.getQueryState(key)?.isInvalidated)).toEqual([
+        true,
+        true,
+        true,
+      ]),
+    );
+  });
+
+  it("asks before Cancel drops changes, and goes back to the list", async () => {
+    renderSection();
+    const { user, dialog } = await openDialog();
+    await user.click(dialog.getByRole("button", { name: "Edit" }));
+    await user.click(dialog.getByRole("button", { name: "Cancel" }));
+    await user.click(dialog.getByRole("button", { name: "Edit" }));
+    await user.type(dialog.getByRole("textbox", { name: "Command" }), " --fast");
+    await user.click(dialog.getByRole("button", { name: "Cancel" }));
+    await user.click(screen.getByRole("button", { name: "Discard changes" }));
+
+    expect(dialog.getByRole("button", { name: "Add agent" })).toBeTruthy();
+  });
+
+  it("keeps the focus where the person works", async () => {
+    renderSection();
+    const { user, dialog } = await openDialog();
+    const focused = () => document.activeElement;
+    await user.click(dialog.getByRole("button", { name: "Add agent" }));
+    expect(focused()).toBe(dialog.getByRole("textbox", { name: "Name" }));
+    await user.click(dialog.getByRole("button", { name: "Cancel" }));
+    await user.click(dialog.getByRole("button", { name: "Edit" }));
+    const command = dialog.getByRole("textbox", { name: "Command" });
+    expect(focused()).toBe(command);
+
+    // Escape on the question goes back to the field.
+    await user.keyboard(" --fast{Escape}");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(focused()).toBe(command));
+
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "Discard changes" }));
+    await waitFor(() =>
+      expect(focused()).toBe(screen.getByRole("button", { name: "Manage ACP agents" })),
+    );
+  });
+
+  it("marks an agent whose command the host did not find", async () => {
+    renderSection(host({ configured_harnesses: { "acp:goose": "binary-missing" } }));
+    const { dialog } = await openDialog();
+
+    const rows = dialog.getAllByRole("listitem").map((row) => row.textContent);
+    expect(rows[0]).toContain("Not installed");
+    expect(rows[1]).not.toContain("Not installed");
+  });
+
   it("shows why the host cannot list its agents", async () => {
     fetchMock.mockImplementation(() => reply({ detail: "Fix config.yaml." }, 400));
     renderSection();

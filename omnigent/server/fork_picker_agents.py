@@ -374,12 +374,12 @@ def wrap_to_agent_object(original: Any) -> Any:
 def _host_slugs(user_id: str | None, host_store: HostStore | None) -> set[str] | None:
     """Return the ACP slugs that the hosts of *user_id* have, offline hosts included.
 
-    ``None`` for the only person on a single-user server, who sees every agent.
+    ``None`` when nothing says which there are: a single-user server without a host store.
     """
-    if user_id is None or _person(user_id) is None:
-        return None
+    if host_store is None:
+        return None if _person(user_id) is None else set()
     slugs: set[str] = set()
-    for host in host_store.list_hosts(user_id) if host_store else ():
+    for host in host_store.list_hosts(user_id or RESERVED_USER_LOCAL):
         slugs.update(advertised_acp_slugs(host.configured_harnesses))
     return slugs
 
@@ -403,7 +403,7 @@ def _id_now(name: str, user_id: str | None, slugs: set[str] | None) -> str | Non
 
     :param slugs: The agents those hosts have, offline hosts included.
     """
-    now = _context.renamed.get(user_id, {}).get(name) if _context is not None else None
+    now = _context.renamed.get(_person(user_id), {}).get(name) if _context is not None else None
     return now if now in (slugs or ()) else None
 
 
@@ -493,24 +493,26 @@ def _own_page(
     host_store: HostStore | None,
     conversation_store: ConversationStore | None,
 ) -> AgentList:
-    """Return *page* without the agents of other people's hosts, in its rows and hidden names.
+    """Return *page* without the agents that no host of the person has, offline hosts included.
 
     The web also offers the agents of a person's recent chats, so a hidden agent that those
     chats use is still named; any other hidden host agent is not. It drops every agent with a
     hidden name, so ``copilot`` is not named to a person whose chats of that name run their
-    own agent. The only person on a single-user server is offered every host's agent.
+    own agent.
     """
     from omnigent.db.utils import builtin_agent_id
 
     if _context is None:
         return page
     person = _person(user_id)
-    added = _host_agent_names(page.data) if person else set()
-    slugs: set[str] = set()
-    if person and (added or _context.hidden):
-        slugs = _host_slugs(person, host_store) or set()
-    others = _missing(added, slugs)
-    private = _context.hidden | others if person else frozenset()
+    added = _host_agent_names(page.data)
+    found: set[str] | None = None
+    if added or (person and _context.hidden):
+        found = _host_slugs(user_id, host_store)
+    others = _missing(added, found)
+    slugs = found or set()
+    # Former ids are other people's business only where there are other people.
+    private = others | (_context.hidden if person else frozenset())
     retired = COPILOT_AGENT_NAME in page.suppressed_agent_names
     used: set[str] = set()
     if (private or retired) and conversation_store is not None:

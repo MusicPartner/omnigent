@@ -3,6 +3,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
+import { matchText } from "@/components/ui/quick-pick/match";
+
 import { SETTINGS_ENTRIES } from "./catalog";
 import {
   CENTRAL_SETTING_ENTRIES,
@@ -156,6 +158,24 @@ describe("the Settings search results shown", () => {
       const version = keys.indexOf(`${card}-version`);
       if (version >= 0) expect(at).toBeLessThan(version);
     }
+  });
+
+  it("names a dialog's subject once in the place of its controls", () => {
+    const availability = {
+      forkFeatures: { harnessVersions: true },
+      integrationProviders: {},
+    } as unknown as SettingsAvailability;
+    const target = settingsSearchTargets(SETTINGS_ENTRIES, SECTIONS, availability).find(
+      ({ entry, part }) => entry.id === "acp-agents" && part === "command",
+    )!;
+    const placeRanges = matchText("agents harnesses", target.place) ?? [];
+    const [result] = forkSearchResults([{ target, labelRanges: [], placeRanges }]);
+
+    expect(result?.target.place).toBe("Manage ACP agents · Harnesses");
+    // The marks stay on their words: the one on the dropped name goes, the next one moves up.
+    expect(
+      result?.placeRanges.map(({ start, end }) => result.target.place.slice(start, end)),
+    ).toEqual(["agents", "Harnesses"]);
   });
 
   it.each(["copilot", "claude"])("lists no harness page's tab bar: %s", (query) => {

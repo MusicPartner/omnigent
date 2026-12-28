@@ -1,7 +1,7 @@
 // The ACP agents section of Settings > Harnesses, with the dialog that adds, changes and
 // deletes a host's agents. The host writes its own config; a command there runs on the host.
 
-import { type FormEvent, type ReactNode, useId, useState } from "react";
+import { type FormEvent, type ReactNode, useId, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { Button } from "@/components/ui/button";
@@ -106,7 +106,15 @@ function useChangeAcpAgents(hostId: string, onDone: () => void) {
           configuredHarnesses: reply.configured_harnesses,
         });
       }
-      void queryClient.invalidateQueries({ queryKey: harnessReportQueryKey(hostId) });
+      // The cards' names and New Chat's agents come from the server, which has both anew.
+      for (const key of [
+        harnessReportQueryKey(hostId),
+        ["harness-labels"],
+        ["available-agents-catalog"],
+        ["available-agents"],
+      ]) {
+        void queryClient.invalidateQueries({ queryKey: key });
+      }
       onDone();
     },
   });
@@ -124,6 +132,7 @@ export function AcpAgentsSection({
 }) {
   const { shown, agents, refused } = useAcpAgents(host);
   const [open, setOpen] = useState(false);
+  const manage = useRef<HTMLButtonElement>(null);
   if (cards.length === 0 && !shown) return null;
   return (
     <section className="mt-6 flex flex-col gap-3" data-testid="harness-acp-rows">
@@ -140,6 +149,7 @@ export function AcpAgentsSection({
           </p>
           <Button
             {...settingsControlProps(ACP_AGENTS_ENTRY, "manage")}
+            ref={manage}
             type="button"
             variant="outline"
             size="sm"
@@ -154,6 +164,7 @@ export function AcpAgentsSection({
             refused={refused}
             open={open}
             onClose={() => setOpen(false)}
+            returnFocus={() => manage.current?.focus()}
           />
         </SettingsItem>
       ) : (
@@ -173,40 +184,52 @@ function AcpAgentsDialog({
   refused,
   open,
   onClose,
+  returnFocus,
 }: {
   host: Host;
   agents: AcpAgent[] | undefined;
   refused: string | null;
   open: boolean;
   onClose: () => void;
+  returnFocus: () => void;
 }) {
   const [view, setView] = useState<View>({ kind: "list" });
-  // Whether the open form was typed into, and whether closing it is being confirmed.
+  // Whether the open form was typed into, and where dropping it leads while that is asked.
   const [edited, setEdited] = useState(false);
-  const [asking, setAsking] = useState(false);
+  const [asking, setAsking] = useState<"list" | "close" | null>(null);
+  const field = useRef<Element | null>(null);
   const change = useChangeAcpAgents(host.host_id, () => setView({ kind: "list" }));
   const show = (next: View) => {
     change.reset();
     setEdited(false);
+    setAsking(null);
     setView(next);
   };
   const close = () => {
-    setAsking(false);
     show({ kind: "list" });
     onClose();
+  };
+  const leave = (to: "list" | "close") => {
+    if (view.kind === "edit" && edited) {
+      field.current = document.activeElement;
+      setAsking(to);
+    } else if (to === "list") show({ kind: "list" });
+    else close();
   };
   return (
     <Dialog
       open={open}
       onOpenChange={(next) => {
-        if (next || change.isPending) return;
-        if (view.kind === "edit" && edited) setAsking(true);
-        else close();
+        if (!next && !change.isPending) leave("close");
       }}
     >
       <DialogContent
         {...settingsOverlayProps(ACP_AGENTS_ENTRY, "manage")}
         className="max-h-[85vh] overflow-y-auto"
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          returnFocus();
+        }}
       >
         {view.kind === "list" && (
           <>
@@ -215,7 +238,9 @@ function AcpAgentsDialog({
               <DialogDescription>Commands this host can run as coding agents.</DialogDescription>
             </DialogHeader>
             {refused && <Failure message={refused} />}
-            {agents && <AgentList agents={agents} show={show} />}
+            {agents && (
+              <AgentList agents={agents} readiness={host.configured_harnesses} show={show} />
+            )}
           </>
         )}
         {view.kind === "edit" && (
@@ -226,11 +251,17 @@ function AcpAgentsDialog({
             error={change.error?.message ?? null}
             onEdit={() => setEdited(true)}
             onSave={(draft) => change.mutate({ save: draft })}
-            onCancel={() => show({ kind: "list" })}
+            onCancel={() => leave("list")}
           />
         )}
-        <Dialog open={asking} onOpenChange={setAsking}>
-          <DialogContent {...settingsOverlayProps(ACP_AGENTS_ENTRY, "manage")}>
+        <Dialog open={asking !== null} onOpenChange={(next) => !next && setAsking(null)}>
+          <DialogContent
+            {...settingsOverlayProps(ACP_AGENTS_ENTRY, "manage")}
+            onCloseAutoFocus={(event) => {
+              event.preventDefault();
+              (field.current as HTMLElement | null)?.focus();
+            }}
+          >
             <DialogHeader>
               <DialogTitle>Discard unsaved changes?</DialogTitle>
               <DialogDescription>Your changes have not been saved.</DialogDescription>
@@ -240,7 +271,7 @@ function AcpAgentsDialog({
                 {...settingsControlProps(ACP_AGENTS_ENTRY, "keepEditing")}
                 type="button"
                 variant="ghost"
-                onClick={() => setAsking(false)}
+                onClick={() => setAsking(null)}
               >
                 Keep editing
               </Button>
@@ -248,7 +279,7 @@ function AcpAgentsDialog({
                 {...settingsControlProps(ACP_AGENTS_ENTRY, "discard")}
                 type="button"
                 variant="destructive"
-                onClick={close}
+                onClick={asking === "list" ? () => show({ kind: "list" }) : close}
               >
                 Discard changes
               </Button>
@@ -299,25 +330,33 @@ function Failure({ message }: { message: string }) {
   );
 }
 
-function AgentList({ agents, show }: { agents: AcpAgent[]; show: (view: View) => void }) {
+function AgentList({
+  agents,
+  readiness,
+  show,
+}: {
+  agents: AcpAgent[];
+  readiness: Host["configured_harnesses"];
+  show: (view: View) => void;
+}) {
   return (
     <>
       <SettingsDataRegion entry={ACP_AGENTS_ENTRY} region="agents">
         {agents.length === 0 && <p className="text-sm text-muted-foreground">No agents yet.</p>}
         <ul className="flex flex-col gap-2">
           {agents.map((agent) => (
-            <li
-              key={agent.id}
-              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border p-3"
-            >
-              <div className="min-w-0 flex-1">
+            <li key={agent.id} className="flex flex-col gap-2 rounded-lg border border-border p-3">
+              <div className="min-w-0">
                 <p className="text-ui font-medium">{agent.name}</p>
                 <code className="block text-xs break-all text-muted-foreground">
                   {agent.command}
                 </code>
+                {readiness?.[`acp:${agent.id}`] === "binary-missing" && (
+                  <p className="text-xs text-amber-600 dark:text-amber-500">Not installed</p>
+                )}
               </div>
               {agent.editable ? (
-                <div className="flex gap-1">
+                <div className="flex justify-end gap-1">
                   <Button
                     data-settings-row-action="edit"
                     type="button"
@@ -406,6 +445,8 @@ function AgentForm({
         aria-describedby={`${id}-${part}-hint`}
         value={value}
         disabled={disabled}
+        // The first field there is to fill in: a saved agent keeps its name.
+        autoFocus={part === (agent ? "command" : "name")}
         required={part === "name" || part === "command"}
         autoCapitalize="none"
         autoComplete="off"

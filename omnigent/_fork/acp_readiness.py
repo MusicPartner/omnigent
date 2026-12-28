@@ -59,8 +59,16 @@ def _setup_hint(original: Any, _module: Any) -> Any:
     def harness_setup_hint(harness: str | None) -> str:
         from omnigent.onboarding.fork_acp_readiness import ACP_PREFIX, acp_start
 
-        reason = acp_start(harness).reason if harness and harness.startswith(ACP_PREFIX) else None
-        return reason or original(harness)
+        if not harness or not harness.startswith(ACP_PREFIX):
+            return original(harness)
+        start = acp_start(harness)
+        # No reason and not merely missing: the config holds no such agent any more.
+        if start.reason is None and start.state is False:
+            return (
+                "that host has no such ACP agent: add it again under Settings > Harnesses, "
+                "or start a new chat with another agent"
+            )
+        return start.reason or original(harness)
 
     return harness_setup_hint
 

@@ -384,6 +384,7 @@ async function auditAcpAgents() {
   audit("acp agents, closing a changed form");
   fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
   press("Cancel");
+  fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
   press("Delete");
   audit("acp agents, deleting");
   vi.unstubAllGlobals();

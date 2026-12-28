@@ -198,7 +198,8 @@ function CentralSettingRow({
             <p className="min-w-0 text-sm break-words">
               <span className="font-medium">{CENTRAL_SETTING_MODE_LABELS[setting.mode]}</span>
               {" · "}
-              {centralSettingValueText(setting)}
+              {/* A refused value is not sent, so it is not what is enforced. */}
+              {setting.refusal ? "not used" : centralSettingValueText(setting)}
             </p>
           ) : (
             <RadioGroupSegmented
@@ -229,8 +230,8 @@ function CentralSettingRow({
               <>
                 {": "}
                 <code className="rounded bg-muted px-2 py-1 text-sm break-words">
-                  {/* A long name breaks after a dot or an underscore, not inside a word. */}
-                  {setting.pinned_key.split(/(?<=[._])/).map((word, index, words) => (
+                  {/* A long name breaks after a dot, not inside a word. */}
+                  {setting.pinned_key.split(/(?<=\.)/).map((word, index, words) => (
                     <Fragment key={words.slice(0, index + 1).join("")}>
                       {index > 0 && <wbr />}
                       {word}
