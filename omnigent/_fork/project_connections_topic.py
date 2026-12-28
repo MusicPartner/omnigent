@@ -42,6 +42,10 @@ def _connection_state(server: ForkServer, app: Any, stores: AppStores) -> None:
     project_connection_launch.configure_server(enabled)
     project_connection_enforce.configure_stores(stores.project_store, stores.conversation_store)
     project_connection_refusal.configure_key_refusal(connections if enabled else None)
+    if enabled:
+        from omnigent._fork.project_connection_children import route_existing_children
+
+        route_existing_children(stores.conversation_store)
 
 
 def _project_connection_routes(server: ForkServer, app: Any, stores: AppStores) -> None:
@@ -120,6 +124,7 @@ def _run_copy_dropped_label_keys(original: Any, module: Any) -> Any:
 
 
 _ORCHESTRATION = "omnigent.server.routes._sessions.orchestration"
+_HELPERS = "omnigent.server.routes._sessions.helpers"
 _FIRE = "omnigent.server.scheduled.fire"
 
 
@@ -174,6 +179,28 @@ register(
         "a run copied from a source session drops the source's routing labels",
     )
 )
+
+
+def _child_start(original: Any, module: Any) -> Any:
+    from omnigent._fork import project_connection_children
+
+    return project_connection_children.wrap_child_start(original, module)
+
+
+for _module_name, _attr, _fingerprint in (
+    (_HELPERS, "_persist_external_subagent_start", "e0d998fd2bb7ff98"),
+    (_HELPERS, "_persist_external_acp_subagent_start", "cefcb1df15ee5b9b"),
+    (_ORCHESTRATION, "_persist_external_codex_subagent_start", "df7034283ee9f1d2"),
+):
+    register(
+        Patch(
+            _module_name,
+            _attr,
+            _child_start,
+            _fingerprint,
+            "a sub-agent that a harness runs itself uses the connection of its session",
+        )
+    )
 
 
 def _import_project_resolution(original: Any, module: Any) -> Any:

@@ -32,7 +32,7 @@ from omnigent.managed_connections import (
     ManagedConnections,
     without_auth_mode,
 )
-from omnigent.project_connections import connection_owner, connections_enabled
+from omnigent.project_connections import connections_enabled, owning_session
 from omnigent.runner.identity import RUNNER_TUNNEL_TOKEN_HEADER, token_bound_runner_id
 from omnigent.runner.routing import routing_host_id
 from omnigent.server.auth import AuthProvider, effective_admin, local_single_user_enabled
@@ -254,12 +254,19 @@ def create_managed_connections_router(
                 "Only the session's own runner can fetch its connection",
                 code=ErrorCode.FORBIDDEN,
             )
-        owner = await asyncio.to_thread(connection_owner, sessions, conversation)
-        if owner is None or (user_id is not None and user_id != owner):
+        found = await asyncio.to_thread(owning_session, sessions, conversation)
+        # A client can write the labels that make a row its parent's sub-agent, so the
+        # caller must also be the runner of the session whose owner counts.
+        if (
+            found is None
+            or found[0].runner_id != conversation.runner_id
+            or user_id not in (None, found[1])
+        ):
             raise OmnigentError(
                 "Only the session's own runner can fetch its connection",
                 code=ErrorCode.FORBIDDEN,
             )
+        owner = found[1]
         payload = await resolve_managed_connection(
             owner,
             store=connections,
