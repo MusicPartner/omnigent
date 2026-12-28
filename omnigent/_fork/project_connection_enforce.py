@@ -224,7 +224,7 @@ async def read_enforced_families(
 async def refused_default_project(
     arguments: str, session_id: str, server_client: httpx.AsyncClient
 ) -> str | None:
-    """Why an automation of *session_id* may not go to upstream's default project, if so.
+    """Why an automation of *session_id* may not go to the default project or to none, if so.
 
     Its runs would use the host's own login, where the session's project requires a connection.
     A project that the agent names is on the approval card, so that choice stays a person's.
@@ -237,7 +237,11 @@ async def refused_default_project(
         args = json.loads(arguments)
     except ValueError:
         return None  # the tool itself reports it
-    if not isinstance(args, dict) or not create_uses_default_automation_project(args):
+    if not isinstance(args, dict):
+        return None
+    # ``project_id: null`` asks for no project, which leaves the connection just the same.
+    named = {key: value for key, value in args.items() if key != "project_id" or value is not None}
+    if not create_uses_default_automation_project(named):
         return None
     if scheduled_task_review_error(args, action="create"):
         return None  # the tool itself reports it, and asks the server nothing

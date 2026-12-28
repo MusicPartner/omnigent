@@ -224,6 +224,9 @@ _REQUIRES = 'requires a model connection. Try again with project_id "p".'
         ({**_FILED, "/v1/agents/ag": {"harness": "claude-native"}}, {}, "default"),
         ({**_FILED, "/v1/info": {"scheduled_task_projects": True}}, {}, "default"),
         ({"/v1/sessions/conv": {}}, {}, "default"),
+        (_FILED, {"project_id": None}, _REQUIRES),
+        (_AS_CHILD, {"project_id": None}, _REQUIRES),
+        ({**_FILED, "/v1/projects/p": {"config": _OPTIONAL}}, {"project_id": None}, None),
         (_FILED, {"project_id": "p"}, "p"),
         # The approval card shows the project that the agent names.
         (_FILED, {"project_id": "other"}, "other"),
@@ -238,12 +241,15 @@ _REQUIRES = 'requires a model connection. Try again with project_id "p".'
         "another-harness",
         "feature-off",
         "session-without-project",
+        "opts-out",
+        "sub-agent-opts-out",
+        "opts-out-not-required",
         "names-the-project",
         "names-another-project",
     ],
 )
 async def test_an_agents_automation_does_not_leave_the_connection_its_project_requires(
-    answers: dict[str, Any], named: dict[str, str], outcome: str
+    answers: dict[str, Any], named: dict[str, str | None], outcome: str | None
 ) -> None:
     bodies = {
         "/v1/info": {"scheduled_task_projects": True, "features": {"project_connections": True}},
@@ -271,11 +277,11 @@ async def test_an_agents_automation_does_not_leave_the_connection_its_project_re
             server_client=client,
             conversation_id="conv",
         )
-    if " " in outcome:
+    if outcome and " " in outcome:
         assert outcome in json.loads(output)["error"]
         assert created == []
     else:
-        assert [task["project_id"] for task in created] == [outcome]
+        assert [task.get("project_id") for task in created] == [outcome]
 
 
 def test_run_copied_from_a_session_drops_the_sources_routing_labels() -> None:
