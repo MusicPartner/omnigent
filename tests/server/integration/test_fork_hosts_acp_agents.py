@@ -27,9 +27,10 @@ from omnigent.host.frames import (
     decode_host_frame,
     encode_host_frame,
 )
+from omnigent.server import fork_picker_agents
 from omnigent.server.auth import UnifiedAuthProvider
 from omnigent.server.feature_flags import FeatureFlags
-from omnigent.server.host_registry import HostRegistry
+from omnigent.server.host_registry import HostConnection, HostRegistry
 from omnigent.server.routes.hosts import create_hosts_router
 from omnigent.stores.conversation_store.sqlalchemy_store import SqlAlchemyConversationStore
 from omnigent.stores.host_store import HostStore
@@ -230,6 +231,24 @@ async def test_a_name_of_the_servers_own_agents_is_refused(host: _Mock, name: st
     assert refused.status_code == 400
     assert "New Chat" in refused.json()["detail"]
     assert host.asked == []
+
+
+async def test_new_chat_has_the_agent_before_a_save_is_answered(
+    host: _Mock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seeded: list[object] = []
+
+    async def seed(connection: HostConnection) -> None:
+        seeded.append(connection.hello.configured_harnesses)
+
+    monkeypatch.setattr(fork_picker_agents, "seed_for_connection", seed)
+
+    async with _client(host.app) as client:
+        await client.get(_URL)
+        assert seeded == []
+        await client.put(_URL, json={"name": "Goose", "command": "goose acp"})
+
+    assert seeded == [{"acp:goose": True}]
 
 
 async def test_a_host_without_the_capability_is_not_asked(host: _Mock) -> None:

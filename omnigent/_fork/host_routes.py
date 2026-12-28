@@ -358,8 +358,12 @@ def register_harness_routes(
         # Before the reply, so that the harness names the web reads next include them.
         acp_names.record(host.host_id, body["agents"])
         if action != "list":
+            from omnigent.server import fork_picker_agents
+
             configured, _ = await apply_harness_snapshot(host.host_id, conn, result)
             body["configured_harnesses"] = configured
+            # New Chat is read again on this reply, before the host's next readiness report.
+            await fork_picker_agents.seed_for_connection(conn)
         return body
 
     @router.get("/hosts/{host_id}/acp-agents")

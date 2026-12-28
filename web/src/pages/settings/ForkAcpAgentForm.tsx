@@ -1,7 +1,7 @@
 // The ACP agents section of Settings > Harnesses, with the dialog that adds, changes and
 // deletes a host's agents. The host writes its own config; a command there runs on the host.
 
-import { type FormEvent, type ReactNode, useId, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, type Ref, useId, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { Button } from "@/components/ui/button";
@@ -198,6 +198,7 @@ function AcpAgentsDialog({
   const [edited, setEdited] = useState(false);
   const [asking, setAsking] = useState<"list" | "close" | null>(null);
   const field = useRef<Element | null>(null);
+  const add = useRef<HTMLButtonElement>(null);
   const change = useChangeAcpAgents(host.host_id, () => setView({ kind: "list" }));
   const show = (next: View) => {
     change.reset();
@@ -239,7 +240,12 @@ function AcpAgentsDialog({
             </DialogHeader>
             {refused && <Failure message={refused} />}
             {agents && (
-              <AgentList agents={agents} readiness={host.configured_harnesses} show={show} />
+              <AgentList
+                agents={agents}
+                readiness={host.configured_harnesses}
+                show={show}
+                addRef={add}
+              />
             )}
           </>
         )}
@@ -259,7 +265,9 @@ function AcpAgentsDialog({
             {...settingsOverlayProps(ACP_AGENTS_ENTRY, "manage")}
             onCloseAutoFocus={(event) => {
               event.preventDefault();
-              (field.current as HTMLElement | null)?.focus();
+              const back = field.current as HTMLElement | null;
+              // Discarding after Cancel takes that button with the form.
+              (back?.isConnected ? back : add.current)?.focus();
             }}
           >
             <DialogHeader>
@@ -334,10 +342,12 @@ function AgentList({
   agents,
   readiness,
   show,
+  addRef,
 }: {
   agents: AcpAgent[];
   readiness: Host["configured_harnesses"];
   show: (view: View) => void;
+  addRef: Ref<HTMLButtonElement>;
 }) {
   return (
     <>
@@ -386,6 +396,7 @@ function AgentList({
       <DialogFooter>
         <Button
           {...settingsControlProps(ACP_AGENTS_ENTRY, "add")}
+          ref={addRef}
           type="button"
           onClick={() => show({ kind: "edit", agent: null })}
         >
