@@ -625,22 +625,6 @@ def _byok_model(model: str, provider: str, limits: Mapping[str, Any]) -> dict[st
     return entry
 
 
-# Text formats that do not start with ``text/``; the ACP path inlines only those.
-_TEXT_FILE_PREFIXES = tuple(
-    f"data:application/{kind};"
-    for kind in ("json", "x-ndjson", "xml", "yaml", "toml", "javascript", "x-ipynb+json")
-)
-
-
-def _as_text_file(part: object) -> object:
-    """Label a JSON or similar attachment as text, so its content reaches the model."""
-    if isinstance(part, dict):
-        data = part.get("file_data")
-        if isinstance(data, str) and data.startswith(_TEXT_FILE_PREFIXES):
-            return {**part, "file_data": "data:text/plain;" + data.split(";", 1)[1]}
-    return part
-
-
 def with_file_text(messages: list[Message]) -> list[Message]:
     """Return the messages as the prompt replays them; the stored history stays as it is.
 
@@ -660,10 +644,7 @@ def with_file_text(messages: list[Message]) -> list[Message]:
         if isinstance(parts, list) and any(
             isinstance(part, dict) and part.get("type") == "input_file" for part in parts
         ):
-            text = {
-                "type": "input_text",
-                "text": AcpExecutor._text_from_blocks([_as_text_file(p) for p in parts]),
-            }
+            text = {"type": "input_text", "text": AcpExecutor._text_from_blocks(parts)}
             images = [p for p in parts if isinstance(p, dict) and p.get("type") == "input_image"]
             message = {**message, "content": [text, *images]}
         folded.append(message)
