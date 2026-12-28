@@ -196,7 +196,6 @@ def _sign_in_env(executor: Any, env: Mapping[str, str]) -> dict[str, str]:
     from omnigent.inner.copilot_cli_agent import drives_copilot_cli
     from omnigent.onboarding.copilot_auth import (
         COPILOT_TOKEN_ENV_VARS,
-        copilot_github_token_ref,
         resolve_copilot_github_token,
     )
 
@@ -208,8 +207,7 @@ def _sign_in_env(executor: Any, env: Mapping[str, str]) -> dict[str, str]:
         return {}
     if any(env.get(name) for name in COPILOT_TOKEN_ENV_VARS):
         return {}  # the agent's own ``env_passthrough`` names one
-    ref = copilot_github_token_ref() or ""
-    if ref.startswith("env:") and (token := resolve_copilot_github_token()):
+    if token := resolve_copilot_github_token():
         return {COPILOT_TOKEN_ENV_VARS[0]: token}
     return {name: os.environ[name] for name in COPILOT_TOKEN_ENV_VARS if os.environ.get(name)}
 

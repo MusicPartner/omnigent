@@ -401,6 +401,12 @@ def _acp(command: str, inherited: dict[str, str]) -> dict[str, str]:
         ),
         ("copilot --acp", None, {"GH_TOKEN": "t2"}, {}, {"GH_TOKEN": "t2"}),
         ("copilot --acp", "env:UNSET_TOKEN", {}, {}, {}),
+        # Where the setup puts a token; one that is gone leaves the sign-in to the CLI.
+        ("copilot --acp", "keychain:copilot", {}, {}, {"COPILOT_GITHUB_TOKEN": "stored"}),
+        ("copilot --acp", "keychain:gone", {"GH_TOKEN": "t2"}, {}, {"GH_TOKEN": "t2"}),
+        ("copilot --acp", "keychain:copilot", {}, {"GH_TOKEN": "own"}, {}),
+        ("other-agent acp", "keychain:copilot", {}, {}, {}),
+        ("./copilot --acp", "keychain:copilot", {}, {}, {}),
         # A token the agent's own env_passthrough names is kept as it is.
         (
             "copilot --acp",
@@ -429,6 +435,7 @@ def test_an_acp_agent_on_its_own_account_gets_the_token_only_when_it_is_copilot(
     monkeypatch.setattr(
         "omnigent.onboarding.copilot_auth.copilot_github_token_ref", lambda config=None: ref
     )
+    monkeypatch.setattr("omnigent.onboarding.secrets.load_secret", {"copilot": "stored"}.get)
     assert _acp(command, {"PATH": "/bin", **inherited}) == {
         "PATH": "/bin",
         **inherited,
