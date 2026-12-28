@@ -187,7 +187,7 @@ describe("a connection that sends another sign-in than the used one", () => {
   });
 });
 
-describe("a token stored by omnigent setup", () => {
+describe("a token stored by omnigent setup, from an older host that doesn't mark it", () => {
   const SETUP = {
     id: "github:setup-token",
     label: "GitHub token stored by omnigent setup",
@@ -473,11 +473,17 @@ describe("the host's account rows", () => {
     expect(copilotOwnModels(shown) ?? "").not.toMatch(/no_key|api_key|: environment/);
   });
 
-  it("keeps the terminal's mark where only the harness without one uses another", () => {
-    for (const { rows, withoutTerminal } of HOST_CASES) {
-      if (!withoutTerminal) continue;
-      const shown = copilotProviders(providers(...rows), "acp:copilot-cli")!;
-      expect(copilotAccounts(shown)).toEqual([account("store-user", true)]);
-    }
+  it.each(["copilot-native", "acp:copilot-cli"])("reads them for %s", (harness) => {
+    const shown = (name: string) => {
+      const { rows } = HOST_CASES.find((hostCase) => hostCase.name === name)!;
+      return copilotAccounts(copilotProviders(providers(...rows), harness)!);
+    };
+    // The terminal's mark stays where only the harness without one doesn't take the sign-in.
+    expect(shown("a model provider as the backend, without a terminal")).toEqual([
+      account("store-user", true),
+    ]);
+    // A stored token is the one every Copilot harness signs in with.
+    const stored = "a token from omnigent's settings, without a terminal";
+    expect(shown(stored)).toEqual(EXPECTED[stored]);
   });
 });

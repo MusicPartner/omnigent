@@ -80,12 +80,12 @@
       {
         "id": "github:credential-store:store-user",
         "label": "GitHub account store-user",
-        "auth_type": "credential store, passthrough cannot use it, used by sessions"
+        "auth_type": "credential store, passthrough cannot use it"
       },
       {
         "id": "github:setup-token",
         "label": "GitHub token stored by omnigent setup",
-        "auth_type": "from an environment variable"
+        "auth_type": "from an environment variable, used by sessions"
       }
     ]
   }
