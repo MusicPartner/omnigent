@@ -30,12 +30,6 @@ def _close(original: Any, module: Any) -> Any:
     return acp_assisted.wrap_close(original)
 
 
-def _send_text(original: Any, module: Any) -> Any:
-    from omnigent.server import fork_acp_policy_host_gate
-
-    return fork_acp_policy_host_gate.wrap_send_text(original)
-
-
 register(
     Patch(
         _EXECUTOR,
@@ -113,15 +107,6 @@ register(
 )
 
 
-register(
-    Patch(
-        "omnigent.server.host_registry",
-        "HostRegistry.send_text",
-        _send_text,
-        "3d448b427d86cc64",
-        "refuse ACP launches to hosts that cannot apply the server's acp_policy.all_tools",
-    )
-)
 registry.register(
     registry.CentralSetting(
         name=acp_policy_server_setting.SETTING_NAME,
