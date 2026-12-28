@@ -38,9 +38,9 @@ run after it. A session that relies on it is refused there, at launch and with t
 as the plugin (see :mod:`omnigent.inner.copilot_hook_switch`).
 
 An organization can also allow only its own hooks, which skips this plugin without a sign. So
-its prompt hook, which the CLI waits for before it asks the model, leaves a marker. The CLI runs
-some tools without waiting for us, so its recording is watched during a turn: a turn there, or a
-tool call, without the marker ends the CLI, and no request is approved without it.
+its prompt hook, which the CLI waits for before it asks the model, is a request to the session's
+gate. The CLI runs some tools without waiting for us, so its recording is watched during a turn:
+a turn there, or a tool call, before that hook ends the CLI, and no request is approved.
 Such a setting that arrives in a running session after a hook has run is not noticed.
 """
 
@@ -99,11 +99,10 @@ GATE_PORT_ENV = "OMNIGENT_ACP_POLICY_GATE_PORT"
 _PLUGIN_ATTR = "_omnigent_policy_plugin"
 # Executor attribute: whether that spawn sends every call to its gate.
 _GATED_ATTR = "_omnigent_policy_gated"
-# Where the plugin's prompt hook leaves its marker.
-RAN_ENV = "OMNIGENT_ACP_POLICY_RAN"
-_RAN_DIR = "ran"
-# Executor attribute: that spawn's marker, until it has been seen.
-_RAN_ATTR = "_omnigent_policy_ran"
+# Executor attribute: whether that spawn's prompt hook has yet to run.
+_UNPROVEN_ATTR = "_omnigent_policy_unproven"
+# The files of each plugin this process wrote, by its folder.
+_written: dict[Path, dict[str, str]] = {}
 # How often the recording is looked at until then: a tool takes longer than a second to start.
 _PROOF_S = 0.1
 # Executor attribute: whether that spawn, though gated, asks a person.
@@ -140,20 +139,6 @@ _HOOK = {
     ),
     "timeoutSec": _HOOK_WAIT_SECONDS,
 }
-_PROMPT_HOOK = {
-    "type": "command",
-    "powershell": (
-        "[Console]::In.ReadToEnd() | Out-Null; "
-        f"if ($env:{RAN_ENV}) {{ Set-Content -LiteralPath $env:{RAN_ENV} -Value '' }}"
-    ),
-    "bash": f'cat >/dev/null; if [ -n "${RAN_ENV}" ]; then : > "${RAN_ENV}"; fi',
-    # A slow start of the shell must not look like a hook that does not run.
-    "timeoutSec": _HOOK_WAIT_SECONDS,
-}
-_HOOKS_FILE = json.dumps(
-    {"version": 1, "hooks": {"preToolUse": [_HOOK], "userPromptSubmitted": [_PROMPT_HOOK]}},
-    indent=2,
-)
 
 
 class HookUnavailableError(RuntimeError):
@@ -166,22 +151,28 @@ def opted_in(environ: Mapping[str, str] | None = None) -> bool:
     return server_setting.resolve(host_flag_on, environ)
 
 
-def _plugin_files(folder: Path) -> dict[str, str]:
+def _plugin_files(folder: Path, prompt_hook: _Params | None = None) -> dict[str, str]:
     """The content of the plugin in *folder*, named after that folder's random name."""
     # The CLI accepts letters, digits, hyphens and dots.
     name = folder.name.replace("_", "0")
     manifest = {"name": name, "version": "1.0.0", "hooks": "hooks.json"}
-    return {"plugin.json": json.dumps(manifest), "hooks.json": _HOOKS_FILE}
+    hooks = {"preToolUse": [_HOOK]}
+    if prompt_hook:
+        hooks["userPromptSubmitted"] = [prompt_hook]
+    return {
+        "plugin.json": json.dumps(manifest),
+        "hooks.json": json.dumps({"version": 1, "hooks": hooks}, indent=2),
+    }
 
 
-def _write_plugin() -> tempfile.TemporaryDirectory[str]:
+def _write_plugin(prompt_hook: _Params | None = None) -> tempfile.TemporaryDirectory[str]:
     try:
         plugin = tempfile.TemporaryDirectory(
             prefix="omnigent-copilot-policy-", ignore_cleanup_errors=True
         )
-        for name, content in _plugin_files(Path(plugin.name)).items():
+        files = _written[Path(plugin.name)] = _plugin_files(Path(plugin.name), prompt_hook)
+        for name, content in files.items():
             Path(plugin.name, name).write_text(content, encoding="utf-8")
-        Path(plugin.name, _RAN_DIR).mkdir()
     except OSError as exc:
         raise HookUnavailableError(
             f"Cannot write the Copilot ACP policy hook ({exc}), so its tool calls would skip "
@@ -195,8 +186,9 @@ def drop_plugin(executor: Any) -> None:
     """Delete the plugin of *executor*'s last spawn."""
     plugin = getattr(executor, _PLUGIN_ATTR, None)
     setattr(executor, _PLUGIN_ATTR, None)
-    setattr(executor, _RAN_ATTR, None)
+    setattr(executor, _UNPROVEN_ATTR, False)
     if plugin is not None:
+        _written.pop(Path(plugin.name), None)
         plugin.cleanup()
 
 
@@ -205,7 +197,7 @@ _STOPPED = "Copilot ACP was stopped"
 
 def hook_tampering(plugin: Path) -> str | None:
     """Describe how a file of the *plugin* was removed or changed, or ``None`` if intact."""
-    for name, expected in _plugin_files(plugin).items():
+    for name, expected in (_written.get(plugin) or _plugin_files(plugin)).items():
         path = plugin / name
         try:
             content = path.read_text(encoding="utf-8")
@@ -295,7 +287,15 @@ def spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
             )
         ):
             env.update(_rely_on_hook(executor, gated))
+            _keep_loopback_direct(env)
     return env_replacement(before, env)
+
+
+def _keep_loopback_direct(env: dict[str, str]) -> None:
+    """A proxy of *env* must not take the CLI's request to the gate, which is on this machine."""
+    if any(env.get(name) for name in ("HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy")):
+        listed = env.get("NO_PROXY") or env.get("no_proxy")
+        env["NO_PROXY"] = env["no_proxy"] = ",".join(filter(None, (listed, "127.0.0.1")))
 
 
 def _rely_on_hook(executor: Any, gated: bool) -> dict[str, str]:
@@ -318,29 +318,25 @@ def _rely_on_hook(executor: Any, gated: bool) -> dict[str, str]:
         and repository_hooks_may_answer(Path(executor._cwd))
     )
     setattr(executor, _ASKS_PERSON_ATTR, asks)
-    plugin = _write_plugin()
+    plugin = _write_plugin(executor._copilot_gate.prompt_hook(_HOOK_WAIT_SECONDS))
     setattr(executor, _PLUGIN_ATTR, plugin)
-    marker = Path(plugin.name, _RAN_DIR, "prompt")
-    setattr(executor, _RAN_ATTR, marker)
-    env = {ASK_ALL_ENV: "1", RAN_ENV: str(marker)}
+    setattr(executor, _UNPROVEN_ATTR, True)
+    env = {ASK_ALL_ENV: "1"}
     if gated and not asks:
         env.update(executor._copilot_gate.environment())
         env["OMNIGENT_ACP_HOOK"] = str(Path(__file__).with_name("acp_assisted_hook.py"))
     return env
 
 
-def _with_plugin_access(os_env: OSEnvSpec, folder: str) -> OSEnvSpec:
-    """*os_env* with the plugin in *folder* readable in its sandbox, and its marker writable."""
+def _with_read_root(os_env: OSEnvSpec, folder: str) -> OSEnvSpec:
+    """*os_env* with *folder* readable in its sandbox, if it has one."""
     from omnigent.inner.sandbox import _default_sandbox_for_platform
 
     sandbox = os_env.sandbox or _default_sandbox_for_platform()
     if sandbox.type == "none":
         return os_env
     read_paths = [*(sandbox.read_paths or ()), folder]
-    write_paths = [*(sandbox.write_paths or ()), str(Path(folder, _RAN_DIR))]
-    return replace(
-        os_env, sandbox=replace(sandbox, read_paths=read_paths, write_paths=write_paths)
-    )
+    return replace(os_env, sandbox=replace(sandbox, read_paths=read_paths))
 
 
 def wrap_sandbox_launch(
@@ -355,7 +351,7 @@ def wrap_sandbox_launch(
             return original(self, spawn_env_names)
         os_env = self._os_env
         try:
-            self._os_env = os_env and _with_plugin_access(os_env, plugin.name)
+            self._os_env = os_env and _with_read_root(os_env, plugin.name)
             launch_path, argv = original(self, spawn_env_names)
         finally:
             self._os_env = os_env
@@ -386,16 +382,17 @@ def _lost_hook(executor: Any) -> ExecutorError | None:
     return None
 
 
+def note_prompt_hook(executor: Any) -> None:
+    """The plugin's prompt hook ran, so the CLI runs the hooks of *executor*'s spawn."""
+    setattr(executor, _UNPROVEN_ATTR, False)
+
+
 def _never_ran(executor: Any) -> ExecutorError | None:
     """Why *executor*'s CLI is stopped when no prompt hook of its plugin has run.
 
     Ask only once the model has been asked: before that the CLI runs no prompt hook.
     """
-    marker = getattr(executor, _RAN_ATTR, None)
-    if marker is None:
-        return None
-    if marker.exists():
-        setattr(executor, _RAN_ATTR, None)
+    if not getattr(executor, _UNPROVEN_ATTR, False):
         return None
     logger.warning("copilot policy hook: no prompt hook ran")
     return ExecutorError(message=HOOK_NOT_RUN, title=_STOPPED)
@@ -408,7 +405,7 @@ async def _stop_unhooked(executor: Any, turn_began: Callable[[], bool]) -> Execu
     """
     while True:
         await asyncio.sleep(_PROOF_S)
-        if getattr(executor, _RAN_ATTR, None) is None or not await asyncio.to_thread(turn_began):
+        if not getattr(executor, _UNPROVEN_ATTR, False) or not await asyncio.to_thread(turn_began):
             continue
         if error := _never_ran(executor):
             _proc.kill_tree(executor._proc)

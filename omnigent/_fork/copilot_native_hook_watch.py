@@ -7,8 +7,8 @@ files itself. At the first sight of one it ends the terminal, which ends the bac
 too. The next message starts Copilot again, or is refused while the file is still there.
 
 It does the same when another program changed the plugin that holds the hook, and when Copilot
-begins a turn for a typed message without having called any hook: an organization can allow only
-its own. The same look at the recording serves Copilot ACP.
+begins a turn without having called any hook: an organization can allow only its own. The same
+look at the recording serves Copilot ACP.
 """
 
 from __future__ import annotations
@@ -53,9 +53,8 @@ class _Watch:
     locks: dict[str, Path] = field(default_factory=dict)
     known: dict[Path, tuple[tuple[int, int], object]] = field(default_factory=dict)
     began: float = field(default_factory=time.time)
-    # How far each recording has been read for a turn, and which hold a typed message.
+    # How far each recording has been read for a turn.
     read: dict[Path, int] = field(default_factory=dict)
-    typed: set[Path] = field(default_factory=set)
 
 
 @dataclass(frozen=True)
@@ -184,10 +183,7 @@ def _look(watch: _Watch, recording: Path) -> Path | None:
 
 
 def _turn_began(watch: _Watch, recording: Path) -> bool:
-    """Whether Copilot's main agent has begun a turn for a message typed since this launch.
-
-    A schedule of a resumed session starts turns too; its messages name it as their source.
-    """
+    """Whether Copilot's main agent has begun a turn since this launch."""
     from omnigent._fork.copilot_native_state import _read_bytes, _records
 
     folders = (recording, *(lock.parent for lock in watch.locks.values()))
@@ -199,15 +195,9 @@ def _turn_began(watch: _Watch, recording: Path) -> bool:
             continue
         watch.read[log] = start + data.rfind(b"\n") + 1
         for _, record in _records(data):
-            kind = record.get("type")
-            if kind not in ("user.message", "assistant.turn_start"):
+            if record.get("type") != "assistant.turn_start":
                 continue
-            if datetime.fromisoformat(record["timestamp"]).timestamp() < watch.began:
-                continue
-            if kind == "user.message":
-                if (record.get("data") or {}).get("source") in (None, "user"):
-                    watch.typed.add(log)
-            elif log in watch.typed:
+            if datetime.fromisoformat(record["timestamp"]).timestamp() >= watch.began:
                 return True
     return False
 

@@ -1,13 +1,16 @@
 """The policy gate of a Copilot CLI (ACP) session.
 
-The CLI's hook sends every tool call to it before Copilot's own review. Which sessions need
-it is decided by :mod:`omnigent.inner.copilot_cli_modes`.
+The CLI's prompt hook tells it over HTTP that the hooks of the session's plugin run. In a
+session that :mod:`omnigent.inner.copilot_cli_modes` gates, the CLI's tool hook also sends it
+every tool call before Copilot's own review.
 """
 
 from __future__ import annotations
 
 import asyncio
 import functools
+import logging
+import secrets
 import sys
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
@@ -17,15 +20,66 @@ from omnigent.inner.acp_copilot_policy_hook import (
     GATE_REVIEW_SECONDS,
     drop_plugin,
     lost_hook,
+    note_prompt_hook,
 )
 from omnigent.inner.codex_sdk_policy_hook import CodexPolicyGate
 
 if TYPE_CHECKING:
     from omnigent.inner.acp_executor import AcpExecutor
 
+logger = logging.getLogger(__name__)
+
 
 class AssistedGate(CodexPolicyGate):
     """Reuse the authenticated loopback transport, not Codex's hook dialect."""
+
+    def __init__(self, owner: object) -> None:
+        super().__init__(owner)
+        # Its own: the plugin's file names it, and it must open nothing else.
+        self._prompt_token = secrets.token_urlsafe(32)
+
+    def prompt_hook(self, timeout_s: int) -> dict[str, object]:
+        """The plugin's prompt hook: a request to this gate, so no program starts for it."""
+        return {
+            "type": "http",
+            "url": f"http://127.0.0.1:{self.port}/prompt",
+            "headers": {"Authorization": f"Bearer {self._prompt_token}"},
+            "timeoutSec": timeout_s,
+        }
+
+    async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        first = await reader.read(1)
+        if first == b"P":  # POST: the prompt hook. The tool hook sends JSON.
+            await self._answer_prompt_hook(reader, writer)
+            return
+        request = asyncio.StreamReader()
+        request.feed_data(first + await reader.read())
+        request.feed_eof()
+        await super()._serve(request, writer)
+
+    async def _answer_prompt_hook(
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        try:
+            head = (await reader.readuntil(b"\r\n\r\n")).decode("latin-1")
+            fields = (line.partition(":") for line in head.split("\r\n")[1:])
+            headers = {name.lower(): value.strip() for name, _, value in fields}
+            # Unread data would reset the connection under the answer.
+            await reader.readexactly(int(headers.get("content-length", "0")))
+            login = headers.get("authorization", "")
+            status = "401 Unauthorized"
+            if secrets.compare_digest(login, f"Bearer {self._prompt_token}"):
+                note_prompt_hook(self._owner)
+                status = "200 OK"
+            writer.write(
+                f"HTTP/1.1 {status}\r\nContent-Type: application/json\r\n"
+                "Content-Length: 2\r\nConnection: close\r\n\r\n{}".encode()
+            )
+            await writer.drain()
+        except Exception:
+            logger.exception("copilot policy gate: the prompt hook's request failed")
+        finally:
+            writer.close()
 
     def environment(self) -> dict[str, str]:
         return {

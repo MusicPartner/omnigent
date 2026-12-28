@@ -60,6 +60,11 @@ def _write(folder: Path, name: str = _FILES[0], text: str | bytes = _ON) -> Path
     return path
 
 
+def _gate() -> SimpleNamespace:
+    """The session's gate, as the start of a Copilot CLI makes one."""
+    return SimpleNamespace(environment=dict, prompt_hook=lambda _timeout: None)
+
+
 @pytest.mark.parametrize("name", _FILES)
 def test_each_file_counts_in_a_repository_a_worktree_and_a_plain_folder(
     git_repo: Path, tmp_path: Path, name: str
@@ -329,7 +334,7 @@ def test_only_a_launch_that_relies_on_the_hook_is_refused(
     settings = {} if mode is None else {"permission_mode": mode}
     executor = AcpExecutor(AcpAgentConfig(command=command, **settings), cwd=str(workspace))
     executor._policy_evaluator = lambda *_: None  # type: ignore[assignment,return-value]
-    executor._copilot_gate = SimpleNamespace(environment=dict)
+    executor._copilot_gate = _gate()
     if name.endswith(".md") and command.startswith("copilot"):
         advice = advice or ""  # hooks of an agent file could also approve a call by themselves
     if advice is None:
@@ -367,6 +372,7 @@ def test_a_repository_hook_does_not_answer_for_the_person_with_the_setting_off(
     monkeypatch.setenv("OMNIGENT_FEATURES", "")
     _write(tmp_path, name, text)
     executor = AcpExecutor(AcpAgentConfig(command="copilot --acp"), cwd=str(tmp_path))
+    executor._copilot_gate = _gate()
     if policies:
         executor._policy_evaluator = lambda *_: None  # type: ignore[assignment,return-value]
     asks = executor._build_spawn_env().get(hook.ASK_ALL_ENV) == "1"
@@ -403,6 +409,7 @@ def test_with_the_setting_off_a_repository_whose_hooks_are_all_off_starts(
     _write(tmp_path)
     executor = AcpExecutor(AcpAgentConfig(command="copilot --acp"), cwd=str(tmp_path))
     executor._policy_evaluator = lambda *_: None  # type: ignore[assignment,return-value]
+    executor._copilot_gate = _gate()
     if starts:
         assert hook.ASK_ALL_ENV not in executor._build_spawn_env()
         return

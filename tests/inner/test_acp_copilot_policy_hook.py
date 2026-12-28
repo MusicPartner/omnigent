@@ -13,9 +13,11 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import httpx
 import pytest
 
 from omnigent._fork import patches
+from omnigent.inner import acp_assisted as assisted
 from omnigent.inner import acp_copilot_policy_hook as hook
 from omnigent.inner import sandbox
 from omnigent.inner.acp_executor import AcpAgentConfig, AcpExecutor
@@ -58,6 +60,13 @@ def plugin() -> Iterator[Plugin]:
         yield SimpleNamespace(name=folder)  # type: ignore[misc]
 
 
+def _with_gate(ex: AcpExecutor) -> AcpExecutor:
+    """Give *ex* the gate that the start of a Copilot CLI makes, without listening."""
+    ex._copilot_gate = assisted.AssistedGate(ex)
+    ex._copilot_gate.port = 1234
+    return ex
+
+
 def _executor(
     action: str, plugin: Plugin | None, *, ask: bool | None = None, mode: str | None = None
 ) -> tuple[AcpExecutor, list[tuple[str, dict]]]:
@@ -73,6 +82,7 @@ def _executor(
         return bool(ask)
 
     ex._policy_evaluator = evaluate  # type: ignore[assignment]
+    _with_gate(ex)
     if plugin is not None:  # as after a spawn that loaded the policy plugin
         setattr(ex, hook._PLUGIN_ATTR, plugin)
     if ask is not None:
@@ -138,7 +148,7 @@ def test_the_plugin_asks_for_every_tool_only_under_its_own_variable(
     manifest = json.loads(Path(plugin.name, "plugin.json").read_text(encoding="utf-8"))
     hooks = json.loads(Path(plugin.name, manifest["hooks"]).read_text(encoding="utf-8"))["hooks"]
     [entry] = hooks["preToolUse"]
-    assert list(hooks) == ["preToolUse", "userPromptSubmitted"] and entry["timeoutSec"] == 900
+    assert list(hooks) == ["preToolUse"] and entry["timeoutSec"] == 900
     names = (hook.ASK_ALL_ENV, hook.GATE_PORT_ENV, "OMNIGENT_ACP_ASK_ALL")
     env = {name: value for name, value in os.environ.items() if name not in names}
     if variable:
@@ -189,7 +199,7 @@ def test_spawn_env_asks_only_for_an_opted_in_copilot_with_policies(
     home = tmp_path / "home"
     monkeypatch.setenv("COPILOT_HOME", str(home))
     monkeypatch.setenv("OMNIGENT_FEATURES", opt_in)
-    ex = AcpExecutor(AcpAgentConfig(command=command), cwd=str(tmp_path))
+    ex = _with_gate(AcpExecutor(AcpAgentConfig(command=command), cwd=str(tmp_path)))
     if evaluator:
         ex._policy_evaluator = lambda *_: None  # type: ignore[assignment,return-value]
     env = ex._build_spawn_env()
@@ -207,7 +217,7 @@ def _opted_in_executor(
     monkeypatch.setenv("OMNIGENT_FEATURES", "acp_policy_all_tools")
     ex = AcpExecutor(AcpAgentConfig(command=command), cwd=str(workspace), **kwargs)
     ex._policy_evaluator = lambda *_: None  # type: ignore[assignment,return-value]
-    return ex
+    return _with_gate(ex)
 
 
 @pytest.mark.parametrize("own", [[], ["--plugin-dir", "mine"]])
@@ -633,30 +643,45 @@ async def test_turn_without_the_setting_ignores_the_hook_file() -> None:
     assert turn.interrupts == 0
 
 
-def _run_prompt_hook(plugin_folder: str, env: dict[str, str]) -> None:
-    """Run the plugin's prompt hook as the Copilot CLI does before it asks the model."""
-    hooks = json.loads(Path(plugin_folder, "hooks.json").read_text(encoding="utf-8"))["hooks"]
-    [entry] = hooks["userPromptSubmitted"]
-    shell = ["powershell", "-NoProfile", "-Command"] if os.name == "nt" else ["bash", "-c"]
-    script = entry["powershell" if os.name == "nt" else "bash"]
-    done = subprocess.run(
-        [*shell, script],
-        input="{}",
-        capture_output=True,
-        text=True,
-        env={**os.environ, **env},
-        check=True,
-    )
-    assert not done.stdout.strip()  # it must not change the prompt
-
-
-def test_the_prompt_hook_leaves_the_proof_that_hooks_run() -> None:
+async def test_the_prompt_hook_proves_itself_to_the_sessions_gate() -> None:
+    """An HTTP hook: no program starts for it, so no message takes seconds longer."""
     ex, _calls = _executor("POLICY_ACTION_ALLOW", None)
-    env = hook._rely_on_hook(ex, False)
-    assert hook._never_ran(ex) is not None
-    _run_prompt_hook(getattr(ex, hook._PLUGIN_ATTR).name, env)
-    assert hook._never_ran(ex) is None
-    hook.drop_plugin(ex)
+    gate = ex._copilot_gate = assisted.AssistedGate(ex)
+    await gate.start()
+    try:
+        hook._rely_on_hook(ex, False)
+        folder = Path(getattr(ex, hook._PLUGIN_ATTR).name)
+        hooks = json.loads((folder / "hooks.json").read_text(encoding="utf-8"))["hooks"]
+        [entry] = hooks["userPromptSubmitted"]
+        assert entry["type"] == "http" and gate._token not in json.dumps(entry)
+        assert hook.hook_tampering(folder) is None
+        async with httpx.AsyncClient(trust_env=False) as client:
+            wrong = {"Authorization": "Bearer x"}
+            refused = await client.post(entry["url"], json={}, headers=wrong)
+            assert refused.status_code == 401 and hook._never_ran(ex) is not None
+            prompt = {"prompt": "long " * 40_000}
+            answer = await client.post(entry["url"], json=prompt, headers=entry["headers"])
+        assert (answer.status_code, answer.json()) == (200, {})
+        assert hook._never_ran(ex) is None
+    finally:
+        hook.drop_plugin(ex)
+        gate.close()
+
+
+@pytest.mark.parametrize(
+    ("env", "listed"),
+    [
+        ({"HTTPS_PROXY": "http://proxy:1"}, None),
+        ({"HTTP_PROXY": "http://proxy:1"}, "127.0.0.1"),
+        ({"ALL_PROXY": "http://proxy:1", "no_proxy": "a.example"}, "a.example,127.0.0.1"),
+    ],
+)
+def test_a_proxy_does_not_take_the_request_to_the_gate(
+    env: dict[str, str], listed: str | None
+) -> None:
+    hook._keep_loopback_direct(env)
+    assert env.get("NO_PROXY") == listed
+    assert listed is None or env["no_proxy"] == listed
 
 
 @pytest.mark.parametrize(
@@ -667,22 +692,21 @@ def test_the_prompt_hook_leaves_the_proof_that_hooks_run() -> None:
     ],
 )
 async def test_a_turn_of_which_no_hook_ran_is_stopped_at_its_first_sign(
-    plugin: Plugin, tmp_path: Path, event: ExecutorEvent
+    plugin: Plugin, event: ExecutorEvent
 ) -> None:
     """An organization that lets only its own hooks run takes the policy hook away."""
     turn = _Turn(plugin)
-    setattr(turn, hook._RAN_ATTR, tmp_path / "ran")
+    setattr(turn, hook._UNPROVEN_ATTR, True)
     [error] = await _events(turn, [event, *_shell_call()])
     assert isinstance(error, ExecutorError) and error.message == HOOK_NOT_RUN
     assert turn.interrupts == 1 and turn.closed
 
 
-async def test_a_turn_whose_prompt_hook_ran_goes_on(plugin: Plugin, tmp_path: Path) -> None:
+async def test_a_turn_whose_prompt_hook_ran_goes_on(plugin: Plugin) -> None:
     turn = _Turn(plugin)
-    marker = tmp_path / "ran"
-    setattr(turn, hook._RAN_ATTR, marker)
+    setattr(turn, hook._UNPROVEN_ATTR, True)
     script = [*_shell_call(), TurnComplete(response="done")]
-    assert await _events(turn, [lambda: marker.write_text(""), *script]) == script
+    assert await _events(turn, [lambda: hook.note_prompt_hook(turn), *script]) == script
     assert turn.interrupts == 0
 
 
@@ -691,11 +715,11 @@ async def test_a_turn_whose_prompt_hook_ran_goes_on(plugin: Plugin, tmp_path: Pa
     [TextChunk(text="MCP server failed"), TurnComplete(response=None), ExecutorError("no")],
 )
 async def test_what_may_come_before_the_prompt_hook_is_not_judged(
-    plugin: Plugin, tmp_path: Path, event: ExecutorEvent
+    plugin: Plugin, event: ExecutorEvent
 ) -> None:
     """The CLI sends its own notices, and a command's answer, as message text."""
     turn = _Turn(plugin)
-    setattr(turn, hook._RAN_ATTR, tmp_path / "ran")
+    setattr(turn, hook._UNPROVEN_ATTR, True)
     assert await _events(turn, [event]) == [event]
     assert turn.interrupts == 0
 
@@ -707,7 +731,6 @@ async def test_what_may_come_before_the_prompt_hook_is_not_judged(
 )
 async def test_a_turn_of_the_recording_without_a_hook_ends_the_cli(
     plugin: Plugin,
-    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     proof: bool,
     began: bool,
@@ -717,10 +740,7 @@ async def test_a_turn_of_the_recording_without_a_hook_ends_the_cli(
     killed = asyncio.Event()
     monkeypatch.setattr(hook._proc, "kill_tree", lambda _proc: killed.set())
     turn = _Turn(plugin)
-    marker = tmp_path / "ran"
-    if proof:
-        marker.write_text("")
-    setattr(turn, hook._RAN_ATTR, marker)
+    setattr(turn, hook._UNPROVEN_ATTR, not proof)
 
     async def original(self: _Turn, *_args: object) -> AsyncGenerator[ExecutorEvent, None]:
         try:  # the CLI runs its tool and says nothing
@@ -740,9 +760,9 @@ async def test_a_turn_of_the_recording_without_a_hook_ends_the_cli(
         assert isinstance(event, TurnComplete)
 
 
-async def test_a_request_without_a_hook_that_ran_is_denied(plugin: Plugin, tmp_path: Path) -> None:
+async def test_a_request_without_a_hook_that_ran_is_denied(plugin: Plugin) -> None:
     ex, calls = _executor("POLICY_ACTION_ALLOW", plugin, ask=True)
-    setattr(ex, hook._RAN_ATTR, tmp_path / "ran")
+    setattr(ex, hook._UNPROVEN_ATTR, True)
     request = _request("execute", "powershell", {"command": "echo hi"})
     assert await ex._decide_permission(request) == (False, None)
     assert calls == []

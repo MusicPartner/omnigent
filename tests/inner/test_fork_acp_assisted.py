@@ -299,7 +299,7 @@ async def test_parallel_allow_all_cards_are_answered_independently() -> None:
 
 
 FAKE_COPILOT = r"""
-import json, os, sys
+import json, os, sys, urllib.request
 from datetime import datetime, timezone
 log = open(sys.argv[1], "a", encoding="utf-8")
 policy = "Manual Approval"
@@ -347,8 +347,6 @@ for line in sys.stdin:
         sid, text = params["sessionId"], params["prompt"][0]["text"]
         log.write(json.dumps(text) + "\n")
         log.flush()
-        # The CLI runs the plugin's prompt hook before it asks the model, not for a command.
-        ran = os.environ.get("OMNIGENT_ACP_POLICY_RAN")
         if text == "unhooked":
             # As with allowManagedHooksOnly: no hook runs, the turn is recorded and a tool
             # runs, of which the CLI says nothing yet.
@@ -360,8 +358,14 @@ for line in sys.stdin:
                     record = {"id": kind, "type": kind, "data": {}, "timestamp": stamp}
                     records.write(json.dumps(record) + chr(10))
             continue
-        if ran and not text.startswith("/"):
-            open(ran, "w").close()
+        # The CLI runs the plugin's prompt hook before it asks the model, not for a command.
+        if "--plugin-dir" in sys.argv and not text.startswith("/"):
+            folder = sys.argv[sys.argv.index("--plugin-dir") + 1]
+            with open(os.path.join(folder, "hooks.json")) as file:
+                [hook] = json.load(file)["hooks"]["userPromptSubmitted"]
+            post = urllib.request.Request(hook["url"], b"{}", hook["headers"])
+            direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            direct.open(post, timeout=30).read()
         if text == "/permissions show":
             chunk(sid, "Permission policy: " + policy + " for this session.")
         elif text.startswith("/permissions "):
@@ -695,11 +699,13 @@ async def test_a_person_decides_where_a_repository_hook_could_approve_a_gated_ca
     ex._policy_evaluator = AsyncMock(return_value=SimpleNamespace(action="POLICY_ACTION_ALLOW"))
     ex._elicitation_handler = AsyncMock(return_value=True)
     ex._send = AsyncMock()
-    ex._copilot_gate = SimpleNamespace(environment=lambda: {hook.GATE_PORT_ENV: "1"})
+    ex._copilot_gate = SimpleNamespace(
+        environment=lambda: {hook.GATE_PORT_ENV: "1"}, prompt_hook=lambda _timeout: None
+    )
     asks = answers and mode != "allow-all"
     env = ex._build_spawn_env()
     assert env[hook.ASK_ALL_ENV] == "1" and (hook.GATE_PORT_ENV in env) is not asks
-    Path(env[hook.RAN_ENV]).write_text("")  # as the prompt hook does before any request
+    hook.note_prompt_hook(ex)  # the prompt hook runs before any request
     if asks or mode == "assisted":
         call = {**COMMAND, "title": f"bash: {hook.HOOK_REASON}"}
         options = [
@@ -770,7 +776,7 @@ async def test_a_spec_mode_without_enrolment_does_nothing(
     ex, prompts = copilot(mode)
     events = await turn(ex, "hello")
     assert type(events[-1]).__name__ == "TurnComplete"
-    assert sent(prompts) == ["hello"] and not hasattr(ex, "_copilot_gate")
+    assert sent(prompts) == ["hello"] and not getattr(ex, hook._GATED_ATTR)
 
 
 async def test_a_spec_manual_session_keeps_its_old_checks(
