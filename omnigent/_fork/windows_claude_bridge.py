@@ -46,8 +46,8 @@ def _ensure_private_dir(original: Callable[..., Any], module: Any) -> Any:
                 windows_bridge.keep_directory_private(path, content=one_session)
             except OSError as exc:
                 raise RuntimeError(
-                    f"refusing to use {path!s}: it cannot be made private to your account "
-                    f"({exc}). Delete it, or set TEMP to a folder only you can write to."
+                    f"The session was not started: {path!s} cannot be made private to your "
+                    f"account ({exc}). Delete it, or set TEMP to a folder only you can write to."
                 ) from exc
 
     return wrapper

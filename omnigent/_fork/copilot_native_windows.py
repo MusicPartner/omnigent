@@ -82,8 +82,8 @@ def _make_private(folder: Path, remove: Callable[[Path], None] = shutil.rmtree) 
         acl.create_directory(folder)
     except OSError as exc:
         raise RuntimeError(
-            f"copilot-native bridge path {folder} is not owner-only: others may have written "
-            "to it. Stop the GitHub Copilot sessions, delete it and start again."
+            f"Other accounts could have written to {folder}, so GitHub Copilot was not started. "
+            "Stop its sessions, delete the folder and start again."
         ) from exc
 
 
