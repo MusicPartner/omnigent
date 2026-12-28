@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -111,9 +112,26 @@ def test_a_terminal_never_starts_the_batch_file(
     shown = _native_terminal_start_error_payload(refused.value, "Claude", session_id="conv_1")
     assert "irm https://claude.ai/install.ps1 | iex" in shown["message"][:200]
     assert str(shim) in shown["message"] and "runner log" not in shown["message"]
-    monkeypatch.setattr(claude_windows, "resolve_cli_binary", lambda name: r"C:\bin\claude.exe")
+    installed = {"claude.exe": r"C:\bin\claude.exe"}
+    monkeypatch.setattr(claude_windows, "resolve_cli_binary", installed.get)
     assert claude_windows.claude_terminal_program(str(shim)) == r"C:\bin\claude.exe"
     assert claude_windows.claude_terminal_program("no-such-program.cmd") == "no-such-program.cmd"
+
+
+def test_a_terminal_never_starts_claude_by_its_bare_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The terminal opens in the workspace, which can hold a ``claude.exe`` of its own."""
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    monkeypatch.setattr("omnigent._platform._cli_fallback_dirs", lambda: (tmp_path / "bin",))
+    with pytest.raises(OmnigentError, match="No installed Claude Code was found"):
+        claude_windows.claude_terminal_program("claude")
+    # The folder of Claude's own installer, which a running host does not have on its PATH yet.
+    installed = tmp_path / "bin" / ("claude.exe" if os.name == "nt" else "claude")
+    installed.parent.mkdir()
+    installed.write_bytes(b"MZnative")
+    installed.chmod(0o755)
+    assert Path(claude_windows.claude_terminal_program("claude")).samefile(installed)
 
 
 @pytest.mark.parametrize("platform", ["win32", "linux"])

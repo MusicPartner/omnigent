@@ -832,6 +832,8 @@ async def test_psmux_launch_resolves_native_claude_before_spawning(
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
 
+    from omnigent.inner import claude_windows
+
     shim = tmp_path / "claude.cmd"
     native = tmp_path / "node_modules" / "@anthropic-ai" / "claude-code" / "bin" / "claude.exe"
     native.parent.mkdir(parents=True)
@@ -844,7 +846,7 @@ async def test_psmux_launch_resolves_native_claude_before_spawning(
         command="claude",
         args=['{"command":"echo 2>> log"}'],
     )
-    monkeypatch.setattr(psmux_module, "shutil", SimpleNamespace(which=lambda command: str(shim)))
+    monkeypatch.setattr(claude_windows, "resolve_cli_binary", lambda command: str(shim))
     process = SimpleNamespace(returncode=0, communicate=AsyncMock(return_value=(b"", b"")))
     spawn = AsyncMock(return_value=process)
     monkeypatch.setattr(
