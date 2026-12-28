@@ -419,7 +419,7 @@ async def test_the_session_id_that_omnigent_adds_is_not_refused(
     spec = await start(
         labels={**CONN, **labels},
         launch_args=["--model", "team-gpt"],
-        external_session_id=own_id,
+        external_session_id=own_id if recorded else None,
         answers={**ON, **_project()},
         **FILED,
     )
