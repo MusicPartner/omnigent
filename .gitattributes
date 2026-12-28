@@ -1,6 +1,6 @@
 # Prettier-managed web text must check out as LF on every host.
 web/** text=auto eol=lf
-web/**/*.bat text eol=crlf
+web/**/*.bat !eol
 
 # Shell scripts run under bash (packaged ones too) and break on CRLF.
 *.sh text eol=lf
