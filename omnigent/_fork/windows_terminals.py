@@ -115,7 +115,7 @@ register(
         _REGISTRY,
         "TerminalRegistry.launch",
         _registry_launch,
-        "6fee6856d0d6e895",
+        "c15ad122499967c9",
         "scope the mux backend to one launch",
     )
 )

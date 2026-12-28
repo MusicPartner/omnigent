@@ -70,12 +70,9 @@ NOT_RUN = {
     "tests/e2e/test_claude_sdk_cold_start_image_replay_e2e.py",
     "tests/e2e/test_copilot_compatible_provider_e2e.py",
     "tests/e2e/test_repl_resume_markup_args_e2e.py",
-    # Browser tests of the Copilot harnesses, run by the E2E UI workflow.
-    "tests/e2e_ui/start_session/test_copilot_account_line.py",
-    "tests/e2e_ui/start_session/test_copilot_model_effort_prelaunch.py",
-    # Writes browser evidence; run by hand.
-    "tests/e2e_ui/windows/test_psmux_terminal_evidence.py",
 }
+# Browser tests, run by the E2E UI workflow or by hand; the jobs of this list have no browser.
+BROWSER_TESTS = "tests/e2e_ui/"
 
 
 def _git(root: Path, *args: str) -> str:
@@ -86,7 +83,7 @@ def fork_test_files(root: Path, base: str) -> list[str]:
     """The test files the upstream commit ``base`` does not have."""
     added = ("diff", "--name-only", "--no-renames", "--diff-filter=A", base)
     files = _git(root, *added, "--", ":(glob)tests/**/test_*.py").splitlines()
-    return [path for path in files if path not in NOT_RUN]
+    return [path for path in files if path not in NOT_RUN and not path.startswith(BROWSER_TESTS)]
 
 
 def folder_files(root: Path, folders: list[str]) -> list[str]:

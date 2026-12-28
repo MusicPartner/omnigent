@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from urllib.parse import urlparse
 
+import jwt
 from fastapi import HTTPException, Request
 
 from omnigent.server.auth import AuthProvider, UnifiedAuthProvider
@@ -45,13 +46,29 @@ def require_ui_session(request: Request, auth_provider: AuthProvider | None) -> 
     user's UI sends the cookie. Servers without a session cookie (header or
     local single-user mode) cannot tell the two apart and are unaffected.
 
-    :raises HTTPException: 403 when a cookie is expected but absent.
+    :raises HTTPException: 403 when a cookie is expected but absent, or holds another token.
     """
     if not isinstance(auth_provider, UnifiedAuthProvider):
         return
     cookie_name = auth_provider.session_cookie_name
-    if cookie_name and not request.cookies.get(cookie_name):
+    if cookie_name and not _is_browser_session(request.cookies.get(cookie_name)):
         raise HTTPException(
             status_code=403,
-            detail="logout must be requested by the user in the web UI",
+            detail="this must be done by the user in the web UI",
         )
+
+
+def _is_browser_session(token: str | None) -> bool:
+    """Whether *token* can be a browser's session, not one minted for a program.
+
+    Its claims only narrow who is let in: ``require_user`` verifies this same cookie. An app's
+    renewed session carries ``grant_id``, so a login's token passes, new or renewed.
+    """
+    from omnigent.server.routes.runner_tunnel import _MANAGED_RUNNER_TOKEN_TTL_S
+
+    try:
+        claims = jwt.decode(token or "", options={"verify_signature": False})
+        lifetime = claims["exp"] - claims["iat"]
+    except (jwt.InvalidTokenError, KeyError, TypeError):
+        return False
+    return "scope" not in claims and lifetime > _MANAGED_RUNNER_TOKEN_TTL_S

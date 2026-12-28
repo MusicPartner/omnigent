@@ -55,7 +55,8 @@ def test_a_new_fork_test_file_is_listed_without_naming_it(tmp_path: Path) -> Non
     subprocess.run(["git", "init", "--quiet"], cwd=tmp_path, check=True)
     release = commit("tests/test_upstream.py")
     not_run = sorted(_fork_tests.NOT_RUN)[0]
-    commit("tests/server/test_new.py", "tests/helper.py", not_run)
+    browser = f"{_fork_tests.BROWSER_TESTS}test_page.py"
+    commit("tests/server/test_new.py", "tests/helper.py", not_run, browser)
 
     assert _fork_tests.fork_test_files(tmp_path, release) == ["tests/server/test_new.py"]
 

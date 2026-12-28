@@ -123,7 +123,6 @@ from omnigent.host.frames import (
     HostHarnessLogoutFrame,
     HostHarnessLogoutResultFrame,
     HostHarnessReadinessFrame,
-    HostHarnessReportFrame,
     HostHarnessStartupFrame,
     HostHarnessStartupResultFrame,
     HostHelloFrame,
@@ -173,7 +172,6 @@ from omnigent.host.frames import (
     HostStopRunnerResultFrame,
     HostStoreSecretFrame,
     HostStoreSecretResultFrame,
-    HostUpdateHarnessFrame,
     HostWorkspaceCallFrame,
     HostWorkspaceCancelFrame,
     ImportSessionChunkingUnsupportedError,
@@ -7579,8 +7577,8 @@ class HostProcess:
                 lambda: clone_repository(frame)
             )
             await self._send_text(ws, self._encode_frame(clone_result))
-        elif isinstance(frame, (HostHarnessReportFrame, HostUpdateHarnessFrame)):
-            await host_frames.handle_version_request(self, ws, frame)
+        elif isinstance(frame, host_frames.REQUEST_FRAMES):
+            await host_frames.handle_request(self, ws, frame)
         elif isinstance(frame, HostInstallHarnessFrame):
             # The installer shells out (npm) and can run for minutes, so run
             # it off the event loop and reply when it completes.

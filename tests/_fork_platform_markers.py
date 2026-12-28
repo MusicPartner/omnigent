@@ -49,6 +49,9 @@ _WINDOWS_CODEX_STOP = (
     "Windows Codex stop tears the app server down instead of sending turn/interrupt "
     "(covered by tests/runner/test_native_interrupt_runner_fork.py)"
 )
+_LOOP_LEAVES_ROOT = (
+    "refused with another message: Windows collapses loop/.. as text, so the path leaves the root"
+)
 
 MARKER_ENTRIES: tuple[MarkerEntry, ...] = (
     MarkerEntry(
@@ -1567,6 +1570,43 @@ MARKER_ENTRIES: tuple[MarkerEntry, ...] = (
         "posix_only",
         "Windows names an ACP execute request PowerShell "
         "(covered by tests/inner/test_acp_executor_windows.py)",
+    ),
+    MarkerEntry(
+        "tests/tools/builtins/test_terminal_cwd_override_containment.py::"
+        "test_symlink_loop_override_is_refused_without_hanging[docs]",
+        "posix_only",
+        _LOOP_LEAVES_ROOT,
+    ),
+    MarkerEntry(
+        "tests/tools/builtins/test_terminal_cwd_override_containment.py::"
+        "test_symlink_loop_override_is_refused_without_hanging[docs/anything]",
+        "posix_only",
+        _LOOP_LEAVES_ROOT,
+    ),
+    MarkerEntry(
+        "tests/tools/builtins/test_terminal_cwd_override_containment.py::"
+        "test_launch_tool_refuses_a_loop_whatever_the_sandbox[sandboxed]",
+        "posix_only",
+        _LOOP_LEAVES_ROOT,
+    ),
+    MarkerEntry(
+        "tests/tools/builtins/test_terminal_cwd_override_containment.py::"
+        "test_launch_tool_refuses_a_loop_whatever_the_sandbox[unsandboxed]",
+        "posix_only",
+        "no loop to refuse: docs opens as the home folder, which an unsandboxed terminal may use",
+    ),
+    MarkerEntry(
+        "tests/tools/builtins/test_terminal_cwd_override_containment.py::"
+        "test_sandbox_decision_is_the_one_the_refusal_relies_on",
+        "posix_only",
+        "resolves a linux_bwrap sandbox, which is Linux only",
+    ),
+    MarkerEntry(
+        "tests/e2e_ui/approvals/test_factory_answered_prompt_clears.py",
+        "skip",
+        "on every OS until the next integration: it waits for a status badge on a Team row, "
+        "which upstream renders only with pinned roles (#19019) and the Team row spinner "
+        "(#19098); v0.27.0 shows a text badge there",
     ),
 )
 
