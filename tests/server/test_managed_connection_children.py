@@ -7,18 +7,23 @@ from typing import Any, cast
 import pytest
 from fastapi import Request
 
-from omnigent._fork import project_connection_create
+from omnigent._fork import project_connection_create, project_connection_launch
+from omnigent._fork.project_connection_children import route_existing_children
+from omnigent._fork.project_connection_fork import connect_fork
 from omnigent.project_connection_models import narrow_model_options_for_project
 from omnigent.project_connections import (
     MANAGED_CONNECTION_LABEL_KEY,
     PROJECT_CONNECTION_LABEL_KEY,
     PROJECT_CONNECTION_NOTE_LABEL_KEY,
+    ProjectConnectionError,
     apply_project_connection_at_create,
+    is_routed_for,
     session_project_id,
 )
 from omnigent.server.connection_session_sweep import ConnectionChange, apply_connection_change
 from omnigent.server.feature_flags import resolve_feature_flags
-from omnigent.server.schemas import SessionCreateMetadata
+from omnigent.server.routes.sessions import routes_events
+from omnigent.server.schemas import SessionCreateMetadata, SessionEventInput
 from tests.server.test_managed_connection_broker import (
     BODY,
     H1,
@@ -121,7 +126,7 @@ def _request(world: World) -> Request:
         conversation_store=world.sessions,
         managed_connections_store=world.service,
     )
-    return cast(Request, SimpleNamespace(app=SimpleNamespace(state=state)))
+    return cast(Request, SimpleNamespace(headers={}, app=SimpleNamespace(state=state)))
 
 
 async def test_a_grandchild_is_routed_by_the_project_above_it(
@@ -205,3 +210,153 @@ async def test_a_connection_change_reaches_the_children(
         # Not enforced, so each runs on without the connection instead of being stopped.
         conv = world.sessions.get_conversation(session_id)
         assert conv is not None and set(conv.labels) == {PROJECT_CONNECTION_NOTE_LABEL_KEY}
+
+
+CLAUDE_CHILD = (
+    "claude",
+    "_persist_external_subagent_start",
+    {"subagent_id": "a5c7eff", "agent_type": "Explore", "description": "look"},
+)
+CODEX_CHILD = ("codex", "_persist_external_codex_subagent_start", {"thread_id": "thread_1"})
+STARTS = {
+    "claude": CLAUDE_CHILD,
+    "codex": CODEX_CHILD,
+    "codex-side-chat": (*CODEX_CHILD[:2], {"thread_id": "t", "agent_nickname": "Side chat"}),
+    "copilot-or-acp": (
+        "copilot",
+        "_persist_external_acp_subagent_start",
+        {"subagent_id": "s1", "title": "explore"},
+    ),
+}
+
+
+@pytest.fixture
+def connections_on(monkeypatch: pytest.MonkeyPatch, runtime_init: None) -> None:
+    monkeypatch.setattr(project_connection_launch, "_server_enabled", True)
+
+
+def _running(
+    db_uri: str, family: str = "claude", *, routed: bool = True, enforce: bool = True
+) -> tuple[World, str, str]:
+    """A running session of a project that binds a connection for *family*."""
+    world = World(db_uri)
+    cid = world.service.create(BODY, user_id="owner", allow_shared=False).id
+    binding = {"source": "managed", "connection_id": cid, "enforce": enforce}
+    labels = {
+        PROJECT_CONNECTION_LABEL_KEY: f"{family}+isolated",
+        MANAGED_CONNECTION_LABEL_KEY: cid,
+    }
+    world.hosts.upsert_on_connect(H1, "host", "owner")
+    parent = world.sessions.create_conversation(
+        agent_id="c" * 32,
+        runner_id="runner_1",
+        host_id=H1,
+        workspace="/work",
+        project_id=world.project("owner", {"connections": {family: binding}}),
+        labels=labels if routed else {},
+    )
+    world.permissions.grant("owner", parent.id, LEVEL_OWNER)
+    return world, cid, parent.id
+
+
+async def _mirror(world: World, parent_id: str, start: tuple[str, str, dict[str, str]]) -> str:
+    """The child row the server makes when a harness reports a sub-agent of its own."""
+    _, persist, data = start
+    options = {"allow_side_chat": True} if "codex" in persist else {}
+    child_id: str = await getattr(routes_events, persist)(
+        parent_id,
+        world.sessions.get_conversation(parent_id),
+        SessionEventInput(type="external_subagent_start", data=data),
+        world.sessions,
+        **options,
+    )
+    return child_id
+
+
+@pytest.mark.parametrize("name", STARTS)
+async def test_a_sub_agent_of_the_harness_uses_the_connection_of_its_session(
+    name: str, connections_on: None, db_uri: str
+) -> None:
+    family = STARTS[name][0]
+    world, cid, parent = _running(db_uri, family)
+
+    child = await _mirror(world, parent, STARTS[name])
+
+    conv = world.sessions.get_conversation(child)
+    assert conv is not None and is_routed_for(family, conv.labels)
+    assert await world.ask("owner", cid, child) is not None
+    assert await world.ask("owner", cid, child, host_id=H2) is None
+
+    # A child can run its own harness, whose sub-agents are one level further down.
+    nested = await _mirror(world, child, STARTS[name])
+    assert await world.ask("owner", cid, nested) is not None
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+async def test_a_sub_agent_of_a_session_without_the_connection_gets_none(
+    enabled: bool, connections_on: None, db_uri: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(project_connection_launch, "_server_enabled", enabled)
+    world, cid, parent = _running(db_uri, routed=not enabled)
+    child = await _mirror(world, parent, CLAUDE_CHILD)
+    route_existing_children(world.sessions)
+    conv = world.sessions.get_conversation(child)
+    assert conv is not None and (enabled is False or not is_routed_for("claude", conv.labels))
+    assert enabled is False or await world.ask("owner", cid, child) is None
+
+
+async def test_sub_agents_that_exist_already_take_over_the_connection(
+    connections_on: None, db_uri: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world, cid, parent = _running(db_uri)
+    with monkeypatch.context() as before:
+        before.setattr(project_connection_launch, "_server_enabled", False)
+        child = await _mirror(world, parent, CLAUDE_CHILD)
+        nested = await _mirror(world, child, CLAUDE_CHILD)
+    # Not a part of the session's own harness: it may run another one, on the host's login.
+    other = world.sessions.create_conversation(kind="sub_agent", parent_conversation_id=parent)
+
+    route_existing_children(world.sessions)
+
+    for session_id in (child, nested):
+        assert await world.ask("owner", cid, session_id) is not None
+    unchanged = world.sessions.get_conversation(other.id)
+    assert unchanged is not None and unchanged.labels == {}
+
+
+@pytest.mark.parametrize(
+    ("enforce", "user", "refused"),
+    [(True, "owner", True), (False, "owner", False), (True, "viewer", False)],
+)
+async def test_a_fork_of_a_sub_agent_cannot_leave_an_enforced_connection(
+    connections_on: None, db_uri: str, enforce: bool, user: str, refused: bool
+) -> None:
+    """The fork is filed in no project, where nothing would keep it on the connection."""
+    world, _, parent = _running(db_uri, enforce=enforce)
+    source = world.sessions.get_conversation(await _mirror(world, parent, CLAUDE_CHILD))
+    labels: dict[str, str] = {}
+
+    async def fork() -> tuple[frozenset[str], list[str] | None, bool]:
+        return await connect_fork(
+            request=_request(world),
+            project_store=world.projects,
+            project_id=None,
+            user_id=user,
+            source=source,
+            switching_agent=False,
+            base_agent=SimpleNamespace(id="agent", bundle_location=None),
+            agent_cache=None,
+            continuation_harness="claude-native",
+            copy_model_settings=True,
+            launch_args=(None, False),
+            dropped_label_keys=frozenset(),
+            extra_labels=labels,
+        )
+
+    if refused:
+        with pytest.raises(ProjectConnectionError, match="main session"):
+            await fork()
+        return
+    dropped, _, _ = await fork()
+    assert {PROJECT_CONNECTION_LABEL_KEY, MANAGED_CONNECTION_LABEL_KEY} <= dropped
+    assert labels == {}

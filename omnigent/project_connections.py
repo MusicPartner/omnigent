@@ -740,16 +740,19 @@ _MAX_PARENTS = 16
 def connection_owner(conversation_store: Any, conversation: Any) -> str | None:
     """The owner whose connections *conversation* may use, or ``None``.
 
-    A sub-agent starts before its own owner is stored. Until then its parent's counts,
-    when both run on one runner: that runner can already ask for the parent's key.
+    A sub-agent starts before its own owner is stored, and one that its parent's harness runs
+    never has one. Then the nearest parent's counts, while all run on one runner: that runner
+    can already ask for the parent's key.
     """
-    owner: str | None = conversation_store.get_session_owner(conversation.id, owner_only=True)
-    if owner is not None or not conversation.runner_id or not conversation.parent_conversation_id:
-        return owner
-    parent = conversation_store.get_conversation(conversation.parent_conversation_id)
-    if parent is None or parent.runner_id != conversation.runner_id:
-        return None
-    return conversation_store.get_session_owner(parent.id, owner_only=True)
+    session = conversation
+    for _ in range(_MAX_PARENTS):
+        owner: str | None = conversation_store.get_session_owner(session.id, owner_only=True)
+        if owner is not None or not session.runner_id or not session.parent_conversation_id:
+            return owner
+        session = conversation_store.get_conversation(session.parent_conversation_id)
+        if session is None or session.runner_id != conversation.runner_id:
+            return None
+    return None
 
 
 def project_lineage(conversation_store: Any, conversation: Any) -> list[Any]:
