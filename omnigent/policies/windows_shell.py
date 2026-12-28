@@ -782,12 +782,15 @@ def _split_with_pipes(
     return statements
 
 
-def _powershell_literals(text: str) -> tuple[_PowerShellLiterals, str]:
-    """Collect single top-level literal assignments and mask their non-command RHS."""
+def _powershell_literals(text: str, *, exact: bool) -> tuple[_PowerShellLiterals, str]:
+    """Collect single top-level literal assignments and mask their non-command RHS.
+
+    An *exact* text has no here-string left: ``@'`` there is a word with a string in it.
+    """
     literals: _PowerShellLiterals = {}
     seen: set[str] = set()
     masked: list[str] = []
-    depth = boundary = end = list_end = 0
+    depth = boundary = end = list_end = closing = 0
     written = False
     indirect_write = _PS_INDIRECT_WRITE.search(text) is not None
 
@@ -805,15 +808,14 @@ def _powershell_literals(text: str) -> tuple[_PowerShellLiterals, str]:
             continue
         word = token[0]
         if token["here"] is not None:
-            place = _PS_HERE_STRING_PLACE.fullmatch(text, boundary, start)
-            closing = text.find("\n'@", token.end() - 1)
-            if closing < 0:
-                indirect_write = True
-                break
-            if place is None or _PS_TEXT_END.match(text, closing + 3) is None:
-                mask(start, closing + 3, text[start : closing + 3])
-            else:
+            place = None if exact else _PS_HERE_STRING_PLACE.fullmatch(text, boundary, start)
+            if 0 <= closing < token.end() - 1:  # else it is still ahead, or there is none
+                closing = text.find("\n'@", token.end() - 1)
+            if place and closing >= 0 and _PS_TEXT_END.match(text, closing + 3):
                 mask(start, closing + 3, "$null" if place["assigned"] else _PS_SOME_TEXT)
+            else:  # read on at its quote, so that no second assignment is taken for text
+                indirect_write |= exact or closing < 0
+                position = start + 1
         elif token["quoted"] is not None:
             if word.startswith('"'):
                 indirect_write |= "$(" in word
@@ -925,7 +927,7 @@ def _read_text(
                     analysis.unanalysable.append(message)
     literals = None
     if powershell:
-        literals, text = _powershell_literals(text)
+        literals, text = _powershell_literals(text, exact=analysis.exact is True)
     sources: dict[int, list[str]] = {}
     embedded: list[str] = []
     split = _split_with_pipes(
