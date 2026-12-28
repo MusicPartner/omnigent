@@ -8,6 +8,7 @@ import pytest
 
 from omnigent._fork import patches
 from omnigent.inner.acp_executor import AcpExecutor
+from omnigent.inner.executor import INTERRUPTION_MARKER_TEXT
 
 patches.install()
 
@@ -40,3 +41,20 @@ def test_a_text_attachment_reaches_the_agent_whatever_its_media_type(
 def test_another_attachment_is_only_named(media_type: str) -> None:
     block = {"type": "input_file", "filename": "a", "file_data": f"data:{media_type};base64,AAA="}
     assert AcpExecutor._text_from_blocks([block]) == "[attached file: a]"
+
+
+@pytest.mark.parametrize("as_blocks", [False, True])
+def test_a_replay_after_a_stop_says_so_without_the_marker(as_blocks: bool) -> None:
+    """A new process of the agent gets the whole conversation as text."""
+    marker = [{"type": "input_text", "text": INTERRUPTION_MARKER_TEXT}]
+    prior = [
+        {"role": "user", "content": "count to 100"},
+        {"role": "assistant", "content": "1, 2"},
+        {"role": "user", "content": marker if as_blocks else INTERRUPTION_MARKER_TEXT},
+        "not a message",
+    ]
+    lines = AcpExecutor._history_prefix(prior).splitlines()
+    assert lines[:3] == ["Conversation so far:", "user: count to 100", "assistant: 1, 2"]
+    assert lines[3].startswith("note: the user stopped this request")
+    assert "interrupted" not in "\n".join(lines)
+    assert prior[2]["role"] == "user"  # type: ignore[index]  # the history stays as it is

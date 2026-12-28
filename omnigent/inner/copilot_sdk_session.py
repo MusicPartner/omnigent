@@ -625,21 +625,29 @@ def _byok_model(model: str, provider: str, limits: Mapping[str, Any]) -> dict[st
     return entry
 
 
+def stop_as_note(message: Message) -> Message:
+    """Return the stop marker as a plain note, and any other message as it is.
+
+    A content filter in front of some models refuses the whole prompt when it holds the
+    marker's own text.
+    """
+    from omnigent.inner.executor import is_interruption_marker
+
+    if isinstance(message, dict) and is_interruption_marker(message):
+        return {**message, "role": "note", "content": _STOPPED_REQUEST_NOTE}
+    return message
+
+
 def with_file_text(messages: list[Message]) -> list[Message]:
     """Return the messages as the prompt replays them; the stored history stays as it is.
 
     Attached files go into the message text, as the ACP path does; images stay as
-    they are. The stop marker becomes a plain note: a content filter in front of
-    some models refuses the whole prompt when it holds the marker's own text.
+    they are.
     """
     from omnigent.inner.acp_executor import AcpExecutor
-    from omnigent.inner.executor import is_interruption_marker
 
     folded: list[Message] = []
-    for message in messages:
-        if is_interruption_marker(message):
-            folded.append({**message, "role": "note", "content": _STOPPED_REQUEST_NOTE})
-            continue
+    for message in map(stop_as_note, messages):
         parts = message.get("content")
         if isinstance(parts, list) and any(
             isinstance(part, dict) and part.get("type") == "input_file" for part in parts
