@@ -444,18 +444,25 @@ def wrap_run_turn(
         # What shows the model's work. A notice of the CLI, sent as message text, does not.
         work = (ToolCallRequest, ToolCallComplete, ReasoningChunk)
         try:
-            async for event in turn:
-                if watch and watch.done():  # it killed the CLI, whatever the turn says now
-                    yield watch.result()
-                    return
-                error = _never_ran(self) if isinstance(event, work) else None
-                if error is None and isinstance(event, (ToolCallRequest, ToolCallComplete)):
-                    error = await lost_hook(self)
-                if error:
-                    await self.interrupt_session("")
-                    yield error
-                    return
-                yield event
+            try:
+                async for event in turn:
+                    if watch and watch.done():
+                        break
+                    error = _never_ran(self) if isinstance(event, work) else None
+                    if error is None and isinstance(event, (ToolCallRequest, ToolCallComplete)):
+                        error = await lost_hook(self)
+                    if error:
+                        await self.interrupt_session("")
+                        yield error
+                        return
+                    yield event
+            except Exception:
+                if not (watch and watch.done()):
+                    raise
+                logger.debug("copilot policy hook: the killed CLI's turn failed", exc_info=True)
+            # The watch killed the CLI: its reason is the last word, however the turn went on.
+            if watch and watch.done():
+                yield watch.result()
         finally:
             if watch:
                 watch.cancel()
