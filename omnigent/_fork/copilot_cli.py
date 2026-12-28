@@ -150,6 +150,16 @@ def _run_turn(original: Any, module: Any) -> Any:
     )
 
 
+def _history_prefix(original: Any, _module: Any) -> Any:
+    from omnigent.inner.copilot_sdk_session import stop_as_note
+
+    @functools.wraps(original)
+    def history_prefix(cls: Any, prior: Any) -> str:
+        return original(cls, [stop_as_note(message) for message in prior])
+
+    return history_prefix
+
+
 def _modes_contribution(request: LaunchRequest) -> LaunchContribution | None:
     from omnigent.inner import copilot_cli_modes
 
@@ -193,6 +203,12 @@ for _attr, _factory, _fingerprint, _why in (
         _modes("wrap_send"),
         "24dc9311bc6bca1b",
         "refuse a Copilot prompt that starts with a command that changes the session's modes",
+    ),
+    (
+        "AcpExecutor._history_prefix",
+        _history_prefix,
+        "5b501b41a15493d4",
+        "replay a stopped request as a note: content filters refuse the stop marker's own text",
     ),
 ):
     register(Patch(_EXECUTOR, _attr, _factory, _fingerprint, _why))

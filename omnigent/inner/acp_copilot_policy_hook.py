@@ -70,7 +70,7 @@ from omnigent.inner.copilot_hook_switch import (
     repository_hooks_may_answer,
 )
 from omnigent.inner.copilot_own_tools import note_spawn_env, own_tool
-from omnigent.inner.datamodel import OSEnvSpec
+from omnigent.inner.datamodel import OSEnvSandboxSpec, OSEnvSpec
 from omnigent.inner.executor import (
     ExecutorError,
     ExecutorEvent,
@@ -265,6 +265,20 @@ def asks_person(executor: Any) -> bool:
     return getattr(executor, _ASKS_PERSON_ATTR, False)
 
 
+def relies_on_hook(executor: Any, gated: bool) -> bool:
+    """Whether a session of *executor* must not run without the hook."""
+    return (
+        gated
+        or opted_in(os.environ)
+        # Without policies there is no hook to put behind theirs.
+        or (
+            getattr(executor, "_policy_evaluator", None) is not None
+            and repository_hooks_may_answer(Path(executor._cwd))
+            and not all_hooks_are_off(Path(executor._cwd))
+        )
+    )
+
+
 def spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
     """Give a Copilot agent the policy plugin when its tool calls must all reach policies."""
     executor = request.executor
@@ -279,16 +293,7 @@ def spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
         drop_plugin(executor)
         note_spawn_env(executor, None)
         gated = getattr(executor, _GATED_ATTR, False)
-        if (
-            gated
-            or opted_in(os.environ)
-            # Without policies there is no hook to put behind theirs.
-            or (
-                getattr(executor, "_policy_evaluator", None) is not None
-                and repository_hooks_may_answer(Path(executor._cwd))
-                and not all_hooks_are_off(Path(executor._cwd))
-            )
-        ):
+        if relies_on_hook(executor, gated):
             added = _rely_on_hook(executor, gated)
             # Ours count: Windows reads a name in any spelling.
             for name in [name for name in env if name.upper() in added]:
@@ -309,8 +314,8 @@ def _keep_loopback_direct(env: dict[str, str]) -> None:
 def _rely_on_hook(executor: Any, gated: bool) -> dict[str, str]:
     """Write *executor*'s plugin and return the variables its hook reads.
 
-    :raises HookUnavailableError: The evaluator or hook is unavailable, or the repository
-        switches hooks off.
+    :raises HookUnavailableError: The evaluator or hook is unavailable, the repository
+        switches hooks off, or the sandbox keeps the hook from the gate.
     """
     if getattr(executor, "_policy_evaluator", None) is None:
         raise HookUnavailableError(
@@ -319,6 +324,14 @@ def _rely_on_hook(executor: Any, gated: bool) -> dict[str, str]:
     refusal = _switched_off(executor._cwd, gated)
     if refusal is not None:
         raise HookUnavailableError(refusal)
+    # The launch itself refuses egress rules.
+    sandbox = executor._os_env and _sandbox_of(executor._os_env)
+    if sandbox and sandbox.type != "none" and not sandbox.allow_network:
+        raise HookUnavailableError(
+            "Cannot launch Copilot ACP: its sandbox has no network, so it cannot call Omnigent's "
+            "policy hook, and its tool calls would skip the policies. Set "
+            "os_env.sandbox.allow_network to true for this agent."
+        )
     # The gate leaves an allowed call undecided, so a repository's hook could approve it.
     asks = (
         gated
@@ -336,11 +349,15 @@ def _rely_on_hook(executor: Any, gated: bool) -> dict[str, str]:
     return env
 
 
-def _with_read_root(os_env: OSEnvSpec, folder: str) -> OSEnvSpec:
-    """*os_env* with *folder* readable in its sandbox, if it has one."""
+def _sandbox_of(os_env: OSEnvSpec) -> OSEnvSandboxSpec:
     from omnigent.inner.sandbox import _default_sandbox_for_platform
 
-    sandbox = os_env.sandbox or _default_sandbox_for_platform()
+    return os_env.sandbox or _default_sandbox_for_platform()
+
+
+def _with_read_root(os_env: OSEnvSpec, folder: str) -> OSEnvSpec:
+    """*os_env* with *folder* readable in its sandbox, if it has one."""
+    sandbox = _sandbox_of(os_env)
     if sandbox.type == "none":
         return os_env
     read_paths = [*(sandbox.read_paths or ()), folder]
@@ -472,6 +489,28 @@ def wrap_run_turn(
     return _run_turn
 
 
+def _with_known_target(params: _Params) -> _Params:
+    """Give the file of the CLI's own edit request, its ``fileName``, a name the executor reads.
+
+    The executor refuses a request with a target that it doesn't know, so no card would show.
+    The CLI writes the ``diff`` from that one file for a person to read: as ``change`` it still
+    reaches policies and the card, and a blank in the file's name makes no request unreadable.
+    """
+    request = params.get("toolCall") or {}
+    raw = request.get("rawInput")
+    if not isinstance(raw, dict) or "paths" in raw or "change" in raw:
+        return params
+    file = raw.get("fileName")
+    if not isinstance(file, str) or not file:
+        return params
+    known = {
+        "change" if name == "diff" else name: value
+        for name, value in raw.items()
+        if name != "fileName"
+    }
+    return {**params, "toolCall": {**request, "rawInput": {**known, "paths": [file]}}}
+
+
 def _copilot_call(
     executor: Any, params: _Params, *, titled_by_hook: bool = False
 ) -> ToolCallEvent | None:
@@ -481,6 +520,7 @@ def _copilot_call(
     (search, fetch, MCP), which the protocol does not name: the hook's title does. Without it
     policies see the kind, and a person decides whatever the permission mode.
     """
+    params = _with_known_target(params)
     request = params.get("toolCall") or {}
     kind = request.get("kind")
     title = request.get("title")

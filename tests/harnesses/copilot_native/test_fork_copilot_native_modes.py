@@ -363,17 +363,18 @@ def _hooked(command: str, tool: str = "powershell", says: str = _HOOK_SAYS) -> d
     return {"permissionRequest": request, "promptRequest": dict(request)}
 
 
-def _hook_screen(request: dict[str, Any], width: int, rows: int = 0, top: int = 0) -> str:
+def _hook_screen(
+    request: dict[str, Any], width: int, rows: int = 0, top: int = 0, box: str = ""
+) -> str:
     """That question as Copilot 1.0.129 draws it: the hook's own words, then the call in a box.
 
     :param rows: How many of those lines the screen has room for; ``0`` for all of them.
     :param top: By how many lines the screen was paged down.
+    :param box: What the box holds, when that is not just the arguments as JSON.
     """
     inner = width - 4
-    arguments = request["toolArgs"]
-    if not isinstance(arguments, str):
-        arguments = json.dumps(arguments, ensure_ascii=False, indent=2)
-    call = [f"Tool: {request['toolName']}", *f"Args: {arguments}".split("\n")]
+    arguments = json.dumps(request["toolArgs"], ensure_ascii=False, indent=2)
+    call = (box or f"Tool: {request['toolName']}\nArgs: {arguments}").split("\n")
     boxed = [f"│ {part:<{inner}} │" for line in call for part in textwrap.wrap(line, inner)]
     edge = "─" * (inner + 2)
     body = [*request["hookMessage"].split("\n"), "", f"╭{edge}╮", *boxed, f"╰{edge}╯"]
@@ -467,7 +468,8 @@ class _Copilot:
         body = self.open[shown]["body"]
         if self.open[shown]["kind"] == "hook":
             request = self.open[shown]["request"]
-            screen = _hook_screen(request, self.width, self.body_rows, self.top)
+            box = self.open[shown].get("box", "")
+            screen = _hook_screen(request, self.width, self.body_rows, self.top, box)
             return "● the chat\n" + screen
         if self.unread_pages:
             first_page = body if self.last_page else "$x = 1"
@@ -548,7 +550,12 @@ class _Copilot:
     def _ask(self, request: dict[str, Any], gone: Callable[[], bool]) -> _Answer:
         self.asked.append(request)
         given = request["toolInput"]
-        name = str(given.get("command") or given.get("fileName") or given.get("path") or "mcp")
+        names = (
+            request.get("toolCallId"),
+            *map(given.get, ("command", "fileName", "path")),
+            "mcp",
+        )
+        name = str(next(filter(None, names)))
         poll_until(lambda: name in self.answers or gone(), timeout_s=20, interval_s=0.005)
         return self.answers.get(name, _NO)
 
@@ -680,7 +687,139 @@ def test_an_approval_of_a_hooks_question_reaches_the_terminal(
     assert copilot.keys == ["1"] and copilot.ran == [command]
     assert not copilot.tell.called
     given = {"command": command, "description": "Run it"}
-    assert copilot.asked == [{"toolName": "powershell", "toolInput": given}]
+    call = {"toolName": "powershell", "toolInput": given, "toolCallId": command}
+    assert copilot.asked == [{**call, "hookMessage": _HOOK_SAYS}]
+
+
+def _drawn(tool: str, arguments: object, box: str) -> dict[str, Any]:
+    """A hook's question on a call that Copilot shows as *box*."""
+    question = _hooked("Get-Date", tool=tool)
+    for request in (question["permissionRequest"], question["promptRequest"]):
+        request["toolArgs"] = arguments
+    return {**question, "shown": {"box": box}}
+
+
+_PROGRAM = {"code": "const a=[1,'x;y',]\nif(a)print(a)", "description": " Count\n", "timeout": 5}
+_PROGRAM_BOX = (
+    "Tool: run_program\nCount\nconst a = [1, 'x;y'];\nif (a) print(a);\n{\n  \"timeout\": 5\n}"
+)
+
+
+@pytest.mark.parametrize("width", [70, 24], ids=["wide", "narrow"])
+@pytest.mark.parametrize(
+    ("tool", "arguments", "box"),
+    [
+        ("bash", {"command": "a\x7f\x9b1"}, 'Args: {\n  "command": "a\\u007f\\u009b1"\n}'),
+        ("apply_patch", "a\r\n\tb\x1b\x7f\u2028", "Args: a\u240d\n        b\u241b\u2421\\u2028"),
+        ("x\x7fy", {"a": 1}, 'Args: {\n  "a": 1\n}'),
+        ("run_program", _PROGRAM, ""),
+        ("run_program", {"code": "print(1)"}, "print(1);"),
+        # Without code it is shown like any other tool.
+        ("run_program", {"code": 1}, 'Args: {\n  "code": 1\n}'),
+    ],
+    ids=["delete-key", "text", "name", "program", "only-code", "no-code"],
+)
+def test_a_hooks_question_is_known_however_copilot_writes_the_call(
+    copilot: _Copilot, tool: str, arguments: object, box: str, width: int
+) -> None:
+    copilot.width = width
+    name = tool.replace("\x7f", "\u2421")
+    copilot.run(_drawn(tool, arguments, f"Tool: {name}\n{box}" if box else _PROGRAM_BOX))
+    assert copilot.keys == ["1"] and copilot.ran == ["Get-Date"]
+
+
+@pytest.mark.parametrize(
+    "box",
+    [
+        _PROGRAM_BOX.replace("print", "remove"),
+        _PROGRAM_BOX.replace("'x;y'", "'-x;y'"),
+        _PROGRAM_BOX.replace("5", "50"),
+        _PROGRAM_BOX.replace("Tool: run_program", "Tool: run_programs"),
+    ],
+    ids=["code", "sign", "timeout", "tool"],
+)
+def test_the_question_on_another_program_is_not_approved(copilot: _Copilot, box: str) -> None:
+    copilot.run(_drawn("run_program", _PROGRAM, box))
+    assert "1" not in copilot.keys and copilot.ran == []
+
+
+def test_a_hooks_question_does_not_wait_for_a_call_that_asks_nothing(copilot: _Copilot) -> None:
+    """One answer of the model can hold both, and Copilot runs neither before the question ends."""
+    _hook(copilot.folder, "preToolUse", "view", "other")
+    copilot.run(_hooked("Get-Date"))
+    assert copilot.keys == ["1"] and copilot.ran == ["Get-Date"] and not copilot.tell.called
+
+
+def _message(*requests: str) -> dict[str, Any]:
+    return {"content": "", "toolRequests": [{"toolCallId": each} for each in requests]}
+
+
+@pytest.mark.parametrize("begun", [True, False], ids=["turn-in-the-log", "log-still-empty"])
+def test_a_question_that_the_log_does_not_have_is_told_once(
+    copilot: _Copilot, monkeypatch: pytest.MonkeyPatch, begun: bool
+) -> None:
+    """Nobody can tell what a key would answer there, so none is pressed."""
+    monkeypatch.setattr(review, "_UNSEEN_S", 0.05)
+    monkeypatch.setattr(review, "_REVIEW_S", 0.0)
+    copilot.questions.expect(copilot.log, begins_turn=True)
+    if begun:
+        copilot.record("assistant.turn_start")
+        copilot.record("assistant.message", **_message("1"))
+    time.sleep(0.2)  # custom-lint: disable=sleep-then-assert -- nothing may happen in this time
+    assert not copilot.tell.called
+    screen = _hook_screen(_hooked("Get-Date")["permissionRequest"], 70)
+    copilot.pane = lambda: "● the chat\n" + screen
+    poll_until(lambda: copilot.tell.called, timeout_s=5, interval_s=0.01)
+    time.sleep(0.2)  # custom-lint: disable=sleep-then-assert -- nothing may happen in this time
+    assert copilot.tell.call_count == 1 and "waits for an answer" in copilot.told()
+    assert copilot.keys == [] and copilot.asked == []
+    copilot.record("abort")
+    copilot.wait()
+
+
+@pytest.mark.parametrize(
+    ("records", "open_after"),
+    [
+        ([("assistant.message", _message("1")), ("assistant.turn_end", {})], True),
+        ([("assistant.message", _message()), ("assistant.turn_end", {})], False),
+        # One answer can come as several messages, and any of them can ask for a tool.
+        (
+            [
+                ("assistant.message", _message("1")),
+                ("assistant.message", _message()),
+                ("assistant.turn_end", {}),
+            ],
+            True,
+        ),
+        ([("abort", {})], False),
+        ([("session.error", {})], False),
+    ],
+    ids=["tool", "answer", "tool-then-text", "stop", "error"],
+)
+def test_the_log_is_read_until_the_turn_ends(
+    copilot: _Copilot,
+    monkeypatch: pytest.MonkeyPatch,
+    records: list[tuple[str, dict[str, Any]]],
+    open_after: bool,
+) -> None:
+    """A repository's hook can ask before ours is called, however late in the turn."""
+    monkeypatch.setattr(review, "_REVIEW_S", 0.0)
+    copilot.questions.expect(copilot.log, begins_turn=True)
+    copilot.record("assistant.turn_start")
+    # A sub-agent's turn is not the one that counts.
+    for kind, data in [("assistant.message", _message()), ("assistant.turn_end", {})]:
+        copilot.record(kind, "a1", **data)
+    for kind, data in records:
+        copilot.record(kind, **data)
+    if open_after:
+        time.sleep(0.2)  # custom-lint: disable=sleep-then-assert -- it must stay so
+        assert copilot.questions._running
+        copilot.answers["Get-Date"] = _YES
+        copilot.add(_hooked("Get-Date"))
+        poll_until(lambda: copilot.ran, timeout_s=5, interval_s=0.01)
+        copilot.record("abort")
+    copilot.wait()
+    assert len(copilot.asked) == int(open_after)
 
 
 _LONG = "\n".join(f"Write-Output 'line {number}'" for number in range(60))

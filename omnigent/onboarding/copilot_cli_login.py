@@ -69,6 +69,28 @@ def copilot_cli_login_present(host: str | None = None) -> bool:
     return False
 
 
+def copilot_program_sign_in() -> dict[str, str]:
+    """The variables that sign the Copilot program in with omnigent's ``copilot:`` settings.
+
+    For the terminal and ACP, in the order that Copilot without a terminal has from upstream: a
+    stored token, then a token variable of this host, then the program's own sign-in. The
+    configured host goes with each of them, since a token must not reach another host.
+    """
+    from omnigent.onboarding.copilot_auth import (
+        COPILOT_HOST_ENV_VAR,
+        COPILOT_TOKEN_ENV_VARS,
+        copilot_github_host,
+        resolve_copilot_github_token,
+    )
+
+    env: dict[str, str] = {}
+    if host := copilot_github_host() or os.environ.get(COPILOT_HOST_ENV_VAR):
+        env[COPILOT_HOST_ENV_VAR] = host
+    if token := resolve_copilot_github_token():
+        env[COPILOT_TOKEN_ENV_VARS[0]] = token  # the program reads this one first
+    return env
+
+
 def copilot_login_credential(host: str | None = None) -> str | None:
     """Name the login that makes Copilot usable without a token, or ``None``.
 

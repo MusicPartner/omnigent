@@ -20,7 +20,7 @@ import pytest
 from omnigent._fork import copilot_cli, patches
 from omnigent.inner import acp_assisted as assisted
 from omnigent.inner import acp_copilot_policy_hook as hook
-from omnigent.inner import sandbox
+from omnigent.inner import copilot_cli_modes, sandbox
 from omnigent.inner.acp_executor import AcpAgentConfig, AcpExecutor
 from omnigent.inner.copilot_hook_switch import HOOK_NOT_RUN
 from omnigent.inner.datamodel import OSEnvSandboxSpec, OSEnvSpec
@@ -281,6 +281,75 @@ def test_a_sandboxed_copilot_can_read_the_plugin(
     hook.drop_plugin(ex)
 
 
+@pytest.mark.parametrize(
+    ("kind", "network", "refused"),
+    [
+        ("linux_bwrap", False, True),
+        ("darwin_seatbelt", False, True),
+        ("linux_bwrap", True, False),
+        ("none", True, False),
+    ],
+)
+def test_a_sandbox_that_keeps_the_hook_from_the_gate_is_refused_at_launch(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, kind: str, network: bool, refused: bool
+) -> None:
+    os_env = OSEnvSpec(sandbox=OSEnvSandboxSpec(type=kind, allow_network=network))
+    ex = _opted_in_executor(monkeypatch, tmp_path, os_env=os_env)
+    if refused:
+        with pytest.raises(hook.HookUnavailableError, match=r"sandbox\.allow_network to true"):
+            ex._build_spawn_env()
+        assert getattr(ex, hook._PLUGIN_ATTR) is None
+    else:
+        assert hook.ASK_ALL_ENV in ex._build_spawn_env()
+    hook.drop_plugin(ex)
+
+
+@pytest.mark.parametrize(
+    ("reported", "relies", "refused"),
+    [
+        ("GitHub Copilot CLI 1.0.34.", True, True),
+        ("GitHub Copilot CLI 1.0.35.", True, False),
+        ("GitHub Copilot CLI 1.0.129.", True, False),
+        # A session that would work is never stopped by a version that nobody can read.
+        ("nightly", True, False),
+        (None, True, False),
+        ("GitHub Copilot CLI 1.0.34.", False, False),
+    ],
+)
+async def test_a_copilot_too_old_for_the_hook_is_refused_at_launch(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    reported: str | None,
+    relies: bool,
+    refused: bool,
+) -> None:
+    def run(command: list[str], **_kwargs: object) -> SimpleNamespace:
+        assert command[1:] == ["--version"]
+        if reported is None:
+            raise subprocess.TimeoutExpired(command, 15)
+        return SimpleNamespace(stdout=f"{reported}\n")
+
+    monkeypatch.setenv("COPILOT_HOME", str(tmp_path / "home"))
+    ex = _opted_in_executor(monkeypatch, tmp_path)
+    if not relies:
+        monkeypatch.setenv("OMNIGENT_FEATURES", "")
+    monkeypatch.setattr(copilot_cli_modes.subprocess, "run", run)
+    started: list[AcpExecutor] = []
+
+    async def start(executor: AcpExecutor) -> None:
+        started.append(executor)
+
+    try:
+        if refused:
+            with pytest.raises(hook.HookUnavailableError, match=r"1\.0\.34 .*Update GitHub"):
+                await copilot_cli_modes.wrap_start(start)(ex)
+        else:
+            await copilot_cli_modes.wrap_start(start)(ex)
+        assert started == ([] if refused else [ex])
+    finally:
+        await ex.close()
+
+
 def test_a_launch_that_cannot_have_the_hook_is_refused(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -429,6 +498,32 @@ async def test_a_bare_patch_text_reaches_policies_with_its_targets() -> None:
     params = {"toolCall": {"title": "Edit", "kind": "edit", "rawInput": patch}}
     assert (await ex._decide_permission(params))[0] is True
     assert calls[0][0] == "sys_os_edit" and calls[0][1]["paths"] == ["src/a.py"]
+
+
+@pytest.mark.parametrize("person", [True, False])
+@pytest.mark.parametrize("file", ["src/a.py", "src/my notes.txt"])
+async def test_copilots_own_edit_request_gets_a_card(file: str, person: bool) -> None:
+    """Without our hook the CLI asks by itself, and names the file ``fileName``."""
+    ex, calls = _executor("POLICY_ACTION_ALLOW", None, ask=person, mode="manual")
+    call = {"toolCallId": "t1", "title": "Create a file", "kind": "edit"}
+    ex._cache_tool_announcement({**call, "rawInput": {"path": file, "file_text": "x\n"}}, "")
+    text = f"\ndiff --git a/{file} b/{file}\n--- /dev/null\n+++ b/{file}\n@@ -0,0 +1,1 @@\n+x\n"
+    raw = {"fileName": file, "diff": text, "intention": "Create a file"}
+    allowed, _ = await ex._decide_permission(
+        {"toolCall": {**call, "rawInput": raw}, "options": _CHOICES}
+    )
+    assert allowed is person
+    [(name, arguments)] = calls
+    assert name == "sys_os_edit" and arguments["paths"] == [file]
+    assert text in arguments.values()
+
+
+@pytest.mark.parametrize("name", ["", None, ["a"]])
+async def test_an_edit_request_without_a_readable_file_name_is_refused(name: object) -> None:
+    ex, calls = _executor("POLICY_ACTION_ALLOW", None, ask=True, mode="manual")
+    call = {"title": "Edit", "kind": "edit", "rawInput": {"fileName": name, "path": "a"}}
+    assert await ex._decide_permission({"toolCall": call}) == (False, None)
+    assert calls == []
 
 
 _BYPASS = "bypassPermissions"

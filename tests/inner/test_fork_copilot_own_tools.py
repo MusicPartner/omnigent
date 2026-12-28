@@ -97,33 +97,22 @@ def _plugin() -> Iterator[Any]:
         yield SimpleNamespace(name=folder)
 
 
-async def test_the_gate_judges_our_tool_by_its_bare_name(
+async def test_the_gate_leaves_our_tool_to_the_server(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    copilot = _Copilot(monkeypatch, tmp_path, servers=("github", "omnigent-x"))
+    """The server judges it before it runs; judged here too, one call would count twice."""
+    copilot = _Copilot(monkeypatch, tmp_path, servers=("github", "omnigent-x"), action="DENY")
     await copilot.start()
 
     assert await copilot.hook(_SHELL) is None
     assert await copilot.hook(_SHELL) is None
 
-    assert copilot.seen == [("sys_os_shell", _ARGS)] * 2
+    assert copilot.seen == []
+    copilot.card.assert_not_awaited()
     # One listing for the session, of the folder it runs in.
     ((args, env),) = copilot.listed
     assert args == ("-C", str(tmp_path), "mcp", "list")
     assert env["COPILOT_AUTO_UPDATE"] == "false"
-
-
-@pytest.mark.parametrize(("action", "refused"), [("ALLOW", False), ("ASK", False), ("DENY", True)])
-async def test_the_gate_leaves_the_card_of_our_tool_to_the_server(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, action: str, refused: bool
-) -> None:
-    copilot = _Copilot(monkeypatch, tmp_path, action=action)
-    await copilot.start()
-
-    answer = await copilot.hook(_SHELL)
-
-    assert (answer is not None) is refused
-    copilot.card.assert_not_awaited()
 
 
 @pytest.mark.parametrize(
@@ -176,7 +165,7 @@ async def test_a_folder_that_copilot_does_not_trust_is_read_too(
 
     await copilot.hook(_SHELL)
 
-    assert copilot.names == ["sys_os_shell" if ours else _SHELL]
+    assert copilot.names == ([] if ours else [_SHELL])
 
 
 @pytest.mark.parametrize(

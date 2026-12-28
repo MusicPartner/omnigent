@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import io
 import json
+import os
 import traceback
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,6 +14,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from omnigent.errors import HarnessTransportClosedError
 from omnigent.inner import codex_sdk_policy_hook as policy_hook
 from omnigent.inner.codex_executor import _CodexAppServerSession
 from omnigent.inner.codex_sdk_policy_hook import (
@@ -260,11 +262,14 @@ def _hooks_list(cwd: str, status: str | None) -> dict[str, object]:
     ],
     ids=["string", "table", "arguments", "number", "fraction", "variant", "two lines", "no value"],
 )
-def test_a_broken_configuration_is_named_without_its_values(said: str, shown: str) -> None:
+def test_a_broken_configuration_is_named_without_its_values(
+    said: str, shown: str, tmp_path: Path
+) -> None:
     """The messages are those of Codex 0.180; any value of the file can be a secret."""
     errors = [{"path": "x", "message": f"Error parsing config.toml{said}"}]
 
-    reason = codex_config_errors({"result": {"data": [{"errors": errors}, {"errors": errors}]}})
+    listed = {"result": {"data": [{"errors": errors}, {"errors": errors}]}}
+    reason = codex_config_errors(listed, tmp_path, tmp_path)
 
     assert reason == f"Error parsing config.toml{shown}"
 
@@ -286,18 +291,29 @@ def test_a_broken_configuration_is_named_without_its_values(said: str, shown: st
             "failed to load configuration: config.toml:3:8: invalid type: string, "
             "expected a sequence",
         ),
+        (
+            "thread/start",
+            "failed to load configuration: The file is not there. (os error 2)",
+            "Codex was not started, because it cannot read its configuration. Correct this, then "
+            f"start the session again: model_catalog_json names a missing file: {{home}}{os.sep}"
+            "gone.json",
+        ),
         ("turn/start", "thread not found:\n  | x\n", "thread not found:\n  | x\n"),
     ],
-    ids=["line", "value", "another request"],
+    ids=["line", "value", "missing file", "another request"],
 )
 async def test_a_refused_thread_names_a_broken_configuration_without_its_values(
-    method: str, said: str, shown: str
+    method: str, said: str, shown: str, tmp_path: Path
 ) -> None:
     """A session without network has no check that would read the configuration first."""
     session = object.__new__(_CodexAppServerSession)
     session._transport_error = None
     session._next_id = 1
     session._pending_requests = {}
+    session._codex_home_dir = tmp_path
+    session._cwd = str(tmp_path)
+    (tmp_path / "config.toml").write_text('model_catalog_json = "gone.json"\n')
+    shown = shown.replace("{home}", str(tmp_path))
     refusal = {"code": -32600, "message": said}
 
     async def answer(message: dict[str, object]) -> None:
@@ -332,7 +348,10 @@ async def test_a_lost_codex_keeps_its_own_error_when_a_thread_starts() -> None:
     ],
 )
 def test_the_policy_hook_must_end_up_trusted(
-    statuses: list[str | None], error: str | None, caplog: pytest.LogCaptureFixture
+    statuses: list[str | None],
+    error: str | None,
+    caplog: pytest.LogCaptureFixture,
+    tmp_path: Path,
 ) -> None:
     listings = iter(statuses)
     writes: list[object] = []
@@ -344,14 +363,61 @@ def test_the_policy_hook_must_end_up_trusted(
         return {}
 
     if error is None:
-        asyncio.run(trust_policy_hooks(request, cwd="/work"))
+        asyncio.run(trust_policy_hooks(request, home=tmp_path, cwd="/work"))
         assert writes and "k1" in json.dumps(writes[0])
     else:
-        with pytest.raises(RuntimeError, match="could not check its tool calls") as refused:
-            asyncio.run(trust_policy_hooks(request, cwd="/work"))
-        assert error in caplog.text
         # The person can only correct what the message names.
-        assert (error in str(refused.value)) == error.startswith("config.toml")
+        named = error.startswith("config.toml")
+        said = "cannot read its configuration" if named else "could not check its tool calls"
+        with pytest.raises(RuntimeError, match=said) as refused:
+            asyncio.run(trust_policy_hooks(request, home=tmp_path, cwd="/work"))
+        assert error in caplog.text
+        assert (error in str(refused.value)) == named
+
+
+@pytest.mark.parametrize(
+    ("file_exists", "said", "named"),
+    [
+        (False, "Error: Model provider `own` not found", True),
+        (True, "Error: Model provider `own` not found", False),
+        (False, "Error: another reason", False),
+    ],
+)
+@pytest.mark.parametrize(
+    "owner", [None, _Owner("POLICY_ACTION_ALLOW", "")], ids=["unchecked", "checked"]
+)
+async def test_a_codex_that_ends_over_a_missing_file_names_it(
+    owner: _Owner | None, file_exists: bool, said: str, named: bool, tmp_path: Path
+) -> None:
+    """Codex drops the launch's provider with the configuration, and ends without its reason."""
+    catalog = tmp_path / "catalog.json"
+    (tmp_path / "config.toml").write_text('model_catalog_json = "catalog.json"')
+    if file_exists:
+        catalog.touch()
+    ended = HarnessTransportClosedError("Codex app-server closed stdout")
+    session = SimpleNamespace(
+        _started=False,
+        _codex_path="codex",
+        _cwd=str(tmp_path),
+        _home_env_var="CODEX_HOME",
+        _home_dir_name=".codex",
+        _recent_stderr=[said],
+    )
+    policy_hook.attach_policy_owner(session, owner)
+    module = SimpleNamespace(
+        _codex_binary_identity=lambda _path: None,
+        _codex_cli_version=AsyncMock(return_value=None),
+        _codex_home_config_source_from_env=lambda *_names: tmp_path,
+    )
+
+    with pytest.raises(RuntimeError) as refused:
+        await policy_hook.wrap_start_unchecked(module, AsyncMock(side_effect=ended))(session)
+
+    if named:
+        assert str(refused.value).endswith(f"model_catalog_json names a missing file: {catalog}")
+        assert "cannot read its configuration" in str(refused.value)
+    else:
+        assert refused.value is ended
 
 
 def test_the_gate_serves_until_the_codex_reader_stops(tmp_path: Path) -> None:
@@ -378,6 +444,7 @@ def test_the_gate_serves_until_the_codex_reader_stops(tmp_path: Path) -> None:
             _started=False,
             _codex_path="codex",
             _cwd=str(tmp_path),
+            _codex_home_dir=tmp_path,
             _request=request,
             _reader_task=None,
             _events=asyncio.Queue(),

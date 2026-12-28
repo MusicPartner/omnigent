@@ -411,6 +411,27 @@ async def test_without_a_new_turn_the_hook_is_not_missed(
         await _stays(lambda: not told and terminal.running)
 
 
+@pytest.mark.parametrize("stamp", [None, "soon", 5])
+async def test_a_turn_without_a_time_counts_when_it_comes_after_the_first_look(
+    bridge_dir: Path, terminal: _Terminal, hooks: CopilotHooks, stamp: object
+) -> None:
+    """Such a record must not end the watch either, which would let the next turn go on."""
+    log = _recording(bridge_dir.parent, "first") / "events.jsonl"
+    turn = json.loads(_record("assistant.turn_start"))
+    if stamp is None:
+        del turn["timestamp"]
+    else:
+        turn["timestamp"] = stamp
+    log.write_text(json.dumps(turn) + "\n", "utf-8")
+    async with _watching(bridge_dir) as told:
+        # An earlier launch can have written this one.
+        await _stays(lambda: not told and terminal.running)
+        with log.open("a", encoding="utf-8") as file:
+            file.write(json.dumps(turn) + "\n")
+        await _until(lambda: told)
+    assert terminal.ended == 1 and copilot_hook_switch.HOOK_NOT_RUN in told[0]
+
+
 async def test_a_turn_in_the_recording_copilot_changed_to_counts(
     tmp_path: Path, bridge_dir: Path, terminal: _Terminal, hooks: CopilotHooks
 ) -> None:

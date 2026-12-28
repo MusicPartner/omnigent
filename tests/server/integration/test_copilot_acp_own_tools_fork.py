@@ -83,7 +83,7 @@ async def test_a_policy_on_our_tools_holds_where_the_tool_runs(
     verdict: str,
     bare: bool,
 ) -> None:
-    """The hook misses the policy under Copilot's full name; the server never does."""
+    """The hook leaves our tool to the server, which never misses the policy."""
     spec = FunctionPolicySpec(name="admin__rule", on=None, function=function)
     caps = RuntimeCaps(execution_timeout=get_caps().execution_timeout, default_policies=[spec])
     monkeypatch.setattr("omnigent.server.routes.sessions.get_caps", lambda: caps)
@@ -139,7 +139,7 @@ async def test_a_policy_on_our_tools_holds_where_the_tool_runs(
         person.cancel()
         await runner.aclose()
 
-    assert (answer is not None) is (bare and verdict == "DENY")
+    assert answer is None
     hook_card.assert_not_awaited()
     # Whatever the hook said, the tool did not run, and a person was asked at most once.
     assert executed == []

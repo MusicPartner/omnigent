@@ -28,6 +28,7 @@ from omnigent.inner import acp_assisted
 from omnigent.inner.acp_copilot_policy_hook import (
     HookUnavailableError,
     asks_person,
+    relies_on_hook,
     require_gate,
 )
 from omnigent.inner.copilot_cli_agent import is_copilot_command
@@ -38,6 +39,8 @@ logger = logging.getLogger(__name__)
 
 # `/permissions` and the `mode` option were captured on this release.
 _MIN_VERSION = (1, 0, 129)
+# An older release ignores a hook that is a request, as our prompt hook is.
+_MIN_HOOK_VERSION = (1, 0, 35)
 _ACP_MODE_PREFIX = "https://agentclientprotocol.com/protocol/session-modes#"
 
 
@@ -61,17 +64,34 @@ def gated(executor: Any) -> bool:
     return mode is not None and (mode != "manual" or execution_mode() in ("plan", "autopilot"))
 
 
-def check_version(binary: str) -> None:
-    message = "Copilot ACP permission modes require GitHub Copilot 1.0.129 or newer."
+def _version(binary: str) -> tuple[int, ...] | None:
+    """The version *binary* reports, ``None`` when nobody can tell."""
     try:
         result = subprocess.run(
             [binary, "--version"], capture_output=True, text=True, timeout=15, check=True
         )
     except (OSError, subprocess.SubprocessError) as exc:
-        raise HookUnavailableError(message) from exc
+        logger.warning("copilot acp: %s did not report its version: %s", binary, exc)
+        return None
     version = re.search(r"\b(\d+)\.(\d+)\.(\d+)(?:-\d+)?(?=\.?\s|\.?$)", result.stdout)
-    if not version or tuple(map(int, version.groups())) < _MIN_VERSION:
-        raise HookUnavailableError(message)
+    return tuple(map(int, version.groups())) if version else None
+
+
+def check_version(binary: str) -> None:
+    if (_version(binary) or (0,)) < _MIN_VERSION:
+        raise HookUnavailableError(
+            "Copilot ACP permission modes require GitHub Copilot 1.0.129 or newer."
+        )
+
+
+def check_hook_version(binary: str) -> None:
+    """Refuse a release that surely ignores our hook; its turn would be stopped later."""
+    version = _version(binary)
+    if version and version < _MIN_HOOK_VERSION:
+        raise HookUnavailableError(
+            f"GitHub Copilot {'.'.join(map(str, version))} cannot run Omnigent's policy hook, so "
+            "its tool calls would skip the policies. Update GitHub Copilot to 1.0.35 or newer."
+        )
 
 
 def spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
@@ -101,6 +121,12 @@ def wrap_start(original: Callable) -> Callable:
                 await asyncio.to_thread(check_version, self._argv[0])
         if not is_copilot_command(self._config.command):
             return await original(self)
+        if (
+            applied(self) is None
+            and not getattr(self, "only_lists_models", False)
+            and await asyncio.to_thread(relies_on_hook, self, gated(self))
+        ):
+            await asyncio.to_thread(check_hook_version, self._argv[0])
         # For every Copilot CLI: the policy plugin's prompt hook posts to the gate.
         return await acp_assisted.start_behind_gate(self, original)
 
