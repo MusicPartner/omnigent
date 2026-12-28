@@ -52,7 +52,6 @@ class Feature(StrEnum):
     AZURE_DEVOPS_SERVER = "azure_devops_server"
     CREDENTIALS_FAIL_CLOSED = "credentials_fail_closed"
     OUTBOUND_PRIVACY = "outbound_privacy"
-    REQUEST_SECRET = "request_secret"
     UNATTENDED_SESSIONS = "unattended_sessions"
     HARNESS_INSTALL = "harness_install"
     MCP_DISABLED_SERVERS = "mcp_disabled_servers"

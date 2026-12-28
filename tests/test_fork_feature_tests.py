@@ -30,7 +30,7 @@ _spec.loader.exec_module(runner)
         ),
         (
             "tests/test_a.py",
-            "from omnigent._fork import rotation, request_secret\n",
+            "from omnigent._fork import rotation, signin_expiry\n",
             "spans: connections+secrets",
         ),
         ("tests/test_a.py", 'M = "omnigent._fork.loop_guard_polling"\n', "policy_rules"),

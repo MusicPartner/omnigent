@@ -78,16 +78,6 @@ def fork_feature_definitions() -> tuple[FeatureDefinition, ...]:
             frontend_visible=False,
         ),
         FeatureDefinition(
-            feature=Feature.REQUEST_SECRET,
-            description=(
-                "Give SDK and ACP agents a request_secret tool whose value never enters "
-                "the session"
-            ),
-            owner="runner",
-            review_by_release="0.28.0",
-            frontend_visible=False,
-        ),
-        FeatureDefinition(
             feature=Feature.UNATTENDED_SESSIONS,
             description="Offer GitHub Copilot modes and reject policy ASK in automatic review",
             owner="server",

@@ -81,8 +81,8 @@ def test_launch_snapshot_closes_registration() -> None:
 @pytest.mark.parametrize(
     "lookup",
     [
-        lambda: registry.setting_named("request_secret"),
-        lambda: registry.effective_value("request_secret", True, None),
+        lambda: registry.setting_named("acp_policy_all_tools"),
+        lambda: registry.effective_value("acp_policy_all_tools", True, None),
     ],
     ids=["setting_named", "effective_value"],
 )
@@ -139,12 +139,10 @@ def clean_state(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> Iterator[None
         # Fail-closed works the same way.
         ("credentials_fail_closed", True, False, True),
         ("credentials_fail_closed", None, False, False),
-        # The Copilot policy and the secret tool take the enforced value outright.
+        # The Copilot policy takes the enforced value outright.
         ("acp_policy_all_tools", True, False, True),
         ("acp_policy_all_tools", False, True, False),
         ("acp_policy_all_tools", None, True, True),
-        ("request_secret", False, True, False),
-        ("request_secret", True, False, True),
     ],
 )
 def test_resolve_bool_settings(
@@ -174,7 +172,6 @@ def test_setting_names_are_the_known_settings() -> None:
         "acp_policy_all_tools",
         "azure_devops_server",
         "credentials_fail_closed",
-        "request_secret",
         "claude_auto_compact_window",
         "claude_client_label",
     ]
@@ -226,12 +223,15 @@ def test_each_type_pins_from_the_config_and_the_environment(
 def test_an_on_off_setting_pins_from_the_environment_as_1_or_0(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    secret = registry.setting_named("request_secret")
-    assert secret is not None
-    register_only(monkeypatch, dataclasses.replace(secret, pin_env_var="OMNIGENT_PIN_EXAMPLE"))
+    policy = registry.setting_named("acp_policy_all_tools")
+    assert policy is not None
+    register_only(monkeypatch, dataclasses.replace(policy, pin_env_var="OMNIGENT_PIN_EXAMPLE"))
     for text, value in (("1", True), ("0", False)):
-        assert state.load_pins({}, {"OMNIGENT_PIN_EXAMPLE": text})["request_secret"].value is value
-    with pytest.raises(ValueError, match="request_secret must be 1 or 0"):
+        assert (
+            state.load_pins({}, {"OMNIGENT_PIN_EXAMPLE": text})["acp_policy_all_tools"].value
+            is value
+        )
+    with pytest.raises(ValueError, match="acp_policy_all_tools must be 1 or 0"):
         state.load_pins({}, {"OMNIGENT_PIN_EXAMPLE": "yes"})
 
 
@@ -342,7 +342,7 @@ def test_new_style_pin_can_fix_host_decides_or_enforce_a_value() -> None:
         {
             "central_settings": {
                 "outbound_privacy": True,
-                "request_secret": {"mode": HOST_DECIDES},
+                "azure_devops_server": {"mode": HOST_DECIDES},
                 # A host_decides pin ignores its value, even one enforced mode would refuse.
                 "acp_policy_all_tools": {"mode": HOST_DECIDES, "value": "yes"},
             }
@@ -350,8 +350,11 @@ def test_new_style_pin_can_fix_host_decides_or_enforce_a_value() -> None:
         {},
     )
     assert pins["outbound_privacy"].mode == ENFORCED
-    assert pins["request_secret"] == state.Pin(
-        HOST_DECIDES, None, "Set by the server configuration", "central_settings.request_secret"
+    assert pins["azure_devops_server"] == state.Pin(
+        HOST_DECIDES,
+        None,
+        "Set by the server configuration",
+        "central_settings.azure_devops_server",
     )
     assert pins["acp_policy_all_tools"].value is None
 
@@ -362,8 +365,8 @@ def test_new_style_pin_can_fix_host_decides_or_enforce_a_value() -> None:
         {"acp_policy": {"all_tools": "yes"}},
         {"central_settings": "oops"},
         {"central_settings": {"outbound_privacy": False}},
-        {"central_settings": {"request_secret": {"mode": "elsewhere"}}},
-        {"central_settings": {"request_secret": {"mode": ENFORCED}}},
+        {"central_settings": {"acp_policy_all_tools": {"mode": "elsewhere"}}},
+        {"central_settings": {"acp_policy_all_tools": {"mode": ENFORCED}}},
         {"central_settings": {"acp_policy_all_tools": True}, "acp_policy": {"all_tools": True}},
     ],
 )
@@ -394,12 +397,12 @@ def test_the_store_value_is_enforced_only_when_the_mode_says_so() -> None:
     store = _FakeStore(
         {
             "acp_policy_all_tools": _FakeRow(ENFORCED, True),
-            "request_secret": _FakeRow(HOST_DECIDES, True),
+            "azure_devops_server": _FakeRow(HOST_DECIDES, ["dev.example.com"]),
         }
     )
     central = _view(store=store)
     assert central.enforced_value("acp_policy_all_tools") is True
-    assert central.enforced_value("request_secret") is None
+    assert central.enforced_value("azure_devops_server") is None
     assert central.enforced_value("credentials_fail_closed") is None
 
 
@@ -484,7 +487,10 @@ def test_set_value_stores_normalized_and_logs_the_change(caplog: pytest.LogCaptu
             {"name": "outbound_privacy", "mode": ENFORCED, "value": False},
             state.InvalidSettingError,
         ),
-        ({"name": "request_secret", "mode": ENFORCED, "value": "on"}, state.InvalidSettingError),
+        (
+            {"name": "acp_policy_all_tools", "mode": ENFORCED, "value": "on"},
+            state.InvalidSettingError,
+        ),
     ],
 )
 def test_set_value_rejects_unknown_modes_and_values(
@@ -513,7 +519,7 @@ def test_set_value_without_a_database_says_so() -> None:
     central = _view(store=None)
     with pytest.raises(state.StoreUnavailableError):
         central.set_value(
-            "request_secret", mode=ENFORCED, value=True, actor=None, require_admin=False
+            "acp_policy_all_tools", mode=ENFORCED, value=True, actor=None, require_admin=False
         )
 
 
@@ -527,8 +533,8 @@ def test_a_pin_with_the_feature_off_is_warned_about(caplog: pytest.LogCaptureFix
 
 
 def test_the_server_view_decides_in_the_server_process() -> None:
-    _view(store=_FakeStore({"request_secret": _FakeRow(ENFORCED, True)}))
-    assert state.central_value("request_secret") is True
+    _view(store=_FakeStore({"acp_policy_all_tools": _FakeRow(ENFORCED, True)}))
+    assert state.central_value("acp_policy_all_tools") is True
 
 
 def test_a_runner_reads_its_launch_stamp() -> None:
@@ -538,11 +544,11 @@ def test_a_runner_reads_its_launch_stamp() -> None:
 
 
 def test_a_host_keeps_the_values_it_applied_for_the_next_start() -> None:
-    state.apply_host_values({"outbound_privacy": True, "request_secret": True})
+    state.apply_host_values({"outbound_privacy": True, "acp_policy_all_tools": True})
     assert state.applied_values() == {"outbound_privacy": True}
     state._applied = None  # a fresh process reads the state file
     assert state.central_value("outbound_privacy") is True
-    assert state.central_value("request_secret") is None
+    assert state.central_value("acp_policy_all_tools") is None
 
 
 def test_an_unreadable_state_file_applies_nothing(tmp_path: Any) -> None:

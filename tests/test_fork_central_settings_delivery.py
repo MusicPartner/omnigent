@@ -41,7 +41,6 @@ from tests._helpers.fork_central_settings import (
 PRIVACY_ENV = "OMNIGENT_SERVER_OUTBOUND_PRIVACY"
 HOSTS_ENV = "OMNIGENT_SERVER_AZURE_DEVOPS_SERVER"
 ACP_ENV = "OMNIGENT_SERVER_ACP_POLICY_ALL_TOOLS"
-SECRET_ENV = "OMNIGENT_SERVER_REQUEST_SECRET"
 FAIL_CLOSED_ENV = "OMNIGENT_SERVER_CREDENTIALS_FAIL_CLOSED"
 HTTPS_REMOTE = "https://devops.example.com/Coll/Proj/_git/Repo"
 
@@ -73,7 +72,6 @@ def clean_state(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Non
         PRIVACY_ENV,
         ACP_ENV,
         HOSTS_ENV,
-        SECRET_ENV,
         FAIL_CLOSED_ENV,
         "OMNIGENT_GIT_PROVIDER_AZURE_DEVOPS_HOSTS",
         "RUNNER_SERVER_URL",
@@ -133,14 +131,13 @@ def test_a_launch_frame_carries_each_enforced_value_in_its_wire_form() -> None:
             "outbound_privacy": _row(ENFORCED, True),
             "acp_policy_all_tools": _row(ENFORCED, False),
             "azure_devops_server": _row(ENFORCED, ["devops.example.com/tfs"]),
-            "request_secret": _row(HOST_DECIDES, True),
+            "claude_client_label": _row(HOST_DECIDES, "cli"),
         },
         features=frozenset(
             {
                 Feature.OUTBOUND_PRIVACY,
                 Feature.ACP_POLICY_ALL_TOOLS,
                 Feature.AZURE_DEVOPS_SERVER,
-                Feature.REQUEST_SECRET,
             }
         ),
     )
@@ -149,7 +146,7 @@ def test_a_launch_frame_carries_each_enforced_value_in_its_wire_form() -> None:
     assert payload["outbound_privacy"] is True
     assert payload["acp_policy_all_tools"] is False
     assert payload["azure_devops_server"] == {"enabled": True, "hosts": ["devops.example.com/tfs"]}
-    assert "request_secret" not in payload
+    assert "claude_client_label" not in payload
 
 
 def test_a_launch_frame_keeps_keys_the_payload_already_has() -> None:
@@ -167,7 +164,6 @@ def test_the_runner_environment_gets_each_value_once_and_then_forgets_it() -> No
         "outbound_privacy": True,
         "acp_policy_all_tools": False,
         "azure_devops_server": {"enabled": True, "hosts": ["devops.example.com/tfs"]},
-        "request_secret": True,
     }
     runner_settings.remember("tok-1", frame)
     env = runner_settings.take("tok-1")
@@ -175,7 +171,6 @@ def test_the_runner_environment_gets_each_value_once_and_then_forgets_it() -> No
         PRIVACY_ENV: "1",
         ACP_ENV: "0",
         HOSTS_ENV: '{"enabled": true, "hosts": ["devops.example.com/tfs"]}',
-        SECRET_ENV: "1",
     }
     assert runner_settings.take("tok-1") == {}
 
@@ -221,9 +216,9 @@ def test_a_runner_ignores_malformed_values_of_each_type(monkeypatch: pytest.Monk
 
 def test_an_older_host_ignores_settings_it_does_not_know() -> None:
     """The real registry has none of the example settings, as an older host has not."""
-    launch = {**_launch_payload(), "example_number": 5, "request_secret": True}
+    launch = {**_launch_payload(), "example_number": 5, "acp_policy_all_tools": True}
     runner_settings.remember("tok-1", launch)
-    assert runner_settings.take("tok-1") == {SECRET_ENV: "1"}
+    assert runner_settings.take("tok-1") == {ACP_ENV: "1"}
     host.apply_frame_text(_settings_frame({"example_text": "cli", "outbound_privacy": True}))
     assert state.applied_values() == {"outbound_privacy": True}
 
@@ -246,7 +241,7 @@ def test_the_host_frame_round_trips_and_skips_settings_hosts_do_not_take() -> No
         host.HostCentralSettingsFrame(
             {
                 "outbound_privacy": True,
-                "request_secret": True,
+                "acp_policy_all_tools": True,
                 "azure_devops_server": ["a.example.com"],
             }
         )
@@ -561,23 +556,9 @@ def test_the_server_applies_its_own_privacy_value_with_its_feature_on() -> None:
     assert outbound_privacy_enabled() is True
 
 
-def test_fail_closed_and_the_secret_tool_follow_their_stamped_values(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from omnigent.inner import request_secret_tool
-
+def test_fail_closed_follows_its_stamped_value(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv(FAIL_CLOSED_ENV, "1")
     assert strict_secrets.stored_keys_fail_closed() is True
-    monkeypatch.setenv(SECRET_ENV, "1")
-    request_secret_tool.enabled.cache_clear()
-    assert request_secret_tool.enabled() is True
-    request_secret_tool.enabled.cache_clear()
-    # An enforced "off" wins over this process's own flag.
-    monkeypatch.setenv(SECRET_ENV, "0")
-    monkeypatch.setenv("OMNIGENT_FEATURES", "request_secret")
-    request_secret_tool.enabled.cache_clear()
-    assert request_secret_tool.enabled() is False
-    request_secret_tool.enabled.cache_clear()
 
 
 def test_the_copilot_policy_follows_the_stamp_over_the_host_flag(

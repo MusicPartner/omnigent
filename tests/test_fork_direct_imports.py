@@ -98,7 +98,6 @@ _SEAMS: dict[str, Counter[str]] = {
     # ``state.central_value`` or ``registry.effective_value`` call, not a copied rule.
     "git_providers/azure_devops_server_config.py": Counter({"omnigent._fork.central_settings": 1}),
     "inner/acp_policy_server_setting.py": Counter({"omnigent._fork.central_settings": 1}),
-    "inner/request_secret_tool.py": Counter({"omnigent._fork.central_settings": 1}),
     # The Copilot SDK 2 session, a fork-owned collaborator of the executor; not an upstream file.
     "inner/copilot_sdk_session.py": Counter(
         {
