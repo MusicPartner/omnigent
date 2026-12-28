@@ -3808,11 +3808,18 @@ MARKER_ENTRIES = (
     ),
 )
 
-# Upstream timing tests that fail about once in ten runs on Windows when process shutdown is
-# slow. Non-strict xfail keeps a pass a pass and stops one slow run from failing the sweep.
+# Upstream timing tests that can fail on a slow Windows machine or during process shutdown.
+# Non-strict xfail keeps a pass a pass and stops one slow run from failing the sweep.
 if sys.platform == "win32":
     MARKER_ENTRIES = (
         *MARKER_ENTRIES,
+        MarkerEntry(
+            "tests/inner/test_claude_model_access.py::"
+            "test_relay_cuts_endless_chunk_stream_at_total_deadline",
+            "xfail",
+            "Windows timing: the relay has 100 ms in all to forward a chunk, and one full garbage "
+            "collection of a large sweep process takes longer (250 ms measured)",
+        ),
         MarkerEntry(
             "tests/inner/test_codex_native_executor.py::"
             "test_shell_wait_timeout_and_cancellation_do_not_consume_followup",
