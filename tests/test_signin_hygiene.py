@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import ast
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
+import jwt
 import pytest
 from fastapi import HTTPException
 
@@ -77,8 +79,33 @@ def test_logout_refuses_bearer_request_without_session_cookie(
     assert refused.value.status_code == 403
 
 
+def _token(lifetime_s: int, **claims: str) -> str:
+    now = int(time.time())
+    return jwt.encode({"iat": now, "exp": now + lifetime_s, **claims}, b"k" * 32, "HS256")
+
+
 def test_logout_allows_request_with_session_cookie(cookie_provider: UnifiedAuthProvider) -> None:
-    require_ui_session(_request({"ap_test": "jwt"}), cookie_provider)  # type: ignore[arg-type]
+    require_ui_session(_request({"ap_test": _token(3600)}), cookie_provider)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("lifetime_s", "claims"),
+    [
+        (3600, {"grant_id": "grant-1"}),
+        (3600, {"scope": "sessions"}),
+        # A runner's token carries neither claim, but lasts half an hour.
+        (1800, {}),
+        (None, {}),
+    ],
+    ids=["device-grant", "machine", "runner", "not-a-token"],
+)
+def test_logout_refuses_another_token_sent_as_the_session_cookie(
+    cookie_provider: UnifiedAuthProvider, lifetime_s: int | None, claims: dict[str, str]
+) -> None:
+    token = "not a token" if lifetime_s is None else _token(lifetime_s, **claims)
+    with pytest.raises(HTTPException) as refused:
+        require_ui_session(_request({"ap_test": token}), cookie_provider)  # type: ignore[arg-type]
+    assert refused.value.status_code == 403
 
 
 def test_logout_guard_ignores_servers_without_a_session_cookie() -> None:

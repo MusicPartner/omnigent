@@ -7,10 +7,12 @@ The mock host here answers the ACP agent frames; the app and the hello handshake
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import AsyncIterator
 from contextlib import suppress
 from dataclasses import dataclass, field
 
+import jwt
 import pytest
 from asgiref.testing import ApplicationCommunicator
 from fastapi import FastAPI, Request
@@ -109,6 +111,13 @@ async def host(
         await comm.wait(timeout=5.0)
 
 
+def _session_token(lifetime_s: int, **claims: str) -> str:
+    """A signed token; a browser session has no *claims* and lasts hours."""
+    now = int(time.time())
+    payload = {"sub": "owner@example.com", "iat": now, "exp": now + lifetime_s, **claims}
+    return jwt.encode(payload, b"k" * 32, algorithm="HS256")
+
+
 def _client(app: FastAPI) -> AsyncClient:
     return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
 
@@ -173,20 +182,53 @@ async def test_only_the_owner_in_a_signed_in_web_session(
         _HOST_ID, "install-test-laptop", "owner@example.com", allow_host_id_reown=True
     )
     owner = {"X-Forwarded-Email": "owner@example.com"}
-    stranger = {"X-Forwarded-Email": "someone@example.com", "Cookie": "ap_test=1"}
+    signed_in = {**owner, "Cookie": f"ap_test={_session_token(8 * 3600)}"}
+    stranger = {**signed_in, "X-Forwarded-Email": "someone@example.com"}
+    # A runner token and a device-grant token, each sent as the session cookie.
+    runner = {**owner, "Cookie": f"ap_test={_session_token(1800)}"}
+    device = {**owner, "Cookie": f"ap_test={_session_token(3600, grant_id='grant-1')}"}
     requests = [("GET", _URL), ("PUT", _URL), ("DELETE", f"{_URL}/goose")]
 
     async with _client(app) as client:
         for method, url in requests:
             body = {"name": "x", "command": "x"} if method == "PUT" else None
-            # Nobody, another user, and the owner's bearer token without the web session.
-            for headers, code in (({}, 401), (stranger, 403), (owner, 403)):
+            for headers, code in (
+                ({}, 401),
+                (stranger, 403),
+                (owner, 403),
+                (runner, 403),
+                (device, 403),
+            ):
                 response = await client.request(method, url, headers=headers, json=body)
                 assert response.status_code == code, (method, headers)
-        allowed = await client.get(_URL, headers={**owner, "Cookie": "ap_test=1"})
+        allowed = await client.get(_URL, headers=signed_in)
 
     assert allowed.status_code == 200
     assert host.asked == [("list", None)]
+
+
+async def test_a_change_from_an_untrusted_origin_is_refused(
+    host: _Mock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("OMNIGENT_WS_ALLOWED_ORIGINS", "https://omnigent.example")
+    other = {"Origin": "https://other.example"}
+
+    async with _client(host.app) as client:
+        saved = await client.put(_URL, json={"name": "x", "command": "x"}, headers=other)
+        deleted = await client.delete(f"{_URL}/goose", headers=other)
+
+    assert (saved.status_code, deleted.status_code) == (403, 403)
+    assert host.asked == []
+
+
+@pytest.mark.parametrize("name", ["Grok", "Polly"])
+async def test_a_name_of_the_servers_own_agents_is_refused(host: _Mock, name: str) -> None:
+    async with _client(host.app) as client:
+        refused = await client.put(_URL, json={"name": name, "command": "mine acp"})
+
+    assert refused.status_code == 400
+    assert "New Chat" in refused.json()["detail"]
+    assert host.asked == []
 
 
 async def test_a_host_without_the_capability_is_not_asked(host: _Mock) -> None:

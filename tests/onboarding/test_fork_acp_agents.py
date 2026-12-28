@@ -10,7 +10,7 @@ from filelock import FileLock, Timeout
 
 from omnigent import cli_config
 from omnigent._fork import patches
-from omnigent.onboarding import fork_acp_agents
+from omnigent.onboarding import acp_auth, fork_acp_agents
 from omnigent.onboarding.fork_acp_agents import (
     AcpAgentForm,
     AcpAgentRefused,
@@ -94,6 +94,8 @@ def test_the_built_in_copilot_is_listed_read_only(config_path: Path) -> None:
         (None, AcpAgentForm("Other", "other", None, ("KEY=value",)), "names"),
         (None, AcpAgentForm("Other", "other", None, ("sk-abc123",)), "names"),
         (None, AcpAgentForm("Mine", "copilot --acp"), "Copilot"),
+        # Under a built-in's name, another program stops the built-in agent from starting.
+        (None, AcpAgentForm("Copilot CLI", "npx -y @github/copilot --acp"), "built-in"),
         # The command would give the entry Copilot's id, and its sessions would lose it.
         ("goose", AcpAgentForm("Goose", "copilot --acp"), "another id"),
         ("gone", AcpAgentForm("Gone", "gone acp"), "Reload"),
@@ -119,6 +121,84 @@ def test_deleting_the_first_of_two_names_is_refused(config_path: Path) -> None:
         delete_acp_agent("goose")
 
     assert [agent["id"] for agent in delete_acp_agent("goose-2")] == ["goose"]
+
+
+def test_a_name_that_takes_the_id_of_a_numbered_agent_is_refused(config_path: Path) -> None:
+    # The second Goose runs as ``goose-2``.
+    _write(config_path, _GOOSE, {"name": "Goose", "command": "goose2 acp"})
+
+    with pytest.raises(AcpAgentRefused, match='id "goose-2"'):
+        save_acp_agent(None, AcpAgentForm("Goose 2", "goose3 acp"))
+
+
+@pytest.mark.parametrize(
+    ("row", "setting"),
+    [
+        ({"env_passthrough": ["XAI_API_KEY=sk-secret"]}, "env_passthrough"),
+        ({"env_passthrough": "sk-secret=="}, "env_passthrough"),
+        ({"omnigent_mcp": "sk-secret"}, "omnigent_mcp"),
+    ],
+)
+def test_an_unreadable_setting_is_named_without_its_value(
+    config_path: Path, row: dict[str, object], setting: str
+) -> None:
+    _write(config_path, _GOOSE, {"name": "Grok Build", "command": "grok agent stdio", **row})
+
+    with pytest.raises(AcpAgentRefused) as refused:
+        listed_acp_agents()
+
+    assert '"Grok Build"' in str(refused.value)
+    assert setting in str(refused.value)
+    assert "sk-secret" not in str(refused.value)
+    # The reader's own message is what other callers log.
+    with pytest.raises(ValueError) as unread:
+        acp_auth.acp_agents()
+    assert "sk-secret" not in str(unread.value)
+
+
+def test_a_model_that_is_not_text_stays_until_one_is_entered(config_path: Path) -> None:
+    _write(config_path, {"name": "Goose", "command": "goose acp", "model": 5.3})
+
+    save_acp_agent("goose", AcpAgentForm("Goose", "goose acp --fast"))
+    assert _read(config_path)["acp"]["agents"][0]["model"] == 5.3
+
+    save_acp_agent("goose", AcpAgentForm("Goose", "goose acp", "fast"))
+    assert _read(config_path)["acp"]["agents"][0]["model"] == "fast"
+
+
+def test_an_unquoted_path_with_a_space_is_refused_at_once(
+    config_path: Path, tmp_path: Path
+) -> None:
+    program = tmp_path / "Program Files" / "agent.exe"
+    program.parent.mkdir()
+    program.write_bytes(b"")
+    program.chmod(0o755)
+
+    with pytest.raises(AcpAgentRefused, match="in quotes"):
+        save_acp_agent(None, AcpAgentForm("Mine", f"{program} --acp"))
+
+    added = save_acp_agent(None, AcpAgentForm("Mine", f'"{program}" --acp'))
+    assert [agent["id"] for agent in added] == ["mine"]
+
+
+@pytest.mark.parametrize("text", ["- goose acp\n", "goose\n"])
+def test_a_config_that_holds_no_settings_is_refused(config_path: Path, text: str) -> None:
+    config_path.write_text(text, encoding="utf-8")
+
+    with pytest.raises(AcpAgentRefused, match=r"config\.yaml"):
+        listed_acp_agents()
+
+
+def test_a_file_another_program_holds_is_reported_in_words(
+    config_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def _held(*_args: object, **_kwargs: object) -> None:
+        raise PermissionError("[WinError 32] used by another process")
+
+    monkeypatch.setattr(fork_acp_agents, "save_global_config", _held)
+
+    with pytest.raises(AcpAgentRefused, match="another program"):
+        save_acp_agent(None, AcpAgentForm("Other", "other acp"))
 
 
 @pytest.mark.parametrize(

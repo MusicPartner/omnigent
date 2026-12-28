@@ -91,12 +91,20 @@ async def test_listing_and_a_refusal_leave_the_readiness_alone() -> None:
     assert host.configured is None
 
 
-async def test_an_unexpected_failure_names_no_detail(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_an_unexpected_failure_names_no_detail(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Built here, so no line of the traceback spells the value out.
+    message = "-".join(("a line of config.yaml with sk", "secret"))
+
     def _fail() -> list[dict[str, object]]:
-        raise OSError("a path only the host log should hold")
+        raise OSError(message)
 
     monkeypatch.setattr("omnigent.onboarding.fork_acp_agents.listed_acp_agents", _fail)
 
     result = await _ask(_Host(), "list")
 
-    assert (result.status, result.error) == ("failed", "the host's agents failed: OSError")
+    assert result.status == "failed"
+    assert "host's log" in (result.error or "")
+    assert "OSError" in caplog.text
+    assert "sk-secret" not in caplog.text

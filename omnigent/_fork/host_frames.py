@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 import logging
+import traceback
 from collections.abc import Callable
 from dataclasses import dataclass
 from types import ModuleType
@@ -139,10 +140,14 @@ def _acp_agents(host: HostProcess, frame: HostAcpAgentsFrame) -> HostAcpAgentsRe
             )
     except writer.AcpAgentRefused as exc:
         return HostAcpAgentsResultFrame(frame.request_id, "refused", error=str(exc))
-    except Exception as exc:
-        _logger.exception("Host ACP agent %s failed", frame.action)
+    except Exception as exc:  # noqa: BLE001 - logged without its message
+        # The frames without the message: an error about config.yaml can quote a key in it.
+        where = "".join(traceback.format_tb(exc.__traceback__))
+        _logger.error("Host ACP agent %s failed: %s\n%s", frame.action, type(exc).__name__, where)
         return HostAcpAgentsResultFrame(
-            frame.request_id, "failed", error=f"the host's agents failed: {type(exc).__name__}"
+            frame.request_id,
+            "failed",
+            error="The host could not change its ACP agents. See the host's log, then try again.",
         )
     configured, _ = host._fresh_harness_state()
     return HostAcpAgentsResultFrame(frame.request_id, "ok", agents, configured)

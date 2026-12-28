@@ -181,18 +181,27 @@ function AcpAgentsDialog({
   onClose: () => void;
 }) {
   const [view, setView] = useState<View>({ kind: "list" });
+  // Whether the open form was typed into, and whether closing it is being confirmed.
+  const [edited, setEdited] = useState(false);
+  const [asking, setAsking] = useState(false);
   const change = useChangeAcpAgents(host.host_id, () => setView({ kind: "list" }));
   const show = (next: View) => {
     change.reset();
+    setEdited(false);
     setView(next);
+  };
+  const close = () => {
+    setAsking(false);
+    show({ kind: "list" });
+    onClose();
   };
   return (
     <Dialog
       open={open}
       onOpenChange={(next) => {
         if (next || change.isPending) return;
-        show({ kind: "list" });
-        onClose();
+        if (view.kind === "edit" && edited) setAsking(true);
+        else close();
       }}
     >
       <DialogContent
@@ -215,10 +224,37 @@ function AcpAgentsDialog({
             hostName={host.name}
             pending={change.isPending}
             error={change.error?.message ?? null}
+            onEdit={() => setEdited(true)}
             onSave={(draft) => change.mutate({ save: draft })}
             onCancel={() => show({ kind: "list" })}
           />
         )}
+        <Dialog open={asking} onOpenChange={setAsking}>
+          <DialogContent {...settingsOverlayProps(ACP_AGENTS_ENTRY, "manage")}>
+            <DialogHeader>
+              <DialogTitle>Discard unsaved changes?</DialogTitle>
+              <DialogDescription>Your changes have not been saved.</DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Button
+                {...settingsControlProps(ACP_AGENTS_ENTRY, "keepEditing")}
+                type="button"
+                variant="ghost"
+                onClick={() => setAsking(false)}
+              >
+                Keep editing
+              </Button>
+              <Button
+                {...settingsControlProps(ACP_AGENTS_ENTRY, "discard")}
+                type="button"
+                variant="destructive"
+                onClick={close}
+              >
+                Discard changes
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
         {view.kind === "delete" && (
           <>
             <DialogHeader>
@@ -326,6 +362,7 @@ function AgentForm({
   hostName,
   pending,
   error,
+  onEdit,
   onSave,
   onCancel,
 }: {
@@ -333,6 +370,7 @@ function AgentForm({
   hostName: string;
   pending: boolean;
   error: string | null;
+  onEdit: () => void;
   onSave: (draft: AcpAgentDraft) => void;
   onCancel: () => void;
 }) {
@@ -380,7 +418,7 @@ function AgentForm({
     </div>
   );
   return (
-    <form onSubmit={submit} className="flex flex-col gap-3">
+    <form onSubmit={submit} onChange={onEdit} className="flex flex-col gap-3">
       <DialogHeader>
         <DialogTitle>{agent ? `Change ${agent.name}` : "Add an ACP agent"}</DialogTitle>
         <DialogDescription>

@@ -7,13 +7,13 @@ import secrets
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from omnigent._fork.signin_hygiene import is_vendor_signin_url as is_vendor_signin_url
 from omnigent._fork.signin_hygiene import require_ui_session as require_ui_session
-from omnigent.acp_builtin_agents import MAX_ACP_SLUG_LENGTH
+from omnigent.acp_builtin_agents import MAX_ACP_SLUG_LENGTH, builtin_started_by
 from omnigent.host.frames import (
     CAP_ACP_AGENTS,
     CAP_HARNESS_REPORT,
@@ -23,9 +23,11 @@ from omnigent.host.frames import (
     encode_host_frame,
     optional_str_bool_map,
 )
+from omnigent.onboarding.acp_auth import slugify
 from omnigent.onboarding.harness_install import ui_install_key
 from omnigent.server.auth import AuthProvider
 from omnigent.server.host_registry import HostConnection, HostRegistry
+from omnigent.server.routes._origin import require_trusted_origin
 from omnigent.stores.host_store import HostStore
 
 # The report reads local versions and cached latest versions; a stalled host
@@ -137,6 +139,22 @@ class AcpAgentRequest(BaseModel):
     command: str = Field(max_length=4000)
     model: str | None = Field(default=None, max_length=200)
     env_passthrough: list[str] = Field(default_factory=list, max_length=32)
+
+
+def _refuse_reserved_name(agent: dict[str, object]) -> None:
+    """Refuse a new agent that New Chat would never offer, its id being the server's own."""
+    from omnigent.server.fork_picker_agents import is_reserved_name
+
+    slug = slugify(str(agent["name"]))
+    # An agent that starts a built-in's program gets that agent's id, not its name's.
+    if is_reserved_name(slug) and builtin_started_by(str(agent["command"])) is None:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f'Omnigent has its own agent named "{slug}", so New Chat would not offer yours. '
+                "Use another name."
+            ),
+        )
 
 
 def register_harness_routes(
@@ -319,6 +337,8 @@ def register_harness_routes(
                     "detail": "this host is too old to change ACP agents; update omnigent there",
                 },
             )
+        if action == "save" and agent is not None and agent["id"] is None:
+            _refuse_reserved_name(agent)
         result = await _send_host_request_and_wait(
             host_registry=host_registry,
             host_conn=conn,
@@ -343,12 +363,14 @@ def register_harness_routes(
         """List the ACP agents in the host's config."""
         return await _acp_agents(request, host_id, "list")
 
-    @router.put("/hosts/{host_id}/acp-agents")
+    @router.put("/hosts/{host_id}/acp-agents", dependencies=[Depends(require_trusted_origin)])
     async def save_host_acp_agent(request: Request, host_id: str, body: AcpAgentRequest) -> Any:
         """Add an ACP agent to the host's config, or change the one with ``id``."""
         return await _acp_agents(request, host_id, "save", body.model_dump())
 
-    @router.delete("/hosts/{host_id}/acp-agents/{agent_id}")
+    @router.delete(
+        "/hosts/{host_id}/acp-agents/{agent_id}", dependencies=[Depends(require_trusted_origin)]
+    )
     async def delete_host_acp_agent(request: Request, host_id: str, agent_id: str) -> Any:
         """Delete an ACP agent from the host's config."""
         return await _acp_agents(request, host_id, "delete", {"id": agent_id})

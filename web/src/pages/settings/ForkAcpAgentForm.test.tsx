@@ -137,6 +137,28 @@ describe("ACP agents in Settings", () => {
     expect(sent().body).toMatchObject({ id: "goose", model: "fast" });
   });
 
+  it("asks before Escape drops changes, and closes an untouched form", async () => {
+    renderSection();
+    const { user, dialog } = await openDialog();
+    await user.click(dialog.getByRole("button", { name: "Edit" }));
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Manage ACP agents" }));
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await user.type(screen.getByRole("textbox", { name: "Command" }), " --fast");
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "Keep editing" }));
+    expect(screen.getByRole("textbox", { name: "Command" })).toHaveProperty(
+      "value",
+      "goose acp --fast",
+    );
+
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "Discard changes" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it("asks before it deletes, and leaves the built-in Copilot alone", async () => {
     renderSection();
     const { user, dialog } = await openDialog();

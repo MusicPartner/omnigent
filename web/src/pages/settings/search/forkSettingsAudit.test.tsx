@@ -379,6 +379,10 @@ async function auditAcpAgents() {
   press("Cancel");
   press("Edit");
   audit("acp agents, changing");
+  fireEvent.change(dialog.getByRole("textbox", { name: "Command" }), { target: { value: "x" } });
+  fireEvent.keyDown(dialog.getByRole("textbox", { name: "Command" }), { key: "Escape" });
+  audit("acp agents, closing a changed form");
+  fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
   press("Cancel");
   press("Delete");
   audit("acp agents, deleting");

@@ -232,9 +232,9 @@ def _encode_hello(original: Any, module: Any) -> Any:
             return text
         try:
             former = former_ids()
-        except Exception:
-            # A config that cannot be read must not keep the host offline.
-            _logger.debug("former ACP agent ids unavailable", exc_info=True)
+        except Exception as exc:  # noqa: BLE001 - logged by type only
+            # A config that cannot be read must not keep the host offline. Its error can quote it.
+            _logger.debug("former ACP agent ids unavailable (%s)", type(exc).__name__)
             return text
         return json.dumps({**json.loads(text), FORMER_IDS: former}) if former else text
 

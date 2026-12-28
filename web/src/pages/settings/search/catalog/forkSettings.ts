@@ -436,9 +436,13 @@ export const ACP_AGENTS_ENTRY = settingsEntry({
     cancel: "Cancel",
     save: "Save",
     confirmDelete: "Delete agent",
+    keepEditing: "Keep editing",
+    discard: "Discard changes",
   },
   presence: {
     add: { overlay: "manage" },
+    keepEditing: { overlay: "manage", states: ["closing a changed form"] },
+    discard: { overlay: "manage", states: ["closing a changed form"] },
     name: ACP_FORM,
     command: ACP_FORM,
     model: ACP_FORM,
