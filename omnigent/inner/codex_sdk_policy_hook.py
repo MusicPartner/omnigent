@@ -18,6 +18,7 @@ apply on every platform. Shell calls are named ``PowerShell`` on Windows.
 from __future__ import annotations
 
 import argparse
+import ast
 import asyncio
 import contextlib
 import functools
@@ -302,20 +303,26 @@ def _unchecked_tools(detail: str, config_errors: str = "") -> RuntimeError:
     )
 
 
-def codex_config_errors(listed: dict[str, Any]) -> str:
-    """Why Codex could not load its configuration, from a ``hooks/list`` answer.
+def _without_quotes(text: str) -> str:
+    """*text* of Codex without the lines and values of a file it repeats: they can be secrets.
 
-    Codex then lists no hook at all and runs on its defaults. Its messages repeat lines and values
-    of the file, which can be secrets; the file, the position and the reason stay.
+    The file, the position and the reason stay.
     """
     from omnigent.harnesses.diagnostics import sanitize_diagnostic_text
 
+    return sanitize_diagnostic_text(_QUOTED_VALUE.sub(r"\1", _QUOTED_LINES.sub(": ", text)))
+
+
+def codex_config_errors(listed: dict[str, Any]) -> str:
+    """Why Codex could not load its configuration, from a ``hooks/list`` answer.
+
+    Codex then lists no hook at all and runs on its defaults.
+    """
     entries = (listed.get("result") or listed).get("data") or []
     messages = [
         str(error.get("message")) for entry in entries for error in entry.get("errors", [])
     ]
-    reasons = (_QUOTED_VALUE.sub(r"\1", _QUOTED_LINES.sub(": ", text)) for text in messages)
-    return sanitize_diagnostic_text("; ".join(dict.fromkeys(reasons)))
+    return "; ".join(dict.fromkeys(map(_without_quotes, messages)))
 
 
 async def trust_policy_hooks(request: CodexRequestFn, *, cwd: str) -> list[dict[str, Any]]:
@@ -450,6 +457,26 @@ def wrap_start_unchecked(module: Any, original: Callable[[Any], Any]) -> Callabl
             reader.add_done_callback(lambda _task: gate.close())
 
     return _start_unchecked
+
+
+def wrap_request(original: Callable[..., Any]) -> Callable[..., Any]:
+    """Filter the refusal of a new thread: without the check nothing read the configuration yet."""
+
+    @functools.wraps(original)
+    async def _request(self: Any, method: str, params: Any) -> Any:
+        try:
+            return await original(self, method, params)
+        except RuntimeError as refused:
+            try:
+                # The executor raises Codex's error object as text.
+                error = ast.literal_eval(str(refused)) if method == "thread/start" else None
+            except (ValueError, SyntaxError):
+                error = None
+            if not isinstance(error, dict) or "message" not in error:
+                raise
+        raise RuntimeError(str({**error, "message": _without_quotes(str(error["message"]))}))
+
+    return _request
 
 
 def wrap_prepare_codex_worker(original: Callable[..., Any]) -> Callable[..., Any]:

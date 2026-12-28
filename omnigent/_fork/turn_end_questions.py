@@ -80,7 +80,16 @@ def _end_the_check(
         end = _stream_end.get()
         if end is None:
             await original(**options)
-        elif not await _until(end, original(**options), _GRACE_S):
+            return
+        report = options.get("on_delivery_failure")
+
+        async def unless_ended(conversation_id: str) -> None:
+            # The report stops the turn, which has ended by itself and waits for this check.
+            if report is not None and not end.done():
+                await report(conversation_id)
+
+        options["on_delivery_failure"] = unless_ended
+        if not await _until(end, original(**options), _GRACE_S):
             _logger.info(
                 "Policy check %s ended without an answer: the harness that asked has ended",
                 options["evaluation_id"],
