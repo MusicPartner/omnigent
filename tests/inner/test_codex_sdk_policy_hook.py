@@ -11,8 +11,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 
+from omnigent._platform import IS_WINDOWS
 from omnigent.inner import codex_sdk_policy_hook as policy_hook
 from omnigent.inner.codex_executor import _CodexAppServerSession
 from omnigent.inner.codex_sdk_policy_hook import (
@@ -25,6 +27,8 @@ from omnigent.inner.codex_sdk_policy_hook import (
     trust_policy_hooks,
 )
 from omnigent.inner.codex_worker import CodexWorkerLaunch
+from omnigent.runner.proxy_mcp_manager import ProxyMcpManager
+from omnigent.runtime.harnesses._executor_adapter import _normalize_tool_schemas
 
 _FORCE_PUSH = {"command": "git push --force origin HEAD:main"}
 _REACHABLE_WORKER = SimpleNamespace(sandboxed=False, allow_network=True, close=lambda: None)
@@ -91,6 +95,39 @@ def test_omnigent_tools_are_not_evaluated_twice() -> None:
 
     assert output is None
     assert owner.calls == []
+
+
+async def test_only_tools_that_the_server_judges_are_left_to_it() -> None:
+    def runner_lists(_request: httpx.Request) -> httpx.Response:
+        tools = [{"name": name, "inputSchema": {}} for name in ("echo__say", "mcp__say")]
+        return httpx.Response(200, json={"result": {"tools": tools}})
+
+    transport = httpx.MockTransport(runner_lists)
+    async with httpx.AsyncClient(transport=transport, base_url="http://server") as client:
+        proxy = ProxyMcpManager("conv_1", client)
+        from_the_runner = (await proxy._schemas_at(None, budget_s=0)).schemas
+    from_the_caller = [
+        {"type": "function", "function": {"name": "caller__say"}},
+        {"type": "function", "name": "caller__both", "function": {"name": "caller__both"}},
+    ]
+    tools = _normalize_tool_schemas([*from_the_runner, *from_the_caller])
+    owner = _Owner("POLICY_ACTION_ALLOW")
+    gate = CodexPolicyGate(owner)
+
+    async def judged_by_the_hook() -> list[object]:
+        owner.calls.clear()
+        # ``mcp__say`` could also be a tool that Codex runs itself.
+        for name in ("echo__say", "mcp__say", "caller__say", "caller__both", "Bash"):
+            await gate.decide(_pre_tool_use(name, {}))
+        return [data["name"] for _phase, data in owner.calls]
+
+    run_turn = policy_hook.wrap_run_turn(lambda *_args: None)
+    run_turn(owner, [], tools, "")
+    shell = "PowerShell" if IS_WINDOWS else "Bash"
+    assert await judged_by_the_hook() == ["mcp__say", "caller__say", "caller__both", shell]
+    # A later turn without the server's tools leaves nothing to it.
+    run_turn(owner, [], [], "")
+    assert "echo__say" in await judged_by_the_hook()
 
 
 def test_a_users_mcp_server_named_omnigent_is_evaluated() -> None:
