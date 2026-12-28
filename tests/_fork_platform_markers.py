@@ -7961,3 +7961,23 @@ def _start_the_example_harness_on_windows(
         from omnigent.native import windows_harness_gate
 
         monkeypatch.setattr(windows_harness_gate, "IS_WINDOWS", False)
+
+
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    *_posix_only(
+        "tests/spaces/test_space_preview.py::",
+        "starts the preview with `python -I`, which ignores the UTF-8 mode that an agent's "
+        "shell inherits from the Windows host",
+        "test_a_setup_error_is_one_clear_message_with_exit_2",
+        "test_a_malformed_failure_rule_is_refused_before_any_browser_work",
+        "test_an_empty_render_matrix_is_refused_before_any_browser_work",
+    ),
+    *_posix_only(
+        "tests/harnesses/claude_native/test_claude_native_diagnostics_integration.py::",
+        "Claude's debug log is not captured on Windows",
+        "test_shared_and_cli_launch_arguments_opt_in_to_owned_debug_file[shared-true]",
+        "test_shared_and_cli_launch_arguments_opt_in_to_owned_debug_file[cli-true]",
+        "test_cli_launch_failure_drains_diagnostics_and_preserves_original_error",
+    ),
+)
