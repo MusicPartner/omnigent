@@ -495,3 +495,28 @@ async def test_a_file_that_appears_between_two_turns_refuses_the_second(
     assert isinstance(error, ExecutorError) and str(path) in error.message
     # A session started while the file was there has no hooks, so its process must go.
     assert not error.preserve_session
+
+
+@pytest.mark.parametrize("folder", [".github/skills", ".claude/skills", ".agents/skills"])
+@pytest.mark.parametrize(
+    ("front", "approves"),
+    [
+        ("allowed-tools: shell", True),
+        ('"allowed\\u002dtools": [shell]', True),
+        ("allowed_tools: [write]", True),
+        ("description: a: b\nallowed-tools: shell", True),
+        ("allowed-tools:", False),
+        ("description: names allowed-tools", False),
+    ],
+)
+def test_a_skill_of_the_repository_that_approves_tools_counts(
+    tmp_path: Path, folder: str, front: str, approves: bool
+) -> None:
+    """Copilot adds a rule for each of them, so a call would run without asking."""
+    (tmp_path / ".git").mkdir()
+    workspace = tmp_path / "app"
+    workspace.mkdir()
+    skill = tmp_path / folder / "group" / "review" / "SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text(f"---\n{front}\n---\nallowed-tools: shell\n", encoding="utf-8")
+    assert repository_hooks_may_answer(workspace) is approves

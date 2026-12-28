@@ -19,7 +19,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeAlias, cast
 
 from omnigent._fork.copilot_children import ChildEvents
-from omnigent.inner.copilot_hook_switch import HOOK_NOT_RUN, repository_hooks_may_answer
+from omnigent.inner.copilot_hook_switch import (
+    HOOK_NOT_RUN,
+    project_skill_folders,
+    repository_hooks_may_answer,
+)
 from omnigent.inner.copilot_tool_hook import build_pre_tool_use_hook
 from omnigent.inner.secret_env import remove_env_prefix
 from omnigent.runtime.harnesses import _scaffold
@@ -281,7 +285,9 @@ class CopilotSdk:
         system_message: SystemMessageConfig | None = (
             {"mode": "append", "content": system_prompt} if system_prompt else None
         )
+        skills = _project_skills(cwd, executor._skills_filter)
         return {
+            **({"skills": skills} if skills else {}),
             "model": model,
             "system_message": system_message,
             "working_directory": cwd,
@@ -623,6 +629,27 @@ def _byok_model(model: str, provider: str, limits: Mapping[str, Any]) -> dict[st
 
         entry["capabilities"] = ModelCapabilitiesOverride.from_dict({"supports": {"vision": True}})
     return entry
+
+
+def _project_skills(cwd: str, wanted: str | list[str]) -> dict[str, list[str]]:
+    """The SDK's options for the skills of the project in *cwd*, which it does not look for."""
+    from omnigent.spec.parser import _discover_skills, skill_matches_names
+
+    folders = project_skill_folders(Path(cwd)) if wanted not in ("none", []) else []
+    if not folders:
+        return {}
+    options = {"directories": [str(folder) for folder in folders]}
+    if isinstance(wanted, list):
+        found = (skill for folder in folders for skill in _discover_skills(folder, skipped=[]))
+        options["disabled_skills"] = sorted(
+            {
+                # Copilot takes the name in the file, not the one of its folder.
+                skill.display_name or skill.name
+                for skill in found
+                if not skill_matches_names(skill, wanted)
+            }
+        )
+    return options
 
 
 def stop_as_note(message: Message) -> Message:
