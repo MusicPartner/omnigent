@@ -8,7 +8,6 @@ import subprocess
 from dataclasses import dataclass
 from importlib import import_module
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -16,6 +15,7 @@ import pytest
 from omnigent._fork import patches
 from omnigent._fork.mux_proxies import _ATTACH_CHECKS, MUX_PROXIED_MODULES, MUX_SHUTIL_MODULES
 from omnigent.native import mux as native_mux
+from omnigent.native import windows_mux_shim
 from omnigent.terminals.psmux import PSMUX_OWNER_FILENAME
 
 _PSMUX = "/opt/bin/psmux"
@@ -122,37 +122,112 @@ def test_subprocess_proxy_leaves_a_command_string_alone(
 _ATTACH = ("tmux", "-S", "C:/private/tmux.sock", "attach", "-t", "main")
 
 
-@pytest.mark.parametrize("ends", ["detached", "server-gone"])
-def test_a_console_attach_ends_by_detaching(monkeypatch: pytest.MonkeyPatch, ends: str) -> None:
-    """A killed psmux client leaves the console raw, on its alternate screen."""
+class _Client:
+    """A psmux client that runs until something ends it."""
+
+    pid = 7
+
+    def __init__(self) -> None:
+        self.gone = asyncio.Event()
+        self.calls: list[str] = []
+
+    def terminate(self) -> None:
+        self.calls.append("terminate")
+        self.gone.set()
+
+    def kill(self) -> None:
+        self.calls.append("kill")
+        self.gone.set()
+
+    async def wait(self) -> int:
+        await self.gone.wait()
+        return 0
+
+
+@pytest.mark.parametrize(
+    ("ends", "server_gone", "stopped"),
+    [
+        ("exits", False, []),
+        ("cancelled", False, []),
+        ("cancelled", True, ["terminate"]),
+        ("terminate", False, []),
+        ("terminate", True, ["terminate"]),
+        ("kill", False, []),
+        ("kill", True, ["kill"]),
+    ],
+)
+def test_a_console_attach_puts_the_console_back(
+    monkeypatch: pytest.MonkeyPatch, ends: str, server_gone: bool, stopped: list[str]
+) -> None:
+    """The client is asked to detach, and stopped only when that fails."""
     monkeypatch.setattr(native_mux, "_HOST_MUX_IS_WINDOWS", True)
     monkeypatch.setattr(native_mux, "psmux_on_path", lambda: _PSMUX)
-    killed: list[bool] = []
+    console: dict[str, int | None] = {"CONIN$": 503, "CONOUT$": 3}
+
+    def mode(name: str, new: int | None = None) -> int | None:
+        if new is not None:
+            console[name] = new
+        return console[name]
+
+    monkeypatch.setattr(windows_mux_shim, "_console_mode", mode)
     started: list[Any] = []
-
-    async def start(*args: Any, **options: Any) -> Any:
-        started.append((args, options))
-        return SimpleNamespace(kill=lambda: killed.append(True))
-
     commands: list[list[str]] = []
-
-    def run(argv: list[str], **_options: Any) -> None:
-        commands.append(argv)
-        if ends == "server-gone":
-            raise subprocess.CalledProcessError(1, argv)
-
-    monkeypatch.setattr(asyncio, "create_subprocess_exec", start)
-    monkeypatch.setattr(subprocess, "run", run)
-    library = _proxied_module("omnigent.harnesses.claude_native.main").asyncio
     env = {"PATH": "x", "PSMUX_SESSION": "outer"}
-    process = asyncio.run(library.create_subprocess_exec(*_ATTACH, env=env))
-    process.kill()
 
+    async def attach() -> list[str]:
+        client = _Client()
+
+        async def start(*args: Any, **options: Any) -> Any:
+            started.append((args, options))
+            console.update({"CONIN$": 496, "CONOUT$": 7})
+            return client
+
+        def run(argv: list[str], **_options: Any) -> None:
+            commands.append(argv)
+            if server_gone:
+                raise subprocess.CalledProcessError(1, argv)
+            client.gone.set()
+
+        monkeypatch.setattr(asyncio, "create_subprocess_exec", start)
+        monkeypatch.setattr(subprocess, "run", run)
+        library = _proxied_module("omnigent.harnesses.claude_native.main").asyncio
+        process = await library.create_subprocess_exec(*_ATTACH, env=env)
+        assert process.pid == 7
+        if ends in ("terminate", "kill"):
+            getattr(process, ends)()
+            return client.calls
+        waiting = asyncio.create_task(process.wait())
+        await asyncio.sleep(0)
+        if ends == "exits":
+            client.gone.set()
+            assert await waiting == 0
+        else:
+            waiting.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await waiting
+        return client.calls
+
+    assert asyncio.run(attach()) == stopped
+    assert console == {"CONIN$": 503, "CONOUT$": 3}
     # A client that inherits the outer pane's session exits at once.
     assert started == [((_PSMUX, *_ATTACH[1:]), {"env": {"PATH": "x"}})]
     assert env["PSMUX_SESSION"] == "outer"
-    assert commands == [[_PSMUX, "-S", _ATTACH[2], "detach-client", "-s", "main"]]
-    assert killed == ([] if ends == "detached" else [True])
+    detach = [_PSMUX, "-S", _ATTACH[2], "detach-client", "-s", "main"]
+    assert commands == ([] if ends == "exits" else [detach])
+
+
+def test_a_client_that_stays_after_its_detach_is_stopped(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(subprocess, "run", lambda *_a, **_k: None)
+
+    async def end() -> list[str]:
+        client = _Client()
+        process = windows_mux_shim._ConsoleAttach(client, _ATTACH, {})
+        process.terminate()
+        assert client.calls == []
+        process.kill()
+        return client.calls
+
+    assert asyncio.run(end()) == ["kill"]
 
 
 @dataclass(frozen=True)
