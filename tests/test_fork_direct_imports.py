@@ -164,7 +164,6 @@ _LEAF_LIMITS = {
     "spec/parser.py": 1,
     "spec/skill_sources.py": 1,
     "spec/validator.py": 1,
-    "stores/artifact_store/local.py": 1,
     "stores/credential_store/secret_cipher.py": 1,
     "terminals/program_status.py": 2,
 }

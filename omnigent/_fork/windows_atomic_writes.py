@@ -1,4 +1,4 @@
-"""Retry native-harness state replaces that another process briefly holds open on Windows."""
+"""Retry file replaces and reads that another process or thread blocks on Windows."""
 
 # ruff: noqa: ARG001
 
@@ -27,6 +27,8 @@ _ATOMIC_WRITERS = (
     ("omnigent.native.policy_allow_cache", "_write_state"),
     ("omnigent.native._native_post_delivery", "_rewrite_dead_letter_entries"),
     ("omnigent.config", "save_global_config"),
+    ("omnigent.stores.artifact_store.local", "LocalArtifactStore.put"),
+    ("omnigent.stores.artifact_store.local", "LocalArtifactStore.get"),
 )
 _FINGERPRINTS = {
     ("omnigent.config", "save_global_config"): "66d6880f8d7173d9",
@@ -41,6 +43,8 @@ _FINGERPRINTS = {
         "omnigent.native._native_post_delivery",
         "_rewrite_dead_letter_entries",
     ): "b615396dd015838c",
+    ("omnigent.stores.artifact_store.local", "LocalArtifactStore.put"): "ebf3ce7b2a3928df",
+    ("omnigent.stores.artifact_store.local", "LocalArtifactStore.get"): "95219891c9ceddd0",
 }
 
 for _module, _attr in _ATOMIC_WRITERS:
@@ -50,6 +54,6 @@ for _module, _attr in _ATOMIC_WRITERS:
             _attr,
             _retry_replace,
             _FINGERPRINTS[(_module, _attr)],
-            "retry the atomic state replace while another process holds the file open",
+            "retry the file replace or read while another process holds the file open",
         )
     )

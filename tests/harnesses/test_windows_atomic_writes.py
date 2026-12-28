@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 import json
+import operator
 from pathlib import Path
 
 import pytest
@@ -26,7 +27,7 @@ def windows_replace(monkeypatch: pytest.MonkeyPatch) -> list[float]:
 
 @pytest.mark.parametrize(("module_name", "attribute"), windows_atomic_writes._ATOMIC_WRITERS)
 def test_every_listed_writer_is_wrapped(module_name: str, attribute: str) -> None:
-    writer = getattr(importlib.import_module(module_name), attribute)
+    writer = operator.attrgetter(attribute)(importlib.import_module(module_name))
     assert hasattr(writer, patches._ORIGINAL_ATTR)
 
 
