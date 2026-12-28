@@ -1,9 +1,9 @@
 """Permission and execution modes of a Copilot CLI (ACP) session.
 
 A mode is selected when the ACP session starts and read back from the CLI, and a turn may
-not change it. Any mode but manual in agent mode also needs every tool call to reach
-Omnigent's policies, so such a session runs behind the gate of
-:mod:`omnigent.inner.acp_assisted`.
+not change it. Every session runs behind the gate of :mod:`omnigent.inner.acp_assisted`, for
+the policy plugin's prompt hook. Any mode but manual in agent mode also needs every tool call
+to reach Omnigent's policies, so such a session sends the gate each of them.
 """
 
 from __future__ import annotations
@@ -89,19 +89,19 @@ def spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
 def wrap_start(original: Callable) -> Callable:
     @functools.wraps(original)
     async def start(self: Any) -> None:
-        mode = selected(self)
-        if mode is None:
+        if selected(self) is not None:
+            if any(
+                arg.startswith(("--allow-all", "--yolo", "--allow-tool", "--assisted-approval"))
+                for arg in self._argv[1:]
+            ):
+                raise HookUnavailableError(
+                    "Copilot ACP permission mode conflicts with launch flags."
+                )
+            if applied(self) is not None:
+                await asyncio.to_thread(check_version, self._argv[0])
+        if not is_copilot_command(self._config.command):
             return await original(self)
-        if any(
-            arg.startswith(("--allow-all", "--yolo", "--allow-tool", "--assisted-approval"))
-            for arg in self._argv[1:]
-        ):
-            raise HookUnavailableError("Copilot ACP permission mode conflicts with launch flags.")
-        if applied(self) is None:
-            return await original(self)
-        await asyncio.to_thread(check_version, self._argv[0])
-        if not gated(self):
-            return await original(self)
+        # For every Copilot CLI: the policy plugin's prompt hook posts to the gate.
         return await acp_assisted.start_behind_gate(self, original)
 
     return start

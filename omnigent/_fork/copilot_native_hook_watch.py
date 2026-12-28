@@ -6,7 +6,9 @@ on no call reaches the hook, so the hook cannot notice it. The runner therefore 
 files itself. At the first sight of one it ends the terminal, which ends the background agents
 too. The next message starts Copilot again, or is refused while the file is still there.
 
-It does the same when another program changed the plugin that holds the hook.
+It does the same when another program changed the plugin that holds the hook, and when Copilot
+begins a turn without having called any hook: an organization can allow only its own. The same
+look at the recording serves Copilot ACP.
 """
 
 from __future__ import annotations
@@ -16,6 +18,7 @@ import os
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import TypeVar
 
@@ -25,6 +28,8 @@ _Value = TypeVar("_Value")
 # The runner writes it; whoever types a message, in another process, reads it.
 _LOST_FILE = "hooks-lost"
 _LOOK_S = 0.5
+# Until a hook has been called: a first tool call comes a second or more after its turn begins.
+_PROOF_S = 0.1
 # Copilot ignores a damaged file. One that names the switch, or that we cannot read, gets time
 # for its repair.
 _DAMAGED_S = 60.0
@@ -47,6 +52,9 @@ class _Watch:
     # The recording each process of Copilot writes, by the name of its lock file.
     locks: dict[str, Path] = field(default_factory=dict)
     known: dict[Path, tuple[tuple[int, int], object]] = field(default_factory=dict)
+    began: float = field(default_factory=time.time)
+    # How far each recording has been read for a turn.
+    read: dict[Path, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -83,6 +91,13 @@ def refusal(bridge_dir: Path) -> str | None:
         return None
 
 
+def _lose(bridge_dir: Path, why: str) -> str:
+    """Let no message into this launch any more; return what the person must do."""
+    reason = f"{why} Then send your message again: it starts GitHub Copilot again in this chat."
+    (bridge_dir / _LOST_FILE).write_text(reason, encoding="utf-8")
+    return reason
+
+
 def refuse(bridge_dir: Path, path: Path) -> str:
     """Let no message in while *path* switches the hook off; return what the person must do."""
     from omnigent.inner.copilot_hook_switch import hook_switch_reason
@@ -106,6 +121,7 @@ async def keep_policies(
     import asyncio
 
     from omnigent._fork.copilot_native_approvals import hooks_of
+    from omnigent.inner.copilot_hook_switch import HOOK_NOT_RUN
 
     watch, terminal = _watches.get(bridge_dir), _terminals.get(bridge_dir)
     if watch is None or terminal is None:
@@ -120,13 +136,22 @@ async def keep_policies(
                     reason = refuse(bridge_dir, path)
                 elif hooks is not None and await asyncio.to_thread(hooks.plugin_was_changed):
                     reason = _PLUGIN_CHANGED
+                elif hooks is not None and not hooks.ran:
+                    began = await asyncio.to_thread(_turn_began, watch, recording)
+                    # Asked again: a hook is called before its turn is recorded.
+                    if began and not hooks.ran:
+                        reason = _lose(bridge_dir, HOOK_NOT_RUN)
             if reason is not None:
                 await terminal.end()
                 await tell(f"GitHub Copilot was ended in this session. {reason}")
                 return
         except Exception:
             _logger.exception("copilot-native: could not watch the hooks of %s", bridge_dir)
-        await asyncio.sleep(_LOOK_S if reason is None else _RETRY_S)
+        hooks = hooks_of(bridge_dir)
+        unproven = hooks is not None and not hooks.ran
+        await asyncio.sleep(
+            _RETRY_S if reason else min(_PROOF_S, _LOOK_S) if unproven else _LOOK_S
+        )
 
 
 def _look(watch: _Watch, recording: Path) -> Path | None:
@@ -155,6 +180,26 @@ def _look(watch: _Watch, recording: Path) -> Path | None:
         ):
             return path
     return None
+
+
+def _turn_began(watch: _Watch, recording: Path) -> bool:
+    """Whether Copilot's main agent has begun a turn since this launch."""
+    from omnigent._fork.copilot_native_state import _read_bytes, _records
+
+    folders = (recording, *(lock.parent for lock in watch.locks.values()))
+    for log in {folder / "events.jsonl" for folder in folders}:
+        start = watch.read.get(log, 0)
+        try:
+            data = _read_bytes(log, start)
+        except OSError:
+            continue
+        watch.read[log] = start + data.rfind(b"\n") + 1
+        for _, record in _records(data):
+            if record.get("type") != "assistant.turn_start":
+                continue
+            if datetime.fromisoformat(record["timestamp"]).timestamp() >= watch.began:
+                return True
+    return False
 
 
 def _read_when_changed(

@@ -3,6 +3,7 @@
 import asyncio
 import json
 import sys
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -13,8 +14,10 @@ from omnigent._fork import patches
 from omnigent._fork.copilot_acp_effort import _Effort
 from omnigent.inner import acp_assisted as assisted
 from omnigent.inner import acp_copilot_policy_hook as hook
+from omnigent.inner import copilot_cli_agent
 from omnigent.inner import copilot_cli_modes as cli_modes
 from omnigent.inner.acp_executor import AcpAgentConfig, AcpExecutor
+from omnigent.inner.copilot_hook_switch import HOOK_NOT_RUN
 from omnigent.inner.executor import ExecutorError
 
 patches.install()
@@ -297,8 +300,11 @@ async def test_parallel_allow_all_cards_are_answered_independently() -> None:
 
 
 FAKE_COPILOT = r"""
-import json, sys
+import json, os, sys, urllib.request
+from datetime import datetime, timezone
 log = open(sys.argv[1], "a", encoding="utf-8")
+with open(sys.argv[1] + ".env", "w") as file:
+    file.write(os.environ.get("COPILOT_HOOK_ALLOW_LOCALHOST", ""))
 policy = "Manual Approval"
 MODE = "https://agentclientprotocol.com/protocol/session-modes#"
 LABELS = {"default": "Manual Approval", "assisted": "Assisted Permissions"}
@@ -344,6 +350,25 @@ for line in sys.stdin:
         sid, text = params["sessionId"], params["prompt"][0]["text"]
         log.write(json.dumps(text) + "\n")
         log.flush()
+        if text == "unhooked":
+            # As with allowManagedHooksOnly: no hook runs, the turn is recorded and a tool
+            # runs, of which the CLI says nothing yet.
+            folder = os.path.join(os.environ["COPILOT_HOME"], "session-state", sid)
+            os.makedirs(folder)
+            stamp = datetime.now(timezone.utc).isoformat()
+            with open(os.path.join(folder, "events.jsonl"), "w") as records:
+                for kind in ("user.message", "assistant.turn_start"):
+                    record = {"id": kind, "type": kind, "data": {}, "timestamp": stamp}
+                    records.write(json.dumps(record) + chr(10))
+            continue
+        # The CLI runs the plugin's prompt hook before it asks the model, not for a command.
+        if "--plugin-dir" in sys.argv and not text.startswith("/"):
+            folder = sys.argv[sys.argv.index("--plugin-dir") + 1]
+            with open(os.path.join(folder, "hooks.json")) as file:
+                [hook] = json.load(file)["hooks"]["userPromptSubmitted"]
+            post = urllib.request.Request(hook["url"], b"{}", hook["headers"])
+            direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            direct.open(post, timeout=30).read()
         if text == "/permissions show":
             chunk(sid, "Permission policy: " + policy + " for this session.")
         elif text.startswith("/permissions "):
@@ -422,6 +447,34 @@ def sent(prompts: Path) -> list[str]:
 async def turn(ex: AcpExecutor, text: object, system: str = "") -> list:
     messages = [{"role": "user", "content": text}]
     return [event async for event in ex.run_turn(messages, [], system)]
+
+
+async def test_the_started_cli_may_send_its_hooks_to_this_machine(
+    copilot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without the variable Copilot refuses an HTTP hook to 127.0.0.1, so no turn would pass."""
+    monkeypatch.setattr(hook, "opted_in", lambda _environ=None: True)
+    name = "COPILOT_HOOK_ALLOW_LOCALHOST"
+    monkeypatch.setenv(name, "0")
+    ex, prompts = copilot()
+    # The agent's own value, in another spelling.
+    ex._config = replace(ex._config, env_passthrough=(name.lower(),))
+    events = await turn(ex, "hello")
+    assert type(events[-1]).__name__ == "TurnComplete"
+    assert Path(f"{prompts}.env").read_text(encoding="utf-8") == "1"
+    assert [key for key in ex._build_spawn_env() if key.upper() == name] == [name]
+
+
+async def test_a_tool_the_cli_runs_without_hooks_does_not_go_on(
+    copilot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The real executor reads the recording of its session and ends the CLI."""
+    monkeypatch.setattr(hook, "opted_in", lambda _environ=None: True)
+    monkeypatch.setattr(copilot_cli_agent, "is_copilot_command", lambda _command: True)
+    ex, _prompts = copilot()
+    [error] = await asyncio.wait_for(turn(ex, "unhooked"), 30)
+    assert isinstance(error, ExecutorError) and error.message == HOOK_NOT_RUN
+    assert ex._proc is None or await asyncio.wait_for(ex._proc.wait(), 10) is not None
 
 
 @pytest.mark.parametrize(
@@ -665,10 +718,13 @@ async def test_a_person_decides_where_a_repository_hook_could_approve_a_gated_ca
     ex._policy_evaluator = AsyncMock(return_value=SimpleNamespace(action="POLICY_ACTION_ALLOW"))
     ex._elicitation_handler = AsyncMock(return_value=True)
     ex._send = AsyncMock()
-    ex._copilot_gate = SimpleNamespace(environment=lambda: {hook.GATE_PORT_ENV: "1"})
+    ex._copilot_gate = SimpleNamespace(
+        environment=lambda: {hook.GATE_PORT_ENV: "1"}, prompt_hook=lambda _timeout: None
+    )
     asks = answers and mode != "allow-all"
     env = ex._build_spawn_env()
     assert env[hook.ASK_ALL_ENV] == "1" and (hook.GATE_PORT_ENV in env) is not asks
+    hook.note_prompt_hook(ex)  # the prompt hook runs before any request
     if asks or mode == "assisted":
         call = {**COMMAND, "title": f"bash: {hook.HOOK_REASON}"}
         options = [
@@ -739,7 +795,7 @@ async def test_a_spec_mode_without_enrolment_does_nothing(
     ex, prompts = copilot(mode)
     events = await turn(ex, "hello")
     assert type(events[-1]).__name__ == "TurnComplete"
-    assert sent(prompts) == ["hello"] and not hasattr(ex, "_copilot_gate")
+    assert sent(prompts) == ["hello"] and not getattr(ex, hook._GATED_ATTR)
 
 
 async def test_a_spec_manual_session_keeps_its_old_checks(

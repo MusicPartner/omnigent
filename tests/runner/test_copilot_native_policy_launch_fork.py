@@ -13,6 +13,7 @@ import httpx
 import pytest
 
 from omnigent._fork import copilot_native_hook_watch
+from omnigent._fork.copilot_native_approvals import hooks_of
 from omnigent._fork.copilot_native_open_calls import no_question_can_come
 from omnigent.errors import OmnigentError
 from omnigent.harnesses.claude_native import bridge as relay_bridge
@@ -170,6 +171,16 @@ async def test_a_new_start_keeps_the_address_and_login_of_the_hooks(launch: _Lau
     before = hooks_file.read_text(encoding="utf-8")
     await launch()
     assert hooks_file.read_text(encoding="utf-8") == before
+
+
+async def test_each_new_terminal_has_to_show_its_hooks_again(launch: _Launch) -> None:
+    """The organization's setting can change between two starts of Copilot."""
+    await launch()
+    session = hooks_of(bridge.bridge_dir_for_session_id(_SESSION_ID))
+    assert session is not None
+    session.ran = True
+    await launch()
+    assert not session.ran
 
 
 async def test_a_session_without_a_relay_is_refused(launch: _Launch) -> None:

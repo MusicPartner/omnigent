@@ -39,6 +39,15 @@ _OUR_OLD_HOOK_FILES = frozenset(
         "645591ab0f4950f272ae03dc7147336c5e53854749a32c9316ae1584feadcf9e",
     }
 )
+#: Why a session is stopped when its policy hook never ran. The setting of an organization that
+#: does this takes no exception: only hooks the organization installs itself still run.
+HOOK_NOT_RUN = (
+    "GitHub Copilot did not run Omnigent's policy hook, so its tool calls would skip the "
+    "policies, and Omnigent stopped it. An organization setting that allows only its own hooks "
+    "(allowManagedHooksOnly) does this: ask your GitHub Copilot administrator to turn it off."
+)
+# Without it Copilot refuses a hook that calls this machine over plain HTTP, and goes on.
+ALLOW_LOOPBACK_HOOKS_ENV = "COPILOT_HOOK_ALLOW_LOCALHOST"
 # Without a closing line the whole file counts as front matter.
 _FRONT_MATTER = re.compile(r"\A\s*---[ \t]*\n(.*?)(?:^---$|\Z)", re.DOTALL | re.MULTILINE)
 _ESCAPE = re.compile(r"\\u([0-9a-f]{4})", re.IGNORECASE)

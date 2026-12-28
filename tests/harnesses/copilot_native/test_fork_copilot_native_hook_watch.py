@@ -11,6 +11,7 @@ import os
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -344,3 +345,83 @@ async def test_the_mirror_tells_the_person_and_fails_the_open_turn(
         assert (item.response_id, item.item_data["code"]) == (turn, "native_turn_error")
     else:
         assert statuses == []
+
+
+# An hour ahead: parametrized records are built before the launch they follow.
+def _record(kind: str, *, after_s: float = 3600.0, **more: object) -> str:
+    stamp = (datetime.now(UTC) + timedelta(seconds=after_s)).isoformat()
+    return json.dumps({"type": kind, "data": {}, "id": kind, "timestamp": stamp, **more}) + "\n"
+
+
+@pytest.fixture
+def hooks(monkeypatch: pytest.MonkeyPatch) -> CopilotHooks:
+    """What answers the hooks of a launch of which Copilot has called none yet."""
+    hooks = CopilotHooks(*(SimpleNamespace(),) * 3, "s1")  # type: ignore[arg-type]
+    monkeypatch.setattr(copilot_native_approvals, "hooks_of", lambda _: hooks)
+    return hooks
+
+
+async def test_a_turn_that_no_hook_saw_ends_the_terminal(
+    tmp_path: Path, bridge_dir: Path, terminal: _Terminal, hooks: CopilotHooks
+) -> None:
+    """The organization lets only its own hooks run, so no call would reach the policies."""
+    log = _recording(bridge_dir.parent, "first") / "events.jsonl"
+    async with _watching(bridge_dir) as told:
+        log.write_text(_record("user.message") + _record("assistant.turn_start"), "utf-8")
+        await _until(lambda: told)
+        assert terminal.ended == 1
+        assert copilot_hook_switch.HOOK_NOT_RUN in told[0]
+        assert "allowManagedHooksOnly" in told[0] and "administrator" in told[0]
+        with pytest.raises(RuntimeError, match=r"not sent: .*allowManagedHooksOnly"):
+            bridge.inject_user_message(bridge_dir, content="go on")
+        await _stays(lambda: (terminal.ended, len(told)) == (1, 1))
+
+
+async def test_a_turn_after_a_hook_changes_nothing(
+    bridge_dir: Path, terminal: _Terminal, hooks: CopilotHooks
+) -> None:
+    log = _recording(bridge_dir.parent, "first") / "events.jsonl"
+    hooks.ran = True
+    async with _watching(bridge_dir) as told:
+        # Copilot calls the prompt hook for a turn that /every starts too.
+        message = _record("user.message", data={"source": "schedule-3"})
+        log.write_text(message + _record("assistant.turn_start"), "utf-8")
+        await _stays(lambda: not told and terminal.running)
+
+
+@pytest.mark.parametrize(
+    "records",
+    [
+        # However long Copilot takes to start, without a turn nothing can be told.
+        [],
+        [_record("session.start"), _record("user.message")],
+        # A resumed recording holds the turns of earlier launches.
+        [_record("assistant.turn_start", after_s=-3600)],
+        # A sub-agent works only after a turn of the main agent.
+        [_record("assistant.turn_start", agentId="a1")],
+        [_record("assistant.turn_start").rstrip()],
+    ],
+)
+async def test_without_a_new_turn_the_hook_is_not_missed(
+    bridge_dir: Path, terminal: _Terminal, hooks: CopilotHooks, records: list[str]
+) -> None:
+    log = _recording(bridge_dir.parent, "first") / "events.jsonl"
+    log.write_text("".join(records), "utf-8")
+    async with _watching(bridge_dir) as told:
+        await _stays(lambda: not told and terminal.running)
+
+
+async def test_a_turn_in_the_recording_copilot_changed_to_counts(
+    tmp_path: Path, bridge_dir: Path, terminal: _Terminal, hooks: CopilotHooks
+) -> None:
+    """/clear before the first message starts another recording."""
+    first = _recording(bridge_dir.parent, "first")
+    (first / "inuse.1.lock").write_text("", "utf-8")
+    async with _watching(bridge_dir) as told:
+        await _stays(lambda: not told, 0.05)
+        second = _recording(bridge_dir.parent, "second")
+        (second / "inuse.1.lock").write_text("", "utf-8")
+        (first / "inuse.1.lock").unlink()
+        (second / "events.jsonl").write_text(_record("assistant.turn_start"), "utf-8")
+        await _until(lambda: told)
+    assert terminal.ended == 1

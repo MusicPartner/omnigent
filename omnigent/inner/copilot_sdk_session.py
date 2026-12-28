@@ -9,6 +9,7 @@ policy hook. The runtime approves some calls itself, so those reach the hook onl
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import os
 import time
@@ -18,7 +19,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeAlias, cast
 
 from omnigent._fork.copilot_children import ChildEvents
-from omnigent.inner.copilot_hook_switch import repository_hooks_may_answer
+from omnigent.inner.copilot_hook_switch import HOOK_NOT_RUN, repository_hooks_may_answer
 from omnigent.inner.copilot_tool_hook import build_pre_tool_use_hook
 from omnigent.inner.secret_env import remove_env_prefix
 from omnigent.runtime.harnesses import _scaffold
@@ -55,6 +56,7 @@ _SEND_TIMEOUT_MARGIN_S = 600.0
 _NO_CEILING_S = 7 * 24 * 3600.0
 
 _BYOK_PROVIDER_NAME = "omnigent"
+_ABORT_S = 2.0
 
 _STOPPED_REQUEST_NOTE = (
     "the user stopped this request before it was finished and no longer wants it."
@@ -83,6 +85,9 @@ class CopilotSdk:
         # Whether a person or Copilot's review approves this session's calls; set with the
         # session's options.
         self.reviews_calls = False
+        # Whether the runtime has called the prompt hook, and whether a turn began without it.
+        self._hooks_run = False
+        self.hooks_missing = False
         self._repository_may_answer = False
         self._port = tool_event_port(executor)
         self._bridged_tool_names: frozenset[str] = frozenset()
@@ -92,6 +97,10 @@ class CopilotSdk:
             self._port.evaluated,
             self.repository_may_answer,
         )
+
+    async def prompt_hook(self, _hook_input: Any, _invocation: Any) -> None:  # type: ignore[explicit-any]
+        """Note that hooks run: the runtime waits for this one before it asks the model."""
+        self._hooks_run = True
 
     async def repository_may_answer(self) -> bool:
         """Whether a repository's hook could approve a call that needs a person or a review.
@@ -109,6 +118,7 @@ class CopilotSdk:
         """Forget the stop or refusal of an earlier turn, so this turn's failure is logged."""
         state.user_stopped = False
         self.approval_refused = False
+        self.hooks_missing = False
 
     def session_model(self, requested: str | None) -> str | None:
         """The model id the session's route takes for *requested*."""
@@ -218,6 +228,7 @@ class CopilotSdk:
                 session_options = _with_byok_provider(session_options, provider, model)
             if executor._managed_provider is not None:
                 _qualify_sub_agent_models(session_options, self.session_model)
+            self._hooks_run = False
             session = await client.create_session(**session_options)
             await verify_session_modes(executor, session)
             if state.closed:
@@ -288,7 +299,12 @@ class CopilotSdk:
                     self.on_elicitation_request if executor._form_elicitation_handler else None
                 ),
             },
-            "hooks": {"handlers": {"on_pre_tool_use": self.pre_tool_use_hook}},
+            "hooks": {
+                "handlers": {
+                    "on_pre_tool_use": self.pre_tool_use_hook,
+                    "on_user_prompt_submitted": self.prompt_hook,
+                }
+            },
             "inference": {"reasoning_effort": reasoning_effort or None},
         }
 
@@ -305,18 +321,46 @@ class CopilotSdk:
         await self._executor._close_state(state)
         return False
 
-    def send(
+    async def send(
         self,
         session: Any,  # type: ignore[explicit-any]
         prompt: str,
         attachments: list[Attachment],
-    ) -> Awaitable[object]:
-        """Send *prompt*, bounded only by the runtime's absolute turn ceiling."""
+    ) -> object:
+        """Send *prompt*, bounded only by the runtime's absolute turn ceiling.
+
+        A session's first turn is aborted when it begins without the prompt hook: an
+        organization that allows only its own hooks would let tool calls skip the policies.
+        """
         ceiling_s = _scaffold._TURN_ABSOLUTE_TIMEOUT_S
         timeout_s = (ceiling_s if ceiling_s > 0 else _NO_CEILING_S) + _SEND_TIMEOUT_MARGIN_S
+        options: dict[str, Any] = {"timeout": timeout_s}  # type: ignore[explicit-any]
         if attachments:
-            return session.send_and_wait(prompt, attachments=attachments, timeout=timeout_s)
-        return session.send_and_wait(prompt, timeout=timeout_s)
+            options["attachments"] = attachments
+        if self._hooks_run:
+            return await session.send_and_wait(prompt, **options)
+        missing = asyncio.Event()
+
+        def watch(event: Any) -> None:  # type: ignore[explicit-any]
+            began = str(getattr(event, "type", "")).endswith("ASSISTANT_TURN_START")
+            if began and not self._hooks_run:
+                missing.set()
+
+        unsubscribe = session.on(watch)
+        sending = asyncio.ensure_future(session.send_and_wait(prompt, **options))
+        stopping = asyncio.ensure_future(missing.wait())
+        try:
+            await asyncio.wait({sending, stopping}, return_when=asyncio.FIRST_COMPLETED)
+            if not missing.is_set():
+                return sending.result()
+            self.hooks_missing = True
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(session.abort(), timeout=_ABORT_S)
+            raise RuntimeError(HOOK_NOT_RUN)
+        finally:
+            unsubscribe()
+            sending.cancel()
+            stopping.cancel()
 
     def child_events(self) -> ChildEvents:
         """A tracker for the sub-agents of one turn."""

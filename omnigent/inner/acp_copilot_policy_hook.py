@@ -36,6 +36,12 @@ turn with an error, which drops the process so the next turn respawns it with a 
 A repository's settings can switch the hook off, and its agent files can bring hooks that
 run after it. A session that relies on it is refused there, at launch and with the same checks
 as the plugin (see :mod:`omnigent.inner.copilot_hook_switch`).
+
+An organization can also allow only its own hooks, which skips this plugin without a sign. So
+its prompt hook, which the CLI waits for before it asks the model, is a request to the session's
+gate. The CLI runs some tools without waiting for us, so its recording is watched during a turn:
+a turn there, or a tool call, before that hook ends the CLI, and no request is approved.
+Such a setting that arrives in a running session after a hook has run is not noticed.
 """
 
 from __future__ import annotations
@@ -51,10 +57,13 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from omnigent.inner import _proc
 from omnigent.inner import acp_policy_server_setting as server_setting
 from omnigent.inner.copilot_cli_agent import drives_copilot_cli as drives_copilot_cli
 from omnigent.inner.copilot_cli_agent import is_copilot_command
 from omnigent.inner.copilot_hook_switch import (
+    ALLOW_LOOPBACK_HOOKS_ENV,
+    HOOK_NOT_RUN,
     all_hooks_are_off,
     hook_switch_file,
     hook_switch_reason,
@@ -64,6 +73,7 @@ from omnigent.inner.datamodel import OSEnvSpec
 from omnigent.inner.executor import (
     ExecutorError,
     ExecutorEvent,
+    ReasoningChunk,
     ToolCallComplete,
     ToolCallRequest,
 )
@@ -90,6 +100,12 @@ GATE_PORT_ENV = "OMNIGENT_ACP_POLICY_GATE_PORT"
 _PLUGIN_ATTR = "_omnigent_policy_plugin"
 # Executor attribute: whether that spawn sends every call to its gate.
 _GATED_ATTR = "_omnigent_policy_gated"
+# Executor attribute: whether that spawn's prompt hook has yet to run.
+_UNPROVEN_ATTR = "_omnigent_policy_unproven"
+# The files of each plugin this process wrote, by its folder.
+_written: dict[Path, dict[str, str]] = {}
+# How often the recording is looked at until then: a tool takes longer than a second to start.
+_PROOF_S = 0.1
 # Executor attribute: whether that spawn, though gated, asks a person.
 _ASKS_PERSON_ATTR = "_omnigent_policy_asks_person"
 HOOK_REASON = "omnigent policy check"
@@ -124,7 +140,6 @@ _HOOK = {
     ),
     "timeoutSec": _HOOK_WAIT_SECONDS,
 }
-_HOOKS_FILE = json.dumps({"version": 1, "hooks": {"preToolUse": [_HOOK]}}, indent=2)
 
 
 class HookUnavailableError(RuntimeError):
@@ -137,20 +152,27 @@ def opted_in(environ: Mapping[str, str] | None = None) -> bool:
     return server_setting.resolve(host_flag_on, environ)
 
 
-def _plugin_files(folder: Path) -> dict[str, str]:
+def _plugin_files(folder: Path, prompt_hook: _Params | None = None) -> dict[str, str]:
     """The content of the plugin in *folder*, named after that folder's random name."""
     # The CLI accepts letters, digits, hyphens and dots.
     name = folder.name.replace("_", "0")
     manifest = {"name": name, "version": "1.0.0", "hooks": "hooks.json"}
-    return {"plugin.json": json.dumps(manifest), "hooks.json": _HOOKS_FILE}
+    hooks = {"preToolUse": [_HOOK]}
+    if prompt_hook:
+        hooks["userPromptSubmitted"] = [prompt_hook]
+    return {
+        "plugin.json": json.dumps(manifest),
+        "hooks.json": json.dumps({"version": 1, "hooks": hooks}, indent=2),
+    }
 
 
-def _write_plugin() -> tempfile.TemporaryDirectory[str]:
+def _write_plugin(prompt_hook: _Params | None = None) -> tempfile.TemporaryDirectory[str]:
     try:
         plugin = tempfile.TemporaryDirectory(
             prefix="omnigent-copilot-policy-", ignore_cleanup_errors=True
         )
-        for name, content in _plugin_files(Path(plugin.name)).items():
+        files = _written[Path(plugin.name)] = _plugin_files(Path(plugin.name), prompt_hook)
+        for name, content in files.items():
             Path(plugin.name, name).write_text(content, encoding="utf-8")
     except OSError as exc:
         raise HookUnavailableError(
@@ -165,7 +187,9 @@ def drop_plugin(executor: Any) -> None:
     """Delete the plugin of *executor*'s last spawn."""
     plugin = getattr(executor, _PLUGIN_ATTR, None)
     setattr(executor, _PLUGIN_ATTR, None)
+    setattr(executor, _UNPROVEN_ATTR, False)
     if plugin is not None:
+        _written.pop(Path(plugin.name), None)
         plugin.cleanup()
 
 
@@ -174,7 +198,7 @@ _STOPPED = "Copilot ACP was stopped"
 
 def hook_tampering(plugin: Path) -> str | None:
     """Describe how a file of the *plugin* was removed or changed, or ``None`` if intact."""
-    for name, expected in _plugin_files(plugin).items():
+    for name, expected in (_written.get(plugin) or _plugin_files(plugin)).items():
         path = plugin / name
         try:
             content = path.read_text(encoding="utf-8")
@@ -263,8 +287,20 @@ def spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
                 and not all_hooks_are_off(Path(executor._cwd))
             )
         ):
-            env.update(_rely_on_hook(executor, gated))
+            added = _rely_on_hook(executor, gated)
+            # Ours count: Windows reads a name in any spelling.
+            for name in [name for name in env if name.upper() in added]:
+                del env[name]
+            env.update(added)
+            _keep_loopback_direct(env)
     return env_replacement(before, env)
+
+
+def _keep_loopback_direct(env: dict[str, str]) -> None:
+    """A proxy of *env* must not take the CLI's request to the gate, which is on this machine."""
+    if any(env.get(name) for name in ("HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy")):
+        listed = env.get("NO_PROXY") or env.get("no_proxy")
+        env["NO_PROXY"] = env["no_proxy"] = ",".join(filter(None, (listed, "127.0.0.1")))
 
 
 def _rely_on_hook(executor: Any, gated: bool) -> dict[str, str]:
@@ -287,8 +323,10 @@ def _rely_on_hook(executor: Any, gated: bool) -> dict[str, str]:
         and repository_hooks_may_answer(Path(executor._cwd))
     )
     setattr(executor, _ASKS_PERSON_ATTR, asks)
-    setattr(executor, _PLUGIN_ATTR, _write_plugin())
-    env = {ASK_ALL_ENV: "1"}
+    plugin = _write_plugin(executor._copilot_gate.prompt_hook(_HOOK_WAIT_SECONDS))
+    setattr(executor, _PLUGIN_ATTR, plugin)
+    setattr(executor, _UNPROVEN_ATTR, True)
+    env = {ASK_ALL_ENV: "1", ALLOW_LOOPBACK_HOOKS_ENV: "1"}
     if gated and not asks:
         env.update(executor._copilot_gate.environment())
         env["OMNIGENT_ACP_HOOK"] = str(Path(__file__).with_name("acp_assisted_hook.py"))
@@ -349,10 +387,45 @@ def _lost_hook(executor: Any) -> ExecutorError | None:
     return None
 
 
+def note_prompt_hook(executor: Any) -> None:
+    """The plugin's prompt hook ran, so the CLI runs the hooks of *executor*'s spawn."""
+    setattr(executor, _UNPROVEN_ATTR, False)
+
+
+def _never_ran(executor: Any) -> ExecutorError | None:
+    """Why *executor*'s CLI is stopped when no prompt hook of its plugin has run.
+
+    Ask only once the model has been asked: before that the CLI runs no prompt hook.
+    """
+    if not getattr(executor, _UNPROVEN_ATTR, False):
+        return None
+    logger.warning("copilot policy hook: no prompt hook ran")
+    return ExecutorError(message=HOOK_NOT_RUN, title=_STOPPED)
+
+
+async def _stop_unhooked(executor: Any, turn_began: Callable[[], bool]) -> ExecutorError:
+    """Kill *executor*'s CLI once its recording shows a turn that no prompt hook saw.
+
+    A tool that the CLI runs on its own is told only once it has started, if at all.
+    """
+    while True:
+        await asyncio.sleep(_PROOF_S)
+        if not getattr(executor, _UNPROVEN_ATTR, False) or not await asyncio.to_thread(turn_began):
+            continue
+        if error := _never_ran(executor):
+            _proc.kill_tree(executor._proc)
+            return error
+
+
 def wrap_run_turn(
     original: Callable[..., AsyncGenerator[ExecutorEvent, None]],
+    turn_began: Callable[[Any], Callable[[], bool] | None] | None = None,
 ) -> Callable[..., AsyncIterator[ExecutorEvent]]:
-    """End a Copilot turn with an error once its policy hook is gone, changed or switched off."""
+    """End a Copilot turn with an error once its policy hook is gone, changed or switched off.
+
+    :param turn_began: Gives for an executor a look at whether the CLI's recording shows a turn
+        that began after it was given, or ``None`` for an agent without such a recording.
+    """
 
     @functools.wraps(original)
     async def _run_turn(self: Any, *args: Any, **kwargs: Any) -> AsyncIterator[ExecutorEvent]:
@@ -364,15 +437,26 @@ def wrap_run_turn(
             yield error
             return
         turn = original(self, *args, **kwargs)
+        began = turn_began(self) if turn_began else None
+        watch = asyncio.create_task(_stop_unhooked(self, began)) if began else None
+        # What shows the model's work. A notice of the CLI, sent as message text, does not.
+        work = (ToolCallRequest, ToolCallComplete, ReasoningChunk)
         try:
             async for event in turn:
-                if isinstance(event, (ToolCallRequest, ToolCallComplete)):
-                    if error := await lost_hook(self):
-                        await self.interrupt_session("")
-                        yield error
-                        return
+                if watch and watch.done():  # it killed the CLI, whatever the turn says now
+                    yield watch.result()
+                    return
+                error = _never_ran(self) if isinstance(event, work) else None
+                if error is None and isinstance(event, (ToolCallRequest, ToolCallComplete)):
+                    error = await lost_hook(self)
+                if error:
+                    await self.interrupt_session("")
+                    yield error
+                    return
                 yield event
         finally:
+            if watch:
+                watch.cancel()
             await turn.aclose()
 
     return _run_turn
@@ -409,7 +493,7 @@ def wrap_decide_permission(
 
     @functools.wraps(original)
     async def _decide_permission(self: Any, params: _Params) -> _Decision:
-        if await lost_hook(self):
+        if await lost_hook(self) or _never_ran(self):
             return False, None
         plain, from_hook = strip_hook_reason(params)
         # Only this executor's own hook may skip the card; any other hook's request keeps it.

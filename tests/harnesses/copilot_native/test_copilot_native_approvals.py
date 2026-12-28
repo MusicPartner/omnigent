@@ -1381,3 +1381,15 @@ def test_the_relay_of_another_harness_has_no_copilot_hooks(
     for path in ("/hook/copilot/preToolUse", f"/v1/sessions/{_SESSION}/hooks/permission-request"):
         response = httpx.post(other._advertised_url + path, headers=headers, trust_env=False)
         assert response.status_code == 404
+
+
+def test_the_first_hook_shows_that_copilot_runs_them(
+    plugin: dict[str, dict[str, Any]], bridge_dir: Path
+) -> None:
+    """The prompt hook comes before the model is asked, so before any tool call."""
+    session = hooks_of(bridge_dir)
+    assert session is not None and not session.ran
+    assert _hook(plugin, "userPromptSubmitted", {"prompt": "hi"}) == {}
+    assert session.ran
+    session.launched(bridge_dir, None)
+    assert session.ran  # a terminal that already runs is kept, and so is what it showed
