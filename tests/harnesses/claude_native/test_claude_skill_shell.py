@@ -158,6 +158,10 @@ def test_an_older_claude_gets_the_setting_and_never_the_unknown_hook(
     assert ("PreSkillShellCommand" in after["hooks"]) is (covered_by == "hook")
     assert (after.pop("disableSkillShellExecution", False)) is (covered_by == "setting")
     after["hooks"].pop("PreSkillShellCommand", None)
+    calls = [hook for group in after["hooks"]["PreToolUse"] for hook in group["hooks"]]
+    blocking = [hook for hook in calls if hook.pop("onFailure", None) == "block"]
+    # Only the policy hook of a tool call blocks when it fails, never the one of a message.
+    assert ["evaluate-policy" in str(hook) for hook in blocking] == [True] * (covered_by == "hook")
     assert after == before
 
 

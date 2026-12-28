@@ -110,7 +110,10 @@ def _is_script(binary: str) -> bool:
 
 
 def cover_skill_commands(bridge_dir: Path, command: str) -> None:
-    """Add the hook, or the setting for an older *command*, to the session's settings file."""
+    """Add the hook, or the setting for an older *command*, to the session's settings file.
+
+    With the hook, a tool call whose own policy hook fails does not run either.
+    """
     from omnigent.harnesses.claude_native import bridge
 
     path = bridge_dir / bridge._INVOCATION_SETTINGS_FILE
@@ -131,6 +134,12 @@ def cover_skill_commands(bridge_dir: Path, command: str) -> None:
             "onFailure": "block",
         }
         settings["hooks"]["PreSkillShellCommand"] = [{"hooks": [hook]}]
+        # Claude Code runs a call whose hook crashed. A message stays open: its hook would
+        # lock the person out without a reason, and the calls that follow are still judged.
+        for group in settings["hooks"]["PreToolUse"]:
+            for entry in group["hooks"]:
+                if "evaluate-policy" in str(entry):
+                    entry["onFailure"] = "block"
     else:
         _logger.warning(
             "%s did not show in time that it is Claude Code %s or later: shell commands inside "
