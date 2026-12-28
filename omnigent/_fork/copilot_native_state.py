@@ -12,6 +12,7 @@ from __future__ import annotations
 import functools
 import json
 import secrets
+import time
 from collections import deque
 from collections.abc import Awaitable, Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
@@ -158,7 +159,7 @@ def _follow(
     if kind == "assistant.turn_start":
         # One turn has a start and an end record per model call.
         turn.answered = None
-        if not turn.response_id:
+        if not turn.response_id or turn.response_id in _given_up:
             turn.response_id = f"copilot:{uuid}"
             post = [module._TerminalStatus(uuid, "running", None, turn.response_id)]
     # Only a person's message has no source; autopilot's own continuation names one.
@@ -241,6 +242,9 @@ def _without_mark(action: _ForwardAction) -> _ForwardAction:
 
 # By recording, the turn a running mirror read last; empty when it has ended.
 _open_turns: dict[Path, str] = {}
+# By recording, when it last held the end of a turn; and the turns that ended without one.
+_ends: dict[Path, float] = {}
+_given_up: set[str] = set()
 _MIRROR_CATCHES_UP_S = 1.0
 
 
@@ -289,7 +293,9 @@ def wrap_read_new_forward_events(original: Callable[..., Any], module: Any) -> C
         post = [action for action in post if action.uuid not in seen]
         # A replaced turn can have the old one's size. Posting it can fail, so *before* wins.
         known[events_file] = {end: turn, offset: before} if post else {offset: before, end: turn}
-        _open_turns[events_file] = turn.response_id
+        if any(isinstance(a, module._TerminalStatus) and a.status != "running" for a in post):
+            _ends[events_file] = time.monotonic()
+        _open_turns[events_file] = "" if turn.response_id in _given_up else turn.response_id
         return post, end, text
 
     return read
@@ -406,6 +412,7 @@ def wrap_forward_copilot_events_to_session(
         import asyncio
 
         from omnigent._fork.copilot_native_hook_watch import keep_policies
+        from omnigent._fork.copilot_native_status import followed
 
         if not (bridge_dir / module._STATE_FILE).exists():
             state = await asyncio.to_thread(_posted_before, module, events_file)
@@ -418,7 +425,8 @@ def wrap_forward_copilot_events_to_session(
             )
         )
         try:
-            await original(bridge_dir=bridge_dir, events_file=events_file, **rest)
+            async with followed(module, rest, bridge_dir, events_file):
+                await original(bridge_dir=bridge_dir, events_file=events_file, **rest)
         finally:
             watch.cancel()
 
