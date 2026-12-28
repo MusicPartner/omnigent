@@ -122,7 +122,8 @@ def test_a_test_may_end_while_its_host_still_imports_the_pr_panel(tmp_path: Path
 @pytest.mark.parametrize(
     "target",
     sorted(
-        registry._CODEX_SESSION_HOME_TESTS
+        registry._AUTOMATION_CALL_TESTS
+        | registry._CODEX_SESSION_HOME_TESTS
         | registry._CODEX_SYMLINK_TESTS
         | registry._DATABRICKS_SDK_TESTS
         | registry._OFFLINE_PREWARM_TESTS

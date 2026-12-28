@@ -25,9 +25,45 @@ from omnigent.inner.acp_assisted import AssistedGate
 from omnigent.inner.acp_executor import AcpAgentConfig, AcpExecutor
 from omnigent.inner.codex_sdk_policy_hook import CodexPolicyGate
 from omnigent.inner.copilot_executor import CopilotExecutor
+from omnigent.inner.copilot_tool_hook import build_pre_tool_use_hook
+from omnigent.policies.builtins.safety import apply_patch_targets
+from omnigent.runtime.tool_events import EvaluatedToolCalls
 from omnigent.tools import builtins
 from omnigent.tools.base import Tool
 from tests.inner.test_copilot_executor import _install_fake_copilot, _user, _verdict
+
+
+@pytest.mark.parametrize("harness", ["sdk", "acp"])
+@pytest.mark.parametrize("file", ["notes.txt", "secret.txt"])
+async def test_a_patch_sent_as_text_reaches_the_policy_and_the_card(
+    monkeypatch: pytest.MonkeyPatch, harness: str, file: str
+) -> None:
+    """Copilot sends the patch itself, not named values. The terminal has its own test."""
+    patch = f"*** Begin Patch\n*** Update File: {file}\n@@\n-a\n+b\n*** End Patch"
+    carded: list[tuple[str, dict[str, Any]]] = []
+
+    async def evaluate(_phase: str, data: dict[str, Any]) -> Any:
+        denied = "secret.txt" in apply_patch_targets(data["arguments"])
+        return _verdict("POLICY_ACTION_DENY" if denied else "POLICY_ACTION_ASK", "")
+
+    async def review(name: str, arguments: dict[str, Any]) -> bool:
+        carded.append((name, arguments))
+        return True
+
+    owner: Any = types.SimpleNamespace(_policy_evaluator=evaluate, _elicitation_handler=review)
+    call = {"toolName": "apply_patch", "toolArgs": patch, "toolCallId": "t"}
+    if harness == "sdk":
+        hook = build_pre_tool_use_hook(lambda: evaluate, frozenset, EvaluatedToolCalls())
+        decision: Any = await guard_hook(owner, hook)(call, {})
+    else:
+        acp = AcpExecutor(AcpAgentConfig(command="copilot --acp", permission_mode="allow-all"))
+        acp._policy_evaluator, acp._elicitation_handler = evaluate, review
+        decision = await AssistedGate(acp).decide(call)
+
+    allowed = file == "notes.txt"
+    assert decision["permissionDecision"] == ("allow" if allowed else "deny")
+    assert carded == ([("apply_patch", {"input": patch})] if allowed else [])
+
 
 OWN = ("sys_os_shell", "sys_session_send", "load_skill")
 SERVERS = ("Omnigent", "omnigent", "sys", "sys_os")

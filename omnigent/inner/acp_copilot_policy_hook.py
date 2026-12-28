@@ -178,9 +178,9 @@ def _write_plugin(prompt_hook: _Params | None = None) -> tempfile.TemporaryDirec
             Path(plugin.name, name).write_text(content, encoding="utf-8")
     except OSError as exc:
         raise HookUnavailableError(
-            f"Cannot write the Copilot ACP policy hook ({exc}), so its tool calls would skip "
-            "Omnigent policies. Make the temporary folder writable, or turn off "
-            "acp_policy.all_tools."
+            "Copilot ACP was not started: Omnigent could not write the file that lets policies "
+            f"check its tool calls ({exc}). Make the temporary folder writable, then send your "
+            "message again."
         ) from exc
     return plugin
 

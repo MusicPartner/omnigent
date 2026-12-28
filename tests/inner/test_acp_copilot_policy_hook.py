@@ -355,8 +355,11 @@ def test_a_launch_that_cannot_have_the_hook_is_refused(
 ) -> None:
     ex = _opted_in_executor(monkeypatch, tmp_path)
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "missing"))
-    with pytest.raises(hook.HookUnavailableError, match=r"acp_policy\.all_tools"):
+    with pytest.raises(hook.HookUnavailableError) as raised:
         ex._build_spawn_env()
+    assert "Make the temporary folder writable" in str(raised.value)
+    # Other modes need the file too, so that setting is no way out.
+    assert "acp_policy.all_tools" not in str(raised.value)
     ex._policy_evaluator = None
     with pytest.raises(hook.HookUnavailableError, match="policy evaluator"):
         ex._build_spawn_env()

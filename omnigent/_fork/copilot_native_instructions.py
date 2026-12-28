@@ -81,8 +81,8 @@ def _contribution(request: LaunchRequest) -> LaunchContribution | None:
     if "," in folder:
         # Copilot splits the variable at every comma.
         raise RuntimeError(
-            "GitHub Copilot can't read the agent's instructions, because the path of the temp "
-            f"folder has a comma. Set {'TEMP' if IS_WINDOWS else 'TMPDIR'} to a folder without "
+            f"GitHub Copilot can't read the agent's instructions, because the path {folder} has "
+            f"a comma. Set {'OMNIGENT_DATA_DIR' if IS_WINDOWS else 'TMPDIR'} to a folder without "
             "one and restart the Omnigent host."
         )
     own = os.environ.get(_DIRS_ENV)

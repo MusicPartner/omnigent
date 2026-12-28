@@ -9,10 +9,10 @@ A call seen by both paths is evaluated once, so count-based policies stay exact.
 
 from __future__ import annotations
 
-import json
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from omnigent.native.native_policy_hook import decode_json_object_arguments
 from omnigent.runtime.tool_events import (
     EvaluatedToolCalls,
     PolicyToolCall,
@@ -57,7 +57,7 @@ _PolicyInput = tuple[str, dict[str, Any]]  # type: ignore[explicit-any]
 
 def hook_policy_input(tool_name: str, tool_args: object) -> _PolicyInput:
     """Map a ``preToolUse`` call to the policy input its permission request gets."""
-    arguments = _as_dict(tool_args)
+    arguments = tool_arguments(tool_args)
     lowered = tool_name.lower()
     if lowered in _SHELL_TOOLS:
         command = arguments.get("command", arguments.get("fullCommandText"))
@@ -125,13 +125,9 @@ def build_pre_tool_use_hook(
     return on_pre_tool_use
 
 
-def _as_dict(raw: object) -> dict[str, Any]:  # type: ignore[explicit-any]
-    if isinstance(raw, dict):
-        return dict(raw)
-    if isinstance(raw, str) and raw:
-        try:
-            parsed = json.loads(raw)
-        except ValueError:
-            return {}
-        return parsed if isinstance(parsed, dict) else {}
-    return {}
+def tool_arguments(raw: object) -> dict[str, Any]:  # type: ignore[explicit-any]
+    """The arguments of a call; ``apply_patch`` gets plain text, which policies and cards need."""
+    arguments = decode_json_object_arguments(raw)
+    if isinstance(arguments, dict):
+        return dict(arguments)
+    return {"input": arguments} if arguments else {}
