@@ -4,7 +4,6 @@ In a trusted folder ``"disableAllHooks": true`` in a repository's settings also 
 the hook that sends Copilot's tool calls to Omnigent policies. Hooks in an agent file run
 after that hook, so they can change a call that policies and a person already approved. A
 repository's other hooks run before it, but can approve a call that it leaves undecided.
-So can a skill of the repository: Copilot approves the tools that its file lists.
 The agent's shell can write the person's own settings and hooks too, so these count as well.
 """
 
@@ -56,9 +55,6 @@ ALLOW_LOOPBACK_HOOKS_ENV = "COPILOT_HOOK_ALLOW_LOCALHOST"
 _FRONT_MATTER = re.compile(r"\A\s*---[ \t]*\n(.*?)(?:^---$|\Z)", re.DOTALL | re.MULTILINE)
 _ESCAPE = re.compile(r"\\u([0-9a-f]{4})", re.IGNORECASE)
 _HOOKS_KEY = re.compile(r"""(?:^|[{,])\s*["']?hooks["']?\s*:""", re.IGNORECASE | re.MULTILINE)
-_ALLOWED_TOOLS_KEY = re.compile(
-    r"""(?:^|[{,])\s*["']?allowed[-_]?tools["']?\s*:""", re.IGNORECASE | re.MULTILINE
-)
 
 
 def hook_switch_file(workspace: Path) -> Path | None:
@@ -152,23 +148,13 @@ def repository_hooks_may_answer(workspace: Path) -> bool:
     """Whether the repository or the person's folder has hooks that could approve a tool call.
 
     A plugin or hook folder that the repository's settings name counts unread, as does a
-    damaged file. So does a skill of the repository that lists tools to approve. The person's
-    plugins and skills do not count: they installed them.
+    damaged file. The person's plugins do not count: they installed them.
     """
     return (
         any(_folder_may_answer(up / ".github/hooks") for up in _repository_folders(workspace))
         or any(_may_answer(path) for path in settings_files(workspace))
         or _person_hooks_may_answer()
         or any(_brings_hooks(path) for path in _agent_files(workspace))
-        or any(
-            _front_matter_has(path, "allowedtools", _ALLOWED_TOOLS_KEY)
-            for folder in project_skill_folders(workspace)
-            # The second one also finds a skill behind a link.
-            for path in (
-                *folder.rglob("SKILL.md", case_sensitive=False),
-                *folder.glob("*/SKILL.md", case_sensitive=False),
-            )
-        )
     )
 
 
@@ -225,11 +211,6 @@ def _agent_files(workspace: Path) -> Iterator[Path]:
 
 def _brings_hooks(path: Path) -> bool:
     """Whether the front matter of an agent file has hooks."""
-    return _front_matter_has(path, "hooks", _HOOKS_KEY)
-
-
-def _front_matter_has(path: Path, name: str, spelled: re.Pattern[str]) -> bool:
-    """Whether the front matter of *path* gives *name* a value; *spelled* finds it when damaged."""
     try:
         text = path.read_bytes().decode("utf-8-sig", errors="replace").replace("\r\n", "\n")
     except OSError:
@@ -241,9 +222,9 @@ def _front_matter_has(path: Path, name: str, spelled: re.Pattern[str]) -> bool:
         fields = yaml_load.load(front_matter[1])
     except (yaml.YAMLError, ValueError, RecursionError):
         # Often only a description with a colon, so a damaged file by itself does not count.
-        return spelled.search(front_matter[1]) is not None
+        return _HOOKS_KEY.search(front_matter[1]) is not None
     return isinstance(fields, dict) and any(
-        _plain(str(key)).replace("-", "") == name and value for key, value in fields.items()
+        _plain(str(key)) == "hooks" and value for key, value in fields.items()
     )
 
 
