@@ -1132,6 +1132,23 @@ register(
 )
 
 
+def _tell_unwatched_answer(original: Callable[..., Any], _module: object) -> Callable[..., Any]:
+    from omnigent.inner.unwatched_answer import wrap_ask_question
+
+    return wrap_ask_question(original)
+
+
+register(
+    Patch(
+        "omnigent.runtime.harnesses._executor_adapter",
+        "ExecutorAdapter._stable_ask_question_handler",
+        _tell_unwatched_answer,
+        "98aa31f2f9d9e0dc",
+        "an agent is told that nobody watches, not that a person dismissed its question",
+    )
+)
+
+
 def _bound_own_card(original: Callable[..., Any], _module: object) -> Callable[..., Any]:
     """End a terminal's own questions, which no policy asked, when nobody can answer them.
 

@@ -15,7 +15,7 @@ from omnigent.policies.builtins.tool_allowlist import TOOL_GROUPS, allow_only_to
     ("group", "tools"),
     [
         ("agent", "task read_agent write_agent stop_agent list_agents skill tool_search_tool"),
-        ("agent", "ask_user exit_plan_mode task_complete report_intent"),
+        ("agent", "ask_user ask_user_question exit_plan_mode task_complete report_intent"),
         ("agent", "sql fetch_copilot_cli_documentation send_inbox read_inbox"),
         ("files_and_shell", "bash read_bash write_bash stop_bash list_bash"),
         ("files_and_shell", "powershell read_powershell write_powershell"),

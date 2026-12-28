@@ -91,9 +91,10 @@ def copilot_listing_env() -> dict[str, str]:
     return env
 
 
-def _run_listing(executable: str, *args: str) -> object:
+def _run_listing(executable: str, *args: str, env: Mapping[str, str] | None = None) -> object:
     """Run ``copilot <args> --json`` and parse its stdout.
 
+    :param env: The command's environment; the host's own by default.
     :raises CopilotListingError: The command missed its deadline or could not start,
         failed, or printed no JSON.
     """
@@ -113,7 +114,7 @@ def _run_listing(executable: str, *args: str) -> object:
                 encoding="utf-8",
                 errors="replace",
                 cwd=empty_dir,
-                env=copilot_listing_env(),
+                env=dict(env) if env is not None else copilot_listing_env(),
             )
     except (OSError, subprocess.TimeoutExpired):
         raise CopilotListingError(
@@ -154,6 +155,23 @@ def copilot_mcp_servers(executable: str) -> list[ConfiguredMcpServer]:
         if summary is not None:
             out.append(ConfiguredMcpServer(summary, config))
     return out
+
+
+def session_mcp_servers(
+    executable: str, folder: Path, env: Mapping[str, str] | None = None
+) -> list[str]:
+    """The name of every MCP server that a session in *folder* gets from its configuration.
+
+    Copilot leaves out the servers of a folder that it does not trust.
+
+    :param env: What the session's CLI starts with; the host's own environment by default.
+    """
+    env = {**(env or copilot_listing_env()), **COPILOT_PRIVACY_ENV, "COPILOT_AUTO_UPDATE": "false"}
+    data = _run_listing(executable, "-C", str(folder), "mcp", "list", env=env)
+    servers = data.get("mcpServers") if isinstance(data, dict) else None
+    if not isinstance(servers, dict):
+        raise CopilotListingError("`copilot mcp list` returned unreadable output")
+    return list(servers)
 
 
 def copilot_skill_specs(executable: str, skills_filter: str | list[str]) -> list[SkillSpec]:

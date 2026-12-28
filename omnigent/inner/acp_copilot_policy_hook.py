@@ -69,6 +69,7 @@ from omnigent.inner.copilot_hook_switch import (
     hook_switch_reason,
     repository_hooks_may_answer,
 )
+from omnigent.inner.copilot_own_tools import note_spawn_env, own_tool
 from omnigent.inner.datamodel import OSEnvSpec
 from omnigent.inner.executor import (
     ExecutorError,
@@ -276,6 +277,7 @@ def spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
         env.setdefault("COPILOT_HOME", home)
     if not getattr(executor, "only_lists_models", False):
         drop_plugin(executor)
+        note_spawn_env(executor, None)
         gated = getattr(executor, _GATED_ATTR, False)
         if (
             gated
@@ -293,6 +295,7 @@ def spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
                 del env[name]
             env.update(added)
             _keep_loopback_direct(env)
+            note_spawn_env(executor, env)
     return env_replacement(before, env)
 
 
@@ -442,18 +445,25 @@ def wrap_run_turn(
         # What shows the model's work. A notice of the CLI, sent as message text, does not.
         work = (ToolCallRequest, ToolCallComplete, ReasoningChunk)
         try:
-            async for event in turn:
-                if watch and watch.done():  # it killed the CLI, whatever the turn says now
-                    yield watch.result()
-                    return
-                error = _never_ran(self) if isinstance(event, work) else None
-                if error is None and isinstance(event, (ToolCallRequest, ToolCallComplete)):
-                    error = await lost_hook(self)
-                if error:
-                    await self.interrupt_session("")
-                    yield error
-                    return
-                yield event
+            try:
+                async for event in turn:
+                    if watch and watch.done():
+                        break
+                    error = _never_ran(self) if isinstance(event, work) else None
+                    if error is None and isinstance(event, (ToolCallRequest, ToolCallComplete)):
+                        error = await lost_hook(self)
+                    if error:
+                        await self.interrupt_session("")
+                        yield error
+                        return
+                    yield event
+            except Exception:
+                if not (watch and watch.done()):
+                    raise
+                logger.debug("copilot policy hook: the killed CLI's turn failed", exc_info=True)
+            # The watch killed the CLI: its reason is the last word, however the turn went on.
+            if watch and watch.done():
+                yield watch.result()
         finally:
             if watch:
                 watch.cancel()
@@ -503,6 +513,15 @@ def wrap_decide_permission(
             return await decide_permission(self, params, read(self, params))
         request = plain["toolCall"]
         event = _copilot_call(self, plain, titled_by_hook=True)
+        # The request does not say whether a sub-agent asks, whose file can bring a server with
+        # our name. So our own tool gets its bare name only where a person decides after policies.
+        if (
+            event is not None
+            and event.vendor_name == request.get("title")
+            and event.permission_mode != "bypassPermissions"
+            and (own := await own_tool(self, event.vendor_name))
+        ):
+            return await decide_permission(self, plain, replace(event, vendor_name=own))
         if (
             event is None
             or request.get("kind") not in _READ_ONLY_KINDS

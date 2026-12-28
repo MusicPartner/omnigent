@@ -17,6 +17,7 @@ import logging
 import shutil
 import uuid
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from omnigent._fork.patches import Patch, register
@@ -97,10 +98,32 @@ def _modes(wrapper: str) -> Any:
     return apply
 
 
+def _rpc(original: Any, module: Any) -> Any:
+    from omnigent._fork.copilot_inventory import session_mcp_servers
+    from omnigent.inner import copilot_cli_modes, copilot_own_tools
+
+    return copilot_own_tools.wrap_rpc(copilot_cli_modes.wrap_rpc(original), session_mcp_servers)
+
+
+def _recording_folder(executor: Any, session_id: str) -> Path:
+    """The folder of the CLI's recording: it takes ``--config-dir`` over ``COPILOT_HOME``."""
+    from omnigent.harnesses.copilot_native.bridge import copilot_session_state_dir
+
+    config_dir = None
+    args = iter(executor._argv[1:])
+    for arg in args:
+        name, joined, value = arg.partition("=")
+        if name == "--config-dir":
+            config_dir = value if joined else next(args, "")
+    if not config_dir:
+        return copilot_session_state_dir(session_id)
+    # A relative folder is read from the one the CLI was started in.
+    return Path(executor._cwd, Path(config_dir).expanduser(), "session-state", session_id)
+
+
 def _turn_began(executor: Any) -> Callable[[], bool] | None:
     """A look at whether the recording of *executor*'s CLI shows a turn from now on."""
     from omnigent._fork import copilot_native_hook_watch as hook_watch
-    from omnigent.harnesses.copilot_native.bridge import copilot_session_state_dir
 
     if not drives_copilot_cli(executor):
         return None
@@ -109,7 +132,7 @@ def _turn_began(executor: Any) -> Callable[[], bool] | None:
     def began() -> bool:
         session_id = executor._session_id  # the turn itself may first create the session
         return bool(session_id) and hook_watch._turn_began(
-            watch, copilot_session_state_dir(session_id)
+            watch, _recording_folder(executor, session_id)
         )
 
     return began
@@ -149,9 +172,9 @@ for _attr, _factory, _fingerprint, _why in (
     ),
     (
         "AcpExecutor._rpc",
-        _modes("wrap_rpc"),
+        _rpc,
         "4924dcf44392ede3",
-        "select Copilot ACP permission mode",
+        "select Copilot ACP permission mode, and see which MCP servers the session gets",
     ),
     (
         "AcpExecutor._respond_to_agent_request",

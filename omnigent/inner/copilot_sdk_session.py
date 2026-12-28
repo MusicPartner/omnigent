@@ -486,6 +486,7 @@ class CopilotSdk:
         return {"action": "cancel"} if result is None else result.model_dump(exclude_none=True)
 
     async def _ask_free_text(self, question: str) -> dict[str, object]:
+        from omnigent.inner.unwatched_answer import unwatched_answer
         from omnigent.server.schemas import ElicitationRequestParams
 
         result = await self._show_form(
@@ -502,6 +503,8 @@ class CopilotSdk:
         )
         if result is not None and result.action == "decline":
             return _user_input_answer(_ASK_USER_DISMISSED, freeform=True)
+        if result is not None and (reason := unwatched_answer(result)):
+            return _user_input_answer(reason, freeform=True)
         answer = (result.content or {}).get(question) if result and result.content else None
         if result is not None and result.action == "accept" and isinstance(answer, str) and answer:
             return _user_input_answer(answer, freeform=True)
