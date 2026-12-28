@@ -204,17 +204,18 @@ async def test_distinct_calls_are_each_evaluated(monkeypatch: pytest.MonkeyPatch
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["sys_echo", "example__list-issues"])
 async def test_bridged_tools_are_left_to_the_tool_executor(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, name: str
 ) -> None:
     _install_fake_copilot(monkeypatch, [[]])
     executor = CopilotExecutor(github_token="fixture-token")
     evaluator = _recording_evaluator("POLICY_ACTION_DENY", "no")
     executor._policy_evaluator = evaluator
-    tools: Any = [{"name": "sys_echo", "description": "d", "parameters": {"type": "object"}}]
+    tools: Any = [{"name": name, "description": "d", "parameters": {"type": "object"}}]
     _ = [event async for event in executor.run_turn([_user("hi")], tools, "")]
 
-    assert await executor._sdk.pre_tool_use_hook(_hook_input("sys_echo", {}), {}) is None
+    assert await executor._sdk.pre_tool_use_hook(_hook_input(name, {}), {}) is None
     assert [phase for phase, _ in evaluator.seen if phase == "PHASE_TOOL_CALL"] == []
     await executor.close()
 

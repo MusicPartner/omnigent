@@ -219,7 +219,10 @@ async def _cli_model_listing() -> tuple[list[dict[str, object]] | None, str | No
     from omnigent.inner.copilot_cli_agent import is_copilot_command
     from omnigent.native.shell import shell_join
     from omnigent.onboarding.copilot_auth import COPILOT_TOKEN_ENV_VARS
-    from omnigent.onboarding.copilot_cli_login import copilot_cli_login_user
+    from omnigent.onboarding.copilot_cli_login import (
+        copilot_cli_login_user,
+        copilot_program_sign_in,
+    )
 
     try:
         executable = resolve_copilot_executable()
@@ -234,18 +237,16 @@ async def _cli_model_listing() -> tuple[list[dict[str, object]] | None, str | No
             "No model list: OMNIGENT_COPILOT_PATH on this host names a program that is not "
             "called 'copilot', and Omnigent asks only that one for its models."
         )
-    # The probe's environment is deny-by-default, so the sign-in variables are named.
-    tokens = tuple(name for name in COPILOT_TOKEN_ENV_VARS if os.environ.get(name))
+    # The probe signs in like every Copilot ACP agent, which is as the terminal does.
+    sign_in = await asyncio.to_thread(copilot_program_sign_in)
+    tokens = [os.environ[name] for name in COPILOT_TOKEN_ENV_VARS if os.environ.get(name)]
     user = copilot_cli_login_user()
-    if tokens:
+    if values := [*sign_in.values(), *tokens]:
         # Another token can be another account; only a hash of it goes into the cache key.
-        values = "\0".join(os.environ[name] for name in tokens)
-        user = f"{user}:{_account_key('ambient-token', values)}"
+        user = f"{user}:{_account_key('ambient-token', chr(0).join(values))}"
     rows = await acp_model_rows(
         COPILOT_NATIVE_HARNESS,
-        AcpAgentConfig(
-            command=command, name="GitHub Copilot", omnigent_mcp=False, env_passthrough=tokens
-        ),
+        AcpAgentConfig(command=command, name="GitHub Copilot", omnigent_mcp=False),
         user=user,
     )
     if rows:

@@ -36,10 +36,11 @@ _AGENT = frozenset(
     }
 )
 # ``lsp`` can rename a symbol across files; the shell names act on a shell Copilot started.
+# ``semantic_code_search`` only reads: it searches the index of one GitHub repository.
 # ``str_replace_editor`` and the execution and search subagents stay out: the policies that look at
 # a write or a command do not know the first, and may not see what the subagents run.
 _FILES_AND_SHELL = frozenset(
-    {"lsp", "rg"}
+    {"lsp", "rg", "semantic_code_search"}
     | {
         f"{verb}_{shell}"
         for verb in ("read", "write", "stop", "list")
@@ -79,7 +80,12 @@ def _own_database_only(original: Callable[..., Any], module: ModuleType) -> Call
         if data.get("name") != "sql":
             return data.get("name") == agents_own
         args = data.get("arguments")
-        return not isinstance(args, dict) or args.get("database", "session") != "session"
+        # Every call has a query; the hook gives empty arguments when it cannot read them.
+        return (
+            not isinstance(args, dict)
+            or "query" not in args
+            or args.get("database", "session") != "session"
+        )
 
     @functools.wraps(original)
     def allow_only_tools(**options: Any) -> Any:

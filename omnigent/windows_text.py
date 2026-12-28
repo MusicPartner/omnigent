@@ -184,3 +184,17 @@ def decode_console_output(data: bytes) -> str:
         except UnicodeDecodeError:
             continue
     return data.decode(_UTF8, errors="replace")
+
+
+# Text formats whose media type does not start with ``text/``.
+_TEXT_FORMATS = tuple(
+    f"data:application/{kind};"
+    for kind in ("json", "x-ndjson", "x-ipynb+json", "xml", "yaml", "x-yaml", "toml", "javascript")
+)
+
+
+def labelled_as_text(file_data: object) -> object:
+    """Label the data URI of a JSON, XML, YAML or similar attachment as plain text."""
+    if isinstance(file_data, str) and file_data.startswith(_TEXT_FORMATS):
+        return "data:text/plain;" + file_data.split(";", 1)[1]
+    return file_data

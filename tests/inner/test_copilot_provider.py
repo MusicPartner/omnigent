@@ -401,6 +401,12 @@ def _acp(command: str, inherited: dict[str, str]) -> dict[str, str]:
         ),
         ("copilot --acp", None, {"GH_TOKEN": "t2"}, {}, {"GH_TOKEN": "t2"}),
         ("copilot --acp", "env:UNSET_TOKEN", {}, {}, {}),
+        # Where the setup puts a token; one that is gone leaves the sign-in to the CLI.
+        ("copilot --acp", "keychain:copilot", {}, {}, {"COPILOT_GITHUB_TOKEN": "stored"}),
+        ("copilot --acp", "keychain:gone", {"GH_TOKEN": "t2"}, {}, {"GH_TOKEN": "t2"}),
+        ("copilot --acp", "keychain:copilot", {}, {"GH_TOKEN": "own"}, {}),
+        ("other-agent acp", "keychain:copilot", {}, {}, {}),
+        ("./copilot --acp", "keychain:copilot", {}, {}, {}),
         # A token the agent's own env_passthrough names is kept as it is.
         (
             "copilot --acp",
@@ -415,25 +421,122 @@ def _acp(command: str, inherited: dict[str, str]) -> dict[str, str]:
 )
 def test_an_acp_agent_on_its_own_account_gets_the_token_only_when_it_is_copilot(
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
     command: str,
     ref: str | None,
     host_env: dict[str, str],
     inherited: dict[str, str],
     added: dict[str, str],
 ) -> None:
-    monkeypatch.delenv(PROVIDER_ENV, raising=False)
-    for name in ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "UNSET_TOKEN"):
-        monkeypatch.delenv(name, raising=False)
-    for name, value in host_env.items():
-        monkeypatch.setenv(name, value)
-    monkeypatch.setattr(
-        "omnigent.onboarding.copilot_auth.copilot_github_token_ref", lambda config=None: ref
-    )
+    _only_sign_in(monkeypatch, tmp_path, {"github_token_ref": ref} if ref else {}, host_env)
     assert _acp(command, {"PATH": "/bin", **inherited}) == {
         "PATH": "/bin",
         **inherited,
         **added,
     }
+
+
+ENTERPRISE = "github.example.com"
+STORED = {"github_token_ref": "keychain:copilot"}
+
+
+def _only_sign_in(
+    monkeypatch: pytest.MonkeyPatch, home: Path, settings: dict[str, str], environ: dict[str, str]
+) -> None:
+    """This host has the ``copilot:`` *settings* and the variables *environ*, no other sign-in."""
+    names = ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "UNSET_TOKEN", "COPILOT_GH_HOST")
+    for name in (*names, PROVIDER_ENV):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in environ.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("OMNIGENT_CONFIG_HOME", str(home))
+    (home / "config.yaml").write_text(json.dumps({"copilot": settings}), encoding="utf-8")
+    monkeypatch.setattr("omnigent.onboarding.secrets.load_secret", {"copilot": "stored"}.get)
+    monkeypatch.setattr(
+        "omnigent.onboarding.copilot_auth.gh_cli_github_token", lambda host=None: None
+    )
+
+
+def _signed_in(env: dict[str, str]) -> tuple[str | None, str | None]:
+    """The token and host the Copilot program takes from *env*."""
+    names = ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN")
+    token = next((env[name] for name in names if env.get(name)), None)
+    return token, env.get("COPILOT_GH_HOST")
+
+
+@pytest.mark.parametrize(
+    ("settings", "environ", "expected"),
+    [
+        ({}, {}, (None, None)),
+        (STORED, {}, ("stored", None)),
+        ({**STORED, "github_host": ENTERPRISE}, {}, ("stored", ENTERPRISE)),
+        (STORED, {"COPILOT_GH_HOST": ENTERPRISE}, ("stored", ENTERPRISE)),
+        (
+            {**STORED, "github_host": ENTERPRISE},
+            {"COPILOT_GH_HOST": "other.example.com"},
+            ("stored", ENTERPRISE),
+        ),
+        # The program's own login is then looked up for this host.
+        ({"github_host": ENTERPRISE}, {}, (None, ENTERPRISE)),
+        ({}, {"COPILOT_GH_HOST": ENTERPRISE}, (None, ENTERPRISE)),
+        (STORED, {"COPILOT_GITHUB_TOKEN": "t1", "GH_TOKEN": "t2"}, ("stored", None)),
+        ({"github_host": ENTERPRISE}, {"GH_TOKEN": "t2"}, ("t2", ENTERPRISE)),
+    ],
+)
+def test_the_three_copilots_sign_in_alike(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    settings: dict[str, str],
+    environ: dict[str, str],
+    expected: tuple[str | None, str | None],
+) -> None:
+    from omnigent.inner.terminal import terminal_pane_environment
+    from omnigent.runtime.workflow import _build_copilot_spawn_env
+    from omnigent.spec.types import AgentSpec, ExecutorSpec
+
+    _only_sign_in(monkeypatch, tmp_path, settings, environ)
+    native = "copilot-native"
+    launch = copilot_routes.native_launch_contribution(
+        LaunchRequest(LaunchStage.NATIVE_SESSION, native, native, None, {})
+    )
+    assert launch is not None
+    pane = terminal_pane_environment(
+        inherit_env=True, env=launch.env, env_unset=sorted(launch.env_unset)
+    )
+    spec = AgentSpec(
+        spec_version=1,
+        name="test-copilot",
+        executor=ExecutorSpec(type="omnigent", config={"harness": "copilot"}),
+    )
+    sdk = _build_copilot_spawn_env(spec)
+    sdk_host = sdk.get("HARNESS_COPILOT_GITHUB_HOST") or os.environ.get("COPILOT_GH_HOST")
+
+    assert _signed_in(_acp("copilot --acp", {"PATH": "/bin"})) == expected
+    assert _signed_in(pane) == expected
+    assert (sdk.get("HARNESS_COPILOT_GITHUB_TOKEN"), sdk_host) == expected
+
+
+def test_an_acp_agents_own_token_goes_to_the_configured_host(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _only_sign_in(monkeypatch, tmp_path, {**STORED, "github_host": ENTERPRISE}, {})
+    env = _acp("copilot --acp", {"GH_TOKEN": "own"})
+    assert _signed_in(env) == ("own", ENTERPRISE)
+
+
+def test_a_routed_copilot_gets_no_github_sign_in(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _only_sign_in(monkeypatch, tmp_path, {**STORED, "github_host": ENTERPRISE}, {})
+    native = "copilot-native"
+    launch = copilot_routes.native_launch_contribution(
+        LaunchRequest(LaunchStage.NATIVE_SESSION, native, native, None, _handoff())
+    )
+    for name, value in _handoff().items():
+        monkeypatch.setenv(name, value)
+    assert launch is not None
+    assert _signed_in(dict(launch.env)) == (None, None)
+    assert _signed_in(_acp("copilot --acp", {"PATH": "/bin"})) == (None, None)
 
 
 @pytest.mark.parametrize(

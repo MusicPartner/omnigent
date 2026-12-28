@@ -3,8 +3,9 @@
 In the assisted mode Copilot's own review comes after the ``permissionRequest`` hook, and what it
 does not clear becomes a question in the terminal. In every mode a tool that only reads asks there
 for a path outside the workspace, a finished plan asks there too, and so does a call for which a
-hook answers ``ask``, ours included. All of them get a web card;
-its answer is a key press, as for the other terminals that ask only on their screen.
+hook answers ``ask``, ours or one of the repository. All of them get a web card;
+its answer is a key press, as for the other terminals that ask only on their screen. Copilot need
+not call our hook before it asks, so the log is read from a message on until the turn ends.
 
 The agent writes part of that screen: a file, a command, a path, a plan. So the screen never
 chooses the key, it can only hold one back. Escape refuses every question, and in each question
@@ -75,6 +76,8 @@ _QUIET_S = 20.0
 _SETTLE_S = 0.5
 # How long after an approval's key a question can end that this key answered.
 _KEY_LANDS_S = 1.5
+# How long Copilot's log is still before its screen is looked at for a question without a card.
+_UNSEEN_S = 5.0
 _RENEW_S = 0.5
 _NEEDLE_CHARS = 60
 _SHOWN_CHARS = 200
@@ -99,6 +102,9 @@ _EDGES = re.compile("(?<=[╭╰])─+(?=[╮╯])")
 # its end.
 _MORE_BELOW = re.compile(r"(↑\d+above·)?↓\d+morelines?below·pgdn/spacetoviewbeforeapproving$")
 _AT_THE_END = re.compile(r"↑\d+lines?above·pguptoscrollup$")
+# Copilot shows the code of this tool formatted anew: it can add or drop these marks.
+_PROGRAM = "run_program"
+_FORMAT_MARKS = re.compile("[;,()]+")
 # Copilot shows the questions of tools first, then these; those of one kind in the log's order.
 _SHOWN_LATER = {"hook": 1, "path": 2, "url": 3}
 _NOT_PASSED_ON = "You approved it, but the answer could not be passed on to its terminal."
@@ -319,7 +325,10 @@ def _described(question: dict[str, Any]) -> dict[str, Any]:
     if _kind(question) == "hook":
         arguments = request.get("toolArgs")
         given = arguments if isinstance(arguments, dict) else {"input": arguments}
-        return {"toolName": str(request.get("toolName")), "toolInput": given}
+        described = {"toolName": str(request.get("toolName")), "toolInput": given}
+        extra = {name: request.get(name) for name in ("toolCallId", "hookMessage")}
+        extra["agentId"] = question.get("agentId")
+        return described | {name: value for name, value in extra.items() if value}
     if command := request.get("fullCommandText"):
         return {"toolName": request.get("shellType") or kind, "toolInput": {"command": command}}
     if kind == "read" and _kind(question) == "path":
@@ -348,15 +357,53 @@ def _shown_as(question: dict[str, Any]) -> str:
         tool = prompt.get("toolTitle") or prompt.get("toolName")
         return f'tool "{tool}" from "{prompt.get("serverName")}"'
     if prompt.get("kind") == "hook":
-        # What the box of Copilot 1.0.129 holds, without the blanks of its indented JSON.
-        arguments = request.get("toolArgs")
-        if not isinstance(arguments, str):
-            arguments = json.dumps(arguments, ensure_ascii=False, separators=(",", ":"))
-        return f"Tool:{request.get('toolName')}Args:{arguments}"
+        return _in_a_hooks_box(request)
     if command := request.get("fullCommandText"):
         return str(command)
     path = str(request.get("fileName") or request.get("path") or "")
     return str(request.get("toolName") or request.get("url") or Path(path).name or path)
+
+
+def _in_a_hooks_box(request: dict[str, Any]) -> str:
+    """Return what the box of Copilot 1.0.129 holds, without the blanks of its indented JSON."""
+    tool, arguments = f"Tool:{_visible(str(request.get('toolName')))}", request.get("toolArgs")
+    if "toolArgs" not in request:
+        return tool
+    if isinstance(arguments, str):
+        return f"{tool}Args:{_visible(arguments, keep='\t\n')}"
+    if program := _program(request):
+        rest = dict(program)
+        code = _visible(rest.pop("code"), keep="\t\n")
+        says = rest.pop("description") if isinstance(rest.get("description"), str) else ""
+        return f"{tool}{_visible(says.strip())}{code}{_json(rest) if rest else ''}"
+    return f"{tool}Args:{_json(arguments)}"
+
+
+def _program(request: dict[str, Any]) -> dict[str, Any] | None:
+    """Return the arguments of a call that Copilot shows as code, ``None`` for any other."""
+    arguments = request.get("toolArgs")
+    if request.get("toolName") != _PROGRAM or not isinstance(arguments, dict):
+        return None
+    return arguments if isinstance(arguments.get("code"), str) else None
+
+
+def _json(value: object) -> str:
+    text = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    return re.sub("[\x7f-\x9f]", lambda found: f"\\u{ord(found[0]):04x}", text)
+
+
+def _visible(text: str, keep: str = "") -> str:
+    """Return *text* with its control characters but *keep* as Copilot shows them."""
+
+    def show(found: re.Match[str]) -> str:
+        code = ord(found[0])
+        if found[0] in keep:
+            return found[0]
+        if code < 0x20:
+            return chr(0x2400 + code)
+        return "\u2421" if code == 0x7F else f"\\u{code:04x}"
+
+    return re.sub("[\x00-\x1f\x7f-\x9f\u2028\u2029]", show, text)
 
 
 _Look = Callable[[str, bool], bool]
@@ -375,9 +422,11 @@ def _shows(question: dict[str, Any]) -> tuple[_Look, _Look]:
         body = _EDGES.sub("", f"{says}╭╮{call}╰╯")
         box = _EDGES.sub("", f"╭╮{call}╰╯")
         head = _EDGES.sub("", f"{says}╭╮{call[:_NEEDLE_CHARS]}")
+        drop = _FORMAT_MARKS if _program(question["permissionRequest"]) else None
+        body, box, head = (drop.sub("", text) if drop else text for text in (body, box, head))
         return (
-            functools.partial(_starts_hooked, body, len(head)),
-            functools.partial(_shows_hooked, body, len(box)),
+            functools.partial(_starts_hooked, body, len(head), drop),
+            functools.partial(_shows_hooked, body, len(box), drop),
         )
     needles = call[:_NEEDLE_CHARS], call[-_NEEDLE_CHARS:]
 
@@ -397,7 +446,9 @@ def _hook_view(text: str) -> str | None:
     return _EDGES.sub("", parts[-1]) if below.count(_HOOK_YES) == 1 else None
 
 
-def _starts_hooked(body: str, least: int, text: str, paged: bool) -> bool:
+def _starts_hooked(
+    body: str, least: int, drop: re.Pattern[str] | None, text: str, paged: bool
+) -> bool:
     """Whether a screen that goes on below shows *body* from its start, far enough into the call.
 
     A middle page of a very long one keeps what an earlier screen showed.
@@ -408,10 +459,14 @@ def _starts_hooked(body: str, least: int, text: str, paged: bool) -> bool:
         return False
     if note[1]:
         return paged
-    return note.start() >= least and body.startswith(view[: note.start()])
+    above = view[: note.start()]
+    above = drop.sub("", above) if drop else above
+    return len(above) >= least and body.startswith(above)
 
 
-def _shows_hooked(body: str, box: int, text: str, paged: bool) -> bool:
+def _shows_hooked(
+    body: str, box: int, drop: re.Pattern[str] | None, text: str, paged: bool
+) -> bool:
     """Whether "Yes" may go to *text*, a hook's question on the call that ends *body*.
 
     That every question open in Copilot's log was approved, the log guarantees, and the key is
@@ -420,14 +475,16 @@ def _shows_hooked(body: str, box: int, text: str, paged: bool) -> bool:
     It cannot tell what paging skipped, nor a text that is drawn exactly like this question.
 
     :param box: How many characters of *body* are the box with the call.
+    :param drop: What neither *body* nor the screen is compared by.
     """
     view = _hook_view(text)
     if view is None:
         return False
     note = _AT_THE_END.search(view)
+    view = view[: note.start()] if note else view
+    view = drop.sub("", view) if drop else view
     if note is None:
         return view == body
-    view = view[: note.start()]
     # The start was seen before the paging, or all of the box is here.
     return body.endswith(view) and (len(view) > box or (paged and len(view) >= _NEEDLE_CHARS))
 
@@ -476,6 +533,11 @@ class _Log:
         self.calls: dict[str, bool] = {}
         #: When the main agent's turn was stopped last, and when it got another mode.
         self.stopped_at = self.mode_changed_at = 0.0
+        #: Whether the main agent is at work, and since when the log has nothing new.
+        self.turn_open = False
+        self.quiet_since = time.monotonic()
+        # Whether its last answer asked for no tool, so that the turn ends with it.
+        self._answered: bool | None = None
 
     def read(self) -> None:
         """Read what is new."""
@@ -484,8 +546,12 @@ class _Log:
         except FileNotFoundError:
             return
         for end, record in _records(data, self._read_to, sub_agents=True):
-            self._read_to = end
+            self._read_to, self.quiet_since = end, time.monotonic()
             kind, content = record.get("type"), record.get("data") or {}
+            if agent := record.get("agentId"):
+                content = {**content, "agentId": agent}
+            else:
+                self._follow_turn(kind, content)
             if kind == _REQUESTED:
                 self.open[content["requestId"]] = content
             elif kind == _COMPLETED:
@@ -497,6 +563,16 @@ class _Log:
                 self.stopped_at = _written_at(record)
             elif kind == _MODE_CHANGED:
                 self.mode_changed_at = _written_at(record)
+
+    def _follow_turn(self, kind: object, content: dict[str, Any]) -> None:
+        if kind == "assistant.turn_start":
+            self.turn_open, self._answered = True, None
+        elif kind == "assistant.message":
+            self._answered = self._answered is not False and not content.get("toolRequests")
+        elif kind in (_ABORTED, "session.error", "session.shutdown") or (
+            kind == "assistant.turn_end" and self._answered
+        ):
+            self.turn_open = False
 
     def in_order(self) -> list[str]:
         """Return the open questions, the one on the screen first."""
@@ -569,15 +645,21 @@ class LeftoverQuestions:
         self._due: tuple[tuple[str, str], float] | None = None
         # The subject that stood on the screen before its question was paged to the end.
         self._paged = ""
+        # Whether the terminal asks something that has no card, and when to look for one.
+        self._unseen, self._look_at = False, 0.0
         # When the last "Yes" was pressed, and until when it can still approve something.
         self._pressed_at = self._lands_until = 0.0
 
-    def expect(self, events_file: Path) -> None:
-        """Watch for a question, now that a call goes on to Copilot."""
+    def expect(self, events_file: Path, *, begins_turn: bool = False) -> None:
+        """Watch for a question, now that a call goes on to Copilot.
+
+        :param begins_turn: Whether it is a message, so until the turn ends.
+        """
         with self._lock:
             self._until = time.monotonic() + _REVIEW_S
             if not self._running or self._log.path != events_file:
                 self._log, self._plan = _Log(events_file), None
+            self._log.turn_open |= begins_turn
             if self._running:
                 return
             self._running = True
@@ -597,7 +679,7 @@ class LeftoverQuestions:
                 _logger.exception("copilot question could not be answered from the web")
             key_lands = time.time() <= self._lands_until
             with self._lock:
-                waits = log.open or self._plan or key_lands
+                waits = log.open or self._plan or key_lands or log.turn_open
                 if not waits and time.monotonic() >= self._until:
                     self._running = False
                     return
@@ -619,6 +701,24 @@ class LeftoverQuestions:
             self._accept(log, self._plan)
         else:
             self._due = None
+            if not questions and log.turn_open:
+                self._tell_of_an_unseen_question(log)
+
+    def _tell_of_an_unseen_question(self, log: _Log) -> None:
+        """Say so when the terminal asks something that the log does not have.
+
+        Nobody can tell then what a key would answer, so a person has to do it there.
+        """
+        if time.monotonic() < max(self._look_at, log.quiet_since + _UNSEEN_S):
+            return
+        self._look_at = time.monotonic() + _UNSEEN_S
+        asks = _asks(bridge.capture_copilot_pane(self._relay._bridge_dir) or "")
+        if asks and not self._unseen:
+            self._tell(
+                "GitHub Copilot waits for an answer to a question in its terminal. The question "
+                "cannot be shown here. Open the terminal and answer it there."
+            )
+        self._unseen = asks
 
     def _card(self, log: _Log, key: str) -> _Card:
         question = log.open[key]
@@ -687,7 +787,8 @@ class LeftoverQuestions:
 
         question, card = log.open[front], self._cards[front]
 
-        quiet_s = math.inf if _kind(question) in _SHOWN_LATER else _QUIET_S
+        # A call can still ask for its path, or for a URL, long after its hook.
+        quiet_s = math.inf if _kind(question) in ("path", "url") else _QUIET_S
 
         def may_go() -> bool:
             return self._no_other_can_ask(log, _call_id(question), quiet_s)

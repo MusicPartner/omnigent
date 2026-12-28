@@ -23,7 +23,7 @@ const GITHUB_ACCOUNT_LABEL = "GitHub account ";
 export const COPILOT_LOGIN_COMMAND = "copilot login";
 // The host's mark, in `auth_type`, on the row its sessions sign in with.
 const USED_BY_SESSIONS = "used by sessions";
-// A token `omnigent setup` stored: sessions of the harness without a terminal take it first.
+// A token `omnigent setup` stored: sessions take it first.
 const SETUP_TOKEN_ID = "github:setup-token";
 // The host's note on a marked row that sessions without a terminal don't take.
 const NOT_WITHOUT_TERMINAL = "not without a terminal";
@@ -81,23 +81,24 @@ function isUsed(provider: HarnessAccountProvider): boolean {
 }
 
 /**
- * The rows as sessions of *harness* see them. Only the harness without a terminal takes a token
- * from omnigent's settings, in place of whichever sign-in the host marked, and may not take that
- * one at all.
+ * The rows as sessions of *harness* see them. The harness without a terminal may not take the
+ * sign-in the host marked. An older host leaves a token from omnigent's settings unmarked: there
+ * only the harness without a terminal takes it, in place of the marked one.
  */
 function rowsFor(
   providers: readonly HarnessAccountProvider[],
   harness: string | undefined,
 ): HarnessAccountProvider[] {
-  const others = providers.filter((provider) => provider.id !== SETUP_TOKEN_ID);
-  if (harness !== "copilot") return others;
   const setup = providers.find((provider) => provider.id === SETUP_TOKEN_ID);
-  const rows = others.map((provider) => {
+  const older = setup !== undefined && !isUsed(setup);
+  const listed = older ? providers.filter((provider) => provider !== setup) : [...providers];
+  if (harness !== "copilot") return listed;
+  const rows = listed.map((provider) => {
     const parts = provider.auth_type.split(", ");
-    if (!setup && !parts.includes(NOT_WITHOUT_TERMINAL)) return provider;
+    if (!older && !parts.includes(NOT_WITHOUT_TERMINAL)) return provider;
     return { ...provider, auth_type: parts.filter((part) => part !== USED_BY_SESSIONS).join(", ") };
   });
-  if (!setup) return rows;
+  if (!older) return rows;
   return [{ ...setup, auth_type: `${setup.auth_type}, ${USED_BY_SESSIONS}` }, ...rows];
 }
 
