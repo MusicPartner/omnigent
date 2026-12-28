@@ -216,6 +216,19 @@ def test_a_value_a_contributor_sets_is_never_removed_from_the_pane(
     assert "DROPPED" not in pane
 
 
+async def test_a_keyword_that_upstream_adds_reaches_its_launch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(copilot_native_launch, "_preparations", [])
+    monkeypatch.setattr(copilot_native_policy, "start_relay", AsyncMock())
+    upstream = AsyncMock(return_value="view")
+    module = Mock(_fetch_native_launch_snapshot=AsyncMock(return_value={}))
+    create = copilot_native_launch._auto_create_copilot_terminal(upstream, module)
+
+    assert await create(SESSION, "registry", "publish", server_client=None, added=1) == "view"
+    assert upstream.await_args.kwargs["added"] == 1
+
+
 async def test_a_refusing_contributor_stops_the_launch_with_its_own_error(
     start: Callable[..., Any], contribute: Callable[..., None]
 ) -> None:
