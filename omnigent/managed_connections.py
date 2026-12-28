@@ -239,30 +239,6 @@ def anthropic_model_name(backend: str, model_id: str) -> str:
     return model_id.rpartition(":")[2] if backend == "archestra" else model_id
 
 
-def attribution_headers(
-    backend: str, *, project_id: str | None, session_id: str
-) -> dict[str, str]:
-    """Reporting headers for a session's gateway calls, from server-owned ids only.
-
-    LiteLLM: one tag per project (the header splits on commas) and the session id.
-    Archestra: the session id only; its agent attribution (``X-Archestra-Agent-Id``,
-    ``X-Archestra-Meta``) is left to the gateway's own client detection, and project
-    grouping there is a per-connection profile route. Other gateways get none.
-
-    :param backend: ``generic``, ``litellm`` or ``archestra``.
-    :param project_id: The session's project, or ``None``.
-    :param session_id: The session making the call.
-    """
-    if backend == "litellm":
-        headers = {"x-litellm-session-id": session_id}
-        if project_id:
-            headers["x-litellm-tags"] = f"omnigent-project:{project_id}"
-        return headers
-    if backend == "archestra":
-        return {"X-Archestra-Session-Id": session_id}
-    return {}
-
-
 def mask_secret(value: str | None) -> str | None:
     """A display form of a key that does not reveal it, or ``None`` when unset.
 
@@ -872,8 +848,6 @@ class ManagedConnections:
         self.project_store: Any | None = None
         #: Set by the app; the conversation store, to find a session's host and project.
         self.session_store: ConversationStore | None = None
-        #: Set by the app from the ``connection_attribution_headers`` release feature.
-        self.attribution_headers_enabled: bool = False
         #: Set by the app from the server config: the gateways the server may call.
         self.gateway_policy: GatewayPolicy = GatewayPolicy()
         #: Tests inject a fake gateway here.

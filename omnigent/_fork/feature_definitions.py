@@ -29,16 +29,6 @@ def fork_feature_definitions() -> tuple[FeatureDefinition, ...]:
             review_by_release="0.28.0",
         ),
         FeatureDefinition(
-            feature=Feature.CONNECTION_ATTRIBUTION_HEADERS,
-            description=(
-                "Send the project and session ids to a managed connection's gateway as "
-                "reporting headers (LiteLLM tags and session id, Archestra session id)"
-            ),
-            owner="server",
-            review_by_release="0.28.0",
-            frontend_visible=False,
-        ),
-        FeatureDefinition(
             feature=Feature.ACP_POLICY_ALL_TOOLS,
             description=(
                 "Send every Copilot ACP tool call to TOOL_CALL policies when the server "

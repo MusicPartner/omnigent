@@ -36,10 +36,6 @@ def _connection_state(server: ForkServer, app: Any, stores: AppStores) -> None:
         connections.project_store = stores.project_store
         connections.session_store = stores.conversation_store
         connections.gateway_policy = gateway_policy_from_config(server.config)
-        # Gateway reporting headers follow their release flag.
-        connections.attribution_headers_enabled = server.feature_flags.enabled(
-            Feature.CONNECTION_ATTRIBUTION_HEADERS
-        )
     enabled = server.feature_flags.enabled(Feature.PROJECT_CONNECTIONS)
     project_connection_launch.configure_server(enabled)
     project_connection_enforce.configure_stores(stores.project_store, stores.conversation_store)
