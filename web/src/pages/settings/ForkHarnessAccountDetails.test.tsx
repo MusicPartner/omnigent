@@ -183,7 +183,7 @@ function host(overrides: Partial<Host>): Host {
 }
 
 describe("Copilot SDK page", () => {
-  it("says the GitHub sign-in is in apps.json, and lists the Copilot models", () => {
+  it("says who is signed in, and ignores the models an older host reports", () => {
     hosts = [
       host({
         configured_harnesses: { copilot: true },
@@ -196,11 +196,7 @@ describe("Copilot SDK page", () => {
     openSettingsTab();
 
     expect(screen.getByText(APPS_SENTENCE)).toBeTruthy();
-    expect(
-      screen.getByText(
-        "Custom models in Copilot: Local model · openai · localhost (does not require an API key).",
-      ),
-    ).toBeTruthy();
+    expect(screen.queryByText(/Local model/)).toBeNull();
   });
 
   it("reports a credential-store sign-in without a connection warning", () => {
@@ -264,7 +260,7 @@ describe("Copilot SDK page", () => {
     expect(screen.queryByText("Configured")).toBeNull();
   });
 
-  it("keeps Configured, with a count of its own models, when a sign-in exists", () => {
+  it("keeps Configured, with the account, when a sign-in exists", () => {
     hosts = [
       host({
         configured_harnesses: { copilot: true },
@@ -274,9 +270,7 @@ describe("Copilot SDK page", () => {
     renderAt("/settings/harnesses/copilot");
 
     const configured = screen.getByText("Configured");
-    expect(configured.parentElement).toHaveTextContent(
-      "Configured · GitHub account example-user (1 custom model)",
-    );
+    expect(configured.parentElement).toHaveTextContent("Configured · GitHub account example-user");
   });
 
   it("names an environment sign-in by its kind in the header, never by its variable", () => {
@@ -338,11 +332,6 @@ describe.each([
   it.each([
     ["one login in two places", [APPS_SIGN_IN, STORE_SIGN_IN], "GitHub account example-user"],
     ["an environment token", [ENV_SIGN_IN], "GitHub token from the environment"],
-    [
-      "an account and a model of its own",
-      [APPS_SIGN_IN, LOCAL_MODEL],
-      "GitHub account example-user (1 custom model)",
-    ],
   ])("names %s once on the card, with nothing more to list", (_case, rows, label) => {
     withRows(...rows);
     renderAt("/settings/harnesses");
@@ -441,7 +430,6 @@ describe.each([
   it.each([
     ["an environment token", [ENV_SIGN_IN], "with a token from the environment"],
     ["one login in two places", [APPS_SIGN_IN, STORE_SIGN_IN], "as example-user."],
-    ["own models", [APPS_SIGN_IN, LOCAL_MODEL], "Custom models in Copilot"],
   ])("describes %s on its page", (_case, rows, text) => {
     withRows(...rows);
     renderAt(`/settings/harnesses/${harness}`);

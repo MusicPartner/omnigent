@@ -1,4 +1,4 @@
-"""The Copilot sign-in and BYOK providers of this host, for the Harnesses card (fork feature).
+"""The Copilot sign-ins of this host, for the Harnesses card (fork feature).
 
 The Copilot SDK (``copilot``) and the Copilot CLI (``acp:copilot-cli``) share one account
 family, reported under both keys in the ``providers`` kind. The probe reads file
@@ -22,7 +22,6 @@ the environment is labelled as one passthrough cannot use.
 from __future__ import annotations
 
 import functools
-import json
 import logging
 import os
 import re
@@ -45,7 +44,6 @@ _STORE_PREFIX = "https://github.com:"
 _STORE_SUFFIXES = (":github.copilot-cli", ".copilot-cli")  # the longer suffix first
 _STORE_FILTER = _STORE_PREFIX + "*"
 _ERROR_NOT_FOUND = 1168
-_MAX_PROVIDERS_BYTES = 256 * 1024
 _NOT_PASSTHROUGH = "passthrough cannot use it"
 # Added to the ``auth_type`` of the row sessions sign in with: the server keeps only
 # ``id``, ``label`` and ``auth_type`` of a row (:mod:`omnigent.harness_accounts`).
@@ -57,7 +55,7 @@ _NOT_WITHOUT_TERMINAL = "not without a terminal"
 _REFUSED = "refused by GitHub"
 _STORE_ID = "github:credential-store:"
 _HAND_WRITTEN = "in the config file"
-# Longest name, type or login shown in a label; a providers.json name can be arbitrarily long.
+# Longest login shown in a label.
 _MAX_LABEL_TEXT = 64
 
 # "$NAME" or "${NAME}" in an inline token setting.
@@ -148,15 +146,6 @@ def windows_credential_targets(name_filter: str) -> list[str]:
         advapi32.CredFree(entries)
 
 
-def _providers_path(environ: Mapping[str, str], home: Path) -> Path:
-    """The BYOK file: ``COPILOT_PROVIDERS_CONFIG``, else ``providers.json`` in the Copilot home."""
-    override = environ.get("COPILOT_PROVIDERS_CONFIG")
-    if override:
-        return Path(override)
-    copilot_home = environ.get("COPILOT_HOME")
-    return (Path(copilot_home) if copilot_home else home / ".copilot") / "providers.json"
-
-
 def _host_of(url: str) -> str | None:
     """The host name of *url* without scheme, port, path, query or userinfo."""
     try:
@@ -166,63 +155,11 @@ def _host_of(url: str) -> str | None:
     return host or None
 
 
-def _named_entries(data: object) -> list[tuple[str | None, dict[str, Any]]]:
-    """Provider objects of a ``providers.json`` list, a ``providers`` list, or a name-keyed map."""
-    if isinstance(data, list):
-        raw: list[tuple[str | None, object]] = [(None, entry) for entry in data]
-    elif isinstance(data, dict):
-        inner = data.get("providers", data)
-        if isinstance(inner, list):
-            raw = [(None, entry) for entry in inner]
-        elif isinstance(inner, dict):
-            raw = list(inner.items())
-        else:
-            return []
-    else:
-        return []
-    return [(name, entry) for name, entry in raw if isinstance(entry, dict)]
-
-
 def _clip(text: str) -> str:
     """*text* shortened to the label bound, with ``...`` marking the cut."""
     if len(text) <= _MAX_LABEL_TEXT:
         return text
     return text[: _MAX_LABEL_TEXT - 3] + "..."
-
-
-def _first_text(entry: Mapping[str, Any], keys: tuple[str, ...]) -> str | None:
-    for key in keys:
-        value = entry.get(key)
-        if isinstance(value, str) and value:
-            return value
-    return None
-
-
-def _byok_rows(path: Path) -> list[dict[str, str]]:
-    """One row per BYOK provider: name, type and host, and whether a key is set. Never the key."""
-    try:
-        if path.stat().st_size > _MAX_PROVIDERS_BYTES:
-            return []
-        data = json.loads(path.read_text(encoding="utf-8-sig"))
-    except (OSError, ValueError, RecursionError):
-        return []
-    rows: list[dict[str, str]] = []
-    for position, (key_name, entry) in enumerate(_named_entries(data)):
-        name = _clip(_first_text(entry, ("name",)) or key_name or "")
-        provider_type = _first_text(entry, ("type", "providerType", "provider_type"))
-        provider_type = _clip(provider_type) if provider_type else None
-        base_url = _first_text(entry, ("baseUrl", "base_url", "baseURL", "url", "endpoint"))
-        host = _host_of(base_url) if base_url else None
-        key_set = _first_text(entry, ("apiKey", "bearerToken", "api_key", "key")) is not None
-        parts = [part for part in (name, provider_type, host) if part]
-        rows.append(
-            {
-                "id": f"byok:{name or position}",
-                "label": " · ".join(parts) or "Copilot provider",
-                "auth_type": "api_key" if key_set else "no_key",
-            }
-        )
-    return rows
 
 
 def _setup_token(session_env: Mapping[str, str]) -> tuple[str, str | None] | None:
@@ -389,17 +326,6 @@ def copilot_account(
         if without_terminal and not _signs_in_without_a_terminal():
             used["auth_type"] += f", {_NOT_WITHOUT_TERMINAL}"
 
-    rows.extend(_byok_rows(_providers_path(env, home_dir)))
-    endpoint = env.get("COPILOT_PROVIDER_BASE_URL")
-    if endpoint:
-        host = _host_of(endpoint)
-        rows.append(
-            {
-                "id": "env:COPILOT_PROVIDER_BASE_URL",
-                "label": f"Environment endpoint · {host}" if host else "Environment endpoint",
-                "auth_type": "environment",
-            }
-        )
     return {"kind": "providers", "providers": rows}
 
 
@@ -423,7 +349,7 @@ register(
         "probe_harness_account",
         _with_copilot_account,
         "31886a0d8bd9590a",
-        "report the Copilot sign-in and BYOK providers for the copilot harnesses",
+        "report the Copilot sign-ins for the copilot harnesses",
     )
 )
 register(
