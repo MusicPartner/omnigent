@@ -358,6 +358,21 @@ async def test_a_personal_host_runner_fetches_its_own_sessions_key(
         assert (await ask(alice, child.id)).json()["connected"] is True
         assert (await ask(bob, child.id)).status_code == 403
         SqlAlchemyPermissionStore(db_uri).grant("alice", child.id, 4)
+
+        # Any client can write the label of a harness's own sub-agent: without an owner of its
+        # own, the row gets the key only on the runner of the session it says it belongs to.
+        marked = service.session_store.create_conversation(
+            kind="sub_agent",
+            parent_conversation_id=session,
+            runner_id=token_bound_runner_id("another-binding"),
+            labels={
+                "omnigent.project_connection": "claude+isolated",
+                "omnigent.wrapper": "claude-code-native-ui-subagent",
+            },
+        ).id
+        assert (await ask(alice, marked, "another-binding")).status_code == 403
+        service.session_store.replace_runner_id(marked, token_bound_runner_id(BINDING))
+        assert (await ask(alice, marked)).json()["connected"] is True
         assert (await ask(alice, child.id)).json()["connected"] is True
         elsewhere = service.session_store.create_conversation(
             kind="sub_agent",

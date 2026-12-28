@@ -7,19 +7,28 @@ from typing import Any, cast
 import pytest
 from fastapi import Request
 
-from omnigent._fork import project_connection_create, project_connection_launch
+from omnigent._fork import (
+    project_connection_create,
+    project_connection_enforce,
+    project_connection_launch,
+)
 from omnigent._fork.project_connection_children import route_existing_children
 from omnigent._fork.project_connection_fork import connect_fork
+from omnigent._wrapper_labels import WRAPPER_LABEL_KEY
 from omnigent.project_connection_models import narrow_model_options_for_project
 from omnigent.project_connections import (
+    ENFORCED_FAMILIES_LABEL_KEY,
     MANAGED_CONNECTION_LABEL_KEY,
     PROJECT_CONNECTION_LABEL_KEY,
     PROJECT_CONNECTION_NOTE_LABEL_KEY,
     ProjectConnectionError,
     apply_project_connection_at_create,
+    connection_owner,
     is_routed_for,
     session_project_id,
 )
+from omnigent.runner.session_init_protocol import build_runner_session_init_payload
+from omnigent.server import session_instructions
 from omnigent.server.connection_session_sweep import ConnectionChange, apply_connection_change
 from omnigent.server.feature_flags import resolve_feature_flags
 from omnigent.server.routes.sessions import routes_events
@@ -324,16 +333,19 @@ async def test_sub_agents_that_exist_already_take_over_the_connection(
     assert unchanged is not None and unchanged.labels == {}
 
 
+@pytest.mark.parametrize("restarted", [False, True])
 @pytest.mark.parametrize(
     ("enforce", "user", "refused"),
     [(True, "owner", True), (False, "owner", False), (True, "viewer", False)],
 )
 async def test_a_fork_of_a_sub_agent_cannot_leave_an_enforced_connection(
-    connections_on: None, db_uri: str, enforce: bool, user: str, refused: bool
+    connections_on: None, db_uri: str, enforce: bool, user: str, refused: bool, restarted: bool
 ) -> None:
     """The fork is filed in no project, where nothing would keep it on the connection."""
     world, _, parent = _running(db_uri, enforce=enforce)
     source = world.sessions.get_conversation(await _mirror(world, parent, CLAUDE_CHILD))
+    if restarted:
+        world.sessions.replace_runner_id(parent, "runner_2")
     labels: dict[str, str] = {}
 
     async def fork() -> tuple[frozenset[str], list[str] | None, bool]:
@@ -360,3 +372,105 @@ async def test_a_fork_of_a_sub_agent_cannot_leave_an_enforced_connection(
     dropped, _, _ = await fork()
     assert {PROJECT_CONNECTION_LABEL_KEY, MANAGED_CONNECTION_LABEL_KEY} <= dropped
     assert labels == {}
+
+
+@pytest.mark.parametrize("restarted", [False, True])
+@pytest.mark.parametrize("change", ["deleted", "unbound", "swapped", "key"])
+async def test_a_connection_change_reaches_the_sub_agents_of_the_harness(
+    connections_on: None, db_uri: str, change: str, restarted: bool
+) -> None:
+    """Also after a restart: the session has a new runner, its sub-agents keep the old one."""
+    world, cid, parent = _running(db_uri, enforce=False)
+    child = await _mirror(world, parent, CLAUDE_CHILD)
+    nested = await _mirror(world, child, CLAUDE_CHILD)
+    if restarted:
+        world.sessions.replace_runner_id(parent, "runner_2")
+    session = world.sessions.get_conversation(parent)
+    assert session is not None and session.project_id is not None
+    expected = None
+    if change == "swapped":
+        body = {**BODY, "name": "Team B"}
+        expected = world.service.create(body, user_id="owner", allow_shared=False).id
+        config = _binding(expected)
+        world.projects.update(session.project_id, user_id="owner", config=config)
+    elif change == "key":
+        expected = cid
+
+    result = await apply_connection_change(
+        {
+            "deleted": ConnectionChange.DELETED,
+            "unbound": ConnectionChange.UNBOUND,
+            "swapped": ConnectionChange.REPLACED,
+            "key": ConnectionChange.KEY_CHANGED,
+        }[change],
+        conversation_store=world.sessions,
+        project_store=world.projects,
+        host_registry=None,
+        connection_id=cid,
+        project_id=session.project_id if change in ("unbound", "swapped") else None,
+    )
+
+    for session_id in (parent, child, nested):
+        conv = world.sessions.get_conversation(session_id)
+        assert conv is not None
+        assert conv.labels.get(MANAGED_CONNECTION_LABEL_KEY) == expected
+        assert (PROJECT_CONNECTION_NOTE_LABEL_KEY in conv.labels) == (expected is None)
+        if expected is not None:
+            assert await world.ask("owner", expected, session_id) is not None
+    # The sub-agents have finished: only the session itself still holds the old key.
+    assert (result.affected, result.kept_running) == (1, 1)
+
+
+async def test_a_sub_agent_at_work_counts_as_running_on_the_old_key(
+    connections_on: None, db_uri: str
+) -> None:
+    world, cid, parent = _running(db_uri)
+    world.sessions.set_session_live_status(await _mirror(world, parent, CLAUDE_CHILD), "running")
+    result = await apply_connection_change(
+        ConnectionChange.KEY_CHANGED,
+        conversation_store=world.sessions,
+        project_store=world.projects,
+        host_registry=None,
+        connection_id=cid,
+    )
+    assert (result.affected, result.kept_running) == (2, 2)
+
+
+@pytest.mark.parametrize("routed", [True, False])
+async def test_a_sub_agent_of_a_sub_agent_keeps_its_project_after_a_restart(
+    routed: bool, connections_on: None, db_uri: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A message moves the one it is for to the new runner, not the sub-agent above it."""
+    world, cid, parent = _running(db_uri, routed=routed)
+    monkeypatch.setattr(project_connection_enforce, "_stores", (world.projects, world.sessions))
+    nested = await _mirror(world, await _mirror(world, parent, CLAUDE_CHILD), CLAUDE_CHILD)
+    world.sessions.replace_runner_id(parent, "runner_2")
+    conv = world.sessions.replace_runner_id(nested, "runner_2")
+
+    assert is_routed_for("claude", conv.labels) is routed
+    assert (await world.ask("owner", cid, nested) is not None) is routed
+    payload = build_runner_session_init_payload(conv, server_version="test")
+    body: Any = await session_instructions.session_init_payload_with_window(payload, conv)
+    assert body["session_init"]["snapshot"]["labels"][ENFORCED_FAMILIES_LABEL_KEY] == "claude"
+
+
+@pytest.mark.parametrize("owner", ["other", None])
+async def test_a_row_that_only_looks_like_a_sub_agent_gets_nothing_from_its_parent(
+    owner: str | None, connections_on: None, db_uri: str
+) -> None:
+    """A client can write the label that marks a sub-agent of the harness, and name a parent."""
+    world, _, parent = _running(db_uri)
+    mark = {WRAPPER_LABEL_KEY: "claude-code-native-ui-subagent"} if owner else {}
+    false = world.sessions.create_conversation(
+        kind="sub_agent", parent_conversation_id=parent, runner_id="runner_x", labels=mark
+    )
+    if owner is not None:
+        world.permissions.ensure_user(owner)
+        world.permissions.grant(owner, false.id, LEVEL_OWNER)
+
+    route_existing_children(world.sessions)
+
+    conv = world.sessions.get_conversation(false.id)
+    assert conv is not None and conv.labels == mark
+    assert connection_owner(world.sessions, conv) == owner
+    assert session_project_id(world.sessions, conv) is None

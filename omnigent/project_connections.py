@@ -737,22 +737,36 @@ def _refuse_unroutable_harness(
 _MAX_PARENTS = 16
 
 
-def connection_owner(conversation_store: Any, conversation: Any) -> str | None:
-    """The owner whose connections *conversation* may use, or ``None``.
+def owning_session(conversation_store: Any, conversation: Any) -> tuple[Any, str] | None:
+    """The session whose owner counts for *conversation*, and that owner; ``None`` without one.
 
-    A sub-agent starts before its own owner is stored, and one that its parent's harness runs
-    never has one. Then the nearest parent's counts, while all run on one runner: that runner
-    can already ask for the parent's key.
+    It is the session itself, or the nearest parent with an owner. A sub-agent starts before its
+    own owner is stored; until then its parent counts while both run on one runner. One that its
+    parent's harness runs never gets an owner, and keeps its old runner when the parent gets a
+    new one, so there the parent always counts.
     """
+    from omnigent.harness_plugins import is_parent_owned_subagent_labels
+
     session = conversation
     for _ in range(_MAX_PARENTS):
         owner: str | None = conversation_store.get_session_owner(session.id, owner_only=True)
-        if owner is not None or not session.runner_id or not session.parent_conversation_id:
-            return owner
-        session = conversation_store.get_conversation(session.parent_conversation_id)
-        if session is None or session.runner_id != conversation.runner_id:
+        if owner is not None:
+            return session, owner
+        parent_id = session.parent_conversation_id
+        parent = conversation_store.get_conversation(parent_id) if parent_id else None
+        if parent is None:
             return None
+        shares_runner = session.runner_id and session.runner_id == parent.runner_id
+        if not shares_runner and not is_parent_owned_subagent_labels(session.labels):
+            return None
+        session = parent
     return None
+
+
+def connection_owner(conversation_store: Any, conversation: Any) -> str | None:
+    """The owner whose connections *conversation* may use, or ``None``."""
+    found = owning_session(conversation_store, conversation)
+    return found[1] if found is not None else None
 
 
 def project_lineage(conversation_store: Any, conversation: Any) -> list[Any]:

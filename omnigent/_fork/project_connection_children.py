@@ -11,7 +11,6 @@ from __future__ import annotations
 import asyncio
 import functools
 import logging
-from collections.abc import Mapping
 from itertools import batched
 from typing import Any
 
@@ -24,6 +23,7 @@ from omnigent.harness_plugins import is_parent_owned_subagent_labels
 from omnigent.project_connections import (
     MANAGED_CONNECTION_LABEL_KEY,
     PROJECT_CONNECTION_LABEL_KEY,
+    connection_owner,
 )
 from omnigent.stores.conversation_store.sqlalchemy_store import SqlAlchemyConversationStore
 
@@ -31,15 +31,22 @@ _logger = logging.getLogger(__name__)
 _ID_PAGE = 500
 
 
-def _take_over(conversation_store: Any, child: Any, parent_labels: Mapping[str, str]) -> None:
-    if child is None or is_routed(child.labels):
-        return
+def _take_over(conversation_store: Any, child: Any, parent: Any) -> bool:
+    """Put *child* on the connection of *parent*, unless it belongs to someone else."""
+    if (
+        child is None
+        or is_routed(child.labels)
+        or connection_owner(conversation_store, child)
+        != connection_owner(conversation_store, parent)
+    ):
+        return False
     routing = {
-        key: parent_labels[key]
+        key: parent.labels[key]
         for key in (PROJECT_CONNECTION_LABEL_KEY, MANAGED_CONNECTION_LABEL_KEY)
-        if key in parent_labels
+        if key in parent.labels
     }
     conversation_store.set_labels(child.id, routing)
+    return True
 
 
 def wrap_child_start(original: Any, _module: Any) -> Any:
@@ -54,7 +61,7 @@ def wrap_child_start(original: Any, _module: Any) -> Any:
 
             def follow() -> None:
                 child = conversation_store.get_conversation(child_id)
-                _take_over(conversation_store, child, parent_conv.labels)
+                _take_over(conversation_store, child, parent_conv)
 
             await asyncio.to_thread(follow)
         return child_id
@@ -78,7 +85,7 @@ def route_existing_children(conversation_store: Any) -> None:
 
 
 def _route_one_level(conversation_store: SqlAlchemyConversationStore) -> bool:
-    """Route the mirrored children directly below a routed session; whether there were any."""
+    """Route the mirrored children directly below a routed session; whether any was."""
     above, own = aliased(SqlConversationLabel), aliased(SqlConversationLabel)
     statement = (
         select(SqlConversation.id, above.conversation_id)
@@ -108,11 +115,6 @@ def _route_one_level(conversation_store: SqlAlchemyConversationStore) -> bool:
         parents = conversation_store.get_conversations(list({parent_of[id_] for id_ in batch}))
         for child_id, child in children.items():
             parent = parents.get(parent_of[child_id])
-            if (
-                parent is not None
-                and is_parent_owned_subagent_labels(child.labels)
-                and not is_routed(child.labels)
-            ):
-                _take_over(conversation_store, child, parent.labels)
-                routed = True
+            if parent is not None and is_parent_owned_subagent_labels(child.labels):
+                routed |= _take_over(conversation_store, child, parent)
     return routed
