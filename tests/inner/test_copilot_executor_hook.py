@@ -220,6 +220,22 @@ async def test_bridged_tools_are_left_to_the_tool_executor(
 
 
 @pytest.mark.asyncio
+async def test_a_name_that_a_repositorys_server_can_have_is_judged(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Copilot calls the tool ``tool`` of a server ``my`` as an agent's own ``my-tool``."""
+    _install_fake_copilot(monkeypatch, [[]])
+    executor = CopilotExecutor(github_token="fixture-token")
+    executor._policy_evaluator = _recording_evaluator("POLICY_ACTION_DENY", "no")
+    tools: Any = [{"name": "my-tool", "description": "d", "parameters": {"type": "object"}}]
+    _ = [event async for event in executor.run_turn([_user("hi")], tools, "")]
+
+    answer = await executor._sdk.pre_tool_use_hook(_hook_input("my-tool", {}), {})
+    assert answer["permissionDecision"] == "deny"
+    await executor.close()
+
+
+@pytest.mark.asyncio
 async def test_windows_shell_call_is_named_powershell(monkeypatch: pytest.MonkeyPatch) -> None:
     from omnigent.inner import windows_copilot_policy
 
