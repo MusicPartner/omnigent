@@ -5,6 +5,7 @@ Never on the server, which has neither the folder nor its Git configuration.
 
 from __future__ import annotations
 
+import contextvars
 import functools
 import os
 import re
@@ -201,11 +202,41 @@ def _native(original: Any, _module: Any) -> Any:
     return request
 
 
+# The arguments and folder of the Bash call that Claude SDK's hook is judging.
+_bash_call: contextvars.ContextVar[tuple[object, object]] = contextvars.ContextVar(
+    "claude_sdk_bash_call", default=(None, None)
+)
+
+
+def _keep_bash_folder(original: Any, _module: Any) -> Any:
+    @functools.wraps(original)
+    def install(self: Any, sdk: Any, options: Any) -> None:
+        original(self, sdk, options)
+        matcher = options.hooks["PreToolUse"][-1]
+        [gate] = matcher.hooks
+
+        async def gate_with_folder(payload: Any, tool_use_id: Any, context: Any) -> Any:
+            call = payload if isinstance(payload, dict) else {}
+            token = _bash_call.set((call.get("tool_input"), call.get("cwd")))
+            try:
+                return await gate(payload, tool_use_id, context)
+            finally:
+                _bash_call.reset(token)
+
+        matcher.hooks = [gate_with_folder]
+
+    return install
+
+
 def _sdk(original: Any, _module: Any) -> Any:
     @functools.wraps(original)
     async def evaluate(self: Any, phase: str, data: dict[str, Any]) -> Any:
         import asyncio
 
+        arguments, folder = _bash_call.get()
+        # The same object: another call that this one causes has a folder of its own.
+        if folder and phase == "PHASE_TOOL_CALL" and data.get("arguments") is arguments:
+            data = {**data, "_hook_cwd": folder}
         if phase == "PHASE_TOOL_CALL" and "_hook_cwd" in data:
             data = data.copy()
             cwd = data.pop("_hook_cwd")
@@ -373,6 +404,15 @@ register(
         _native,
         "7be3b408b01a1707",
         "resolve push aliases in the native hook cwd",
+    )
+)
+register(
+    Patch(
+        "omnigent.inner.claude_sdk_executor",
+        "ClaudeSDKExecutor._install_bash_policy_hook",
+        _keep_bash_folder,
+        "f5f0f6d351c412ef",
+        "keep the folder that Claude SDK reports for a Bash call",
     )
 )
 register(
