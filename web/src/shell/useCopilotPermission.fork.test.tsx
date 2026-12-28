@@ -119,6 +119,40 @@ describe("Session launch permissions", () => {
     },
   );
 
+  it.each([
+    ["copilot", true],
+    ["acp:copilot-cli", false],
+    ["acp:copilot-cli--review", false],
+  ])("offers %s Autopilot without Allow all: %s", async (harness, offered) => {
+    declare({
+      copilot: MODES,
+      "acp:copilot-cli": { ...MODES, autopilot_permission_mode: "allow-all" },
+    });
+    render(<Picker harness={harness} />);
+    const pick = (button: RegExp, item: string) => {
+      fireEvent.pointerDown(screen.getByRole("button", { name: button }), { button: 0 });
+      fireEvent.click(screen.getByRole("menuitemradio", { name: item }));
+    };
+    fireEvent.pointerDown(screen.getByRole("button", { name: /^Execution mode/ }), { button: 0 });
+    await vi.waitFor(() =>
+      expect(screen.queryByRole("menuitemradio", { name: "Autopilot" }) !== null).toBe(offered),
+    );
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Agent" }));
+
+    pick(/^Permission mode/, "Allow all");
+    pick(/^Execution mode/, "Autopilot");
+    expect(screen.getByRole("status").textContent).toBe(
+      '{"permission_mode":"allow-all","execution_mode":"autopilot"}',
+    );
+    pick(/^Permission mode/, "Manual");
+    expect(screen.getByRole("status").textContent).toBe(
+      JSON.stringify({
+        permission_mode: "manual",
+        ...(offered ? { execution_mode: "autopilot" } : {}),
+      }),
+    );
+  });
+
   it("offers the terminal the same choices and default once the server declares them", async () => {
     declare({ copilot: MODES, "copilot-native": MODES });
     render(<Picker harness="copilot-native" />);

@@ -8796,7 +8796,7 @@ def session_import(input_path: str, title: str | None, server: str | None) -> No
 @click.option(
     "--execution-mode",
     default=None,
-    help="Copilot execution mode: agent, plan or autopilot. Independent of the permission mode.",
+    help="Copilot execution mode: agent, plan or autopilot (Copilot ACP: only with allow-all).",
 )
 @click.option(
     "--workspace",

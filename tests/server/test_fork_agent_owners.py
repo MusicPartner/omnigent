@@ -275,7 +275,7 @@ async def test_a_new_chat_uses_the_second_row_when_the_new_id_is_another_agents(
     "asked",
     [
         {"execution_mode": "plan"},
-        {"execution_mode": "autopilot"},
+        {"execution_mode": "autopilot", "permission_mode": "allow-all"},
         {"permission_mode": "allow-all"},
         {"project_id": "d" * 32},
     ],
