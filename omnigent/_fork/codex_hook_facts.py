@@ -11,6 +11,11 @@ The shell runs as the same person and can write there. For a session with a serv
   call. The files still give the keys: a wrong one gets no verdict, so it refuses too.
 * The ``.env`` in Codex's home, which sets variables for Codex and its hooks, is deleted before
   each start.
+* Codex stops a call whose hook failed (``onFailure: block``), but a program can end the hook with
+  exit code 0, and that looks like no objection. So the hook tells the process that started Codex
+  which call it lets run. When Codex reports the end of a hook for any other call, that process
+  ends Codex and the turn fails. Codex may have started the command a moment before, and it
+  reports only the threads that this process follows.
 
 So, apart from the points below, no file in the bridge folder makes a tool run without the
 policy's verdict. That says nothing about what an allowed call then does. The shell runs as the
@@ -34,8 +39,8 @@ same person, Codex's trust of hooks notices none of the following, and it can st
 * See the address, as other users of a Linux or macOS machine can, and with it the session and
   the server, but no key. Once the process that started Codex is gone, another program can take
   its port and answer.
-* Stop or change these processes, talk to Codex's own socket, start another Codex, or change
-  program files. Codex before 0.173 runs a call whose hook was stopped or took too long.
+* Change these processes, say at the address that a call may run, talk to Codex's own socket,
+  start another Codex, or change program files. Codex before 0.173 runs a call whose hook failed.
 
 A Codex that does not take the check is not started; the session says why.
 
@@ -45,28 +50,37 @@ by them. Prompts keep upstream's hook in ``hooks.json``: without ``state.json`` 
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import hashlib
 import io
 import json
+import logging
 import os
 import secrets
 import sys
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from threading import Lock, Thread
 from types import SimpleNamespace
 from typing import Any
+from urllib.parse import quote, unquote
 from weakref import WeakValueDictionary
 
 from omnigent._fork.patches import Patch, register
+
+_logger = logging.getLogger(__name__)
 
 _FLAG = "--ask-launcher"
 # The events that are judged, by the name Codex gives them in a trust key.
 _EVENTS = {"PreToolUse": "pre_tool_use", "PostToolUse": "post_tool_use"}
 _OURS = (*(f"hooks.{event}=" for event in _EVENTS), "hooks.state=")
+_CHECK_ENDED = (
+    "Codex was ended, because a program ended Omnigent's check of a tool call before it had an "
+    "answer. Send your message again to start Codex again."
+)
 
 # The relays of this process by bridge folder; the runner owns them.
 _relays: WeakValueDictionary[str, Any] = WeakValueDictionary()
@@ -89,6 +103,19 @@ class _Session:
     folder: Path
     session_id: str
     server_url: str
+    server: Any
+    # The calls that the hook let run.
+    let_run: set[str] = field(default_factory=set)
+
+    def ended_unanswered(self, message: dict[str, Any]) -> bool:
+        """Whether Codex reports a check without an objection for a call it did not let run."""
+        if message.get("method") != "hook/completed":
+            return False
+        run = message["params"]["run"]
+        if (run.get("eventName"), run.get("source")) != ("preToolUse", "sessionFlags"):
+            return False
+        _, named, call = run["id"].partition(f"{run['sourcePath']}:")
+        return bool(named) and run["status"] == "completed" and call not in self.let_run
 
     def facts(self) -> dict[str, Any]:
         relay = _relays.get(_key(self.folder))
@@ -102,10 +129,13 @@ class _Session:
 
 class _Answer(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
-        session = _sessions.get(self.path.strip("/"))
+        secret, _, call = self.path.strip("/").partition("/")
+        session = _sessions.get(secret)
         if session is None:
             self.send_error(404)
             return
+        if call:
+            session.let_run.add(unquote(call))
         body = json.dumps(session.facts()).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -130,6 +160,7 @@ def _address(session: _Session) -> str:
         # The folder's next Codex gets the same address: the trust hash counts the whole command.
         known = (secret for secret, earlier in _sessions.items() if _key(earlier.folder) == folder)
         secret = next(known, None) or secrets.token_urlsafe(32)
+        _sessions.pop(secret, None)
         _sessions[secret] = session
     return f"{_listener[0]}/{secret}"
 
@@ -190,7 +221,7 @@ def _start_with_the_check(
     @functools.wraps(original)
     async def _spawn_app_server_process(self: Any, resolved_listen: str) -> None:
         if self.policy_hook_registered and self.ap_server_url and self.session_id:
-            session = _Session(self.bridge_dir, self.session_id, self.ap_server_url)
+            session = _Session(self.bridge_dir, self.session_id, self.ap_server_url, self)
             _move_the_check(self, module, _address(session))
             dotenv = self.codex_home / ".env"
             if dotenv.is_file() or dotenv.is_symlink():
@@ -266,6 +297,103 @@ def _refuse_an_unchecked_start(
     return _disable_policy_hook
 
 
+def _end_what_is_left(secret: str) -> None:
+    """End a hook that lost the program around it: it would keep its question open."""
+    import psutil
+
+    for process in psutil.process_iter(["cmdline"]):
+        if any(secret in argument for argument in process.info["cmdline"] or ()):
+            with contextlib.suppress(psutil.Error):
+                process.kill()
+
+
+def _end_codex_without_an_answer(
+    original: Callable[..., Awaitable[None]], module: Any
+) -> Callable[..., Awaitable[None]]:
+    @functools.wraps(original)
+    async def _reader_loop(self: Any) -> None:
+        import asyncio
+
+        url = self._ws_url or f"unix://{self._socket_path}"
+        # The newest: an earlier Codex can have had the same address.
+        ours = (
+            (secret, session)
+            for secret, session in reversed(list(_sessions.items()))
+            if url == (session.server.listen_url or f"unix://{session.server.socket_path}")
+        )
+        secret, session = next(ours, ("", None))
+        put = self._events.put
+
+        async def watched(message: dict[str, Any]) -> None:
+            if session is None or not session.ended_unanswered(message):
+                await put(message)
+                return
+            # First of all: Codex starts the command a moment after this report.
+            module._kill_process_tree(session.server.proc)
+            _logger.warning("Codex was ended: its policy hook ended without an answer")
+            await put(message)
+            turn = {"id": message["params"].get("turnId"), "status": "failed"}
+            params = {
+                "threadId": message["params"]["threadId"],
+                "turn": {**turn, "error": {"message": _CHECK_ENDED}},
+            }
+            await put({"method": "turn/completed", "params": params})
+            await asyncio.to_thread(_end_what_is_left, secret)
+
+        self._events.put = watched
+        await original(self)
+
+    return _reader_loop
+
+
+def _name_the_broken_file(
+    original: Callable[..., Awaitable[Any]], module: Any
+) -> Callable[..., Awaitable[Any]]:
+    async def errors(server: Any) -> str:
+        from omnigent.inner.codex_sdk_policy_hook import codex_config_errors
+
+        selected = module._MODEL_PROVIDER_OVERRIDE_PREFIX
+        executable, *arguments = server.app_server_command or (server.codex_path,)
+        async with module._discovery_app_server_client(
+            codex_path=executable,
+            env={**server.env, "CODEX_HOME": str(server.codex_home)},
+            cwd=server.cwd,
+            client_name="omnigent-codex-config-probe",
+            config_overrides=[o for o in server.config_overrides if not o.startswith(selected)],
+            launch_args=arguments,
+        ) as client:
+            return codex_config_errors(
+                await client.request("hooks/list", {"cwds": [str(server.cwd)]})
+            )
+
+    @functools.wraps(original)
+    async def _wait_until_ready(self: Any) -> Any:
+        try:
+            return await original(self)
+        except module.CodexModelProviderMissingError as missing:
+            import asyncio
+
+            from omnigent.errors import ErrorCode, OmnigentError
+
+            # One broken file, also one of the repository, makes Codex drop all of them, and with
+            # them the provider that the launch selects. It says so only without that selection.
+            cause = ""
+            try:
+                async with asyncio.timeout(module._PROVIDER_CONFIG_PROBE_TIMEOUT_SECONDS):
+                    cause = await errors(self)
+            except Exception:
+                _logger.warning("Could not ask Codex for its configuration errors", exc_info=True)
+            if not cause:
+                raise
+            raise OmnigentError(
+                "Codex was not started, because it cannot read its configuration. "
+                f"Correct this, then start the session again: {cause}",
+                code=ErrorCode.HARNESS_NOT_CONFIGURED,
+            ) from missing
+
+    return _wait_until_ready
+
+
 def _follow_the_session(original: Callable[..., None], _module: Any) -> Callable[..., None]:
     @functools.wraps(original)
     def write_bridge_state(bridge_dir: Path, state: Any) -> None:
@@ -329,12 +457,20 @@ def _believe_the_launcher(original: Callable[..., int], module: Any) -> Callable
         try:
             raw = sys.stdin.read()
             sys.stdin = io.StringIO(raw)
-            event = json.loads(raw).get("hook_event_name", event)
-            return evaluate(argv[:-1], address)
+            payload = json.loads(raw)
+            event = payload.get("hook_event_name", event)
+            with contextlib.redirect_stdout(io.StringIO()) as written:
+                code = evaluate(argv[:-1], address)
+            answer = written.getvalue()
+            verdict = json.loads(answer or "{}").get("hookSpecificOutput", {})
+            if event == "PreToolUse" and verdict.get("permissionDecision") != "deny":
+                _ask_the_launcher(f"{address}/{quote(payload['tool_use_id'], safe='')}")
+            sys.stdout.write(answer)
+            return code
         except Exception as error:  # noqa: BLE001 - Codex runs a call whose hook fails
             # As upstream answers without a verdict: nothing can stop a tool that has run.
-            answer = module.fail_ask_hook_output(event, type(error).__name__)
-            sys.stdout.write(json.dumps(answer) if answer else "")
+            failed = module.fail_ask_hook_output(event, type(error).__name__)
+            sys.stdout.write(json.dumps(failed) if failed else "")
             return 0
 
     return _main_evaluate_policy
@@ -364,6 +500,22 @@ for _module, _attr, _factory, _fingerprint, _reason, _layer in (
         _refuse_an_unchecked_start,
         "65d9e92b835c48e0",
         "start no Codex terminal whose tool calls would run unchecked",
+        0,
+    ),
+    (
+        _APP_SERVER,
+        "CodexAppServerClient._reader_loop",
+        _end_codex_without_an_answer,
+        "303c8ceb3d493b3b",
+        "end Codex when the tool check was ended before it had an answer",
+        0,
+    ),
+    (
+        _APP_SERVER,
+        "CodexNativeAppServer._wait_until_ready",
+        _name_the_broken_file,
+        "06446c547a90d18e",
+        "name the broken file that made Codex lose its model provider",
         0,
     ),
     (
