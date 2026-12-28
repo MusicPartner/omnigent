@@ -29,6 +29,7 @@ _SETTINGS_FILES = tuple(
     for name in ("settings.json", "settings.local.json")
 )
 _AGENT_FOLDERS = (".github/agents", ".claude/agents")
+_SKILL_FOLDERS = (".github/skills", ".claude/skills", ".agents/skills")
 _ANSWERING_EVENTS = frozenset({"pretooluse", "permissionrequest"})
 # The texts of `omnigent-ask-all.json`, which our releases up to 0.26 left in the person's
 # folder, by their SHA-256. It says nothing without a variable that only they set.
@@ -155,6 +156,12 @@ def repository_hooks_may_answer(workspace: Path) -> bool:
         or _person_hooks_may_answer()
         or any(_brings_hooks(path) for path in _agent_files(workspace))
     )
+
+
+def project_skill_folders(workspace: Path) -> list[Path]:
+    """The folders with skills that Copilot reads in *workspace*, up to the repository root."""
+    folders = (up / name for up in _repository_folders(workspace) for name in _SKILL_FOLDERS)
+    return [folder for folder in folders if folder.is_dir()]
 
 
 def _person_hooks_may_answer() -> bool:

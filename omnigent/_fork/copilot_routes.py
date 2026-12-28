@@ -188,17 +188,14 @@ def _routed_provider(executor: Any) -> PreparedRoute | None:
 
 
 def _sign_in_env(executor: Any, env: Mapping[str, str]) -> dict[str, str]:
-    """The person's GitHub token variables for Copilot ACP on its own account.
+    """The GitHub sign-in variables for Copilot ACP on the person's own account.
 
-    Its environment is deny-by-default, so without them it would miss a token that the
+    Its environment is deny-by-default, so without them it would miss a sign-in that the
     other GitHub Copilot agents on this host use.
     """
     from omnigent.inner.copilot_cli_agent import drives_copilot_cli
-    from omnigent.onboarding.copilot_auth import (
-        COPILOT_TOKEN_ENV_VARS,
-        copilot_github_token_ref,
-        resolve_copilot_github_token,
-    )
+    from omnigent.onboarding.copilot_auth import COPILOT_TOKEN_ENV_VARS
+    from omnigent.onboarding.copilot_cli_login import copilot_program_sign_in
 
     if not drives_copilot_cli(executor):
         return {}
@@ -206,12 +203,14 @@ def _sign_in_env(executor: Any, env: Mapping[str, str]) -> dict[str, str]:
     # A program looked up in the workspace would hand a file there the token.
     if os.path.dirname(program) and not os.path.isabs(program):
         return {}
+    sign_in = copilot_program_sign_in()
     if any(env.get(name) for name in COPILOT_TOKEN_ENV_VARS):
-        return {}  # the agent's own ``env_passthrough`` names one
-    ref = copilot_github_token_ref() or ""
-    if ref.startswith("env:") and (token := resolve_copilot_github_token()):
-        return {COPILOT_TOKEN_ENV_VARS[0]: token}
-    return {name: os.environ[name] for name in COPILOT_TOKEN_ENV_VARS if os.environ.get(name)}
+        # The agent's own ``env_passthrough`` names one.
+        sign_in.pop(COPILOT_TOKEN_ENV_VARS[0], None)
+    elif COPILOT_TOKEN_ENV_VARS[0] not in sign_in:
+        inherited = {name: os.environ.get(name) for name in COPILOT_TOKEN_ENV_VARS}
+        sign_in |= {name: value for name, value in inherited.items() if value}
+    return sign_in
 
 
 def acp_spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
@@ -285,7 +284,7 @@ def native_launch_model(
 
 
 def native_launch_contribution(request: LaunchRequest) -> LaunchContribution | None:
-    """Point a native Copilot terminal at the session's route, when it has one.
+    """Point a native Copilot terminal at the session's route, else sign it in.
 
     The pane also inherits the runner's environment, so names to clear come from there too.
     """
@@ -293,7 +292,9 @@ def native_launch_contribution(request: LaunchRequest) -> LaunchContribution | N
         return None
     route = provider_from_env(request.env or {})
     if route is None:
-        return None
+        from omnigent.onboarding.copilot_cli_login import copilot_program_sign_in
+
+        return LaunchContribution(env=copilot_program_sign_in())
     requested, model = native_launch_model(route, request.args)
     if refusal := auto_refusal(route, model) or _no_model_refusal(model, "GitHub Copilot"):
         from omnigent._fork.copilot_native_launch import _not_supported

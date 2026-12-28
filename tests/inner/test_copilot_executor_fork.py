@@ -536,6 +536,41 @@ async def test_sdk_v2_grouped_client_and_session_options(
     await ex.close()
 
 
+def _skill(folder: Path, name: str, extra: str = "") -> None:
+    (folder / name).mkdir(parents=True)
+    text = f"---\nname: {name}\ndescription: What it does\n{extra}---\nDo it.\n"
+    (folder / name / "SKILL.md").write_text(text, encoding="utf-8")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("wanted", "disabled"),
+    [("all", None), (["review"], ["deploy"]), ("none", None), ([], None)],
+)
+async def test_the_projects_skills_reach_copilot(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    wanted: str | list[str],
+    disabled: list[str] | None,
+) -> None:
+    """The SDK looks for no configuration by itself, so it gets the folders by name."""
+    (tmp_path / ".git").mkdir()
+    work_dir = tmp_path / "app"
+    _skill(work_dir / ".github" / "skills", "review")
+    _skill(tmp_path / ".claude" / "skills", "deploy")
+    state = _install_fake_copilot(monkeypatch, [[_ev("ASSISTANT_MESSAGE", content="ok")]])
+    ex = CopilotExecutor(github_token="gho_x", cwd=str(work_dir), skills_filter=wanted)
+    _ = [e async for e in ex.run_turn([_user("hi")], [], "")]
+    await ex.close()
+    skills = state["create_kwargs"][0].get("skills")
+    if wanted in ("none", []):
+        assert skills is None
+        return
+    folders = [work_dir / ".github" / "skills", tmp_path / ".claude" / "skills"]
+    assert skills.pop("directories") == [str(folder.resolve()) for folder in folders]
+    assert skills == ({} if disabled is None else {"disabled_skills": disabled})
+
+
 @pytest.mark.asyncio
 async def test_real_sdk_serializes_executor_options(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
@@ -561,6 +596,7 @@ async def test_real_sdk_serializes_executor_options(
         client._client = _FakeRpc()
 
     monkeypatch.setattr(copilot.CopilotClient, "start", _start)
+    _skill(tmp_path / ".agents" / "skills", "review")
     ex = CopilotExecutor(github_token="gho_x", github_host="acme.ghe.com", cwd=str(tmp_path))
     tools = [{"name": "sys_echo", "description": "echo", "parameters": {"type": "object"}}]
     events = [
@@ -581,6 +617,7 @@ async def test_real_sdk_serializes_executor_options(
 
     payload = captured["session.create"]
     assert payload["workingDirectory"] == str(tmp_path)
+    assert payload["skills"]["directories"] == [str(tmp_path.resolve() / ".agents" / "skills")]
     assert payload["systemMessage"] == {"mode": "append", "content": "SYS"}
     assert payload["permissions"]["request"] is True
     assert payload["events"]["streaming"] is True

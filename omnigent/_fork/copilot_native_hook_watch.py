@@ -188,16 +188,25 @@ def _turn_began(watch: _Watch, recording: Path) -> bool:
 
     folders = (recording, *(lock.parent for lock in watch.locks.values()))
     for log in {folder / "events.jsonl" for folder in folders}:
+        # What the first look finds can be older than this launch.
+        looked = log in watch.read
         start = watch.read.get(log, 0)
         try:
             data = _read_bytes(log, start)
+        except FileNotFoundError:
+            watch.read[log] = 0
+            continue
         except OSError:
             continue
         watch.read[log] = start + data.rfind(b"\n") + 1
         for _, record in _records(data):
             if record.get("type") != "assistant.turn_start":
                 continue
-            if datetime.fromisoformat(record["timestamp"]).timestamp() >= watch.began:
+            try:
+                is_new = datetime.fromisoformat(record["timestamp"]).timestamp() >= watch.began
+            except (KeyError, TypeError, ValueError):
+                is_new = looked
+            if is_new:
                 return True
     return False
 

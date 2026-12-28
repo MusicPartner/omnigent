@@ -19,7 +19,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeAlias, cast
 
 from omnigent._fork.copilot_children import ChildEvents
-from omnigent.inner.copilot_hook_switch import HOOK_NOT_RUN, repository_hooks_may_answer
+from omnigent.inner.copilot_hook_switch import (
+    HOOK_NOT_RUN,
+    project_skill_folders,
+    repository_hooks_may_answer,
+)
 from omnigent.inner.copilot_tool_hook import build_pre_tool_use_hook
 from omnigent.inner.secret_env import remove_env_prefix
 from omnigent.runtime.harnesses import _scaffold
@@ -281,7 +285,9 @@ class CopilotSdk:
         system_message: SystemMessageConfig | None = (
             {"mode": "append", "content": system_prompt} if system_prompt else None
         )
+        skills = _project_skills(cwd, executor._skills_filter)
         return {
+            **({"skills": skills} if skills else {}),
             "model": model,
             "system_message": system_message,
             "working_directory": cwd,
@@ -625,45 +631,55 @@ def _byok_model(model: str, provider: str, limits: Mapping[str, Any]) -> dict[st
     return entry
 
 
-# Text formats that do not start with ``text/``; the ACP path inlines only those.
-_TEXT_FILE_PREFIXES = tuple(
-    f"data:application/{kind};"
-    for kind in ("json", "x-ndjson", "xml", "yaml", "toml", "javascript", "x-ipynb+json")
-)
+def _project_skills(cwd: str, wanted: str | list[str]) -> dict[str, list[str]]:
+    """The SDK's options for the skills of the project in *cwd*, which it does not look for."""
+    from omnigent.spec.parser import _discover_skills, skill_matches_names
+
+    folders = project_skill_folders(Path(cwd)) if wanted not in ("none", []) else []
+    if not folders:
+        return {}
+    options = {"directories": [str(folder) for folder in folders]}
+    if isinstance(wanted, list):
+        found = (skill for folder in folders for skill in _discover_skills(folder, skipped=[]))
+        options["disabled_skills"] = sorted(
+            {
+                # Copilot takes the name in the file, not the one of its folder.
+                skill.display_name or skill.name
+                for skill in found
+                if not skill_matches_names(skill, wanted)
+            }
+        )
+    return options
 
 
-def _as_text_file(part: object) -> object:
-    """Label a JSON or similar attachment as text, so its content reaches the model."""
-    if isinstance(part, dict):
-        data = part.get("file_data")
-        if isinstance(data, str) and data.startswith(_TEXT_FILE_PREFIXES):
-            return {**part, "file_data": "data:text/plain;" + data.split(";", 1)[1]}
-    return part
+def stop_as_note(message: Message) -> Message:
+    """Return the stop marker as a plain note, and any other message as it is.
+
+    A content filter in front of some models refuses the whole prompt when it holds the
+    marker's own text.
+    """
+    from omnigent.inner.executor import is_interruption_marker
+
+    if isinstance(message, dict) and is_interruption_marker(message):
+        return {**message, "role": "note", "content": _STOPPED_REQUEST_NOTE}
+    return message
 
 
 def with_file_text(messages: list[Message]) -> list[Message]:
     """Return the messages as the prompt replays them; the stored history stays as it is.
 
     Attached files go into the message text, as the ACP path does; images stay as
-    they are. The stop marker becomes a plain note: a content filter in front of
-    some models refuses the whole prompt when it holds the marker's own text.
+    they are.
     """
     from omnigent.inner.acp_executor import AcpExecutor
-    from omnigent.inner.executor import is_interruption_marker
 
     folded: list[Message] = []
-    for message in messages:
-        if is_interruption_marker(message):
-            folded.append({**message, "role": "note", "content": _STOPPED_REQUEST_NOTE})
-            continue
+    for message in map(stop_as_note, messages):
         parts = message.get("content")
         if isinstance(parts, list) and any(
             isinstance(part, dict) and part.get("type") == "input_file" for part in parts
         ):
-            text = {
-                "type": "input_text",
-                "text": AcpExecutor._text_from_blocks([_as_text_file(p) for p in parts]),
-            }
+            text = {"type": "input_text", "text": AcpExecutor._text_from_blocks(parts)}
             images = [p for p in parts if isinstance(p, dict) and p.get("type") == "input_image"]
             message = {**message, "content": [text, *images]}
         folded.append(message)
