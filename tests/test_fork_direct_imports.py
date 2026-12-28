@@ -70,9 +70,7 @@ _SEAMS: dict[str, Counter[str]] = {
     "runner/native/orchestration.py": Counter({"omnigent._fork.project_connection_native": 1}),
     # The Copilot CLI mode check shares the SDK's vocabulary and execution-mode setting.
     "inner/copilot_cli_modes.py": Counter({"omnigent._fork.copilot_modes": 1}),
-    "server/routes/_sessions/helpers.py": Counter(
-        {"omnigent._fork.copilot_acp_effort": 1, "omnigent._fork.declined_elicitations": 1}
-    ),
+    "server/routes/_sessions/helpers.py": Counter({"omnigent._fork.declined_elicitations": 1}),
     "server/routes/_sessions/orchestration.py": Counter(
         {"omnigent._fork.declined_elicitations": 1, "omnigent._fork.unattended": 1}
     ),

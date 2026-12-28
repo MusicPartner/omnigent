@@ -6,7 +6,7 @@ import functools
 import logging
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 from omnigent._fork.patches import Patch, register
@@ -26,10 +26,29 @@ _OPTION = "reasoning_effort"
 _ROW_EFFORTS = "supportedReasoningEfforts"
 
 
-def session_harness_name(harness: str) -> str:
-    from omnigent.harness_aliases import canonicalize_harness
+def _session_harness(original: Callable[..., str | None], _module: ModuleType):
+    """Name Copilot ACP, which upstream shortens to ``acp``, from the spec just read."""
 
-    return builtin_acp_harness(harness) or canonicalize_harness(harness) or harness
+    @functools.wraps(original)
+    def resolve(conv: Any, *, agent_cache: Any = None, **kwargs: Any) -> str | None:
+        from omnigent.runtime import get_agent_cache, workflow
+
+        read: list[Any] = []
+
+        def load_spec(*args: Any, **options: Any) -> Any:
+            read.append((agent_cache or get_agent_cache()).load_spec(*args, **options))
+            return read[0]
+
+        harness = original(conv, agent_cache=SimpleNamespace(load_spec=load_spec), **kwargs)
+        if harness != "acp" or not read:
+            return harness
+        own = read[0].executor
+        sub = conv.sub_agent_name and workflow._find_spec_by_name(read[0], conv.sub_agent_name)
+        executor = sub.executor if sub else own
+        named = executor.config.get("harness") or own.config.get("harness") or executor.type
+        return builtin_acp_harness(named) or harness
+
+    return resolve
 
 
 def _effort_option(options: object) -> dict[str, Any]:
@@ -333,6 +352,16 @@ register(
         _model_options,
         None,
         "list the active model's effort choices in the launch picker",
+    )
+)
+# Importers bind the wrapped function: the patch applies before they import it.
+register(
+    Patch(
+        "omnigent.server.routes._sessions.helpers",
+        "_resolve_harness_impl",
+        _session_harness,
+        "c9403d41bf78c687",
+        "a session on Copilot ACP keeps its own name and so its own effort levels",
     )
 )
 register(
