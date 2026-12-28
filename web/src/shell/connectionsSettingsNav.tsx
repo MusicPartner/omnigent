@@ -1,6 +1,6 @@
 // The Settings › Model connections page (`/settings/connections`) for the `project_connections`
-// release flag. It sits outside `SettingsSectionId` on purpose: the settings search and its
-// audit enumerate every id in that union, and this page has no searchable rows.
+// release flag. It sits outside `SettingsSectionId` on purpose: upstream's search and audit
+// enumerate every id in that union. The page's rows are searchable through the fork catalog.
 
 import { PlugZapIcon } from "lucide-react";
 import { Fragment, type ReactNode } from "react";
