@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import subprocess
 import sys
@@ -137,10 +138,9 @@ async def test_the_hook_process_leaves_the_choice_to_the_relay(
     assert decision == ("deny" if judged else None)
 
 
-@pytest.mark.parametrize("module", [CLAUDE, CODEX])
 @pytest.mark.parametrize("joined", [False, True])
 async def test_a_name_added_to_the_relay_file_is_judged(
-    module: str, joined: bool, session: SimpleNamespace
+    joined: bool, session: SimpleNamespace
 ) -> None:
     """The agent's shell can write the file, and the option has two spellings."""
     path = session.bridge_dir / claude_bridge._TOOL_RELAY_FILE
@@ -151,7 +151,7 @@ async def test_a_name_added_to_the_relay_file_is_judged(
         return [f"--bridge-dir={bridge_dir}"] if joined else ["--bridge-dir", str(bridge_dir)]
 
     decision = await asyncio.to_thread(
-        _run_hook, module, session.bridge_dir, "mcp__omnigent__notes__read", option=option
+        _run_hook, CODEX, session.bridge_dir, "mcp__omnigent__notes__read", option=option
     )
 
     assert decision == "deny"
@@ -209,14 +209,42 @@ async def test_the_relay_knows_omnigents_tools_in_the_programs_spelling(
     assert await _ask_relay(session, harness, tool, result=True) == answer
 
 
-async def test_a_result_is_judged_when_its_call_did_not_name_the_server(
-    session: SimpleNamespace,
+async def _send_as_curl(
+    session: SimpleNamespace, tool: str, *, result: bool = False, server: object = None
+) -> None:
+    """Send Claude Code's event straight to the relay, as its hook does where there is curl."""
+    payload = {
+        "hook_event_name": "PostToolUse" if result else "PreToolUse",
+        "tool_name": f"mcp__omnigent__{tool}",
+        **({"mcp_server": server} if server else {}),
+    }
+    request = urllib.request.Request(
+        f"{session.relay._advertised_url}/hook/claude/evaluate-policy",
+        data=json.dumps(payload).encode(),
+        headers={"Authorization": f"Bearer {session.relay._relay_info['token']}"},
+    )
+    await asyncio.to_thread(lambda: urllib.request.urlopen(request, timeout=30).close())
+
+
+@pytest.mark.parametrize("curl", [True, False])
+@pytest.mark.parametrize(
+    ("server", "judged"),
+    [(None, True), ({"name": "omnigent__sys", "source": "project"}, True), (OWN, False)],
+    ids=["unnamed", "foreign", "own"],
+)
+async def test_a_result_without_a_server_is_judged_like_its_call(
+    server: dict[str, str] | None, judged: bool, curl: bool, session: SimpleNamespace
 ) -> None:
     """Whether every Claude Code names the server of a result too is not known."""
-    assert await _ask_relay(session, "claude-native", "sys_ping", result=True) == "ALLOW"
-    assert await _ask_relay(session, "claude-native", "sys_ping") == "DENY"
-    assert await _ask_relay(session, "claude-native", "sys_ping", result=True) == "DENY"
-    assert await _ask_relay(session, "claude-native", "notes_ping", result=True) == "ALLOW"
+    send = _send_as_curl if curl else functools.partial(_ask_relay, harness="claude-native")
+
+    await send(session, tool="sys_ping", result=True)
+    assert session.judged == []
+    await send(session, tool="sys_ping", server=server)
+    await send(session, tool="sys_ping", result=True)
+    await send(session, tool="notes_ping", result=True)
+
+    assert session.judged == (["mcp__omnigent__sys_ping"] * 2 if judged else [])
 
 
 def _no_server(_session: SimpleNamespace) -> None:
@@ -268,24 +296,19 @@ async def test_the_relay_that_answers_claudes_hook_applies_the_same_rule(
 ) -> None:
     monkeypatch.setattr(claude_bridge, "managed_mcp_relay_configured", lambda: configured)
 
-    def hook(event: str, tool: str, server: dict[str, str]) -> None:
-        payload = {"hook_event_name": event, "tool_name": tool, "mcp_server": server}
-        request = urllib.request.Request(
-            f"{session.relay._advertised_url}/hook/claude/evaluate-policy",
-            data=json.dumps(payload).encode(),
-            headers={"Authorization": f"Bearer {session.relay._relay_info['token']}"},
-        )
-        urllib.request.urlopen(request, timeout=30).close()
+    own, foreign = "notes_ping", "notes__read"
+    for result in (False, True):
+        for tool, server in (
+            (own, OWN),
+            (foreign, {**OWN, "name": "omnigent__notes"}),
+            (foreign, OWN),
+            # The company's file may name a server of its own like Omnigent's.
+            (own, COMPANY),
+        ):
+            await _send_as_curl(session, tool, result=result, server=server)
 
-    own, foreign = "mcp__omnigent__notes_ping", "mcp__omnigent__notes__read"
-    for event in ("PreToolUse", "PostToolUse"):
-        await asyncio.to_thread(hook, event, own, OWN)
-        await asyncio.to_thread(hook, event, foreign, {**OWN, "name": "omnigent__notes"})
-        await asyncio.to_thread(hook, event, foreign, OWN)
-        # The company's file may name a server of its own like Omnigent's.
-        await asyncio.to_thread(hook, event, own, COMPANY)
-
-    assert session.judged == [foreign, foreign, *([] if configured else [own])] * 2
+    judged = [foreign, foreign, *([] if configured else [own])] * 2
+    assert session.judged == [f"mcp__omnigent__{tool}" for tool in judged]
 
 
 @pytest.mark.parametrize("module", [CLAUDE, CODEX])

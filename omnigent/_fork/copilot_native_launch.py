@@ -193,6 +193,7 @@ def _auto_create_copilot_terminal(original: Any, module: Any) -> Any:
         server_client: Any,
         ensure_comment_relay: Any = None,
         agent_spec: Any = None,
+        **options: Any,
     ) -> Any:
         from omnigent._fork.copilot_native_policy import start_relay
 
@@ -213,6 +214,7 @@ def _auto_create_copilot_terminal(original: Any, module: Any) -> Any:
                 server_client=server_client,
                 ensure_comment_relay=ensure_comment_relay,
                 agent_spec=agent_spec,
+                **options,
             )
         finally:
             current_launch.reset(token)
