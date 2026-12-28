@@ -38,8 +38,10 @@ run after it. A session that relies on it is refused there, at launch and with t
 as the plugin (see :mod:`omnigent.inner.copilot_hook_switch`).
 
 An organization can also allow only its own hooks, which skips this plugin without a sign. So
-its prompt hook, which the CLI waits for before it asks the model, leaves a marker: a turn that
-shows the model's work without one is ended, and no request is approved.
+its prompt hook, which the CLI waits for before it asks the model, leaves a marker. The CLI runs
+some tools without waiting for us, so its recording is watched during a turn: a turn there, or a
+tool call, without the marker ends the CLI, and no request is approved without it.
+Such a setting that arrives in a running session after a hook has run is not noticed.
 """
 
 from __future__ import annotations
@@ -55,6 +57,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from omnigent.inner import _proc
 from omnigent.inner import acp_policy_server_setting as server_setting
 from omnigent.inner.copilot_cli_agent import drives_copilot_cli as drives_copilot_cli
 from omnigent.inner.copilot_cli_agent import is_copilot_command
@@ -70,7 +73,6 @@ from omnigent.inner.executor import (
     ExecutorError,
     ExecutorEvent,
     ReasoningChunk,
-    TextChunk,
     ToolCallComplete,
     ToolCallRequest,
 )
@@ -102,6 +104,8 @@ RAN_ENV = "OMNIGENT_ACP_POLICY_RAN"
 _RAN_DIR = "ran"
 # Executor attribute: that spawn's marker, until it has been seen.
 _RAN_ATTR = "_omnigent_policy_ran"
+# How often the recording is looked at until then: a tool takes longer than a second to start.
+_PROOF_S = 0.1
 # Executor attribute: whether that spawn, though gated, asks a person.
 _ASKS_PERSON_ATTR = "_omnigent_policy_asks_person"
 HOOK_REASON = "omnigent policy check"
@@ -397,21 +401,29 @@ def _never_ran(executor: Any) -> ExecutorError | None:
     return ExecutorError(message=HOOK_NOT_RUN, title=_STOPPED)
 
 
-def _is_slash_command(turn_args: tuple[Any, ...]) -> bool:
-    """Whether the turn may be a command, which the CLI can answer without the model."""
-    messages = turn_args[0] if turn_args else []
-    content = next((m.get("content") for m in reversed(messages) if m.get("role") == "user"), "")
-    if isinstance(content, list):
-        content = "".join(
-            str(part.get("text") or "") for part in content if isinstance(part, dict)
-        )
-    return str(content).lstrip().startswith("/")
+async def _stop_unhooked(executor: Any, turn_began: Callable[[], bool]) -> ExecutorError:
+    """Kill *executor*'s CLI once its recording shows a turn that no prompt hook saw.
+
+    A tool that the CLI runs on its own is told only once it has started, if at all.
+    """
+    while True:
+        await asyncio.sleep(_PROOF_S)
+        if getattr(executor, _RAN_ATTR, None) is None or not await asyncio.to_thread(turn_began):
+            continue
+        if error := _never_ran(executor):
+            _proc.kill_tree(executor._proc)
+            return error
 
 
 def wrap_run_turn(
     original: Callable[..., AsyncGenerator[ExecutorEvent, None]],
+    turn_began: Callable[[Any], Callable[[], bool] | None] | None = None,
 ) -> Callable[..., AsyncIterator[ExecutorEvent]]:
-    """End a Copilot turn with an error once its policy hook is gone, changed or switched off."""
+    """End a Copilot turn with an error once its policy hook is gone, changed or switched off.
+
+    :param turn_began: Gives for an executor a look at whether the CLI's recording shows a turn
+        that began after it was given, or ``None`` for an agent without such a recording.
+    """
 
     @functools.wraps(original)
     async def _run_turn(self: Any, *args: Any, **kwargs: Any) -> AsyncIterator[ExecutorEvent]:
@@ -423,11 +435,15 @@ def wrap_run_turn(
             yield error
             return
         turn = original(self, *args, **kwargs)
-        work = (ToolCallRequest, ToolCallComplete, TextChunk, ReasoningChunk)
-        if _is_slash_command(args):
-            work = (ToolCallRequest, ToolCallComplete)
+        began = turn_began(self) if turn_began else None
+        watch = asyncio.create_task(_stop_unhooked(self, began)) if began else None
+        # What shows the model's work. A notice of the CLI, sent as message text, does not.
+        work = (ToolCallRequest, ToolCallComplete, ReasoningChunk)
         try:
             async for event in turn:
+                if watch and watch.done():  # it killed the CLI, whatever the turn says now
+                    yield watch.result()
+                    return
                 error = _never_ran(self) if isinstance(event, work) else None
                 if error is None and isinstance(event, (ToolCallRequest, ToolCallComplete)):
                     error = await lost_hook(self)
@@ -437,6 +453,8 @@ def wrap_run_turn(
                     return
                 yield event
         finally:
+            if watch:
+                watch.cancel()
             await turn.aclose()
 
     return _run_turn

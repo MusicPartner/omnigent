@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
@@ -662,7 +663,6 @@ def test_the_prompt_hook_leaves_the_proof_that_hooks_run() -> None:
     "event",
     [
         ToolCallRequest(name="view"),
-        TextChunk(text="reading"),
         ReasoningChunk(delta="hm", event_type="reasoning_text"),
     ],
 )
@@ -687,16 +687,57 @@ async def test_a_turn_whose_prompt_hook_ran_goes_on(plugin: Plugin, tmp_path: Pa
 
 
 @pytest.mark.parametrize(
-    "event", [TextChunk(text="Usage: ..."), TurnComplete(response=None), ExecutorError("no")]
+    "event",
+    [TextChunk(text="MCP server failed"), TurnComplete(response=None), ExecutorError("no")],
 )
-async def test_what_needs_no_model_is_not_judged(
+async def test_what_may_come_before_the_prompt_hook_is_not_judged(
     plugin: Plugin, tmp_path: Path, event: ExecutorEvent
 ) -> None:
-    """A slash command answers without a model call, so without the prompt hook."""
+    """The CLI sends its own notices, and a command's answer, as message text."""
     turn = _Turn(plugin)
     setattr(turn, hook._RAN_ATTR, tmp_path / "ran")
-    messages = [{"role": "user", "content": "/usage"}]
-    assert [e async for e in _run([event])(turn, messages)] == [event]
+    assert await _events(turn, [event]) == [event]
+    assert turn.interrupts == 0
+
+
+@pytest.mark.parametrize(
+    "proof,began,stopped",
+    [(False, True, True), (True, True, False), (False, False, False)],
+    ids=["no-hook", "hook-ran", "no-turn"],
+)
+async def test_a_turn_of_the_recording_without_a_hook_ends_the_cli(
+    plugin: Plugin,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    proof: bool,
+    began: bool,
+    stopped: bool,
+) -> None:
+    """A tool that the CLI runs on its own is told only once it has started."""
+    killed = asyncio.Event()
+    monkeypatch.setattr(hook._proc, "kill_tree", lambda _proc: killed.set())
+    turn = _Turn(plugin)
+    marker = tmp_path / "ran"
+    if proof:
+        marker.write_text("")
+    setattr(turn, hook._RAN_ATTR, marker)
+
+    async def original(self: _Turn, *_args: object) -> AsyncGenerator[ExecutorEvent, None]:
+        try:  # the CLI runs its tool and says nothing
+            await asyncio.wait_for(killed.wait(), 3 if stopped else 0.5)
+        except TimeoutError:
+            yield TurnComplete(response="done")
+            return
+        yield ExecutorError(message="ACP process error")
+
+    run = hook.wrap_run_turn(original, lambda _executor: lambda: began)
+    [event] = [event async for event in run(turn)]
+    assert killed.is_set() is stopped
+    if stopped:
+        assert isinstance(event, ExecutorError) and event.message == HOOK_NOT_RUN
+        assert not event.preserve_session
+    else:
+        assert isinstance(event, TurnComplete)
 
 
 async def test_a_request_without_a_hook_that_ran_is_denied(plugin: Plugin, tmp_path: Path) -> None:

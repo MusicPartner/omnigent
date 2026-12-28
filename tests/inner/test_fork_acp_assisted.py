@@ -13,8 +13,10 @@ from omnigent._fork import patches
 from omnigent._fork.copilot_acp_effort import _Effort
 from omnigent.inner import acp_assisted as assisted
 from omnigent.inner import acp_copilot_policy_hook as hook
+from omnigent.inner import copilot_cli_agent
 from omnigent.inner import copilot_cli_modes as cli_modes
 from omnigent.inner.acp_executor import AcpAgentConfig, AcpExecutor
+from omnigent.inner.copilot_hook_switch import HOOK_NOT_RUN
 from omnigent.inner.executor import ExecutorError
 
 patches.install()
@@ -298,6 +300,7 @@ async def test_parallel_allow_all_cards_are_answered_independently() -> None:
 
 FAKE_COPILOT = r"""
 import json, os, sys
+from datetime import datetime, timezone
 log = open(sys.argv[1], "a", encoding="utf-8")
 policy = "Manual Approval"
 MODE = "https://agentclientprotocol.com/protocol/session-modes#"
@@ -346,6 +349,17 @@ for line in sys.stdin:
         log.flush()
         # The CLI runs the plugin's prompt hook before it asks the model, not for a command.
         ran = os.environ.get("OMNIGENT_ACP_POLICY_RAN")
+        if text == "unhooked":
+            # As with allowManagedHooksOnly: no hook runs, the turn is recorded and a tool
+            # runs, of which the CLI says nothing yet.
+            folder = os.path.join(os.environ["COPILOT_HOME"], "session-state", sid)
+            os.makedirs(folder)
+            stamp = datetime.now(timezone.utc).isoformat()
+            with open(os.path.join(folder, "events.jsonl"), "w") as records:
+                for kind in ("user.message", "assistant.turn_start"):
+                    record = {"id": kind, "type": kind, "data": {}, "timestamp": stamp}
+                    records.write(json.dumps(record) + chr(10))
+            continue
         if ran and not text.startswith("/"):
             open(ran, "w").close()
         if text == "/permissions show":
@@ -426,6 +440,18 @@ def sent(prompts: Path) -> list[str]:
 async def turn(ex: AcpExecutor, text: object, system: str = "") -> list:
     messages = [{"role": "user", "content": text}]
     return [event async for event in ex.run_turn(messages, [], system)]
+
+
+async def test_a_tool_the_cli_runs_without_hooks_does_not_go_on(
+    copilot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The real executor reads the recording of its session and ends the CLI."""
+    monkeypatch.setattr(hook, "opted_in", lambda _environ=None: True)
+    monkeypatch.setattr(copilot_cli_agent, "is_copilot_command", lambda _command: True)
+    ex, _prompts = copilot()
+    [error] = await asyncio.wait_for(turn(ex, "unhooked"), 30)
+    assert isinstance(error, ExecutorError) and error.message == HOOK_NOT_RUN
+    assert ex._proc is None or await asyncio.wait_for(ex._proc.wait(), 10) is not None
 
 
 @pytest.mark.parametrize(

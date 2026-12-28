@@ -16,6 +16,7 @@ import functools
 import logging
 import shutil
 import uuid
+from collections.abc import Callable
 from typing import Any
 
 from omnigent._fork.patches import Patch, register
@@ -96,6 +97,24 @@ def _modes(wrapper: str) -> Any:
     return apply
 
 
+def _turn_began(executor: Any) -> Callable[[], bool] | None:
+    """A look at whether the recording of *executor*'s CLI shows a turn from now on."""
+    from omnigent._fork import copilot_native_hook_watch as hook_watch
+    from omnigent.harnesses.copilot_native.bridge import copilot_session_state_dir
+
+    if not drives_copilot_cli(executor):
+        return None
+    watch = hook_watch._Watch([], set())
+
+    def began() -> bool:
+        session_id = executor._session_id  # the turn itself may first create the session
+        return bool(session_id) and hook_watch._turn_began(
+            watch, copilot_session_state_dir(session_id)
+        )
+
+    return began
+
+
 def _run_turn(original: Any, module: Any) -> Any:
     from omnigent._fork import copilot_routes
     from omnigent.inner import acp_copilot_policy_hook, copilot_cli_modes
@@ -103,7 +122,8 @@ def _run_turn(original: Any, module: Any) -> Any:
     # Also starts a routed Copilot CLI on the turn's connection model and refuses a turn
     # that tries to change the session's permission or execution mode.
     return acp_copilot_policy_hook.wrap_run_turn(
-        copilot_cli_modes.wrap_run_turn(copilot_routes.wrap_acp_run_turn(original))
+        copilot_cli_modes.wrap_run_turn(copilot_routes.wrap_acp_run_turn(original)),
+        _turn_began,
     )
 
 

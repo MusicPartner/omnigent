@@ -347,7 +347,8 @@ async def test_the_mirror_tells_the_person_and_fails_the_open_turn(
         assert statuses == []
 
 
-def _record(kind: str, *, after_s: float = 1.0, **more: str) -> str:
+# An hour ahead: parametrized records are built before the launch they follow.
+def _record(kind: str, *, after_s: float = 3600.0, **more: object) -> str:
     stamp = (datetime.now(UTC) + timedelta(seconds=after_s)).isoformat()
     return json.dumps({"type": kind, "data": {}, "id": kind, "timestamp": stamp, **more}) + "\n"
 
@@ -366,7 +367,10 @@ async def test_a_turn_that_no_hook_saw_ends_the_terminal(
     """The organization lets only its own hooks run, so no call would reach the policies."""
     log = _recording(bridge_dir.parent, "first") / "events.jsonl"
     async with _watching(bridge_dir) as told:
-        log.write_text(_record("user.message") + _record("assistant.turn_start"), "utf-8")
+        log.write_text(_record("user.message"), "utf-8")
+        await _stays(lambda: not told, 0.3)
+        with log.open("a", encoding="utf-8") as records:
+            records.write(_record("assistant.turn_start"))  # read in a later look
         await _until(lambda: told)
         assert terminal.ended == 1
         assert copilot_hook_switch.HOOK_NOT_RUN in told[0]
@@ -393,10 +397,18 @@ async def test_a_turn_after_a_hook_changes_nothing(
         [],
         [_record("session.start"), _record("user.message")],
         # A resumed recording holds the turns of earlier launches.
-        [_record("assistant.turn_start", after_s=-3600)],
+        [_record("user.message"), _record("assistant.turn_start", after_s=-3600)],
         # A sub-agent works only after a turn of the main agent.
-        [_record("assistant.turn_start", agentId="a1")],
-        [_record("assistant.turn_start").rstrip()],
+        [_record("user.message"), _record("assistant.turn_start", agentId="a1")],
+        [_record("user.message"), _record("assistant.turn_start").rstrip()],
+        # A resumed session's /every schedule starts turns that nobody typed.
+        [_record("assistant.turn_start")],
+        [_record("user.message", after_s=-3600), _record("assistant.turn_start")],
+        [
+            _record("user.message", data={"source": "schedule-3"}),
+            _record("assistant.turn_start"),
+        ],
+        [_record("assistant.turn_start"), _record("user.message")],
     ],
 )
 async def test_without_a_new_turn_the_hook_is_not_missed(
@@ -419,6 +431,7 @@ async def test_a_turn_in_the_recording_copilot_changed_to_counts(
         second = _recording(bridge_dir.parent, "second")
         (second / "inuse.1.lock").write_text("", "utf-8")
         (first / "inuse.1.lock").unlink()
-        (second / "events.jsonl").write_text(_record("assistant.turn_start"), "utf-8")
+        message = _record("user.message", data={"source": "user"})
+        (second / "events.jsonl").write_text(message + _record("assistant.turn_start"), "utf-8")
         await _until(lambda: told)
     assert terminal.ended == 1
