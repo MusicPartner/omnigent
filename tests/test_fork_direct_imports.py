@@ -50,7 +50,6 @@ _SEAMS: dict[str, Counter[str]] = {
             # The title request is a closure: only it has the runner's server client.
             "omnigent._fork.project_connection_title": 1,
             "omnigent._fork.repl_terminal_log": 1,
-            "omnigent._fork.turn_cancel_log": 1,
         }
     ),
     # A Claude sub-agent's effort and tokens go to its child session.
@@ -238,7 +237,7 @@ def test_leaf_imports_are_counted_by_statement() -> None:
         "from omnigent.native.mux import mux_program, psmux_on_path\n"
         "from omnigent.native import shell\n"
         "from . import mux\n"
-        "from omnigent._fork.turn_cancel_log import turn_cancel_log_level\n"
+        "from omnigent._fork.repl_terminal_log import log_repl_create_failure\n"
         "import os\n"
     )
     assert _imports_of(tree, "omnigent/native/probe.py", _is_leaf) == Counter(
@@ -249,6 +248,6 @@ def test_leaf_imports_are_counted_by_statement() -> None:
 def test_registry_import_is_ignored() -> None:
     tree = ast.parse(
         "from omnigent._fork import patches\n"
-        "from omnigent._fork.turn_cancel_log import turn_cancel_log_level\n"
+        "from omnigent._fork.repl_terminal_log import log_repl_create_failure\n"
     )
-    assert _fork_imports(tree) == Counter({"omnigent._fork.turn_cancel_log": 1})
+    assert _fork_imports(tree) == Counter({"omnigent._fork.repl_terminal_log": 1})

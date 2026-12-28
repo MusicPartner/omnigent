@@ -5863,10 +5863,6 @@ _R_TMUX_BUILDER = (
     f"through psmux, and {_W082_MODEL_ACCESS}"
 )
 _R_CRLF_FIXTURE = "writes its LF fixture with write_text, which adds CR on Windows"
-_R_CANCEL_INFO = (
-    "deliberate on every OS: the fork logs an interrupted or deleted turn's cancellation at "
-    "INFO and upstream pins ERROR (covered by tests/runner/test_turn_cancel_log.py)"
-)
 _R_CHECKOUTS = (
     f"{_R}test_session_prs.py::test_shell_calls_infer_the_pr_of_each_checkout_they_ran_git_in"
 )
@@ -6075,20 +6071,6 @@ MARKER_ENTRIES = (
             "test_pr_diff_fetches_the_pr_and_diffs_it_from_the_merge_base",
             "test_runner_dispatch.py::test_sys_session_create_bundle_mode_uploads_child_under_caller",
             "test_comment_relay.py::test_native_observer_uses_first_original_and_skips_git_reads[True]",
-        )
-    ),
-    *(
-        MarkerEntry(f"{_R}{target}", "skip", _R_CANCEL_INFO)
-        for target in (
-            "test_app_sessions_native_supervision.py::"
-            "test_background_cancellation_records_request_and_state[interrupt]",
-            "test_app_sessions_native_supervision.py::"
-            "test_background_cancellation_records_request_and_state[delete]",
-            *(
-                "test_runner_dispatch.py::test_background_setup_failure_preserves_replacement_turn"
-                f"[{phase}-cancelled]"
-                for phase in ("starting", "running", "finished")
-            ),
         )
     ),
     *(
