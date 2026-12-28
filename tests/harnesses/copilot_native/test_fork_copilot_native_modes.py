@@ -370,7 +370,9 @@ def _hook_screen(request: dict[str, Any], width: int, rows: int = 0, top: int = 
     :param top: By how many lines the screen was paged down.
     """
     inner = width - 4
-    arguments = json.dumps(request["toolArgs"], ensure_ascii=False, indent=2)
+    arguments = request["toolArgs"]
+    if not isinstance(arguments, str):
+        arguments = json.dumps(arguments, ensure_ascii=False, indent=2)
     call = [f"Tool: {request['toolName']}", *f"Args: {arguments}".split("\n")]
     boxed = [f"│ {part:<{inner}} │" for line in call for part in textwrap.wrap(line, inner)]
     edge = "─" * (inner + 2)
@@ -556,7 +558,7 @@ class _Copilot:
         fields = ("fullCommandText", "fileName", "path")
         name = next((str(request[field]) for field in fields if field in request), "mcp")
         if "toolArgs" in request:
-            name = str(request["toolArgs"]["command"])
+            name = str(request["toolCallId"])
         shown = body or f"{name}\n{request.get('diff', '')}\nDo you want to create {name}?"
         self.open[name] = {
             "kind": question["promptRequest"]["kind"],
@@ -757,6 +759,116 @@ def test_the_question_of_another_call_is_not_approved(
         else copilot._pane()
     )
     copilot.run(_hooked(_OURS))
+    assert "1" not in copilot.keys and copilot.ran == []
+
+
+def _patch(text: str) -> dict[str, Any]:
+    """The question on a call whose argument is a text, not named values."""
+    question = _hooked(_OURS, tool="apply_patch")
+    for request in question.values():
+        request["toolArgs"] = text
+    return question
+
+
+def _box_of(command: str) -> str:
+    """The box of the question on *command*, without its lower border."""
+    screen = _hook_screen(_hooked(command)["permissionRequest"], 66)
+    lines = [line[2:-2] for line in screen.splitlines()]
+    top = next(number for number, line in enumerate(lines) if line.startswith("╭"))
+    end = next(number for number, line in enumerate(lines) if line.startswith("╰"))
+    return "\n".join(lines[top:end])
+
+
+def _command_drawing(command: str, rows: str) -> str:
+    """A command's own question whose text draws the whole question of a hook on *command*."""
+    screen = _hook_screen(_hooked(command)["permissionRequest"], 66)
+    drawn = "\n".join(line[2:-2].rstrip() for line in screen.splitlines()[1:-6])
+    return _box("write a file", f"{drawn}\n{rows}Do you want to run this command?", ("Yes",), 70)
+
+
+@pytest.mark.parametrize(
+    "screen",
+    [
+        _hook_screen(_patch(f"*** Begin Patch\n{_box_of(_OURS)}")["permissionRequest"], 70),
+        _command_drawing(_OURS, ""),
+        _command_drawing(_OURS, "\n❯ 1. Yes\n  2. No (Esc to stop)\n"),
+    ],
+    ids=["text-argument", "drawn-by-a-command", "drawn-with-its-rows"],
+)
+def test_a_screen_that_only_draws_the_question_is_not_approved(
+    copilot: _Copilot, screen: str
+) -> None:
+    copilot.pane = lambda: "● the chat\n" + screen if copilot.open else copilot._pane()
+    copilot.run(_hooked(_OURS))
+    assert "1" not in copilot.keys and copilot.ran == []
+
+
+def test_a_box_that_goes_on_below_the_screen_is_not_approved(copilot: _Copilot) -> None:
+    """Once its end was seen, Copilot takes "Yes" wherever the call is scrolled to."""
+    other = _hooked(_LONG.replace("line 40", "line forty"))["permissionRequest"]
+    screen = _hook_screen(other, 70, 12).replace("to view before approving", "to scroll")
+    copilot.pane = lambda: "● the chat\n" + screen if copilot.open else copilot._pane()
+    copilot.run(_hooked(_LONG))
+    assert "1" not in copilot.keys and copilot.ran == []
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        _hooked(_LONG.replace("line 3'", "line X'")),
+        _hooked(
+            "Remove-Item real.txt\n" + _LONG,
+            says=f"{_box_of(_LONG[:200])}\n{_HOOK_SAYS}",
+        ),
+    ],
+    ids=["another-start", "drawn-start"],
+)
+def test_a_call_with_the_same_end_is_not_approved_after_paging(
+    copilot: _Copilot, other: dict[str, Any]
+) -> None:
+    copilot.body_rows = 14
+    copilot.pane = lambda: (
+        "● the chat\n" + _hook_screen(other["permissionRequest"], 70, 14, copilot.top)
+        if copilot.open
+        else copilot._pane()
+    )
+    copilot.run(_hooked(_LONG))
+    assert "1" not in copilot.keys and copilot.ran == []
+
+
+@pytest.mark.parametrize("modes", ["together", "one-after-the-other"])
+def test_a_call_approved_on_a_hooks_question_does_not_hold_the_next(
+    copilot: _Copilot, monkeypatch: pytest.MonkeyPatch, modes: str
+) -> None:
+    """Copilot runs no call of an answer before each of its questions has its own answer."""
+    monkeypatch.setattr(review, "_OTHER_CALLS_S", 0.3)
+    first, second = "Set-Content -Path a.txt -Value 1", "Set-Content -Path b.txt -Value 2"
+    copilot.answers.update({first: _YES, second: _YES})
+    _hook(copilot.folder, "preToolUse", "powershell", first)
+    copilot.questions.expect(copilot.log)
+    copilot.add(_hooked(first))
+    if modes == "one-after-the-other":
+        copilot.wait()  # approved, and still open: the recording shows no end of it
+        copilot.questions.expect(copilot.log)
+    _hook(copilot.folder, "preToolUse", "powershell", second)
+    copilot.add(_hooked(second))
+    copilot.wait()
+    assert copilot.ran == [first, second] and copilot.keys == ["1", "1"]
+    assert not copilot.tell.called
+
+
+def test_a_middle_page_without_the_call_does_not_count_as_seen(copilot: _Copilot) -> None:
+    """Only the question of a hook keeps what was seen over such a page."""
+    command = "Remove-Item first\n" + "x = 1\n" * 90 + "Remove-Item last"
+    more = "↓ 9 more lines below · pgdn/space to view before approving"
+    pages = ["Remove-Item first\n" + "x = 1\n" * 20 + more, f"x = 1\n{more}", "x = 1"]
+
+    def pane() -> str:
+        page = pages[min(copilot.keys.count("NPage") // 5, 2)]
+        return "● the chat\n" + _box("Run", page, ("Yes", "No (Esc)"), 70)
+
+    copilot.pane = lambda: pane() if copilot.open else copilot._pane()
+    copilot.run(_shell(command))
     assert "1" not in copilot.keys and copilot.ran == []
 
 
