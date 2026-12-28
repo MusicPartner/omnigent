@@ -31,7 +31,7 @@ import anyio
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from starlette.websockets import WebSocketState
 
-from omnigent._fork.host_frames import resolve_version_result
+from omnigent._fork.host_frames import RESULT_FRAMES, resolve_result
 from omnigent.db.db_models import InvalidUuidError, uuid_to_bytes
 from omnigent.db.utils import now_epoch
 from omnigent.debug_logging import debug_event, set_current_user_id
@@ -65,7 +65,6 @@ from omnigent.host.frames import (
     HostHarnessLoginResultFrame,
     HostHarnessLogoutResultFrame,
     HostHarnessReadinessFrame,
-    HostHarnessReportResultFrame,
     HostHarnessStartupResultFrame,
     HostHelloFrame,
     HostImportedLocalSession,
@@ -94,7 +93,6 @@ from omnigent.host.frames import (
     HostStatResultFrame,
     HostStopRunnerResultFrame,
     HostStoreSecretResultFrame,
-    HostUpdateHarnessResultFrame,
     HostWorkspaceReplyFrame,
     ImportLocalSessionChunkAssembler,
     decode_host_frame,
@@ -1353,8 +1351,8 @@ async def _receive_loop(
                 )
             continue
 
-        if isinstance(frame, (HostHarnessReportResultFrame, HostUpdateHarnessResultFrame)):
-            resolve_version_result(conn, frame)
+        if isinstance(frame, RESULT_FRAMES):
+            resolve_result(conn, frame)
             continue
 
         if isinstance(frame, HostRefreshHarnessesResultFrame):

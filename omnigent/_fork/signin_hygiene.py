@@ -53,5 +53,5 @@ def require_ui_session(request: Request, auth_provider: AuthProvider | None) -> 
     if cookie_name and not request.cookies.get(cookie_name):
         raise HTTPException(
             status_code=403,
-            detail="logout must be requested by the user in the web UI",
+            detail="this must be done by the user in the web UI",
         )
