@@ -10,8 +10,6 @@ from pathlib import PureWindowsPath
 from typing import Any
 from urllib.parse import urlsplit
 
-import click
-
 from omnigent import windows_utf8_mode
 
 _PIDFILE_TRACKED: contextvars.ContextVar[bool] = contextvars.ContextVar(
@@ -21,6 +19,8 @@ _PIDFILE_TRACKED: contextvars.ContextVar[bool] = contextvars.ContextVar(
 
 def server_birth(module: Any, pid: int, *, created_before: float | None = None) -> float | None:
     """Verify a Windows server command before granting ownership of its tree."""
+    import click  # not at the top: the hooks import this module for each tool call
+
     psutil = module.psutil
     try:
         process = psutil.Process(pid)
@@ -261,6 +261,8 @@ def wrap_terminate_pid(module: Any, original: Callable[..., None]) -> Callable[.
         if not _platform.IS_WINDOWS:
             original(pid)
             return
+        import click
+
         if created_before is None and _PIDFILE_TRACKED.get():
             try:
                 created_before = module._LOCAL_SERVER_PID_PATH.stat().st_mtime
@@ -317,6 +319,8 @@ def wrap_stop_local_server_and_daemon(
     def _stop_local_server_and_daemon(*args: Any, **kwargs: Any) -> bool:
         if not module.IS_WINDOWS:
             return original(*args, **kwargs)
+        import click
+
         terminate = module._terminate_daemon
         failures: list[click.ClickException] = []
 
