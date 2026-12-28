@@ -12,24 +12,9 @@ import {
   reportIdForHarness,
   updateHarnessOnHost,
 } from "@/lib/harnessReport";
+import { harnessReportRow as row } from "@/test/forkSettingFixtures";
 
 const CHECKED_AT = "2026-12-16T22:47:03+00:00";
-
-function row(overrides: Partial<HarnessReportRow> = {}): HarnessReportRow {
-  return {
-    harness: "codex",
-    display: "Codex",
-    installed_version: "2.1.349",
-    minimum_version: "2.1.161",
-    latest_version: null,
-    latest_source: "npm",
-    latest_error: null,
-    latest_checked_at: null,
-    status: "ok",
-    can_update: false,
-    ...overrides,
-  };
-}
 
 describe("harnessVersionStatus, one case per footer state", () => {
   it("not checked, meets minimum: Supported, with the minimum and the unchecked state in the tooltip", () => {

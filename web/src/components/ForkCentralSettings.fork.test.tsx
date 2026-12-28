@@ -7,6 +7,7 @@ import {
   useSaveCentralSetting,
 } from "@/hooks/forkCentralSettings";
 import type { CentralSetting } from "@/lib/forkCentralSettings";
+import { boolSetting } from "@/test/forkSettingFixtures";
 import { ForkCentralSettings } from "./ForkCentralSettings";
 
 vi.mock("@/hooks/forkCentralSettings", () => ({
@@ -18,26 +19,6 @@ vi.mock("@/hooks/forkCentralSettings", () => ({
 const mutate = vi.fn();
 
 const NO_HOSTS = { total: 0, applies: 0, unsupported: 0, exceptions: [], exceptions_total: 0 };
-
-function boolSetting(overrides: Partial<Extract<CentralSetting, { value_type: "bool" }>> = {}) {
-  return {
-    name: "outbound_privacy",
-    title: "Outbound privacy",
-    description: "Turn off telemetry and update checks.",
-    value_type: "bool",
-    modes: ["host_decides", "enforced"],
-    mode: "host_decides",
-    value: false,
-    allowed_values: null,
-    pinned: false,
-    pinned_source: null,
-    pinned_key: null,
-    applies: "now",
-    stricter_locally: true,
-    host_summary: NO_HOSTS,
-    ...overrides,
-  } as CentralSetting;
-}
 
 const onlyOnSetting = boolSetting({
   name: "acp_policy_all_tools",

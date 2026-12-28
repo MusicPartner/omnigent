@@ -543,6 +543,8 @@ FEATURES: tuple[ForkFeature, ...] = (
             "web/src/pages/settings/search/catalog/forkSettings.ts",
             "web/src/pages/settings/search/forkSettings*",
             "web/src/pages/settings/search/useForkSettingsFeatures.ts",
+            "web/src/test/forkHarnessPage.tsx",
+            "web/src/test/forkSettingFixtures.ts",
             "web/src/test/forkTestSetup.ts",
         ),
     ),

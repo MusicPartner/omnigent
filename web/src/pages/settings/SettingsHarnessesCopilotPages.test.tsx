@@ -1,15 +1,13 @@
 // Settings → Harnesses for the two Copilot harnesses: their MCP servers, Skills and Plugins tabs
 // come from the host inventory, read-only. The host, its inventory and the composer are stubbed.
 
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
-import { MemoryRouter } from "react-router-dom";
-import { TooltipProvider } from "@/components/ui/tooltip";
+import { cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { useQuery } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { HarnessInventory } from "@/hooks/useHarnessInventory";
 import type { HarnessStartup, Host } from "@/hooks/useHosts";
-import { SettingsHarnessesSection } from "./SettingsHarnessesSection";
+import { renderAt } from "@/test/forkHarnessPage";
 
 const mcpToolsProbe = vi.hoisted(() => vi.fn());
 vi.mock("@/hooks/useMcpServerTools", () => ({
@@ -107,19 +105,6 @@ afterEach(() => {
   startupFailed = false;
   mcpToolsProbe.mockReset();
 });
-
-function renderAt(path: string) {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
-    <QueryClientProvider client={queryClient}>
-      <TooltipProvider>
-        <MemoryRouter initialEntries={[path]}>
-          <SettingsHarnessesSection />
-        </MemoryRouter>
-      </TooltipProvider>
-    </QueryClientProvider>,
-  );
-}
 
 // Radix Tabs activate on focus; jsdom's synthetic click doesn't move focus.
 function selectTab(name: string) {

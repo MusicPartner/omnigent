@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { adminGeneralSettingsAvailable, FALLBACK_SERVER_INFO } from "@/lib/capabilities";
+import { boolSetting } from "@/test/forkSettingFixtures";
 import {
   centralSettingDirty,
   centralSettingDraft,
@@ -109,26 +110,6 @@ describe("central setting host range text", () => {
     expect(centralSettingHostRangeText(50, 0, 10)).toBe("No hosts match");
   });
 });
-
-function boolSetting(overrides: Partial<Extract<CentralSetting, { value_type: "bool" }>> = {}) {
-  return {
-    name: "outbound_privacy",
-    title: "Outbound privacy",
-    description: "Turn off telemetry and update checks.",
-    value_type: "bool",
-    modes: ["host_decides", "enforced"],
-    mode: "host_decides",
-    value: false,
-    allowed_values: null,
-    pinned: false,
-    pinned_source: null,
-    pinned_key: null,
-    applies: "now",
-    stricter_locally: true,
-    host_summary: NO_HOSTS,
-    ...overrides,
-  } as CentralSetting;
-}
 
 function listSetting(
   overrides: Partial<Extract<CentralSetting, { value_type: "string_list" }>> = {},
