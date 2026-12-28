@@ -591,9 +591,7 @@ if TYPE_CHECKING:
     from omnigent.factory.session_ids import SessionIdCodec
     from omnigent.server.host_session_recovery import HostSessionRecoverer
     from omnigent.session_recovery import SessionRecovery
-
-# Fork: apart from upstream's imports, which change with every release.
-from omnigent._fork import unattended
+from omnigent._fork import unattended  # apart from upstream's imports, which often change
 
 
 def _harness_elicitation_request_fingerprint(params: ElicitationRequestParams) -> str:
