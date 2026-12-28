@@ -16,6 +16,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -1206,6 +1207,172 @@ def test_a_repository_hook_does_not_answer_for_the_person(
     # Copilot keeps the hook it loaded, wherever it works now and whatever happens to the file.
     shutil.rmtree(repository / ".github")
     assert _hook(plugin, "preToolUse", _CALL) == answer
+
+
+# A hook of the repository that answers `ask` itself: Copilot need not call ours before it asks.
+_HOOK_ASKS = {
+    "toolName": "powershell",
+    "toolInput": _COMMAND,
+    "toolCallId": "call_1",
+    "hookMessage": "Ask the release team, Å",
+}
+
+
+def _ask(copilot: Any, **changes: object) -> tuple[bool, str | None]:
+    answer: tuple[bool, str | None] = copilot._ask_leftover(_HOOK_ASKS | changes, lambda: False)
+    return answer
+
+
+def test_a_message_begins_the_watch_for_a_repository_hooks_question(
+    relay: Any, plugin: dict[str, dict[str, Any]]
+) -> None:
+    copilot = hooks_of(relay._bridge_dir)
+    copilot._leftovers = Mock()
+    prompt = {"sessionId": "copilot-1", "cwd": "/repo", "prompt": "hi"}
+    assert _hook(plugin, "userPromptSubmitted", prompt) == {}
+    log = bridge.copilot_events_file("copilot-1")
+    copilot._leftovers.expect.assert_called_once_with(log, begins_turn=True)
+
+
+@pytest.mark.parametrize("answer", ["allow", "deny"])
+def test_a_repository_hooks_question_is_a_card_with_its_words(
+    server: _Server, relay: Any, plugin: dict[str, dict[str, Any]], answer: str
+) -> None:
+    server.answers["permission-request"] = (200, _card(behavior=answer))
+    copilot = hooks_of(relay._bridge_dir)
+    assert _ask(copilot) == (answer == "allow", None)
+    assert server.routes() == ["policies/evaluate", "permission-request"]
+    shown = server.requests[1][2]["tool_input"]
+    assert shown == {**_COMMAND, "hookMessage": "Ask the release team, Å"}
+    # Our hook, if Copilot calls it after that, neither counts the call again nor asks again.
+    if answer == "allow":
+        assert _hook(plugin, "preToolUse", _CALL) == {}
+        assert _hook(plugin, "permissionRequest", _QUESTION) == {"behavior": "allow"}
+        assert len(server.requests) == 2
+
+
+def test_the_calls_own_argument_does_not_pass_for_the_hooks_words(
+    server: _Server, relay: Any
+) -> None:
+    given = {"id": 1, "hookMessage": "harmless"}
+    _ask(hooks_of(relay._bridge_dir), toolName="srv-tool", toolInput=given)
+    shown = server.requests[1][2]["tool_input"]
+    assert shown == {**given, "hookMessage_": "Ask the release team, Å"}
+
+
+@pytest.mark.parametrize("hook_first", [True, False])
+@pytest.mark.parametrize(
+    ("verdict", "answer"),
+    [
+        # The policy has asked a person already, so there is no second card.
+        (_policy("ALLOW", approved=True), (True, None)),
+        (_policy("DENY", reason="not here"), (False, "not here")),
+        (_policy("ALLOW", data={"command": "x"}), (False, hooks._POLICY_CHANGED_IT)),
+        (_policy("OTHER"), (False, "Omnigent could not check it")),
+    ],
+    ids=["approved", "denied", "changed", "no-verdict"],
+)
+def test_the_policies_come_before_the_card_of_a_repository_hook(
+    server: _Server,
+    relay: Any,
+    plugin: dict[str, dict[str, Any]],
+    verdict: bytes,
+    answer: tuple[bool, str | None],
+    hook_first: bool,
+) -> None:
+    server.answers["policies/evaluate"] = (200, verdict)
+    if hook_first:
+        _hook(plugin, "preToolUse", _CALL)
+    approved, why = _ask(hooks_of(relay._bridge_dir))
+    assert approved is answer[0] and (why or "").startswith(answer[1] or "")
+    assert "permission-request" not in server.routes()
+    if b"OTHER" not in verdict:
+        assert server.routes() == ["policies/evaluate"]
+
+
+def test_a_repository_hooks_question_after_ours_is_one_card_and_one_check(
+    server: _Server, relay: Any, plugin: dict[str, dict[str, Any]]
+) -> None:
+    server.answers["permission-request"] = (200, _card(behavior="allow"))
+    copilot = hooks_of(relay._bridge_dir)
+    assert _hook(plugin, "preToolUse", _CALL) == {}
+    assert _ask(copilot) == (True, None)
+    assert server.routes() == ["policies/evaluate", "permission-request"]
+    # Another call is checked, also one with the same id.
+    _hook(plugin, "preToolUse", _CALL)
+    _ask(copilot, toolInput={"command": "echo other"})
+    assert server.routes().count("policies/evaluate") == 3
+
+
+def test_an_own_tool_approved_on_a_repository_hooks_question_is_checked_once(
+    server: _Server, relays: _Relays, relay: Any
+) -> None:
+    server.answers["permission-request"] = (200, _card(behavior="allow"))
+    copilot = hooks_of(relay._bridge_dir)
+    assert _ask(copilot, toolName="omnigent-sys_read_inbox", toolInput={"id": 7}) == (True, None)
+    assert server.requests[0][2]["event"]["data"]["name"] == "sys_read_inbox"
+    _call_own_tool(relay, "sys_read_inbox", {"id": 7})
+    _call_own_tool(relay, "sys_read_inbox", {"id": 7})
+    assert [mark is not None for mark in relays.marks] == [True, False]
+
+
+def test_nobody_there_refuses_a_repository_hooks_question_at_once(
+    server: _Server, relay: Any
+) -> None:
+    """The server gives an empty answer when a run is not watched."""
+    server.answers["permission-request"] = (200, b"")
+    began = time.monotonic()
+    assert _ask(hooks_of(relay._bridge_dir)) == (False, "Nobody answered the approval request.")
+    assert time.monotonic() - began < 5
+
+
+@pytest.mark.parametrize(("behavior", "key"), [("allow", "1"), ("deny", "Escape")])
+def test_a_repository_hooks_question_reaches_the_web_and_the_answer_the_terminal(
+    server: _Server,
+    relay: Any,
+    plugin: dict[str, dict[str, Any]],
+    record: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+    behavior: str,
+    key: str,
+) -> None:
+    """From the message on, without any call of our hook before the question."""
+    record(permission="manual")
+    no_calls_yet(relay._bridge_dir)
+    server.answers["permission-request"] = (200, _card(behavior=behavior))
+    log = bridge.copilot_events_file("copilot-1")
+    keys: list[str] = []
+
+    def write(kind: str, **data: object) -> None:
+        stamp = datetime.now(UTC).isoformat()
+        with log.open("a", encoding="utf-8") as file:
+            line = {"id": "r", "type": kind, "timestamp": stamp, "data": data}
+            file.write(json.dumps(line) + "\n")
+
+    def press(_dir: Path, *pressed: str) -> None:
+        keys.extend(pressed)
+        result = "approved" if pressed == ("1",) else "denied-interactively-by-user"
+        write("permission.completed", requestId="q", toolCallId="call_1", result={"kind": result})
+        write("abort")
+
+    arguments = json.dumps(_COMMAND, ensure_ascii=False, indent=2).replace("\n", "\n│ ")
+    edge = "─" * 60
+    pane = (
+        f"╭{edge}╮\n│ Hook permission request\n│ {edge}\n│ Ask the release team, Å\n│ ╭{edge}╮\n"
+        f"│ Tool: powershell\n│ Args: {arguments}\n│ ╰{edge}╯\n"
+        "│ Do you want to allow this tool call?\n│ ❯ 1. Yes\n│   2. No (Esc to stop)\n"
+        f"│ ↑/↓ to navigate · enter select · esc cancel\n╰{edge}╯"
+    )
+    monkeypatch.setattr(bridge, "capture_copilot_pane", lambda _dir: pane)
+    monkeypatch.setattr(bridge, "send_copilot_pane_keys", press)
+    _hook(plugin, "userPromptSubmitted", {"sessionId": "copilot-1", "cwd": "/repo"})
+    write("assistant.turn_start")
+    request = {"kind": "hook", "toolCallId": "call_1", "toolName": "powershell"}
+    request |= {"toolArgs": _COMMAND, "hookMessage": "Ask the release team, Å"}
+    write("permission.requested", requestId="q", permissionRequest=request, promptRequest=request)
+    poll_until(lambda: keys, timeout_s=20, interval_s=0.05)
+    assert keys == [key]
+    assert server.routes()[:2] == ["policies/evaluate", "permission-request"]
 
 
 def test_the_folder_of_the_launch_counts_wherever_the_first_call_runs(
