@@ -56,6 +56,9 @@ def native_terminal_supported() -> bool:
     return not IS_WINDOWS or psmux_on_path() is not None
 
 
+# What signs the Copilot terminal in. Only its program needs them, and only at its start.
+_LAUNCH_SECRETS = ("COPILOT_GITHUB_TOKEN", "COPILOT_PROVIDER_API_KEY")
+
 # psmux reports status 0 for every dead pane, so the launch wrapper records the program's own.
 _PSMUX_EXIT_STATUS_FILE = "exit-status"
 
@@ -384,6 +387,20 @@ class PsmuxTerminalInstance(TerminalInstance):
             )
         self.running = True
         self.launch_cwd = effective_cwd
+        for name in _LAUNCH_SECRETS:
+            if env.get(name):
+                await self._forget_variable(name)
+
+    async def _forget_variable(self, name: str) -> None:
+        """Take *name* out of the environment that ``show-environment -g`` prints.
+
+        The pane's program has its own copy since it started, and gets no second pane.
+        """
+        try:
+            await self._tmux("set-environment", "-g", "-u", name)
+        except RuntimeError as exc:
+            # The session works; its program is already running with the variable.
+            logger.warning("psmux still shows %s of %s: %s", name, self.name, exc)
 
     async def resize(self, *, cols: int, rows: int) -> None:
         """Resize the psmux pane when the browser terminal changes size."""

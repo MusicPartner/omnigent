@@ -64,6 +64,30 @@ async def test_launch_failure_decodes_non_utf8_stderr(
         await instance.launch(cwd=tmp_path)
 
 
+@pytest.mark.parametrize("fails", [False, True])
+async def test_a_started_server_forgets_only_a_sign_in(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    fails: bool,
+) -> None:
+    monkeypatch.delenv("COPILOT_GITHUB_TOKEN", raising=False)
+    instance = _instance(tmp_path)
+    instance.env = {"COPILOT_PROVIDER_API_KEY": "example-key", "EXAMPLE_NAME": "kept"}
+    tmux = AsyncMock(side_effect=RuntimeError("no server") if fails else None)
+    monkeypatch.setattr(instance, "_tmux", tmux)
+    process = SimpleNamespace(returncode=0, communicate=AsyncMock(return_value=(b"", b"")))
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", AsyncMock(return_value=process))
+
+    await instance.launch(cwd=tmp_path)
+
+    # The program runs with its sign-in, so a server that keeps it does not end the session.
+    assert instance.running
+    assert ("psmux still shows COPILOT_PROVIDER_API_KEY" in caplog.text) is fails
+    assert "example-key" not in caplog.text
+    tmux.assert_awaited_once_with("set-environment", "-g", "-u", "COPILOT_PROVIDER_API_KEY")
+
+
 def test_create_removes_private_dir_when_setup_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
