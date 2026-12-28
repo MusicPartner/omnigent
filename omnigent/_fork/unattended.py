@@ -1051,7 +1051,6 @@ class _UnattendedDisposition:
         mode = _automatic_mode(session)
         if mode is None:
             return None
-        from omnigent.policies.windows_wrappers import UNCHECKED
         from omnigent.server.routes._sessions.helpers import session_stream
 
         # A person who is watching gets the card, and an answer given is heard; only an
@@ -1064,8 +1063,10 @@ class _UnattendedDisposition:
         _clear_refused_card(session.id, ask.elicitation_id)
 
         reason = ask.reason or "Approval required"
-        kind = "unanalysable" if UNCHECKED in reason else "policy"
-        if kind == "unanalysable":
+        # How the shell policies start the reason for a command they cannot read.
+        unread = "Could not check this shell command" in reason
+        kind = "unanalysable" if unread else "policy"
+        if unread:
             reason = f"{reason} Please rewrite the command in a checkable form."
         session_stream.publish(
             session.id,

@@ -206,7 +206,7 @@ def _shell_evaluator(
                 verdict,
                 {
                     "result": "ASK",
-                    "reason": f"{UNCHECKED}. Approve to run it?",
+                    "reason": "Could not check this shell command. Approve to run it?",
                 },
             )
         if (
@@ -269,8 +269,6 @@ def _fold_analysis(
 
 
 _SHOWN_REASONS = 3
-# An unattended refusal knows an unreadable command by this start of the reason.
-UNCHECKED = "Could not check this shell command"
 
 
 def _unanalysable_reason(problems: list[str]) -> str:
@@ -279,7 +277,7 @@ def _unanalysable_reason(problems: list[str]) -> str:
     shown = "; ".join(unique[:_SHOWN_REASONS])
     more = len(unique) - _SHOWN_REASONS
     suffix = f" (and {more} more)" if more > 0 else ""
-    return f"{UNCHECKED}: {shown}{suffix}. Approve to run it?"
+    return f"Could not check this shell command: {shown}{suffix}. Approve to run it?"
 
 
 def _wrap_factory(
