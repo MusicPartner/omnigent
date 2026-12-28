@@ -18,6 +18,8 @@ from omnigent.terminals import psmux
 _IN_USE = "psmux: Only one usage of each socket address is normally permitted. (os error 10048)"
 _NONE_LEFT = "psmux: The system lacked sufficient buffer space. (os error 10055)"
 _TIMED_OUT = "psmux: no response from server (timed out)"
+# What a person types may hold the very text that psmux reports.
+_KEYS = ("send-keys", "-t", "main", "-l", "--", "it says (os error 10048)")
 _TRIES = len(mux.MUX_CONNECT_WAITS_S) + 1
 
 
@@ -70,17 +72,17 @@ def _psmux_that_reports(monkeypatch: pytest.MonkeyPatch, errors: list[str]) -> l
 
 
 def _claude(_folder: Path) -> None:
-    command = ["tmux", "-S", "sock", "send-keys", "-t", "main", "Enter"]
+    command = ["tmux", "-S", "sock", *_KEYS]
     windows_bridge.run_mux(command, capture_output=True, text=True).check_returncode()
 
 
 def _copilot_and_codex(_folder: Path) -> None:
     library = windows_mux_shim.proxy_subprocess(subprocess, lambda: True)
-    library.run(["tmux", "send-keys", "Enter"], capture_output=True, check=True)
+    library.run(["tmux", *_KEYS], capture_output=True, check=True)
 
 
 def _terminal(folder: Path) -> None:
-    asyncio.run(_instance(folder)._tmux("send-keys", "-t", "main", "Enter"))
+    asyncio.run(_instance(folder)._tmux(*_KEYS))
 
 
 def _terminal_output(folder: Path) -> None:
@@ -121,13 +123,13 @@ def test_only_a_command_that_found_no_port_is_tried_again(
 @pytest.mark.parametrize(
     ("woken", "grace", "changing", "previous", "expected"),
     [
-        pytest.param(False, False, True, 0.2, 1.0, id="working"),
-        pytest.param(True, False, True, 1.0, 0.2, id="a-person-typed"),
+        pytest.param(False, False, True, 0.2, 0.5, id="working"),
+        pytest.param(True, False, True, 0.5, 0.2, id="a-person-typed"),
         pytest.param(False, True, False, 0.2, 0.2, id="message-just-sent"),
-        pytest.param(False, False, False, 1.0, 2.0, id="quiet"),
+        pytest.param(False, False, False, 0.5, 1.0, id="quiet"),
     ],
 )
-def test_a_working_pane_is_looked_at_once_a_second(
+def test_a_working_pane_is_looked_at_twice_a_second(
     tmp_path: Path, woken: bool, grace: bool, changing: bool, previous: float, expected: float
 ) -> None:
     detector: Any = SimpleNamespace(changed_this_tick=changing, quiescent_for=lambda _s: True)

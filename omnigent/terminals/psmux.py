@@ -42,9 +42,9 @@ logger = logging.getLogger(__name__)
 
 _PSMUX_LAUNCH_TIMEOUT_S = 30.0
 
-# Every look at a pane costs a local port for two minutes. At upstream's 0.2 s for Claude, one
-# working session keeps about 400 ports of its server busy, and new connections run into them.
-_PSMUX_WATCH_INTERVAL_S = 1.0
+# Every look at a pane costs a local port for two minutes, and new connections run into those.
+# At 1.0 s a repeating spinner can show the same picture twice and pass for idle.
+_PSMUX_WATCH_INTERVAL_S = 0.5
 
 _T = TypeVar("_T")
 
@@ -54,8 +54,9 @@ async def _reaching_psmux(run: Callable[[], Awaitable[_T]]) -> _T:
     for wait in MUX_CONNECT_WAITS_S:
         try:
             return await run()
-        except RuntimeError as exc:
-            if not mux_not_reached(exc):
+        except terminal_module._TmuxCommandError as exc:
+            # The error's own text also holds the command, with what a person typed.
+            if not mux_not_reached(exc.detail):
                 raise
         await asyncio.sleep(wait)
     return await run()
@@ -297,7 +298,7 @@ class PsmuxTerminalInstance(TerminalInstance):
         now: float,
         **quiet: Any,
     ) -> float:
-        """Look at a pane that keeps changing once a second.
+        """Look at a pane that keeps changing twice a second.
 
         After a message or a person's key the first looks stay fast.
         """

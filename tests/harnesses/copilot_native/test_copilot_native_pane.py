@@ -19,6 +19,7 @@ from omnigent._fork import copilot_native_pane, copilot_native_turns
 from omnigent._fork.copilot_native_open_calls import LIST_IS_OPEN, answering, no_calls_yet
 from omnigent.harnesses.copilot_native import bridge
 from omnigent.inner.executor import InjectionDeliveryAmbiguous
+from omnigent.native import mux
 from tests.harnesses.copilot_native.copilot_screens import CAPTURED
 
 _BLOCK_EDGE = "╹" + "▀" * 60
@@ -574,6 +575,30 @@ def test_a_message_reaches_the_composer(
     cli = _connect(monkeypatch, pane)
     bridge.inject_user_message(bridge_dir, content=content)
     assert [text.splitlines() for text in cli.sent] == [content.splitlines()]
+
+
+def test_a_message_whose_first_command_finds_no_port_is_typed_once(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cli = _connect(monkeypatch, _IDLE)
+    commands: list[str] = []
+
+    def run(argv: list[str], **options: object) -> object:
+        commands.append(argv[3])
+        if len(commands) > 1:
+            return cli.run(argv, **options)
+        # psmux fails ``has-session`` without a word.
+        error = "" if argv[3] == "has-session" else "psmux: in use. (os error 10048)"
+        return subprocess.CompletedProcess(argv, 1, "", error)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(mux, "_HOST_MUX_IS_WINDOWS", True)
+    monkeypatch.setattr(mux, "MUX_CONNECT_WAITS_S", (0,))
+
+    bridge.inject_user_message(bridge_dir, content="write it")
+
+    assert commands[0] == commands[1]
+    assert cli.sent == ["write it"]
 
 
 def test_a_command_that_opens_no_turn_is_not_waited_for(
