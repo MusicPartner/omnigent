@@ -814,26 +814,47 @@ def end_unwatched_card(
         task.add_done_callback(_card_watchers.discard)
 
 
-async def _clear_expired_card(session_id: str, ids: Mapping[str, Any]) -> None:
-    """Take an expired card away at once: upstream keeps it for a retry that will not come, and
-    a click on it meanwhile would be answered "no" unheard."""
-    import asyncio
-
+def _clear_unanswered_card(
+    session_id: str, elicitation_id: str, store: ConversationStore | None
+) -> None:
+    """Take a card away at once: upstream keeps it for a retry that will not come, and a click
+    on it meanwhile would be answered "no" unheard."""
     from omnigent.server.routes._sessions.helpers import (
         _publish_elicitation_resolved,
         _publish_elicitation_resolved_to_ancestors,
     )
 
-    elicitation_id = ids["elicitation_id"]
     _publish_elicitation_resolved(session_id, elicitation_id, reason="unanswered")
-    if store := ids.get("conversation_store"):
-        await asyncio.to_thread(
-            _publish_elicitation_resolved_to_ancestors,
-            store,
-            session_id,
-            elicitation_id,
-            reason="unanswered",
+    if store:
+        _publish_elicitation_resolved_to_ancestors(
+            store, session_id, elicitation_id, reason="unanswered"
         )
+
+
+def _was_answered(session_id: str, elicitation_id: str | None) -> bool:
+    """Whether a verdict waits for the hook that asks again under this id.
+
+    A person can answer a card while the poll of its hook is broken, and leave before the hook
+    asks again. Upstream then gives the hook that verdict if the question is still the same.
+    """
+    from omnigent.server._elicitation_registry import _harness_pre_resolved_elicitations
+    from omnigent.server.routes._sessions.helpers import (
+        _prune_pre_resolved_harness_elicitations,
+    )
+
+    if elicitation_id is None:
+        return False
+    _prune_pre_resolved_harness_elicitations()
+    stored = _harness_pre_resolved_elicitations.get(elicitation_id)
+    return stored is not None and stored.session_id == session_id and stored.result is not None
+
+
+def _clear_refused_card(session_id: str, elicitation_id: str | None) -> None:
+    """Take away the card of an earlier poll of a hook that is now told "no"."""
+    from omnigent.runtime import get_conversation_store
+
+    if elicitation_id and _card_is_open(session_id, elicitation_id)():
+        _clear_unanswered_card(session_id, elicitation_id, get_conversation_store())
 
 
 async def _while_answerable[Answer](
@@ -862,7 +883,8 @@ async def _while_answerable[Answer](
     except TimeoutError:
         if not limit.expired():
             raise
-        await _clear_expired_card(session_id, ids)
+        store = ids.get("conversation_store")
+        await asyncio.to_thread(_clear_unanswered_card, session_id, ids["elicitation_id"], store)
         return expired
     finally:
         if watcher is not None:
@@ -908,7 +930,14 @@ def _bound_ask_hold(original: Callable[..., Any], _module: object) -> Callable[.
             # A posted message is held without the question every other path asks before.
             session = await asyncio.to_thread(store.get_conversation, session_id)
             flags = getattr(request.app.state, "feature_flags", FeatureFlags())
-            if refusal := ask_disposition(flags, session, "request", kwargs["result"], "request"):
+            if refusal := ask_disposition(
+                flags,
+                session,
+                "request",
+                kwargs["result"],
+                "request",
+                kwargs.get("elicitation_id"),
+            ):
                 raise ElicitationDeclinedError(refusal.feedback)
         labels = (
             await asyncio.to_thread(store.get_labels, session_id, REVIEW_LABEL_KEYS)
@@ -997,12 +1026,14 @@ class _UnattendedDisposition:
             return None
         from omnigent.server.routes._sessions.helpers import session_stream
 
-        # A person who is watching gets the card; only an unwatched session rejects.
+        # A person who is watching gets the card, and an answer given is heard; only an
+        # unwatched session rejects.
         popup_only = mode == _SCHEDULED_RUN
-        if _is_watched(session.id, popup_only):
+        if _was_answered(session.id, ask.elicitation_id) or _is_watched(session.id, popup_only):
             _shown_to_watcher.set(True)
             _popup_only.set(popup_only)
             return None
+        _clear_refused_card(session.id, ask.elicitation_id)
 
         reason = ask.reason or "Approval required"
         if ask.ask_kind == "unanalysable":
@@ -1185,7 +1216,13 @@ def _bound_own_card(original: Callable[..., Any], _module: object) -> Callable[.
         # Claude tells its agent the feedback; the mark is for the answer to Codex.
         no = {"unattended_rejection": _NOBODY_WATCHES, "feedback": _NOBODY_WATCHES}
         refusal = ElicitationResult(action="cancel", content=no) if answers_no else None
-        if mode and not await asyncio.to_thread(_is_watched, session_id):
+        elicitation_id = kwargs.get("elicitation_id")
+        if (
+            mode
+            and not _was_answered(session_id, elicitation_id)
+            and not await asyncio.to_thread(_is_watched, session_id)
+        ):
+            await asyncio.to_thread(_clear_refused_card, session_id, elicitation_id)
             answer = refusal
         else:
             bound = gate_wait(session.labels)

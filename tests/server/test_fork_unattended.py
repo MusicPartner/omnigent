@@ -1257,6 +1257,93 @@ async def test_the_card_of_an_automatic_session_ends_after_the_last_person_left(
     assert not orchestration._harness_parked_elicitations
 
 
+@pytest.mark.parametrize("asks", ["policy", "terminal"])
+@pytest.mark.parametrize("gap", ["answered", "other-question", "unanswered"])
+async def test_an_answer_given_while_the_hooks_poll_is_broken_reaches_the_hook(
+    policy_client: httpx.AsyncClient,
+    policy_app: FastAPI,
+    monkeypatch: pytest.MonkeyPatch,
+    asks: str,
+    gap: str,
+) -> None:
+    """The person answers, leaves, and only then the hook asks again under the same id."""
+    from omnigent.runtime import get_conversation_store, pending_elicitations, session_stream
+
+    flags = resolve_feature_flags({"OMNIGENT_FEATURES": "unattended_sessions"})
+    policy_app.state.feature_flags = flags
+    monkeypatch.setattr(unattended, "UNWATCHED_CARD_SECONDS", 0.3)
+    monkeypatch.setattr(unattended, "_WATCH_INTERVAL_SECONDS", 0.02)
+    published: list[dict[str, Any]] = []
+    publish = session_stream.publish
+    monkeypatch.setattr(
+        session_stream,
+        "publish",
+        lambda session_id, event: (published.append(event), publish(session_id, event))[1],
+    )
+    agent = await create_test_agent(
+        policy_client, executor={"type": "omnigent", "config": {"harness": "claude-native"}}
+    )
+    created = await policy_client.post("/v1/sessions", json={"agent_id": agent["id"]})
+    session_id = created.raise_for_status().json()["id"]
+    get_conversation_store().update_scheduled_run_label(session_id, "run_1", action="begin")
+    path = f"/v1/sessions/{session_id}"
+    policy = await policy_client.post(
+        f"{path}/policies",
+        json={
+            "name": "guard",
+            "type": "python",
+            "handler": "omnigent.policies.builtins.orchestration.blast_radius",
+            "factory_params": {"gate_pushes": True},
+        },
+    )
+    policy.raise_for_status()
+    kind, route = {
+        "policy": ("evaluate", "policies/evaluate"),
+        "terminal": ("claude", "hooks/permission-request"),
+    }[asks]
+    elicitation_id = f"elicit_{kind}_" + "0" * 32
+
+    async def ask(command: str) -> httpx.Response:
+        call = {"tool_name": "Bash", "tool_input": {"command": command}}
+        if asks == "policy":
+            call = policy_tool_call_request("Bash", {"command": command})
+        body = {**call, "_omnigent_elicitation_id": elicitation_id}
+        return await policy_client.post(f"{path}/{route}", json=body)
+
+    watching = {session_id: [PERSON]}
+    monkeypatch.setattr(unattended, "_person_streams", watching)
+    broken = asyncio.create_task(ask("git push origin a"))
+    async with asyncio.timeout(20):
+        while not orchestration._harness_parked_elicitations:
+            await asyncio.sleep(0.02)
+    broken.cancel()
+    await asyncio.gather(broken, return_exceptions=True)
+    assert pending_elicitations.lookup(elicitation_id, conversation_id=session_id)
+    if gap != "unanswered":
+        verdict = await policy_client.post(
+            f"{path}/elicitations/{elicitation_id}/resolve", json={"action": "accept"}
+        )
+        assert verdict.status_code == 202, verdict.text
+    watching.clear()
+    published.clear()
+
+    command = "git push origin b" if gap == "other-question" else "git push origin a"
+    answer = (await asyncio.wait_for(ask(command), timeout=20)).raise_for_status().json()
+
+    if asks == "policy":
+        allowed = answer["result"] == "POLICY_ACTION_ALLOW"
+    else:
+        allowed = answer["hookSpecificOutput"]["decision"]["behavior"] == "allow"
+    assert allowed is (gap == "answered")
+    # An answer to another question counts for nothing: the new one gets a card of its own.
+    cards = [event for event in published if event["type"] == "response.elicitation_request"]
+    assert bool(cards) is (gap == "other-question")
+    # Nobody can click any more on a card whose hook was told "no".
+    assert pending_elicitations.lookup(elicitation_id, conversation_id=session_id) is None
+    if gap != "answered":
+        assert "unanswered" in [event.get("reason") for event in published]
+
+
 _COPILOT_ASKS = [
     (
         "permission-request",
