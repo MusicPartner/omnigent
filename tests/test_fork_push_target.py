@@ -210,7 +210,8 @@ async def test_push_target(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, harn
 
     await check("cd ../other")
     assert await check("git push origin main", None) == "ASK"
-    if harness == "acp":
+    if harness in ("acp", "claude"):  # these do not pass the folder on
+        assert await check("git push -u origin b") == "ASK"
         return
     assert await check("git push origin main", other) == "DENY"
     assert await check("git push origin main", Path("other")) == "ASK"
