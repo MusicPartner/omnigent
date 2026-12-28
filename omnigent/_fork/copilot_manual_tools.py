@@ -1,0 +1,116 @@
+"""In the Manual mode a person decides before Copilot runs Omnigent's shell and write tools.
+
+Copilot without a terminal shows no card for them: the SDK gets them as approved, and the
+server asks only where a policy does. So the server's engine gets one more guard, where upstream
+adds the guard of Pi's ``ask`` mode, and a policy that asks about the same call shares its card.
+Copilot in a terminal and over ACP shows its own card for every MCP tool, so there is no guard.
+"""
+
+from __future__ import annotations
+
+import functools
+import json
+from collections.abc import Callable
+from types import ModuleType
+from typing import TYPE_CHECKING, Any
+
+from omnigent._fork.copilot_modes import MODE
+from omnigent._fork.patches import Patch, register
+
+if TYPE_CHECKING:
+    from omnigent.entities import Conversation
+    from omnigent.policies.schema import PolicyEvent, PolicyResponse
+    from omnigent.spec.types import FunctionPolicySpec
+
+POLICY = "__ask_before_own_tools_in_manual"
+_TERMINAL = frozenset({"sys_terminal_launch", "sys_terminal_send"})
+# ``sys_watch_set`` also runs a command; upstream's review of scheduled work asks before it.
+ASK_TOOLS = _TERMINAL | {"sys_os_shell", "sys_os_write", "sys_os_edit"}
+_ASYNC = "sys_call_async"
+
+
+def ask_before_own_tools(event: PolicyEvent) -> PolicyResponse:
+    """ASK before one of :data:`ASK_TOOLS` runs, also in the background."""
+    from omnigent.policies.builtins.safety import (
+        _ask_preview_text,
+        _pi_guarded_call,
+        _terminal_call_preview,
+    )
+
+    if event.get("type") != "tool_call":
+        return {"result": "ALLOW"}
+    tool, args = _pi_guarded_call(event)
+    if tool == _ASYNC:
+        tool, args = str(args.get("tool")), _inner_arguments(args.get("args"))
+    if tool not in ASK_TOOLS:
+        return {"result": "ALLOW"}
+    if tool in _TERMINAL:
+        preview = _terminal_call_preview(tool, args)
+    else:
+        preview = _ask_preview_text(args.get("command") or args.get("path") or "")
+    # An unwatched run gives the agent this text as the refusal, so it is no question.
+    return {
+        "result": "ASK",
+        "reason": f"The Manual permission mode asks a person before {tool}({preview!r}) runs.",
+    }
+
+
+def _inner_arguments(text: object) -> dict[str, Any]:
+    """The arguments ``sys_call_async`` passes on; the card has an empty preview without them."""
+    try:
+        args = json.loads(text) if isinstance(text, str) else text
+    except ValueError:
+        return {}
+    return args if isinstance(args, dict) else {}
+
+
+def _is_manual(session: Conversation) -> bool:
+    """Whether a person chose Manual; a sub-agent runs in the mode of its root session."""
+    from omnigent.runtime import get_conversation_store
+
+    if MODE not in session.labels and session.root_conversation_id != session.id:
+        root = get_conversation_store().get_conversation(session.root_conversation_id)
+        session = root or session
+    return session.labels.get(MODE) == "manual"
+
+
+def _with_guard(
+    original: Callable[..., tuple[FunctionPolicySpec, ...]], _module: ModuleType
+) -> Callable[..., tuple[FunctionPolicySpec, ...]]:
+    from omnigent.spec.types import FunctionPolicySpec, FunctionRef, Phase, PhaseSelector
+
+    guard = FunctionPolicySpec(
+        name=POLICY,
+        on=[PhaseSelector(Phase.TOOL_CALL)],
+        function=FunctionRef(path=f"{__name__}.{ask_before_own_tools.__name__}", arguments=None),
+    )
+
+    @functools.wraps(original)
+    def required(
+        conversation: Conversation | None, harness: str | None, *, native_tool_hook: bool = False
+    ) -> tuple[FunctionPolicySpec, ...]:
+        from omnigent.harness_entries import HarnessEntry, harness_entry
+
+        specs = original(conversation, harness, native_tool_hook=native_tool_hook)
+        # The hook's route also judges the tool that an approved ``sys_call_async`` starts.
+        if (
+            conversation is None
+            or native_tool_hook
+            or harness_entry(harness) != HarnessEntry("copilot", "headless")
+            or not _is_manual(conversation)
+        ):
+            return specs
+        return (*specs, guard)
+
+    return required
+
+
+register(
+    Patch(
+        "omnigent.runtime.policies.builder",
+        "_required_approval_specs",
+        _with_guard,
+        "9b0d2b44d11fa4f8",
+        "in Manual, Copilot without a terminal asks before Omnigent's shell and write tools",
+    )
+)

@@ -53,6 +53,7 @@ _TOPIC_OWNERS = {
     "copilot_acp_errors": "copilot",
     "copilot_sdk": "copilot",
     "copilot_tool_groups": "copilot",
+    "copilot_manual_tools": "copilot",
     "unattended": "unattended",
     "windows_atomic_writes": "windows",
     "windows_attachments": "windows",
