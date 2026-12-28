@@ -25,112 +25,9 @@ env:
   PIP_INDEX_URL: https://pypi.org/simple
 
 jobs:
-  terminal-preparation-contracts:
-    name: Terminal preparation contracts (${{ matrix.os }})
-    if: ${{ !inputs.build_only && startsWith(github.base_ref || github.ref_name, 'windows-parity/') }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, windows-2025]
-    env:
-      OMNIGENT_SKIP_WEB_UI: "true"
-    steps:
-      - name: Check out repo
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
-        with:
-          fetch-depth: 0
-
-      - name: Set up Python
-        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
-        with:
-          python-version-file: ".python-version"
-
-      - name: Set up uv
-        uses: ./.github/actions/setup-uv
-        with:
-          enable-cache: true
-
-      - name: Install dependencies
-        run: uv sync --locked --group test --extra tracing
-
-      - name: Fork release tooling contracts
-        run: >-
-          uv run --no-sync pytest tests/scripts/test_fork_release_tooling.py
-          --reruns 0 -n 0 -p no:cacheprovider -q
-
-      - name: Verify maintenance tooling and boundary contracts
-        if: ${{ startsWith(github.base_ref || github.ref_name, 'windows-parity/') }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          uv run --no-sync pytest tests/scripts/test_web_checkout_eol.py tests/scripts/test_windows_bundle_provenance.py tests/scripts/test_windows_desktop_provenance.py tests/runner/test_routing.py tests/runner/transports/ws_tunnel/test_transport.py tests/e2e/test_windows_bundle_provenance_e2e.py tests/e2e/test_windows_desktop_provenance_e2e.py -n 0 --reruns 0 --timeout=30 -p no:cacheprovider -q
-
-      - name: Verify Windows bundle ownership contracts
-        if: ${{ matrix.os == 'windows-2025' && (startsWith(github.base_ref || github.ref_name, 'windows-parity/')) }}
-        run: >-
-          uv run --no-sync pytest tests/scripts/test_install_windows_bundle_ps1.py
-          tests/scripts/test_windows_bundle_state_ps1.py
-          tests/scripts/test_windows_bundle_installer_caller.py
-          tests/scripts/test_uninstall_windows_bundle_ps1.py
-          -n 0 --reruns 0 --timeout=30 -p no:cacheprovider -q
-
-      - name: Verify candidate launch failure and placeholder status regressions
-        if: ${{ startsWith(github.base_ref || github.ref_name, 'windows-parity/') }}
-        run: >-
-          uv run --no-sync pytest
-          tests/terminals/test_launch_failure_cleanup.py
-          tests/terminals/test_windows_psmux.py::test_psmux_does_not_infer_exit_status_or_signal_from_placeholders
-          tests/terminals/test_windows_psmux.py::test_psmux_dead_pane_keeps_exit_status_unknown
-          -n 0 --reruns 0 --timeout=30 -p no:cacheprovider -q -ra
-
-      - name: Verify approved relay capability and reader safety
-        if: ${{ startsWith(github.base_ref || github.ref_name, 'windows-parity/') }}
-        run: >-
-          uv run --no-sync pytest
-          tests/terminals/test_program_status_windows.py::test_relay_capability_requires_posix
-          tests/terminals/test_program_status_windows.py::test_windows_reader_uses_non_signalling_probe
-          tests/terminals/test_program_status_windows.py::test_reader_observes_owned_process_exit
-          tests/harnesses/claude_native/test_claude_native_program_status.py
-          tests/inner/test_terminal_fork.py::test_unsupported_status_relay_preserves_command_and_snapshot
-          tests/terminals/test_windows_psmux.py::test_windows_claude_role_launch_uses_supported_status_fallback
-          -n 0 --reruns 0 --timeout=30 -p no:cacheprovider -q -ra
-          --junitxml=isolation-relay-capability.xml
-
-      - name: Upload relay capability evidence
-        if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: terminal-preparation-${{ matrix.os }}-${{ github.sha }}
-          path: isolation-relay-capability.xml
-          if-no-files-found: warn
-          retention-days: 30
-
-      - name: Verify candidate buffer routing and paste failure safety
-        if: ${{ startsWith(github.base_ref || github.ref_name, 'windows-parity/') }}
-        run: >-
-          uv run --no-sync pytest
-          tests/test_native_mux.py
-          tests/dev/lint/test_lint_session_list_visibility.py
-          tests/harnesses/claude_native/test_claude_native_bridge_windows.py::test_inject_user_message_pastes_content_then_submits
-          tests/harnesses/claude_native/test_claude_native_bridge_windows.py::test_inject_user_message_buffer_failure_cleans_file_without_submitting
-          -n 0 --reruns 0 --timeout=30 -p no:cacheprovider -q -ra
-          --junitxml=isolation-buffer-routing.xml
-
-      - name: Upload candidate buffer routing evidence
-        if: ${{ always() && (startsWith(github.base_ref || github.ref_name, 'windows-parity/')) }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: buffer-routing-${{ matrix.os }}-${{ github.sha }}
-          path: isolation-buffer-routing.xml
-          if-no-files-found: warn
-          retention-days: 30
-
   focused-linux:
     name: Focused Linux compatibility
-    needs: terminal-preparation-contracts
-    if: ${{ !inputs.build_only && !cancelled() && (needs.terminal-preparation-contracts.result == 'success' || needs.terminal-preparation-contracts.result == 'skipped') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
+    if: ${{ !inputs.build_only && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -206,55 +103,10 @@ jobs:
           web/electron/test/server_manager.windows.test.js
           web/electron/test/omnigent_cli.windows.test.js
 
-      - name: Ruff Windows integration surfaces
-        run: >-
-          uv run ruff check
-          omnigent/harnesses/claude_native/windows_hooks.py
-          omnigent/host/host_listing.py
-          omnigent/inner/_windows_shutdown.py
-          omnigent/inner/codex_windows.py
-          omnigent/inner/claude_windows.py
-          omnigent/native/mux.py
-          omnigent/inner/sandbox_capabilities.py
-          omnigent/native/shell.py
-          omnigent/runner/python_probe.py
-          omnigent/runner/routing.py
-          omnigent/server/_runner_transport.py
-          omnigent/server/app.py
-          omnigent/server/routes/terminal_attach.py
-          omnigent/spec/parser.py
-          omnigent/spec/validator.py
-          omnigent/terminals/backend.py
-          omnigent/terminals/psmux.py
-          tests/host/test_host_listing.py
-          tests/inner/test_codex_windows.py
-          tests/inner/test_claude_windows.py
-          tests/test_native_mux.py
-          tests/inner/test_windows_shutdown.py
-          tests/runner/test_python_probe.py
-          tests/terminals/test_windows_psmux.py
-          tests/harnesses/claude_native/test_claude_native_windows_hooks.py
-          tests/server/routes/test_question_resolve_validation.py
-          tests/inner/test_copilot_user_input.py
-          tests/harnesses/claude_native/test_windows_hook_transport.py
-          tests/harnesses/claude_native/test_claude_native_bridge.py
-          tests/harnesses/claude_native/test_claude_native_bridge_fork.py
-          tests/harnesses/claude_native/test_claude_native_bridge_windows.py
-          tests/harnesses/claude_native/test_claude_native_windows.py
-          tests/harnesses/claude_native/test_claude_native_status.py
-          tests/test_native_shell.py
-          omnigent/inner/windows_attachments.py
-          omnigent/inner/native_attachments.py
-          tests/inner/test_windows_attachments.py
-          tests/inner/test_windows_attachments_bytes.py
-          tests/inner/test_native_attachments.py
-          tests/scripts/test_install_windows_bundle_ps1.py
-
   # The fork's own tests, about 30 minutes in one job, in shards by file.
   fork-tests-linux:
     name: Fork tests on Linux (${{ matrix.shard }}/${{ strategy.job-total }})
-    needs: terminal-preparation-contracts
-    if: ${{ !inputs.build_only && !cancelled() && (needs.terminal-preparation-contracts.result == 'success' || needs.terminal-preparation-contracts.result == 'skipped') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
+    if: ${{ !inputs.build_only && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -296,15 +148,12 @@ jobs:
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ strategy.job-total }}
         run: |
-          uv run --no-sync python .github/scripts/ci/fork-test-files.py > "$RUNNER_TEMP/all.txt"
-          echo tests/harnesses/claude_native/test_claude_native_bridge.py >> "$RUNNER_TEMP/all.txt"
-          awk -v shard="$SHARD" -v shards="$SHARDS" 'NR % shards == shard % shards' "$RUNNER_TEMP/all.txt" > "$RUNNER_TEMP/fork-tests.txt"
+          uv run --no-sync python .github/scripts/ci/fork-test-files.py --shard "$SHARD/$SHARDS" > "$RUNNER_TEMP/fork-tests.txt"
           uv run pytest -q -p no:cacheprovider "@$RUNNER_TEMP/fork-tests.txt"
 
   windows-native:
     name: Native Windows compatibility
-    needs: terminal-preparation-contracts
-    if: ${{ !inputs.build_only && !cancelled() && (needs.terminal-preparation-contracts.result == 'success' || needs.terminal-preparation-contracts.result == 'skipped') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
+    if: ${{ !inputs.build_only && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
     runs-on: windows-2025
     timeout-minutes: 30
     env:
@@ -352,20 +201,6 @@ jobs:
             }
           }
 
-      - name: Focused Windows release regressions
-        run: >-
-          uv run pytest
-          tests/inner/test_codex_executor_windows.py::test_populate_codex_home_config_copies_remote_mcp_oauth_across_filesystems
-          tests/inner/test_os_env_grant_reach.py::test_delete_follows_parents_only_into_write_reach
-          tests/inner/test_os_env_grant_reach.py::test_delete_removes_a_leaf_link_not_its_target
-          tests/inner/test_os_env_grant_reach.py::test_delete_directory_needs_recursive_unless_empty
-          tests/inner/test_os_env_grant_reach.py::test_delete_refuses_a_component_that_became_a_symlink
-          tests/inner/test_pi_executor_windows.py::test_gateway_refresh_reuses_process_and_fails_closed
-          tests/inner/test_pi_executor_windows.py::test_gateway_helper_failure_is_bounded_and_redacted
-          tests/inner/test_pi_executor_windows.py::test_gateway_bridge_authenticates_and_cancels_helper_on_shutdown
-          tests/terminals/test_windows_psmux.py::test_psmux_launch_uses_isolated_absolute_python_wrapper
-          -n 0 --reruns 0 --timeout=30 -p no:cacheprovider -x -vv --tb=short -ra
-
       - name: Set up pnpm for desktop shutdown regressions
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
@@ -385,9 +220,6 @@ jobs:
             echo "::error::Expected pnpm $expected, but pnpm --version returned $actual."
             exit 1
           fi
-
-      - name: Portable Codex lifecycle and platform-scoped fixtures
-        run: uv run pytest "@.github/scripts/ci/test-groups/portable-codex-lifecycle.txt"
 
       - name: Native attachment consumers and resume delivery
         run: uv run pytest "@.github/scripts/ci/test-groups/attachment-consumers.txt"
@@ -416,15 +248,6 @@ jobs:
           uv run python -c "import omnigent; print('import omnigent OK')"
           uv run omni --help
           uv run omnigent --help
-
-      # Keep the hard native-Windows pair from current upstream main and layer
-      # the fork's broader Windows parity coverage below it.
-      - name: Upstream Windows hard tests
-        run: >-
-          uv run pytest
-          tests/inner/test_proc_and_platform.py
-          tests/runtime/test_process_manager.py
-          -p no:cacheprovider -q
 
       - name: Install psmux
         shell: pwsh
@@ -470,58 +293,10 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Windows hook and shell consumer tests
-        run: >-
-          uv run pytest
-          tests/harnesses/claude_native/test_windows_hook_transport.py
-          tests/test_native_resume_hint.py
-          tests/test_native_cost_popup.py
-          -m "not posix_only"
-          -n 0 -p no:cacheprovider -q
-
-      - name: psmux terminal backend tests
-        run: >-
-          uv run pytest
-          tests/terminals/test_windows_psmux.py::test_windows_psmux_backend_launch_send_read_close
-          tests/terminals/test_windows_psmux.py::test_windows_psmux_backend_strips_runner_auth_secrets
-          tests/terminals/test_windows_psmux.py::test_psmux_backend_reexport_preserves_identity
-          tests/terminals/test_windows_psmux.py::test_psmux_python_launcher_preserves_argv_environment_and_exit_status
-          tests/terminals/test_windows_psmux.py::test_psmux_launch_resolves_native_claude_before_spawning
-          tests/terminals/test_windows_psmux.py::test_windows_claude_bridge_controls_psmux_pane
-          tests/terminals/test_windows_psmux.py::test_windows_psmux_preserves_json_argv_and_clears_existing_server_env
-          tests/terminals/test_windows_psmux.py::test_windows_claude_paste_targets_resumed_session
-          -n 0 -p no:cacheprovider -q
-
-      - name: Claude chat paste routing and failure safety
-        run: >-
-          uv run pytest
-          tests/harnesses/claude_native/test_claude_native_bridge_windows.py::test_inject_user_message_pastes_content_then_submits
-          tests/harnesses/claude_native/test_claude_native_bridge_windows.py::test_inject_user_message_buffer_failure_cleans_file_without_submitting
-          -n 0 -p no:cacheprovider -q
-
-      - name: Windows command-line parsing helper
-        run: >-
-          uv run pytest
-          tests/terminals/test_windows_command_line.py
-          -n 0 -p no:cacheprovider -q
-
-      # Upstream Claude native suites (about 11 minutes serial): parallel, in their own step.
-      - name: Claude native main, bridge and forwarder suites
-        run: >-
-          uv run pytest
-          tests/harnesses/claude_native/test_claude_native.py
-          tests/harnesses/claude_native/test_claude_native_bridge.py
-          tests/harnesses/claude_native/test_claude_native_bridge_fork.py
-          tests/harnesses/claude_native/test_claude_native_bridge_windows.py
-          tests/harnesses/claude_native/test_claude_native_windows.py
-          tests/harnesses/claude_native/forwarder
-          -n 4 --reruns 0 --timeout=60 -p no:cacheprovider -q -ra
-
   # The fork's own tests on Windows, over an hour in one job, in shards by file.
   windows-seams:
     name: Native Windows seam regressions (${{ matrix.shard }}/${{ strategy.job-total }})
-    needs: terminal-preparation-contracts
-    if: ${{ !inputs.build_only && !cancelled() && (needs.terminal-preparation-contracts.result == 'success' || needs.terminal-preparation-contracts.result == 'skipped') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
+    if: ${{ !inputs.build_only && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
     runs-on: windows-2025
     timeout-minutes: 45
     strategy:
@@ -591,8 +366,7 @@ jobs:
 
   windows-broader:
     name: Native Windows broader sweep (${{ matrix.shard }}/${{ strategy.job-total }})
-    needs: terminal-preparation-contracts
-    if: ${{ !inputs.build_only && !cancelled() && (needs.terminal-preparation-contracts.result == 'success' || needs.terminal-preparation-contracts.result == 'skipped') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
+    if: ${{ !inputs.build_only && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
     runs-on: windows-2025
     timeout-minutes: 45
     strategy:

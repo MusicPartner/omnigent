@@ -10,6 +10,7 @@ import asyncio
 import contextlib
 import functools
 import importlib
+import importlib.abc
 import json
 import os
 import re
@@ -24,6 +25,7 @@ from collections.abc import Callable, Generator, Iterator
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
+import httpx
 import pytest
 
 
@@ -2033,7 +2035,53 @@ def _sweep_stale_home_data_dirs(max_age_s: float = 12 * 3600) -> None:
             continue
 
 
+_E2E_LANES = ("tests/e2e/", "tests/e2e_ui/")
+
+
+def _list_every_agent_in_e2e() -> None:
+    """Ask for a large ``GET /v1/agents`` page in end-to-end tests.
+
+    The fork seeds more agents than upstream, so the default page of 20 misses some.
+    """
+    build = httpx.Client.build_request  # AsyncClient inherits the same function
+
+    def build_request(client: object, *args: object, **kwargs: object) -> httpx.Request:
+        request = build(client, *args, **kwargs)  # type: ignore[arg-type]
+        if (
+            request.method == "GET"
+            and request.url.path.endswith("/v1/agents")
+            and "limit" not in request.url.params
+            and os.environ.get("PYTEST_CURRENT_TEST", "").startswith(_E2E_LANES)
+        ):
+            request.url = request.url.copy_set_param("limit", 100)
+        return request
+
+    httpx.Client.build_request = build_request  # type: ignore[method-assign]
+    httpx.AsyncClient.build_request = build_request  # type: ignore[method-assign]
+
+
+_list_every_agent_in_e2e()
+
+# Upstream helpers that import pexpect or pty at module level.
+_POSIX_HELPER_MODULES = frozenset(
+    {
+        "tests.e2e._native_resume_helpers",
+        "tests.e2e.omnigent._pexpect_harness",
+        "tests.e2e.omnigent._repl_test_helpers",
+    }
+)
+
+
+class _SkipPosixHelpers(importlib.abc.MetaPathFinder):
+    """Skip a test module at its import of a helper that needs a PTY and tmux."""
+
+    def find_spec(self, fullname: str, path: object, target: object = None) -> None:
+        if fullname in _POSIX_HELPER_MODULES:
+            pytest.skip("POSIX-only test; requires PTY/tmux/pexpect", allow_module_level=True)
+
+
 if os.name == "nt":
+    sys.meta_path.insert(0, _SkipPosixHelpers())
     _isolate_windows_profile()
     _harness_tmp_in_temp_dir()
     _refuse_drive_root_tmp()
@@ -6554,7 +6602,6 @@ _WORKFLOW_INVENTORY_TEST = (
 # Fork workflows without a model consumer, which upstream's inventory does not list.
 _FORK_WORKFLOWS = (
     "fork-docker-build.yml",
-    "fork-housekeeping.yml",
     "fork-release-ci.yml",
 )
 

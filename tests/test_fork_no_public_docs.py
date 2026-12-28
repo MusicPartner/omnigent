@@ -1,37 +1,44 @@
 """The public repository carries no fork documentation (it lives in the private docs repo).
 
-Every tracked markdown file must exist in upstream (``dev/fork/upstream-markdown-files.txt``),
-be the agent configuration file, or sit under ``tests/``. No git history is needed.
+Every tracked markdown file must exist in the upstream release the fork builds on, be named
+below, or sit under ``tests/``. Needs that release's commit in the git history.
 """
 
 from __future__ import annotations
 
+import runpy
 import subprocess
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-UPSTREAM_LIST = ROOT / "dev" / "fork" / "upstream-markdown-files.txt"
+UPSTREAM_RELEASE = runpy.run_path(str(ROOT / ".github/scripts/ci/fork-test-files.py"))[
+    "UPSTREAM_RELEASE"
+]
 
-# Fork-added markdown that is configuration for agents, not documentation.
-ALLOWED_FORK_MARKDOWN = {"AGENTS.fork.md"}
+ALLOWED_FORK_MARKDOWN = {
+    # Configuration for agents, not documentation.
+    "AGENTS.fork.md",
+    # Came with the picked upstream pull request for the native Copilot harness.
+    "docs/COPILOT_NATIVE_DESIGN.md",
+}
+
+
+def _git_paths(*args: str) -> list[str]:
+    listing = subprocess.run(
+        ["git", *args], cwd=ROOT, check=True, capture_output=True, encoding="utf-8"
+    )
+    return sorted(path for path in listing.stdout.split("\0") if path)
 
 
 def upstream_markdown() -> set[str]:
-    lines = UPSTREAM_LIST.read_text(encoding="utf-8").splitlines()
-    return {line for line in lines if line and not line.startswith("#")}
+    paths = _git_paths("ls-tree", "-r", "-z", "--name-only", UPSTREAM_RELEASE)
+    return {path for path in paths if path.endswith(".md")}
 
 
-def tracked_markdown(root: Path = ROOT) -> list[str]:
-    listing = subprocess.run(
-        ["git", "ls-files", "-z", "--", "*.md"],
-        cwd=root,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    return sorted(path for path in listing.stdout.split("\0") if path)
+def tracked_markdown() -> list[str]:
+    return _git_paths("ls-files", "-z", "--", "*.md")
 
 
 def fork_documentation(paths: list[str], upstream: set[str]) -> list[str]:
@@ -49,19 +56,12 @@ def test_repository_has_no_fork_documentation() -> None:
     added = fork_documentation(tracked_markdown(), upstream_markdown())
     assert added == [], (
         "Fork docs belong in the private docs repo, not in this repository. "
-        f"Remove these markdown files: {added}. If upstream added them in a new release, "
-        "regenerate dev/fork/upstream-markdown-files.txt (command in its first line)."
+        f"Remove these markdown files: {added}."
     )
 
 
 def test_retired_windows_doc_folder_is_absent() -> None:
     assert not (ROOT / "docs" / "windows").exists()
-
-
-def test_upstream_list_is_sorted_markdown_paths() -> None:
-    paths = UPSTREAM_LIST.read_text(encoding="utf-8").splitlines()[1:]
-    assert paths == sorted(paths)
-    assert all(path.endswith(".md") for path in paths)
 
 
 @pytest.mark.parametrize(

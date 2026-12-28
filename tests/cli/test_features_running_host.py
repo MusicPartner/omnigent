@@ -14,10 +14,6 @@ from omnigent.host import windows_saved_flags
 from omnigent.server.feature_flags import FEATURES_ENV_VAR
 
 
-def _list_flags(*args: str) -> click.testing.Result:
-    return CliRunner().invoke(features_cli.features_command, list(args))
-
-
 @pytest.fixture
 def saved_user_value(monkeypatch: pytest.MonkeyPatch) -> dict[str, str | None]:
     """Control the saved user value; the process starts without OMNIGENT_FEATURES."""

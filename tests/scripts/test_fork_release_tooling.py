@@ -69,6 +69,8 @@ def test_the_named_upstream_tests_exist_in_the_release_the_fork_builds_on() -> N
         text=True,
     ).splitlines()
     assert set(_fork_tests.UPSTREAM_TESTS) <= set(listed)
+    for folder in _fork_tests.UPSTREAM_FOLDERS:
+        assert any(path.startswith(f"{folder}/") for path in listed), folder
 
 
 def test_both_platforms_run_the_generated_list() -> None:
@@ -87,10 +89,7 @@ def test_both_platforms_run_the_generated_list() -> None:
 def test_every_windows_test_file_runs_in_exactly_one_part() -> None:
     jobs = _load_workflow()["jobs"]
     safe_script = (ROOT / "scripts" / "windows_safe_pytest.ps1").read_text(encoding="utf-8")
-    listed = [
-        *_fork_tests.fork_test_files(ROOT, _fork_tests.UPSTREAM_RELEASE),
-        *_fork_tests.UPSTREAM_TESTS,
-    ]
+    listed = _fork_tests.listed_files(ROOT, _fork_tests.UPSTREAM_RELEASE)
     folders = ["tests/inner", "tests/runtime/harnesses"]
     swept = _fork_tests.folder_files(ROOT, folders)
 
@@ -158,65 +157,8 @@ def test_windows_status_fallback_gate_runs_after_psmux_installation() -> None:
     assert upload["with"]["if-no-files-found"] == "error"
 
 
-def test_maintenance_gates_are_branch_scoped_and_cover_real_cli_entrypoints() -> None:
+def test_artifact_roundtrip_keeps_its_safety_checks() -> None:
     workflow = _load_workflow()
-    steps = workflow["jobs"]["terminal-preparation-contracts"]["steps"]
-    gate = next(
-        step
-        for step in steps
-        if step.get("name") == "Verify maintenance tooling and boundary contracts"
-    )
-    assert gate["if"] == BRANCH_GATE
-    assert gate["shell"] == "bash" and "continue-on-error" not in gate
-    for test_path in (
-        "tests/scripts/test_web_checkout_eol.py",
-        "tests/scripts/test_windows_bundle_provenance.py",
-        "tests/e2e/test_windows_bundle_provenance_e2e.py",
-        "tests/scripts/test_windows_desktop_provenance.py",
-        "tests/e2e/test_windows_desktop_provenance_e2e.py",
-        "tests/runner/test_routing.py",
-        "tests/runner/transports/ws_tunnel/test_transport.py",
-    ):
-        assert test_path in gate["run"]
-
-
-def test_relay_gate_runs_the_status_fallback_and_reader_cases() -> None:
-    workflow = _load_workflow()
-    steps = workflow["jobs"]["terminal-preparation-contracts"]["steps"]
-    gate = next(
-        step
-        for step in steps
-        if step.get("name") == "Verify approved relay capability and reader safety"
-    )
-    assert gate["if"] == BRANCH_GATE
-    assert "test_windows_claude_role_launch_uses_supported_status_fallback" in gate["run"]
-    assert (
-        "tests/terminals/test_program_status_windows.py::"
-        "test_windows_reader_uses_non_signalling_probe"
-    ) in gate["run"]
-    assert "--reruns 0" in gate["run"]
-    assert "isolation-relay-capability.xml" in gate["run"]
-
-
-def test_bundle_ownership_gate_and_artifact_roundtrip_keep_safety_checks() -> None:
-    workflow = _load_workflow()
-    gate = next(
-        step
-        for step in workflow["jobs"]["terminal-preparation-contracts"]["steps"]
-        if step.get("name") == "Verify Windows bundle ownership contracts"
-    )
-    assert gate["if"] == (
-        "${{ matrix.os == 'windows-2025' && "
-        "(startsWith(github.base_ref || github.ref_name, 'windows-parity/')) }}"
-    )
-    assert "continue-on-error" not in gate
-    for path in (
-        "tests/scripts/test_install_windows_bundle_ps1.py",
-        "tests/scripts/test_windows_bundle_state_ps1.py",
-        "tests/scripts/test_windows_bundle_installer_caller.py",
-        "tests/scripts/test_uninstall_windows_bundle_ps1.py",
-    ):
-        assert path in gate["run"]
     roundtrip = next(
         step
         for step in workflow["jobs"]["build-windows-artifact"]["steps"]
