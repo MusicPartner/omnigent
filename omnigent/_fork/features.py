@@ -493,8 +493,6 @@ FEATURES: tuple[ForkFeature, ...] = (
             "web/src/components/approvals/pendingApprovals.fork.test.tsx",
             "web/src/components/blocks/TerminalSession.fork.test.ts",
             "web/src/components/composer/ComposerPermissionPicker.fork.test.tsx",
-            "web/src/hooks/SessionUpdatesProvider.fork.test.tsx",
-            "web/src/hooks/forkPendingElicitations*",
             "web/src/hooks/useQuietFocusReturn.ts",
             "web/src/hooks/useWakeRunner*",
             "web/src/lib/forkClaudeLaunchArgs*",
