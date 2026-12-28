@@ -70,6 +70,8 @@ class _Harness(httpx.AsyncByteStream):
     async def handle(self, request: httpx.Request) -> httpx.Response:
         body = json.loads(await request.aread())
         if body["type"] == "policy_verdict":
+            if self.end == "answered late":
+                raise httpx.ConnectError("the harness is gone")
             self.verdicts.append(body["action"])
             self.answered.set()
             return httpx.Response(204)
@@ -90,7 +92,9 @@ class _Harness(httpx.AsyncByteStream):
             if self.end == "answered":
                 self.server.answer.set()
                 await self.answered.wait()
-            elif self.end == "failed":
+            elif self.end != "broken":
+                if self.end == "answered late":
+                    asyncio.get_running_loop().call_later(0.5, self.server.answer.set)
                 error = {"code": "harness_error", "message": "Codex was stopped"}
                 yield event("response.failed", "failed", error=error)
                 return
@@ -99,7 +103,7 @@ class _Harness(httpx.AsyncByteStream):
         yield event("response.completed", "completed")
 
 
-@pytest.mark.parametrize("end", ["failed", "broken", "answered"])
+@pytest.mark.parametrize("end", ["failed", "broken", "answered", "answered late"])
 async def test_a_message_after_the_end_of_the_harness_starts_a_turn(
     end: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -123,7 +127,7 @@ async def test_a_message_after_the_end_of_the_harness_starts_a_turn(
         async with asyncio.timeout(20):
             first = [event["type"] for event in await _streamed_events(app, _CONV_ID)]
             # A broken stream leaves the check behind; nothing waits for it.
-            while end != "answered" and not server.closed:
+            while not server.closed and not server.answer.is_set():
                 await asyncio.sleep(0.05)
             second = [event["type"] for event in await _streamed_events(app, _CONV_ID)]
 
