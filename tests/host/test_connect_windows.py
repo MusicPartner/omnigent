@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import os
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -58,6 +59,9 @@ async def test_host_recovery_loop_uses_opt_in_and_current_inventory(
     monkeypatch.setattr(host, "_send_text", send)
     monkeypatch.setattr(host, "_alive_runner_ids", lambda: list(inventory))
     monkeypatch.setattr("omnigent.session_recovery.RECOVERY_RETRY_S", 0)
+    # The real sweep works on the temp folder of this machine.
+    stale_temp_sweeps = "omnigent.host.windows_stale_temp_dirs.run_stale_temp_sweeps"
+    monkeypatch.setattr(stale_temp_sweeps, AsyncMock())
     host._recover_interrupted_sessions = False
     # On Windows the loop stays up for its sweeps even when it sends nothing.
     opted_out = asyncio.create_task(host._session_recovery_loop(None))
