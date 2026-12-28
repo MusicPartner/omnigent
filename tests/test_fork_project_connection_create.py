@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 from typing import Any
 
+import httpx
 import pytest
 
 from omnigent._fork import project_connection_create
@@ -13,6 +15,7 @@ from omnigent.project_connections import (
     ProjectConnectionError,
     connection_for_new_session,
 )
+from omnigent.runner import tool_dispatch
 from omnigent.server.feature_flags import resolve_feature_flags
 from omnigent.server.scheduled import fire, source_session
 
@@ -190,6 +193,89 @@ async def test_scheduled_run_fails_when_the_feature_cannot_be_read() -> None:
     with pytest.raises(fire._CannotLaunchScheduledFire, match="Run the task again") as raised:
         await launch_options(deps, task, **_fire_agent())
     assert raised.value.error_code == "project_connection_refused"
+
+
+_CREATE = {
+    "name": "n",
+    "prompt": "Review.",
+    "permission_mode": None,
+    "rrule": "FREQ=DAILY",
+    "agent_id": "ag",
+}
+_FILED = {"/v1/sessions/conv": {"project_id": "p"}}
+_AS_CHILD = {
+    "/v1/sessions/conv": {"parent_session_id": "conv_parent"},
+    "/v1/sessions/conv_parent": {"project_id": "p"},
+}
+_OPTIONAL = {"connections": {"codex": {**CODEX_PROJECT["connections"]["codex"], "enforce": False}}}
+_REQUIRES = 'requires a model connection. Try again with project_id "p".'
+
+
+@pytest.mark.parametrize(
+    ("answers", "named", "outcome"),
+    [
+        (_FILED, {}, _REQUIRES),
+        (_AS_CHILD, {}, _REQUIRES),
+        # Which connection it needs is unknown, so the project decides at each run.
+        ({**_FILED, "/v1/agents/ag": 404}, {}, _REQUIRES),
+        ({**_FILED, "/v1/agents/ag": {"harness": "acp"}}, {}, _REQUIRES),
+        ({**_FILED, "/v1/projects/p": 500}, {}, "could not check"),
+        ({**_FILED, "/v1/projects/p": {"config": _OPTIONAL}}, {}, "default"),
+        ({**_FILED, "/v1/agents/ag": {"harness": "claude-native"}}, {}, "default"),
+        ({**_FILED, "/v1/info": {"scheduled_task_projects": True}}, {}, "default"),
+        ({"/v1/sessions/conv": {}}, {}, "default"),
+        (_FILED, {"project_id": "p"}, "p"),
+        # The approval card shows the project that the agent names.
+        (_FILED, {"project_id": "other"}, "other"),
+    ],
+    ids=[
+        "required",
+        "sub-agent",
+        "unknown-agent",
+        "unknown-acp-agent",
+        "unread-project",
+        "not-required",
+        "another-harness",
+        "feature-off",
+        "session-without-project",
+        "names-the-project",
+        "names-another-project",
+    ],
+)
+async def test_an_agents_automation_does_not_leave_the_connection_its_project_requires(
+    answers: dict[str, Any], named: dict[str, str], outcome: str
+) -> None:
+    bodies = {
+        "/v1/info": {"scheduled_task_projects": True, "features": {"project_connections": True}},
+        "/v1/projects/p": {"config": CODEX_PROJECT},
+        "/v1/projects": {"data": [{"id": "default", "name": "Omnigent Automation"}]},
+        "/v1/agents/ag": {"harness": "codex-native"},
+        **answers,
+    }
+    created: list[dict[str, Any]] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            assert request.url.path == "/v1/scheduled-tasks"
+            created.append(json.loads(request.content))
+            return httpx.Response(201, json={"id": "t"})
+        body = bodies[request.url.path]
+        return httpx.Response(body) if isinstance(body, int) else httpx.Response(200, json=body)
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(answer), base_url="http://server.example.com"
+    ) as client:
+        output = await tool_dispatch._execute_scheduled_task_tool(
+            "sys_scheduled_task_create",
+            json.dumps({**_CREATE, **named}),
+            server_client=client,
+            conversation_id="conv",
+        )
+    if " " in outcome:
+        assert outcome in json.loads(output)["error"]
+        assert created == []
+    else:
+        assert [task["project_id"] for task in created] == [outcome]
 
 
 def test_run_copied_from_a_session_drops_the_sources_routing_labels() -> None:

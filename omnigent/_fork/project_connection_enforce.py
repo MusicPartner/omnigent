@@ -23,6 +23,7 @@ import asyncio
 import contextlib
 import dataclasses
 import functools
+import json
 import logging
 import urllib.parse
 from collections.abc import Mapping, Sequence
@@ -34,6 +35,7 @@ import httpx
 from omnigent._fork.project_connection_launch import is_routed, server_enabled
 from omnigent._fork.project_connection_runner import server_may_have_connections
 from omnigent._fork.project_connections_topic import rule_of_turn
+from omnigent.entities.scheduled_task import create_uses_default_automation_project
 from omnigent.gateway_models import FAMILY_LABELS
 from omnigent.project_connections import (
     ENFORCED_FAMILIES_LABEL_KEY,
@@ -42,10 +44,12 @@ from omnigent.project_connections import (
     agent_login_refused,
     connection_owner,
     connections_from_config,
+    harness_family,
     is_routed_for,
     refuse_launch_arguments,
     refused_launch_argument,
     session_project_id,
+    takes_no_connection,
     without_enforced_connection,
 )
 from omnigent.util.http_retry import transient_failure, wait_out_rate_limits
@@ -190,7 +194,7 @@ async def _project_enforces(
     if not await server_may_have_connections(server_client):
         return False
     try:
-        config = await _project_config(server_client, session)
+        _, config = await _filed_project(server_client, session)
         binding = connections_from_config(config).get(family)
     except _NotFound:
         return bool(known)
@@ -208,7 +212,8 @@ async def read_enforced_families(
     ``None`` when the project is not found.
     """
     try:
-        return _label_value(await _project_config(server_client, session))
+        _, config = await _filed_project(server_client, session)
+        return _label_value(config)
     except _NotFound:
         return None
     except (httpx.HTTPError, ValueError, ProjectConnectionError) as exc:
@@ -216,48 +221,107 @@ async def read_enforced_families(
         return ENFORCED_FAMILIES_UNREAD
 
 
+async def refused_default_project(
+    arguments: str, session_id: str, server_client: httpx.AsyncClient
+) -> str | None:
+    """Why an automation of *session_id* may not go to upstream's default project, if so.
+
+    Its runs would use the host's own login, where the session's project requires a connection.
+    A project that the agent names is on the approval card, so that choice stays a person's.
+
+    :param arguments: The arguments of the agent's ``sys_scheduled_task_create`` call.
+    """
+    from omnigent.policies.builtins.safety import scheduled_task_review_error
+
+    try:
+        args = json.loads(arguments)
+    except ValueError:
+        return None  # the tool itself reports it
+    if not isinstance(args, dict) or not create_uses_default_automation_project(args):
+        return None
+    if scheduled_task_review_error(args, action="create"):
+        return None  # the tool itself reports it, and asks the server nothing
+    if not await server_may_have_connections(server_client):
+        return None
+    try:
+        session = await _read(server_client, "sessions", session_id, "?include_items=false")
+        project_id, config = await _filed_project(server_client, session)
+        enforced = [f for f, found in connections_from_config(config).items() if found.enforce]
+        harness = await _agent_harness(server_client, args.get("agent_id")) if enforced else None
+    except _NotFound:
+        return None
+    except (httpx.HTTPError, ValueError, ProjectConnectionError) as exc:
+        _logger.info("could not read the session's project: %s", type(exc).__name__)
+        return (
+            "nothing was scheduled, because Omnigent could not check whether this session's "
+            "project requires a model connection. Try again."
+        )
+    # The project also refuses, or serves, an agent whose connection is unknown here.
+    unknown = harness is None or takes_no_connection(harness)
+    if not enforced or not (unknown or harness_family(harness) in enforced):
+        return None
+    return (
+        "nothing was scheduled, because this session's project requires a model connection. "
+        f'Try again with project_id "{project_id}".'
+    )
+
+
+async def _agent_harness(server_client: httpx.AsyncClient, agent_id: object) -> str | None:
+    """The harness of an agent; ``None`` for one that belongs to a session."""
+    try:
+        return (await _read(server_client, "agents", str(agent_id))).get("harness")
+    except _NotFound:
+        return None
+
+
 class _NotFound(ValueError):
-    """The project or parent session is gone, or not for the caller to see."""
+    """The project, session or agent is gone, or not for the caller to see."""
 
 
-async def _project_config(
-    server_client: httpx.AsyncClient, session: Mapping[str, Any]
+async def _read(
+    server_client: httpx.AsyncClient, kind: str, item_id: str, query: str = ""
 ) -> dict[str, Any]:
-    """The config of the session's project; a sub-agent is filed in none and uses its parent's."""
+    """One object of the server, e.g. of *kind* ``"projects"``."""
+    path = f"/v1/{kind}/{urllib.parse.quote(item_id, safe='')}{query}"
 
-    async def read(path: str) -> dict[str, Any]:
-        async def get() -> httpx.Response:
-            return await wait_out_rate_limits(
-                lambda: server_client.get(path, timeout=_READ_TIMEOUT_S), budget_s=_READ_TIMEOUT_S
-            )
+    async def get() -> httpx.Response:
+        return await wait_out_rate_limits(
+            lambda: server_client.get(path, timeout=_READ_TIMEOUT_S), budget_s=_READ_TIMEOUT_S
+        )
 
-        try:
-            response: httpx.Response | None = await get()
-        except httpx.TransportError as exc:
-            if not transient_failure("GET", error=exc):
-                raise
-            response = None
-        if response is None or transient_failure("GET", status=response.status_code):
-            response = await get()  # one failed read must not refuse the start
-        if response.status_code == 404:
-            raise _NotFound(path)
-        found = response.raise_for_status().json()
-        if not isinstance(found, dict):
-            raise ValueError(f"{path} did not answer with an object")
-        return found
+    try:
+        response: httpx.Response | None = await get()
+    except httpx.TransportError as exc:
+        if not transient_failure("GET", error=exc):
+            raise
+        response = None
+    if response is None or transient_failure("GET", status=response.status_code):
+        response = await get()  # one failed read must not refuse the start
+    if response.status_code == 404:
+        raise _NotFound(path)
+    found = response.raise_for_status().json()
+    if not isinstance(found, dict):
+        raise ValueError(f"{path} did not answer with an object")
+    return found
 
+
+async def _filed_project(
+    server_client: httpx.AsyncClient, session: Mapping[str, Any]
+) -> tuple[str | None, dict[str, Any]]:
+    """The id and config of the session's project; a sub-agent uses its parent's."""
     while not session.get("project_id") and session.get("parent_session_id"):
-        parent = urllib.parse.quote(session["parent_session_id"], safe="")
-        session = await read(f"/v1/sessions/{parent}?include_items=false")
-    if not session.get("project_id"):
-        return {}
-    project = await read(f"/v1/projects/{urllib.parse.quote(session['project_id'], safe='')}")
+        parent = session["parent_session_id"]
+        session = await _read(server_client, "sessions", parent, "?include_items=false")
+    project_id = session.get("project_id")
+    if not project_id:
+        return None, {}
+    project = await _read(server_client, "projects", project_id)
     if project.get("shared"):
-        return {}  # somebody else's, so it enforces nothing for the caller
+        return project_id, {}  # somebody else's, so it enforces nothing for the caller
     config = project.get("config")
     if not isinstance(config, dict):
         raise ValueError("the project's config cannot be read")
-    return config
+    return project_id, config
 
 
 def _agent_has_own_login() -> bool:
