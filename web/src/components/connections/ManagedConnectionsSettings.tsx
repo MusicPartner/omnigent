@@ -65,10 +65,8 @@ import {
   passthroughOffered,
   passthroughOnly,
   passthroughUsers,
-  reportingKeyApplies,
   reportingKeyHint,
   reportingKeyShown,
-  UNUSED_KEY_HINT,
   storedKeys,
   withBackend,
   withHarnesses,
@@ -130,6 +128,7 @@ export function SecretField({
   onChange,
   onRemove,
   removed = false,
+  replaceable = true,
 }: {
   id: string;
   part: "passthroughKey" | "apiKey" | "budgetKey";
@@ -142,9 +141,11 @@ export function SecretField({
   /** Offered for an optional key that is stored. */
   onRemove?: (removed: boolean) => void;
   removed?: boolean;
+  /** `false` for a stored key that nothing uses: it can only be removed. */
+  replaceable?: boolean;
 }) {
   const [replacing, setReplacing] = useState(false);
-  const showInput = masked === null || replacing;
+  const showInput = masked === null || (replacing && replaceable);
   return (
     <Row label={label} hint={hint} htmlFor={id}>
       {showInput ? (
@@ -181,15 +182,17 @@ export function SecretField({
           >
             {masked}
           </code>
-          <Button
-            {...settingsControlProps(MODEL_CONNECTIONS_ENTRY, "replaceKey")}
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => setReplacing(true)}
-          >
-            Replace key
-          </Button>
+          {replaceable && (
+            <Button
+              {...settingsControlProps(MODEL_CONNECTIONS_ENTRY, "replaceKey")}
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setReplacing(true)}
+            >
+              Replace key
+            </Button>
+          )}
           {onRemove && (
             <Button
               {...settingsControlProps(
@@ -473,7 +476,7 @@ function ManagedConnectionForm({
                 })}
                 className="cursor-pointer font-medium text-ui"
               >
-                Usage reporting (optional)
+                Model details key (optional)
                 {storedBudgetKey && (
                   <span className="ml-2 font-normal text-muted-foreground text-sm">
                     {REPORTING_KEY_LABEL} <code>{storedBudgetKey}</code>
@@ -485,9 +488,8 @@ function ManagedConnectionForm({
                   id="mc-budget-key"
                   part="budgetKey"
                   label={REPORTING_KEY_LABEL}
-                  hint={
-                    reportingKeyApplies(draft) ? reportingKeyHint(draft.backend) : UNUSED_KEY_HINT
-                  }
+                  hint={reportingKeyHint(draft)}
+                  replaceable={draft.backend === "archestra"}
                   masked={storedBudgetKey}
                   value={draft.budgetKey}
                   onChange={(v) => set("budgetKey", v)}

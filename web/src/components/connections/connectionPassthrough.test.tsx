@@ -323,15 +323,18 @@ describe("the key rows", () => {
   });
 });
 
-describe("usage reporting", () => {
-  it("is collapsed and optional beside the inference key on Archestra and LiteLLM", async () => {
+describe("reporting key", () => {
+  it("is collapsed and optional on Archestra, and only removable on LiteLLM", async () => {
     await openForm({ ...MIXED, budget_key: "****wxyz" });
     const reporting = screen.getByTestId("mc-reporting");
     expect(reporting).not.toHaveAttribute("open");
-    expect(reporting).toHaveTextContent("Usage reporting (optional)");
+    expect(reporting).toHaveTextContent("Model details key (optional)");
     expect(reporting).toHaveTextContent("****wxyz");
+    expect(reporting).toHaveTextContent("Replace key");
     await setBackend("LiteLLM");
-    expect(screen.getByTestId("mc-reporting")).toBeInTheDocument();
+    expect(reporting).toHaveTextContent("Not used with LiteLLM");
+    expect(reporting).toHaveTextContent("Remove key");
+    expect(reporting).not.toHaveTextContent("Replace key");
     await setBackend("Generic");
     expect(screen.queryByTestId("mc-reporting")).toBeNull();
   });

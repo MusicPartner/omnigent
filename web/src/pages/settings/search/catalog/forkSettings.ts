@@ -296,7 +296,7 @@ export const MODEL_CONNECTIONS_ENTRY = settingsEntry({
     passthroughFor: "Use a passthrough key for",
     passthroughKey: PASSTHROUGH_KEY_LABEL,
     apiKey: INFERENCE_KEY_LABEL,
-    reporting: "Usage reporting (optional)",
+    reporting: "Model details key (optional)",
     budgetKey: REPORTING_KEY_LABEL,
     replaceKey: "Replace key",
     removeKey: "Remove key",
@@ -324,7 +324,7 @@ export const MODEL_CONNECTIONS_ENTRY = settingsEntry({
   nameTemplates: {
     limit: { before: "Limit ", after: " to selected models" },
     // The stored key's mask, which the disclosure shows beside its name.
-    reporting: { before: `Usage reporting (optional) ${REPORTING_KEY_LABEL} ` },
+    reporting: { before: `Model details key (optional) ${REPORTING_KEY_LABEL} ` },
     modelUse: {
       before: "Harness uses ",
       variants: {

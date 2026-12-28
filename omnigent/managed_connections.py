@@ -2,8 +2,8 @@
 
 A connection holds a gateway URL, backend, route, model list and a write-only
 ``api_key``, the inference API key used for discovery, tests and every session
-(plus an optional ``budget_key``, the reporting API key, used only for model
-details and usage, never for inference). It is stored in
+(plus an optional ``budget_key``, the reporting API key, used only for the model
+details of an Archestra gateway, never for inference). It is stored in
 the encrypted ``connections`` credential store: the secret in ``secret_enc``,
 everything else as metadata. A *personal* connection belongs to its creator; a
 *shared* connection is created by a server admin and can be bound by any
@@ -728,6 +728,12 @@ def without_auth_mode(body: Mapping[str, Any]) -> dict[str, Any]:
     return body
 
 
+def _require_no_litellm_reporting_key(body: Mapping[str, Any], backend: str) -> None:
+    """Refuse a new ``budget_key`` for LiteLLM: nothing reads it. A stored one still loads."""
+    if backend == "litellm" and body.get("budget_key") is not None:
+        raise ManagedConnectionError("A LiteLLM connection takes no reporting API key")
+
+
 def _require_passthrough_fits(
     passthrough: Sequence[str], *, backend: str, shared: bool, harnesses: Sequence[str]
 ) -> None:
@@ -1030,6 +1036,7 @@ class ManagedConnections:
         _require_passthrough_fits(
             passthrough, backend=fields["backend"], shared=shared, harnesses=fields["harnesses"]
         )
+        _require_no_litellm_reporting_key(body, fields["backend"])
         secret = {key: _secret(body, key) for key in SECRET_FIELDS if body.get(key) is not None}
         _require_keys(secret, _Families.of(fields["harnesses"], passthrough))
         _require_copilot_model(passthrough, fields["models"])
@@ -1107,6 +1114,7 @@ class ManagedConnections:
         else:
             passthrough = tuple(f for f in current.passthrough_families if f in harnesses)
         fields["passthrough_families"] = passthrough
+        _require_no_litellm_reporting_key(body, backend)
         _require_passthrough_fits(
             passthrough, backend=backend, shared=current.shared, harnesses=harnesses
         )
