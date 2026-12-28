@@ -46,8 +46,8 @@ HOOK_MODULE = "omnigent.inner.codex_sdk_policy_hook"
 ENDPOINT_FILE = "omnigent_policy_gate.json"
 _OWNER_ATTR = "_omnigent_policy_owner"
 _SERVER_JUDGED_ATTR = "_omnigent_server_judged_tools"
-# Every agent has it, so an API caller's own tool of this name never reaches Codex.
-_ON_EVERY_AGENT = "load_skill"
+# Every agent has it. An API caller's tool of this name is left out (caller_tool_names.py).
+ON_EVERY_AGENT = "load_skill"
 _PRE_TOOL_USE = "PreToolUse"
 # A server-side ASK parks until a human answers, so Codex waits as long as the
 # native policy hook does; the deciding policy's ask_timeout is the real cap.
@@ -415,7 +415,7 @@ def server_judged_tools(tools: Iterable[Mapping[str, object]]) -> frozenset[str]
         name
         for tool in tools
         if isinstance(name := tool.get("name"), str)
-        if name == _ON_EVERY_AGENT
+        if name == ON_EVERY_AGENT
         or (
             tool.get("type") == "function"
             and "function" not in tool

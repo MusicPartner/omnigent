@@ -1,8 +1,7 @@
-"""Run and book the chosen model on Codex without a terminal (all platforms).
+"""Run the chosen model on Codex without a terminal (all platforms).
 
 A subscription login pins Codex's own provider ``openai``. Upstream then drops the chosen model,
-as it does for a provider of the person's configuration, whose model names it cannot know, and
-books the usage of such a turn without a model.
+as it does for a provider of the person's configuration, whose model names it cannot know.
 """
 
 # ruff: noqa: ARG001
@@ -38,14 +37,6 @@ def _run_turn(original: Callable[..., Any], module: Any) -> Callable[..., Any]:
     return run_turn
 
 
-def _record_turn_usage(original: Callable[..., None], module: Any) -> Callable[..., None]:
-    @functools.wraps(original)
-    def record(self: Any, params: Any, model: str | None) -> None:
-        original(self, params, model or self._thread_model)
-
-    return record
-
-
 register(
     Patch(
         _EXECUTOR,
@@ -54,14 +45,5 @@ register(
         "d30c4f53bfa67672",
         "a subscription runs the model that the person chose",
         layer=1,
-    )
-)
-register(
-    Patch(
-        _EXECUTOR,
-        "_CodexAppServerSession._record_turn_usage",
-        _record_turn_usage,
-        "fd7d49efcf4e3034",
-        "book the model that Codex reported when none was chosen",
     )
 )

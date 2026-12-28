@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import base64
+import re
 
 import pytest
 
 from omnigent.inner import acp_executor, codex_executor, goose_executor
+from omnigent.inner.native_attachments import UNRESOLVED_ATTACHMENT_MARKER_PATTERN
 from omnigent.windows_text import decode_attachment_text, utf8_text_data_uri
 
 SWEDISH = "Räksmörgås åäö ÅÄÖ"
@@ -106,6 +108,47 @@ def test_no_attachment_disappears_on_its_way_to_codex(
         messages, is_new_thread=new_thread, after_interrupt=False, inline_images_only=False
     )
     assert {"type": "text", "text": shown} in codex_executor._to_codex_input_items(prompt)
+
+
+_LIMIT = 1 << 20
+
+
+def _too_long(name: str) -> str:
+    reason = f"(Codex takes at most {_LIMIT} characters in one message)"
+    return f"[Attachment {name} {reason} could not be loaded]"
+
+
+@pytest.mark.parametrize("new_thread", [True, False])
+@pytest.mark.parametrize(
+    ("sizes", "left_out"),
+    [
+        ({"a.json": _LIMIT + 1}, {"a.json"}),
+        ({"a.json": _LIMIT // 2, "b.json": _LIMIT // 2 + 1, "c.json": 9}, {"b.json"}),
+        ({"a.json": _LIMIT - 2}, set()),
+    ],
+)
+def test_files_too_long_for_codex_are_named_with_the_reason(
+    sizes: dict[str, int], left_out: set[str], new_thread: bool
+) -> None:
+    files = [
+        {
+            "type": "input_file",
+            "filename": name,
+            "file_data": _uri(b"x" * size, "data:application/json;base64"),
+        }
+        for name, size in sizes.items()
+    ]
+    messages = [{"role": "user", "content": [{"type": "input_text", "text": "hi"}, *files]}]
+    prompt = codex_executor._prompt_for_turn(
+        messages, is_new_thread=new_thread, after_interrupt=False, inline_images_only=False
+    )
+
+    texts = [item["text"] for item in codex_executor._to_codex_input_items(prompt)]
+
+    shown = [_too_long(name) if name in left_out else "x" * size for name, size in sizes.items()]
+    assert texts[-len(sizes) :] == shown
+    assert sum(map(len, texts)) <= _LIMIT
+    assert all(re.fullmatch(UNRESOLVED_ATTACHMENT_MARKER_PATTERN, _too_long(n)) for n in left_out)
 
 
 @pytest.mark.parametrize("value", ["plain å", "", None, 123])

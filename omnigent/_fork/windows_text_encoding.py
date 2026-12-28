@@ -107,9 +107,29 @@ def _to_codex_input_items(original: Any, module: Any) -> Any:
 
     @functools.wraps(original)
     def to_codex_input_items(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        return [item for block in blocks for item in items_of(block)]
+        return [item for items in _within_the_limit(blocks, items_of) for item in items]
 
     return to_codex_input_items
+
+
+def _within_the_limit(blocks: list[dict[str, Any]], items_of: Any) -> list[list[dict[str, Any]]]:
+    """The items of each block, without the largest files if Codex would refuse the whole turn."""
+    from omnigent.inner.codex_native_executor import _MAX_CODEX_TEXT_INPUT_CHARS as limit
+    from omnigent.inner.native_attachments import unresolved_attachment_marker
+
+    def size(items: list[dict[str, Any]]) -> int:
+        return sum(len(item.get("text", "")) for item in items)
+
+    parts = [items_of(block) for block in blocks]
+    files = [index for index, block in enumerate(blocks) if block.get("type") == "input_file"]
+    for index in sorted(files, key=lambda index: size(parts[index]), reverse=True):
+        if sum(map(size, parts)) <= limit:
+            break
+        name = blocks[index].get("filename") or "attachment"
+        reason = f"{name} (Codex takes at most {limit} characters in one message)"
+        marker = unresolved_attachment_marker({"filename": reason})
+        parts[index] = [{"type": "text", "text": marker}]
+    return parts
 
 
 def _coding_path(original: Any, module: Any) -> Any:

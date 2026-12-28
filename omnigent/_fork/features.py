@@ -63,6 +63,7 @@ _TOPIC_OWNERS = {
     "tool_events": "policy_parity",
     "claude_skill_shell": "policy_parity",
     "launch_notes": "policy_parity",
+    "caller_tool_names": "policy_parity",
     "codex_server_switches": "policy_parity",
     "omnigent_server_names": "policy_parity",
     "omnigent_tool_names": "policy_parity",
@@ -239,6 +240,7 @@ FEATURES: tuple[ForkFeature, ...] = (
         paths=(
             "omnigent/_fork/acp_copilot_policy.py",
             "omnigent/_fork/acp_question.py",
+            "omnigent/_fork/caller_tool_names.py",
             "omnigent/_fork/codex_config_paths.py",
             "omnigent/_fork/codex_hook_facts.py",
             "omnigent/_fork/codex_native_outage.py",
