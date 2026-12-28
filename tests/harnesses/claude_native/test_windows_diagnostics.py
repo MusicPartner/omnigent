@@ -4,23 +4,15 @@ from __future__ import annotations
 
 import logging
 import os
-import subprocess
 from pathlib import Path
 
 import pytest
 
 from omnigent.harnesses.claude_native import bridge, diagnostics
 from omnigent.process_logging import HARNESS_STDERR_ENABLED_ENV_VAR
+from tests._helpers.windows_reparse_points import link_directory
 
 pytestmark = pytest.mark.skipif(os.name != "nt", reason="NTFS reparse points and ACLs")
-
-
-def _make_junction(link: Path, target: Path) -> None:
-    subprocess.run(
-        ["cmd", "/c", "mklink", "/J", str(link), str(target)],
-        check=True,
-        capture_output=True,
-    )
 
 
 @pytest.fixture
@@ -47,7 +39,7 @@ def test_open_directory_refuses_junction(capture_dir: Path, tmp_path: Path) -> N
     from omnigent.harnesses.claude_native import windows_diagnostics
 
     link = tmp_path / "linked"
-    _make_junction(link, capture_dir)
+    link_directory(link, capture_dir)
 
     with pytest.raises(OSError, match="reparse"):
         windows_diagnostics.open_directory(link)
@@ -93,7 +85,7 @@ def test_open_file_refuses_junction_entry(capture_dir: Path, tmp_path: Path) -> 
 
     target = tmp_path / "outside"
     target.mkdir()
-    _make_junction(capture_dir / "log", target)
+    link_directory(capture_dir / "log", target)
 
     with pytest.raises(OSError):
         windows_diagnostics.open_file(capture_dir, "log")
@@ -124,7 +116,7 @@ def test_create_file_is_exclusive_and_never_follows_a_junction(
 
     target = tmp_path / "outside"
     target.mkdir()
-    _make_junction(capture_dir / "trap", target)
+    link_directory(capture_dir / "trap", target)
     with pytest.raises(OSError):
         windows_diagnostics.create_file(capture_dir, "trap")
     assert list(target.iterdir()) == []
@@ -136,7 +128,7 @@ def test_stat_and_unlink_entry_do_not_follow_junctions(capture_dir: Path, tmp_pa
     target = tmp_path / "outside"
     target.mkdir()
     (target / "keep").write_text("x")
-    _make_junction(capture_dir / "trap", target)
+    link_directory(capture_dir / "trap", target)
 
     assert windows_diagnostics.stat_entry(capture_dir, "trap").st_file_attributes & 0x400
     with pytest.raises(FileNotFoundError):
@@ -192,7 +184,7 @@ def test_augment_replaces_previous_capture(capture_dir: Path) -> None:
 
 def test_augment_refuses_junction_bridge_dir(capture_dir: Path, tmp_path: Path) -> None:
     link = tmp_path / "linked-bridge"
-    _make_junction(link, capture_dir)
+    link_directory(link, capture_dir)
 
     assert diagnostics.augment_claude_debug_args(["--model", "x"], link) == ["--model", "x"]
     assert list(capture_dir.iterdir()) == []
@@ -202,7 +194,7 @@ def test_follower_reports_read_error_for_junction_bridge_dir(
     capture_dir: Path, tmp_path: Path
 ) -> None:
     link = tmp_path / "linked-bridge"
-    _make_junction(link, capture_dir)
+    link_directory(link, capture_dir)
     follower = diagnostics.ClaudeDebugLogFollower(link)
 
     follower.poll("session")

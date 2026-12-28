@@ -16,7 +16,6 @@ from omnigent._platform import IS_WINDOWS
 windows_only = pytest.mark.skipif(not IS_WINDOWS, reason="Windows-only fork behaviour")
 
 SWEDISH = "Räksmörgås åäö ÅÄÖ"
-TRUST_TABLE = '[projects."C:/Users/Álvaro/repo"]\ntrust_level = "trusted"\n'
 
 
 def _child_environment(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:

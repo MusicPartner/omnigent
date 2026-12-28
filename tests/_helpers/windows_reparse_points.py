@@ -6,10 +6,21 @@ import contextlib
 import ctypes
 import os
 import struct
+import sys
 from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 
 import pytest
+
+
+def link_directory(link: Path, target: Path) -> None:
+    """Link *link* to the folder *target*; on Windows a junction, which needs no right."""
+    if sys.platform == "win32":
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target, target_is_directory=True)
 
 
 def convert_to_junction(directory: Path, target: Path) -> None:

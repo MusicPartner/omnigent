@@ -8,24 +8,8 @@ import sys
 
 import pytest
 
-from omnigent.inner.sandbox import SandboxPolicy, create_exec_launcher
-
-
-def _noop_policy() -> SandboxPolicy:
-    """A ``backend_type="none"`` / ``active=False`` policy.
-
-    Skips kernel-level activation so tests don't need bwrap.
-
-    :returns: An inactive :class:`SandboxPolicy`.
-    """
-    return SandboxPolicy(
-        backend_type="none",
-        active=False,
-        read_roots=None,
-        write_roots=[],
-        write_files=[],
-        allow_network=True,
-    )
+from omnigent.inner.sandbox import create_exec_launcher
+from tests.inner.test_os_env_launch import _inactive_policy
 
 
 @pytest.mark.windows_only(reason="upstream builds a WindowsPath before the launcher seam runs")
@@ -52,7 +36,7 @@ def test_exec_launcher_on_windows_emits_a_runnable_cmd_script(monkeypatch) -> No
     monkeypatch.setenv("OMNIGENT_WINDOWS_EXEC_LAUNCHER", "cmd")
     monkeypatch.setattr(os, "name", "nt")
     monkeypatch.setattr(sandbox_module, "_project_root", lambda: r"C:\fake\project")
-    wrapper_path = create_exec_launcher(sys.executable, _noop_policy())
+    wrapper_path = create_exec_launcher(sys.executable, _inactive_policy())
     try:
         with open(wrapper_path, encoding="utf-8", newline="") as fh:
             script = fh.read()

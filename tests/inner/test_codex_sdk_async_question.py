@@ -18,6 +18,7 @@ from omnigent.harnesses.codex_native.async_question import (
 from omnigent.inner.codex_executor import _CodexAppServerSession
 from omnigent.inner.codex_sdk_async_question import AsyncQuestions
 from omnigent.inner.codex_sdk_policy_hook import _OWNER_ATTR
+from tests.inner.test_codex_sdk_question import _Owner
 
 # Recorded shape of an async question's ``item/completed`` frame.
 ASYNC_FRAME: dict[str, Any] = {
@@ -31,19 +32,6 @@ ASYNC_FRAME: dict[str, Any] = {
         "questions": [{"title": "Pick one", "options": ["Alpha", "Beta"]}],
     },
 }
-
-
-class _Owner:
-    def __init__(self, outcome: Any = None, error: Exception | None = None) -> None:
-        self.outcome = outcome
-        self.error = error
-        self.seen: list[dict[str, Any]] = []
-
-    async def _ask_question_handler(self, tool_input: dict[str, Any]) -> Any:
-        self.seen.append(tool_input)
-        if self.error is not None:
-            raise self.error
-        return self.outcome
 
 
 class _FakeProcess:

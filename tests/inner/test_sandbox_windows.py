@@ -8,25 +8,15 @@ from pathlib import Path
 import pytest
 
 from omnigent.inner import windows_sandbox_launcher
-from omnigent.inner.sandbox import SandboxPolicy, create_exec_launcher
-
-
-def _policy() -> SandboxPolicy:
-    return SandboxPolicy(
-        backend_type="none",
-        active=False,
-        read_roots=None,
-        write_roots=[],
-        write_files=[],
-        allow_network=True,
-    )
+from omnigent.inner.sandbox import create_exec_launcher
+from tests.inner.test_os_env_launch import _inactive_policy
 
 
 @pytest.mark.windows_only(reason="upstream builds a WindowsPath before the launcher seam runs")
 def test_nt_launcher_is_cmd_with_escaped_percent(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("OMNIGENT_WINDOWS_EXEC_LAUNCHER", "cmd")
     monkeypatch.setattr(os, "name", "nt")
-    path = create_exec_launcher("100%-target", _policy())
+    path = create_exec_launcher("100%-target", _inactive_policy())
     try:
         assert path.endswith(".cmd")
         raw = Path(path).read_bytes()
@@ -40,7 +30,7 @@ def test_nt_launcher_is_cmd_with_escaped_percent(monkeypatch: pytest.MonkeyPatch
 def test_posix_launcher_is_unchanged() -> None:
     if os.name == "nt":
         pytest.skip("POSIX launcher")
-    path = create_exec_launcher("/bin/true", _policy())
+    path = create_exec_launcher("/bin/true", _inactive_policy())
     try:
         assert path.endswith(".sh")
     finally:
@@ -88,4 +78,4 @@ def test_unknown_launcher_selector_fails_closed(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setenv("OMNIGENT_WINDOWS_EXEC_LAUNCHER", "bat")
     monkeypatch.setattr(os, "name", "nt")
     with pytest.raises(OSError, match="unknown OMNIGENT_WINDOWS_EXEC_LAUNCHER"):
-        create_exec_launcher("target", _policy())
+        create_exec_launcher("target", _inactive_policy())

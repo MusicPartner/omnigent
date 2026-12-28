@@ -3,24 +3,15 @@
 from __future__ import annotations
 
 import os
-import subprocess
 from pathlib import Path
 
 import pytest
 
 from omnigent.inner import pi_claude_plugins
 from omnigent.windows_reparse import is_link_or_reparse
+from tests._helpers.windows_reparse_points import link_directory
 
 pytestmark = pytest.mark.skipif(os.name != "nt", reason="NTFS junctions")
-
-
-def _junction(link: Path, target: Path) -> None:
-    # ``mklink /J`` needs neither administrator rights nor Developer Mode.
-    subprocess.run(
-        ["cmd", "/c", "mklink", "/J", str(link), str(target)],
-        check=True,
-        capture_output=True,
-    )
 
 
 def test_junction_and_plain_entries(tmp_path: Path) -> None:
@@ -29,7 +20,7 @@ def test_junction_and_plain_entries(tmp_path: Path) -> None:
     plain = tmp_path / "plain"
     plain.mkdir()
     link = tmp_path / "link"
-    _junction(link, outside)
+    link_directory(link, outside)
     assert link.is_junction()
     assert not link.is_symlink()
     assert is_link_or_reparse(link)
@@ -51,7 +42,7 @@ def test_plugin_walk_does_not_follow_a_junction(tmp_path: Path) -> None:
     skills = tmp_path / "plugin" / "skills"
     (skills / "real").mkdir(parents=True)
     (skills / "real" / "SKILL.md").write_text("ok", encoding="utf-8")
-    _junction(skills / "escape", outside)
+    link_directory(skills / "escape", outside)
     found = pi_claude_plugins._walk(skills, lambda name: name == "SKILL.md", 16)
     assert [relative for relative, _ in found] == [("real",)]
 
@@ -63,5 +54,5 @@ def test_junctioned_skills_root_is_skipped(tmp_path: Path) -> None:
     (outside / "x" / "SKILL.md").write_text("secret", encoding="utf-8")
     skills = tmp_path / "plugin" / "skills"
     skills.parent.mkdir()
-    _junction(skills, outside)
+    link_directory(skills, outside)
     assert pi_claude_plugins._skill_dirs(skills, set()) == []

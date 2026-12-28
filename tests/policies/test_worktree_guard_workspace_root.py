@@ -14,6 +14,7 @@ from omnigent._fork import patches
 from omnigent.policies import session_workspace
 from omnigent.policies.builtins.orchestration import worktree_guard
 from omnigent.server import windows_host_shell
+from tests._helpers.windows_reparse_points import link_directory
 
 patches.install()
 
@@ -111,16 +112,6 @@ def test_an_outside_path_beside_an_inside_path_is_denied() -> None:
     assert _verdict(_WINDOWS_ROOT, "NotebookEdit", path=inside, notebook_path=inside) == "ALLOW"
 
 
-def _link_directory(link: Path, target: Path) -> None:
-    """Create a directory link without Developer Mode: a junction on Windows."""
-    if sys.platform == "win32":
-        import _winapi
-
-        _winapi.CreateJunction(str(target), str(link))
-    else:
-        link.symlink_to(target, target_is_directory=True)
-
-
 @pytest.fixture
 def workspace(tmp_path: Path) -> Path:
     root = tmp_path / "ws"
@@ -147,14 +138,14 @@ def test_existing_workspace_ignores_drive_and_name_case(workspace: Path) -> None
 
 
 def test_a_link_inside_the_workspace_that_leaves_it_is_denied(workspace: Path) -> None:
-    _link_directory(workspace / "escape", workspace.parent / "outside")
+    link_directory(workspace / "escape", workspace.parent / "outside")
     root = str(workspace)
     assert _verdict(root, file_path=str(workspace / "escape" / "x.txt")) == "DENY"
     assert _verdict(root, file_path=str(workspace / "escape" / "new" / "x.txt")) == "DENY"
 
 
 def test_a_link_outside_the_workspace_that_enters_it_is_allowed(workspace: Path) -> None:
-    _link_directory(workspace.parent / "entry", workspace / "sub")
+    link_directory(workspace.parent / "entry", workspace / "sub")
     assert _verdict(str(workspace), file_path=str(workspace.parent / "entry" / "x.txt")) == "ALLOW"
 
 
