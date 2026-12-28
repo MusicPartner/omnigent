@@ -144,11 +144,19 @@ def wrap_delete_native_bridge_dirs(
 
     @functools.wraps(original)
     async def delete(*, server_client: Any, session_id: str) -> None:
+        from omnigent._fork.copilot_native_windows import former_folder
         from omnigent.harnesses.copilot_native.bridge import bridge_dir_for_session_id
+        from omnigent.inner.native_attachments import attachment_cache_dir
 
-        left = await remove_with_retries(
-            [bridge_dir_for_session_id(session_id)], remove=_remove_copilot_bridge_dir
-        )
+        folder = bridge_dir_for_session_id(session_id)
+        folders = [folder]
+        if former := former_folder(folder):
+            folders.append(former)
+            # Its attachments outlive it: the chat of a session that goes on names them.
+            await asyncio.to_thread(
+                shutil.rmtree, attachment_cache_dir(former), ignore_errors=True
+            )
+        left = await remove_with_retries(folders, remove=_remove_copilot_bridge_dir)
         _warn_left("Copilot", left, session_id)
         if not IS_WINDOWS:
             await original(server_client=server_client, session_id=session_id)

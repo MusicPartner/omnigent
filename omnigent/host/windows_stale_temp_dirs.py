@@ -294,6 +294,7 @@ def sweep_empty_bridge_dirs(
 
 def reap_stale_runner_temp() -> int:
     """Sweep this machine's temp folder and its Copilot and Codex bridge roots."""
+    from omnigent._fork.copilot_native_windows import former_root
     from omnigent.harnesses.codex_native import bridge as codex_bridge
     from omnigent.harnesses.copilot_native import bridge as copilot_bridge
     from omnigent.inner import codex_staging
@@ -319,6 +320,14 @@ def reap_stale_runner_temp() -> int:
         processes=read_live_processes,
         is_candidate=_is_copilot_leftover,
     )
+    if former := former_root():
+        # An older version kept them here, with logins. A Copilot that still runs names its own;
+        # a stopped session goes on in a new folder, behind what its recording holds.
+        removed += sweep_stale_temp_dirs(
+            former,
+            processes=read_live_processes,
+            is_candidate=lambda entry: not entry.name.startswith("."),
+        )
     homes = sweep_stale_temp_dirs(
         codex_staging._staging_root_path(),
         processes=read_live_processes,

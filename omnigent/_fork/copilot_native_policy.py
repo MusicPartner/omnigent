@@ -80,17 +80,26 @@ async def _end_terminal(
 
 def _end_orphan(session_id: str, bridge_dir: Path, resource_registry: Any) -> None:
     """End the terminal a runner left behind; its relay is gone, so its calls are blocked."""
+    from omnigent._fork.copilot_native_windows import (
+        former_folder,
+        leave_former_folder,
+        owner_only,
+    )
     from omnigent.harnesses.copilot_native import bridge
 
-    if (
-        _running_terminal(resource_registry, session_id) is not None
-        or bridge.read_tmux_info(bridge_dir) is None
-    ):
+    if _running_terminal(resource_registry, session_id) is not None:
         return
-    with contextlib.suppress(OSError, RuntimeError):
-        bridge.kill_session(bridge_dir)
-    with contextlib.suppress(OSError):
-        (bridge_dir / bridge._TMUX_FILE).unlink()
+    former = former_folder(bridge_dir)
+    # Others can write to the temp folder, and the file names the terminal to end.
+    folders = [bridge_dir, *([former] if former and owner_only(former) else [])]
+    for folder in folders:
+        if bridge.read_tmux_info(folder) is None:
+            continue
+        with contextlib.suppress(OSError, RuntimeError):
+            bridge.kill_session(folder)
+        with contextlib.suppress(OSError):
+            (folder / bridge._TMUX_FILE).unlink()
+    leave_former_folder(bridge_dir)
 
 
 async def launch_with_policies(
