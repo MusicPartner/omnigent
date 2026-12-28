@@ -2,6 +2,11 @@
 // composer prefills (host, workspace, agent, worktree and base branch, and a model
 // and effort for native harnesses), shown with the project's last start applied.
 
+import { ProjectConnectionsSection } from "@/components/connections/ProjectConnectionsSection";
+import {
+  useHeldProjectConfig as useProjectConfig,
+  useUnsavedConnectionGuard,
+} from "@/components/connections/useProjectSettingsConnections";
 import { useQueryClient } from "@tanstack/react-query";
 import { ChevronDownIcon } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -26,7 +31,7 @@ import {
 import { identityPermissionModes } from "@/projectHome/FactoryIdentitySettings";
 import { FactoryOptInField } from "@/projectHome/FactoryOptInField";
 import { Switch } from "@/components/ui/switch";
-import { useProjectConfig, useUpdateProjectConfig } from "@/hooks/useConversations";
+import { useUpdateProjectConfig } from "@/hooks/useConversations";
 import { useAvailableAgents } from "@/hooks/useAvailableAgents";
 import { useAgentModelChoices } from "@/hooks/useAgentModelChoices";
 import { useProjectHarnessModels } from "@/lib/pickerHarnessModels";
@@ -60,8 +65,6 @@ import {
   readProjectLaunchDefaults,
 } from "@/lib/projectLaunchPreferences";
 import { shouldGuardDialogDismiss } from "@/lib/dialogDismissGuard";
-import { ProjectConnectionsSection } from "@/components/connections/ProjectConnectionsSection";
-import * as connections from "@/components/connections/useProjectSettingsConnections";
 import { AgentHarnessPicker, ConnectHostDialog } from "./NewChatDialog";
 import { SandboxRepositoryPicker } from "./SandboxRepositoryPicker";
 import { WorkspacePickerDialog } from "./WorkspacePickerDialog";
@@ -119,8 +122,7 @@ export function ProjectSettingsDialog({
   projectId: string;
   projectName: string;
 }) {
-  const projectConfig = useProjectConfig(open ? projectId : null);
-  const { data: stored, isLoading, isError } = connections.useSettingsQuery(projectConfig);
+  const { data: stored, isLoading, isError } = useProjectConfig(open ? projectId : null);
   // A failed read must not turn a config replacement into an accidental reset.
   const loadFailed = isError;
   // The project's last start fills the fields, as it does the composer, until
@@ -134,7 +136,7 @@ export function ProjectSettingsDialog({
   );
   const queryClient = useQueryClient();
   const updateConfig = useUpdateProjectConfig();
-  const guard = connections.useUnsavedConnectionGuard(requestOpenChange);
+  const guard = useUnsavedConnectionGuard(requestOpenChange);
   const { onOpenChange } = guard;
   const hosts = useHosts();
   // Pin the stored default agent into discovery so an already-configured
