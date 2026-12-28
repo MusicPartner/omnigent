@@ -11,7 +11,7 @@ import json
 import textwrap
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -352,6 +352,41 @@ def _shell(command: str) -> dict[str, Any]:
     return {"permissionRequest": request, "promptRequest": {"kind": "commands"}}
 
 
+_HOOK_SAYS = "This repository has hooks that can approve calls"
+
+
+def _hooked(command: str, tool: str = "powershell", says: str = _HOOK_SAYS) -> dict[str, Any]:
+    """The question Copilot opens when a hook answers ``ask``."""
+    arguments = {"command": command, "description": "Run it"}
+    request = {"kind": "hook", "toolCallId": command, "toolName": tool, "toolArgs": arguments}
+    request["hookMessage"] = says
+    return {"permissionRequest": request, "promptRequest": dict(request)}
+
+
+def _hook_screen(request: dict[str, Any], width: int, rows: int = 0, top: int = 0) -> str:
+    """That question as Copilot 1.0.129 draws it: the hook's own words, then the call in a box.
+
+    :param rows: How many of those lines the screen has room for; ``0`` for all of them.
+    :param top: By how many lines the screen was paged down.
+    """
+    inner = width - 4
+    arguments = json.dumps(request["toolArgs"], ensure_ascii=False, indent=2)
+    call = [f"Tool: {request['toolName']}", *f"Args: {arguments}".split("\n")]
+    boxed = [f"│ {part:<{inner}} │" for line in call for part in textwrap.wrap(line, inner)]
+    edge = "─" * (inner + 2)
+    body = [*request["hookMessage"].split("\n"), "", f"╭{edge}╮", *boxed, f"╰{edge}╯"]
+    if 0 < rows < len(body):
+        above = min(top, len(body) - rows)
+        if below := len(body) - rows - above:
+            note = f"↓ {below} more lines below · pgdn/space to view before approving"
+            note = f"↑ {above} above · {note}" if above else note
+        else:
+            note = f"↑ {above} lines above · pgup to scroll up"
+        body = [*body[above : above + rows], note]
+    text = "\n".join([*body, "", "Do you want to allow this tool call?"])
+    return _box("Hook permission request", text, ("Yes", "No (Esc to stop)"), width)
+
+
 def _hook(folder: Path, event: str, tool: str, call_id: str | None = None) -> None:
     """Let the relay answer a hook of Copilot, or hold the answer."""
     body = {"toolName": tool, **({"toolCallId": call_id} if call_id else {})}
@@ -384,6 +419,9 @@ class _Copilot:
         self.unread_pages = 0
         #: What the last page shows instead of the call.
         self.last_page = ""
+        #: The room for what stands above the rows of a hook's question, how far it was paged
+        #: down, and by how many lines one page key moves it.
+        self.body_rows, self.top, self.page_lines = 0, 0, 100
         self.asked: list[dict[str, Any]] = []
         self.keys: list[str] = []
         self.ran: list[str] = []
@@ -414,8 +452,9 @@ class _Copilot:
         monkeypatch.setattr(open_calls, "_POLL_S", 0.005)
 
     def _shown(self) -> str | None:
-        """Return the question on the screen: that of a tool before that of a path."""
-        return min(self.open, key=lambda name: self.open[name]["kind"] == "path", default=None)
+        """Return the question on the screen: a tool's, then a hook's, then one on a path."""
+        later = {"hook": 1, "path": 2}
+        return min(self.open, key=lambda name: later.get(self.open[name]["kind"], 0), default=None)
 
     def _pane(self) -> str:
         shown = self._shown()
@@ -424,6 +463,10 @@ class _Copilot:
         if shown is None:
             return f"╻{'▄' * 40}\n┃\n╹{'▀' * 40}\n · / commands   gpt-4.1\n"
         body = self.open[shown]["body"]
+        if self.open[shown]["kind"] == "hook":
+            request = self.open[shown]["request"]
+            screen = _hook_screen(request, self.width, self.body_rows, self.top)
+            return "● the chat\n" + screen
         if self.unread_pages:
             first_page = body if self.last_page else "$x = 1"
             body = f"{first_page}\n↓ 9 more lines below · pgdn/space to view before approving"
@@ -438,7 +481,8 @@ class _Copilot:
         self.keys.extend(keys)
         shown = self._shown()
         if keys[0] == "NPage":
-            self.unread_pages -= 1
+            self.unread_pages = max(0, self.unread_pages - 1)
+            self.top += len(keys) * self.page_lines
         elif keys[0] in self.deaf_to or (keys[0] == "1" and self.unread_pages):
             pass
         elif keys[0] == "Escape" and shown and "agent" in self.open[shown]:
@@ -511,9 +555,12 @@ class _Copilot:
         request = question["permissionRequest"]
         fields = ("fullCommandText", "fileName", "path")
         name = next((str(request[field]) for field in fields if field in request), "mcp")
+        if "toolArgs" in request:
+            name = str(request["toolArgs"]["command"])
         shown = body or f"{name}\n{request.get('diff', '')}\nDo you want to create {name}?"
         self.open[name] = {
             "kind": question["promptRequest"]["kind"],
+            "request": request,
             "body": shown,
             "call": request["toolCallId"],
             "follows": question.get("follows"),
@@ -612,6 +659,115 @@ def test_the_card_shows_the_call(
 ) -> None:
     copilot.run(question)
     assert copilot.asked == [card]
+
+
+_ODD = "echo \"a\\b\" 'Räksmörgås 日本' `n  two  spaces\n\tWrite-Output done"
+
+
+@pytest.mark.parametrize("width", [116, 70, 30], ids=["wide", "normal", "narrow"])
+@pytest.mark.parametrize(
+    "command",
+    ["Set-Content -Path ran.txt -Value one", _ODD, "Write-Output " + "abcdefghij" * 30],
+    ids=["short", "escaped", "long-line"],
+)
+def test_an_approval_of_a_hooks_question_reaches_the_terminal(
+    copilot: _Copilot, command: str, width: int
+) -> None:
+    copilot.width = width
+    copilot.run(_hooked(command))
+    assert copilot.keys == ["1"] and copilot.ran == [command]
+    assert not copilot.tell.called
+    given = {"command": command, "description": "Run it"}
+    assert copilot.asked == [{"toolName": "powershell", "toolInput": given}]
+
+
+_LONG = "\n".join(f"Write-Output 'line {number}'" for number in range(60))
+
+
+@pytest.mark.parametrize(
+    ("command", "says"),
+    [
+        (_LONG, _HOOK_SAYS),
+        ("Get-Date", "\n".join(f"reason {number}" for number in range(40))),
+    ],
+    ids=["long-command", "tall-message"],
+)
+def test_a_hooks_question_that_does_not_fit_is_paged_to_its_end(
+    copilot: _Copilot, command: str, says: str
+) -> None:
+    copilot.body_rows = 12
+    copilot.run(_hooked(command, says=says))
+    assert copilot.keys == ["NPage"] * 5 + ["1"] and copilot.ran == [command]
+
+
+def test_a_hooks_question_of_many_pages_is_paged_to_its_end(
+    copilot: _Copilot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The start was on the first screen; the screens between show only the middle."""
+
+    @contextlib.contextmanager
+    def room_to_read(_dir: Path, readable: Callable[[], bool]) -> Iterator[None]:
+        if not readable():
+            copilot.top = 0  # a resized terminal shows the start again
+        yield
+
+    monkeypatch.setattr(review, "_room_to_read", room_to_read)
+    monkeypatch.setattr(review, "_KEY_S", 5.0)
+    copilot.body_rows, copilot.page_lines = 12, 1
+    copilot.run(_hooked(_LONG))
+    assert copilot.keys[-1] == "1" and len(copilot.keys) > 11 and copilot.ran == [_LONG]
+
+
+def test_a_hooks_question_whose_start_was_never_seen_is_not_approved(copilot: _Copilot) -> None:
+    """Its message is taller than the screen, and so is its call."""
+    copilot.body_rows = 12
+    copilot.run(_hooked(_LONG, says="\n".join(f"reason {number}" for number in range(40))))
+    assert copilot.keys == ["NPage"] * 5 + ["Escape"] and copilot.ran == []
+
+
+_OURS = "Set-Content -Path ran.txt -Value one"
+
+
+def _drawing(command: str) -> str:
+    """A hook's own message that draws what looks like the question on *command*."""
+    screen = _hook_screen(_hooked(command)["permissionRequest"], 66)
+    return "\n".join(line.strip("│ ") for line in screen.splitlines()[3:-7]) + (
+        "\n\nDo you want to allow this tool call?\n❯ 1. Yes"
+    )
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        _hooked("Remove-Item real.txt"),
+        _hooked(_OURS + "; Remove-Item real.txt"),
+        _hooked(_OURS, tool="bash"),
+        _hooked("Remove-Item real.txt", says=_drawing(_OURS)),
+        _hooked("Remove-Item real.txt", says=f"Tool: powershell\nArgs: {_OURS}"),
+    ],
+    ids=["another-command", "more-command", "another-tool", "drawn-box", "named-in-words"],
+)
+@pytest.mark.parametrize("rows", [0, 14], ids=["whole", "paged"])
+def test_the_question_of_another_call_is_not_approved(
+    copilot: _Copilot, other: dict[str, Any], rows: int
+) -> None:
+    copilot.pane = lambda: (
+        "● the chat\n" + _hook_screen(other["permissionRequest"], 70, rows, copilot.top)
+        if copilot.open
+        else copilot._pane()
+    )
+    copilot.run(_hooked(_OURS))
+    assert "1" not in copilot.keys and copilot.ran == []
+
+
+def test_two_questions_of_a_hook_are_approved_in_their_order(copilot: _Copilot) -> None:
+    copilot.questions.expect(copilot.log)
+    first, second = "Set-Content -Path a.txt -Value 1", "Set-Content -Path b.txt -Value 2"
+    copilot.answers.update({first: _YES, second: _YES})
+    copilot.add(_hooked(first))
+    copilot.add(_hooked(second))
+    copilot.wait()
+    assert copilot.keys == ["1", "1"] and copilot.ran == [first, second]
 
 
 def test_a_long_command_is_paged_to_its_end_before_the_approval(copilot: _Copilot) -> None:
