@@ -3468,6 +3468,8 @@ def _databricks_sdk_stub_shim() -> Iterator[None]:
 
 # Imports the Databricks SDK at module level; its tests that call it skip without the SDK.
 _OPENAI_AGENTS = "tests/inner/test_openai_agents_sdk_executor.py"
+# The second one imports the first, which a CI part may not collect itself.
+_DATABRICKS_SDK_AT_IMPORT_MODULES = (_OPENAI_AGENTS, "tests/inner/test_sdk_resize_notices.py")
 _DATABRICKS_SDK_TESTS |= {
     f"{_OPENAI_AGENTS}::{name}"
     for name in (
@@ -3499,7 +3501,7 @@ def pytest_make_collect_report(collector: pytest.Collector) -> Generator[None, o
         shim = windows_geteuid_shim
     elif relative in _FSDECODE_AT_IMPORT_MODULES:
         shim = _posix_fsdecode_shim
-    elif relative == _OPENAI_AGENTS:
+    elif relative in _DATABRICKS_SDK_AT_IMPORT_MODULES:
         shim = _databricks_sdk_stub_shim
     else:
         return (yield)
