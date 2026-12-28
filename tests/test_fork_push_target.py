@@ -86,6 +86,47 @@ def test_each_spelling_of_a_tag_is_a_tag_to_push(refs: str, verdict: str) -> Non
     assert (result["result"] if result else "ALLOW") == verdict
 
 
+@pytest.mark.parametrize("tool", ["Bash", "PowerShell"])
+@pytest.mark.parametrize(
+    ("command", "verdict"),
+    [
+        (f"git -c submodule.recurse=true push {_ALLOWED} b", "ASK"),
+        (f"git -c Submodule.Recurse push {_ALLOWED} b", "ASK"),
+        (f"git -C . -c push.recurseSubmodules=on-demand push {_ALLOWED} b", "ASK"),
+        (f"git --config-env=submodule.recurse=VALUE push {_ALLOWED} b", "ASK"),
+        (f"git --config-env submodule.recurse=VALUE push {_ALLOWED} b", "ASK"),
+        (f"git -c push.followTags=1 push {_ALLOWED} b", "ASK"),
+        (f"git -c push.default=matching push {_ALLOWED}", "ASK"),
+        (f"git --config-env=push.default=VALUE push {_ALLOWED}", "ASK"),
+        (f"git -c remote.{_ALLOWED}.mirror=true push {_ALLOWED}", "ASK"),
+        (f"git -c remote.{_ALLOWED}.push=b:main push {_ALLOWED}", "ASK"),
+        # Another address, or a file with any of these settings.
+        (f"git -c remote.{_ALLOWED}.pushurl={_BLOCKED} push {_ALLOWED} b", "ASK"),
+        (f"git -c url.{_BLOCKED}.insteadOf={_ALLOWED} push {_ALLOWED} b", "ASK"),
+        (f"git -c include.path=other push {_ALLOWED} b", "ASK"),
+        (f"bash -c 'git -c submodule.recurse=true push {_ALLOWED} b'", "ASK"),
+        # What the policy refuses stays refused.
+        (f"git -c submodule.recurse=true push {_BLOCKED} b", "DENY"),
+        (f"git -c submodule.recurse=true push -f {_ALLOWED} b", "DENY"),
+        # Off, or no concern of the push; the last value counts.
+        (f"git -c submodule.recurse=false push {_ALLOWED} b", "ALLOW"),
+        (f"git -c submodule.recurse=1 -c push.recurseSubmodules=no push {_ALLOWED} b", "ALLOW"),
+        (f"git -c push.recurseSubmodules=check push {_ALLOWED} b", "ALLOW"),
+        (f"git -c push.default=matching push {_ALLOWED} b", "ALLOW"),
+        (f"git -c user.name=submodule.recurse push {_ALLOWED} b", "ALLOW"),
+        ("git -c submodule.recurse=true status", "ALLOW"),
+    ],
+)
+def test_a_setting_on_the_command_line_counts_for_the_push(
+    command: str, verdict: str, tool: str
+) -> None:
+    policy = github_policy(write_repos=["example/allowed"])
+    result = policy(
+        {"type": "tool_call", "data": {"name": tool, "arguments": {"command": command}}}
+    )
+    assert (result["result"] if result else "ALLOW") == verdict
+
+
 @pytest.mark.parametrize(
     "harness", ["claude-native", "codex-native", "claude", "codex", "copilot", "acp"]
 )
