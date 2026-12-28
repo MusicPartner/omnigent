@@ -316,6 +316,8 @@ def test_the_web_learns_the_modes_of_every_copilot_and_gets_no_new_picker_row() 
         capabilities = rows[harness]["capabilities"]
         assert capabilities["permission_modes"] == ["manual", "assisted", "allow-all"]
         assert capabilities["execution_modes"] == ["agent", "plan", "autopilot"]
+        needed = "allow-all" if harness == "acp:copilot-cli" else None
+        assert capabilities.get("autopilot_permission_mode") == needed
     assert "label" not in rows["copilot-native"]
     assert not any(
         "permission_modes" in rows[other].get("capabilities", {}) for other in ("codex",)
