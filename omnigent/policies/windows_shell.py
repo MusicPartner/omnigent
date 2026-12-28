@@ -91,6 +91,8 @@ _PREFIX_VALUE_OPTIONS = {
     "timeout": ("-s", "--signal", "-k", "--kill-after"),
 }
 _ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+# The variables that hold a git setting; each one in the last is in single quotes.
+_ALIAS_ASSIGNMENT = re.compile(r"GIT_CONFIG_(?:KEY_\d+=|PARAMETERS=.*')alias\.", re.I | re.S)
 _POWERSHELL_HOSTS = frozenset({"powershell", "pwsh"})
 # A shell that may run a string of the text it is named in.
 _OTHER_SHELL = re.compile(
@@ -457,6 +459,7 @@ def _read_command(
             _add_variable_arguments(command, analysis)
         _analyze_text(command, _POWERSHELL_ESCAPE, analysis, 0, powershell)
     elif command:
+        _check_git_alias(list(command), analysis)
         _map_statement(list(command), analysis, 0, powershell)
     for tokens, depth, emit_all, literals in analysis.nested:  # grows while it is read
         before = _findings(analysis)
@@ -940,6 +943,8 @@ def _read_text(
     )
     bash = escape == _POWERSHELL_ESCAPE and not powershell
     plain = _plain_statements(written if bash else text, escape, analysis, powershell, embedded)
+    for words in plain:  # without the text of a here-document
+        _check_git_alias(words, analysis)
     if bash:  # a loop or a function also runs with what is set further down
         analysis.other_writer |= OTHER_WRITER.search(written) is not None
         for words in (*(statement.tokens for statement in split), *plain):
@@ -1407,6 +1412,30 @@ def _strip_command_prefix(tokens: list[str]) -> list[str] | None:
     return stripped if stripped != tokens else None
 
 
+def _check_git_alias(tokens: list[str], analysis: ShellAnalysis) -> None:
+    """Report a git command that gives itself an alias, which can stand for any command.
+
+    ``git -c alias.p=push p -f`` is a forced push. An alias in a configuration file is not seen.
+    """
+    from omnigent.policies.builtins import _shell, github
+
+    command = _shell.real_invocation_tokens(tokens)
+    if not command or _command_name(command[0]) != "git":
+        return
+    found = any(map(_ALIAS_ASSIGNMENT.match, tokens[: len(tokens) - len(command)]))
+    words = iter(command[1:])
+    for word in words:
+        if not word.startswith("-"):
+            break
+        option, _, value = word.partition("=")
+        if word in github._GIT_GLOBAL_VALUE_OPTS:
+            value = next(words, "")
+        found |= option in ("-c", "--config-env") and value.lower().startswith("alias.")
+    reason = "git gets an alias on the command line, which can stand for any command"
+    if found and reason not in analysis.unanalysable:
+        analysis.unanalysable.append(reason)
+
+
 def _map_statement(
     tokens: list[str],
     analysis: ShellAnalysis,
@@ -1466,6 +1495,7 @@ def _map_statement(
     has_path_head = re.search(r"[\\/]", tokens[0]) is not None
     if literals is not None and name in _ARGUMENT_GATED:
         arguments = _expand_arguments(name, arguments, literals, analysis)
+        _check_git_alias([name, *arguments], analysis)  # in ``@name`` or behind ``$x =``
     if powershell and name in _ALIAS_VERBS and (alias_of := _alias_target(arguments)):
         if "$" in alias_of:
             analysis.unanalysable.append(f"{name} names a command that cannot be checked")

@@ -1547,3 +1547,88 @@ def test_without_redirections_keeps_the_rest_of_the_text(
     powershell: bool, text: str, plain: str
 ) -> None:
     assert without_redirections(text, powershell=powershell) == plain
+
+
+def _five_decisions(command: str, tool: str) -> dict[str, str]:
+    """The decisions of :data:`_POLICIES` and of the GitHub policy with its defaults."""
+    return {
+        "github": _result(github_policy()(_event(tool, command))),
+        **_decisions(command, tool),
+    }
+
+
+@pytest.mark.parametrize("tool", ["Bash", "PowerShell"])
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git -c alias.p=push p -f origin main",
+        "git -c 'alias.p=push -f' p origin main",
+        "git --no-pager -c ALIAS.p=push p -f origin main",
+        "git --config-env=alias.p=V p -f origin main",
+        "git --config-env alias.p=V p -f origin main",
+        "git -c alias.x='!rm -rf /' x",
+        'bash -c "git -c alias.p=push p -f origin main"',
+        'pwsh -c "git -c alias.p=push p -f origin main"',
+        "HOME=/tmp/ git -c alias.p=push p -f origin main",
+        "env git -c alias.p=push p -f origin main",
+    ],
+)
+def test_a_git_alias_on_the_command_line_asks(tool: str, command: str) -> None:
+    assert set(_five_decisions(command, tool).values()) == {"ASK"}
+
+
+@pytest.mark.parametrize(
+    ("tool", "command"),
+    [
+        (
+            "Bash",
+            "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.p GIT_CONFIG_VALUE_0=push"
+            " git p -f origin main",
+        ),
+        ("Bash", "GIT_CONFIG_PARAMETERS=\"'a.b=c' 'alias.p=push'\" git p -f origin main"),
+        ("Bash", "if ! git -c alias.p=push p -f origin main; then echo x; fi"),
+        ("PowerShell", "& git -c alias.p=push p -f origin main"),
+        ("PowerShell", "$x = git -c alias.p=push p -f origin main"),
+        ("PowerShell", "$a = @('-c','alias.p=push'); git @a p -f origin main"),
+        ("shell", ["git", "-c", "alias.p=push", "p", "-f", "origin", "main"]),
+        ("shell", ["bash", "-lc", "git -c alias.p=push p -f origin main"]),
+    ],
+)
+def test_a_git_alias_in_the_words_of_one_shell_asks(tool: str, command: str | list[str]) -> None:
+    event = {"type": "tool_call", "data": {"name": tool, "arguments": {"command": command}}}
+    policies = {"github": github_policy(), **_POLICIES}
+    assert {name: _result(policy(event)) for name, policy in policies.items()} == dict.fromkeys(
+        policies, "ASK"
+    )
+
+
+@pytest.mark.parametrize("tool", ["Bash", "PowerShell"])
+def test_a_git_alias_does_not_soften_a_refusal(tool: str) -> None:
+    push = _five_decisions("git -c alias.p=push push -f origin main", tool)
+    assert push == {**dict.fromkeys(push, "DENY"), "directory": "ASK"}
+    folder = _five_decisions("git -C . -c ALIAS.p=push p -f origin main", tool)
+    assert folder == {**dict.fromkeys(folder, "ASK"), "directory": "DENY"}
+
+
+@pytest.mark.parametrize("tool", ["Bash", "PowerShell"])
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git config --get alias.p",
+        "git config --get-regexp alias",
+        "git -c core.quotepath=false status",
+        "git -c color.ui=never log -1",
+        "git grep -c alias. -- README.md",
+        'git log --grep "-c alias.p=push"',
+        'git commit -m "x\ngit -c alias.p=push p"',
+        "rg -c alias. README.md",
+    ],
+)
+def test_a_git_command_that_defines_no_alias_is_allowed(tool: str, command: str) -> None:
+    assert set(_five_decisions(command, tool).values()) == {"ALLOW"}
+
+
+@pytest.mark.parametrize("command", ["cat > notes.md", "git commit -F -"])
+def test_a_git_alias_in_the_text_of_a_here_document_is_allowed(command: str) -> None:
+    text = f"{command} <<'EOF'\nfix\n\ngit -c alias.p=push p -f\nEOF"
+    assert set(_five_decisions(text, "Bash").values()) == {"ALLOW"}
