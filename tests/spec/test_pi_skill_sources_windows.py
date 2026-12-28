@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from omnigent._fork.windows_pi_skill_sources import _resolve_pi_dist_dir as make_patch
+from omnigent._fork.windows_pi import _resolve_pi_dist_dir as make_patch
 from omnigent.inner import windows_pi
 from omnigent.spec import pi_skill_sources
 

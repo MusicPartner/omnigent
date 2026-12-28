@@ -354,8 +354,6 @@ def _launch_codex(original: Any, module: Any) -> Any:
     return project_connection_enforce.wrap_native_launch("codex", original, module)
 
 
-# Outside the wrap of omnigent_server_names, so this check runs first:
-# a refused start switches nothing off and tells nobody that it did.
 register(
     Patch(
         _NATIVE_ORCHESTRATION,
@@ -363,9 +361,10 @@ register(
         _launch_claude,
         "b7d8bee39bec826b",
         "a Claude terminal does not start outside the connection its project enforces",
-        layer=2,
     )
 )
+# Outside the wrap of omnigent_server_names, so this check runs first:
+# a refused start switches nothing off and tells nobody that it did.
 register(
     Patch(
         _NATIVE_ORCHESTRATION,

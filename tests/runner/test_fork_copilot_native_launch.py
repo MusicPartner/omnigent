@@ -216,6 +216,19 @@ def test_a_value_a_contributor_sets_is_never_removed_from_the_pane(
     assert "DROPPED" not in pane
 
 
+async def test_a_keyword_that_upstream_adds_reaches_its_launch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(copilot_native_launch, "_preparations", [])
+    monkeypatch.setattr(copilot_native_policy, "start_relay", AsyncMock())
+    upstream = AsyncMock(return_value="view")
+    module = Mock(_fetch_native_launch_snapshot=AsyncMock(return_value={}))
+    create = copilot_native_launch._auto_create_copilot_terminal(upstream, module)
+
+    assert await create(SESSION, "registry", "publish", server_client=None, added=1) == "view"
+    assert upstream.await_args.kwargs["added"] == 1
+
+
 async def test_a_refusing_contributor_stops_the_launch_with_its_own_error(
     start: Callable[..., Any], contribute: Callable[..., None]
 ) -> None:
@@ -285,16 +298,11 @@ async def test_a_terminal_whose_mode_is_not_confirmed_is_closed_before_any_messa
     terminals = Mock()
     terminals.get.side_effect = [terminal if running else None, terminal]
     registry = Mock(terminal_registry=terminals, close_terminal=AsyncMock())
-    launch = copilot_native_policy._refuse_without_hook(
-        AsyncMock(return_value=Mock(id="t1")), Mock(COPILOT_NATIVE_TERMINAL_ROLE="copilot")
-    )
-    session = copilot_native_launch.NativeLaunch({"labels": _chosen("assisted", "agent")})
-    token = copilot_native_launch.current_launch.set(session)
-    try:
-        with pytest.raises(OmnigentError) if not (running or confirmed) else nullcontext():
-            await launch(registry, SESSION, "copilot", "main", spec, resource_role="copilot")
-    finally:
-        copilot_native_launch.current_launch.reset(token)
+    launch = AsyncMock(return_value=Mock(id="t1"))
+    with pytest.raises(OmnigentError) if not (running or confirmed) else nullcontext():
+        await copilot_native_policy.launch_with_policies(
+            launch, registry, SESSION, spec, _chosen("assisted", "agent")
+        )
     # A terminal that already ran keeps what the person set in it.
     assert confirm.called is not running
     assert registry.close_terminal.called is not (running or confirmed)

@@ -167,16 +167,36 @@ def _composed(session_id: str, spec: TerminalEnvSpec) -> TerminalEnvSpec:
 def _launch_required_terminal(original: Any, module: Any) -> Any:
     @functools.wraps(original)
     async def launch(self: Any, *args: Any, **kwargs: Any) -> Any:
-        if kwargs.get("resource_role") == module.COPILOT_NATIVE_TERMINAL_ROLE:
-            kwargs["spec"] = _composed(kwargs["session_id"], kwargs["spec"])
-        return await original(self, *args, **kwargs)
+        if kwargs.get("resource_role") != module.COPILOT_NATIVE_TERMINAL_ROLE:
+            return await original(self, *args, **kwargs)
+        from omnigent._fork.copilot_native_policy import launch_with_policies
+
+        session_id = kwargs["session_id"]
+        return await launch_with_policies(
+            lambda spec: original(self, *args, **{**kwargs, "spec": spec}),
+            self,
+            session_id,
+            _composed(session_id, kwargs["spec"]),
+            current_launch.get().session.get("labels") or {},
+        )
 
     return launch
 
 
 def _auto_create_copilot_terminal(original: Any, module: Any) -> Any:
     @functools.wraps(original)
-    async def create(session_id: str, *args: Any, server_client: Any, **kwargs: Any) -> Any:
+    async def create(
+        session_id: str,
+        resource_registry: Any,
+        publish_event: Any,
+        *,
+        server_client: Any,
+        ensure_comment_relay: Any = None,
+        agent_spec: Any = None,
+        **options: Any,
+    ) -> Any:
+        from omnigent._fork.copilot_native_policy import start_relay
+
         # Read at each launch: the init's labels can be older than a relaunch.
         session = await module._fetch_native_launch_snapshot(
             server_client=server_client, session_id=session_id, runtime_label="GitHub Copilot"
@@ -184,8 +204,18 @@ def _auto_create_copilot_terminal(original: Any, module: Any) -> Any:
         token = current_launch.set(NativeLaunch(session))
         try:
             for step in _preparations:
-                await step(session_id, server_client, kwargs.get("agent_spec"))
-            return await original(session_id, *args, server_client=server_client, **kwargs)
+                await step(session_id, server_client, agent_spec)
+            relay = ensure_comment_relay if server_client is not None else None
+            await start_relay(session_id, resource_registry, publish_event, relay)
+            return await original(
+                session_id,
+                resource_registry,
+                publish_event,
+                server_client=server_client,
+                ensure_comment_relay=ensure_comment_relay,
+                agent_spec=agent_spec,
+                **options,
+            )
         finally:
             current_launch.reset(token)
 
@@ -209,9 +239,7 @@ register(
         "SessionResourceRegistry.launch_required_terminal",
         _launch_required_terminal,
         "8f38a76b8d4fc452",
-        "add each feature's contribution to the native Copilot terminal, in order",
-        # Above the check of the finished launch (copilot_native_policy).
-        layer=1,
+        "native Copilot starts with each feature's contribution, and never without the policies",
     )
 )
 register(
@@ -220,9 +248,7 @@ register(
         "_auto_create_copilot_terminal",
         _auto_create_copilot_terminal,
         "a39bd663add228a2",
-        "a native Copilot launch has the session's labels and what features prepare for it",
-        # Above the start of the relay (copilot_native_policy).
-        layer=1,
+        "a native Copilot launch has the session's labels, what features prepare, and the relay",
     )
 )
 register(

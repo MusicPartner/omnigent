@@ -69,6 +69,26 @@ def _judged(payload: dict[str, Any], tools: Iterable[str]) -> dict[str, Any]:
     return {**payload, "tool_name": ForeignTool(name)}
 
 
+def _naming_server(
+    call: dict[str, Any], tools: Iterable[str], *, is_call: bool, foreign: set[str]
+) -> dict[str, Any]:
+    """Return a *call* of Claude Code, or its result, marked as foreign without its server.
+
+    Claude Code names the server of every call. A version behind a wrapper can be too old for
+    it and may run another server's tool, so its call is judged. A result that names no server
+    is judged like the call before it.
+
+    :param foreign: The names that this session called and that were not Omnigent's *tools*.
+    """
+    name = call.get("tool_name")
+    if not isinstance(name, str) or not name.startswith(_PREFIX):
+        return call
+    unnamed = call.get("mcp_server") is None
+    if is_call and (unnamed or not _is_own(call, tools)):
+        foreign.add(name)
+    return {**call, "mcp_server": {}} if unnamed and name in foreign else call
+
+
 def _in_hook_process(original: Callable[..., Any], _module: Any) -> Callable[..., Any]:
     @functools.wraps(original)
     def request(hook_event: str, payload: dict[str, Any]) -> Any:
@@ -83,7 +103,7 @@ def _in_hook_process(original: Callable[..., Any], _module: Any) -> Callable[...
     return request
 
 
-def _spared(relay: Any, request: dict[str, Any]) -> bool:
+def _spared(relay: Any, request: dict[str, Any], foreign: set[str]) -> bool:
     """Whether a hook process asks about one of the tools that *relay* judges itself."""
     from omnigent._fork.omnigent_server_names import codex_server_could_offer
 
@@ -96,11 +116,14 @@ def _spared(relay: Any, request: dict[str, Any]) -> bool:
         return False
     call = event.get("request_data") or event.get("data")
     name = call.get("name") if isinstance(call, dict) else None
-    return (
-        isinstance(name, str)
-        and name.startswith(_PREFIX)
-        and _is_own({**context, "tool_name": name}, relay._advertised_tool_names)
-        and not (harness == "codex-native" and codex_server_could_offer(name, relay._bridge_dir))
+    if not isinstance(name, str) or not name.startswith(_PREFIX):
+        return False
+    call, tools = {**context, "tool_name": name}, relay._advertised_tool_names
+    if harness == "claude-native":
+        is_call = event.get("type") == "PHASE_TOOL_CALL"
+        call = _naming_server(call, tools, is_call=is_call, foreign=foreign)
+    return _is_own(call, tools) and not (
+        harness == "codex-native" and codex_server_could_offer(name, relay._bridge_dir)
     )
 
 
@@ -109,14 +132,18 @@ def _in_relay(original: Callable[..., Any], _module: Any) -> Callable[..., Any]:
     def start_tool_relay(**options: Any) -> Any:
         relay = original(**options)
         httpd = relay._httpd
+        foreign: set[str] = set()
 
         class _Handler(httpd.RequestHandlerClass):  # type: ignore[misc]
             # Where there is curl, Claude Code's hook is no process of ours.
             def _handle_hook_evaluate(self, payload: dict[str, Any]) -> None:
-                super()._handle_hook_evaluate(_judged(payload, relay._advertised_tool_names))
+                is_call = payload.get("hook_event_name") == "PreToolUse"
+                tools = relay._advertised_tool_names
+                payload = _naming_server(payload, tools, is_call=is_call, foreign=foreign)
+                super()._handle_hook_evaluate(_judged(payload, tools))
 
             def _handle_policy_evaluate(self, payload: dict[str, Any]) -> None:
-                if _spared(relay, payload):
+                if _spared(relay, payload, foreign):
                     self._send_json({"result": "POLICY_ACTION_ALLOW"})
                 else:
                     super()._handle_policy_evaluate(payload)
