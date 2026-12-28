@@ -26,9 +26,15 @@ from tests.harnesses.codex_native.app_server._support import _test_app_server
 from tests.runner.helpers import NullServerClient
 
 OWN = ('mcp_servers.omnigent.command="own"',)
-FOREIGN = ["omnigent-", "omnigent.", "omnigent_", "omnigent__github", "omnigent_x"]
-# "mcp__omnigent_" is one more for Codex, which adds no second "mcp__".
-LEFT_OUT = ["mcp__omnigent_", *FOREIGN]
+# Codex adds no second "mcp__" to the first one.
+LEFT_OUT = [
+    "mcp__omnigent_",
+    "omnigent-",
+    "omnigent.",
+    "omnigent_",
+    "omnigent__github",
+    "omnigent_x",
+]
 KEPT = ["Omnigent_x", "my_omnigent_", "notes", "omnigent-x", "omnigentx"]
 
 

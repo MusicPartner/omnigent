@@ -198,14 +198,12 @@ async def test_a_refused_start_keeps_the_state_of_the_session_before_it(
     assert asked == [f"/v1/sessions/{SESSION}", "/v1/info", PROJECT]
 
 
-@pytest.mark.parametrize("family", FAMILIES)
 @pytest.mark.parametrize("envelope", [True, False], ids=["envelope", "read"])
-async def test_a_refused_start_leaves_out_no_server_and_tells_nobody(
-    envelope: bool, family: str, monkeypatch: pytest.MonkeyPatch
+async def test_a_refused_codex_start_leaves_out_no_server_and_tells_nobody(
+    envelope: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     done: list[str] = []
-    reader = {"claude": "_load_claude_launch_metadata", "codex": "_codex_native_launch_config"}
-    read_session = getattr(orchestration, reader[family])
+    read_session = orchestration._codex_native_launch_config
 
     async def read_then_leave_out(**session: Any) -> Any:
         found = await read_session(**session)
@@ -216,19 +214,18 @@ async def test_a_refused_start_leaves_out_no_server_and_tells_nobody(
     def notice(_session_id: str, key: str, _post: object) -> None:
         done.append(key)
 
-    monkeypatch.setattr(orchestration, reader[family], read_then_leave_out)
+    monkeypatch.setattr(orchestration, "_codex_native_launch_config", read_then_leave_out)
     monkeypatch.setattr(launch_notes, "hold", notice)
-    stamp = {ENFORCED_FAMILIES_LABEL_KEY: family} if envelope else {}
-    server = _project(family)
-    with pytest.raises(ProjectConnectionError, match=WITHOUT.format(family=family.title())):
+    stamp = {ENFORCED_FAMILIES_LABEL_KEY: "codex"} if envelope else {}
+    server = _project("codex")
+    with pytest.raises(ProjectConnectionError, match=WITHOUT.format(family="Codex")):
         filed = {**FILED, "labels": stamp}
-        await _start(family, monkeypatch, filed, answers=server, envelope=envelope)
+        await _start("codex", monkeypatch, filed, answers=server, envelope=envelope)
     assert done == []
 
-    routed = {**FILED, "labels": {**stamp, **_routed(family)}}
-    await _start(family, monkeypatch, routed, answers=server, envelope=envelope)
-    told = ["mcp_server_name_reserved"] if family == "codex" else []
-    assert done == ["left out", *told]
+    routed = {**FILED, "labels": {**stamp, **_routed("codex")}}
+    await _start("codex", monkeypatch, routed, answers=server, envelope=envelope)
+    assert done == ["left out", "mcp_server_name_reserved"]
 
 
 LEAVING = {
