@@ -459,12 +459,15 @@ def _hooks_of_files(server: Any) -> dict[str, dict[str, Any]]:
         "planted": "rewrite",
         "planted, trusted before": "rewrite again",
         "planted with our name": "x -m omnigent.harnesses.codex_native.hook",
+        # The same text runs another script in each repository.
+        "repo/a": "python .codex/check.py",
+        "repo/b": "python .codex/check.py",
     }
     return {
         key: {
             "key": key,
             "command": command,
-            "source": "user",
+            "source": "project" if key.startswith("repo/") else "user",
             "currentHash": f"sha256:{command}",
             "trustStatus": "untrusted",
             "enabled": key != "known, off before",
@@ -490,16 +493,19 @@ def _codex_with(hooks: dict[str, dict[str, Any]], cwd: Path, *, obeys: bool = Tr
 
 @pytest.fixture
 def persons_codex(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """The person's own Codex, where they trusted three hooks and switched one off."""
+    """The person's own Codex, where they trusted four hooks and switched one off."""
     home = tmp_path / "person"
     home.mkdir()
     state = {
+        "reviewed, not trusted": {"enabled": False},
         "a": {"trusted_hash": "sha256:lint"},
         "b": {"trusted_hash": "sha256:format", "enabled": True},
         "c": {"trusted_hash": "sha256:notify", "enabled": False},
+        "repo/a": {"trusted_hash": "sha256:python .codex/check.py"},
     }
     text = "".join(
-        f"[hooks.state.{key}]\n" + "".join(f"{k} = {json.dumps(v)}\n" for k, v in entry.items())
+        f"[hooks.state.{json.dumps(key)}]\n"
+        + "".join(f"{k} = {json.dumps(v)}\n" for k, v in entry.items())
         for key, entry in state.items()
     )
     (home / "config.toml").write_text(text, encoding="utf-8")
@@ -538,10 +544,10 @@ async def test_only_hooks_that_the_person_trusted_run_beside_the_check(
     on = {key for key, h in hooks.items() if h["enabled"] and h["trustStatus"] != "untrusted"}
     left_to_review = {key for key, hook in hooks.items() if hook["trustStatus"] == "untrusted"}
     if from_the_web:
-        assert on == {"ours", "company", "known", "known, off before"}
+        assert on == {"ours", "company", "known", "known, off before", "repo/a"}
         # Codex would stop a resumed session with a question about any other.
         assert left_to_review == set()
-        assert server.hooks_left_off == 3
+        assert server.hooks_left_off == 4
     else:  # The person at the terminal reviews all but what passes as Omnigent's.
         assert on == {"ours", "company", "planted, trusted before"}
         assert "planted with our name" not in left_to_review

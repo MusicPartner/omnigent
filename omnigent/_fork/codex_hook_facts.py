@@ -245,12 +245,16 @@ def _own_commands(server: Any, module: Any) -> set[str]:
     return {hook["command"] for group in groups for hook in group["hooks"]}
 
 
-def _hashes_the_person_trusted(module: Any) -> dict[str, bool]:
-    """The hooks trusted in the person's own Codex, by Codex's hash; whether each is on."""
+def _trusted_by_the_person(module: Any) -> dict[str, tuple[str, bool]]:
+    """The hooks trusted in the person's own Codex, by key: Codex's hash and whether it is on."""
     path = module._codex_home_config_source_from_env() / "config.toml"
     try:
-        states = tomllib.loads(path.read_text(encoding="utf-8"))["hooks"]["state"].values()
-        return {state["trusted_hash"]: state.get("enabled", True) for state in states}
+        states = tomllib.loads(path.read_text(encoding="utf-8"))["hooks"]["state"].items()
+        return {
+            key: (state["trusted_hash"], state.get("enabled", True))
+            for key, state in states
+            if "trusted_hash" in state  # Codex also keeps whether an untrusted hook is on
+        }
     except (OSError, ValueError, LookupError, AttributeError, TypeError):
         return {}  # without a readable answer, nobody trusted anything
 
@@ -263,7 +267,7 @@ async def _switch_off_other_hooks(server: Any, client: Any, module: Any) -> None
     import asyncio
 
     own = await asyncio.to_thread(_own_commands, server, module)
-    trusted = await asyncio.to_thread(_hashes_the_person_trusted, module)
+    trusted = await asyncio.to_thread(_trusted_by_the_person, module)
 
     async def changes() -> dict[str, dict[str, Any]]:
         listed = await client.request("hooks/list", {"cwds": [str(server.cwd)]})
@@ -279,8 +283,16 @@ async def _switch_off_other_hooks(server: Any, client: Any, module: Any) -> None
                 or not (server.trust_all_hooks or module._POLICY_HOOK_MODULE in command)
             ):
                 continue
-            allowed = trusted.get(digest, False)
-            server.hooks_left_off += digest not in trusted
+            # The hash does not cover the folder: the same text runs another repository's own
+            # script. The person's own hooks are a copy here, so their keys differ.
+            anywhere = hook.get("source") != "project"
+            given = [
+                on
+                for key, (known, on) in trusted.items()
+                if known == digest and (anywhere or key == hook["key"])
+            ]
+            allowed = any(given)
+            server.hooks_left_off += not given
             if hook.get("trustStatus") != "trusted" or hook.get("enabled", True) != allowed:
                 # Codex asks the person about a hook without a trusted hash, also when it is off.
                 found[str(hook["key"])] = {"trusted_hash": digest, "enabled": allowed}
