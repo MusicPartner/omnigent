@@ -15,7 +15,7 @@ from omnigent.server.feature_flags import FEATURES_ENV_VAR, Feature, resolve_fea
 from omnigent.stores.central_settings_store import CentralSettingsStore
 
 # Central settings the fork removed; a database or a server config may still hold them.
-REMOVED_SETTINGS = ["request_secret"]
+REMOVED_SETTINGS = ["credentials_fail_closed", "request_secret"]
 
 
 @pytest.mark.parametrize("prefix", ["", "-"])

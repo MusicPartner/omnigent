@@ -50,7 +50,6 @@ class Feature(StrEnum):
     ACP_POLICY_ALL_TOOLS = "acp_policy_all_tools"
     RUNNER_POOL = "runner_pool"
     AZURE_DEVOPS_SERVER = "azure_devops_server"
-    CREDENTIALS_FAIL_CLOSED = "credentials_fail_closed"
     OUTBOUND_PRIVACY = "outbound_privacy"
     UNATTENDED_SESSIONS = "unattended_sessions"
     HARNESS_INSTALL = "harness_install"

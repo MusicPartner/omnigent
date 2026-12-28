@@ -45,7 +45,7 @@ def test_a_test_belongs_to_the_feature_it_names(path: str, source: str, owner: s
 
 def test_present_features_follows_declared_dependencies() -> None:
     assert present_features("unattended") >= {"unattended", "copilot", "policy_parity", "windows"}
-    assert present_features("secrets") == {"secrets", "central_settings", "infrastructure"}
+    assert present_features("secrets") == {"secrets", "infrastructure"}
 
 
 _PROBE = """
@@ -60,7 +60,7 @@ def test_only_present_features_register_patches() -> None:
     """The named import stands for a seam that pulls in an absent feature's topic."""
     env = {
         **os.environ,
-        runner.PRESENT_ENV: "infrastructure,secrets,central_settings",
+        runner.PRESENT_ENV: "infrastructure,secrets",
         "PYTHONPATH": str(_SCRIPT.parent),
     }
     result = subprocess.run(

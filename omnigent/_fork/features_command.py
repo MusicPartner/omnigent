@@ -12,6 +12,7 @@ from omnigent._fork.patches import Patch, register
 RETIRED_FLAGS = frozenset(
     {
         "connection_attribution_headers",
+        "credentials_fail_closed",
         "request_secret",
     }
 )

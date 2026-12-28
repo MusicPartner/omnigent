@@ -136,9 +136,6 @@ def clean_state(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> Iterator[None
         ("outbound_privacy", True, False, True),
         ("outbound_privacy", False, True, True),
         ("outbound_privacy", False, False, False),
-        # Fail-closed works the same way.
-        ("credentials_fail_closed", True, False, True),
-        ("credentials_fail_closed", None, False, False),
         # The Copilot policy takes the enforced value outright.
         ("acp_policy_all_tools", True, False, True),
         ("acp_policy_all_tools", False, True, False),
@@ -171,7 +168,6 @@ def test_setting_names_are_the_known_settings() -> None:
         "outbound_privacy",
         "acp_policy_all_tools",
         "azure_devops_server",
-        "credentials_fail_closed",
         "claude_auto_compact_window",
         "claude_client_label",
     ]
@@ -403,7 +399,7 @@ def test_the_store_value_is_enforced_only_when_the_mode_says_so() -> None:
     central = _view(store=store)
     assert central.enforced_value("acp_policy_all_tools") is True
     assert central.enforced_value("azure_devops_server") is None
-    assert central.enforced_value("credentials_fail_closed") is None
+    assert central.enforced_value("outbound_privacy") is None
 
 
 def test_a_pin_beats_the_stored_value() -> None:

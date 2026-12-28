@@ -357,7 +357,6 @@ FEATURES: tuple[ForkFeature, ...] = (
         id="secrets",
         title="Secret handling",
         upstream_pr=True,
-        flags=("credentials_fail_closed",),
         paths=(
             "omnigent/_fork/credentials_fail_closed.py",
             "omnigent/_fork/signin_expiry.py",
@@ -365,7 +364,6 @@ FEATURES: tuple[ForkFeature, ...] = (
             "web/src/components/blocks/ElicitationSchemaForm.secret.test.tsx",
             "web/src/lib/secretFields.ts",
         ),
-        depends=("central_settings",),
     ),
     ForkFeature(
         id="harness_versions",

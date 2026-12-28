@@ -26,7 +26,6 @@ from omnigent._fork.claude_usage import CAP_CLAUDE_USAGE
 from omnigent.git_providers import azure_devops_server_config as ado_config
 from omnigent.host import frames
 from omnigent.inner import acp_policy_server_setting as acp_setting
-from omnigent.runtime import strict_secrets
 from omnigent.server.feature_flags import Feature
 from tests._helpers.fork_central_settings import (
     CHOICE,
@@ -41,7 +40,6 @@ from tests._helpers.fork_central_settings import (
 PRIVACY_ENV = "OMNIGENT_SERVER_OUTBOUND_PRIVACY"
 HOSTS_ENV = "OMNIGENT_SERVER_AZURE_DEVOPS_SERVER"
 ACP_ENV = "OMNIGENT_SERVER_ACP_POLICY_ALL_TOOLS"
-FAIL_CLOSED_ENV = "OMNIGENT_SERVER_CREDENTIALS_FAIL_CLOSED"
 HTTPS_REMOTE = "https://devops.example.com/Coll/Proj/_git/Repo"
 
 
@@ -72,7 +70,6 @@ def clean_state(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Non
         PRIVACY_ENV,
         ACP_ENV,
         HOSTS_ENV,
-        FAIL_CLOSED_ENV,
         "OMNIGENT_GIT_PROVIDER_AZURE_DEVOPS_HOSTS",
         "RUNNER_SERVER_URL",
     ):
@@ -554,11 +551,6 @@ def test_the_server_applies_its_own_privacy_value_with_its_feature_on() -> None:
         {"outbound_privacy": _row(ENFORCED, True)}, features=frozenset({Feature.OUTBOUND_PRIVACY})
     )
     assert outbound_privacy_enabled() is True
-
-
-def test_fail_closed_follows_its_stamped_value(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv(FAIL_CLOSED_ENV, "1")
-    assert strict_secrets.stored_keys_fail_closed() is True
 
 
 def test_the_copilot_policy_follows_the_stamp_over_the_host_flag(

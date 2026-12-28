@@ -106,7 +106,6 @@ _SEAMS: dict[str, Counter[str]] = {
             "omnigent._fork.copilot_routes": 2,
         }
     ),
-    "runtime/strict_secrets.py": Counter({"omnigent._fork.central_settings": 1}),
     # One seam for everything the fork adds to the app: state, routes and host events.
     "server/app.py": Counter({"omnigent._fork.server_app": 1}),
     "server/fork_acp_policy_host_gate.py": Counter({"omnigent._fork.central_settings": 1}),

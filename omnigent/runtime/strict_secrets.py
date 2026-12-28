@@ -1,12 +1,11 @@
 """A credential that is configured but empty or unreadable blocks the session.
 
 Upstream treats an unset variable or a missing keychain entry as an error, but a
-variable that is set to an empty value resolved to ``""``, and a stored harness
-key that could not be read made the spawn fall back to an inherited key of the
-same harness. Either way the harness ran on a credential nobody chose for it.
+variable that is set to an empty value resolved to ``""``, and a stored GitHub
+Copilot key that could not be read made the spawn fall back to an inherited one.
+Either way the harness ran on a credential nobody chose for it.
 These wrappers raise instead, naming the reference that failed; the value itself
-never appears in a message. Setup keys are always checked; the runner flag
-``credentials_fail_closed`` extends the check to environment references.
+never appears in a message.
 """
 
 from __future__ import annotations
@@ -108,28 +107,6 @@ def wrap_load_global_auth(original: Callable[[], Any]) -> Callable[[], Any]:
     return load_global_auth
 
 
-def _stored_key_refs() -> dict[str, Callable[[], str | None]]:
-    from omnigent.onboarding.antigravity_auth import antigravity_api_key_ref
-    from omnigent.onboarding.copilot_auth import copilot_github_token_ref
-    from omnigent.onboarding.cursor_auth import cursor_api_key_ref
-
-    return {
-        "antigravity": antigravity_api_key_ref,
-        "copilot": copilot_github_token_ref,
-        "cursor": cursor_api_key_ref,
-    }
-
-
-def stored_keys_fail_closed() -> bool:
-    """Whether ``credentials_fail_closed`` applies here: the central value, else the local flag."""
-    from omnigent._fork.central_settings import registry, state
-    from omnigent.server.feature_flags import Feature, resolve_feature_flags
-
-    local = resolve_feature_flags().enabled(Feature.CREDENTIALS_FAIL_CLOSED)
-    central = state.central_value("credentials_fail_closed")
-    return bool(registry.effective_value("credentials_fail_closed", local, central))
-
-
 def _selected_copilot_provider_problem() -> str | None:
     """Say which provider setup selected for Copilot and why the launch refused it.
 
@@ -159,20 +136,20 @@ def _selected_copilot_provider_problem() -> str | None:
     return f"The provider {name!r} selected for Copilot cannot be used: {why}"
 
 
-def require_harness_key(spec: Any, harness: str) -> str | None:
-    """Return the stored key a harness spawn would use; raise when its key is unusable.
+def require_copilot_key(spec: Any) -> str | None:
+    """Return the stored key a Copilot spawn would use; raise when its key is unusable.
 
     An explicit ``api_key`` auth must not be empty. With no auth on the spec,
     a key stored through ``omnigent setup`` must
-    resolve: the spawn otherwise falls back to an inherited key of the same harness.
+    resolve: the spawn otherwise falls back to an inherited key.
 
     :param spec: The agent spec being spawned.
-    :param harness: ``"antigravity"``, ``"copilot"``, ``"cursor"`` or
-        ``"openai_agents"`` (which has no stored key).
     :returns: The stored key that was checked, or ``None`` when the spawn does not depend on one.
     :raises OmnigentError: Naming the auth field or the stored reference.
     """
+    from omnigent.onboarding.copilot_auth import copilot_github_token_ref
     from omnigent.onboarding.provider_config import resolve_secret
+    from omnigent.runtime.workflow import _copilot_provider
     from omnigent.spec.types import ApiKeyAuth
 
     auth = spec.executor.auth
@@ -180,53 +157,39 @@ def require_harness_key(spec: Any, harness: str) -> str | None:
         if not auth.api_key.strip():
             raise _empty_error("executor.auth.api_key")
         return None
-    stored_ref = _stored_key_refs().get(harness)
-    if auth is not None or stored_ref is None:
+    if auth is not None or any(replaced("copilot", spec) for replaced in replaces_stored_key):
         return None
-    if any(replaced(harness, spec) for replaced in replaces_stored_key):
-        return None
-    ref = stored_ref()
-    if ref is None or (not ref.startswith("keychain:") and not stored_keys_fail_closed()):
+    ref = copilot_github_token_ref()
+    if ref is None:
         return None
     try:
-        if harness == "copilot":
-            from omnigent.runtime.workflow import _copilot_provider
-
-            if _copilot_provider(spec) is not None:
-                return None
-        return resolve_secret(ref)
+        return None if _copilot_provider(spec) is not None else resolve_secret(ref)
     except (OmnigentError, OSError, ValueError, AttributeError) as exc:
-        if harness == "copilot" and (problem := _selected_copilot_provider_problem()):
+        if problem := _selected_copilot_provider_problem():
             raise OmnigentError(problem, code=ErrorCode.INVALID_INPUT) from None
         detail = "Check the OS keyring or secrets.json and run setup again."
         if ref.startswith("env:") and isinstance(exc, OmnigentError):
             detail = exc.message
         raise OmnigentError(
-            f"The {harness} key stored in config.yaml cannot be read. {detail}",
+            f"The copilot key stored in config.yaml cannot be read. {detail}",
             code=ErrorCode.INVALID_INPUT,
         ) from None
 
 
-def wrap_harness_spawn_env(harness: str) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
-    """Check the harness key before a spawn-env builder can fall back to an inherited one.
-
-    :param harness: A harness :func:`require_harness_key` knows, e.g. ``"cursor"``.
-    """
+def wrap_copilot_spawn_env(original: Callable[..., Any]) -> Callable[..., Any]:
+    """Check the Copilot key before the spawn-env builder can fall back to an inherited one."""
     from omnigent.spec.types import ApiKeyAuth
 
-    def wrap(original: Callable[..., Any]) -> Callable[..., Any]:
-        @functools.wraps(original)
-        def build(spec: Any, *args: Any, **kwargs: Any) -> Any:
-            checked_key = require_harness_key(spec, harness)
-            if checked_key is not None:
-                # The builder would read the store again, and a key deleted meanwhile would send it
-                # to an inherited key, or Copilot to another provider.
-                auth = ApiKeyAuth(api_key=checked_key)
-                spec = dataclasses.replace(
-                    spec, executor=dataclasses.replace(spec.executor, auth=auth)
-                )
-            return original(spec, *args, **kwargs)
+    @functools.wraps(original)
+    def build(spec: Any, *args: Any, **kwargs: Any) -> Any:
+        checked_key = require_copilot_key(spec)
+        if checked_key is not None:
+            # The builder would read the store again, and a key deleted meanwhile would send it
+            # to an inherited key or another provider.
+            auth = ApiKeyAuth(api_key=checked_key)
+            spec = dataclasses.replace(
+                spec, executor=dataclasses.replace(spec.executor, auth=auth)
+            )
+        return original(spec, *args, **kwargs)
 
-        return build
-
-    return wrap
+    return build

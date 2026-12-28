@@ -57,16 +57,6 @@ def fork_feature_definitions() -> tuple[FeatureDefinition, ...]:
             frontend_visible=False,
         ),
         FeatureDefinition(
-            feature=Feature.CREDENTIALS_FAIL_CLOSED,
-            description=(
-                "Block a Cursor, GitHub Copilot or Antigravity session whose key stored by "
-                "omnigent setup cannot be read, instead of running it on an inherited key"
-            ),
-            owner="runner",
-            review_by_release="0.28.0",
-            frontend_visible=False,
-        ),
-        FeatureDefinition(
             feature=Feature.OUTBOUND_PRIVACY,
             description=(
                 "Stop usage telemetry, CLI update checks, the Databricks SDK auth fallback, and "

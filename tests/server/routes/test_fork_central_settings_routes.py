@@ -525,7 +525,7 @@ def test_an_exception_names_the_version_a_host_needs_for_a_host_delivered_settin
 
 def test_an_exception_for_a_host_with_an_unknown_version_says_an_older_omnigent() -> None:
     client, _ = _client(
-        features={Feature.CREDENTIALS_FAIL_CLOSED},
+        features={Feature.AZURE_DEVOPS_SERVER},
         connections={"host-old": _Connection("Older", [])},
         store=_Store(),
     )
