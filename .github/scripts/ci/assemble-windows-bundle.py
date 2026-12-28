@@ -1,4 +1,4 @@
-"""Assemble the workflow's existing Windows wheel bundle from pinned templates."""
+"""Assemble the workflow's Windows wheel bundle."""
 
 from __future__ import annotations
 
@@ -9,11 +9,7 @@ import shutil
 import sys
 from pathlib import Path
 
-TEMPLATE_DIRECTORY = Path(__file__).with_name("templates") / "windows"
 BUNDLE_FILES = {
-    "scripts/install_windows_bundle.ps1": "install.ps1",
-    "scripts/uninstall_windows_bundle.ps1": "uninstall.ps1",
-    "scripts/windows_bundle_state.ps1": "windows_bundle_state.ps1",
     "scripts/windows_safe_pytest.ps1": "windows_safe_pytest.ps1",
 }
 
@@ -23,11 +19,6 @@ CONSTRAINTS_NAME = "constraints.txt"
 
 class BundleAssemblyError(RuntimeError):
     """The Windows release bundle could not be assembled faithfully."""
-
-
-def _windows_text(path: Path, *, encoding: str) -> bytes:
-    text = path.read_text(encoding=encoding)
-    return text.replace("\r\n", "\n").replace("\n", "\r\n").encode(encoding)
 
 
 def named_constraints(text: str) -> str:
@@ -52,7 +43,6 @@ def assemble_bundle(
     *,
     expected_version: str,
     source_sha: str,
-    template_directory: Path = TEMPLATE_DIRECTORY,
     constraints_file: Path | None = None,
 ) -> Path:
     if not expected_version or any(character in expected_version for character in "\r\n"):
@@ -78,21 +68,12 @@ def assemble_bundle(
     for source_name, destination_name in BUNDLE_FILES.items():
         shutil.copy2(repository_root / source_name, output_directory / destination_name)
 
-    (output_directory / "INSTALL.cmd").write_bytes(
-        _windows_text(template_directory / "INSTALL.cmd", encoding="ascii")
-    )
-    (output_directory / "UNINSTALL.cmd").write_bytes(
-        _windows_text(template_directory / "UNINSTALL.cmd", encoding="ascii")
-    )
-    readme = _windows_text(template_directory / "README.txt", encoding="utf-8")
-    (output_directory / "README.txt").write_bytes(readme)
-
     checksum_lines = [
         f"{hashlib.sha256(wheel.read_bytes()).hexdigest()}  {wheel.name}"
         for wheel in sorted(bundle_wheels.glob("*.whl"), key=lambda path: path.name)
     ]
     if constraints_file is not None:
-        # The installer pins dependencies to the lock with this file.
+        # An install from the bundle pins dependencies to the lock with this file.
         constraints_text = named_constraints(constraints_file.read_text(encoding="utf-8"))
         if not constraints_text.strip():
             raise BundleAssemblyError(f"Constraints file is empty: {constraints_file}")

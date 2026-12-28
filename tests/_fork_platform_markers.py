@@ -5178,7 +5178,7 @@ _SWEEP_KIRO_GATED = (
     "against psmux (windows_harness_gate)"
 )
 _SWEEP_POSIX_UNINSTALLER = (
-    "runs scripts/uninstall_oss.sh; Windows uninstalls with scripts/uninstall_windows_bundle.ps1"
+    "runs scripts/uninstall_oss.sh; Windows uninstalls with the setup program"
 )
 _SWEEP_REPRO_ENV = (
     "dev/repro_env runs in the Linux CI reproduction sandbox (killpg, waitid, AF_UNIX relays)"
