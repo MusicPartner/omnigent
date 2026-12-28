@@ -9,11 +9,12 @@ import pytest
 from packaging.version import Version
 
 from omnigent import harness_versions
-from omnigent.harness_install_spec import (
+from omnigent._fork.harness_version_sources import (
     NPM_REGISTRY,
-    HarnessInstallSpec,
     LatestVersionSource,
+    latest_source,
 )
+from omnigent.harness_install_spec import HarnessInstallSpec
 from omnigent.harness_versions import (
     STATUS_MISSING,
     STATUS_OK,
@@ -159,9 +160,9 @@ def test_install_spec_derives_npm_source_only_when_unpinned() -> None:
     unpinned = HarnessInstallSpec("Codex", "codex", "@openai/codex")
     pinned = HarnessInstallSpec("OpenCode", "opencode", "@opencode/cli@2.0.32")
     installer_only = HarnessInstallSpec("Claude", "claude", None)
-    assert unpinned.latest_source() == LatestVersionSource(NPM_REGISTRY, "@openai/codex")
-    assert pinned.latest_source() is None
-    assert installer_only.latest_source() is None
+    assert latest_source(unpinned) == LatestVersionSource(NPM_REGISTRY, "@openai/codex")
+    assert latest_source(pinned) is None
+    assert latest_source(installer_only) is None
 
 
 class _FakeLatestFetch:

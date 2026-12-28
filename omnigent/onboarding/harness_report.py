@@ -14,8 +14,13 @@ from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 
+from omnigent._fork.harness_version_sources import (
+    LatestVersionSource,
+    latest_source,
+    updatable_install_keys,
+)
 from omnigent.acp_builtin_agents import builtin_acp_harness
-from omnigent.harness_install_spec import HarnessInstallSpec, LatestVersionSource
+from omnigent.harness_install_spec import HarnessInstallSpec
 from omnigent.harness_versions import (
     LATEST_VERSION_MAX_WORKERS,
     STATUS_TOO_OLD,
@@ -178,8 +183,8 @@ def _probe_harness(key: str, spec: HarnessInstallSpec) -> _ProbedHarness:
         binary_present=binary_present,
         installed_version=installed,
         minimum_version=spec.min_version,
-        latest_source=spec.latest_source(),
-        updatable=spec.ui_updatable,
+        latest_source=latest_source(spec),
+        updatable=(builtin_acp_harness(key) or key) in updatable_install_keys(),
         cannot_start=cannot_start,
     )
 

@@ -108,7 +108,6 @@ export function ForkHarnessReadyStatus({
               {line && accountsEntry && line.accounts.length > 1 ? (
                 <>
                   {line.head} <MoreAccounts accounts={line.accounts} entry={accountsEntry} />
-                  {line.models}
                 </>
               ) : (
                 credential

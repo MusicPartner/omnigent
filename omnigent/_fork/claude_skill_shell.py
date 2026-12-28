@@ -401,7 +401,7 @@ register(
         _setup_hint,
         "6196f7ce55ffbb31",
         "say how to update where the host refuses a too old Claude Code",
-        # Above the hints of windows_harness_cli, acp_readiness and copilot_native_install.
+        # Above the hints of windows_harness_cli, acp_readiness and copilot_harness_install.
         layer=3,
     )
 )
