@@ -43,23 +43,6 @@ register(
 )
 
 
-def _runner_tunnel(original: Any, module: Any) -> Any:
-    from omnigent.runner import fork_primary_session_exit
-
-    return fork_primary_session_exit.wrap_serve_tunnel(original)
-
-
-register(
-    Patch(
-        "omnigent.runner.transports.ws_tunnel.serve",
-        "serve_tunnel",
-        _runner_tunnel,
-        "d34a69797249d8fc",
-        "drain a runner whose primary session was deleted instead of idling for an hour",
-    )
-)
-
-
 def _spec_resolve_error_detail(original: Any, module: Any) -> Any:
     from omnigent.runner import fork_missing_agent_log
 
