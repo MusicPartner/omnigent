@@ -285,16 +285,11 @@ async def test_a_terminal_whose_mode_is_not_confirmed_is_closed_before_any_messa
     terminals = Mock()
     terminals.get.side_effect = [terminal if running else None, terminal]
     registry = Mock(terminal_registry=terminals, close_terminal=AsyncMock())
-    launch = copilot_native_policy._refuse_without_hook(
-        AsyncMock(return_value=Mock(id="t1")), Mock(COPILOT_NATIVE_TERMINAL_ROLE="copilot")
-    )
-    session = copilot_native_launch.NativeLaunch({"labels": _chosen("assisted", "agent")})
-    token = copilot_native_launch.current_launch.set(session)
-    try:
-        with pytest.raises(OmnigentError) if not (running or confirmed) else nullcontext():
-            await launch(registry, SESSION, "copilot", "main", spec, resource_role="copilot")
-    finally:
-        copilot_native_launch.current_launch.reset(token)
+    launch = AsyncMock(return_value=Mock(id="t1"))
+    with pytest.raises(OmnigentError) if not (running or confirmed) else nullcontext():
+        await copilot_native_policy.launch_with_policies(
+            launch, registry, SESSION, spec, _chosen("assisted", "agent")
+        )
     # A terminal that already ran keeps what the person set in it.
     assert confirm.called is not running
     assert registry.close_terminal.called is not (running or confirmed)

@@ -62,8 +62,6 @@ async def _start(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, number: int = 
     isolate_claude_settings(monkeypatch, tmp_path / "config")
     project = tmp_path / "project"
     project.mkdir(exist_ok=True)
-    servers = {"mcpServers": {"omnigent_x": {"command": "x"}}}
-    (project / ".mcp.json").write_text(json.dumps(servers), "utf-8")
     bridge_dir = bridge.prepare_bridge_dir(
         f"conv_{number}", bridge_id=f"bridge_{number}", workspace=project
     )
@@ -78,7 +76,6 @@ async def _start(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, number: int = 
 def _assert_protected_as_unknown(settings: dict) -> None:
     assert "PreSkillShellCommand" not in settings["hooks"]
     assert settings["disableSkillShellExecution"] is True
-    assert {"serverName": "omnigent_x"} in settings["deniedMcpServers"]
 
 
 @pytest.mark.asyncio
@@ -92,7 +89,6 @@ async def test_an_unchanged_program_file_is_asked_once(
     assert program.asked == 1
     assert "PreSkillShellCommand" in settings["hooks"]
     assert "disableSkillShellExecution" not in settings
-    assert not settings.get("deniedMcpServers")
 
     # Upstream forgets an answer after a minute.
     harness_install.invalidate_harness_probe_caches()

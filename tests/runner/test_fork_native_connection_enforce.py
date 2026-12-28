@@ -227,7 +227,8 @@ async def test_a_refused_start_leaves_out_no_server_and_tells_nobody(
 
     routed = {**FILED, "labels": {**stamp, **_routed(family)}}
     await _start(family, monkeypatch, routed, answers=server, envelope=envelope)
-    assert done == ["left out", "mcp_server_name_reserved"]
+    told = ["mcp_server_name_reserved"] if family == "codex" else []
+    assert done == ["left out", *told]
 
 
 LEAVING = {

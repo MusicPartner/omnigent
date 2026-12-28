@@ -34,6 +34,14 @@ _FORK_OWNED_PYTHON = (
     "omnigent/**/*_windows_*.py",
     "omnigent/**/fork_*.py",
 )
+_FORK_OWNED_WEB = ("web/src/**/fork*", "web/src/**/Fork*", "web/src/**/*.fork.test.ts*")
+# Upstream's own files about forking a session.
+_UPSTREAM_WEB = (
+    "web/src/lib/forkHarness.*",
+    "web/src/lib/forkSources.ts",
+    "web/src/shell/ForkDialogContext.tsx",
+    "web/src/shell/ForkSessionDialog.*",
+)
 _BASE_FEATURE = "infrastructure"
 _FEATURE_IDS = {feature.id for feature in FEATURES}
 
@@ -81,8 +89,11 @@ def test_every_path_pattern_matches_a_file(feature: ForkFeature) -> None:
     assert stale == []
 
 
-def test_fork_owned_python_files_have_exactly_one_owner() -> None:
-    fork_files = [p for p in repo_files() if p.endswith(".py") and matches(_FORK_OWNED_PYTHON, p)]
+@pytest.mark.parametrize("patterns", [_FORK_OWNED_PYTHON, _FORK_OWNED_WEB], ids=["python", "web"])
+def test_fork_owned_files_have_exactly_one_owner(patterns: tuple[str, ...]) -> None:
+    fork_files = [
+        p for p in repo_files() if matches(patterns, p) and not matches(_UPSTREAM_WEB, p)
+    ]
     assert fork_files
     assert {p: owners(p) for p in fork_files if len(owners(p)) != 1} == {}
 

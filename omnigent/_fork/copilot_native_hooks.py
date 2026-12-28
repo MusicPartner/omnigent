@@ -65,6 +65,8 @@ _TOOL_EVENTS = {
     "postToolUseFailure": "PostToolUseFailure",
 }
 EVENTS = (*_TOOL_EVENTS, _PERMISSION, _PROMPT)
+# Sent at each start to see that the hooks answer; a call without a tool is denied.
+START_CHECK = {"toolName": ""}
 _OWN_PREFIX = f"{bridge._MCP_SERVER_NAME}-"
 _ALLOW = {"behavior": "allow"}
 # How long a checked call may take to its next step: Copilot's question, or our own tool.
@@ -313,7 +315,8 @@ class CopilotHooks:
                 return self._permission(payload, wait)
             return self._tool_event(_TOOL_EVENTS[event], payload, wait)
         except _NoVerdictError as exc:
-            _logger.warning("copilot hook %s has no verdict: %s", event, exc)
+            if payload != START_CHECK:
+                _logger.warning("copilot hook %s has no verdict: %s", event, exc)
             closed = native_policy_hook.fail_closed_hook_output(_TOOL_EVENTS[event], str(exc))
             return _copilot_shape(closed)
         except _EndedError as exc:

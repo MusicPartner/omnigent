@@ -48,8 +48,8 @@ _NOTE = (
 )
 
 
-def is_claude_since(command: str, version: str) -> bool:
-    """Whether *command* is Claude Code itself, in *version* or later."""
+def _is_current(command: str) -> bool:
+    """Whether *command* is Claude Code itself, in :data:`_FIRST_VERSION` or later."""
     from packaging.version import InvalidVersion, Version
 
     from omnigent._platform import resolve_cli_binary
@@ -60,7 +60,7 @@ def is_claude_since(command: str, version: str) -> bool:
         return False
     found = claude_version(binary)
     try:
-        return found is not None and Version(found) >= Version(version)
+        return found is not None and Version(found) >= Version(_FIRST_VERSION)
     except InvalidVersion:
         return False
 
@@ -120,7 +120,7 @@ def cover_skill_commands(bridge_dir: Path, command: str) -> None:
     # Registered together with the policy hooks, only for a session that has a server.
     if "PermissionRequest" not in settings.get("hooks", {}):
         return
-    if is_claude_since(command, _FIRST_VERSION):
+    if _is_current(command):
         hook = {
             "type": "command",
             "command": sys.executable,

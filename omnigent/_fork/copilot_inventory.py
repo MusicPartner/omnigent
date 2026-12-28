@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from omnigent._fork.patches import Patch, register
-from omnigent.acp_builtin_agents import builtin_acp_harness
+from omnigent.harness_entries import harness_entry
 from omnigent.inner.copilot_cli_agent import COPILOT_PRIVACY_ENV
 
 if TYPE_CHECKING:
@@ -46,9 +46,6 @@ _logger = logging.getLogger(__name__)
 _T = TypeVar("_T")
 
 COPILOT_FAMILY = "copilot"
-# Both ids name the family. The skills route canonicalizes ``acp:copilot-cli`` to
-# ``acp``, so the Settings page asks for skills under ``copilot``.
-COPILOT_INVENTORY_HARNESSES = frozenset({"copilot", "acp:copilot-cli"})
 # Each listing starts the CLI (about 1 s here). The plugin page may run two inside a 15 s budget.
 COPILOT_LISTING_TIMEOUT_S = 10.0
 # Copilot's own sources: shipped with the CLI, or tied to one workspace.
@@ -341,8 +338,8 @@ def _with_copilot_skills(
     @functools.wraps(original)
     def resolve_harness_skills(ctx: SkillSourceContext, harness: str | None) -> list[SkillSpec]:
         # A workspace request keeps upstream's list, which the New Chat menu shows.
-        family_id = builtin_acp_harness(harness) or harness
-        if family_id not in COPILOT_INVENTORY_HARNESSES or not _is_home_scope(ctx):
+        headless = harness_entry(harness) in (("copilot", "headless"), ("copilot", "acp"))
+        if not headless or not _is_home_scope(ctx):
             return original(ctx, harness)
         return _copilot_skills_for(ctx)
 
@@ -356,12 +353,11 @@ def _with_copilot_terminal_skills(
 
     @functools.wraps(original)
     def resolve_harness_skills(ctx: SkillSourceContext, harness: str | None) -> list[SkillSpec]:
-        from omnigent.harness_aliases import canonicalize_harness
         from omnigent.spec.parser import _discover_skills, skill_matches_names
         from omnigent.spec.repo_scope import repo_scope_dirs
 
         skills = original(ctx, harness)
-        if canonicalize_harness(harness) != "copilot-native" or ctx.skills_filter == "none":
+        if harness_entry(harness) != ("copilot", "terminal") or ctx.skills_filter == "none":
             return skills
         # Copilot stops at the repository root; above it, anyone on the PC may own the folder.
         folders = [
