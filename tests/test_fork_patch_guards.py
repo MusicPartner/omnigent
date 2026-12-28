@@ -671,12 +671,6 @@ def _count_calls(module_name: str, pattern: str) -> int:
 @pytest.mark.parametrize(
     ("module_name", "pattern", "expected", "proxy"),
     [
-        (
-            "omnigent.terminals.ws_common",
-            r'asyncio\.create_subprocess_exec\(\s*"tmux"',
-            0,
-            "asyncio",
-        ),
         ("omnigent.native.native_cost_popup", r"shlex\.join\(", 2, "shlex"),
         ("omnigent.inner.os_env", r"shutil\.which\(", 2, "shutil"),
         ("omnigent.inner.acp_executor", r"shlex\.\w+\(", 2, "shlex"),

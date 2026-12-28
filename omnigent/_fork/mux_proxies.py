@@ -31,6 +31,7 @@ MUX_PROXIED_MODULES: tuple[tuple[str, ProxiedLibrary], ...] = (
     (f"{_HARNESSES}.codex_native.process_registry", "subprocess"),
     ("omnigent.repl._tmux_pane", "subprocess"),
     ("omnigent.inner.terminal", "subprocess"),
+    ("omnigent.terminals.ws_common", "asyncio"),
 )
 
 

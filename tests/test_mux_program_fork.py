@@ -54,6 +54,7 @@ _PROXIED_SHAPES = {
 _PROXIED_ARGV_HEADS = {
     "omnigent.repl._tmux_pane": 6,
     "omnigent.inner.terminal": 1,
+    "omnigent.terminals.ws_common": 2,
     "omnigent.harnesses.codex_native.process_registry": 2,
     "omnigent.harnesses.copilot_native.bridge": 3,
     **{f"omnigent.harnesses.{name}_native.main": 1 for name in ("claude", "codex", "copilot")},

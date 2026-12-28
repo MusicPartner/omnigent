@@ -167,7 +167,6 @@ _LEAF_LIMITS = {
     "stores/artifact_store/local.py": 1,
     "stores/credential_store/secret_cipher.py": 1,
     "terminals/program_status.py": 2,
-    "terminals/ws_common.py": 1,
 }
 
 
