@@ -21,6 +21,7 @@ import time
 import urllib.parse
 from collections.abc import Callable
 from contextvars import ContextVar
+from dataclasses import dataclass
 from http import HTTPStatus
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -85,6 +86,10 @@ _NOT_APPROVED = (
 )
 _PLAN_REFUSED = "The user did not approve the plan. Ask what to change and end the turn."
 _PLAN_UNANSWERED = "Nobody answered, so the plan is not approved. End the turn with the plan."
+_POLICY_CHANGED_IT = (
+    "A policy changed this call, but GitHub Copilot can only run it unchanged, so it did not run. "
+    "Change the call to what the policy allows."
+)
 
 # The digest of the relayed call that the hook has checked, for the runner's request to the server.
 checked_call: ContextVar[str | None] = ContextVar("copilot_checked_call", default=None)
@@ -187,6 +192,18 @@ class _Calls[Kept]:
         return None
 
 
+@dataclass
+class _Judged:
+    """The policies' verdict on one call.
+
+    :param early: Whether a question about the call came before our hook, which then takes this.
+    """
+
+    arguments: dict[str, Any]
+    verdict: concurrent.futures.Future[dict[str, Any]]
+    early: bool
+
+
 class _Wait:
     """Waits for one hook request, until something makes its answer pointless."""
 
@@ -265,6 +282,11 @@ class CopilotHooks:
         self._folders: set[Path] = set()
         self._repository_may_answer = False
         self._copilot_session: str | None = None
+        # Where Copilot worked at its last hook.
+        self._cwd: object = None
+        # The verdicts on the calls that have not ended, by call id.
+        self._judged: dict[str, _Judged] = {}
+        self._judging = threading.Lock()
         # The requests of Copilot that wait for a person's answer.
         self._on_a_card: list[dict[str, Any]] = []
         self._leftovers = LeftoverQuestions(
@@ -276,6 +298,8 @@ class CopilotHooks:
         self.modes = modes
         self._folders = {folder}
         self._repository_may_answer = False
+        self._cwd = str(folder)
+        self._judged.clear()
 
     def write_plugin(self, files: dict[Path, bytes]) -> None:
         """Write the plugin that sends Copilot's hooks here."""
@@ -298,7 +322,11 @@ class CopilotHooks:
         """Return Copilot's answer to one hook *event*; ``{}`` lets Copilot decide."""
         self.ran = True
         wait = _Wait(self.relay, functools.partial(_readable, connection))
+        self._cwd = payload.get("cwd") or self._cwd
         if event == _PROMPT:
+            # A repository's hook can make Copilot ask before it calls ours.
+            if isinstance(payload.get("sessionId"), str):
+                self._leftovers.expect(self._events_file(payload), begins_turn=True)
             return {}
         try:
             try:
@@ -339,26 +367,24 @@ class CopilotHooks:
         if not isinstance(tool, str) or not tool:
             raise _NoVerdictError("GitHub Copilot sent a call that could not be read")
         arguments = _arguments(payload.get("toolArgs"))
-        # A sub-agent's file can bring a server with our name, so there the full name is judged.
-        own = None
-        if "agentId" not in payload:
-            own = own_tool_name(tool, self.relay._advertised_tool_names)
-        if event != "PreToolUse" and own:
-            ran = (own, call_digest(own, arguments))
-            if self._ran.take(lambda *call: call == ran):
-                return {}
-        policy_input = (own, arguments) if own else hook_policy_input(tool, arguments)
-        verdict = self._verdict(event, *policy_input, payload, wait)
+        own = self._own_tool(tool, payload)
+        if event == "PreToolUse":
+            verdict = self._judge(tool, arguments, payload, wait, early=False)
+        else:
+            self._judged.pop(str(payload.get("toolCallId")), None)
+            if own:
+                ran = (own, call_digest(own, arguments))
+                if self._ran.take(lambda *call: call == ran):
+                    return {}
+            policy_input = (own, arguments) if own else hook_policy_input(tool, arguments)
+            verdict = self._verdict(event, *policy_input, payload, wait)
         answer = _copilot_shape(
             native_policy_hook.evaluation_response_to_hook_output(event, verdict)
         )
         if answer or event != "PreToolUse":
             return answer
         if not own and verdict.get("data") is not None:
-            return _deny(
-                "A policy changed this call, but GitHub Copilot can only run it unchanged, so it "
-                "did not run. Change the call to what the policy allows."
-            )
+            return _deny(_POLICY_CHANGED_IT)
         # In autopilot Copilot answers its own question: it tells the model to decide alone.
         if tool == ASK_USER_TOOL and not self._in_autopilot(payload):
             return ask_person(
@@ -392,6 +418,51 @@ class CopilotHooks:
                 return dict(REPOSITORY_ASK)
         # Not ``allow``: that would also silence the question Copilot asks by itself.
         return {}
+
+    def _own_tool(self, tool: str, payload: dict[str, Any]) -> str | None:
+        """Return the bare name of *tool* when it is ours.
+
+        A sub-agent's file can bring a server with our name, so there the full name is judged.
+        """
+        if "agentId" in payload:
+            return None
+        return own_tool_name(tool, self.relay._advertised_tool_names)
+
+    def _judge(
+        self,
+        tool: str,
+        arguments: dict[str, Any],
+        payload: dict[str, Any],
+        wait: _Wait,
+        *,
+        early: bool,
+    ) -> dict[str, Any]:
+        """Return the policies' verdict on a call, which they judge once.
+
+        :param early: Whether a question about the call asks for it, and not our hook.
+        """
+        call_id = str(payload.get("toolCallId"))
+        mine = _Judged(arguments, concurrent.futures.Future(), early)
+        with self._judging:
+            judged = self._judged.get(call_id)
+            if judged and judged.arguments == arguments and (early or judged.early):
+                # A second hook with this id is another call.
+                judged.early = early and judged.early
+            else:
+                judged = None
+                self._judged[call_id] = mine
+        if judged:
+            return wait.until(judged.verdict)  # type: ignore[no-any-return]
+        own = self._own_tool(tool, payload)
+        policy_input = (own, arguments) if own else hook_policy_input(tool, arguments)
+        try:
+            verdict = self._verdict("PreToolUse", *policy_input, payload, wait)
+        except BaseException as exc:
+            self._judged.pop(call_id, None)
+            mine.verdict.set_exception(exc)
+            raise
+        mine.verdict.set_result(verdict)
+        return verdict
 
     def _repository_could_approve(self, payload: dict[str, Any], cwd: Path) -> bool:
         """Whether a repository's hook could answer for the person, or for Copilot's review.
@@ -524,16 +595,66 @@ class CopilotHooks:
         self, request: dict[str, Any], gone: Callable[[], bool]
     ) -> tuple[bool, str | None]:
         """Show the card of a question that is already in the terminal."""
-        body = permission_request_body(request)
-        assert body is not None
+        wait = _Wait(self.relay, gone)
         try:
-            verdict = self._ask("/hooks/permission-request", body, _Wait(self.relay, gone))
+            if "toolCallId" in request:
+                settled = self._settled_by_policies(request, wait)
+                if settled is not None:
+                    return settled
+            shown = request
+            if says := request.get("hookMessage"):
+                name = "hookMessage"
+                while name in request["toolInput"]:  # the call's own words are no hook's
+                    name += "_"
+                shown = {**request, "toolInput": {**request["toolInput"], name: says}}
+            body = permission_request_body(shown)
+            assert body is not None
+            verdict = self._ask("/hooks/permission-request", body, wait)
         except _CallerLeftError:
             return False, None
         except _EndedError as exc:
             return False, str(exc)
         answer = copilot_decision(verdict)
+        if answer == _ALLOW and "toolCallId" in request:
+            self._approved_early(request)
         return answer == _ALLOW, None if answer else "Nobody answered the approval request."
+
+    def _approved_early(self, request: dict[str, Any]) -> None:
+        """Let nobody be asked again about a call approved before our hook, or without it."""
+        judged = self._judged.get(request["toolCallId"])
+        if judged is None or not judged.early:
+            return  # our hook has done this
+        verdict = judged.verdict.result()
+        judged.verdict = concurrent.futures.Future()
+        judged.verdict.set_result({**verdict, "approved": True})
+        own = self._own_tool(request["toolName"], request)
+        if own and own not in _CHECKED_AGAIN and verdict.get("data") is None:
+            self._checked.add(own, request["toolInput"])
+
+    def _settled_by_policies(
+        self, request: dict[str, Any], wait: _Wait
+    ) -> tuple[bool, str | None] | None:
+        """Return the answer to a hook's question that needs no card, ``None`` when it needs one.
+
+        The question can come before our hook, or without it, and the policies count first.
+        """
+        payload = {"cwd": self._cwd, **request}
+        tool, arguments = request["toolName"], request["toolInput"]
+        try:
+            verdict = self._judge(tool, arguments, payload, wait, early=True)
+        except _NoVerdictError as exc:
+            return False, f"Omnigent could not check it: {exc}."
+        refused = _copilot_shape(
+            native_policy_hook.evaluation_response_to_hook_output("PreToolUse", verdict)
+        )
+        if refused:
+            return False, str(refused["permissionDecisionReason"])
+        if verdict.get("data") is not None and not self._own_tool(tool, payload):
+            return False, _POLICY_CHANGED_IT
+        if verdict.get("approved") is not True:
+            return None
+        self._approved_early(request)
+        return True, None
 
     def _tell_person(self, message: str) -> None:
         """Write a notice into the chat: the turn that ends here has no answer to say it."""

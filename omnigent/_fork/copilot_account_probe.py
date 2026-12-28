@@ -6,14 +6,13 @@ metadata, the Windows credential store's target names and environment presence f
 It starts no CLI and makes no network call. The one secret it resolves is a ``keychain:``
 token that ``omnigent setup`` stored, to see that it is there; the value is dropped.
 
-The row a session signs in with is marked as used: a token variable that reaches the
-runner, else the github.com login the CLI used last. No other row is marked.
+The row a session signs in with is marked as used: a token from omnigent's ``copilot:``
+settings, else a token variable that reaches the runner, else the github.com login the CLI
+used last, if no enterprise host is set. No other row is marked. The first one is a row of its
+own, which says how it is stored, never the reference or the token.
 
-Sessions without a terminal differ, and their account says so. A token from omnigent's
-``copilot:`` settings overrides both: it is a row of its own, which says how it is stored,
-never the reference or the token. With a model provider as the backend they use neither,
-and with an enterprise host not the github.com login: the marked row then says it is not
-used without a terminal.
+Sessions without a terminal use none of them with a model provider as the backend: the marked
+row then says it is not used without a terminal.
 
 A GitHub sign-in in ``apps.json`` or ``hosts.json`` is the one passthrough reads
 (:mod:`omnigent.runner.copilot_github_token`). A sign-in from the credential store or
@@ -265,53 +264,49 @@ def _setup_token(session_env: Mapping[str, str]) -> tuple[str, str | None] | Non
     return (source, read[0] if len(read) == 1 else None)
 
 
-def _not_without_a_terminal(row: dict[str, str]) -> dict[str, str]:
-    """*row*, saying beside its mark that sessions without a terminal don't take it."""
-    if _USED_BY_SESSIONS not in row["auth_type"].split(", "):
-        return row
-    return {**row, "auth_type": f"{row['auth_type']}, {_NOT_WITHOUT_TERMINAL}"}
+def _setup_row(session_env: Mapping[str, str], variable: str | None) -> dict[str, str] | None:
+    """The row of the token of omnigent's settings.
 
-
-def _without_a_terminal(
-    rows: list[dict[str, str]], session_env: Mapping[str, str], variable: str | None
-) -> list[dict[str, str]]:
-    """The GitHub *rows*, with what sessions without a terminal do differently.
-
-    :param variable: The token variable the marked row stands for, if one is set.
+    :param variable: The token variable with a row of its own, which can stand for that token.
     """
-    from omnigent.onboarding.copilot_auth import (
-        COPILOT_BACKEND_DATABRICKS,
-        COPILOT_BACKEND_PROVIDER,
-        COPILOT_HOST_ENV_VAR,
-        copilot_backend,
-        copilot_github_host,
-    )
-
-    try:
-        backend = copilot_backend()
-        github_host = session_env.get(COPILOT_HOST_ENV_VAR) or copilot_github_host()
-    except (OSError, ValueError, OmnigentError) as exc:
-        _logger.debug("Copilot settings not read: %s", type(exc).__name__)
-        return [_not_without_a_terminal(row) for row in rows]
-    if backend in (COPILOT_BACKEND_PROVIDER, COPILOT_BACKEND_DATABRICKS):
-        return [_not_without_a_terminal(row) for row in rows]
-    if github_host and _host_of(github_host) != "github.com":
-        rows = [
-            _not_without_a_terminal(row) if row["id"].startswith(_STORE_ID) else row
-            for row in rows
-        ]
     token = _setup_token(session_env)
     if token is None:
-        return rows
+        return None
     source, read = token
-    # The variable's own row already stands for this token.
     if read is not None and read == variable:
-        return rows
+        return None
     if source == _HAND_WRITTEN:
         label = "GitHub token set in omnigent's config file"
     else:
         label = "GitHub token stored by omnigent setup"
-    return [*rows, {"id": _SETUP_TOKEN_ID, "label": label, "auth_type": source}]
+    return {"id": _SETUP_TOKEN_ID, "label": label, "auth_type": source}
+
+
+def _on_github_com(session_env: Mapping[str, str]) -> bool:
+    """Whether sessions sign in to github.com, not to an enterprise host."""
+    from omnigent.onboarding.copilot_auth import COPILOT_HOST_ENV_VAR, copilot_github_host
+
+    try:
+        host = copilot_github_host() or session_env.get(COPILOT_HOST_ENV_VAR)
+    except (OSError, ValueError, OmnigentError) as exc:
+        _logger.debug("Copilot settings not read: %s", type(exc).__name__)
+        return True
+    return not host or _host_of(host) == "github.com"
+
+
+def _signs_in_without_a_terminal() -> bool:
+    """Whether sessions without a terminal use a GitHub sign-in, as far as anybody can tell."""
+    from omnigent.onboarding.copilot_auth import (
+        COPILOT_BACKEND_DATABRICKS,
+        COPILOT_BACKEND_PROVIDER,
+        copilot_backend,
+    )
+
+    try:
+        return copilot_backend() not in (COPILOT_BACKEND_PROVIDER, COPILOT_BACKEND_DATABRICKS)
+    except (OSError, ValueError, OmnigentError) as exc:
+        _logger.debug("Copilot settings not read: %s", type(exc).__name__)
+        return False
 
 
 def copilot_account(
@@ -354,30 +349,33 @@ def copilot_account(
 
     session_env = runner_env() if environ is None else environ
     variable = next((name for name in _TOKEN_ENV_VARS if session_env.get(name)), None)
-    # Without a token variable, the Copilot CLI signs in as the account it used last.
+    # The first sign-in that is there, in this order; see ``copilot_program_sign_in``.
+    used: dict[str, str] | None = None
+    # Without a token, the Copilot CLI signs in as the account it used last.
     last_used = (copilot_cli_login_user("github.com") or "").casefold()
     for login in sorted(_store_logins(lister), key=lambda name: name.casefold() != last_used):
-        auth_type = f"credential store, {_NOT_PASSTHROUGH}"
-        if variable is None and login.casefold() == last_used:
-            auth_type = f"{auth_type}, {_USED_BY_SESSIONS}"
-        rows.append(
-            {
-                "id": f"{_STORE_ID}{login}",
-                "label": f"GitHub account {_clip(login)}",
-                "auth_type": auth_type,
-            }
-        )
+        row = {
+            "id": f"{_STORE_ID}{login}",
+            "label": f"GitHub account {_clip(login)}",
+            "auth_type": f"credential store, {_NOT_PASSTHROUGH}",
+        }
+        rows.append(row)
+        if login.casefold() == last_used and _on_github_com(session_env):
+            used = row
     if variable is not None:
-        rows.append(
-            {
-                "id": f"github:env:{variable}",
-                "label": f"GitHub sign-in ({variable})",
-                "auth_type": f"environment, {_NOT_PASSTHROUGH}, {_USED_BY_SESSIONS}",
-            }
-        )
-
-    if without_terminal:
-        rows = _without_a_terminal(rows, session_env, variable)
+        used = {
+            "id": f"github:env:{variable}",
+            "label": f"GitHub sign-in ({variable})",
+            "auth_type": f"environment, {_NOT_PASSTHROUGH}",
+        }
+        rows.append(used)
+    if setup := _setup_row(session_env, variable):
+        used = setup
+        rows.append(used)
+    if used is not None:
+        used["auth_type"] += f", {_USED_BY_SESSIONS}"
+        if without_terminal and not _signs_in_without_a_terminal():
+            used["auth_type"] += f", {_NOT_WITHOUT_TERMINAL}"
 
     rows.extend(_byok_rows(_providers_path(env, home_dir)))
     endpoint = env.get("COPILOT_PROVIDER_BASE_URL")

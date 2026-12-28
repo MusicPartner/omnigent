@@ -20,19 +20,19 @@ from omnigent.policies.builtins.tool_allowlist import TOOL_GROUPS, allow_only_to
         ("files_and_shell", "bash read_bash write_bash stop_bash list_bash"),
         ("files_and_shell", "powershell read_powershell write_powershell"),
         ("files_and_shell", "stop_powershell list_powershell"),
-        ("files_and_shell", "view edit create apply_patch rg grep glob lsp"),
+        ("files_and_shell", "view edit create apply_patch rg grep glob lsp semantic_code_search"),
         ("web", "web_fetch web_search"),
         # The policies on writes and commands may not see what these do.
         (None, "str_replace_editor execution_subagent search_code_subagent"),
         # The effect of the others outlives or leaves the session.
         (None, "session_store_sql store_memory vote_memory read_memories context_board"),
         (None, "create_session send_session_message run_dynamic_workflow extensions_manage"),
-        (None, "manage_schedule image_generation lexical_code_search semantic_code_search"),
+        (None, "manage_schedule image_generation lexical_code_search dynamic_workflows_manage"),
     ],
 )
 def test_a_copilot_tool_is_in_its_own_group_only(group: str | None, tools: str) -> None:
     for tool in tools.split():
-        name, arguments = hook_policy_input(tool, {})
+        name, arguments = hook_policy_input(tool, {"query": "SELECT 1"})
         event = {"type": "tool_call", "data": {"name": name, "arguments": arguments}}
         allowing = [each for each in TOOL_GROUPS if allow_only_tools(groups=[each])(event) is None]
         assert allowing == ([group] if group else []), tool
@@ -66,6 +66,8 @@ def test_the_agent_group_gives_sql_only_the_sessions_own_database(
         ("sql", None),
         ("sql", '{"database": "session_store"}'),
         ("sql", ["session_store"]),
+        # What the policy hook makes of arguments it cannot read.
+        hook_policy_input("sql", '{"query": "SELECT 1", "database": "session_st'),
         ("sql", {"query": "SELECT 1", "database": None}),
         ("sql", {"query": "SELECT 1", "database": ["session"]}),
         ("sql", {"query": "SELECT 1", "database": "Session"}),

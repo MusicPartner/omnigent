@@ -81,11 +81,11 @@ def _read_base_file(original: Any, module: Any) -> Any:
 
 
 def _inline_text_file_data(original: Any, module: Any) -> Any:
-    from omnigent.windows_text import utf8_text_data_uri
+    from omnigent.windows_text import labelled_as_text, utf8_text_data_uri
 
     @functools.wraps(original)
     def inline_text_file_data(file_data: object) -> str:
-        return original(utf8_text_data_uri(file_data))
+        return original(utf8_text_data_uri(labelled_as_text(file_data)))
 
     return inline_text_file_data
 
@@ -247,7 +247,8 @@ register(
         "_inline_text_file_data",
         _inline_text_file_data,
         "16b4bc3452f57d07",
-        "read cp1252, UTF-16 and BOM-prefixed text attachments without U+FFFD",
+        "read cp1252, UTF-16 and BOM-prefixed text attachments without U+FFFD, and JSON, XML "
+        "and YAML ones as the text they are",
     )
 )
 register(

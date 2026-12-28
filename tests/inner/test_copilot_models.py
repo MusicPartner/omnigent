@@ -58,7 +58,7 @@ def _fake_sdk(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setitem(sys.modules, "copilot", module)
     monkeypatch.setattr(copilot_models, "_recent_failures", {})
     monkeypatch.setenv("OMNIGENT_DATA_DIR", str(tmp_path / "data"))
-    for var in ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"):
+    for var in ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "COPILOT_GH_HOST"):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setattr(copilot_models, "IS_WINDOWS", True)
     monkeypatch.setattr(copilot_auth, "gh_cli_github_token", lambda host=None: None)
@@ -203,17 +203,17 @@ async def test_a_slow_listing_is_answered_in_time_and_still_fills_the_catalog(
     _cleanup_host(host)
 
 
-async def test_the_cli_probe_gets_the_sign_in_variables_and_a_cache_key_of_the_token(
+async def test_the_cli_probe_has_a_cache_key_of_its_sign_in(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from omnigent.harnesses.copilot_native import main as copilot_native
     from omnigent.inner import acp_models
     from omnigent.inner.acp_executor import AcpAgentConfig
 
-    asked: list[tuple[tuple[str, ...], str | None]] = []
+    users: list[str] = []
 
-    async def cli_rows(_harness: str, config: AcpAgentConfig, *, user: str | None) -> None:
-        asked.append((config.env_passthrough, user))
+    async def cli_rows(_harness: str, _config: AcpAgentConfig, *, user: str | None) -> None:
+        users.append(str(user))
 
     monkeypatch.setattr(copilot_cli_login, "copilot_cli_login_user", lambda: "someone")
     monkeypatch.setattr(acp_models, "acp_model_rows", cli_rows)
@@ -221,10 +221,14 @@ async def test_the_cli_probe_gets_the_sign_in_variables_and_a_cache_key_of_the_t
     for token in ("gho_one", "gho_two"):
         monkeypatch.setenv("GH_TOKEN", token)
         await copilot_models._cli_model_listing()
+    for name, value in (
+        ("resolve_copilot_github_token", "gho_three"),
+        ("copilot_github_host", "github.example.com"),
+    ):
+        monkeypatch.setattr(copilot_auth, name, lambda value=value: value)
+        await copilot_models._cli_model_listing()
 
-    assert [names for names, _user in asked] == [("GH_TOKEN",), ("GH_TOKEN",)]
-    users = [str(user) for _names, user in asked]
-    assert users[0] != users[1]
+    assert len(set(users)) == 4
     assert not any("gho_" in user for user in users)
 
 
