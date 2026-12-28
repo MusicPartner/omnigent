@@ -489,6 +489,28 @@ def wrap_run_turn(
     return _run_turn
 
 
+def _with_known_target(params: _Params) -> _Params:
+    """Give the file of the CLI's own edit request, its ``fileName``, a name the executor reads.
+
+    The executor refuses a request with a target that it doesn't know, so no card would show.
+    The CLI writes the ``diff`` from that one file for a person to read: as ``change`` it still
+    reaches policies and the card, and a blank in the file's name makes no request unreadable.
+    """
+    request = params.get("toolCall") or {}
+    raw = request.get("rawInput")
+    if not isinstance(raw, dict) or "paths" in raw or "change" in raw:
+        return params
+    file = raw.get("fileName")
+    if not isinstance(file, str) or not file:
+        return params
+    known = {
+        "change" if name == "diff" else name: value
+        for name, value in raw.items()
+        if name != "fileName"
+    }
+    return {**params, "toolCall": {**request, "rawInput": {**known, "paths": [file]}}}
+
+
 def _copilot_call(
     executor: Any, params: _Params, *, titled_by_hook: bool = False
 ) -> ToolCallEvent | None:
@@ -498,6 +520,7 @@ def _copilot_call(
     (search, fetch, MCP), which the protocol does not name: the hook's title does. Without it
     policies see the kind, and a person decides whatever the permission mode.
     """
+    params = _with_known_target(params)
     request = params.get("toolCall") or {}
     kind = request.get("kind")
     title = request.get("title")

@@ -500,6 +500,32 @@ async def test_a_bare_patch_text_reaches_policies_with_its_targets() -> None:
     assert calls[0][0] == "sys_os_edit" and calls[0][1]["paths"] == ["src/a.py"]
 
 
+@pytest.mark.parametrize("person", [True, False])
+@pytest.mark.parametrize("file", ["src/a.py", "src/my notes.txt"])
+async def test_copilots_own_edit_request_gets_a_card(file: str, person: bool) -> None:
+    """Without our hook the CLI asks by itself, and names the file ``fileName``."""
+    ex, calls = _executor("POLICY_ACTION_ALLOW", None, ask=person, mode="manual")
+    call = {"toolCallId": "t1", "title": "Create a file", "kind": "edit"}
+    ex._cache_tool_announcement({**call, "rawInput": {"path": file, "file_text": "x\n"}}, "")
+    text = f"\ndiff --git a/{file} b/{file}\n--- /dev/null\n+++ b/{file}\n@@ -0,0 +1,1 @@\n+x\n"
+    raw = {"fileName": file, "diff": text, "intention": "Create a file"}
+    allowed, _ = await ex._decide_permission(
+        {"toolCall": {**call, "rawInput": raw}, "options": _CHOICES}
+    )
+    assert allowed is person
+    [(name, arguments)] = calls
+    assert name == "sys_os_edit" and arguments["paths"] == [file]
+    assert text in arguments.values()
+
+
+@pytest.mark.parametrize("name", ["", None, ["a"]])
+async def test_an_edit_request_without_a_readable_file_name_is_refused(name: object) -> None:
+    ex, calls = _executor("POLICY_ACTION_ALLOW", None, ask=True, mode="manual")
+    call = {"title": "Edit", "kind": "edit", "rawInput": {"fileName": name, "path": "a"}}
+    assert await ex._decide_permission({"toolCall": call}) == (False, None)
+    assert calls == []
+
+
 _BYPASS = "bypassPermissions"
 _UNREADABLE = ("POLICY_ACTION_NEW", "", None, "error")
 _CHOICES = [
