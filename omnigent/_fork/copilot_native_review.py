@@ -2,7 +2,8 @@
 
 In the assisted mode Copilot's own review comes after the ``permissionRequest`` hook, and what it
 does not clear becomes a question in the terminal. In every mode a tool that only reads asks there
-for a path outside the workspace, and a finished plan asks there too. All of them get a web card;
+for a path outside the workspace, a finished plan asks there too, and so does a call for which a
+hook answers ``ask``, ours included. All of them get a web card;
 its answer is a key press, as for the other terminals that ask only on their screen.
 
 The agent writes part of that screen: a file, a command, a path, a plan. So the screen never
@@ -21,6 +22,8 @@ asks, so a refusal is passed on first, and no approved call begins only to be st
 from __future__ import annotations
 
 import contextlib
+import functools
+import json
 import logging
 import math
 import re
@@ -86,7 +89,16 @@ _PAGES = ("NPage",) * 5
 _PLAN_MENU = "Acceptplanandcontinuein"
 _ACCEPT_PLAN = re.compile(rf"1\.{_PLAN_MENU}Interactive")
 # The questions whose first row is "Yes". The others, as those of extensions, are only refused.
-_APPROVABLE = frozenset({"commands", "write", "mcp", "path", "url"})
+_APPROVABLE = frozenset({"commands", "write", "mcp", "path", "url", "hook"})
+# A hook's question as a screen without blanks shows it: its title, what it asks and the marked
+# row. The borders of its box are as wide as the terminal.
+_HOOK_TITLE = re.compile("Hookpermissionrequest─+")
+_HOOK_ASKS, _HOOK_YES = "Doyouwanttoallowthistoolcall?", "❯1.Yes"
+_EDGES = re.compile("(?<=[╭╰])─+(?=[╮╯])")
+# What says that it goes on below, with ``↑`` when it does above too, and that it was paged to
+# its end.
+_MORE_BELOW = re.compile(r"(↑\d+above·)?↓\d+morelines?below·pgdn/spacetoviewbeforeapproving$")
+_AT_THE_END = re.compile(r"↑\d+lines?above·pguptoscrollup$")
 # Copilot shows the questions of tools first, then these; those of one kind in the log's order.
 _SHOWN_LATER = {"hook": 1, "path": 2, "url": 3}
 _NOT_PASSED_ON = "You approved it, but the answer could not be passed on to its terminal."
@@ -181,9 +193,9 @@ def _no_other_call_can_ask(
             asked.add(call_id)
             answer = answers.get(data["requestId"])
             # An open question has its card. A file asks for its path first, then for itself,
-            # without a hook in between. Only a command that was approved after its last hook
-            # asks nothing more.
-            if answer is None or _runs_a_command(others[call_id], data, answer):
+            # without a hook in between. Only a command, or a call approved on a hook's question,
+            # that was approved after its last hook asks nothing more.
+            if answer is None or _asks_no_more(others[call_id], data, answer):
                 harmless.add(call_id)
             else:
                 last_step[call_id] = max(last_step[call_id], _written_at(answer))
@@ -193,10 +205,16 @@ def _no_other_call_can_ask(
     )
 
 
-def _runs_a_command(call: _Call, question: dict[str, Any], answer: dict[str, Any]) -> bool:
+def _asks_no_more(call: _Call, question: dict[str, Any], answer: dict[str, Any]) -> bool:
+    """Whether *call* was approved after its last hook and Copilot asks nothing more for it.
+
+    A command then only runs. After a hook's question Copilot 1.0.129 asks no other one for the
+    call, and it runs no call of an answer before each question of that answer has its own
+    answer: waiting for this one to end would hold the next approval for good.
+    """
+    kind = (question.get("promptRequest") or {}).get("kind")
     return (
-        call.tool in _COMMAND_TOOLS
-        and (question.get("promptRequest") or {}).get("kind") == "commands"
+        (kind == "hook" or (kind == "commands" and call.tool in _COMMAND_TOOLS))
         and _result(answer) == "approved"
         and 0 < call.answered_at < _written_at(answer)
     )
@@ -298,6 +316,10 @@ def _described(question: dict[str, Any]) -> dict[str, Any]:
     """Return *question* as the ``permissionRequest`` hook would send it."""
     request = question["permissionRequest"]
     kind = str(request.get("kind"))
+    if _kind(question) == "hook":
+        arguments = request.get("toolArgs")
+        given = arguments if isinstance(arguments, dict) else {"input": arguments}
+        return {"toolName": str(request.get("toolName")), "toolInput": given}
     if command := request.get("fullCommandText"):
         return {"toolName": request.get("shellType") or kind, "toolInput": {"command": command}}
     if kind == "read" and _kind(question) == "path":
@@ -325,10 +347,89 @@ def _shown_as(question: dict[str, Any]) -> str:
         # Copilot's second row. The arguments above it can fill the screen.
         tool = prompt.get("toolTitle") or prompt.get("toolName")
         return f'tool "{tool}" from "{prompt.get("serverName")}"'
+    if prompt.get("kind") == "hook":
+        # What the box of Copilot 1.0.129 holds, without the blanks of its indented JSON.
+        arguments = request.get("toolArgs")
+        if not isinstance(arguments, str):
+            arguments = json.dumps(arguments, ensure_ascii=False, separators=(",", ":"))
+        return f"Tool:{request.get('toolName')}Args:{arguments}"
     if command := request.get("fullCommandText"):
         return str(command)
     path = str(request.get("fileName") or request.get("path") or "")
     return str(request.get("toolName") or request.get("url") or Path(path).name or path)
+
+
+_Look = Callable[[str, bool], bool]
+
+
+def _shows(question: dict[str, Any]) -> tuple[_Look, _Look]:
+    """Return two looks at a screen without its blanks, for the call of *question*.
+
+    The first tells of a screen whose question goes on below whether the start of the call counts
+    as seen, before the screen is paged. The second tells whether "Yes" may go to the screen.
+    Each is told whether the start was seen.
+    """
+    call = _compact(_shown_as(question))
+    if _kind(question) == "hook":
+        says = _compact(str(question["permissionRequest"].get("hookMessage") or ""))
+        body = _EDGES.sub("", f"{says}╭╮{call}╰╯")
+        box = _EDGES.sub("", f"╭╮{call}╰╯")
+        head = _EDGES.sub("", f"{says}╭╮{call[:_NEEDLE_CHARS]}")
+        return (
+            functools.partial(_starts_hooked, body, len(head)),
+            functools.partial(_shows_hooked, body, len(box)),
+        )
+    needles = call[:_NEEDLE_CHARS], call[-_NEEDLE_CHARS:]
+
+    def named(text: str, _paged: bool) -> bool:
+        return any(needle in text for needle in needles)
+
+    return named, lambda text, paged: paged or named(text, paged)
+
+
+def _hook_view(text: str) -> str | None:
+    """Return what *text* shows between the title of a hook's question and what it asks."""
+    above, asks, below = text.rpartition(_HOOK_ASKS)
+    parts = _HOOK_TITLE.split(above)
+    # One marked "Yes", right under it: a question that is only drawn has its rows before those.
+    if not (asks and len(parts) > 1 and below.startswith(_HOOK_YES)):
+        return None
+    return _EDGES.sub("", parts[-1]) if below.count(_HOOK_YES) == 1 else None
+
+
+def _starts_hooked(body: str, least: int, text: str, paged: bool) -> bool:
+    """Whether a screen that goes on below shows *body* from its start, far enough into the call.
+
+    A middle page of a very long one keeps what an earlier screen showed.
+    """
+    view = _hook_view(text)
+    note = _MORE_BELOW.search(view) if view else None
+    if view is None or note is None:
+        return False
+    if note[1]:
+        return paged
+    return note.start() >= least and body.startswith(view[: note.start()])
+
+
+def _shows_hooked(body: str, box: int, text: str, paged: bool) -> bool:
+    """Whether "Yes" may go to *text*, a hook's question on the call that ends *body*.
+
+    That every question open in Copilot's log was approved, the log guarantees, and the key is
+    pressed only then. The screen adds a look for one that the log does not have yet: the hook's
+    words and the box, compared as a whole, or after paging from their start and at their end.
+    It cannot tell what paging skipped, nor a text that is drawn exactly like this question.
+
+    :param box: How many characters of *body* are the box with the call.
+    """
+    view = _hook_view(text)
+    if view is None:
+        return False
+    note = _AT_THE_END.search(view)
+    if note is None:
+        return view == body
+    view = view[: note.start()]
+    # The start was seen before the paging, or all of the box is here.
+    return body.endswith(view) and (len(view) > box or (paged and len(view) >= _NEEDLE_CHARS))
 
 
 def _approvable(question: dict[str, Any]) -> bool:
@@ -598,6 +699,7 @@ class LeftoverQuestions:
         why = self._press_first_row(
             _marks_yes,
             _shown_as(question),
+            _shows(question),
             may_go,
             unchanged,
             lambda: log.have_ended([front]),
@@ -629,6 +731,7 @@ class LeftoverQuestions:
         why = self._press_first_row(
             lambda pane: _ACCEPT_PLAN.match(_compact(pane.rpartition("❯")[2])) is not None,
             "",
+            (lambda _text, _paged: True, lambda _text, _paged: True),
             lambda: self._no_other_can_ask(log, plan.call_id),
             lambda: not ended() and not log.open,
             ended,
@@ -659,6 +762,7 @@ class LeftoverQuestions:
         self,
         marked: Callable[[str], bool],
         subject: str,
+        looks: tuple[_Look, _Look],
         may_go: Callable[[], bool],
         unchanged: Callable[[], bool],
         done: Callable[[], bool],
@@ -666,13 +770,14 @@ class LeftoverQuestions:
         """Press ``1`` if Copilot marks the right row in the question on *subject*.
 
         :param marked: Whether that row is the marked one on a screen.
+        :param looks: What a screen shows of the call of *subject*; see :func:`_shows`.
         :param may_go: Whether no other call can ask before the key arrives.
         :param unchanged: Whether the log still shows what was approved, and nothing else.
         :param done: Whether the log shows an answer to the question.
         :returns: Why the answer did not arrive, ``None`` when it did.
         """
         bridge_dir = self._relay._bridge_dir
-        start, end = _compact(subject)[:_NEEDLE_CHARS], _compact(subject)[-_NEEDLE_CHARS:]
+        starts, shows = looks
 
         def shown() -> str | None:
             """Return the screen while it shows this question."""
@@ -681,15 +786,17 @@ class LeftoverQuestions:
 
         def readable() -> bool:
             text = shown()
-            return text is not None and (start in text or end in text or self._paged == subject)
+            # A paged screen may show any part, and a resize would jump back to the start.
+            if text is None or self._paged == subject:
+                return text is not None
+            return starts(text, False) or shows(text, False)
 
         with _room_to_read(bridge_dir, readable):
             text = shown()
-            named = text is not None and (start in text or end in text)
             if text and _MORE_TO_VIEW.search(text):
-                self._paged = subject if named else ""
+                self._paged = subject if starts(text, self._paged == subject) else ""
                 bridge.send_copilot_pane_keys(bridge_dir, *_PAGES)
-            elif named or (text and self._paged == subject):
+            elif text and shows(text, self._paged == subject):
                 # First the hold, then the look: an earlier hook's answer is in the record.
                 with contextlib.suppress(OSError), _no_hook_answers(bridge_dir):
                     if not may_go():
