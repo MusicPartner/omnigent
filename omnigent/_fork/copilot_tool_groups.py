@@ -70,8 +70,15 @@ for _attr, _tools in (
     )
 
 
-def _own_database_only(original: Callable[..., Any], _module: ModuleType) -> Callable[..., Any]:
-    """Leave ``sql`` on another database than the session's own to the tools listed by name."""
+def _own_database_only(original: Callable[..., Any], module: ModuleType) -> Callable[..., Any]:
+    """Leave to the tools listed by name every ``sql`` but Copilot's on the session's database."""
+    agents_own = f"{module._OMNIGENT_PREFIX}sql"
+
+    def listed_only(data: dict[str, Any]) -> bool:
+        if data.get("name") != "sql":
+            return data.get("name") == agents_own
+        args = data.get("arguments")
+        return not isinstance(args, dict) or args.get("database", "session") != "session"
 
     @functools.wraps(original)
     def allow_only_tools(**options: Any) -> Any:
@@ -80,10 +87,8 @@ def _own_database_only(original: Callable[..., Any], _module: ModuleType) -> Cal
 
         def evaluate(event: Any) -> Any:
             data = event.get("data")
-            if isinstance(data, dict) and data.get("name") == "sql":
-                args = data.get("arguments")
-                if isinstance(args, dict) and args.get("database", "session") != "session":
-                    return decide_by_name(event)
+            if isinstance(data, dict) and listed_only(data):
+                return decide_by_name(event)
             return decide(event)
 
         return evaluate

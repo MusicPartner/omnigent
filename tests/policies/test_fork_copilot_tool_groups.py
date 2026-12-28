@@ -54,3 +54,31 @@ def test_the_agent_group_gives_sql_only_the_sessions_own_database(
     name, arguments = hook_policy_input("sql", {"query": "SELECT 1", "database": database})
     event = {"type": "tool_call", "data": {"name": name, "arguments": arguments}}
     assert (allow_only_tools(**options)(event) is None) is allowed
+
+
+@pytest.mark.parametrize(
+    ("name", "arguments"),
+    [
+        # An agent's own tool, not Copilot's.
+        ("mcp__omnigent__sql", {"query": "SELECT 1"}),
+        ("mcp__omnigent__sql", {"query": "SELECT 1", "database": "session_store"}),
+        # Nothing here says that the call stays in the session's own database.
+        ("sql", None),
+        ("sql", '{"database": "session_store"}'),
+        ("sql", ["session_store"]),
+        ("sql", {"query": "SELECT 1", "database": None}),
+        ("sql", {"query": "SELECT 1", "database": ["session"]}),
+        ("sql", {"query": "SELECT 1", "database": "Session"}),
+    ],
+)
+def test_only_the_tools_list_allows_a_sql_call_that_is_not_plainly_the_sessions_own(
+    name: str, arguments: object
+) -> None:
+    event = {"type": "tool_call", "data": {"name": name, "arguments": arguments}}
+    assert allow_only_tools(groups=list(TOOL_GROUPS))(event) is not None
+    assert allow_only_tools(groups=["agent"], tools=[name])(event) is None
+
+
+def test_sql_without_a_database_is_the_sessions_own() -> None:
+    event = {"type": "tool_call", "data": {"name": "sql", "arguments": {"query": "SELECT 1"}}}
+    assert allow_only_tools(groups=["agent"])(event) is None
