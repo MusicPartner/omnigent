@@ -128,10 +128,17 @@ def _agents_automation(original: Any, _module: Any) -> Any:
         conversation_id: str | None = None,
         **options: Any,
     ) -> str:
-        if tool_name == "sys_scheduled_task_create" and server_client and conversation_id:
-            from omnigent._fork.project_connection_enforce import refused_default_project
+        writes = tool_name in ("sys_scheduled_task_create", "sys_scheduled_task_update")
+        if writes and server_client and conversation_id:
+            from omnigent._fork.project_connection_enforce import refused_automation
 
-            refusal = await refused_default_project(arguments, conversation_id, server_client)
+            refusal = await refused_automation(
+                tool_name,
+                arguments,
+                conversation_id,
+                server_client,
+                guarded=bool(options.get("guarded_task_change")),
+            )
             if refusal is not None:
                 return json.dumps({"error": f"{tool_name}: {refusal}"})
         return await original(

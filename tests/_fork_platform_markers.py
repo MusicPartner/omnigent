@@ -2234,6 +2234,33 @@ def _base_nodeid(request: pytest.FixtureRequest) -> str:
     return request.node.nodeid.replace("\\", "/").split("[", 1)[0]
 
 
+# Upstream tests that pin every server call of an automation tool. The fork first asks whether
+# the session's project requires a connection (tests/test_fork_project_connection_create.py).
+_AUTOMATION_CALL_TESTS = frozenset(
+    f"tests/runner/test_scheduled_task_tool_dispatch.py::{name}"
+    for name in (
+        "test_create_posts_payload",
+        "test_project_name_is_sent_as_the_resolved_project_id",
+        "test_update_patches_by_id",
+    )
+)
+
+
+@pytest.fixture(autouse=True)
+def _no_connection_question_in_upstream_automation_tests(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Answer as a server without project connections, without the call that asks it."""
+    if _base_nodeid(request) not in _AUTOMATION_CALL_TESTS:
+        return
+    from omnigent._fork import project_connection_enforce
+
+    async def no_connections(_server_client: object) -> bool:
+        return False
+
+    monkeypatch.setattr(project_connection_enforce, "server_may_have_connections", no_connections)
+
+
 _CODEX_EXECUTOR = "tests/inner/test_codex_executor.py::"
 _CODEX_HOME_STAGING = f"{_CODEX_EXECUTOR}TestCodexAppServerSessionHomeStaging::"
 

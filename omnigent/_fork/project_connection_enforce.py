@@ -35,11 +35,15 @@ import httpx
 from omnigent._fork.project_connection_launch import is_routed, server_enabled
 from omnigent._fork.project_connection_runner import server_may_have_connections
 from omnigent._fork.project_connections_topic import rule_of_turn
-from omnigent.entities.scheduled_task import create_uses_default_automation_project
+from omnigent.entities.scheduled_task import (
+    DEFAULT_AUTOMATION_PROJECT_NAME,
+    create_uses_default_automation_project,
+)
 from omnigent.gateway_models import FAMILY_LABELS
 from omnigent.project_connections import (
     ENFORCED_FAMILIES_LABEL_KEY,
     ENFORCED_FAMILIES_UNREAD,
+    ProjectConnection,
     ProjectConnectionError,
     agent_login_refused,
     connection_owner,
@@ -221,59 +225,126 @@ async def read_enforced_families(
         return ENFORCED_FAMILIES_UNREAD
 
 
-async def refused_default_project(
-    arguments: str, session_id: str, server_client: httpx.AsyncClient
+async def refused_automation(
+    tool_name: str,
+    arguments: str,
+    session_id: str,
+    server_client: httpx.AsyncClient,
+    *,
+    guarded: bool,
 ) -> str | None:
-    """Why an automation of *session_id* may not go to the default project or to none, if so.
+    """Why the automation that an agent's create or update would leave is refused, if so.
 
-    Its runs would use the host's own login, where the session's project requires a connection.
-    A project that the agent names is on the approval card, so that choice stays a person's.
+    Where the project of *session_id* requires a connection for the automation's harness, its
+    runs stay on that one: in this project, or in one that requires the same connection.
 
-    :param arguments: The arguments of the agent's ``sys_scheduled_task_create`` call.
+    :param guarded: Whether the call changes an automation without a person's approval, so it
+        may leave out what a person would review.
     """
-    from omnigent.policies.builtins.safety import scheduled_task_review_error
-
-    try:
-        args = json.loads(arguments)
-    except ValueError:
-        return None  # the tool itself reports it
-    if not isinstance(args, dict):
-        return None
-    # ``project_id: null`` asks for no project, which leaves the connection just the same.
-    named = {key: value for key, value in args.items() if key != "project_id" or value is not None}
-    if not create_uses_default_automation_project(named):
-        return None
-    if scheduled_task_review_error(args, action="create"):
-        return None  # the tool itself reports it, and asks the server nothing
-    if not await server_may_have_connections(server_client):
+    args = _automation_arguments(tool_name, arguments, guarded)
+    if args is None or not await server_may_have_connections(server_client):
         return None
     try:
-        session = await _read(server_client, "sessions", session_id, "?include_items=false")
-        project_id, config = await _filed_project(server_client, session)
-        enforced = [f for f, found in connections_from_config(config).items() if found.enforce]
-        harness = await _agent_harness(server_client, args.get("agent_id")) if enforced else None
-    except _NotFound:
-        return None
+        try:
+            own_project, required = await _required_connections(
+                server_client, {"parent_session_id": session_id}
+            )
+            if not required:
+                return None
+            task: dict[str, Any] = {}
+            if task_id := args.get("scheduled_task_id"):
+                task = await _read(server_client, "scheduled-tasks", task_id)
+        except _NotFound:
+            return None
+        harness = await _agent_harness(server_client, args.get("agent_id") or task.get("agent_id"))
+        # An agent whose connection cannot be told here needs all of them.
+        if harness is not None and not takes_no_connection(harness):
+            family = harness_family(harness)
+            required = {name: found for name, found in required.items() if name == family}
+        for place in await _places_of_runs(server_client, args, task) if required else ():
+            try:
+                project_id, found = await _required_connections(server_client, place)
+            except _NotFound:
+                project_id, found = None, {}
+            if project_id != own_project and not required.items() <= found.items():
+                return (
+                    "nothing was scheduled, because this session's project requires a model "
+                    f'connection. Try again with project_id "{own_project}".'
+                )
     except (httpx.HTTPError, ValueError, ProjectConnectionError) as exc:
-        _logger.info("could not read the session's project: %s", type(exc).__name__)
+        _logger.info("could not check an agent's automation: %s", type(exc).__name__)
         return (
             "nothing was scheduled, because Omnigent could not check whether this session's "
             "project requires a model connection. Try again."
         )
-    # The project also refuses, or serves, an agent whose connection is unknown here.
-    unknown = harness is None or takes_no_connection(harness)
-    if not enforced or not (unknown or harness_family(harness) in enforced):
+    return None
+
+
+def _automation_arguments(tool_name: str, arguments: str, guarded: bool) -> dict[str, Any] | None:
+    """The call's arguments; ``None`` for a call that the tool itself reports as wrong."""
+    from omnigent.policies.builtins.safety import scheduled_task_review_error
+    from omnigent.tools.builtins.scheduled_tasks import canonical_scheduled_task_id
+
+    try:
+        args = json.loads(arguments)
+    except ValueError:
         return None
-    return (
-        "nothing was scheduled, because this session's project requires a model connection. "
-        f'Try again with project_id "{project_id}".'
-    )
+    if not isinstance(args, dict):
+        return None
+    creates = tool_name == "sys_scheduled_task_create"
+    if scheduled_task_review_error(
+        args,
+        action="create" if creates else "update",
+        require_complete=creates or not guarded,
+    ):
+        return None
+    if "project_name" in args and (
+        "project_id" in args or not isinstance(args["project_name"], str)
+    ):
+        return None
+    if creates:
+        args.pop("scheduled_task_id", None)
+        if create_uses_default_automation_project(args):
+            args["project_name"] = DEFAULT_AUTOMATION_PROJECT_NAME
+        return args
+    task_id = canonical_scheduled_task_id(args.get("scheduled_task_id"))
+    return {**args, "scheduled_task_id": task_id} if task_id else None
+
+
+async def _places_of_runs(
+    server_client: httpx.AsyncClient, args: Mapping[str, Any], task: Mapping[str, Any]
+) -> list[dict[str, Any]]:
+    """Where the automation runs after *args* change *task*, as sessions would be filed.
+
+    A continued session counts beside the project, which takes the runs once it is deleted.
+    """
+    from omnigent.runner.session_projects import _find_project
+
+    result = {**task, **args}
+    project_id = result.get("project_id")
+    if "project_name" in args:
+        project = await _find_project(server_client, args["project_name"].strip())
+        project_id = project["id"] if project else None  # the tool would create it
+    places = [{"project_id": project_id}]
+    mode = args.get("session_mode") or task.get("session_mode")
+    if mode == "continue" and result.get("session_id"):
+        places.append({"parent_session_id": result["session_id"]})
+    return places
+
+
+async def _required_connections(
+    server_client: httpx.AsyncClient, session: Mapping[str, Any]
+) -> tuple[str | None, dict[str, ProjectConnection]]:
+    """The project of *session*, and the connections it requires by family."""
+    project_id, config = await _filed_project(server_client, session)
+    connections = connections_from_config(config).items()
+    return project_id, {family: found for family, found in connections if found.enforce}
 
 
 async def _agent_harness(server_client: httpx.AsyncClient, agent_id: object) -> str | None:
     """The harness of an agent; ``None`` for one that belongs to a session."""
     try:
-        return (await _read(server_client, "agents", str(agent_id))).get("harness")
+        return (await _read(server_client, "agents", agent_id)).get("harness")
     except _NotFound:
         return None
 
@@ -283,10 +354,10 @@ class _NotFound(ValueError):
 
 
 async def _read(
-    server_client: httpx.AsyncClient, kind: str, item_id: str, query: str = ""
+    server_client: httpx.AsyncClient, kind: str, item_id: object, query: str = ""
 ) -> dict[str, Any]:
     """One object of the server, e.g. of *kind* ``"projects"``."""
-    path = f"/v1/{kind}/{urllib.parse.quote(item_id, safe='')}{query}"
+    path = f"/v1/{kind}/{urllib.parse.quote(str(item_id), safe='')}{query}"
 
     async def get() -> httpx.Response:
         return await wait_out_rate_limits(
