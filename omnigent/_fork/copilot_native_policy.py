@@ -21,8 +21,6 @@ if TYPE_CHECKING:
     from omnigent._fork.copilot_native_modes import Modes
     from omnigent.inner.datamodel import TerminalEnvSpec
 
-# Copilot drops a hook that calls this machine over plain HTTP, and runs the call, without it.
-_ALLOW_LOCAL_HOOKS = "COPILOT_HOOK_ALLOW_LOCALHOST"
 # Copilot joins short options ("-sC x"). Those named here take the rest as their value, so the
 # "C" of "-nCat" belongs to a name; an unknown letter counts as one without a value.
 _JOINED = r"-[^-=inprCw]*"
@@ -157,7 +155,7 @@ def _with_working_hooks(
     from omnigent._fork.copilot_native_modes import with_modes
     from omnigent._fork.copilot_native_queue import queue_env
     from omnigent.harnesses.copilot_native import bridge
-    from omnigent.inner.copilot_hook_switch import hook_switch_file
+    from omnigent.inner.copilot_hook_switch import ALLOW_LOOPBACK_HOOKS_ENV, hook_switch_file
     from omnigent.inner.datamodel import OSEnvSpec
 
     # The launch of native Copilot always sets these.
@@ -189,8 +187,8 @@ def _with_working_hooks(
         spec,
         # A resumed session would otherwise open in the folder it was last in, unchecked.
         args=[*spec.args, *(() if folder is not None else ("-C", str(workspace)))],
-        env={**spec.env, **queue_env(bridge_dir, spec.env), _ALLOW_LOCAL_HOOKS: "1"},
-        env_unset=[name for name in spec.env_unset if name.upper() != _ALLOW_LOCAL_HOOKS],
+        env={**spec.env, **queue_env(bridge_dir, spec.env), ALLOW_LOOPBACK_HOOKS_ENV: "1"},
+        env_unset=[name for name in spec.env_unset if name.upper() != ALLOW_LOOPBACK_HOOKS_ENV],
     )
 
 

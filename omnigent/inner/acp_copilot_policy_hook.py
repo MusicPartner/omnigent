@@ -62,6 +62,7 @@ from omnigent.inner import acp_policy_server_setting as server_setting
 from omnigent.inner.copilot_cli_agent import drives_copilot_cli as drives_copilot_cli
 from omnigent.inner.copilot_cli_agent import is_copilot_command
 from omnigent.inner.copilot_hook_switch import (
+    ALLOW_LOOPBACK_HOOKS_ENV,
     HOOK_NOT_RUN,
     all_hooks_are_off,
     hook_switch_file,
@@ -286,7 +287,11 @@ def spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
                 and not all_hooks_are_off(Path(executor._cwd))
             )
         ):
-            env.update(_rely_on_hook(executor, gated))
+            added = _rely_on_hook(executor, gated)
+            # Ours count: Windows reads a name in any spelling.
+            for name in [name for name in env if name.upper() in added]:
+                del env[name]
+            env.update(added)
             _keep_loopback_direct(env)
     return env_replacement(before, env)
 
@@ -321,7 +326,7 @@ def _rely_on_hook(executor: Any, gated: bool) -> dict[str, str]:
     plugin = _write_plugin(executor._copilot_gate.prompt_hook(_HOOK_WAIT_SECONDS))
     setattr(executor, _PLUGIN_ATTR, plugin)
     setattr(executor, _UNPROVEN_ATTR, True)
-    env = {ASK_ALL_ENV: "1"}
+    env = {ASK_ALL_ENV: "1", ALLOW_LOOPBACK_HOOKS_ENV: "1"}
     if gated and not asks:
         env.update(executor._copilot_gate.environment())
         env["OMNIGENT_ACP_HOOK"] = str(Path(__file__).with_name("acp_assisted_hook.py"))

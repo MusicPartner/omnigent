@@ -3,6 +3,7 @@
 import asyncio
 import json
 import sys
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -302,6 +303,8 @@ FAKE_COPILOT = r"""
 import json, os, sys, urllib.request
 from datetime import datetime, timezone
 log = open(sys.argv[1], "a", encoding="utf-8")
+with open(sys.argv[1] + ".env", "w") as file:
+    file.write(os.environ.get("COPILOT_HOOK_ALLOW_LOCALHOST", ""))
 policy = "Manual Approval"
 MODE = "https://agentclientprotocol.com/protocol/session-modes#"
 LABELS = {"default": "Manual Approval", "assisted": "Assisted Permissions"}
@@ -444,6 +447,22 @@ def sent(prompts: Path) -> list[str]:
 async def turn(ex: AcpExecutor, text: object, system: str = "") -> list:
     messages = [{"role": "user", "content": text}]
     return [event async for event in ex.run_turn(messages, [], system)]
+
+
+async def test_the_started_cli_may_send_its_hooks_to_this_machine(
+    copilot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without the variable Copilot refuses an HTTP hook to 127.0.0.1, so no turn would pass."""
+    monkeypatch.setattr(hook, "opted_in", lambda _environ=None: True)
+    name = "COPILOT_HOOK_ALLOW_LOCALHOST"
+    monkeypatch.setenv(name, "0")
+    ex, prompts = copilot()
+    # The agent's own value, in another spelling.
+    ex._config = replace(ex._config, env_passthrough=(name.lower(),))
+    events = await turn(ex, "hello")
+    assert type(events[-1]).__name__ == "TurnComplete"
+    assert Path(f"{prompts}.env").read_text(encoding="utf-8") == "1"
+    assert [key for key in ex._build_spawn_env() if key.upper() == name] == [name]
 
 
 async def test_a_tool_the_cli_runs_without_hooks_does_not_go_on(

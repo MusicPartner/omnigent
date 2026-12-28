@@ -46,6 +46,8 @@ HOOK_NOT_RUN = (
     "policies, and Omnigent stopped it. An organization setting that allows only its own hooks "
     "(allowManagedHooksOnly) does this: ask your GitHub Copilot administrator to turn it off."
 )
+# Without it Copilot refuses a hook that calls this machine over plain HTTP, and goes on.
+ALLOW_LOOPBACK_HOOKS_ENV = "COPILOT_HOOK_ALLOW_LOCALHOST"
 # Without a closing line the whole file counts as front matter.
 _FRONT_MATTER = re.compile(r"\A\s*---[ \t]*\n(.*?)(?:^---$|\Z)", re.DOTALL | re.MULTILINE)
 _ESCAPE = re.compile(r"\\u([0-9a-f]{4})", re.IGNORECASE)
