@@ -188,7 +188,7 @@ def _turn_options(original: Callable, module: ModuleType):
             except Exception as exc:  # noqa: BLE001
                 detail = module.describe_exception(exc)
                 return module.ExecutorError(
-                    message=f"Copilot ACP effort selection failed: {detail}",
+                    message=f"The reasoning effort could not be set: {detail}",
                     retryable=True,
                     preserve_session=True,
                 )
