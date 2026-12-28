@@ -1301,10 +1301,8 @@ function SupportedForkSessionForm({
     if (switching) return switchableAgents.find((a) => a.id === agentChoice) ?? null;
     if (sourceAgent) {
       // Only the agent list says which agents are the person's own.
-      const own = agents?.find(
-        (a) => a.mine && (a.id === sourceAgent.id || a.name === sourceAgentBaseName),
-      );
-      return { name: sourceAgent.name, harness: sourceAgent.harness ?? null, mine: own?.mine };
+      const mine = agents?.find((a) => a.mine && a.name === sourceAgentBaseName)?.mine;
+      return { name: sourceAgent.name, harness: sourceAgent.harness ?? null, mine };
     }
     return null;
   }, [switching, switchableAgents, agentChoice, sourceAgent, sourceAgentBaseName, agents]);
