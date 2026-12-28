@@ -486,13 +486,17 @@ _PERSON_SURFACES = frozenset({"web", "desktop", "ios", "android", "mobile"})
 # CLI commands and scripts send the same User-Agent but not this header.
 VIEWER_HEADER = "x-omnigent-viewer"
 REPL_VIEWER = "repl"
-# Set for the REPL that the runner starts for a session's terminal view.
+# Names the session whose terminal view the runner starts a REPL for. That REPL says so too, as
+# ``/switch`` and ``/fork`` in it show another session to the person at that terminal.
 HOSTED_REPL_ENV = "OMNIGENT_HOSTED_REPL"
+_HOSTED_VIEWER = "hosted:"
 # Who has each session open, and where their access is stored; a client that does not say what it
 # is does not count. A viewer is ``None`` without sign-in and for the user of a local server.
 # The last value tells a stream (``None``) from a terminal, and whether that terminal pops up
 # a policy's card.
 _person_streams: dict[str, list[tuple[str | None, PermissionStore | None, bool | None]]] = {}
+# Per session, the sessions in whose terminal a hosted REPL shows it.
+_hosted_views: dict[str, list[str]] = {}
 # The terminals that show a policy's card; the runner has no popup for the others.
 _POPUP_HARNESSES = ("claude-native", "codex-native", "opencode-native")
 # The terminal with the REPL that the runner starts; it shows every card of its session.
@@ -505,7 +509,8 @@ def viewer_headers() -> dict[str, str]:
     On Windows the runner's REPL runs from the session's start, opened or not. There the person
     who attaches to its terminal counts.
     """
-    return {} if os.environ.get(HOSTED_REPL_ENV) else {VIEWER_HEADER: REPL_VIEWER}
+    host = os.environ.get(HOSTED_REPL_ENV)
+    return {VIEWER_HEADER: _HOSTED_VIEWER + host if host else REPL_VIEWER}
 
 
 def _mark_hosted_repl(original: Callable[..., Any], module: Any) -> Callable[..., Any]:
@@ -515,7 +520,7 @@ def _mark_hosted_repl(original: Callable[..., Any], module: Any) -> Callable[...
     async def launch(self: Any, *args: Any, **kwargs: Any) -> Any:
         if kwargs.get("resource_role") == module.OMNIGENT_REPL_TERMINAL_ROLE:
             spec = kwargs["spec"]
-            env = {**spec.env, HOSTED_REPL_ENV: "1"}
+            env = {**spec.env, HOSTED_REPL_ENV: kwargs.get("session_id") or args[0]}
             kwargs["spec"] = dataclasses.replace(spec, env=env)
         return await original(self, *args, **kwargs)
 
@@ -555,20 +560,34 @@ def _sent_by_person(connection: HTTPConnection, viewer: str | None) -> bool:
     return viewer is None or viewer != configured_machine_sub()
 
 
+def _hosting_session(request: Request) -> str | None:
+    """The session in whose terminal the hosted REPL that sends *request* runs."""
+    from omnigent.server.routes.scheduled_task_permissions import request_from_agent
+
+    viewer = getattr(request, "headers", {}).get(VIEWER_HEADER, "")
+    if not viewer.startswith(_HOSTED_VIEWER) or request_from_agent(request):
+        return None
+    return viewer.removeprefix(_HOSTED_VIEWER)
+
+
 @contextlib.contextmanager
-def _watching(
-    session_id: str, connection: HTTPConnection, viewer: str | None, popup: bool | None = None
-) -> Iterator[None]:
-    """Count *viewer* as a person who has the session open."""
-    # Without a viewer nothing is looked up, and upstream's stand-in has no app.
-    watcher = (viewer, connection.app.state.permission_store if viewer else None, popup)
-    _person_streams.setdefault(session_id, []).append(watcher)
+def _listed[Entry](lists: dict[str, list[Entry]], session_id: str, entry: Entry) -> Iterator[None]:
+    lists.setdefault(session_id, []).append(entry)
     try:
         yield
     finally:
-        _person_streams[session_id].remove(watcher)
-        if not _person_streams[session_id]:
-            del _person_streams[session_id]
+        lists[session_id].remove(entry)
+        if not lists[session_id]:
+            del lists[session_id]
+
+
+def _watching(
+    session_id: str, connection: HTTPConnection, viewer: str | None, popup: bool | None = None
+) -> contextlib.AbstractContextManager[None]:
+    """Count *viewer* as a person who has the session open."""
+    # Without a viewer nothing is looked up, and upstream's stand-in has no app.
+    watcher = (viewer, connection.app.state.permission_store if viewer else None, popup)
+    return _listed(_person_streams, session_id, watcher)
 
 
 def _may_answer(viewer: str | None, permissions: PermissionStore | None, session_id: str) -> bool:
@@ -594,7 +613,7 @@ def _is_watched(session_id: str, popup_only: bool = False) -> bool:
 
     A sub-agent's card is also shown in every session above it. A terminal shows its agent's own
     questions, but a policy's card only as the popup of its own session: with *popup_only*, no
-    other terminal counts.
+    other terminal counts. A hosted REPL shows its session to who is at the terminal it runs in.
     """
     from omnigent.runtime import get_conversation_store
     from omnigent.server.routes._sessions.helpers import _ancestor_session_ids
@@ -605,8 +624,10 @@ def _is_watched(session_id: str, popup_only: bool = False) -> bool:
     watchers = {
         (viewer, permissions)
         for shown in shown_in
-        for viewer, permissions, popup in _person_streams.get(shown, ())
-        if not popup_only or popup is None or (popup and shown == session_id)
+        for opened in (shown, *_hosted_views.get(shown, ()))
+        for viewer, permissions, popup in _person_streams.get(opened, ())
+        if (opened == shown or popup)
+        and (not popup_only or popup is None or (popup and shown == session_id))
     }
     return any(_may_answer(viewer, permissions, session_id) for viewer, permissions in watchers)
 
@@ -618,6 +639,8 @@ def _count_person_streams(original: Callable[..., Any], _module: object) -> Call
         counted: contextlib.AbstractContextManager[None] = contextlib.nullcontext()
         if _opened_by_person(request, viewer):
             counted = _watching(session_id, request, viewer)
+        elif host := _hosting_session(request):
+            counted = _listed(_hosted_views, session_id, host)
         with counted:
             async with contextlib.aclosing(original(request, session_id, *args, **kwargs)) as live:
                 async for chunk in live:
@@ -732,6 +755,10 @@ register(
 # How long the card of an automatic session stays once the last person closed the session.
 UNWATCHED_CARD_SECONDS = 300
 _WATCH_INTERVAL_SECONDS = 5
+# Seconds before each "no" to an MCP server's form. A runner waits for it only once it has the
+# reply to its request, which times out after 30 seconds. It hands any other one to the harness,
+# and without a harness process it fails the running turn: a "no" never outlives its own turn.
+_FORM_ANSWER_DELAYS = (0.5, 2, 5, 10, 15)
 # Set when an automatic session's question became a card only because a person was watching.
 _shown_to_watcher: contextvars.ContextVar[bool] = contextvars.ContextVar(
     "unattended_shown_to_watcher", default=False
@@ -814,26 +841,47 @@ def end_unwatched_card(
         task.add_done_callback(_card_watchers.discard)
 
 
-async def _clear_expired_card(session_id: str, ids: Mapping[str, Any]) -> None:
-    """Take an expired card away at once: upstream keeps it for a retry that will not come, and
-    a click on it meanwhile would be answered "no" unheard."""
-    import asyncio
-
+def _clear_unanswered_card(
+    session_id: str, elicitation_id: str, store: ConversationStore | None
+) -> None:
+    """Take a card away at once: upstream keeps it for a retry that will not come, and a click
+    on it meanwhile would be answered "no" unheard."""
     from omnigent.server.routes._sessions.helpers import (
         _publish_elicitation_resolved,
         _publish_elicitation_resolved_to_ancestors,
     )
 
-    elicitation_id = ids["elicitation_id"]
     _publish_elicitation_resolved(session_id, elicitation_id, reason="unanswered")
-    if store := ids.get("conversation_store"):
-        await asyncio.to_thread(
-            _publish_elicitation_resolved_to_ancestors,
-            store,
-            session_id,
-            elicitation_id,
-            reason="unanswered",
+    if store:
+        _publish_elicitation_resolved_to_ancestors(
+            store, session_id, elicitation_id, reason="unanswered"
         )
+
+
+def _was_answered(session_id: str, elicitation_id: str | None) -> bool:
+    """Whether a verdict waits for the hook that asks again under this id.
+
+    A person can answer a card while the poll of its hook is broken, and leave before the hook
+    asks again. Upstream then gives the hook that verdict if the question is still the same.
+    """
+    from omnigent.server._elicitation_registry import _harness_pre_resolved_elicitations
+    from omnigent.server.routes._sessions.helpers import (
+        _prune_pre_resolved_harness_elicitations,
+    )
+
+    if elicitation_id is None:
+        return False
+    _prune_pre_resolved_harness_elicitations()
+    stored = _harness_pre_resolved_elicitations.get(elicitation_id)
+    return stored is not None and stored.session_id == session_id and stored.result is not None
+
+
+def _clear_refused_card(session_id: str, elicitation_id: str | None) -> None:
+    """Take away the card of an earlier poll of a hook that is now told "no"."""
+    from omnigent.runtime import get_conversation_store
+
+    if elicitation_id and _card_is_open(session_id, elicitation_id)():
+        _clear_unanswered_card(session_id, elicitation_id, get_conversation_store())
 
 
 async def _while_answerable[Answer](
@@ -862,7 +910,8 @@ async def _while_answerable[Answer](
     except TimeoutError:
         if not limit.expired():
             raise
-        await _clear_expired_card(session_id, ids)
+        store = ids.get("conversation_store")
+        await asyncio.to_thread(_clear_unanswered_card, session_id, ids["elicitation_id"], store)
         return expired
     finally:
         if watcher is not None:
@@ -908,7 +957,14 @@ def _bound_ask_hold(original: Callable[..., Any], _module: object) -> Callable[.
             # A posted message is held without the question every other path asks before.
             session = await asyncio.to_thread(store.get_conversation, session_id)
             flags = getattr(request.app.state, "feature_flags", FeatureFlags())
-            if refusal := ask_disposition(flags, session, "request", kwargs["result"], "request"):
+            if refusal := ask_disposition(
+                flags,
+                session,
+                "request",
+                kwargs["result"],
+                "request",
+                kwargs.get("elicitation_id"),
+            ):
                 raise ElicitationDeclinedError(refusal.feedback)
         labels = (
             await asyncio.to_thread(store.get_labels, session_id, REVIEW_LABEL_KEYS)
@@ -997,12 +1053,14 @@ class _UnattendedDisposition:
             return None
         from omnigent.server.routes._sessions.helpers import session_stream
 
-        # A person who is watching gets the card; only an unwatched session rejects.
+        # A person who is watching gets the card, and an answer given is heard; only an
+        # unwatched session rejects.
         popup_only = mode == _SCHEDULED_RUN
-        if _is_watched(session.id, popup_only):
+        if _was_answered(session.id, ask.elicitation_id) or _is_watched(session.id, popup_only):
             _shown_to_watcher.set(True)
             _popup_only.set(popup_only)
             return None
+        _clear_refused_card(session.id, ask.elicitation_id)
 
         reason = ask.reason or "Approval required"
         if ask.ask_kind == "unanalysable":
@@ -1066,14 +1124,17 @@ async def refuse_unwatched_question(
     For an agent's own permission or question and an MCP server's form. ``True`` keeps the card
     off the stream. A shown card gets the same "no" once nobody watched it for the usual limit.
 
-    :param registers_later: The asker starts waiting only after it has this request's reply, so
-        the answer is sent a moment later.
+    :param registers_later: The asker is a runner that starts waiting only after it has this
+        request's reply, so the answer is sent a few times.
     """
     import asyncio
+
+    from omnigent.server.routes._sessions.common import _session_active_response_cache
 
     elicitation_id = event.get("elicitation_id")
     if not isinstance(elicitation_id, str) or not _serving_flag():
         return False
+    turn = _session_active_response_cache.get(session_id)
     session = await asyncio.to_thread(conversation_store.get_conversation, session_id)
     if session is None:
         return False
@@ -1084,13 +1145,13 @@ async def refuse_unwatched_question(
 
     async def answer() -> None:
         from omnigent.server.routes._sessions.common import get_server_runner_router
+        from omnigent.server.routes._sessions.helpers import _forward_approval_to_runner
         from omnigent.server.routes._sessions.orchestration import _resolve_elicitation
 
-        if watched:
-            if not await _until_unwatched(session_id, _card_is_open(session_id, elicitation_id)):
-                return
-        elif registers_later:
-            await asyncio.sleep(_WATCH_INTERVAL_SECONDS)
+        if watched and not await _until_unwatched(
+            session_id, _card_is_open(session_id, elicitation_id)
+        ):
+            return
         _publish_refused_question(session_id, event.get("params") or {}, mode)
         # "cancel", not "decline": a declined card also interrupts the turn.
         verdict = {
@@ -1099,7 +1160,14 @@ async def refuse_unwatched_question(
             "content": {"unattended_rejection": _NOBODY_WATCHES},
         }
         router = get_server_runner_router()
-        await _resolve_elicitation(session_id, verdict, router, conversation_store)
+        if watched or not registers_later:
+            await _resolve_elicitation(session_id, verdict, router, conversation_store)
+            return
+        for delay in _FORM_ANSWER_DELAYS:
+            await asyncio.sleep(delay)
+            if _session_active_response_cache.get(session_id) != turn:
+                return
+            await _forward_approval_to_runner(session_id, verdict, router)
 
     task = asyncio.create_task(answer())
     _card_watchers.add(task)
@@ -1185,7 +1253,13 @@ def _bound_own_card(original: Callable[..., Any], _module: object) -> Callable[.
         # Claude tells its agent the feedback; the mark is for the answer to Codex.
         no = {"unattended_rejection": _NOBODY_WATCHES, "feedback": _NOBODY_WATCHES}
         refusal = ElicitationResult(action="cancel", content=no) if answers_no else None
-        if mode and not await asyncio.to_thread(_is_watched, session_id):
+        elicitation_id = kwargs.get("elicitation_id")
+        if (
+            mode
+            and not _was_answered(session_id, elicitation_id)
+            and not await asyncio.to_thread(_is_watched, session_id)
+        ):
+            await asyncio.to_thread(_clear_refused_card, session_id, elicitation_id)
             answer = refusal
         else:
             bound = gate_wait(session.labels)

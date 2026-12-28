@@ -22,6 +22,10 @@ def _note_native_activity(original: Any, module: Any) -> Any:
     return codex_sdk_question.wrap_note_native_activity(original)
 
 
+def _form_elicitation_handler(original: Any, module: Any) -> None:
+    """The adapter gives its form bridge to an executor that has this name and no value."""
+
+
 register(
     Patch(
         _EXECUTOR,
@@ -29,5 +33,15 @@ register(
         _note_native_activity,
         "c8f15e3125e77bb8",
         "reply to the app-server's user-input and unknown requests",
+    )
+)
+register(
+    Patch(
+        _EXECUTOR,
+        "CodexExecutor._form_elicitation_handler",
+        _form_elicitation_handler,
+        None,
+        "show Codex's questions, also those without choices",
+        create=True,
     )
 )

@@ -25,6 +25,10 @@ def _ensure_app_session(original: Any, module: Any) -> Any:
     return _leaf().wrap_ensure_app_session(original)
 
 
+def _run_turn(original: Any, module: Any) -> Any:
+    return _leaf().wrap_run_turn(original)
+
+
 def _start_unchecked(original: Any, module: Any) -> Any:
     return _leaf().wrap_start_unchecked(module, original)
 
@@ -43,6 +47,12 @@ for _attr, _factory, _fp, _why in (
         _ensure_app_session,
         "25efc8dfda300003",
         "hand each Codex session the executor's policy evaluator",
+    ),
+    (
+        "CodexExecutor.run_turn",
+        _run_turn,
+        "d30c4f53bfa67672",
+        "ask once about a call of the agent's MCP servers",
     ),
     (
         "_CodexAppServerSession._start_unchecked",

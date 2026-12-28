@@ -91,20 +91,45 @@ def _inline_text_file_data(original: Any, module: Any) -> Any:
 
 
 def _to_codex_input_items(original: Any, module: Any) -> Any:
-    from omnigent.windows_text import utf8_text_data_uri
+    from omnigent.windows_text import labelled_as_text, utf8_text_data_uri
+
+    def items_of(block: dict[str, Any]) -> list[dict[str, Any]]:
+        if block.get("type") != "input_file" or "file_data" not in block:
+            return original([block])
+        data = utf8_text_data_uri(labelled_as_text(block["file_data"]))
+        items = original([{**block, "file_data": data}])
+        if not items and block.get("filename") and str(data).partition(",")[2]:
+            from omnigent.inner.native_attachments import unresolved_attachment_marker
+
+            # Codex takes only text and images: the model must know that a file is missing.
+            items = [{"type": "text", "text": unresolved_attachment_marker(block)}]
+        return items
 
     @functools.wraps(original)
     def to_codex_input_items(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        return original(
-            [
-                {**block, "file_data": utf8_text_data_uri(block["file_data"])}
-                if block.get("type") == "input_file" and "file_data" in block
-                else block
-                for block in blocks
-            ]
-        )
+        return [item for items in _within_the_limit(blocks, items_of) for item in items]
 
     return to_codex_input_items
+
+
+def _within_the_limit(blocks: list[dict[str, Any]], items_of: Any) -> list[list[dict[str, Any]]]:
+    """The items of each block, without the largest files if Codex would refuse the whole turn."""
+    from omnigent.inner.codex_native_executor import _MAX_CODEX_TEXT_INPUT_CHARS as limit
+    from omnigent.inner.native_attachments import unresolved_attachment_marker
+
+    def size(items: list[dict[str, Any]]) -> int:
+        return sum(len(item.get("text", "")) for item in items)
+
+    parts = [items_of(block) for block in blocks]
+    files = [index for index, block in enumerate(blocks) if block.get("type") == "input_file"]
+    for index in sorted(files, key=lambda index: size(parts[index]), reverse=True):
+        if sum(map(size, parts)) <= limit:
+            break
+        name = blocks[index].get("filename") or "attachment"
+        reason = f"{name} (Codex takes at most {limit} characters in one message)"
+        marker = unresolved_attachment_marker({"filename": reason})
+        parts[index] = [{"type": "text", "text": marker}]
+    return parts
 
 
 def _coding_path(original: Any, module: Any) -> Any:
@@ -257,7 +282,8 @@ register(
         "_to_codex_input_items",
         _to_codex_input_items,
         "adac22bdf06c6235",
-        "read cp1252, UTF-16 and BOM-prefixed text attachments without U+FFFD",
+        "read cp1252, UTF-16 and BOM-prefixed text attachments without U+FFFD, JSON and "
+        "JavaScript ones as text, and name a file that Codex cannot take",
     )
 )
 register(

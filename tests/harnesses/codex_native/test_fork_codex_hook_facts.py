@@ -30,6 +30,7 @@ import pytest
 
 from omnigent._fork import codex_hook_facts, launch_notes
 from omnigent._fork.codex_native_outage import UNAVAILABLE_REASON
+from omnigent._platform import IS_WINDOWS
 from omnigent.errors import ErrorCode, OmnigentError
 from omnigent.harnesses.claude_native import bridge as claude_bridge
 from omnigent.harnesses.codex_native import app_server, bridge, forwarder
@@ -95,6 +96,8 @@ async def terminal(
     monkeypatch.setattr(bridge, "_BRIDGE_ROOT", tmp_path / "codex-native")
     monkeypatch.setattr(claude_bridge, "_TRUSTED_PARENT", tmp_path)
     monkeypatch.setattr(claude_bridge, "_BRIDGE_ROOT", tmp_path / "claude-native")
+    # Every test starts its Codex at the same address.
+    monkeypatch.setattr(codex_hook_facts, "_sessions", {})
     spawned = SimpleNamespace(argv=[], env={})
 
     async def spawn(*argv: str, **options: Any) -> object:
@@ -552,6 +555,20 @@ async def test_only_hooks_that_the_person_trusted_run_beside_the_check(
     else:  # The person at the terminal reviews all but what passes as Omnigent's.
         assert on == {"ours", "company", "planted, trusted before"}
         assert "planted with our name" not in left_to_review
+
+
+async def test_a_repository_is_trusted_under_any_spelling_that_opens_it(
+    terminal: SimpleNamespace, persons_codex: Path
+) -> None:
+    server = await terminal.start(terminal.policies.url)
+    server.trust_all_hooks = True
+    hooks = _hooks_of_files(server)
+    hooks["REPO/A"] = {**hooks.pop("repo/a"), "key": "REPO/A"}
+
+    await _trust(server, terminal, _codex_with(hooks, server.cwd))
+
+    assert hooks["REPO/A"]["enabled"] is IS_WINDOWS
+    assert hooks["repo/b"]["enabled"] is False
 
 
 async def test_no_terminal_starts_when_a_planted_hook_stays_on(
