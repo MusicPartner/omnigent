@@ -82,8 +82,8 @@ def _whole_command_card(original: Callable[..., Any], _module: Any) -> Callable[
             update["content_preview"] = f"{shown_as}({sent[:shown]})"
         elif not has_command and len(sent) > _UPSTREAM_PREVIEW_CHARS:
             update["content_preview"] = f"{tool_name}({sent[:shown]})"
-        if not has_command and len(sent) > shown:
-            # The web cannot see that text which is not a JSON object was cut.
+        if not fits and len(sent) > shown:
+            # A terminal cannot see the cut, and the web only that of a JSON object.
             update["content_preview"] += " [truncated]"
         return card.model_copy(update=update)
 
@@ -97,8 +97,10 @@ def _whole_call_in_question(original: Callable[..., Any], _module: Any) -> Calla
     def preview(value: Any) -> str:
         with contextlib.suppress(TypeError, ValueError, RecursionError):
             if isinstance(value, dict) and value.keys() >= {"name", "arguments"}:
-                whole = json.dumps(value, ensure_ascii=False)[:_MAX_WHOLE_CALL_CHARS]
-                return whole.encode(errors="backslashreplace").decode()
+                whole = json.dumps(value, ensure_ascii=False)
+                shown = whole[:_MAX_WHOLE_CALL_CHARS]
+                mark = "" if shown == whole else " [truncated]"
+                return shown.encode(errors="backslashreplace").decode() + mark
         return original(value)
 
     return preview
@@ -120,10 +122,11 @@ for _module_name in (
     )
 
 
-# Direction controls and invisible characters. Emoji and several scripts need the two joiners
-# between their own letters, so those count only next to plain text.
+# Direction controls, invisible characters and C1 controls, which can move the cursor or clear
+# text in a terminal. Emoji and several scripts need the two joiners between their own letters,
+# so those count only next to plain text.
 _DISGUISING = re.compile(
-    r"[\u00ad\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff"
+    r"[\x80-\x9f\u00ad\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff"
     r"\U000e0000-\U000e007f]|(?<=[\x00-\x7f])[\u200c\u200d]|[\u200c\u200d](?=[\x00-\x7f])"
 )
 # Parts of a card the answer must repeat exactly, so they stay as sent.

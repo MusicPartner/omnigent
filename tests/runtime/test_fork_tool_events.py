@@ -471,6 +471,7 @@ def test_a_card_of_the_server_shows_the_whole_call(text: str, whole: bool) -> No
     shown = orchestration._json_preview(call)
     assert shown.encode()  # It can be sent.
     assert (shown == json.dumps(call)) is whole
+    assert shown.endswith(" [truncated]") is not whole
     # A retry whose card shows another text would ask a second time.
     assert routes_hooks._json_preview(call) == shown
     assert len(orchestration._json_preview({"text": "x" * 5000})) == 1024
@@ -548,7 +549,7 @@ _HUGE = "Remove-Item x; " + "x" * 70_000
             "Run the tests",
             {"note": "y" * 2000, "command": _HUGE},
             False,
-            f'Bash({{"command": "{_HUGE}'[:1005] + ")",
+            f'Bash({{"command": "{_HUGE}'[:1005] + ") [truncated]",
         ),
         # Half of an emoji cannot be sent as text.
         (
@@ -575,8 +576,8 @@ def test_a_card_with_the_agents_options_shows_what_runs_not_the_title(
 
 # A direction override, a zero-width space and a joiner inside a word; then an emoji of three
 # parts and a Persian word, whose joiners belong to them.
-_DISGUISED = "rm \u202egpj.exe\u200b x\u200dy"
-_SPELLED = "rm <U+202E>gpj.exe<U+200B> x<U+200D>y"
+_DISGUISED = "rm \u202egpj.exe\u200b x\u200dy\x80\x9b2K\x9f"
+_SPELLED = "rm <U+202E>gpj.exe<U+200B> x<U+200D>y<U+0080><U+009B>2K<U+009F>"
 _ORDINARY = "\U0001f468\u200d\U0001f469\u200d\U0001f467 \u0645\u06cc\u200c\u062e"
 
 

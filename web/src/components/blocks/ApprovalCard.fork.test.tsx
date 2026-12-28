@@ -127,7 +127,7 @@ describe("ApprovalCard — a preview the server cut", () => {
       "a command over the cap",
       null,
       "x".repeat(987),
-      `Bash({"command": "${"x".repeat(987)})`,
+      `Bash({"command": "${"x".repeat(987)}) [truncated]`,
       true,
     ],
     ["half an emoji", null, `${half}\ud83d`, `Bash({"command": "${half}\\ud83d"})`, false],

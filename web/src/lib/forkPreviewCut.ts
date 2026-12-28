@@ -39,7 +39,8 @@ export function wholeCallOf(request: {
 
 /**
  * The preview to read a shell command from: the whole call, in the `Bash(...)` shape the
- * command reader takes, when the request carries an input with a command.
+ * command reader takes, when the request carries an input with a command. Otherwise the
+ * preview without the server's mark of a cut, which is not part of the command.
  */
 export function wholeCallPreview(
   contentPreview: string,
@@ -47,5 +48,5 @@ export function wholeCallPreview(
 ): string {
   return typeof toolInput?.command === "string"
     ? `Bash(${JSON.stringify(toolInput)})`
-    : contentPreview;
+    : contentPreview.replace(/^(Bash\([\s\S]*) \[truncated\]$/, "$1");
 }
