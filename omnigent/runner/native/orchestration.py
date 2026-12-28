@@ -11752,9 +11752,9 @@ async def _auto_create_claude_terminal(
         # actually route; otherwise every submit would pay its round trip.
         turn_routing=_claude_turn_router is not None,
     )
-    claude_args = launch_metadata.plan.pin_settings(claude_args)
     skill_overlay = claude_agents_skill_overlay(bridge_dir)
     trusted_added_dirs = (skill_overlay,) if str(skill_overlay) in claude_args else ()
+    claude_args = launch_metadata.plan.pin_settings(claude_args)
 
     launch_args = resolve_harness_args("claude-native", tuple(claude_args), cfg=_harness_cfg)
     # Validate the binary this terminal will actually spawn: ``launch_command``
