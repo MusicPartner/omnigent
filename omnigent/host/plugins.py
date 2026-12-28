@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection
 from dataclasses import replace
 from pathlib import Path
 
@@ -37,13 +36,8 @@ def _plugin_skills(key: str, directory: Path) -> list[tuple[str, SkillSpec]]:
     ]
 
 
-def discover_plugins(families: Collection[str] = ("claude",)) -> list[dict[str, object]]:
-    """List installed plugins using the same user scope as the MCP inventory.
-
-    :param families: The plugin families to list; Claude's only with ``claude`` in it.
-    """
-    if "claude" not in families:
-        return []
+def discover_plugins() -> list[dict[str, object]]:
+    """List installed plugins using the same user scope as the MCP inventory."""
     ctx = replace(
         skill_source_context_from_env(roots=(), harness="claude-native"),
         is_native=True,

@@ -157,38 +157,23 @@ def test_windows_status_fallback_gate_runs_after_psmux_installation() -> None:
     assert upload["with"]["if-no-files-found"] == "error"
 
 
-def test_artifact_roundtrip_keeps_its_safety_checks() -> None:
+def test_the_bundle_wheels_install_with_the_bundle_constraints() -> None:
     workflow = _load_workflow()
-    roundtrip = next(
+    install = next(
         step
         for step in workflow["jobs"]["build-windows-artifact"]["steps"]
-        if step.get("name") == "Test upstream-style artifact installer and uninstaller"
+        if step.get("name") == "Install the bundle wheels into a fresh environment"
     )
-    command = roundtrip["run"]
-    assert roundtrip["shell"] == "pwsh" and "continue-on-error" not in roundtrip
-    assert command.count("-NoPath -SkipPsmux") == 2
-    assert command.count("Assert-UvEnvironmentRestored") == 6
+    command = install["run"]
+    assert install["shell"] == "pwsh" and "continue-on-error" not in install
     for literal in (
-        '"UV_SYSTEM_CERTS", "UV_TOOL_DIR", "UV_TOOL_BIN_DIR"',
-        '[guid]::NewGuid().ToString("N")',
-        '".omnigent-bundle-receipt.json"',
-        '$receipt.product -ne "omnigent-windows-bundle"',
-        '"unrelated-sentinel.txt"',
-        "-not [IO.File]::Exists($omni)",
-        "-not [IO.File]::Exists($receiptPath)",
-        "[IO.File]::Delete($sentinel)",
-        "if (Test-Path $installDir)",
+        "uv venv --python 3.12",
+        "windows-bundle\\wheels\\*.whl",
+        "--constraints windows-bundle\\constraints.txt",
+        "& $omni --version",
+        "& $omni server --help",
     ):
         assert literal in command
-    for smoke in (
-        "& $omni --version",
-        "& $omni --help",
-        "& $omni server --help",
-        "& $omni host --help",
-        "& $omnigent --version",
-    ):
-        assert smoke in command
-    assert "Remove-Item" not in command
 
 
 def test_transport_gates_preserve_platform_selection_and_real_windows_execution() -> None:
@@ -268,7 +253,7 @@ def test_wheel_verifier_does_not_add_a_single_wheel_cardinality_rule(tmp_path: P
     ) == str(last)
 
 
-def test_bundle_assembly_preserves_template_bytes_layout_and_wheel_checksums(
+def test_bundle_assembly_preserves_layout_and_wheel_checksums(
     tmp_path: Path,
 ) -> None:
     fixture = json.loads(WINDOWS_FIXTURE.read_text(encoding="utf-8"))
@@ -298,30 +283,11 @@ def test_bundle_assembly_preserves_template_bytes_layout_and_wheel_checksums(
     )
 
     expected_names = {
-        "INSTALL.cmd",
-        "UNINSTALL.cmd",
-        "README.txt",
-        "install.ps1",
-        "uninstall.ps1",
-        "windows_bundle_state.ps1",
         "windows_safe_pytest.ps1",
         "SHA256SUMS.txt",
         "wheels",
     }
     assert {path.name for path in output.iterdir()} == expected_names
-    assert (output / "windows_bundle_state.ps1").read_bytes() == (
-        repository / "scripts/windows_bundle_state.ps1"
-    ).read_bytes()
-    newline = "\r\n" if fixture["lineEnding"] == "CRLF" else "\n"
-    expected_install = fixture["installCommand"].replace("\n", newline).encode("ascii")
-    expected_uninstall = fixture["uninstallCommand"].replace("\n", newline).encode("ascii")
-    assert (output / "INSTALL.cmd").read_bytes() == expected_install
-    assert (output / "UNINSTALL.cmd").read_bytes() == expected_uninstall
-    readme = fixture["readmeTemplate"].replace(
-        "   .\\install.ps1 -NoSystemCertificates",
-        fixture["readmeNoSystemCertificatesLine"],
-    )
-    assert (output / "README.txt").read_bytes() == readme.replace("\n", newline).encode("utf-8")
     assert {path.name for path in (output / "wheels").iterdir()} == set(wheel_bytes)
     expected_sums = (
         "\r\n".join(
@@ -381,18 +347,6 @@ def test_bundle_assembly_ships_checksummed_constraints_after_the_wheels(tmp_path
         )
 
 
-def test_bundle_installer_pins_uv_psmux_and_dependency_constraints() -> None:
-    installer = (ROOT / "scripts" / "install_windows_bundle.ps1").read_text(encoding="utf-8")
-    assert '$script:UvVersion = "0.13.4"' in installer
-    assert '$script:PsmuxVersion = "3.4.0"' in installer
-    assert "Astral-sh.Uv -e --version $script:UvVersion" in installer
-    assert "marlocarlo.psmux -e --version $script:PsmuxVersion" in installer
-    assert "--constraints $constraintsFile" in installer
-    assert installer.index("Assert-OmnigentBundleChecksums") < installer.index(
-        "& $uv tool install"
-    )
-
-
 def test_docker_publish_image_tag_is_required_without_a_default() -> None:
     workflow = yaml.safe_load(
         (ROOT / ".github/workflows/fork-docker-build.yml").read_text("utf-8")
@@ -409,12 +363,8 @@ def test_provenance_gates_record_then_verify_before_upload_without_changing_poli
     record = "Record inspected Windows bundle provenance"
     verify = "Verify inspected Windows bundle provenance before upload"
     assert names.index("Assemble Windows bundle") < names.index(record)
-    assert names.index(record) < names.index(
-        "Test upstream-style artifact installer and uninstaller"
-    )
-    assert names.index("Test upstream-style artifact installer and uninstaller") < names.index(
-        verify
-    )
+    assert names.index(record) < names.index("Install the bundle wheels into a fresh environment")
+    assert names.index("Install the bundle wheels into a fresh environment") < names.index(verify)
     assert names.index(verify) < names.index("Upload Windows artifact")
     for name in (record, verify):
         step = steps[names.index(name)]

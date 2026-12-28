@@ -128,7 +128,7 @@ def run_mux(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[Any]:
     kwargs.setdefault("encoding", "utf-8")
     kwargs.setdefault("errors", "replace")
     program = native_mux.terminal_mux_program(windows=bridge.IS_WINDOWS)
-    return subprocess.run([program, *cmd[1:]], **kwargs)
+    return native_mux.run_reaching_mux(lambda: subprocess.run([program, *cmd[1:]], **kwargs))
 
 
 def load_buffer_args(buffer_name: str, paste_path: str, tmux_target: str) -> tuple[str, ...]:

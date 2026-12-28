@@ -2,7 +2,7 @@
 
 It runs the same program as the ``acp:copilot-cli`` agent, so both share one install key.
 The readiness card and the start of the terminal ask that program for its version here.
-Registered through ``omnigent/_fork/copilot_native_install.py``.
+Registered through ``omnigent/_fork/copilot_harness_install.py``.
 """
 
 from __future__ import annotations

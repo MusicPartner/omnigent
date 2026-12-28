@@ -43,23 +43,6 @@ register(
 )
 
 
-def _spec_resolve_error_detail(original: Any, module: Any) -> Any:
-    from omnigent.runner import fork_missing_agent_log
-
-    return fork_missing_agent_log.wrap_spec_resolve_error_detail(module, original)
-
-
-register(
-    Patch(
-        "omnigent.runner.app",
-        "_spec_resolve_error_detail",
-        _spec_resolve_error_detail,
-        "3a8a798f5292fcd8",
-        "log a deleted session's missing agent as one line instead of a traceback",
-    )
-)
-
-
 def _automatic_approval_launch_args(original: Any, module: Any) -> Any:
     def launch_args(body: Any, *, smart_routing: bool, **kwargs: Any) -> Any:
         # An opt-out that also names ``terminal_launch_args: null`` asks for Manual: New Chat

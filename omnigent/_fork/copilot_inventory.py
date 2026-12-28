@@ -1,9 +1,9 @@
-"""Copilot CLI's user-level MCP servers, skills and plugins for the host inventory.
+"""Copilot CLI's user-level MCP servers and skills for the host inventory.
 
 The Copilot SDK and the Copilot CLI (``acp:copilot-cli``) keep configuration in
 ``$COPILOT_HOME`` (default ``~/.copilot``). The family asks the CLI for it with
-``mcp``, ``skill`` and ``plugin`` ``list --json`` and reports it in the shapes the
-other families use. Builtin, project and workspace entries are left out: the CLI
+``mcp`` and ``skill`` ``list --json`` and reports it in the shapes the other
+families use. Builtin, project and workspace entries are left out: the CLI
 ships them, or they belong to one checkout rather than to the user.
 
 A missing or failing CLI yields an empty family and a plain reason; it never
@@ -23,7 +23,7 @@ import subprocess
 import tempfile
 import threading
 import time
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
 
@@ -46,7 +46,7 @@ _logger = logging.getLogger(__name__)
 _T = TypeVar("_T")
 
 COPILOT_FAMILY = "copilot"
-# Each listing starts the CLI (about 1 s here). The plugin page may run two inside a 15 s budget.
+# Each listing starts the CLI (about 1 s here).
 COPILOT_LISTING_TIMEOUT_S = 10.0
 # Copilot's own sources: shipped with the CLI, or tied to one workspace.
 _NOT_USER_SOURCES = frozenset({"builtin", "project", "workspace"})
@@ -84,10 +84,11 @@ def copilot_cli_executable() -> str | None:
 
 def copilot_listing_env() -> dict[str, str]:
     """The host environment for a read-only listing, with the host's Copilot home as default."""
+    from omnigent.harnesses.copilot_native.bridge import copilot_home
+
     # Inventory reads must not trigger self-updates or telemetry, regardless of the flag.
     env = {**os.environ, **COPILOT_PRIVACY_ENV, "COPILOT_AUTO_UPDATE": "false"}
-    if not env.get("COPILOT_HOME"):
-        env["COPILOT_HOME"] = str(Path.home() / ".copilot")
+    env["COPILOT_HOME"] = str(copilot_home())
     return env
 
 
@@ -199,72 +200,6 @@ def copilot_skill_specs(executable: str, skills_filter: str | list[str]) -> list
     return out
 
 
-def copilot_plugin_rows(executable: str) -> list[dict[str, object]]:
-    """Installed user plugins from ``copilot plugin list --json``, in the plugin inventory shape.
-
-    The list has no per-plugin skills, so ``skills`` stays empty and ``has_hooks`` and
-    ``has_commands`` report false. MCP servers are attributed through each server's
-    ``sourcePlugin``; when that listing fails the plugins are still reported.
-    """
-    from omnigent.host.plugins import MAX_PLUGIN_ITEMS, MAX_PLUGIN_NAME, MAX_PLUGINS, _text
-    from omnigent.spec.skill_sources import _plugin_asset_id
-
-    data = _run_listing(executable, "plugin", "list")
-    if not isinstance(data, list):
-        raise CopilotListingError("`copilot plugin list` returned unreadable output")
-    plugins = [
-        entry
-        for entry in data
-        if isinstance(entry, dict) and isinstance(entry.get("name"), str) and _is_user_level(entry)
-    ][:MAX_PLUGINS]
-    if not plugins:
-        return []
-    try:
-        servers = copilot_mcp_servers(executable)
-    except CopilotListingError as exc:
-        _logger.warning("Copilot plugin MCP servers not attributed: %s", exc)
-        servers = []
-    servers_by_plugin: dict[str, list[str]] = {}
-    for server in servers:
-        plugin = server.summary.get("plugin")
-        if plugin is not None:
-            servers_by_plugin.setdefault(plugin, []).append(server.summary["name"])
-    rows: list[dict[str, object]] = []
-    for entry in plugins:
-        raw_name = str(entry["name"])
-        name = _text(raw_name, MAX_PLUGIN_NAME)
-        if not name:
-            continue
-        marketplace = _text(entry.get("marketplace"), MAX_PLUGIN_NAME) or ""
-        key = f"{name}@{marketplace}"
-        # The raw name keys the attribution lookup; the row carries sanitized names.
-        server_names = servers_by_plugin.get(raw_name, [])[:MAX_PLUGIN_ITEMS]
-        rows.append(
-            {
-                "id": _plugin_asset_id(key, "plugin"),
-                "harness": COPILOT_FAMILY,
-                "name": name,
-                "marketplace": marketplace,
-                "version": _text(entry.get("version"), MAX_PLUGIN_NAME),
-                "description": None,
-                "enabled": entry.get("enabled") is True,
-                "skills": [],
-                "skill_entries": [],
-                "mcp_servers": [_text(item, MAX_PLUGIN_NAME) or "" for item in server_names],
-                "mcp_entries": [
-                    {
-                        "id": _plugin_asset_id(key, "mcp", item),
-                        "name": _text(item, MAX_PLUGIN_NAME) or "",
-                    }
-                    for item in server_names
-                ],
-                "has_hooks": False,
-                "has_commands": False,
-            }
-        )
-    return rows
-
-
 def _listing_or_empty(what: str, read: Callable[[str], list[_T]]) -> list[_T]:
     """Read one family listing; an absent or failing CLI gives an empty list and a log line."""
     try:
@@ -330,21 +265,6 @@ def _with_copilot_mcp(
     return discover
 
 
-def _with_copilot_plugins(
-    original: Callable[[Collection[str]], list[dict[str, object]]], module: object
-) -> object:
-    @functools.wraps(original)
-    def discover_plugins(families: Collection[str] = ("claude",)) -> list[dict[str, object]]:
-        from omnigent.host.plugins import MAX_PLUGINS
-
-        plugins = [*original(families)]
-        if COPILOT_FAMILY in families:
-            plugins.extend(_listing_or_empty("plugins", copilot_plugin_rows))
-        return plugins[:MAX_PLUGINS]
-
-    return discover_plugins
-
-
 def _is_home_scope(ctx: SkillSourceContext) -> bool:
     """Whether the request lists the user's home, as Settings does, not a workspace or folder."""
     return all(root == ctx.home for root in ctx.roots)
@@ -371,6 +291,7 @@ def _with_copilot_terminal_skills(
 
     @functools.wraps(original)
     def resolve_harness_skills(ctx: SkillSourceContext, harness: str | None) -> list[SkillSpec]:
+        from omnigent.harnesses.copilot_native.bridge import copilot_home
         from omnigent.spec.parser import _discover_skills, skill_matches_names
         from omnigent.spec.repo_scope import repo_scope_dirs
 
@@ -383,7 +304,7 @@ def _with_copilot_terminal_skills(
             for root in ctx.roots
             for folder in repo_scope_dirs(root, outside_repo="self")
         ]
-        folders.append(Path(copilot_listing_env()["COPILOT_HOME"]) / "skills")
+        folders.append(copilot_home() / "skills")
         wanted = ctx.skills_filter if isinstance(ctx.skills_filter, list) else None
         for skill in (
             found for folder in folders for found in _discover_skills(folder, skipped=[])
@@ -406,8 +327,7 @@ def _encode_families(original: Callable[[HostFrame], str], module: Any) -> Any:
     @functools.wraps(original)
     def encode_host_frame(frame: HostFrame) -> str:
         text = original(frame)
-        inventory = (module.HostPluginsFrame, module.HostMcpServersFrame)
-        if not isinstance(frame, inventory) or frame.families is None:
+        if not isinstance(frame, module.HostMcpServersFrame) or frame.families is None:
             return text
         return json.dumps({**json.loads(text), "families": list(frame.families)})
 
@@ -418,7 +338,7 @@ def _decode_families(original: Callable[..., HostFrame], module: Any) -> Any:
     @functools.wraps(original)
     def decode(kind: object, msg: Mapping[str, Any]) -> HostFrame:
         frame = original(kind, msg)
-        if isinstance(frame, (module.HostPluginsFrame, module.HostMcpServersFrame)):
+        if isinstance(frame, module.HostMcpServersFrame):
             raw = msg.get("families")
             if isinstance(raw, list) and all(isinstance(item, str) for item in raw):
                 frame.families = list(raw)
@@ -437,7 +357,7 @@ for _attr, _factory, _fingerprint in (
             _attr,
             _factory,
             _fingerprint,
-            "ask a host for the Copilot rows of its plugin and MCP server lists",
+            "ask a host for the Copilot rows of its MCP server list",
             layer=1,
         )
     )
@@ -448,15 +368,6 @@ register(
         _with_copilot_mcp,
         "4f013c346bb6b20e",
         "list the Copilot CLI's user MCP servers in the inventory list when asked for them",
-    )
-)
-register(
-    Patch(
-        "omnigent.host.plugins",
-        "discover_plugins",
-        _with_copilot_plugins,
-        "5cd6001a1250141c",
-        "list the Copilot CLI's user plugins when the plugins request asks for them",
     )
 )
 register(

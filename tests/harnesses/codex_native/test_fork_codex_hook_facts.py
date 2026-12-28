@@ -35,6 +35,7 @@ from omnigent.errors import ErrorCode, OmnigentError
 from omnigent.harnesses.claude_native import bridge as claude_bridge
 from omnigent.harnesses.codex_native import app_server, bridge, forwarder
 from omnigent.runner.native.orchestration import _native_terminal_start_error_payload
+from omnigent.runner.resource_registry import SessionResourceRegistry
 from tests._helpers.mcp_disabled_servers import isolate_codex_system_layers
 from tests.harnesses.codex_native.app_server._support import _test_app_server
 
@@ -623,7 +624,11 @@ async def test_the_chat_says_that_hooks_are_off(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr(launch_notes, "post_note", post)
     monkeypatch.setattr(orchestration, "_auto_create_codex_terminal", create)
 
-    context = AsyncMock(session_id="conv_hooks")
+    context = orchestration.NativeLaunchContext(
+        session_id="conv_hooks",
+        resource_registry=SessionResourceRegistry(terminal_registry=None),
+        publish_event=lambda *_: None,
+    )
     assert await orchestration._launch_codex(context) == "view"
 
     held = launch_notes._held.pop("conv_hooks")

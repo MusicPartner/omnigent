@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
-import re
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
@@ -15,16 +15,15 @@ import pytest
 from omnigent._fork import copilot_inventory as inventory
 from omnigent._fork import harness_startup_copilot as copilot_startup
 from omnigent.host import mcp_inventory
-from omnigent.host import plugins as host_plugins
 from omnigent.host import skills as host_skills
 from omnigent.inner import _proc
-from omnigent.server.routes.plugins import PluginsResponse
 from omnigent.spec.skill_sources import SkillSourceContext
 from omnigent.spec.types import SkillSpec
+from tests.server.routes import test_plugins as plugin_route
+from tests.server.routes.test_plugins import plugins_app  # noqa: F401
 
 FIXTURES = Path(__file__).parent / "_fixtures" / "copilot_cli"
 EXECUTABLE = "copilot.cmd"
-HEX_64 = re.compile(r"^[0-9a-f]{64}$")
 SECRET_VALUES = (
     "example-query-secret",
     "example-header-secret",
@@ -113,7 +112,6 @@ def _healthy_outputs() -> dict[tuple[str, ...], Any]:
     return {
         ("mcp", "list"): (0, _fixture_text("mcp_list.json")),
         ("skill", "list"): (0, _fixture_text("skill_list.json")),
-        ("plugin", "list"): (0, _fixture_text("plugin_list.json")),
     }
 
 
@@ -155,34 +153,6 @@ def test_skill_filter_names_only_the_listed_skills_and_none_skips_the_cli(cli) -
     ]
     assert inventory.copilot_skill_specs(EXECUTABLE, "none") == []
     assert [key for key, _ in fake.calls].count(("skill", "list")) == 1
-
-
-def test_plugin_rows_attribute_bundled_servers_and_fit_the_route_model(cli) -> None:
-    cli(_healthy_outputs())
-
-    rows = inventory.copilot_plugin_rows(EXECUTABLE)
-
-    assert [row["name"] for row in rows] == ["example-plugin"]
-    row = rows[0]
-    assert row["harness"] == "copilot"
-    assert row["marketplace"] == "example-market"
-    assert row["enabled"] is True
-    assert row["mcp_servers"] == ["plugin-http"]
-    assert row["skills"] == [] and row["has_hooks"] is False
-    assert HEX_64.match(str(row["id"]))
-    # The route model also checks the 64-hex asset ids of the plugin and its servers.
-    PluginsResponse.model_validate({"plugins": rows})
-
-
-def test_plugin_rows_still_report_when_server_attribution_fails(cli) -> None:
-    outputs = _healthy_outputs()
-    outputs[("mcp", "list")] = (1, "")
-    cli(outputs)
-
-    rows = inventory.copilot_plugin_rows(EXECUTABLE)
-
-    assert [row["name"] for row in rows] == ["example-plugin"]
-    assert rows[0]["mcp_servers"] == []
 
 
 @pytest.mark.parametrize(
@@ -246,6 +216,9 @@ def test_listing_config_folder_follows_the_host_home_unless_the_user_set_one(
 ) -> None:
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     monkeypatch.delenv("COPILOT_HOME", raising=False)
+    assert inventory.copilot_listing_env()["COPILOT_HOME"] == str(tmp_path / ".copilot")
+
+    monkeypatch.setenv("COPILOT_HOME", "  ")
     assert inventory.copilot_listing_env()["COPILOT_HOME"] == str(tmp_path / ".copilot")
 
     monkeypatch.setenv("COPILOT_HOME", str(tmp_path / "custom"))
@@ -458,35 +431,38 @@ def test_probe_and_toggle_paths_never_start_the_copilot_cli(
             assert not names
 
 
-def test_plugin_wrapper_caps_the_combined_list(monkeypatch: pytest.MonkeyPatch) -> None:
-    upstream = [{"name": f"claude-{index}"} for index in range(host_plugins.MAX_PLUGINS)]
-    wrapped = inventory._with_copilot_plugins(lambda families: list(upstream), None)
-    monkeypatch.setattr(inventory, "_listing_or_empty", lambda what, read: [{"name": "copilot"}])
-
-    plugins = wrapped(("claude", "copilot"))
-
-    assert len(plugins) == host_plugins.MAX_PLUGINS
-    assert plugins[-1] == {"name": f"claude-{host_plugins.MAX_PLUGINS - 1}"}
-
-
-def test_plugin_wrapper_lists_copilot_rows_only_when_the_request_names_them(
+def test_a_plugins_request_that_still_names_families_lists_claude_plugins(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    def upstream(families: Any) -> list[dict[str, object]]:
-        return [{"name": "claude-one"}] if "claude" in families else []
+    from omnigent.host.frames import HostPluginsFrame, decode_host_frame
+    from tests.host.test_connect import _make_host_process
 
-    wrapped = inventory._with_copilot_plugins(upstream, None)
-    listed: list[str] = []
+    # An older server names the families that its page shows.
+    frame = decode_host_frame(
+        json.dumps({"kind": "host.plugins", "request_id": "old", "families": ["copilot"]})
+    )
+    assert isinstance(frame, HostPluginsFrame)
+    monkeypatch.setattr("omnigent.host.plugins.discover_plugins", lambda: [{"name": "claude"}])
 
-    def listing(what: str, read: Any) -> list[dict[str, object]]:
-        listed.append(what)
-        return [{"name": "copilot-one"}]
+    result = _make_host_process()._handle_plugins(frame)
 
-    monkeypatch.setattr(inventory, "_listing_or_empty", listing)
+    assert (result.status, result.plugins) == ("ok", [{"name": "claude"}])
 
-    assert wrapped() == [{"name": "claude-one"}]
-    assert wrapped(["copilot"]) == [{"name": "copilot-one"}]
-    assert listed == ["plugins"]
+
+async def test_the_plugins_route_answers_a_page_that_names_families(
+    plugins_app,  # noqa: F811
+) -> None:
+    app, registry, _ = plugins_app
+    conn = plugin_route._register(registry, plugin_route.CAP_PLUGINS)
+    async with plugin_route._client(app) as client:
+        url = f"{plugin_route._URL}?families=copilot"
+        task = asyncio.create_task(client.get(url, headers={"x-test-user": "owner"}))
+        frame = await plugin_route.sent_to_host(conn, task)
+        answer = plugin_route.HostPluginsResultFrame(frame.request_id, "ok", plugins=[])
+        conn.pending_plugins[frame.request_id].set_result(answer)
+        response = await task
+
+    assert (response.status_code, response.json()) == (200, {"plugins": []})
 
 
 @pytest.mark.parametrize(

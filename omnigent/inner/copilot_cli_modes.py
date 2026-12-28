@@ -115,7 +115,8 @@ def wrap_start(original: Callable) -> Callable:
                 for arg in self._argv[1:]
             ):
                 raise HookUnavailableError(
-                    "Copilot ACP permission mode conflicts with launch flags."
+                    "Copilot ACP was not started: its command already sets a permission mode. "
+                    "Remove that option from the agent's command."
                 )
             if applied(self) is not None:
                 await asyncio.to_thread(check_version, self._argv[0])

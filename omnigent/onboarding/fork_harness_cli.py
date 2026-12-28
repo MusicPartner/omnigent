@@ -100,16 +100,37 @@ def wrap_harness_install_command(original: Callable[[str], list[str]], module: A
 def wrap_try_install_harness_cli(original: Callable[..., Any], module: Any):
     """On Windows, skip the installer when the CLI is already usable (not for an update)."""
 
-    def try_install_harness_cli(key: str, **kwargs: Any) -> Any:
-        # An update (previous_version given) must run the installer on a working CLI.
-        if _platform.IS_WINDOWS and kwargs.get("previous_version") is None:
+    def try_install_harness_cli(key: str, *, update: bool = False) -> Any:
+        if update:
+            _installer_run.outcome = (0, "")
+            result = original(key)
+            returncode, stderr_tail = _installer_run.outcome
+            if result.installed and returncode:
+                # The old CLI still works, so upstream reports success and drops the reason.
+                reason = module._installer_failure_reason(returncode, stderr_tail)
+                return result._replace(reason=reason)
+            return result
+        if _platform.IS_WINDOWS:
             spec = module.harness_install_spec(key)
             installable = spec is not None and (spec.package or spec.install_command)
             if installable and module.harness_cli_installed(key):
                 return module.HarnessInstallResult(True, None)
-        return original(key, **kwargs)
+        return original(key)
 
     return try_install_harness_cli
+
+
+_installer_run = threading.local()
+
+
+def wrap_run_installer(original: Callable[..., tuple[int, str]]):
+    """Keep this thread's last installer outcome for the reason of a failed update."""
+
+    def _run_installer(cmd: list[str], *, timeout: float) -> tuple[int, str]:
+        _installer_run.outcome = original(cmd, timeout=timeout)
+        return _installer_run.outcome
+
+    return _run_installer
 
 
 _WINGET_COPILOT = "GitHub.Copilot_*"

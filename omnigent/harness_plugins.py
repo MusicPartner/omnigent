@@ -11,7 +11,7 @@ import importlib
 import importlib.metadata
 import logging
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import TypeVar, cast
 
 from omnigent._wrapper_labels import (
@@ -989,11 +989,7 @@ _BUILTIN_CONTRIBUTION = HarnessContribution(
     native_providers=_BUILTIN_NATIVE_PROVIDERS,
     # Catalog rows gate readiness on their vendor binary; the install spec also
     # feeds setup steps and (for npm rows) the one-click install path.
-    # One-click updates only for npm-packaged rows, matching the UI install allowlist.
-    install_specs={
-        name: replace(row.install, ui_updatable=row.install.package is not None)
-        for name, row in ACP_CLI_HARNESSES.items()
-    },
+    install_specs={name: row.install for name, row in ACP_CLI_HARNESSES.items()},
     harness_install_keys={
         spelling: name
         for name, row in ACP_CLI_HARNESSES.items()
