@@ -15,9 +15,6 @@ def _install(server: ForkServer, app: Any, stores: AppStores) -> None:  # noqa: 
     fork_picker_agents.use_app(app)
     if stores.host_store is None:
         return
-    from omnigent._fork import acp_names
-
-    acp_names.use_registry(stores.host_registry)
     from omnigent.server.routes import hosts
 
     app.include_router(
@@ -36,27 +33,6 @@ async def _seed_host_agents(connection: Any | None) -> None:
     from omnigent.server import fork_picker_agents
 
     await fork_picker_agents.seed_for_connection(connection)
-    if connection is not None:
-        from omnigent._fork import acp_names
-
-        acp_names.learn(connection)
-
-
-def _harnesses_router(original: Any, _module: Any) -> Any:
-    from omnigent._fork import acp_names
-
-    return acp_names.wrap_harnesses_router(original)
-
-
-register(
-    Patch(
-        "omnigent.server.routes.harnesses",
-        "create_harnesses_router",
-        _harnesses_router,
-        "c871bbd958ae6dc6",
-        "a person sees the names that their own hosts give ACP agents",
-    )
-)
 
 
 register_server_part(

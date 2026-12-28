@@ -7,18 +7,21 @@ A host without that request keeps the name made from the id.
 
 from __future__ import annotations
 
-import asyncio
 import functools
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from fastapi import Request
+from omnigent._fork.patches import Patch, register
+from omnigent._fork.server_app import AppStores, ForkServer, ServerPart, register_server_part
 
-from omnigent._fork.host_frames import CAP_ACP_AGENTS, HostAcpAgentsFrame
-from omnigent._fork.host_routes import _HARNESS_REPORT_TIMEOUT_S, _send_host_request_and_wait
-from omnigent.server.auth import RESERVED_USER_LOCAL, AuthProvider
-from omnigent.server.host_registry import HostConnection, HostRegistry
-from omnigent.stores.host_store import HostStore
+if TYPE_CHECKING:
+    import asyncio
+
+    from fastapi import Request
+
+    from omnigent.server.auth import AuthProvider
+    from omnigent.server.host_registry import HostConnection, HostRegistry
+    from omnigent.stores.host_store import HostStore
 
 _logger = logging.getLogger(__name__)
 
@@ -55,6 +58,9 @@ def learn(connection: HostConnection) -> None:
     """Ask the host of *connection* for its names when it advertises an agent it was not asked
     about. Returns at once: the caller reads the host's frames, the reply among them.
     """
+    import asyncio
+
+    from omnigent._fork.host_frames import CAP_ACP_AGENTS
     from omnigent.server.fork_picker_agents import advertised_acp_slugs
 
     hello = connection.hello
@@ -71,6 +77,12 @@ def learn(connection: HostConnection) -> None:
 
 
 async def _ask(registry: HostRegistry, connection: HostConnection) -> None:
+    from omnigent._fork.host_frames import HostAcpAgentsFrame
+    from omnigent._fork.host_routes import (
+        _HARNESS_REPORT_TIMEOUT_S,
+        _send_host_request_and_wait,
+    )
+
     try:
         result = await _send_host_request_and_wait(
             host_registry=registry,
@@ -95,6 +107,8 @@ def catalog_rows(
     :param listed: Ids the server's own catalog has, which keep their names.
     :param acp: The capabilities that an ``acp:`` row declares.
     """
+    from omnigent.server.auth import RESERVED_USER_LOCAL
+
     rows: dict[str, dict[str, object]] = {}
     hosts = host_store.list_hosts(user_id or RESERVED_USER_LOCAL)
     # An online host's name wins where two hosts name one id differently.
@@ -114,6 +128,8 @@ def wrap_harnesses_router(original: Any) -> Any:
 
     @functools.wraps(original)
     def create_harnesses_router(*, auth_provider: AuthProvider | None = None) -> Any:
+        import asyncio
+
         from omnigent.harness_plugins import harness_capabilities
         from omnigent.server.routes._auth_helpers import require_user
 
@@ -143,3 +159,26 @@ def wrap_harnesses_router(original: Any) -> Any:
         return router
 
     return create_harnesses_router
+
+
+def _install(server: ForkServer, app: Any, stores: AppStores) -> None:  # noqa: ARG001
+    use_registry(stores.host_registry)
+
+
+async def _learn_host_names(connection: Any | None) -> None:
+    if connection is not None:
+        learn(connection)
+
+
+register_server_part(
+    ServerPart("acp agent names", 51, install=_install, seed_host_agents=_learn_host_names)
+)
+register(
+    Patch(
+        "omnigent.server.routes.harnesses",
+        "create_harnesses_router",
+        lambda original, _module: wrap_harnesses_router(original),
+        "c871bbd958ae6dc6",
+        "a person sees the names that their own hosts give ACP agents",
+    )
+)
