@@ -2,7 +2,7 @@
 
 A harness reports pre-tool and permission activity as a :class:`ToolCallEvent`. Its
 :class:`ToolVocabulary` names the call for policies, a :class:`ToolNameDialect` renames it for
-the platform, and the :class:`ToolEventPort` evaluates it through the existing policy path and
+the platform, and the :class:`BridgePort` evaluates it through the existing policy path and
 forwards the harness's questions to the person. The runtime adapter calls
 :func:`prepare_executor` once per turn, which gives each executor its port. An
 :class:`AskDispositionProvider` settles an ASK without a card, for the server's native and
@@ -151,18 +151,6 @@ class ToolNameDialect(Protocol):
     id: str
 
     def normalise(self, event: ToolCallEvent, call: PolicyToolCall) -> PolicyToolCall: ...
-
-
-class ToolEventPort(Protocol):
-    """What an executor calls. Fails closed with no active turn."""
-
-    async def pre_tool(self, event: ToolCallEvent) -> ToolDecision: ...
-    async def permission(
-        self, event: ToolCallEvent, reviewer: _Reviewer | None = None
-    ) -> PermissionDecision: ...
-    async def ask_question(
-        self, tool_input: Mapping[str, object]
-    ) -> Mapping[str, object] | str: ...
 
 
 @dataclass(frozen=True)
