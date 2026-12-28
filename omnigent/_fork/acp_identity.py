@@ -106,6 +106,20 @@ def _shown(named: list[AcpAgentEntry]) -> dict[int, AcpAgentEntry]:
     return {index: assigned[index] for index in sorted(place.values())}
 
 
+def shown_by_row(rows: list[object]) -> dict[int, AcpAgentEntry]:
+    """Return the shown entries by their row in the config's ``agents`` list.
+
+    :raises ValueError: When a row has a setting of the wrong type.
+    """
+
+    def _named(some: list[object]) -> list[AcpAgentEntry]:
+        return _read_named({"acp": {"agents": some}})
+
+    # The reader skips a row it cannot use.
+    used = [index for index, row in enumerate(rows) if _named([row])]
+    return {used[place]: _as_shown(entry) for place, entry in _shown(_named(rows)).items()}
+
+
 def _as_shown(entry: AcpAgentEntry) -> AcpAgentEntry:
     """Return *entry* under the built-in agent's name where it runs under that agent's id.
 
@@ -218,9 +232,9 @@ def _encode_hello(original: Any, module: Any) -> Any:
             return text
         try:
             former = former_ids()
-        except Exception:
-            # A config that cannot be read must not keep the host offline.
-            _logger.debug("former ACP agent ids unavailable", exc_info=True)
+        except Exception as exc:  # noqa: BLE001 - logged by type only
+            # A config that cannot be read must not keep the host offline. Its error can quote it.
+            _logger.debug("former ACP agent ids unavailable (%s)", type(exc).__name__)
             return text
         return json.dumps({**json.loads(text), FORMER_IDS: former}) if former else text
 

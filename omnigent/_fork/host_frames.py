@@ -1,9 +1,10 @@
-"""Harness reports and CLI updates on the host tunnel."""
+"""Harness reports, CLI updates and ACP agent changes on the host tunnel."""
 
 from __future__ import annotations
 
 import functools
 import logging
+import traceback
 from collections.abc import Callable
 from dataclasses import dataclass
 from types import ModuleType
@@ -22,6 +23,7 @@ if TYPE_CHECKING:
     from omnigent.util.json_types import JsonObject as _JsonObject
 
 CAP_HARNESS_REPORT = "harness_report"
+CAP_ACP_AGENTS = "acp_agents_config"
 _logger = logging.getLogger("omnigent.host.connect")
 
 
@@ -67,19 +69,88 @@ class HostUpdateHarnessResultFrame:
     error: str | None = None
 
 
-async def handle_version_request(
+@dataclass
+class HostAcpAgentsFrame:
+    """List the host's ACP agents, or save or delete one in its config."""
+
+    request_id: str
+    action: str  # "list", "save" or "delete"
+    agent: dict[str, object] | None = None
+
+
+@dataclass
+class HostAcpAgentsResultFrame:
+    """Return the agents, with the new readiness after a change."""
+
+    request_id: str
+    status: str  # "ok", "refused" (the person can act on ``error``) or "failed"
+    agents: list[dict[str, object]] | None = None
+    configured_harnesses: dict[str, HarnessAvailability] | None = None
+    error: str | None = None
+
+
+REQUEST_FRAMES = (HostHarnessReportFrame, HostUpdateHarnessFrame, HostAcpAgentsFrame)
+RESULT_FRAMES = (
+    HostHarnessReportResultFrame,
+    HostUpdateHarnessResultFrame,
+    HostAcpAgentsResultFrame,
+)
+
+
+async def handle_request(
     host: HostProcess,
     socket: ClientConnection,
-    frame: HostHarnessReportFrame | HostUpdateHarnessFrame,
+    frame: HostHarnessReportFrame | HostUpdateHarnessFrame | HostAcpAgentsFrame,
 ) -> None:
-    result: HostHarnessReportResultFrame | HostUpdateHarnessResultFrame
+    result: HostHarnessReportResultFrame | HostUpdateHarnessResultFrame | HostAcpAgentsResultFrame
     if isinstance(frame, HostHarnessReportFrame):
         result = await host._run_host_subprocess_in_thread(lambda: _build_report(frame))
+    elif isinstance(frame, HostAcpAgentsFrame):
+        result = await host._run_host_subprocess_in_thread(lambda: _acp_agents(host, frame))
+        if result.configured_harnesses is not None:
+            host._replace_capabilities(result.configured_harnesses, None)
     else:
         result = await host._run_host_subprocess_in_thread(lambda: _update_harness(host, frame))
         if result.status in ("ok", "noop"):
             host._replace_capabilities(result.configured_harnesses, result.gateway_inference)
     await host._send_text(socket, host._encode_frame(result))
+
+
+def _acp_agents(host: HostProcess, frame: HostAcpAgentsFrame) -> HostAcpAgentsResultFrame:
+    from omnigent.onboarding import fork_acp_agents as writer
+
+    agent = frame.agent or {}
+    try:
+        if frame.action == "list":
+            return HostAcpAgentsResultFrame(frame.request_id, "ok", writer.listed_acp_agents())
+        agent_id = agent.get("id")
+        if frame.action == "delete":
+            agents = writer.delete_acp_agent(str(agent_id))
+        else:
+            names = agent.get("env_passthrough")
+            model = agent.get("model")
+            agents = writer.save_acp_agent(
+                None if agent_id is None else str(agent_id),
+                writer.AcpAgentForm(
+                    name=str(agent.get("name") or ""),
+                    command=str(agent.get("command") or ""),
+                    model=None if model is None else str(model),
+                    env_passthrough=tuple(map(str, names)) if isinstance(names, list) else (),
+                ),
+            )
+    except writer.AcpAgentRefused as exc:
+        return HostAcpAgentsResultFrame(frame.request_id, "refused", error=str(exc))
+    except Exception as exc:  # noqa: BLE001 - logged without its message
+        # The frames without the message: an error about config.yaml can quote a key in it.
+        where = "".join(traceback.format_tb(exc.__traceback__))
+        _logger.error("Host ACP agent %s failed: %s\n%s", frame.action, type(exc).__name__, where)
+        return HostAcpAgentsResultFrame(
+            frame.request_id,
+            "failed",
+            error="The host could not change its ACP agents. See the host's log, then try again.",
+        )
+    configured, _ = host._fresh_harness_state()
+    return HostAcpAgentsResultFrame(frame.request_id, "ok", agents, configured)
 
 
 def _build_report(frame: HostHarnessReportFrame) -> HostHarnessReportResultFrame:
@@ -122,11 +193,16 @@ def _update_harness(
     )
 
 
-def resolve_version_result(
-    connection: HostConnection, frame: HostHarnessReportResultFrame | HostUpdateHarnessResultFrame
+def resolve_result(
+    connection: HostConnection,
+    frame: HostHarnessReportResultFrame | HostUpdateHarnessResultFrame | HostAcpAgentsResultFrame,
 ) -> None:
     result: dict[str, Any] = {"status": frame.status}
-    if isinstance(frame, HostHarnessReportResultFrame):
+    if isinstance(frame, HostAcpAgentsResultFrame):
+        # Request ids are random, so these share the reports' pending map.
+        future = connection.pending_harness_reports.pop(frame.request_id, None)
+        result.update(agents=frame.agents, configured_harnesses=frame.configured_harnesses)
+    elif isinstance(frame, HostHarnessReportResultFrame):
         future = connection.pending_harness_reports.pop(frame.request_id, None)
         result["harnesses"] = frame.harnesses
     else:
@@ -197,6 +273,26 @@ def _encode(
                     "error": frame.error,
                 }
             )
+        if isinstance(frame, HostAcpAgentsFrame):
+            return _encode_payload(
+                {
+                    "kind": HostFrameKind.ACP_AGENTS.value,
+                    "request_id": frame.request_id,
+                    "action": frame.action,
+                    "agent": frame.agent,
+                }
+            )
+        if isinstance(frame, HostAcpAgentsResultFrame):
+            return _encode_payload(
+                {
+                    "kind": HostFrameKind.ACP_AGENTS_RESULT.value,
+                    "request_id": frame.request_id,
+                    "status": frame.status,
+                    "agents": frame.agents,
+                    **_encode_configured_harnesses(frame.configured_harnesses),
+                    "error": frame.error,
+                }
+            )
         return original(frame)
 
     return encode
@@ -228,9 +324,40 @@ def _decode(
                 )
             case HostFrameKind.UPDATE_HARNESS_RESULT:
                 return _decode_update_harness_result(msg)
+            case HostFrameKind.ACP_AGENTS:
+                agent = msg.get("agent")
+                return HostAcpAgentsFrame(
+                    request_id=_required_str(msg, "request_id"),
+                    action=_required_str(msg, "action"),
+                    agent=dict(agent) if isinstance(agent, dict) else None,
+                )
+            case HostFrameKind.ACP_AGENTS_RESULT:
+                return _decode_acp_agents_result(msg)
         return original(kind, msg)
 
     return decode
+
+
+def _decode_acp_agents_result(msg: _JsonObject) -> HostAcpAgentsResultFrame:
+    """Decode a host.acp_agents_result frame."""
+    from omnigent.host.frames import (
+        _decode_configured_harnesses,
+        _optional_nullable_str,
+        _required_str,
+    )
+
+    agents = msg.get("agents")
+    return HostAcpAgentsResultFrame(
+        request_id=_required_str(msg, "request_id"),
+        status=_required_str(msg, "status"),
+        agents=(
+            [dict(row) for row in agents if isinstance(row, dict)]
+            if isinstance(agents, list)
+            else None
+        ),
+        configured_harnesses=_decode_configured_harnesses(msg),
+        error=_optional_nullable_str(msg, "error"),
+    )
 
 
 def _decode_harness_report_result(msg: _JsonObject) -> HostHarnessReportResultFrame:

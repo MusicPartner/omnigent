@@ -21,6 +21,7 @@ import {
   type SettingsDomFinding,
   settingsCoverageProblems,
 } from "@/test/settingsDomAudit";
+import { AcpAgentsSection } from "../ForkAcpAgentForm";
 import { ForkHarnessReadyStatus } from "../ForkHarnessReadyStatus";
 import {
   HarnessVersionCheck,
@@ -61,7 +62,10 @@ vi.mock("@/hooks/forkCentralSettings", () => ({
   }),
 }));
 vi.mock("@/lib/CapabilitiesContext", () => ({
-  useServerInfo: () => ({ features: { project_connections: true }, single_user: false }),
+  useServerInfo: () => ({
+    features: { project_connections: true, harness_install: true },
+    single_user: false,
+  }),
 }));
 vi.mock("@/hooks/useIsAdmin", () => ({ useIsAdmin: () => true }));
 vi.mock("@/hooks/useHosts", () => ({ useHosts: () => ({ data: [] }) }));
@@ -349,6 +353,42 @@ async function auditModelConnections() {
   audit("creating a connection");
 }
 
+/** The Harnesses page's ACP agents: the list, the form and the delete question. */
+async function auditAcpAgents() {
+  const agent = {
+    id: "goose",
+    name: "Goose",
+    command: "goose acp",
+    model: null,
+    env_passthrough: [],
+    editable: true,
+  };
+  vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify({ agents: [agent] }))));
+  show(
+    <AcpAgentsSection
+      host={{ host_id: "h1", name: "Build host", owner: "example-user", status: "online" }}
+      cards={[]}
+    />,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Manage ACP agents" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  const press = (name: string) => fireEvent.click(dialog.getByRole("button", { name }));
+  audit("acp agents, listed");
+  press("Add agent");
+  audit("acp agents, adding");
+  press("Cancel");
+  press("Edit");
+  audit("acp agents, changing");
+  fireEvent.change(dialog.getByRole("textbox", { name: "Command" }), { target: { value: "x" } });
+  fireEvent.keyDown(dialog.getByRole("textbox", { name: "Command" }), { key: "Escape" });
+  audit("acp agents, closing a changed form");
+  fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+  press("Cancel");
+  press("Delete");
+  audit("acp agents, deleting");
+  vi.unstubAllGlobals();
+}
+
 /** A page whose list the server did not send, with the button that asks again. */
 async function auditLoadFailure(page: string, ui: ReactNode) {
   server.fails = true;
@@ -364,6 +404,8 @@ it("finds an owner for every control of the fork's settings, and shows every row
   auditCopilotAccounts();
   auditCentralSettings();
   await auditModelConnections();
+  cleanup();
+  await auditAcpAgents();
   cleanup();
   await auditLoadFailure("central settings", <ForkCentralSettings />);
   await auditLoadFailure("connections", <ManagedConnectionsSettings />);

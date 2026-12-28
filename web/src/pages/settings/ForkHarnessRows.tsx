@@ -9,6 +9,7 @@ import { harnessAccountKey } from "@/lib/nativeHarnessModes";
 import type { harnessStatus } from "@/lib/harnessFix";
 import { FORK_HARNESS_DESCRIPTIONS, hiddenSearchWords } from "./search/catalog/forkHarnessMembers";
 import { harnessRowEntries } from "./search/catalog/forkHarnessPages";
+import { AcpAgentsSection } from "./ForkAcpAgentForm";
 import { ForkHarnessReadyStatus } from "./ForkHarnessReadyStatus";
 import { SettingsItem } from "./search/SettingsItem";
 import { settingsControlProps } from "./search/settingsControl";
@@ -208,32 +209,21 @@ export function useCardVersion(row: HarnessRow): HarnessVersionView | null {
 
 export function HarnessGrid({
   rows,
-  active,
+  host,
   versions,
   children,
 }: {
   rows: HarnessRow[];
-  active: boolean;
+  host: Host | null;
   versions: HarnessVersions;
   children: (row: HarnessRow) => ReactNode;
 }) {
-  const className = cn("grid grid-cols-1 gap-3 @[520px]:grid-cols-2", !active && "opacity-50");
+  const className = cn("grid grid-cols-1 gap-3 @[520px]:grid-cols-2", !host && "opacity-50");
   const acp = rows.filter((row) => row.kind === "acp");
   return (
     <VersionsContext.Provider value={versions}>
       <div className={className}>{rows.filter((row) => row.kind !== "acp").map(children)}</div>
-      {acp.length > 0 && (
-        <section className="mt-6 flex flex-col gap-3" data-testid="harness-acp-rows">
-          <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-            ACP agents
-          </h2>
-          <p className="text-sm text-muted-foreground">
-            Other coding agents you can run on your hosts. To add one, run <code>omni setup</code>{" "}
-            on the host that should run it.
-          </p>
-          <div className={className}>{acp.map(children)}</div>
-        </section>
-      )}
+      <AcpAgentsSection host={host} cards={acp.map(children)} className={className} />
     </VersionsContext.Provider>
   );
 }

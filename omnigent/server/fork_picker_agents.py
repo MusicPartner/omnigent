@@ -174,6 +174,13 @@ def _reserved_names(app_module: Any) -> frozenset[str]:
     return frozenset(names | _operator_owned_names(app_module))
 
 
+def is_reserved_name(slug: str) -> bool:
+    """Whether the server's own agents hold *slug*, so no host's agent of that id is offered."""
+    from omnigent.server import app as app_module
+
+    return slug in (_context.reserved if _context else _reserved_names(app_module))
+
+
 def _is_host_agent(context: _SeedContext, agent: Agent) -> bool:
     """Whether a host added *agent*: a built-in row on ``acp:<slug>`` the server does not own."""
     from omnigent.db.utils import builtin_agent_id

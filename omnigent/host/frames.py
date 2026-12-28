@@ -53,10 +53,13 @@ from omnigent.util.json_types import JsonObject as _JsonObject
 from omnigent.util.tunnel_limits import RUNNER_TUNNEL_MAX_MESSAGE_BYTES
 
 CAP_HARNESS_REPORT = _version_frames.CAP_HARNESS_REPORT
+CAP_ACP_AGENTS = _version_frames.CAP_ACP_AGENTS
 HostHarnessReportFrame = _version_frames.HostHarnessReportFrame
 HostHarnessReportResultFrame = _version_frames.HostHarnessReportResultFrame
 HostUpdateHarnessFrame = _version_frames.HostUpdateHarnessFrame
 HostUpdateHarnessResultFrame = _version_frames.HostUpdateHarnessResultFrame
+HostAcpAgentsFrame = _version_frames.HostAcpAgentsFrame
+HostAcpAgentsResultFrame = _version_frames.HostAcpAgentsResultFrame
 
 # Structured error code carried in ``HostLaunchRunnerResultFrame.error_code``
 # when the host refuses a launch because the session's harness is not
@@ -168,6 +171,7 @@ HOST_CAPABILITIES: list[str] = [
     CAP_HARNESS_ACCOUNTS,
     CAP_HARNESS_LOGIN,
     CAP_HARNESS_REPORT,
+    CAP_ACP_AGENTS,
     CAP_CLONE_REPOSITORY,
     CAP_LONG_SESSION_MESSAGES,
     CAP_MEMORY_IMPORT_SKILL,
@@ -330,6 +334,8 @@ class HostFrameKind(str, Enum):
     HARNESS_REPORT_RESULT = "host.harness_report_result"
     UPDATE_HARNESS = "host.update_harness"
     UPDATE_HARNESS_RESULT = "host.update_harness_result"
+    ACP_AGENTS = "host.acp_agents"
+    ACP_AGENTS_RESULT = "host.acp_agents_result"
     PROBE_HARNESS_ACCOUNTS = "host.probe_harness_accounts"
     PROBE_HARNESS_ACCOUNTS_RESULT = "host.probe_harness_accounts_result"
     HARNESS_LOGIN = "host.harness_login"
@@ -2186,6 +2192,8 @@ HostFrame = (
     | HostHarnessReportResultFrame
     | HostUpdateHarnessFrame
     | HostUpdateHarnessResultFrame
+    | HostAcpAgentsFrame
+    | HostAcpAgentsResultFrame
     | HostProbeAccountsFrame
     | HostProbeAccountsResultFrame
     | HostHarnessLoginFrame

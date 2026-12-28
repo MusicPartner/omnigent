@@ -1,4 +1,4 @@
-"""Harness reporting and updates on the host router."""
+"""Harness reporting, updates and ACP agents on the host router."""
 
 from __future__ import annotations
 
@@ -7,22 +7,27 @@ import secrets
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from omnigent._fork.signin_hygiene import is_vendor_signin_url as is_vendor_signin_url
 from omnigent._fork.signin_hygiene import require_ui_session as require_ui_session
+from omnigent.acp_builtin_agents import MAX_ACP_SLUG_LENGTH, builtin_started_by
 from omnigent.host.frames import (
+    CAP_ACP_AGENTS,
     CAP_HARNESS_REPORT,
+    HostAcpAgentsFrame,
     HostHarnessReportFrame,
     HostUpdateHarnessFrame,
     encode_host_frame,
     optional_str_bool_map,
 )
+from omnigent.onboarding.acp_auth import slugify
 from omnigent.onboarding.harness_install import ui_install_key
 from omnigent.server.auth import AuthProvider
 from omnigent.server.host_registry import HostConnection, HostRegistry
+from omnigent.server.routes._origin import require_trusted_origin
 from omnigent.stores.host_store import HostStore
 
 # The report reads local versions and cached latest versions; a stalled host
@@ -124,6 +129,32 @@ async def _proxy_update_harness(
         timeout_s=_INSTALL_HARNESS_TIMEOUT_S,
         action="update_harness",
     )
+
+
+class AcpAgentRequest(BaseModel):
+    """Request body for ``PUT /v1/hosts/{id}/acp-agents``: a new agent has no ``id``."""
+
+    id: str | None = Field(default=None, max_length=MAX_ACP_SLUG_LENGTH)
+    name: str = Field(default="", max_length=100)
+    command: str = Field(max_length=4000)
+    model: str | None = Field(default=None, max_length=200)
+    env_passthrough: list[str] = Field(default_factory=list, max_length=32)
+
+
+def _refuse_reserved_name(agent: dict[str, object]) -> None:
+    """Refuse a new agent that New Chat would never offer, its id being the server's own."""
+    from omnigent.server.fork_picker_agents import is_reserved_name
+
+    slug = slugify(str(agent["name"]))
+    # An agent that starts a built-in's program gets that agent's id, not its name's.
+    if is_reserved_name(slug) and builtin_started_by(str(agent["command"])) is None:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f'Omnigent has its own agent named "{slug}", so New Chat would not offer yours. '
+                "Use another name."
+            ),
+        )
 
 
 def register_harness_routes(
@@ -277,3 +308,69 @@ def register_harness_routes(
             "configured_harnesses": updated_configured,
             "harness_accounts": updated_accounts,
         }
+
+    async def _acp_agents(
+        request: Request, host_id: str, action: str, agent: dict[str, object] | None = None
+    ) -> Any:
+        """Have the host list, save or delete ACP agents; the server keeps none of it.
+
+        A saved command runs on the host, so only its owner may ask, in the web UI.
+
+        :raises HTTPException: 404 when disabled, 403 for a foreign host or a request without
+            the web session, 400 when the host refuses the change, 502 when it fails. A host
+            that predates this answers 409 with code ``acp_agents_unsupported``.
+        """
+        require_harness_install()
+        host, conn = await _connected_owned_host(
+            request=request,
+            host_id=host_id,
+            auth_provider=auth_provider,
+            host_registry=host_registry,
+            host_store=host_store,
+        )
+        require_ui_session(request, auth_provider)
+        if CAP_ACP_AGENTS not in conn.hello.capabilities:
+            return JSONResponse(
+                status_code=409,
+                content={
+                    "code": "acp_agents_unsupported",
+                    "detail": "this host is too old to change ACP agents; update omnigent there",
+                },
+            )
+        if action == "save" and agent is not None and agent["id"] is None:
+            _refuse_reserved_name(agent)
+        result = await _send_host_request_and_wait(
+            host_registry=host_registry,
+            host_conn=conn,
+            pending=conn.pending_harness_reports,
+            build_frame=lambda request_id: HostAcpAgentsFrame(request_id, action, agent),
+            timeout_s=_HARNESS_REPORT_TIMEOUT_S,
+            action="the ACP agent request",
+        )
+        if result.get("status") != "ok":
+            raise HTTPException(
+                status_code=400 if result.get("status") == "refused" else 502,
+                detail=result.get("error") or "the host could not change its ACP agents",
+            )
+        body = {"object": "acp_agents", "host_id": host.host_id, "agents": result.get("agents")}
+        if action != "list":
+            configured, _ = await apply_harness_snapshot(host.host_id, conn, result)
+            body["configured_harnesses"] = configured
+        return body
+
+    @router.get("/hosts/{host_id}/acp-agents")
+    async def list_host_acp_agents(request: Request, host_id: str) -> Any:
+        """List the ACP agents in the host's config."""
+        return await _acp_agents(request, host_id, "list")
+
+    @router.put("/hosts/{host_id}/acp-agents", dependencies=[Depends(require_trusted_origin)])
+    async def save_host_acp_agent(request: Request, host_id: str, body: AcpAgentRequest) -> Any:
+        """Add an ACP agent to the host's config, or change the one with ``id``."""
+        return await _acp_agents(request, host_id, "save", body.model_dump())
+
+    @router.delete(
+        "/hosts/{host_id}/acp-agents/{agent_id}", dependencies=[Depends(require_trusted_origin)]
+    )
+    async def delete_host_acp_agent(request: Request, host_id: str, agent_id: str) -> Any:
+        """Delete an ACP agent from the host's config."""
+        return await _acp_agents(request, host_id, "delete", {"id": agent_id})
