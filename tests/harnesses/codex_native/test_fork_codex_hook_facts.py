@@ -639,6 +639,32 @@ async def test_a_terminal_without_its_check_does_not_start(
         assert "runner log" not in shown["message"]
 
 
+@pytest.mark.parametrize(
+    "said", ["The file is not there. (os error 2)", "broken.toml:2:4: no value"]
+)
+async def test_a_configuration_that_codex_cannot_read_is_named_first(
+    said: str, terminal: SimpleNamespace
+) -> None:
+    """Codex 0.180 names neither the setting nor the path of a missing model catalog."""
+    server = await terminal.start(terminal.policies.url)
+    config = server.codex_home / "config.toml"
+    config.write_text('model_catalog_json = "gone.json"\n', encoding="utf-8")
+    entry = {"cwd": str(server.cwd), "hooks": [], "errors": [{"path": "x", "message": said}]}
+    client = SimpleNamespace(request=AsyncMock(return_value={"result": {"data": [entry]}}))
+
+    with pytest.raises(RuntimeError) as failed:
+        await server._trust_policy_hooks(client=client)
+    with pytest.raises(OmnigentError) as refused:
+        server._disable_policy_hook(f"Codex policy hook could not be trusted: {failed.value}")
+
+    shown = _native_terminal_start_error_payload(refused.value, "Codex", session_id=SESSION)
+    message = shown["message"]
+    assert message.startswith("Codex was not started, because it cannot read its configuration.")
+    missing = f"model_catalog_json names a missing file: {server.codex_home}"
+    cause = missing if "os error" in said else said
+    assert f"start the session again: {cause}" in refused.value.message
+
+
 class _Socket:
     """What a Codex sends on one connection."""
 

@@ -364,10 +364,11 @@ def _verify_the_check(
         # A hook of a file can carry the same command.
         found = [hook for hook in hooks if hook.get("source") == "sessionFlags"]
         if len(found) < len(_EVENTS):
-            from omnigent.inner.codex_sdk_policy_hook import codex_config_errors
+            from omnigent.inner.codex_sdk_policy_hook import CONFIG_UNREADABLE, codex_config_errors
 
-            errors = codex_config_errors(listed)
-            raise RuntimeError(errors or "Codex did not load the Omnigent policy hook")
+            if errors := codex_config_errors(listed, server.codex_home, server.cwd):
+                raise RuntimeError(CONFIG_UNREADABLE + errors)
+            raise RuntimeError("Codex did not load the Omnigent policy hook")
         return [h for h in found if h.get("trustStatus") not in module._TRUSTED_HOOK_STATUSES]
 
     async def trust(server: Any, client: Any) -> None:
@@ -416,14 +417,16 @@ def _refuse_an_unchecked_start(
         # A broken configuration, also one in the repository, would switch the check off.
         if self.ap_server_url and self.session_id:
             from omnigent.errors import ErrorCode, OmnigentError
+            from omnigent.inner.codex_sdk_policy_hook import CONFIG_UNREADABLE
 
             # The chat keeps the first 256 characters, so the cause must come early.
-            cause = reason.removeprefix("Codex policy hook could not be trusted: ")
-            raise OmnigentError(
-                "Codex was not started, because policies could not check its tool calls. "
-                f"Correct this, then start the session again: {cause}",
-                code=ErrorCode.HARNESS_NOT_CONFIGURED,
-            )
+            message = reason.removeprefix("Codex policy hook could not be trusted: ")
+            if not message.startswith(CONFIG_UNREADABLE):
+                message = (
+                    "Codex was not started, because policies could not check its tool calls. "
+                    f"Correct this, then start the session again: {message}"
+                )
+            raise OmnigentError(message, code=ErrorCode.HARNESS_NOT_CONFIGURED)
         original(self, reason)
 
     return _disable_policy_hook
@@ -501,9 +504,8 @@ def _name_the_broken_file(
             config_overrides=[o for o in server.config_overrides if not o.startswith(selected)],
             launch_args=arguments,
         ) as client:
-            return codex_config_errors(
-                await client.request("hooks/list", {"cwds": [str(server.cwd)]})
-            )
+            listed = await client.request("hooks/list", {"cwds": [str(server.cwd)]})
+            return codex_config_errors(listed, server.codex_home, server.cwd)
 
     @functools.wraps(original)
     async def _wait_until_ready(self: Any) -> Any:
@@ -513,6 +515,7 @@ def _name_the_broken_file(
             import asyncio
 
             from omnigent.errors import ErrorCode, OmnigentError
+            from omnigent.inner.codex_sdk_policy_hook import CONFIG_UNREADABLE
 
             # One broken file, also one of the repository, makes Codex drop all of them, and with
             # them the provider that the launch selects. It says so only without that selection.
@@ -525,9 +528,7 @@ def _name_the_broken_file(
             if not cause:
                 raise
             raise OmnigentError(
-                "Codex was not started, because it cannot read its configuration. "
-                f"Correct this, then start the session again: {cause}",
-                code=ErrorCode.HARNESS_NOT_CONFIGURED,
+                CONFIG_UNREADABLE + cause, code=ErrorCode.HARNESS_NOT_CONFIGURED
             ) from missing
 
     return _wait_until_ready
