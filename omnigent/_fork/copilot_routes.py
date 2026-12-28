@@ -309,11 +309,14 @@ def explain_terminal_refusal(original: Callable[..., Any], _module: Any) -> Call
 
     @functools.wraps(original)
     async def post(client: Any, *, session_id: str, terminal: Any) -> None:
-        from omnigent.onboarding.copilot_refused_token import explain_refusal
+        from omnigent.onboarding.copilot_refused_token import explain_refusal, note_accepted
 
+        mark = _terminal_tokens.get(session_id)
         if terminal.status == "failed" and terminal.output:
-            output = explain_refusal(terminal.output, _terminal_tokens.get(session_id))
+            output = explain_refusal(terminal.output, mark)
             terminal = dataclasses.replace(terminal, output=output)
+        elif terminal.status == "idle" and terminal.output:
+            note_accepted(mark)
         await original(client, session_id=session_id, terminal=terminal)
 
     return post

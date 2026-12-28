@@ -108,10 +108,15 @@ def _remove_if_still_served(target: Path, session_id: str) -> None:
 
 
 def former_copilot_root() -> Path | None:
-    """Where Copilot's bridge folders were before; ``None`` where they still are."""
+    """Where Copilot's bridge folders were before; ``None`` where they still are.
+
+    Also ``None`` behind a link, which would lead a removal somewhere else.
+    """
     if not IS_WINDOWS:
         return None
-    return Path(tempfile.gettempdir()) / f"omnigent-{stable_user_id()}" / "copilot-native"
+    root = Path(tempfile.gettempdir()) / f"omnigent-{stable_user_id()}" / "copilot-native"
+    linked = any(folder.is_junction() or folder.is_symlink() for folder in (root.parent, root))
+    return None if linked else root
 
 
 def former_copilot_folder(bridge_dir: Path) -> Path | None:

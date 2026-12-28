@@ -56,8 +56,13 @@ def native_terminal_supported() -> bool:
     return not IS_WINDOWS or psmux_on_path() is not None
 
 
-# What signs the Copilot terminal in. Only its program needs them, and only at its start.
-_LAUNCH_SECRETS = ("COPILOT_GITHUB_TOKEN", "COPILOT_PROVIDER_API_KEY")
+# What signs the Copilot terminal in. Only its program needs them, and only at its start. On a
+# passthrough connection the person's key is one of the headers.
+_LAUNCH_SECRETS = (
+    "COPILOT_GITHUB_TOKEN",
+    "COPILOT_PROVIDER_API_KEY",
+    "COPILOT_PROVIDER_HEADERS",
+)
 
 # psmux reports status 0 for every dead pane, so the launch wrapper records the program's own.
 _PSMUX_EXIT_STATUS_FILE = "exit-status"

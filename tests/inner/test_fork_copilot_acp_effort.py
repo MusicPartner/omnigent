@@ -3,6 +3,7 @@
 Covers ``omnigent._fork.copilot_acp_effort``.
 """
 
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -303,18 +304,64 @@ def test_a_connection_offers_no_effort(monkeypatch: pytest.MonkeyPatch, routed: 
 
 
 @pytest.mark.asyncio
-async def test_a_connection_refuses_an_effort_in_words(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_a_stored_effort_stops_no_turn_on_a_connection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     _on_a_connection(monkeypatch)
     executor = _executor()
     rpc = AsyncMock()
     monkeypatch.setattr(executor, "_rpc", rpc)
 
     configure = executor._turn_options(ExecutorConfig(extra={"reasoning_effort": "high"}))
-    error = await configure("session")
-    assert isinstance(error, ExecutorError)
-    assert "model connection" in error.message
-    assert error.preserve_session
-
-    configure = executor._turn_options(ExecutorConfig())
     assert await configure("session") is None
     rpc.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("harness", "family", "turn", "told"),
+    [
+        ("acp", "copilot", {"reasoning": {"effort": "high"}}, True),
+        ("acp", "copilot", {}, False),
+        ("acp", None, {"reasoning": {"effort": "high"}}, False),
+        ("copilot", "copilot", {"reasoning": {"effort": "high"}}, False),
+    ],
+)
+async def test_the_person_is_told_once_after_the_turn(
+    monkeypatch: pytest.MonkeyPatch, harness: str, family: str | None, turn: dict, told: bool
+) -> None:
+    from omnigent._fork import copilot_acp_effort, launch_notes
+    from omnigent.model_routes import PreparedRoute
+
+    order: list[str] = []
+    notes: list[tuple] = []
+
+    async def post(client: object, session_id: str, *, code: str, note: str) -> None:
+        order.append("note")
+        notes.append((client, session_id, code, "effort" in note))
+
+    monkeypatch.setattr(launch_notes, "post_note", post)
+    monkeypatch.setattr(copilot_acp_effort, "_told", set())
+    route = PreparedRoute("test", family) if family else None
+    state = SimpleNamespace(route=route)
+    ready = copilot_acp_effort._tell_about_effort(AsyncMock(return_value=state), None)
+
+    async def run_turn() -> None:
+        assert await ready("session", harness, "client", turn) is state
+        await asyncio.sleep(0)
+        order.append("turn ended")
+
+    for _ in range(2):
+        await asyncio.create_task(run_turn())
+        for _ in range(3):
+            await asyncio.sleep(0)
+
+    expected = [("client", "session", "copilot_acp_effort_not_used", True)]
+    assert notes == (expected if told else [])
+    assert order[0] == "turn ended"
+
+
+def test_the_runner_asks_at_every_turn() -> None:
+    from omnigent.runner import app
+
+    assert app.session_route_ready.__wrapped__ is not None

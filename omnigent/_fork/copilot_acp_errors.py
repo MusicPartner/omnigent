@@ -78,7 +78,7 @@ def _run_turn(
     @functools.wraps(original)
     async def run_turn(self: Any, *args: Any, **kwargs: Any) -> AsyncGenerator[Any, None]:
         from omnigent._fork.copilot_routes import STORED_TOKEN_ATTR
-        from omnigent.onboarding.copilot_refused_token import explain_refusal
+        from omnigent.onboarding.copilot_refused_token import explain_refusal, note_accepted
 
         copilot = drives_copilot_cli(self)
         if copilot:
@@ -94,11 +94,14 @@ def _run_turn(
                         usage=event.usage,
                         preserve_session=True,
                     )
-                if copilot and isinstance(event, module.ExecutorError):
-                    mark = getattr(self, STORED_TOKEN_ATTR, None)
+                # Without a mark the agent signs in with something else, or uses a connection.
+                mark = getattr(self, STORED_TOKEN_ATTR, None) if copilot else None
+                if isinstance(event, module.ExecutorError):
                     event = dataclasses.replace(
                         event, message=explain_refusal(event.message, mark)
                     )
+                elif isinstance(event, module.TurnComplete):
+                    note_accepted(mark)
                 yield event
         finally:
             await turn.aclose()

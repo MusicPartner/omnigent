@@ -165,6 +165,31 @@ def test_the_sweep_removes_every_former_folder_that_no_program_uses(
     assert used.exists() and recent.exists()
 
 
+@pytest.mark.parametrize("linked", ["copilot-native", "its parent"])
+def test_nothing_behind_a_link_at_the_former_root_is_touched(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, killed: list[Path], linked: str
+) -> None:
+    from omnigent.host import windows_stale_temp_dirs as sweep
+
+    former = _former()
+    link = former.parent if linked == "copilot-native" else former.parent.parent
+    target = tmp_path / "elsewhere"
+    link.rename(target)
+    subprocess.run(
+        ["cmd", "/c", "mklink", "/J", str(link), str(target)], check=True, capture_output=True
+    )
+    kept = former.resolve()
+    old = time.time() - 2 * sweep.STALE_AFTER_S
+    for path in (*kept.iterdir(), kept):
+        os.utime(path, (old, old))
+    monkeypatch.setattr(sweep, "read_live_processes", list)
+
+    sweep.reap_stale_runner_temp()
+    _end_orphan(_SESSION, bridge.bridge_dir_for_session_id(_SESSION), _NOT_RUNNING)
+
+    assert killed == [] and (kept / "tmux.json").is_file()
+
+
 async def test_deleting_a_session_removes_its_former_folder_and_attachments(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

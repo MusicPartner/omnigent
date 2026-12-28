@@ -69,7 +69,35 @@ def test_an_old_note_does_not_count(monkeypatch: pytest.MonkeyPatch) -> None:
     assert not refused.was_refused(mark)
 
 
-@pytest.mark.parametrize("message", ["429 Rate limit reached", "The model was not found."])
+@pytest.mark.parametrize(
+    "message",
+    [
+        "HTTP 401: Unauthorized",
+        "Bad credentials",
+        "No authentication info available.",
+        "Not authenticated. Sign in first.",
+        "Authentication required",
+    ],
+)
+def test_a_refused_sign_in_is_noted(message: str) -> None:
+    mark = refused.stored_token_mark()
+    assert _explained(refused.explain_refusal(message, mark))
+    assert refused.was_refused(mark)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "429 Rate limit reached",
+        "The model was not found.",
+        "403 Forbidden: Copilot is disabled by your organization's policy",
+        "Authentication failed: 403 the organization does not allow this model",
+        "407 Proxy Authentication Required",
+        "Proxy authentication required",
+        "You are not authorized: unauthorized model",
+        "forbidden",
+    ],
+)
 def test_another_failure_keeps_its_words(message: str) -> None:
     mark = refused.stored_token_mark()
     assert refused.explain_refusal(message, mark) == message
@@ -84,16 +112,79 @@ def test_an_unreadable_credential_store_keeps_the_refusal(monkeypatch: pytest.Mo
     assert refused.explain_token_refusal(REFUSAL, TOKEN) == REFUSAL
 
 
-@pytest.mark.parametrize(("token", "explained"), [(TOKEN, True), ("agents-own", False)])
-async def test_without_a_terminal(token: str, explained: bool) -> None:
+def _sdk_executor(token: str = TOKEN, connection: object = None) -> Any:
+    return SimpleNamespace(
+        _github_token=token,
+        _managed_provider=connection,
+        _sdk=SimpleNamespace(hooks_missing=False),
+    )
+
+
+@pytest.mark.parametrize(
+    ("token", "connection", "explained"),
+    # On a connection the refusal is about the connection's own key.
+    [(TOKEN, None, True), ("agents-own", None, False), (TOKEN, "connection", False)],
+)
+async def test_without_a_terminal(token: str, connection: object, explained: bool) -> None:
     async def turn(*_args: Any) -> AsyncGenerator[Any, None]:
         yield ExecutorError(message=f"Failed to start copilot-sdk session: {REFUSAL}")
 
-    executor: Any = SimpleNamespace(_github_token=token, _sdk=SimpleNamespace(hooks_missing=False))
+    executor = _sdk_executor(token, connection)
     events = [event async for event in copilot_modes.wrap_run_turn(turn)(executor, [])]
 
     assert [_explained(event.message) for event in events] == [explained]
     assert refused.was_refused(refused.stored_token_mark()) is explained
+
+
+@pytest.mark.parametrize(
+    ("form", "own", "connection"),
+    [
+        ("sdk", True, None),
+        ("sdk", False, None),
+        ("sdk", True, "connection"),
+        ("acp", True, None),
+        ("acp", False, None),
+        ("terminal", True, None),
+        ("terminal", False, None),
+    ],
+)
+async def test_a_turn_that_worked_takes_the_note_away(
+    monkeypatch: pytest.MonkeyPatch, form: str, own: bool, connection: object
+) -> None:
+    """Only with the stored token itself: another sign-in says nothing about it."""
+    from omnigent._fork import copilot_acp_errors
+    from omnigent.harnesses.copilot_native.forwarder import _TerminalStatus
+    from omnigent.inner import acp_executor
+
+    mark = refused.stored_token_mark()
+    assert mark
+    refused.note_refusal(mark)
+
+    async def turn(*_args: Any) -> AsyncGenerator[Any, None]:
+        yield TurnComplete(response="done")
+
+    if form == "sdk":
+        executor = _sdk_executor(TOKEN if own else "agents-own", connection)
+        assert [event async for event in copilot_modes.wrap_run_turn(turn)(executor, [])]
+    elif form == "acp":
+        executor = SimpleNamespace(
+            _config=SimpleNamespace(command="copilot --acp"), _queue=SimpleNamespace(error=None)
+        )
+        setattr(executor, copilot_routes.STORED_TOKEN_ATTR, mark if own else None)
+        assert [e async for e in copilot_acp_errors._run_turn(turn, acp_executor)(executor)]
+    else:
+        monkeypatch.setattr(copilot_routes, "_terminal_tokens", {"session": mark} if own else {})
+
+        async def post(_client: Any, **_options: Any) -> None:
+            pass
+
+        await copilot_routes.explain_terminal_refusal(post, None)(
+            None,
+            session_id="session",
+            terminal=_TerminalStatus(uuid="u", status="idle", response_id="r", output="done"),
+        )
+
+    assert refused.was_refused(mark) is not (own and connection is None)
 
 
 @pytest.mark.parametrize(
@@ -164,11 +255,19 @@ async def test_the_model_list_names_the_way_out_and_clears_the_note(
     monkeypatch.setattr(copilot_models, "_recent_failures", {})
     monkeypatch.setattr(copilot_models, "FAILURE_RETRY_AFTER_S", 0.0)
 
+    async def not_allowed(*_args: object) -> list[dict[str, object]]:
+        raise RuntimeError('{"kind":"http","status":403,"body":"Disabled by the organization"}')
+
     async def refuse(*_args: object) -> list[dict[str, object]]:
         raise RuntimeError('{"kind":"http","status":401,"body":"Bad credentials"}')
 
     async def answer(*_args: object) -> list[dict[str, object]]:
         return [{"id": "gpt-5-mini"}]
+
+    monkeypatch.setattr(copilot_models, "_list_with_client", not_allowed)
+    rows, reason = await copilot_models.copilot_model_listing()
+    assert rows is None and "Disabled by the organization" in (reason or "")
+    assert not refused.was_refused(mark)
 
     monkeypatch.setattr(copilot_models, "_list_with_client", refuse)
     rows, reason = await copilot_models.copilot_model_listing()

@@ -25,8 +25,16 @@ STORED_TOKEN_HINT = (
 _NOTE = "copilot-refused-token.json"
 # A refusal can end without a new token, for example when an organization allows Copilot again.
 _NOTE_COUNTS_S = 24 * 60 * 60
-# The Copilot program names no status when it has no usable sign-in at all.
-_NO_SIGN_IN = re.compile(r"authentication info", re.IGNORECASE)
+# The Copilot program names no status when it has no usable sign-in at all ("authentication info").
+_NOT_SIGNED_IN = re.compile(
+    r"bad credentials|not authenticated|not signed in|"
+    r"(?<!proxy )authentication (?:failed|required|info)",
+    re.IGNORECASE,
+)
+_UNAUTHORIZED = re.compile(r"\b401\b")
+# GitHub knows the token and refuses something else: a policy, a model, too many requests; or it
+# is the proxy that wants a sign-in.
+_ANOTHER_STATUS = re.compile(r"\b(?:403|407|429)\b")
 
 
 def token_mark(token: str | None) -> str | None:
@@ -46,9 +54,9 @@ def stored_token_mark() -> str | None:
 
 
 def _is_refusal(message: str) -> bool:
-    from omnigent.onboarding.copilot_cli_login import is_auth_failure
-
-    return is_auth_failure(message) or _NO_SIGN_IN.search(message) is not None
+    if _UNAUTHORIZED.search(message):
+        return True
+    return bool(_NOT_SIGNED_IN.search(message)) and not _ANOTHER_STATUS.search(message)
 
 
 def explain_token_refusal(message: str, token: str) -> str:
@@ -96,6 +104,12 @@ def forget_refusal() -> None:
         _note_path().unlink(missing_ok=True)
     except OSError:
         _logger.debug("Could not remove the note of a refused token", exc_info=True)
+
+
+def note_accepted(mark: str | None) -> None:
+    """A turn worked with the token of *mark*: take away the note of its refusal, if any."""
+    if was_refused(mark):
+        forget_refusal()
 
 
 def was_refused(mark: str | None) -> bool:

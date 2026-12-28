@@ -204,7 +204,9 @@ async def copilot_model_listing() -> tuple[list[dict[str, object]] | None, str |
         reason = _rejection(kind, exc)
         if reason is not None:
             _logger.warning("Copilot model list unavailable: %s", reason)
-            if kind == "config-token" and (mark := token_mark(token)):
+            # A 403 is about what the account may do, not about the token.
+            unauthorized = _HTTP_STATUS.findall(str(exc))[:1] == ["401"]
+            if unauthorized and kind == "config-token" and (mark := token_mark(token)):
                 note_refusal(mark)
         else:
             _logger.warning("Copilot model list unavailable", exc_info=True)

@@ -73,7 +73,12 @@ async def test_a_started_server_forgets_only_a_sign_in(
 ) -> None:
     monkeypatch.delenv("COPILOT_GITHUB_TOKEN", raising=False)
     instance = _instance(tmp_path)
-    instance.env = {"COPILOT_PROVIDER_API_KEY": "example-key", "EXAMPLE_NAME": "kept"}
+    instance.env = {
+        "COPILOT_PROVIDER_API_KEY": "example-key",
+        # On a passthrough connection the person's key is one of the headers.
+        "COPILOT_PROVIDER_HEADERS": "X-Example-Key: example-key",
+        "EXAMPLE_NAME": "kept",
+    }
     tmux = AsyncMock(side_effect=RuntimeError("no server") if fails else None)
     monkeypatch.setattr(instance, "_tmux", tmux)
     process = SimpleNamespace(returncode=0, communicate=AsyncMock(return_value=(b"", b"")))
@@ -85,7 +90,10 @@ async def test_a_started_server_forgets_only_a_sign_in(
     assert instance.running
     assert ("psmux still shows COPILOT_PROVIDER_API_KEY" in caplog.text) is fails
     assert "example-key" not in caplog.text
-    tmux.assert_awaited_once_with("set-environment", "-g", "-u", "COPILOT_PROVIDER_API_KEY")
+    assert [call.args for call in tmux.await_args_list] == [
+        ("set-environment", "-g", "-u", name)
+        for name in ("COPILOT_PROVIDER_API_KEY", "COPILOT_PROVIDER_HEADERS")
+    ]
 
 
 def test_create_removes_private_dir_when_setup_fails(
