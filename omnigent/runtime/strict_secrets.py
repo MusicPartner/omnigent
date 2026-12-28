@@ -16,20 +16,51 @@ import functools
 import os
 import re
 from collections.abc import Callable, Mapping
-from typing import Any
+from typing import Any, LiteralString, cast
 
-from omnigent.errors import ErrorCode, OmnigentError
+from omnigent.errors import HarnessConfigurationError, OmnigentError
 from omnigent.runtime.launch_contributions import replaces_stored_key
+from omnigent.util.env_credentials import getenv_with_omnigent_prefix
 
 # ``$VAR`` and ``${VAR}``, the forms upstream's unresolved-reference check knows.
 _REFERENCE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)")
 
 
-def _empty_error(what: str) -> OmnigentError:
-    return OmnigentError(
+class UnreadableKeyError(HarnessConfigurationError):
+    """A configured key is empty or cannot be read, so the session does not start.
+
+    As a harness configuration error, its text reaches the person when a start fails.
+    """
+
+    def __init__(self, shown: str, *, diagnostic: str | None = None) -> None:
+        """
+        :param shown: What the person sees: names and remedies, never a value.
+        :param diagnostic: The full reason, for the runner's log only.
+        """
+        super().__init__(cast(LiteralString, shown), diagnostic=diagnostic)
+
+
+class UnreadableCodexKeyError(UnreadableKeyError, ValueError):
+    """The same for a provider bound to Codex, where upstream's callers expect a ``ValueError``."""
+
+
+def _empty_error(what: str) -> UnreadableKeyError:
+    return UnreadableKeyError(
         f"{what} is set but empty, so the session was not started on another credential. "
-        "Set it to the credential's value.",
-        code=ErrorCode.INVALID_INPUT,
+        "Set it to the credential's value."
+    )
+
+
+def _names_a_missing_key(ref: str) -> bool:
+    """Whether *ref* is only a name, and of nothing that is there.
+
+    Upstream's error about anything else can quote a part of a key that holds a ``$``.
+    """
+    if ref.startswith("keychain:"):
+        return True
+    reference = _REFERENCE.fullmatch(f"${ref[4:]}" if ref.startswith("env:") else ref)
+    return reference is not None and (
+        getenv_with_omnigent_prefix(reference[1] or reference[2]) is None
     )
 
 
@@ -85,13 +116,62 @@ def wrap_expand_env_vars(
 
 
 def wrap_resolve_secret(original: Callable[[str], str]) -> Callable[[str], str]:
-    """Refuse a secret reference that resolves to an empty value."""
+    """Refuse a secret reference that resolves to an empty value, and name a missing one."""
 
     @functools.wraps(original)
     def resolve_secret(ref: str) -> str:
-        return require_secret_value(ref, original(ref))
+        try:
+            value = original(ref)
+        except OmnigentError as exc:
+            if not _names_a_missing_key(ref):
+                raise
+            raise UnreadableKeyError(exc.message) from exc
+        return require_secret_value(ref, value)
 
     return resolve_secret
+
+
+def wrap_expand(original: Callable[[str, str], str]) -> Callable[[str, str], str]:
+    """Name the variable that a provider's inline ``api_key`` or ``base_url`` misses."""
+
+    @functools.wraps(original)
+    def expand(key: str, value: str) -> str:
+        try:
+            return original(key, value)
+        except OmnigentError as exc:
+            if not _names_a_missing_key(value):
+                raise
+            raise UnreadableKeyError(exc.message) from exc
+
+    return expand
+
+
+def wrap_resolve_native_codex_launch(original: Callable[..., Any]) -> Callable[..., Any]:
+    """Name the unreadable key of the provider bound to Codex, which upstream leaves out."""
+
+    @functools.wraps(original)
+    def resolve_native_codex_launch(*args: Any, **kwargs: Any) -> Any:
+        try:
+            return original(*args, **kwargs)
+        except ValueError as refused:
+            from omnigent.inference_config import (
+                load_runtime_inference_config,
+                resolve_bound_provider,
+            )
+            from omnigent.onboarding.provider_config import OPENAI_FAMILY, load_config
+
+            config = load_runtime_inference_config(load_config())
+            bound = resolve_bound_provider(config, "codex-native")
+            try:
+                if bound is not None:
+                    bound.family(OPENAI_FAMILY)
+            except UnreadableKeyError as reason:
+                raise UnreadableCodexKeyError(
+                    reason.client_message, diagnostic=f"{refused} {reason}"
+                ) from reason
+            raise
+
+    return resolve_native_codex_launch
 
 
 def wrap_load_global_auth(original: Callable[[], Any]) -> Callable[[], Any]:
@@ -130,7 +210,7 @@ def stored_keys_fail_closed() -> bool:
     return bool(registry.effective_value("credentials_fail_closed", local, central))
 
 
-def _selected_copilot_provider_problem() -> str | None:
+def _selected_copilot_provider_problem() -> UnreadableKeyError | None:
     """Say which provider setup selected for Copilot and why the launch refused it.
 
     :returns: ``None`` when no provider is selected (``copilot.backend`` is not ``provider``).
@@ -143,11 +223,18 @@ def _selected_copilot_provider_problem() -> str | None:
         return None
     name = config["copilot"].get("provider")
     if not name:
-        return "copilot.backend is 'provider', but copilot.provider names no provider."
+        return UnreadableKeyError(
+            "copilot.backend is 'provider', but copilot.provider names no provider."
+        )
+    refused = f"The provider {name!r} selected for Copilot cannot be used: "
     try:
         entry = load_providers(config).get(str(name))
     except OmnigentError as exc:
-        why = exc.message
+        # The parser's text can quote what stands in the entry.
+        return UnreadableKeyError(
+            f"{refused}'providers:' in config.yaml is not valid.",
+            diagnostic=refused + exc.message,
+        )
     else:
         why = (
             "it is not configured under 'providers:'."
@@ -156,7 +243,7 @@ def _selected_copilot_provider_problem() -> str | None:
             f"endpoint, and this is a {entry.kind} provider with "
             f"{', '.join(sorted(entry.families)) or 'no'} endpoints."
         )
-    return f"The provider {name!r} selected for Copilot cannot be used: {why}"
+    return UnreadableKeyError(refused + why)
 
 
 def require_harness_key(spec: Any, harness: str) -> str | None:
@@ -197,13 +284,12 @@ def require_harness_key(spec: Any, harness: str) -> str | None:
         return resolve_secret(ref)
     except (OmnigentError, OSError, ValueError, AttributeError) as exc:
         if harness == "copilot" and (problem := _selected_copilot_provider_problem()):
-            raise OmnigentError(problem, code=ErrorCode.INVALID_INPUT) from None
+            raise problem from None
         detail = "Check the OS keyring or secrets.json and run setup again."
-        if ref.startswith("env:") and isinstance(exc, OmnigentError):
+        if ref.startswith("env:") and isinstance(exc, UnreadableKeyError):
             detail = exc.message
-        raise OmnigentError(
-            f"The {harness} key stored in config.yaml cannot be read. {detail}",
-            code=ErrorCode.INVALID_INPUT,
+        raise UnreadableKeyError(
+            f"The {harness} key stored in config.yaml cannot be read. {detail}"
         ) from None
 
 

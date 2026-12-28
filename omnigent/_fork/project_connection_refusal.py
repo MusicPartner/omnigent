@@ -20,11 +20,11 @@ import logging
 import re
 from typing import TYPE_CHECKING, Any
 
+from omnigent.errors import HarnessConfigurationError
 from omnigent.project_connections import (
     MANAGED_CONNECTION_LABEL_KEY,
     PROJECT_CONNECTION_LABEL_KEY,
     PROJECT_CONNECTION_NOTE_LABEL_KEY,
-    ProjectConnectionError,
     connection_owner,
     split_routing_label,
 )
@@ -130,14 +130,17 @@ def wrap_persist_session_status_error(original: Any, _module: Any) -> Any:
 
 
 def wrap_native_terminal_start_error_payload(original: Any, _module: Any) -> Any:
-    """Show a connection refusal's own message as the start failure's message."""
+    """Show a known refusal's own text, as upstream does for a turn without a terminal.
+
+    ``client_message`` is written for the person; the rest of the error is for the log.
+    """
 
     @functools.wraps(original)
     def payload(exc: BaseException, runtime_name: str, *, session_id: str) -> dict[str, str]:
         error: dict[str, str] = original(exc, runtime_name, session_id=session_id)
-        if not isinstance(exc, ProjectConnectionError):
+        if not isinstance(exc, HarnessConfigurationError):
             return error
-        return {**error, "message": f"{exc.message} Error ID: {error['error_id']}."}
+        return {**error, "message": f"{exc.client_message} Error ID: {error['error_id']}."}
 
     return payload
 
