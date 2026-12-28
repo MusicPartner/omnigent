@@ -6797,16 +6797,18 @@ MARKER_ENTRIES = (
 # ``openapi.json`` stays upstream's file. These are the places where the fork's routes and
 # fields make the generated spec differ from it.
 _FORK_OPENAPI_PLACES = (
+    ("components", "schemas", "AcpAgentRequest"),
     ("components", "schemas", "CentralSettingUpdate"),
     ("components", "schemas", "HarnessStartup"),
     ("components", "schemas", "PluginSummary", "properties", "harness"),
     ("components", "schemas", "ProjectSessionCreateRequest", "properties", "execution_mode"),
     ("components", "schemas", "SessionCreateRequest", "properties", "execution_mode"),
     ("components", "schemas", "UpdateHarnessRequest"),
-    ("components", "schemas", "WakeRunnerResponse"),
     ("paths", "/v1/central-settings"),
     ("paths", "/v1/central-settings/{name}"),
     ("paths", "/v1/central-settings/{name}/hosts"),
+    ("paths", "/v1/hosts/{host_id}/acp-agents"),
+    ("paths", "/v1/hosts/{host_id}/acp-agents/{agent_id}"),
     ("paths", "/v1/hosts/{host_id}/acp-model-options/{slug}"),
     ("paths", "/v1/hosts/{host_id}/credentials/{provider}", "get", "parameters"),
     ("paths", "/v1/hosts/{host_id}/harnesses/report"),
