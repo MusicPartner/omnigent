@@ -46,17 +46,38 @@ _TERMINAL_PREFIX = "omnigent-terminal-"
 def _is_runner_temp_dir(directory: Path) -> bool:
     return directory.name.startswith(
         (_RUNNER_SPECS_PREFIX, *_UNOWNED_PREFIXES, _TERMINAL_PREFIX)
-    ) or _holds_claude_settings(directory)
+    ) or (
+        directory.name.startswith("omnigent-claude-key-")
+        and (_holds_claude_settings(directory) or _is_abandoned_key(directory))
+    )
+
+
+def _is_abandoned_key(directory: Path) -> bool:
+    """Whether the session that put a key there is gone.
+
+    Claude gets the path of a plain key in base64, so its command line does not show whether
+    the key is in use. The session records itself beside the key; without that record, or with
+    rights that only another program gives, the folder stays.
+    """
+    from omnigent.inner.claude_sdk_key_file import _WindowsOwnerAcl
+    from omnigent.inner.terminal import _process_alive
+    from omnigent.native import owner_claim
+
+    claim = owner_claim.read_owner_claim(directory)
+    if claim is None or not owner_claim.owner_is_gone(claim, process_alive=_process_alive):
+        return False
+    try:
+        _WindowsOwnerAcl().verify(directory, directory=True)
+    except OSError:
+        return False
+    return True
 
 
 def _holds_claude_settings(directory: Path) -> bool:
     """Whether a Claude SDK session on a project's connection put its settings there.
 
-    Its command line names them. Such a folder with only a key stays: Claude gets that path in
-    base64, so nobody can see whether it is in use.
+    Its command line names them.
     """
-    if not directory.name.startswith("omnigent-claude-key-"):
-        return False
     try:
         with (directory / "key").open("rb") as file:
             return file.read(1) == b"{"
