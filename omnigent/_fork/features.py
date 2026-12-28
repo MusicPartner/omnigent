@@ -81,6 +81,7 @@ _TOPIC_OWNERS = {
     "signin_expiry": "secrets",
     "project_connections_topic": "connections",
     "project_connection_claude_files": "connections",
+    "project_connection_smart_routing": "connections",
     "rotation": "connections",
     "harness_connections": "connections",
     "launch_stages": "infrastructure",
