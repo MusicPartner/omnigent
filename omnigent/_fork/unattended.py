@@ -755,8 +755,9 @@ register(
 # How long the card of an automatic session stays once the last person closed the session.
 UNWATCHED_CARD_SECONDS = 300
 _WATCH_INTERVAL_SECONDS = 5
-# Seconds before each "no" to an MCP server's form. A runner ignores one it does not wait for; it
-# waits only with the reply to its request, which times out after 30 seconds.
+# Seconds before each "no" to an MCP server's form. A runner waits for it only once it has the
+# reply to its request, which times out after 30 seconds. It hands any other one to the harness,
+# and without a harness process it fails the running turn: a "no" never outlives its own turn.
 _FORM_ANSWER_DELAYS = (0.5, 2, 5, 10, 15)
 # Set when an automatic session's question became a card only because a person was watching.
 _shown_to_watcher: contextvars.ContextVar[bool] = contextvars.ContextVar(
@@ -1128,9 +1129,12 @@ async def refuse_unwatched_question(
     """
     import asyncio
 
+    from omnigent.server.routes._sessions.common import _session_active_response_cache
+
     elicitation_id = event.get("elicitation_id")
     if not isinstance(elicitation_id, str) or not _serving_flag():
         return False
+    turn = _session_active_response_cache.get(session_id)
     session = await asyncio.to_thread(conversation_store.get_conversation, session_id)
     if session is None:
         return False
@@ -1161,6 +1165,8 @@ async def refuse_unwatched_question(
             return
         for delay in _FORM_ANSWER_DELAYS:
             await asyncio.sleep(delay)
+            if _session_active_response_cache.get(session_id) != turn:
+                return
             await _forward_approval_to_runner(session_id, verdict, router)
 
     task = asyncio.create_task(answer())

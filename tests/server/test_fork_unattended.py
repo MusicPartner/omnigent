@@ -953,6 +953,37 @@ async def test_an_mcp_servers_form_in_an_unwatched_run_is_answered_no_without_a_
     assert refusals.call_count == 1
 
 
+@pytest.mark.parametrize("afterwards", [None, "resp_2"], ids=["turn-ended", "next-turn"])
+async def test_a_repeated_no_never_reaches_the_next_turn(
+    monkeypatch: pytest.MonkeyPatch, afterwards: str | None
+) -> None:
+    """There, before the harness process is up, it would mark the new turn as failed."""
+    turns = {"conv_1": "resp_1"}
+    monkeypatch.setattr(common, "_session_active_response_cache", turns)
+    monkeypatch.setattr(unattended, "_serving_flag", lambda: True)
+    monkeypatch.setattr(unattended, "_automatic_mode", lambda _session: "scheduled run")
+    monkeypatch.setattr(unattended, "_is_watched", lambda _session_id: False)
+    monkeypatch.setattr(unattended, "_publish_refused_question", Mock())
+    monkeypatch.setattr(unattended, "_FORM_ANSWER_DELAYS", (0, 0, 0, 0))
+    sent: list[str] = []
+
+    async def to_runner(session_id: str, _data: dict[str, Any], _router: object) -> None:
+        sent.append(session_id)
+        if len(sent) == 2:
+            turns.pop(session_id)
+            if afterwards:
+                turns[session_id] = afterwards
+
+    monkeypatch.setattr(helpers, "_forward_approval_to_runner", to_runner)
+
+    assert await unattended.refuse_unwatched_question(
+        "conv_1", {"elicitation_id": "elicit_1"}, Mock(), registers_later=True
+    )
+    await asyncio.gather(*unattended._card_watchers)
+
+    assert len(sent) == 2
+
+
 def _refused(session: Conversation) -> bool:
     """Whether a question of *session* is refused now instead of shown as a card."""
     from omnigent.runtime.tool_events import PolicyAsk
