@@ -374,12 +374,21 @@ def wrap_to_agent_object(original: Any) -> Any:
 def _host_slugs(user_id: str | None, host_store: HostStore | None) -> set[str] | None:
     """Return the ACP slugs that the hosts of *user_id* have, offline hosts included.
 
-    ``None`` when nothing says which there are: a single-user server without a host store.
+    ``None`` when nothing says which there are: a single-user server without a host store,
+    or with a connected host that has not said what it has.
     """
+    person = _person(user_id)
     if host_store is None:
-        return None if _person(user_id) is None else set()
+        return None if person is None else set()
     slugs: set[str] = set()
     for host in host_store.list_hosts(user_id or RESERVED_USER_LOCAL):
+        # A host says nothing until its startup check ends, and nothing if that check fails.
+        if host.configured_harnesses is None and host.status == "online":
+            if person is None:
+                return None
+            # Other people have agents too: keep those this person's hosts named before.
+            added_by = _context.added_by if _context is not None else {}
+            slugs.update(slug for slug, people in added_by.items() if person in people)
         slugs.update(advertised_acp_slugs(host.configured_harnesses))
     return slugs
 

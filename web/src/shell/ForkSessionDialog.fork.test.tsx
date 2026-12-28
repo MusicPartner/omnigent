@@ -1,0 +1,126 @@
+// Fork: cloning a session of a project pinned to a managed connection lists its models.
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { FALLBACK_SERVER_INFO } from "@/lib/capabilities";
+import { CapabilitiesProvider } from "@/lib/CapabilitiesContext";
+import { getProject } from "@/lib/projectsApi";
+import { testAgent } from "@/test/agentFixtures";
+import { ForkSessionDialog } from "./ForkSessionDialog";
+
+vi.mock("@/lib/projectsApi", async (importActual) => ({
+  ...(await importActual<Record<string, unknown>>()),
+  getProject: vi.fn(async () => ({
+    id: "p_1",
+    name: "Work",
+    config: { connections: { copilot: { source: "managed", connection_id: "c1", enforce: true } } },
+  })),
+}));
+vi.mock("@/lib/connectionsApi", async (importActual) => ({
+  ...(await importActual<Record<string, unknown>>()),
+  listManagedConnections: vi.fn(async () => [
+    {
+      id: "c1",
+      name: "Team",
+      scope: "personal",
+      harnesses: ["copilot"],
+      passthrough_families: [],
+      models: [],
+      effective_models: { copilot: [{ id: "team-model", display_name: "Team Model" }] },
+    },
+  ]),
+}));
+const mocks = vi.hoisted(() => ({
+  agents: { data: [] },
+  hosts: { data: [{ host_id: "host_1", name: "laptop", status: "online" }] },
+  models: { data: [{ id: "auto", displayName: "auto" }], isLoading: false },
+  sourceAgent: {
+    data: { id: "ag_copilot", name: "copilot-native-ui", harness: "copilot-native" },
+  },
+  session: {
+    session: { projectId: "p_1", hostId: "host_1", harness: "copilot-native", labels: {} },
+    isLoading: false,
+    error: null,
+  },
+}));
+vi.mock("@/hooks/useAvailableAgents", () => ({
+  useAvailableAgents: () => mocks.agents,
+  prefetchAvailableAgentDetails: vi.fn(),
+}));
+vi.mock("@/hooks/useAgents", () => ({ useSessionAgent: () => mocks.sourceAgent }));
+vi.mock("@/hooks/useSession", async (importActual) => ({
+  ...(await importActual<Record<string, unknown>>()),
+  useSession: () => mocks.session,
+}));
+vi.mock("@/hooks/useHosts", () => ({
+  useHosts: () => mocks.hosts,
+  useHostModelOptions: () => mocks.models,
+}));
+vi.mock("@/hooks/useDirectorySessions", () => ({ useDirectorySessions: () => ({ data: [] }) }));
+vi.mock("@/hooks/RunnerHealthProvider", () => ({ useRunnerHealthRegistration: () => new Map() }));
+vi.mock("@/hooks/useHostFilesystem", () => ({
+  useHostFilesystem: () => ({ data: undefined, isLoading: false, error: null }),
+  checkHostDirectory: vi.fn(),
+  hostDirectoryMissing: vi.fn(),
+}));
+
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+});
+
+/** Open the model list of a fork that keeps the source's agent, listed as *mine* or not. */
+async function openModels(mine?: true) {
+  mocks.agents.data = [
+    testAgent("ag_copilot", "copilot-native-ui", {
+      display_name: "GitHub Copilot",
+      harness: "copilot-native",
+      mine,
+    }),
+  ] as never[];
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <CapabilitiesProvider
+        info={{ ...FALLBACK_SERVER_INFO, features: { project_connections: true } }}
+      >
+        <TooltipProvider>
+          <MemoryRouter>
+            <ForkSessionDialog
+              sourceSessionId="conv_src"
+              sourceWorkspace="/home/me/repo"
+              sourceHostId="host_1"
+              open
+              onOpenChange={vi.fn()}
+            />
+          </MemoryRouter>
+        </TooltipProvider>
+      </CapabilitiesProvider>
+    </QueryClientProvider>,
+  );
+  fireEvent.click(await screen.findByTestId("fork-session-config-model"));
+}
+
+const offered = () => screen.getAllByRole("option").map((option) => option.textContent);
+
+describe("ForkSessionDialog project connection", () => {
+  it("lists the connection's models, not the host's", async () => {
+    await openModels();
+
+    await waitFor(() => {
+      expect(offered()).toContain("Team Model");
+      expect(offered()).not.toContain("auto");
+    });
+  });
+
+  it("keeps the host's models for the person's own agent, as New Chat does", async () => {
+    await openModels(true);
+
+    await waitFor(() => expect(offered()).toContain("auto"));
+    expect(getProject).not.toHaveBeenCalled();
+  });
+});

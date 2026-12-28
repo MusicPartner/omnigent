@@ -17,6 +17,7 @@ def test_registered_parts_mount_in_the_order_the_app_relies_on() -> None:
         "central settings",
         "project connections",
         "host agents",
+        "acp agent names",
         "managed connections",
     ]
 

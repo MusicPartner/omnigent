@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import httpx
 import pytest
 from packaging.version import Version
 
@@ -494,3 +495,37 @@ def test_the_openapi_comparison_hides_only_what_the_fork_changes() -> None:
     left = registry.without_fork_openapi_places(generated, upstream)["paths"]
     assert left["/v1/hosts/{host_id}/plugins"]["get"] == {"summary": "changed"}
     assert "/v1/new" in left
+
+
+@pytest.mark.parametrize(
+    ("client", "method", "url", "params", "lane", "limit"),
+    [
+        (httpx.Client, "GET", "http://s/v1/agents", None, "tests/e2e/", "100"),
+        (httpx.AsyncClient, "GET", "http://s/v1/agents?order=asc", None, "tests/e2e_ui/", "100"),
+        (httpx.Client, "GET", "http://s/v1/agents", {"limit": 5}, "tests/e2e/", "5"),
+        (httpx.Client, "GET", "http://s/v1/agents?limit=5", None, "tests/e2e/", "5"),
+        (httpx.Client, "GET", "http://s/v1/agents", None, "tests/server/", None),
+        (httpx.Client, "POST", "http://s/v1/agents", None, "tests/e2e/", None),
+        (httpx.Client, "GET", "http://s/v1/sessions", None, "tests/e2e/", None),
+    ],
+)
+def test_end_to_end_tests_read_the_whole_agent_list(
+    monkeypatch: pytest.MonkeyPatch,
+    client: type[httpx.Client] | type[httpx.AsyncClient],
+    method: str,
+    url: str,
+    params: dict | None,
+    lane: str,
+    limit: str | None,
+) -> None:
+    monkeypatch.setenv("PYTEST_CURRENT_TEST", f"{lane}test_x.py::test_x (call)")
+    request = client().build_request(method, url, params=params)
+    assert request.url.params.get("limit") == limit
+
+
+@pytest.mark.parametrize("name", sorted(registry._POSIX_HELPER_MODULES))
+def test_a_posix_helper_skips_the_module_that_imports_it(name: str) -> None:
+    assert REPO_ROOT.joinpath(*name.split(".")).with_suffix(".py").is_file()
+    with pytest.raises(pytest.skip.Exception):
+        registry._SkipPosixHelpers().find_spec(name, None)
+    assert registry._SkipPosixHelpers().find_spec("tests.e2e.conftest", None) is None

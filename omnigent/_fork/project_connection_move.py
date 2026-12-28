@@ -13,6 +13,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 from omnigent._fork.project_connection_launch import server_enabled
+from omnigent._fork.project_connection_smart_routing import refuse_smart_routing
 from omnigent.project_binding import rebind_session_project, refuse_move_into_enforcing_project
 from omnigent.project_connections import (
     MANAGED_CONNECTION_LABEL_KEY,
@@ -27,12 +28,14 @@ def refuse_unrouted_move(
 ) -> None:
     """Refuse filing unrouted sessions under a project that enforces a connection.
 
-    An unrouted session would keep its own credentials in an enforcing project.
+    An unrouted session would keep its own credentials in an enforcing project. One with
+    Smart Routing would send its prompts outside the project's connection.
 
     :param request: The request, for the server's ``project_connections`` flag.
     :param members: The sessions being moved (a session's family).
     :param new_config: The target project's ``config``.
-    :raises ProjectConnectionError: When a member is unrouted and the project enforces.
+    :raises ProjectConnectionError: When a member is unrouted or uses Smart Routing, and the
+        project enforces.
     """
     if not connections_enabled(request):
         return
@@ -41,6 +44,7 @@ def refuse_unrouted_move(
             routing_label_value=member.labels.get(PROJECT_CONNECTION_LABEL_KEY),
             new_config=new_config,
         )
+        refuse_smart_routing(member, new_config)
 
 
 def wrap_import_project_resolution(original: Any, _module: Any) -> Any:

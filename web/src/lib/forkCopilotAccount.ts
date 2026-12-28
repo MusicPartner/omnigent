@@ -2,8 +2,9 @@
  * Credential and model-connection copy for the Copilot and ACP harness pages (fork feature).
  *
  * A host reports the Copilot family as a `providers` account: one row per GitHub sign-in the
- * probe finds and one per Copilot BYOK provider. Passthrough reads only a GitHub sign-in in
- * apps.json or hosts.json, so only that row means passthrough can use the machine's sign-in.
+ * probe finds. An older host also sends rows for Copilot's own models; they are ignored.
+ * Passthrough reads only a GitHub sign-in in apps.json or hosts.json, so only that row means
+ * passthrough can use the machine's sign-in.
  */
 import type { HarnessAccount, HarnessAccountProvider } from "@/hooks/useHosts";
 import { harnessInventoryFamily } from "@/hooks/forkHarnessInventory";
@@ -27,11 +28,8 @@ const USED_BY_SESSIONS = "used by sessions";
 const SETUP_TOKEN_ID = "github:setup-token";
 // The host's note on a marked row that sessions without a terminal don't take.
 const NOT_WITHOUT_TERMINAL = "not without a terminal";
-const AUTH_TYPE_TEXT: Readonly<Record<string, string>> = {
-  no_key: "does not require an API key",
-  api_key: "API key set",
-  environment: "set in the environment",
-};
+// The host's note on a marked token that GitHub lately refused.
+const REFUSED = "refused by GitHub";
 
 /** The GitHub sign-in a host reports, by whether passthrough can use it. */
 export type GitHubSignIn =
@@ -51,6 +49,8 @@ export interface CopilotAccount {
   used: boolean;
   /** Passthrough's sign-in file holds it, so a connection that passes the login through sends it. */
   signInFile: boolean;
+  /** GitHub refused this token, so no session of the machine can use its own account. */
+  refused?: boolean;
   /** A connection sends another sign-in than this used one. */
   usedWithoutConnectionOnly?: boolean;
 }
@@ -80,6 +80,10 @@ function isUsed(provider: HarnessAccountProvider): boolean {
   return provider.auth_type.split(", ").includes(USED_BY_SESSIONS);
 }
 
+function isRefused(provider: HarnessAccountProvider): boolean {
+  return provider.auth_type.split(", ").includes(REFUSED);
+}
+
 /**
  * The rows as sessions of *harness* see them. The harness without a terminal may not take the
  * sign-in the host marked. An older host leaves a token from omnigent's settings unmarked: there
@@ -96,7 +100,8 @@ function rowsFor(
   const rows = listed.map((provider) => {
     const parts = provider.auth_type.split(", ");
     if (!older && !parts.includes(NOT_WITHOUT_TERMINAL)) return provider;
-    return { ...provider, auth_type: parts.filter((part) => part !== USED_BY_SESSIONS).join(", ") };
+    const kept = parts.filter((part) => part !== USED_BY_SESSIONS && part !== REFUSED);
+    return { ...provider, auth_type: kept.join(", ") };
   });
   if (!older) return rows;
   return [{ ...setup, auth_type: `${setup.auth_type}, ${USED_BY_SESSIONS}` }, ...rows];
@@ -139,6 +144,7 @@ function signInOf(provider: HarnessAccountProvider) {
   const signIn = {
     login: loginOf(provider.label),
     used: isUsed(provider),
+    refused: isRefused(provider),
     token: null as CopilotAccount["token"],
     title: undefined as string | undefined,
     signInFile: false,
@@ -161,11 +167,11 @@ export function copilotAccounts(providers: readonly HarnessAccountProvider[]): C
   // GitHub logins ignore case. Sign-ins without one that read the same are one row.
   const keyOf = ({ login, token }: Pick<CopilotAccount, "login" | "token">) =>
     login?.toLowerCase() ?? ` ${token}`;
-  for (const { login, used, token, title, signInFile } of signIns) {
+  for (const { login, used, refused, token, title, signInFile } of signIns) {
     const key = keyOf({ login, token });
     const known = accounts.find((account) => keyOf(account) === key);
     if (known) known.signInFile ||= signInFile;
-    else accounts.push({ login, token, title, used, signInFile });
+    else accounts.push({ login, token, title, used, signInFile, ...(refused && { refused }) });
   }
   // With a connection that passes the login through, sessions get the sign-in file's token.
   if (accounts.some((account) => account.signInFile)) {
@@ -184,18 +190,18 @@ export function copilotAccountText(account: CopilotAccount): string {
   const unnamed = fromEnvironment ? "GitHub token from the environment" : "GitHub account";
   const name = account.login ?? account.title ?? unnamed;
   if (!account.used) return name;
+  const refused = account.refused ? " · refused by GitHub" : "";
   return account.usedWithoutConnectionOnly
-    ? `${name} · in use without a model connection`
-    : `${name} · in use`;
+    ? `${name} · in use without a model connection${refused}`
+    : `${name} · in use${refused}`;
 }
 
 // The grid card's status line is one short label; a long login is cut to keep the title on one line.
 const CARD_LOGIN_MAX = 32;
 
 /**
- * The card's account line in parts: the account it names, all accounts, and the
- * number of custom models. A token is named by its kind; the list names its variable or
- * how it is stored. `undefined` when the machine has no sign-in: the status line says so.
+ * The card's account line in parts: the account it names and all accounts. A token is named by
+ * its kind; the list names its variable or how it is stored. `undefined` when the machine has no sign-in: the status line says so.
  */
 export function copilotAccountLine(providers: readonly HarnessAccountProvider[]) {
   const accounts = copilotAccounts(providers);
@@ -204,9 +210,7 @@ export function copilotAccountLine(providers: readonly HarnessAccountProvider[])
   let head = named.login ? `GitHub account ${shortLogin(named.login)}` : "GitHub account";
   if (named.token === "environment") head = "GitHub token from the environment";
   if (named.title) head = named.title;
-  const count = providers.filter((provider) => !provider.id.startsWith(GITHUB_PREFIX)).length;
-  const models = count > 0 ? ` (${count} custom ${count === 1 ? "model" : "models"})` : "";
-  return { head, accounts, models };
+  return { head, accounts };
 }
 
 /** The account line as plain text, with "+N more" for the other accounts. */
@@ -217,22 +221,11 @@ export function copilotCardLabel(
   const line = copilotAccountLine(rowsFor(providers, harness));
   if (!line) return undefined;
   const more = line.accounts.length > 1 ? ` +${line.accounts.length - 1} more` : "";
-  return `${line.head}${more}${line.models}`;
+  return `${line.head}${more}`;
 }
 
 function shortLogin(login: string): string {
   return login.length <= CARD_LOGIN_MAX ? login : `${login.slice(0, CARD_LOGIN_MAX - 3)}...`;
-}
-
-/** Copilot's own models for the non-GitHub rows, or `null` when there are none. */
-export function copilotOwnModels(providers: readonly HarnessAccountProvider[]): string | null {
-  const rows = providers.filter((provider) => !provider.id.startsWith(GITHUB_PREFIX));
-  if (rows.length === 0) return null;
-  const items = rows.map((provider) => {
-    const suffix = AUTH_TYPE_TEXT[provider.auth_type];
-    return suffix ? `${provider.label} (${suffix})` : provider.label;
-  });
-  return `Custom models in Copilot: ${items.join(", ")}.`;
 }
 
 function accountSignInStatus(
@@ -241,6 +234,7 @@ function accountSignInStatus(
 ): SignInStatus | null {
   const providers = copilotProviders(account, harness);
   if (providers === null) return { text: "Sign-in not reported", tone: "neutral" };
+  if (providers.some(isRefused)) return { text: "GitHub refused the token", tone: "warning" };
   return providers.some((provider) => provider.id.startsWith(GITHUB_PREFIX))
     ? null
     : { text: "Not signed in to GitHub", tone: "neutral" };
@@ -263,10 +257,31 @@ function signInSentence(accounts: readonly CopilotAccount[]): string {
   return token ? "Signed in to GitHub with a token." : "Signed in to GitHub.";
 }
 
+// The page puts the command behind the sentence, then "on" and the machine.
+function signInCopy(
+  accounts: readonly CopilotAccount[],
+): Pick<CredentialCopy, "description" | "command"> {
+  if (accounts.length === 0) {
+    return {
+      description:
+        "Sign-in is only needed for Copilot's GitHub models and connections that use your own sign-in. To sign in, run",
+      command: COPILOT_LOGIN_COMMAND,
+    };
+  }
+  if (accounts.some((account) => account.refused)) {
+    return {
+      description:
+        "GitHub refused the token stored in Omnigent's settings, which goes before Copilot's own login. To replace or remove it, open GitHub Copilot in",
+      command: "omnigent setup",
+    };
+  }
+  return { description: signInSentence(accounts) };
+}
+
 /**
- * The Copilot card: the GitHub sign-in in words, every account when there are several, and
- * Copilot's own models. A machine with no sign-in, or an older host that reports no `providers`
- * account, says so instead of "Configured".
+ * The Copilot card: the GitHub sign-in in words, and every account when there are several. A
+ * machine with no sign-in, or an older host that reports no `providers` account, says so instead
+ * of "Configured".
  */
 export function copilotCredentialCopy(
   account: HarnessAccount | undefined,
@@ -285,16 +300,10 @@ export function copilotCredentialCopy(
     };
   }
   const accounts = copilotAccounts(providers);
-  const signedIn = accounts.length > 0;
-  const others = accounts.length > 1 ? accounts.map(copilotAccountText) : [];
-  const ownModels = copilotOwnModels(providers);
   return {
     label,
-    description: signedIn
-      ? signInSentence(accounts)
-      : "Sign-in is only needed for Copilot's GitHub models and connections that use your own sign-in. To sign in, run",
-    ...(signedIn ? {} : { command: COPILOT_LOGIN_COMMAND }),
-    details: ownModels === null ? others : [...others, ownModels],
+    ...signInCopy(accounts),
+    details: accounts.length > 1 ? accounts.map(copilotAccountText) : [],
     status,
   };
 }

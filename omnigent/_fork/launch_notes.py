@@ -10,7 +10,7 @@ from __future__ import annotations
 import functools
 import logging
 import urllib.parse
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -71,6 +71,22 @@ def hold(session_id: str, key: str, post: Callable[[], Awaitable[None]]) -> None
     _held.setdefault(session_id, _Held()).posts[key] = post
 
 
+def _start(post: Coroutine[Any, Any, None]) -> None:
+    import asyncio
+
+    task = asyncio.get_running_loop().create_task(post)
+    _posting.add(task)
+    task.add_done_callback(_posting.discard)
+
+
+def after_this_turn(post: Callable[[], Coroutine[Any, Any, None]]) -> None:
+    """Run *post* when the task of the turn that calls this has ended."""
+    import asyncio
+
+    if (this_turn := asyncio.current_task()) is not None:
+        this_turn.add_done_callback(lambda _turn: _start(post()))
+
+
 def _after_a_turn(original: Callable[..., None], _module: Any) -> Callable[..., None]:
     async def post(held: _Held) -> None:
         for send in held.posts.values():
@@ -78,8 +94,6 @@ def _after_a_turn(original: Callable[..., None], _module: Any) -> Callable[..., 
 
     @functools.wraps(original)
     def note_external_session_status(self: Any, session_id: str, status: str) -> None:
-        import asyncio
-
         original(self, session_id, status)
         held = _held.get(session_id)
         if held is None:
@@ -88,9 +102,7 @@ def _after_a_turn(original: Callable[..., None], _module: Any) -> Callable[..., 
             held.turn_seen = True
         elif status == "idle" and held.turn_seen:
             del _held[session_id]
-            task = asyncio.get_running_loop().create_task(post(held))
-            _posting.add(task)
-            task.add_done_callback(_posting.discard)
+            _start(post(held))
 
     return note_external_session_status
 

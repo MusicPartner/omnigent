@@ -175,7 +175,7 @@ async def test_rejected_command_stops() -> None:
 async def test_no_blanket_permissions(mode: str) -> None:
     ex = executor(mode)
     ex._argv.append("--allow-all-tools")
-    with pytest.raises(hook.HookUnavailableError, match="conflicts"):
+    with pytest.raises(hook.HookUnavailableError, match="already sets a permission mode"):
         await ex._start_process()
 
 
@@ -817,7 +817,7 @@ async def test_a_spec_manual_session_keeps_its_old_checks(
     env = ex._build_spawn_env()
     assert "COPILOT_ALLOW_ALL" not in env and "COPILOT_ASSISTED_APPROVAL" not in env
     ex._argv.append("--yolo")
-    with pytest.raises(hook.HookUnavailableError, match="conflicts"):
+    with pytest.raises(hook.HookUnavailableError, match="already sets a permission mode"):
         await ex._start_process()
 
 

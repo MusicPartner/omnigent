@@ -1629,14 +1629,9 @@ class HostMcpServersResultFrame:
 
 @dataclass
 class HostPluginsFrame:
-    """Server → host: list installed plugins.
-
-    ``families`` names the plugin families to list (``claude``, ``copilot``). ``None``, which
-    an older server never sends, lists Claude's only.
-    """
+    """Server → host: list installed Claude plugins."""
 
     request_id: str
-    families: Sequence[str] | None = None
 
 
 @dataclass

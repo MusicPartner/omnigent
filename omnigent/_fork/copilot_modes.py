@@ -125,10 +125,19 @@ def wrap_run_turn(
     async def run_turn(
         self: CopilotExecutor, messages: list, *args: Any, **kwargs: Any
     ) -> AsyncGenerator[ExecutorEvent, None]:
+        import asyncio
+
         from omnigent.inner.copilot_executor import _latest_user_text
         from omnigent.inner.copilot_hook_switch import HOOK_NOT_RUN
-        from omnigent.inner.executor import ExecutorError
+        from omnigent.inner.executor import ExecutorError, TurnComplete
+        from omnigent.onboarding.copilot_refused_token import (
+            explain_token_refusal,
+            note_accepted,
+            token_mark,
+        )
 
+        # On a connection the model calls use the connection's key.
+        token = self._github_token if self._managed_provider is None else None
         # The system prompt travels apart from the prompt, so the latest user text starts it.
         if enrolled() and starts_with_mode_command(_latest_user_text(messages)):
             yield ExecutorError(message=MODE_REFUSAL)
@@ -139,6 +148,11 @@ def wrap_run_turn(
                 if isinstance(event, ExecutorError) and self._sdk.hooks_missing:
                     # Its own words, and not tried again: the same hooks would be missing.
                     event = ExecutorError(message=HOOK_NOT_RUN)
+                elif isinstance(event, ExecutorError) and token:
+                    message = await asyncio.to_thread(explain_token_refusal, event.message, token)
+                    event = dataclasses.replace(event, message=message)
+                elif isinstance(event, TurnComplete):
+                    note_accepted(token_mark(token))
                 yield event
         finally:
             await turn.aclose()

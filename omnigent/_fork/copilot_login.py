@@ -47,8 +47,9 @@ register(
         "omnigent.inner.copilot_executor",
         "CopilotExecutor._ensure_session",
         _copilot_login_hint,
-        "52e948553cb8e026",
+        "df0bb67abcd3a8b5",
         "tell a token-less user to run `copilot login` when the session cannot start",
+        layer=1,
     )
 )
 register(
@@ -58,6 +59,23 @@ register(
         _copilot_login_before_gh,
         "d0e85b88c349d726",
         "use a `copilot login` session before the `gh` CLI token, in the Copilot CLI's order",
+    )
+)
+
+
+def _refused_token_in_a_terminal(original: Any, module: Any) -> Any:
+    from omnigent._fork.copilot_routes import explain_terminal_refusal
+
+    return explain_terminal_refusal(original, module)
+
+
+register(
+    Patch(
+        "omnigent.harnesses.copilot_native.forwarder",
+        "_post_external_session_status",
+        _refused_token_in_a_terminal,
+        "5259ef1ad2cbd98f",
+        "tell how to replace a stored GitHub token that GitHub refuses in the terminal",
     )
 )
 register(

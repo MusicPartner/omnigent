@@ -34,7 +34,6 @@ retain configuration, fault injection and behavioral assertions.
 | Receive a TestClient WebSocket JSON frame before an absolute deadline | `receive_json_before` in [websocket.py](websocket.py) | [Session updates](../server/routes/test_session_updates_ws.py) |
 | Run a request as a task on a TestClient's serving loop and cancel it while its work is held, as a disconnecting caller's request is | `cancel_request_task` in [asgi.py](asgi.py) | [Cancelled space revoke and publish](../server/routes/test_spaces_owner_cache.py) |
 | Fake viewer socket for the Chrome browser bridge, and its frames | `FakeChromeBrowserViewer`, `decode_viewer_frame` in [chrome_browser.py](chrome_browser.py) | [Runner bridge](../runner/test_chrome_browser.py) |
-| A session routed through a managed connection, its prepared route and spawn handoff, without a runner | `route_session`, `prepare`, `harness_env`, `forget_sessions` in [managed_route.py](managed_route.py) | [Connection delivery](../runner/test_harness_connection_delivery.py) |
 | Poll a condition until it holds, sync or async | `poll_until`, `poll_until_async` in [polling.py](polling.py) | [Approval card](../e2e_ui/approvals/test_approval_card.py), [start session](../e2e_ui/start_session/test_start_session.py) |
 | Wait on a runner `TerminalInstance` screen, failing with the last screen | `wait_for_terminal_screen` in [polling.py](polling.py) | [Real Claude hidden prompt](../e2e/test_claude_native_hidden_prompt_e2e.py), [billing notice](../e2e/test_claude_native_billing_notice_e2e.py) |
 | Expand a `managed-mcp.json` entry's `${VAR}` / `${VAR:-default}` values as Claude Code does | `expand_entry_value` in [managed_mcp.py](managed_mcp.py) | [Managed relay entry](../inner/test_claude_sdk_executor.py), [native relay env](../harnesses/claude_native/test_claude_native.py) |
@@ -60,7 +59,6 @@ retain configuration, fault injection and behavioral assertions.
 | Hermetic stdio ACP agent process | `FAKE_ACP_AGENT_SCRIPT`, `FAKE_ACP_AGENT_REPLY` in [acp_agent.py](acp_agent.py) | [Files tab survives an ACP reply](../e2e_ui/files/test_files_tab_survives_acp_reply.py) |
 | Codex home with rollouts, `history_base` lineage and thread store | `CodexRollout`, `write_codex_thread_store` in [codex_rollout.py](codex_rollout.py) | [Codex import history](../e2e/test_host_import_codex_history_e2e.py) |
 | Instructions and cycles every thread of another process (e.g. a server) retires around a callable, via `perf_event_open`, with the reason when it can't count | `count_process`, `instruction_counting_unavailable` in [instruction_count.py](instruction_count.py) | [Host startup scan CPU](../e2e/test_host_startup_scan_server_cpu_e2e.py) |
-| Turn an empty Windows directory into a junction in place, mid-walk, read an entry's 8.3 short name, and act as a share without normalized names | `convert_to_junction`, `short_name`, `without_normalized_names` in [windows_reparse_points.py](windows_reparse_points.py) | [Windows deletes](../inner/test_os_env_delete_windows.py), [Windows uploads](../tools/test_upload_file_windows.py) |
 
 ## Session inputs stay explicit
 

@@ -7,7 +7,6 @@ import {
   copilotAccountText,
   copilotCardLabel,
   copilotCredentialCopy,
-  copilotOwnModels,
   copilotProviders,
   copilotSignInStatus,
   forkCredentialCopy,
@@ -125,24 +124,18 @@ describe("copilotCardLabel", () => {
     );
   });
 
-  it("counts Copilot's own models instead of listing them", () => {
-    const second = { ...LOCAL_MODEL, id: "byok:Second", label: "Second model" };
-    expect(copilotCardLabel([APPS_SIGN_IN, LOCAL_MODEL])).toBe(
-      "GitHub account example-user (1 custom model)",
-    );
-    expect(copilotCardLabel([APPS_SIGN_IN, LOCAL_MODEL, second])).toBe(
-      "GitHub account example-user (2 custom models)",
-    );
-  });
-
   it("names an environment token by its kind, never by its variable", () => {
     expect(copilotCardLabel([ENV_SIGN_IN])).toBe("GitHub token from the environment");
-    expect(copilotCardLabel([ENV_SIGN_IN, LOCAL_MODEL])).toBe(
-      "GitHub token from the environment (1 custom model)",
+  });
+
+  it("ignores the models of its own that an older host still reports", () => {
+    expect(copilotCardLabel([APPS_SIGN_IN, LOCAL_MODEL])).toBe("GitHub account example-user");
+    expect(copilotCredentialCopy(providers(APPS_SIGN_IN, LOCAL_MODEL), "my-laptop")).toEqual(
+      copilotCredentialCopy(providers(APPS_SIGN_IN), "my-laptop"),
     );
   });
 
-  it("is undefined without a GitHub sign-in, including for Copilot's own models alone", () => {
+  it("is undefined without a GitHub sign-in", () => {
     expect(copilotCardLabel([])).toBeUndefined();
     expect(copilotCardLabel([LOCAL_MODEL])).toBeUndefined();
   });
@@ -305,24 +298,6 @@ describe("copilotSignInStatus", () => {
   });
 });
 
-describe("copilotOwnModels", () => {
-  it("names Copilot's own providers with their key state, and omits GitHub rows", () => {
-    expect(
-      copilotOwnModels([
-        APPS_SIGN_IN,
-        LOCAL_MODEL,
-        { id: "byok:Hosted", label: "Hosted · openai", auth_type: "api_key" },
-      ]),
-    ).toBe(
-      "Custom models in Copilot: Local model · openai · localhost (does not require an API key), Hosted · openai (API key set).",
-    );
-  });
-
-  it("is null when the host lists no providers", () => {
-    expect(copilotOwnModels([APPS_SIGN_IN])).toBeNull();
-  });
-});
-
 describe("copilotCredentialCopy", () => {
   it("reads a signed-in apps.json account, with no status override", () => {
     expect(copilotCredentialCopy(providers(APPS_SIGN_IN), "my-laptop")).toEqual({
@@ -349,13 +324,6 @@ describe("copilotCredentialCopy", () => {
     expect(copy.details).toEqual([
       "second-login · in use without a model connection",
       "example-user",
-    ]);
-  });
-
-  it("lists Copilot's own models beneath the sign-in", () => {
-    const copy = copilotCredentialCopy(providers(APPS_SIGN_IN, LOCAL_MODEL), "my-laptop");
-    expect(copy.details).toEqual([
-      "Custom models in Copilot: Local model · openai · localhost (does not require an API key).",
     ]);
   });
 
@@ -444,7 +412,7 @@ describe("the host's account rows", () => {
   const account = (login: string | null, inUse: boolean, more: object = {}) =>
     expect.objectContaining({ login, used: inUse, ...more });
   const EXPECTED = {
-    "a sign-in file, the credential store and own models": [
+    "a sign-in file and the credential store": [
       account("store-user", true, { signInFile: false, usedWithoutConnectionOnly: true }),
       account("file-user", false, { signInFile: true }),
     ],
@@ -458,7 +426,26 @@ describe("the host's account rows", () => {
       account(null, true, { token: "setup", title: "GitHub token stored by omnigent setup" }),
       account("store-user", false),
     ],
+    "a token from omnigent's settings that GitHub refused": [
+      account(null, true, { token: "setup", refused: true }),
+    ],
   };
+
+  it("says how to replace a stored token that GitHub refused", () => {
+    const { rows } = HOST_CASES.find(({ name }) => name.endsWith("that GitHub refused"))!;
+    for (const harness of ["copilot", "copilot-native", "acp:copilot-cli"]) {
+      const card = copilotCredentialCopy(providers(...rows), "Laptop", harness);
+
+      expect(card.status).toEqual({ text: "GitHub refused the token", tone: "warning" });
+      expect(card.description).toMatch(/goes before Copilot's own login.* To replace or remove it/);
+      expect(card.command).toBe("omnigent setup");
+      expect(copilotSignInStatus(harness, providers(...rows))).toEqual(card.status);
+    }
+    const [refused] = copilotAccounts(copilotProviders(providers(...rows))!);
+    expect(copilotAccountText(refused)).toBe(
+      "GitHub token stored by omnigent setup · in use · refused by GitHub",
+    );
+  });
 
   it("has a reading for every case in the list", () => {
     expect(HOST_CASES.map(({ name }) => name)).toEqual(Object.keys(EXPECTED));
@@ -469,8 +456,6 @@ describe("the host's account rows", () => {
     const shown = copilotProviders(providers(...rows), harness)!;
 
     expect(copilotAccounts(shown)).toEqual(EXPECTED[name as keyof typeof EXPECTED]);
-    // The host's codes for a model's key never reach the page.
-    expect(copilotOwnModels(shown) ?? "").not.toMatch(/no_key|api_key|: environment/);
   });
 
   it.each(["copilot-native", "acp:copilot-cli"])("reads them for %s", (harness) => {

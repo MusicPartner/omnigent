@@ -22,7 +22,7 @@ def make_bundle(root: Path, *, version: str = VERSION, commit: str = SOURCE_SHA)
             )
             if name == "omnigent":
                 archive.writestr("omnigent/_build_info.py", f"COMMIT_SHA: str = {commit!r}\n")
-    (root / "install.ps1").write_bytes(b"synthetic installer\r\n")
+    (root / "windows_safe_pytest.ps1").write_bytes(b"synthetic script\r\n")
     write_checksums(root)
     return root
 

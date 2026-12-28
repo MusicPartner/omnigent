@@ -39,6 +39,7 @@ from omnigent.project_connections import (
     ENFORCED_FAMILIES_LABEL_KEY,
     ENFORCED_FAMILIES_UNREAD,
     ProjectConnectionError,
+    agent_login_refused,
     connection_owner,
     connections_from_config,
     is_routed_for,
@@ -58,6 +59,8 @@ class _Start:
     """A native start, for the loader that reads its session."""
 
     family: str
+    #: Whether the agent has its own ``executor.auth``, which an enforced connection refuses.
+    own_login: bool = False
     #: What a Claude start without an envelope read, and checked, before it changed anything.
     claude_metadata: Any = None
 
@@ -257,6 +260,11 @@ async def _project_config(
     return config
 
 
+def _agent_has_own_login() -> bool:
+    start = starting.get()
+    return start is not None and start.own_login
+
+
 def _check(
     family: str, session_id: str, session: Mapping[str, Any], enforced: bool | None
 ) -> None:
@@ -271,6 +279,8 @@ def _check(
     if enforced is False:
         return
     try:
+        if _agent_has_own_login():
+            raise agent_login_refused(family)
         refuse_enforced_start(
             family,
             session.get("terminal_launch_args") or [],
@@ -307,7 +317,8 @@ async def check_session(
         return
     args = session.get("terminal_launch_args") or []
     routed = is_routed_for(family, session.get("labels") or {})
-    if routed and refused_launch_argument(family, args) is None:
+    stays = routed and not _agent_has_own_login()
+    if stays and refused_launch_argument(family, args) is None:
         return
     known = _last_known.get((session_id, family))
     enforced = await _project_enforces(family, session, server_client, known)
@@ -340,21 +351,18 @@ def wrap_native_launch(family: str, original: Any, module: Any) -> Any:
     @functools.wraps(original)
     async def launch(ctx: Any) -> Any:
         spec = getattr(ctx.agent_spec, "spec", ctx.agent_spec)
-        if spec is not None and spec.executor.auth is not None:
-            return await original(ctx)  # the agent's own credential wins over the project's
-        if ctx.session_init is not None:
-            session = ctx.session_init.snapshot.model_dump()
-            stamped = session["labels"].get(ENFORCED_FAMILIES_LABEL_KEY)
-            if stamped is not None:
-                enforced = (
-                    None if stamped == ENFORCED_FAMILIES_UNREAD else family in stamped.split(",")
-                )
-                _check(family, ctx.session_id, session, enforced)
-            else:  # the session is in no project, or the server has the feature off
-                _remember_no_project(family, ctx.session_id, session)
-        start = _Start(family)
+        start = _Start(family, spec is not None and spec.executor.auth is not None)
         token = starting.set(start)
         try:
+            if ctx.session_init is not None:
+                session = ctx.session_init.snapshot.model_dump()
+                stamped = session["labels"].get(ENFORCED_FAMILIES_LABEL_KEY)
+                if stamped is not None:
+                    unread = stamped == ENFORCED_FAMILIES_UNREAD
+                    enforced = None if unread else family in stamped.split(",")
+                    _check(family, ctx.session_id, session, enforced)
+                else:  # the session is in no project, or the server has the feature off
+                    _remember_no_project(family, ctx.session_id, session)
             if family == "claude" and ctx.session_init is None and ctx.server_client is not None:
                 # Upstream loads the session after it has reset the bridge; a refusal comes first.
                 start.claude_metadata = await module._load_legacy_claude_launch_metadata(

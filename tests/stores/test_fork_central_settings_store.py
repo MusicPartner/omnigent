@@ -12,14 +12,7 @@ from omnigent.stores.central_settings_store import (
     CENTRAL_SETTINGS_OWNER,
     CentralSettingsStore,
 )
-
-
-class _Clock:
-    def __init__(self) -> None:
-        self.now = 1000.0
-
-    def __call__(self) -> float:
-        return self.now
+from tests.test_harness_versions import _Clock
 
 
 def test_a_write_round_trips_and_returns_the_previous_row(db_uri: str) -> None:

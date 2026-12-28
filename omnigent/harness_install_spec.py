@@ -4,11 +4,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from omnigent._fork import harness_version_sources as _sources
-
-NPM_REGISTRY = _sources.NPM_REGISTRY
-LatestVersionSource = _sources.LatestVersionSource
-
 
 @dataclass(frozen=True)
 class HarnessInstallSpec:
@@ -33,14 +28,6 @@ class HarnessInstallSpec:
     """Minimum supported CLI version (inclusive)."""
     max_version_exclusive: str | None = None
     """Maximum supported CLI version (exclusive)."""
-    ui_updatable: bool = False
-    """Whether the web UI may upgrade this CLI by re-running its installer."""
-
-    def latest_source(self) -> LatestVersionSource | None:
-        """Derive the latest-version source from an unpinned npm package."""
-        if self.package is None or self.package.rfind("@") > 0:
-            return None
-        return LatestVersionSource(NPM_REGISTRY, self.package)
 
 
 @dataclass(frozen=True)

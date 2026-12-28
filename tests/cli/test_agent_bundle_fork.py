@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import io
-import sys
 import tarfile
 from pathlib import Path
 
@@ -12,16 +11,7 @@ import yaml
 
 from omnigent.cli import _bundle
 from omnigent.errors import OmnigentError
-
-
-def _link_directory(link: Path, target: Path) -> None:
-    """Link *link* to *target*: a junction on Windows (no symlink right needed)."""
-    if sys.platform == "win32":
-        import _winapi
-
-        _winapi.CreateJunction(str(target), str(link))
-    else:
-        link.symlink_to(target, target_is_directory=True)
+from tests._helpers.windows_reparse_points import link_directory
 
 
 def _agent(tmp_path: Path) -> Path:
@@ -65,7 +55,7 @@ def test_bundle_refuses_a_directory_link_that_leaves_the_agent(
     outside = tmp_path / "outside"
     outside.mkdir()
     (outside / "secret.txt").write_text("not for upload\n", encoding="utf-8")
-    _link_directory(agent / "skills" / "escape", outside)
+    link_directory(agent / "skills" / "escape", outside)
 
     with pytest.raises(OmnigentError, match="outside"):
         _bundle(agent)

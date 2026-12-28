@@ -45,7 +45,6 @@ from pydantic import TypeAdapter, ValidationError
 from omnigent._fork.copilot_sdk import complete_child
 from omnigent._fork.project_connection_title import resolve_title_harness
 from omnigent._fork.repl_terminal_log import log_repl_create_failure
-from omnigent._fork.turn_cancel_log import turn_cancel_log_level
 from omnigent._platform import IS_WINDOWS
 from omnigent.acp_cli_harnesses import ACP_CLI_HARNESSES
 from omnigent.debug_logging import (
@@ -2214,8 +2213,6 @@ def create_runner_app(
     # Server pending IDs owned by each session's current turn, including injections.
     _turn_pending_ids: dict[str, _TakenInputIds] = {}
     _interrupted_sessions: set[str] = set()
-    # Sessions whose turn is being cancelled by delete_session (an expected cancel).
-    _deleting_sessions: set[str] = set()
     app.state.interrupted_sessions = _interrupted_sessions
     # Desynced conversations; cleared when a fresh turn binds.
     _desynced_sessions: set[str] = set()
@@ -5135,13 +5132,9 @@ def create_runner_app(
         turn_task = _active_turns.pop(session_id, None)
         if turn_task is not None and isinstance(turn_task, asyncio.Task):
             _log_turn_cancellation_request(session_id, "session_delete")
-            _deleting_sessions.add(session_id)
             turn_task.cancel()
-            try:
-                with contextlib.suppress(asyncio.CancelledError):
-                    await turn_task
-            finally:
-                _deleting_sessions.discard(session_id)
+            with contextlib.suppress(asyncio.CancelledError):
+                await turn_task
         await mcp_execution_registry.cancel_session(session_id)
         # A tool finishing during teardown may have queued another request.
         await _cancel_session_compaction(session_id)
@@ -7439,17 +7432,11 @@ def create_runner_app(
                 raise
             except asyncio.CancelledError as exc:
                 owns_active_turn = owns_turn()
-                _cancel_level = turn_cancel_log_level(
-                    interrupt_marked=conv in _interrupted_sessions,
-                    desync_marked=conv in _desynced_sessions,
-                    session_deleted=conv in _deleting_sessions,
-                )
-                _logger.log(
-                    _cancel_level,
+                _logger.error(
                     "turn cancelled for %s: %s",
                     conv,
                     exc,
-                    exc_info=_cancel_level >= logging.ERROR,
+                    exc_info=True,
                     extra=debug_event(
                         "runner_turn_cancelled",
                         session_id=conv,

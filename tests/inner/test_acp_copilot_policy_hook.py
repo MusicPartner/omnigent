@@ -518,6 +518,78 @@ async def test_copilots_own_edit_request_gets_a_card(file: str, person: bool) ->
     assert text in arguments.values()
 
 
+def _sides(before: str | None, after: str | None) -> dict[str, object]:
+    sides = {"before": before, "after": after}
+    return {
+        "fileEdits": [
+            {k: {"path": v, "content": "x\n"} for k, v in sides.items() if v is not None}
+        ]
+    }
+
+
+def _head(old: str, new: str) -> dict[str, object]:
+    return {
+        "diff": f"\ndiff --git a/{old} b/{new}\n--- a/{old}\n+++ b/{new}\n@@ -1 +1 @@\n-x\n+y\n"
+    }
+
+
+@pytest.mark.parametrize(
+    ("file", "more", "paths"),
+    [
+        # A move is asked under the new name only.
+        ("new/b.py", _sides("keep/a.py", "new/b.py"), ["new/b.py", "keep/a.py"]),
+        ("new/b.py", _head("keep/a.py", "new/b.py"), ["new/b.py", "keep/a.py"]),
+        (
+            "new/b.py",
+            {"diff": "\nsimilarity index 100%\nrename from keep/a b.py\nrename to new/b.py\n"},
+            ["new/b.py", "keep/a b.py"],
+        ),
+        (
+            "new/b.py",
+            {**_sides("keep/a.py", "new/b.py"), **_head("keep/a.py", "new/b.py")},
+            ["new/b.py", "keep/a.py"],
+        ),
+        # Every other change has one file, also where the diff has no old or new one.
+        ("new/b.py", {**_sides("new/b.py", "new/b.py"), **_head("new/b.py", "new/b.py")}, None),
+        ("new/b.py", {**_sides(None, "new/b.py"), **_head("dev/null", "new/b.py")}, None),
+        ("new/b.py", {**_sides("new/b.py", None), **_head("new/b.py", "dev/null")}, None),
+        # A line of the file that looks like the head of a diff names nothing.
+        (
+            "new/b.py",
+            {"diff": "--- a/new/b.py\n+++ b/new/b.py\n@@ -1,1 +1,1 @@\n--- a/x\n+++ b/y\n"},
+            None,
+        ),
+        ("new/b.py", {"fileEdits": ["?", {"before": None}, {"after": {}}]}, None),
+    ],
+)
+async def test_a_move_shows_policies_both_files(
+    file: str, more: dict[str, object], paths: list[str] | None
+) -> None:
+    ex, calls = _executor("POLICY_ACTION_ALLOW", None, ask=True, mode="manual")
+    call = {"toolCallId": "t1", "title": "Edit", "kind": "edit"}
+
+    await ex._decide_permission(
+        {"toolCall": {**call, "rawInput": {"fileName": file, **more}}, "options": _CHOICES}
+    )
+
+    [(name, arguments)] = calls
+    assert name == "sys_os_edit" and arguments["paths"] == (paths or [file])
+
+
+async def test_a_moves_old_file_gets_the_root_of_the_new_one(tmp_path: Path) -> None:
+    ex, calls = _executor("POLICY_ACTION_ALLOW", None, ask=True, mode="manual")
+    file = tmp_path / "new" / "b.py"
+    raw = {"fileName": str(file), **_head("keep/a.py", "new/b.py")}
+
+    await ex._decide_permission({"toolCall": {"title": "Edit", "kind": "edit", "rawInput": raw}})
+
+    paths = [Path(path) for path in calls[0][1]["paths"]]
+    assert [os.path.realpath(path) for path in paths] == [
+        os.path.realpath(file),
+        os.path.realpath(tmp_path / "keep" / "a.py"),
+    ]
+
+
 @pytest.mark.parametrize("name", ["", None, ["a"]])
 async def test_an_edit_request_without_a_readable_file_name_is_refused(name: object) -> None:
     ex, calls = _executor("POLICY_ACTION_ALLOW", None, ask=True, mode="manual")

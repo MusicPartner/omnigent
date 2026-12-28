@@ -27,6 +27,10 @@ _SEAMS: dict[str, Counter[str]] = {
     "onboarding/fork_copilot_native.py": Counter({"omnigent._fork.copilot_native_launch": 1}),
     # Fork-owned leaf; agent ids follow the program each row starts.
     "onboarding/fork_acp_agents.py": Counter({"omnigent._fork.acp_identity": 1}),
+    # Fork-owned report and update; they share the table of CLIs that Settings may update.
+    "harness_versions.py": Counter({"omnigent._fork.harness_version_sources": 1}),
+    "onboarding/harness_report.py": Counter({"omnigent._fork.harness_version_sources": 1}),
+    "onboarding/harness_update.py": Counter({"omnigent._fork.harness_version_sources": 1}),
     "cli.py": Counter({"omnigent._fork.host_workspace_path": 1}),
     # The REPL marks its requests so an unattended gate counts it as a person watching.
     "chat.py": Counter({"omnigent._fork.unattended": 1}),
@@ -44,7 +48,6 @@ _SEAMS: dict[str, Counter[str]] = {
             # The title request is a closure: only it has the runner's server client.
             "omnigent._fork.project_connection_title": 1,
             "omnigent._fork.repl_terminal_log": 1,
-            "omnigent._fork.turn_cancel_log": 1,
         }
     ),
     # A Claude sub-agent's effort and tokens go to its child session.
@@ -52,10 +55,8 @@ _SEAMS: dict[str, Counter[str]] = {
     # The Claude terminal holds ``idle`` until the transcript shows the turn ended.
     "runner/resource_registry.py": Counter({"omnigent._fork.claude_native_turn_end": 2}),
     "server/routes/hosts.py": Counter({"omnigent._fork.host_routes": 1}),
-    # The opt-in ``families`` query parameter of the host MCP and plugin inventory routes.
+    # The opt-in ``families`` query parameter of the host MCP inventory route.
     "server/routes/mcp_servers.py": Counter({"omnigent._fork.host_inventory": 1}),
-    "server/routes/plugins.py": Counter({"omnigent._fork.host_inventory": 1}),
-    "harness_install_spec.py": Counter({"omnigent._fork.harness_version_sources": 1}),
     "host/connect.py": Counter({"omnigent._fork.host_frames": 1}),
     "host/frames.py": Counter({"omnigent._fork.host_frames": 1}),
     "server/routes/host_tunnel.py": Counter({"omnigent._fork.host_frames": 1}),
@@ -145,7 +146,6 @@ _LEAF_LIMITS = {
     "native/native_cost_popup.py": 1,
     "native/native_policy_hook.py": 1,
     "onboarding/acp_auth.py": 1,
-    "onboarding/harness_install.py": 1,
     "onboarding/harness_readiness.py": 2,
     "policies/builtins/_shell.py": 4,
     "repl/_repl.py": 1,
@@ -233,7 +233,7 @@ def test_leaf_imports_are_counted_by_statement() -> None:
         "from omnigent.native.mux import mux_program, psmux_on_path\n"
         "from omnigent.native import shell\n"
         "from . import mux\n"
-        "from omnigent._fork.turn_cancel_log import turn_cancel_log_level\n"
+        "from omnigent._fork.repl_terminal_log import log_repl_create_failure\n"
         "import os\n"
     )
     assert _imports_of(tree, "omnigent/native/probe.py", _is_leaf) == Counter(
@@ -244,6 +244,6 @@ def test_leaf_imports_are_counted_by_statement() -> None:
 def test_registry_import_is_ignored() -> None:
     tree = ast.parse(
         "from omnigent._fork import patches\n"
-        "from omnigent._fork.turn_cancel_log import turn_cancel_log_level\n"
+        "from omnigent._fork.repl_terminal_log import log_repl_create_failure\n"
     )
-    assert _fork_imports(tree) == Counter({"omnigent._fork.turn_cancel_log": 1})
+    assert _fork_imports(tree) == Counter({"omnigent._fork.repl_terminal_log": 1})

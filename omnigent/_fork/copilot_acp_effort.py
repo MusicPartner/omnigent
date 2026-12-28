@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import functools
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from types import ModuleType
 from typing import TYPE_CHECKING, Any
@@ -155,12 +156,19 @@ def _reset(original: Callable, _module: ModuleType):
     return reset
 
 
+def _on_connection(executor: Any) -> bool:
+    from omnigent._fork.copilot_routes import _routed_provider
+
+    return _routed_provider(executor) is not None
+
+
 def _note_options(original: Callable, _module: ModuleType):
     def note(self: Any, options: object) -> str | None:
         if self._copilot_effort is not None and isinstance(options, list):
             from omnigent.inner.copilot_cli_modes import note_mode
 
-            self._copilot_effort.option = _effort_option(options)
+            # On a connection Copilot takes a level and never sends it to the gateway.
+            self._copilot_effort.option = {} if _on_connection(self) else _effort_option(options)
             note_mode(self, options)
         return original(self, options)
 
@@ -180,7 +188,7 @@ def _turn_options(original: Callable, module: ModuleType):
             except Exception as exc:  # noqa: BLE001
                 detail = module.describe_exception(exc)
                 return module.ExecutorError(
-                    message=f"Copilot ACP effort selection failed: {detail}",
+                    message=f"The reasoning effort could not be set: {detail}",
                     retryable=True,
                     preserve_session=True,
                 )
@@ -232,6 +240,59 @@ async def apply_effort(
         raise ValueError(f"Requested reasoning effort {target!r}, but GitHub Copilot {detail}.")
 
 
+_NOT_USED = (
+    "The reasoning effort set for this session is not used: Copilot ACP does not pass one on to "
+    "the project's model connection."
+)
+
+
+def _tell_about_effort(original: Callable[..., Awaitable[Any]], _module: ModuleType | None):
+    """Say once per session that a stored effort has no effect on a connection.
+
+    The agent's process has no login on the server, so the runner says it, after the turn:
+    a note before the answer would look like the turn's outcome. Every turn sends it, and the
+    server keeps the first, so one that was lost is made up for.
+    """
+
+    @functools.wraps(original)
+    async def ready(
+        session_id: str, harness: str | None, server_client: Any, turn: Mapping[str, Any]
+    ) -> Any:
+        from omnigent._fork import launch_notes
+
+        state = await original(session_id, harness, server_client, turn)
+        route = state.route if state is not None else None
+        reasoning = turn.get("reasoning")
+        if (
+            harness == "acp"
+            and route is not None
+            and route.family == "copilot"
+            and isinstance(reasoning, dict)
+            and reasoning.get("effort")
+        ):
+            launch_notes.after_this_turn(
+                functools.partial(
+                    launch_notes.post_note,
+                    server_client,
+                    session_id,
+                    code="copilot_acp_effort_not_used",
+                    note=_NOT_USED,
+                )
+            )
+        return state
+
+    return ready
+
+
+register(
+    Patch(
+        "omnigent.runner.app",
+        "session_route_ready",
+        _tell_about_effort,
+        "0009a3724e225637",
+        "tell the person that a connection does not use the session's effort",
+    )
+)
 register(
     Patch(
         "omnigent.util.reasoning_effort",

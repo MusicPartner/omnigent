@@ -19,6 +19,7 @@ from omnigent._fork import copilot_native_pane, copilot_native_turns
 from omnigent._fork.copilot_native_open_calls import LIST_IS_OPEN, answering, no_calls_yet
 from omnigent.harnesses.copilot_native import bridge
 from omnigent.inner.executor import InjectionDeliveryAmbiguous
+from omnigent.native import mux
 from tests.harnesses.copilot_native.copilot_screens import CAPTURED
 
 _BLOCK_EDGE = "╹" + "▀" * 60
@@ -574,6 +575,30 @@ def test_a_message_reaches_the_composer(
     cli = _connect(monkeypatch, pane)
     bridge.inject_user_message(bridge_dir, content=content)
     assert [text.splitlines() for text in cli.sent] == [content.splitlines()]
+
+
+def test_a_message_whose_first_command_finds_no_port_is_typed_once(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cli = _connect(monkeypatch, _IDLE)
+    commands: list[str] = []
+
+    def run(argv: list[str], **options: object) -> object:
+        commands.append(argv[3])
+        if len(commands) > 1:
+            return cli.run(argv, **options)
+        # psmux fails ``has-session`` without a word.
+        error = "" if argv[3] == "has-session" else "psmux: in use. (os error 10048)"
+        return subprocess.CompletedProcess(argv, 1, "", error)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(mux, "_HOST_MUX_IS_WINDOWS", True)
+    monkeypatch.setattr(mux, "MUX_CONNECT_WAITS_S", (0,))
+
+    bridge.inject_user_message(bridge_dir, content="write it")
+
+    assert commands[0] == commands[1]
+    assert cli.sent == ["write it"]
 
 
 def test_a_command_that_opens_no_turn_is_not_waited_for(
@@ -1370,21 +1395,47 @@ def test_the_automatic_answer_to_the_trust_question_stays(
     assert cli.keys == ["Enter"]
 
 
-def test_a_message_waits_for_a_still_pane_only_while_no_turn_is_open(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    starting = iter(f"loading {step}" for step in range(4))
+def _captures_until_settled(
+    monkeypatch: pytest.MonkeyPatch, starting: list[str], then: Callable[[int], str]
+) -> list[str]:
+    """The captures of a start that shows *starting* and then, by its number, each of *then*."""
     captures: list[str] = []
 
     def capture(_socket: str, _target: str) -> str:
-        captures.append(next(starting, _IDLE))
+        step = len(captures)
+        captures.append(starting[step] if step < len(starting) else then(step))
         return captures[-1]
 
     monkeypatch.setattr(bridge, "_POLL_INTERVAL_S", 0.001)
     monkeypatch.setattr(bridge, "_capture_pane", capture)
     bridge._settle_pane("sock", "cop:0.0", timeout_s=5)
-    assert captures[-1 - bridge._SETTLE_STABLE_POLLS :] == [_IDLE] * 4
+    return captures
 
+
+def test_a_message_does_not_wait_for_the_rest_of_a_starting_screen(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Around an input box that takes text, Copilot goes on drawing for about ten seconds."""
+    loading = [_composer(" ◐ Loading: 2 MCP servers"), _composer(_IDLE_STATUS, chat=" Loading…")]
+    captures = _captures_until_settled(
+        monkeypatch, loading * 3, lambda step: _composer(_IDLE_STATUS, chat=f" tip {step}")
+    )
+    # Never during "Loading", and not at the first look without it.
+    assert len(captures) == len(loading * 3) + bridge._SETTLE_STABLE_POLLS
+
+
+@pytest.mark.parametrize("pane", ["a welcome", _composer(_IDLE_STATUS, chat=" ● Loading is slow")])
+def test_another_screen_must_stand_still(monkeypatch: pytest.MonkeyPatch, pane: str) -> None:
+    """Also one whose chat only speaks of loading."""
+    moving = [f"{pane} {step}" for step in range(5)]
+    captures = _captures_until_settled(monkeypatch, moving, lambda _step: pane)
+    assert captures[len(moving) :] == [pane] * (1 + bridge._SETTLE_STABLE_POLLS)
+
+
+def test_a_message_waits_for_no_still_pane_while_a_turn_is_open(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(bridge, "_POLL_INTERVAL_S", 0.001)
     monkeypatch.setattr(bridge, "_capture_pane", _Cli(_BUSY).capture)
     started = time.monotonic()
     bridge._settle_pane("sock", "cop:0.0", timeout_s=30)
@@ -1392,7 +1443,6 @@ def test_a_message_waits_for_a_still_pane_only_while_no_turn_is_open(
 
 
 def test_a_turn_that_opens_during_the_wait_ends_it(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(copilot_native_pane, "_SETTLE_SLICE_S", 0.05)
     monkeypatch.setattr(bridge, "_POLL_INTERVAL_S", 0.001)
     frames = iter(f"sending {step}" for step in range(3))
     cli = _Cli(_BUSY)

@@ -12,7 +12,7 @@ from tests.test_fork_review_enforce import CID, _config, _Flags, _Projects
 
 @pytest.mark.parametrize(
     ("bound", "auth", "expected"),
-    [(True, None, CID), (False, None, None), (True, "explicit", None)],
+    [(True, None, CID), (False, None, None), (False, "explicit", None)],
 )
 async def test_same_agent_managed_route(
     bound: bool, auth: str | None, expected: str | None

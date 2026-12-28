@@ -1,8 +1,11 @@
 /** Host model catalogs for `acp:<slug>` picker entries, and a project's connection models. */
-import type { AvailableAgent } from "@/hooks/useAvailableAgents";
-import { useQuery } from "@tanstack/react-query";
+import { useAvailableAgents, type AvailableAgent } from "@/hooks/useAvailableAgents";
+import { agentRootName } from "@/lib/forkHarness";
+import { isOwnerLevel } from "@/lib/permissionsApi";
+import { QueryClient, QueryClientContext, useQuery } from "@tanstack/react-query";
 
-import { useMemo } from "react";
+import { useContext, useMemo } from "react";
+import { getProject } from "@/lib/projectsApi";
 import { useConnectionsEnabled, useManagedConnections } from "@/hooks/useConnections";
 import { readProjectConnection } from "@/lib/connectionsForm";
 import type { ConnectionFamily, ManagedConnection } from "@/lib/connectionsApi";
@@ -22,7 +25,7 @@ import {
 import { effortLevelsForFamily } from "@/lib/sessionCapabilities";
 import { forkAcpEffortLevels } from "@/lib/forkHarnessRows";
 import { builtinHarness } from "@/lib/harnessRows";
-import type { NativeModelOption } from "@/lib/types";
+import type { NativeModelOption, Session } from "@/lib/types";
 
 type PickerAgent = Pick<AvailableAgent, "harness" | "mine">;
 
@@ -147,6 +150,91 @@ export function hostListsModels(host: Host | undefined, harness: string | null):
   return unavailableReason === null || unavailableReason === "cli-unresponsive";
 }
 
+// The schedule form is also rendered without a query client; nothing is read then.
+const unused = new QueryClient();
+
+/**
+ * The models of a project's pinned connection for *agent*: `models` replaces the host's list,
+ * and is undefined to keep it. *project* is the project's id, or its config as a form holds it.
+ * `over` puts the rows into a settings form's model choices.
+ */
+export function useProjectHarnessModels(
+  agent: PickerAgent | null | undefined,
+  project: string | object | null | undefined,
+) {
+  const client = useContext(QueryClientContext) ?? unused;
+  const connected = useConnectionsEnabled();
+  const family =
+    connected && !agent?.mine ? projectFamilies[builtinHarness(agent?.harness ?? "")] : undefined;
+  const projectId = typeof project === "string" ? project : null;
+  const read = useQuery(
+    {
+      // The key and data of `useProjectConfig`.
+      queryKey: ["project-config", projectId],
+      queryFn: async () => (await getProject(projectId as string)).config ?? {},
+      // Without a family no project connection applies, and nothing is read or waited for.
+      enabled: family !== undefined && projectId !== null && client !== unused,
+      staleTime: 30_000,
+    },
+    client,
+  );
+  const config = typeof project === "string" ? read.data : (project ?? undefined);
+  const managed = useManagedConnections(
+    Boolean(family && readProjectConnection(config, family)?.connectionId),
+    client,
+  );
+  const models = useMemo(
+    () => family && projectPickerModels(config, family, managed.data),
+    [family, config, managed.data],
+  );
+  return {
+    family,
+    models,
+    /** Undefined when neither the project nor its connection has anything to say. */
+    // A project that cannot be read holds nothing up, also while the read is retried.
+    loading:
+      models !== undefined
+        ? managed.isLoading
+        : (read.isLoading && read.failureCount === 0) || undefined,
+    over: <Choices extends { modelOptions: { id: string; label: string }[] }>(
+      choices: Choices,
+    ): Choices =>
+      models
+        ? {
+            ...choices,
+            modelOptions: models.map(({ id, displayName }) => ({ id, label: displayName ?? id })),
+          }
+        : choices,
+  };
+}
+
+/**
+ * `useProjectHarnessModels` for the agent a fork runs. A row of the agent list says itself
+ * whether it is the person's own; the source's agent is only a name and harness, so the list
+ * is asked for that name. *harness* is the one the fork runs, where the agent names none.
+ */
+export function useForkProjectHarnessModels(
+  agent: Pick<AvailableAgent, "name" | "harness"> & Partial<Pick<AvailableAgent, "id" | "mine">>,
+  session: Pick<Session, "projectId" | "permissionLevel"> | null | undefined,
+  harness: string | null,
+) {
+  const connected = useConnectionsEnabled();
+  // Not in another person's session, whose agent may carry the name of one of yours.
+  const askList =
+    agent.id === undefined &&
+    connected &&
+    projectFamilies[builtinHarness(harness ?? "")] !== undefined &&
+    session?.projectId != null &&
+    isOwnerLevel(session.permissionLevel);
+  const { data } = useAvailableAgents({ enabled: askList });
+  const named = askList
+    ? data?.filter((row) => agentRootName(row.name) === agentRootName(agent.name))
+    : undefined;
+  // A name that someone else's agent also carries tells nothing: the connection applies.
+  const mine = agent.mine ?? (named?.length && named.every((row) => row.mine) ? true : undefined);
+  return useProjectHarnessModels({ harness, mine }, session?.projectId);
+}
+
 /**
  * Loads the selected entry's model catalog and effort ladder from *host*, which is undefined
  * for a sandbox and until the host list loads; *hostId* finds the cached models meanwhile.
@@ -163,16 +251,11 @@ export function usePickerHarnessModels(
 ) {
   const harness = pickerModelHarness(agent);
   const enabled = hostListsModels(host, harness);
-  const connected = useConnectionsEnabled();
-  const family =
-    connected && !agent?.mine ? projectFamilies[builtinHarness(agent?.harness ?? "")] : undefined;
-  const managed = useManagedConnections(
-    Boolean(family && readProjectConnection(config, family)?.connectionId),
-  );
-  const project = useMemo(
-    () => family && projectPickerModels(config, family, managed.data),
-    [family, config, managed.data],
-  );
+  const {
+    family,
+    models: project,
+    loading: projectLoading,
+  } = useProjectHarnessModels(agent, config);
   const acpSlug = harness?.slice(ACP_PREFIX.length) ?? null;
   // The generic route reduces `acp:<slug>` to `acp`, so ACP agents use the slug-keeping route.
   const { data, isLoading } = useQuery({
@@ -197,7 +280,7 @@ export function usePickerHarnessModels(
     claude: family === "claude" ? project : undefined,
     codex: family === "codex" ? project : undefined,
     copilot: harness === null && family === "copilot" ? project : undefined,
-    loading: project ? managed.isLoading : harness !== null && isLoading,
+    loading: projectLoading ?? (harness !== null && isLoading),
     effortOptions: pickerHarnessEffortOptions(
       harness ? families[builtinHarness(harness)] : null,
       project ?? hostModels,

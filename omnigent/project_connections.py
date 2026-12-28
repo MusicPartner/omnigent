@@ -15,10 +15,9 @@ and carries a note. No such binding can be saved.
 Precedence at session start, highest first: the agent's explicit
 ``executor.auth`` (native Copilot never applies it), the project's connection, the
 host default. On an SDK harness, other model access the agent names or an inference
-binding wins over a managed connection that is not enforced and conflicts with an
-enforced one. Under
-``enforce`` a session whose harness cannot apply the connection refuses to
-start instead of running on another credential.
+binding wins over the connection too. Nothing wins over an enforced one: a session
+whose agent names its own access, or whose harness cannot apply the connection,
+refuses to start instead of running on another credential.
 
 The whole feature sits behind the ``project_connections`` release feature
 (``OMNIGENT_FEATURES=project_connections``); the server answers as upstream
@@ -636,6 +635,15 @@ def without_enforced_connection(family: str) -> ProjectConnectionError:
     )
 
 
+def agent_login_refused(family: str) -> ProjectConnectionError:
+    """The refusal of an agent with its own ``executor.auth`` where *family* is enforced."""
+    return ProjectConnectionError(
+        f"This project requires its {FAMILY_LABELS[family]} connection, and this agent has its "
+        "own sign-in (executor.auth). Remove that from the agent or choose another agent, then "
+        "start a new session in the project."
+    )
+
+
 def agent_without_connection(enforced: Sequence[str]) -> ProjectConnectionError:
     """The refusal of an agent that can use none of the *enforced* families' connections."""
     names = " and ".join(FAMILY_LABELS[family] for family in enforced)
@@ -675,11 +683,10 @@ def require_applicable_connection(
 ) -> None:
     """Refuse a session that cannot run under a connection its project enforces.
 
-    The agent's explicit ``executor.auth`` wins over the connection.
     A harness with no connection of its own family is left alone. Under
-    ``enforce`` the session refuses to start when the connection cannot route it,
-    or when the caller's launch args select a profile, provider, settings file, login or
-    remote session.
+    ``enforce`` the session refuses to start when the connection cannot route it, when the
+    agent has its own ``executor.auth``, or when the caller's launch args select a profile,
+    provider, settings file, login or remote session.
 
     :param project_config: The project's ``config`` object.
     :param harness: The session's harness, e.g. ``"codex-native"``.
@@ -691,8 +698,6 @@ def require_applicable_connection(
     family = harness_family(harness)
     connections = connections_from_config(project_config)
     connection = connections.get(family) if family else None
-    if executor_auth is not None:
-        return
     if connection is None:
         _refuse_unroutable_harness(harness, connections)
         return
@@ -703,6 +708,8 @@ def require_applicable_connection(
             f"{_host_configuration_unused(connection.family)}, so the session can't start. "
             "Choose a model connection or None in the project's settings."
         )
+    if executor_auth is not None and harness != "copilot-native":  # which never applies it
+        raise agent_login_refused(connection.family)
     entry = harness_entry(harness)
     if entry is not None and entry.kind == "terminal":  # it runs the launch arguments
         refuse_launch_arguments(connection.family, launch_args or [])
@@ -730,19 +737,36 @@ def _refuse_unroutable_harness(
 _MAX_PARENTS = 16
 
 
-def connection_owner(conversation_store: Any, conversation: Any) -> str | None:
-    """The owner whose connections *conversation* may use, or ``None``.
+def owning_session(conversation_store: Any, conversation: Any) -> tuple[Any, str] | None:
+    """The session whose owner counts for *conversation*, and that owner; ``None`` without one.
 
-    A sub-agent starts before its own owner is stored. Until then its parent's counts,
-    when both run on one runner: that runner can already ask for the parent's key.
+    It is the session itself, or the nearest parent with an owner. A sub-agent starts before its
+    own owner is stored; until then its parent counts while both run on one runner. One that its
+    parent's harness runs never gets an owner, and keeps its old runner when the parent gets a
+    new one, so there the parent always counts.
     """
-    owner: str | None = conversation_store.get_session_owner(conversation.id, owner_only=True)
-    if owner is not None or not conversation.runner_id or not conversation.parent_conversation_id:
-        return owner
-    parent = conversation_store.get_conversation(conversation.parent_conversation_id)
-    if parent is None or parent.runner_id != conversation.runner_id:
-        return None
-    return conversation_store.get_session_owner(parent.id, owner_only=True)
+    from omnigent.harness_plugins import is_parent_owned_subagent_labels
+
+    session = conversation
+    for _ in range(_MAX_PARENTS):
+        owner: str | None = conversation_store.get_session_owner(session.id, owner_only=True)
+        if owner is not None:
+            return session, owner
+        parent_id = session.parent_conversation_id
+        parent = conversation_store.get_conversation(parent_id) if parent_id else None
+        if parent is None:
+            return None
+        shares_runner = session.runner_id and session.runner_id == parent.runner_id
+        if not shares_runner and not is_parent_owned_subagent_labels(session.labels):
+            return None
+        session = parent
+    return None
+
+
+def connection_owner(conversation_store: Any, conversation: Any) -> str | None:
+    """The owner whose connections *conversation* may use, or ``None``."""
+    found = owning_session(conversation_store, conversation)
+    return found[1] if found is not None else None
 
 
 def project_lineage(conversation_store: Any, conversation: Any) -> list[Any]:
@@ -795,8 +819,8 @@ def connection_for_new_session(
     """The labels that put a new session on its project's connection, on any creation path.
 
     A child session without its own project uses its parent's. The agent's own
-    ``executor.auth`` wins, then the project's connection; enforce refuses a
-    harness that cannot apply it. A session whose project still names the host's own
+    ``executor.auth`` wins over the project's connection; enforce refuses it, and a
+    harness that cannot apply the connection. A session whose project still names the host's own
     harness configuration gets a note instead of a route. While the feature is off there
     are no labels. Blocking (reads the project store).
 

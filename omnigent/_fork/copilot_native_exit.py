@@ -13,7 +13,7 @@ import subprocess
 from collections.abc import Callable
 from typing import Any
 
-from omnigent._fork.patches import Patch, register
+from omnigent._fork.patches import Patch, register, replaces_upstream
 
 _BRIDGE = "omnigent.harnesses.copilot_native.bridge"
 # The line Copilot prints when it ends a session that has a message; numbered when there are
@@ -41,12 +41,11 @@ def _wrap_set_terminal_exit_publisher(
     return set_publisher
 
 
+@replaces_upstream
 def _pane_is_running(original: Callable[..., bool], module: Any) -> Callable[..., bool]:
     @functools.wraps(original)
     def session_alive(socket_path: str, tmux_target: str) -> bool:
-        """A kept pane holds its session after Copilot ended, so ask the pane too."""
-        if not original(socket_path, tmux_target):
-            return False
+        """Ask the pane, not upstream's ``has-session``: a kept pane outlives Copilot."""
         from omnigent.native.mux import mux_program
 
         try:

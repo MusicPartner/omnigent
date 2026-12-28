@@ -204,7 +204,10 @@ describe("ACP agents in Settings", () => {
     await user.click(dialog.getByRole("button", { name: "Cancel" }));
     await user.click(screen.getByRole("button", { name: "Discard changes" }));
 
-    expect(dialog.getByRole("button", { name: "Add agent" })).toBeTruthy();
+    // The Cancel button left with the form, so the list takes the keyboard focus.
+    await waitFor(() =>
+      expect(document.activeElement).toBe(dialog.getByRole("button", { name: "Add agent" })),
+    );
   });
 
   it("keeps the focus where the person works", async () => {

@@ -233,15 +233,21 @@ def _require_connection_kept(
                 f"This session uses the project's {FAMILY_LABELS[routed]} connection, which the "
                 f"new agent can't use. Start a new session with {which} agent."
             )
-        return
+        if spec.executor.auth is None:
+            return
     project_id = session_project_id(conversation_store, conversation)
     owner = connection_owner(conversation_store, conversation)
     project = app_state.project_store.get(project_id, user_id=owner) if project_id else None
-    if project is None or spec.executor.auth is not None:
+    if project is None:
         return
     require_applicable_connection(
-        project_config=project.config, harness=harness, executor_auth=None, launch_args=None
+        project_config=project.config,
+        harness=harness,
+        executor_auth=spec.executor.auth,
+        launch_args=None,
     )
+    if routed is not None:
+        return
     binding = connections_from_config(project.config).get(family or "")
     if binding is not None and binding.enforce:
         raise ProjectConnectionError(

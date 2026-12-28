@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { renderHook } from "@testing-library/react";
+import { renderHook, waitFor } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { AvailableAgent } from "@/hooks/useAvailableAgents";
 import type { Host } from "@/hooks/useHosts";
@@ -17,15 +17,25 @@ import {
   pickerHarnessModelSummary,
   pickerModelHarness,
   projectPickerModels,
+  useForkProjectHarnessModels,
   usePickerHarnessModels,
+  useProjectHarnessModels,
 } from "@/lib/pickerHarnessModels";
 import { isRetryableRequestError } from "@/lib/queryRetry";
 import type { NativeModelOption } from "@/lib/types";
 
 const fetchMock = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/identity", () => ({ authenticatedFetch: fetchMock }));
+const project = vi.hoisted(() => ({ connections: true, read: vi.fn() }));
+vi.mock("@/lib/projectsApi", () => ({ getProject: project.read }));
+const list = vi.hoisted(() => {
+  const state = { rows: [] as object[], useAvailableAgents: vi.fn() };
+  state.useAvailableAgents.mockImplementation(() => ({ data: state.rows }));
+  return state;
+});
+vi.mock("@/hooks/useAvailableAgents", () => ({ useAvailableAgents: list.useAvailableAgents }));
 vi.mock("@/hooks/useConnections", () => ({
-  useConnectionsEnabled: () => true,
+  useConnectionsEnabled: () => project.connections,
   useManagedConnections: () => ({
     data: [{ id: "team", effective_models: { copilot: [{ id: "openai:gpt-5", default: true }] } }],
     isLoading: false,
@@ -164,6 +174,78 @@ describe("a project's Copilot connection", () => {
     );
     expect(result.current.copilot?.map((model) => model.id)).toEqual(native);
     expect(result.current.models.map((model) => model.id)).toEqual(acp);
+  });
+});
+
+describe("reading a project for its connection", () => {
+  afterEach(() => {
+    project.connections = true;
+    project.read.mockReset();
+  });
+  const read = (harness: string) =>
+    renderHook(() => useProjectHarnessModels(agent(harness), "p_1"), {
+      wrapper: ({ children }: { children: ReactNode }) =>
+        createElement(QueryClientProvider, { client: new QueryClient() }, children),
+    });
+
+  it.each([
+    { connections: false, harness: "claude-native" },
+    { connections: false, harness: "cursor-native" },
+    { connections: true, harness: "cursor-native" },
+  ])("reads and waits for nothing: flag $connections, $harness", ({ connections, harness }) => {
+    project.connections = connections;
+    const { result } = read(harness);
+
+    expect(project.read).not.toHaveBeenCalled();
+    expect(result.current.loading).toBeUndefined();
+  });
+
+  it("stops waiting when the project cannot be read", async () => {
+    project.read.mockRejectedValue(new Error("refused"));
+    const { result } = read("claude-native");
+    expect(result.current.loading).toBe(true);
+
+    await waitFor(() => expect(result.current.loading).toBeUndefined());
+    expect(result.current.models).toBeUndefined();
+  });
+});
+
+describe("the agent a fork keeps", () => {
+  afterEach(() => {
+    project.read.mockReset();
+    list.useAvailableAgents.mockClear();
+  });
+  const own = { id: "ag_own", name: "helper", mine: true as const };
+  const server = { id: "ag_server", name: "helper" };
+  const source = { name: "helper (fork ag_1)", harness: null };
+
+  it.each([
+    { kept: "your own agent", agent: source, rows: [own], level: null, reads: 0 },
+    { kept: "your own, listed", agent: own, rows: [], level: null, reads: 0 },
+    { kept: "a name two agents carry", agent: source, rows: [server, own], level: null, reads: 1 },
+    { kept: "an agent not listed", agent: source, rows: [], level: null, reads: 1 },
+    { kept: "another person's session", agent: source, rows: [own], level: 2, reads: 1 },
+  ])("reads the project for $kept: $reads", ({ agent: kept, rows, level, reads }) => {
+    list.rows = rows;
+    project.read.mockResolvedValue({ config: {} });
+
+    renderHook(
+      () =>
+        useForkProjectHarnessModels(
+          { harness: null, ...kept },
+          { projectId: "p_1", permissionLevel: level },
+          "claude-native",
+        ),
+      {
+        wrapper: ({ children }: { children: ReactNode }) =>
+          createElement(QueryClientProvider, { client: new QueryClient() }, children),
+      },
+    );
+
+    expect(project.read).toHaveBeenCalledTimes(reads);
+    // A row of the list, or another person's session, needs no list.
+    const asks = kept === source && level === null;
+    expect(list.useAvailableAgents).toHaveBeenLastCalledWith({ enabled: asks });
   });
 });
 

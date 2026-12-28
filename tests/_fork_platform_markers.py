@@ -10,6 +10,7 @@ import asyncio
 import contextlib
 import functools
 import importlib
+import importlib.abc
 import json
 import os
 import re
@@ -24,6 +25,7 @@ from collections.abc import Callable, Generator, Iterator
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
+import httpx
 import pytest
 
 
@@ -2033,7 +2035,53 @@ def _sweep_stale_home_data_dirs(max_age_s: float = 12 * 3600) -> None:
             continue
 
 
+_E2E_LANES = ("tests/e2e/", "tests/e2e_ui/")
+
+
+def _list_every_agent_in_e2e() -> None:
+    """Ask for a large ``GET /v1/agents`` page in end-to-end tests.
+
+    The fork seeds more agents than upstream, so the default page of 20 misses some.
+    """
+    build = httpx.Client.build_request  # AsyncClient inherits the same function
+
+    def build_request(client: object, *args: object, **kwargs: object) -> httpx.Request:
+        request = build(client, *args, **kwargs)  # type: ignore[arg-type]
+        if (
+            request.method == "GET"
+            and request.url.path.endswith("/v1/agents")
+            and "limit" not in request.url.params
+            and os.environ.get("PYTEST_CURRENT_TEST", "").startswith(_E2E_LANES)
+        ):
+            request.url = request.url.copy_set_param("limit", 100)
+        return request
+
+    httpx.Client.build_request = build_request  # type: ignore[method-assign]
+    httpx.AsyncClient.build_request = build_request  # type: ignore[method-assign]
+
+
+_list_every_agent_in_e2e()
+
+# Upstream helpers that import pexpect or pty at module level.
+_POSIX_HELPER_MODULES = frozenset(
+    {
+        "tests.e2e._native_resume_helpers",
+        "tests.e2e.omnigent._pexpect_harness",
+        "tests.e2e.omnigent._repl_test_helpers",
+    }
+)
+
+
+class _SkipPosixHelpers(importlib.abc.MetaPathFinder):
+    """Skip a test module at its import of a helper that needs a PTY and tmux."""
+
+    def find_spec(self, fullname: str, path: object, target: object = None) -> None:
+        if fullname in _POSIX_HELPER_MODULES:
+            pytest.skip("POSIX-only test; requires PTY/tmux/pexpect", allow_module_level=True)
+
+
 if os.name == "nt":
+    sys.meta_path.insert(0, _SkipPosixHelpers())
     _isolate_windows_profile()
     _harness_tmp_in_temp_dir()
     _refuse_drive_root_tmp()
@@ -3251,13 +3299,6 @@ MARKER_ENTRIES = (
         "posix_only",
         _CN_RESUME_HINT,
     ),
-    MarkerEntry(
-        f"{_CN}test_claude_native_daemon.py::"
-        "test_launch_or_reuse_daemon_runner_reuses_online_runner",
-        "posix_only",
-        "OMNIGENT_SESSION_ENV_PASSTHROUGH is refused on Windows, where the hand-over file "
-        "cannot be restricted to the account",
-    ),
     *(
         MarkerEntry(
             f"{_CN}test_claude_native_router_hook_settings.py::{name}",
@@ -4331,10 +4372,6 @@ def _each_test_starts_without_a_config() -> Iterator[None]:
         shutil.rmtree(_SCRATCH_CONFIG.parent, ignore_errors=True)
 
 
-_CONSOLE_ATTACH = (
-    "native terminals refuse the local console attach on Windows by design "
-    "(windows_cli_common.local_attach_unsupported_message)"
-)
 _TWO_PROCESS_SERVER = "two-process server mode needs POSIX process supervision; Windows refuses it"
 _COPILOT_DATABRICKS = "Windows refuses the Databricks Copilot gateway (windows_copilot_gateway)"
 _GLOBAL_SUBPROCESS_RUN = (
@@ -4345,29 +4382,10 @@ _LEGACY_CONSOLE_LINKS = (
     "rich drops OSC 8 links when the process console lacks VT processing (legacy Windows mode); "
     "the test Console does not pin legacy_windows=False"
 )
-_SMART_ROUTING = "tests/cli/test_smart_routing_cli.py::"
 _SERVER_LIFECYCLE = "tests/cli/test_server_lifecycle.py::"
 _CONFIGURE_MODELS = "tests/cli/test_configure_models.py::"
 MARKER_ENTRIES = (
     *MARKER_ENTRIES,
-    *(
-        MarkerEntry(f"{_SMART_ROUTING}{name}", "posix_only", _CONSOLE_ATTACH)
-        for name in (
-            "test_a_prompt_with_smart_routing_is_rejected",
-            "test_smart_routing_with_a_resume_is_rejected",
-            "test_a_subcommand_arms_the_session_and_launches_bare",
-            "test_an_explicit_model_survives_arming",
-            "test_a_subcommand_falls_back_to_a_fresh_session",
-            "test_a_create_rejected_for_a_non_routing_reason_says_so_and_still_launches",
-            "test_an_unavailable_preflight_blocks_the_launch",
-            "test_smart_routing_entry_points_error_on_an_ungatewayed_harness",
-        )
-    ),
-    MarkerEntry(
-        "tests/cli/test_backend.py::test_claude_command_routes_server_through_ensure_backend",
-        "posix_only",
-        _CONSOLE_ATTACH,
-    ),
     *(
         MarkerEntry(
             f"{_SERVER_LIFECYCLE}test_pair_configuration_resolution[{case}]",
@@ -4710,13 +4728,6 @@ MARKER_ENTRIES = (
             "test_activation_line_does_not_wait_for_websocket_stdin_close",
             "test_preparation_failure_never_starts_host",
         )
-    ),
-    MarkerEntry(
-        f"{_HOST}test_session_env.py::"
-        "test_requested_session_env_reads_listed_names_and_skips_unset_ones",
-        "posix_only",
-        "Windows refuses OMNIGENT_SESSION_ENV_PASSTHROUGH by design: the handoff file "
-        "cannot be restricted to the user",
     ),
     MarkerEntry(
         f"{_CLI_HOST}test_host_stop_treats_zombie_daemon_as_dead",
@@ -5162,15 +5173,12 @@ _SWEEP_PLAIN_AB = (
     "(tests/test_process_logging_fork.py)"
 )
 # Features Windows refuses or lacks by design.
-_SWEEP_CONSOLE_ATTACH = (
-    "Windows refuses `omni claude` and `omni codex` console attach (windows_cli_common)"
-)
 _SWEEP_KIRO_GATED = (
     "native Kiro stays gated off on Windows until its load-buffer paste is verified "
     "against psmux (windows_harness_gate)"
 )
 _SWEEP_POSIX_UNINSTALLER = (
-    "runs scripts/uninstall_oss.sh; Windows uninstalls with scripts/uninstall_windows_bundle.ps1"
+    "runs scripts/uninstall_oss.sh; Windows uninstalls with the setup program"
 )
 _SWEEP_REPRO_ENV = (
     "dev/repro_env runs in the Linux CI reproduction sandbox (killpg, waitid, AF_UNIX relays)"
@@ -5266,13 +5274,6 @@ MARKER_ENTRIES = (
         MarkerEntry(target, "posix_only", _SWEEP_KIRO_GATED)
         for target in (
             "tests/test_harness_readiness.py::test_kiro_native_harnesses_gate_on_kiro_cli",
-        )
-    ),
-    *(
-        MarkerEntry(target, "posix_only", _SWEEP_CONSOLE_ATTACH)
-        for target in (
-            "tests/test_harness_startup_config.py::test_native_cli_persists_raw_args_not_config_merged",
-            "tests/test_startup_events.py::test_native_callback_tracks_backend_failure_before_launch",
         )
     ),
     *(
@@ -5862,10 +5863,6 @@ _R_TMUX_BUILDER = (
     f"through psmux, and {_W082_MODEL_ACCESS}"
 )
 _R_CRLF_FIXTURE = "writes its LF fixture with write_text, which adds CR on Windows"
-_R_CANCEL_INFO = (
-    "deliberate on every OS: the fork logs an interrupted or deleted turn's cancellation at "
-    "INFO and upstream pins ERROR (covered by tests/runner/test_turn_cancel_log.py)"
-)
 _R_CHECKOUTS = (
     f"{_R}test_session_prs.py::test_shell_calls_infer_the_pr_of_each_checkout_they_ran_git_in"
 )
@@ -6074,20 +6071,6 @@ MARKER_ENTRIES = (
             "test_pr_diff_fetches_the_pr_and_diffs_it_from_the_merge_base",
             "test_runner_dispatch.py::test_sys_session_create_bundle_mode_uploads_child_under_caller",
             "test_comment_relay.py::test_native_observer_uses_first_original_and_skips_git_reads[True]",
-        )
-    ),
-    *(
-        MarkerEntry(f"{_R}{target}", "skip", _R_CANCEL_INFO)
-        for target in (
-            "test_app_sessions_native_supervision.py::"
-            "test_background_cancellation_records_request_and_state[interrupt]",
-            "test_app_sessions_native_supervision.py::"
-            "test_background_cancellation_records_request_and_state[delete]",
-            *(
-                "test_runner_dispatch.py::test_background_setup_failure_preserves_replacement_turn"
-                f"[{phase}-cancelled]"
-                for phase in ("starting", "running", "finished")
-            ),
         )
     ),
     *(
@@ -6601,7 +6584,6 @@ _WORKFLOW_INVENTORY_TEST = (
 # Fork workflows without a model consumer, which upstream's inventory does not list.
 _FORK_WORKFLOWS = (
     "fork-docker-build.yml",
-    "fork-housekeeping.yml",
     "fork-release-ci.yml",
 )
 
@@ -7335,26 +7317,8 @@ MARKER_ENTRIES = (
 )
 
 
-# `omni run --harness claude-native` and `codex-native` attach the console, as `omni claude` does.
 MARKER_ENTRIES = (
     *MARKER_ENTRIES,
-    *(
-        MarkerEntry(
-            f"tests/cli/test_cli.py::test_dispatch_native_terminal_harness_{case}",
-            "posix_only",
-            _CONSOLE_ATTACH,
-        )
-        for case in (
-            "launches_registered_wrapper"
-            "[claude-native-omnigent.harnesses.claude_native.main.run_claude_native-expected_extra0]",
-            "launches_registered_wrapper"
-            "[codex-native-omnigent.harnesses.codex_native.main.run_codex_native-expected_extra1]",
-            "forwards_prompt_to_claude_and_codex"
-            "[claude-native-omnigent.harnesses.claude_native.main.run_claude_native]",
-            "forwards_prompt_to_claude_and_codex"
-            "[codex-native-omnigent.harnesses.codex_native.main.run_codex_native]",
-        )
-    ),
     MarkerEntry(
         f"{_CN_MAIN}test_claude_terminal_request_injects_claude_config",
         "posix_only",
@@ -7364,12 +7328,6 @@ MARKER_ENTRIES = (
 
 MARKER_ENTRIES = (
     *MARKER_ENTRIES,
-    MarkerEntry(
-        "tests/test_native_dispatch.py::test_resolve_hook_for_key",
-        "posix_only",
-        "resolves the Codex console attach, which Windows refuses "
-        "(tests/native/test_windows_local_attach_refusal.py)",
-    ),
     MarkerEntry(
         "tests/harnesses/claude_native/test_config_edit_guard.py::"
         "test_relocated_user_config_dir_asks_first",
@@ -7418,17 +7376,6 @@ MARKER_ENTRIES = (
         "tests/test_copilot_native_forwarder.py::test_partial_line_not_consumed_until_newline",
         "posix_only",
         "writes its fixture in text mode, so Windows adds a CR the expected offset lacks",
-    ),
-    *_posix_only(
-        "tests/cli/test_cli.py::test_dispatch_native_terminal_harness_",
-        _CONSOLE_ATTACH,
-        "launches_registered_wrapper"
-        "[copilot-native-omnigent.harnesses.copilot_native.main.run_copilot_native-expected_extra10]",
-        *(
-            f"own_config_model_policy[{case}-copilot-native-"
-            "omnigent.harnesses.copilot_native.main.run_copilot_native-extra_args]"
-            for case in ("False-expected_args0", "True-expected_args1")
-        ),
     ),
 )
 
@@ -7894,3 +7841,22 @@ def _own_listener_for_faked_ports(
         monkeypatch.setattr(
             windows_local_server, "_loopback_listeners", lambda *_args: {os.getpid()}
         )
+
+
+# Windows checks the ACL of the hand-over folder (tests/host/test_windows_session_env.py).
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    *_posix_only(
+        "tests/host/test_session_env.py::",
+        "expects the refusal of forwarded variables that Windows had",
+        "test_windows_launch_refuses_values_before_writing_any",
+        "test_windows_daemon_ignores_and_removes_a_handoff_it_cannot_verify",
+    ),
+    *_posix_only(
+        "tests/host/test_session_env.py::",
+        "makes the hand-over folder private by its POSIX mode only",
+        "test_consume_ignores_a_handoff_left_by_an_earlier_cli",
+        "test_any_daemon_launch_removes_expired_handoffs_of_other_sessions",
+        "test_consume_ignores_a_malformed_handoff",
+    ),
+)

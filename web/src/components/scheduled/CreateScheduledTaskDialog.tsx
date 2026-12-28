@@ -1030,6 +1030,7 @@ function ScheduledTaskDialogContent({
     projectChoice ?? (!isEdit && projectsSupported ? DEFAULT_AUTOMATION_PROJECT : null);
   const projectName = pickedProject?.name ?? effectiveProjectChoice ?? savedProjectName ?? "";
   const projectIcon = (pickedProject ?? projects.find((p) => p.name === projectName))?.icon;
+  const chosenProjectId = projects.find((p) => p.name === projectName)?.id ?? null;
   // The saved project has no name while the list loads, if it fails to load,
   // or once the project is deleted. Only a loaded list proves it is deleted,
   // and a deleted one reads as "No project": runs already file nothing there.
@@ -1101,6 +1102,7 @@ function ScheduledTaskDialogContent({
     workerSandboxMode,
     workerModel,
     open && (editedWorkerSettings !== null || creatingTriggerWorkers),
+    chosenProjectId,
   );
   const harnessSettings = useScheduledHarnessSettings(
     agents?.find((agent) => agent.id === effectiveAgentId),
@@ -1108,6 +1110,7 @@ function ScheduledTaskDialogContent({
     sandboxMode,
     pickedModel,
     open,
+    chosenProjectId,
   );
   const supportsModel = harnessSettings.supportsModel;
   // Only harnesses whose workspace trust Omnigent answers at launch show the notice.

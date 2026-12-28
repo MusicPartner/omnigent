@@ -11,12 +11,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from omnigent._fork.harness_version_sources import latest_source, updatable_install_keys
 from omnigent.harness_versions import (
     STATUS_OK,
     LatestVersionClient,
     classify_harness_version,
     default_latest_version_client,
     parse_version,
+    version_advanced_past,
 )
 from omnigent.onboarding.harness_install import (
     _all_harness_install,
@@ -57,22 +59,18 @@ class HarnessUpdateOutcome:
 
 
 def updatable_install_key(harness: str) -> str | None:
-    """Return the install key for *harness* when its spec allows a UI update.
-
-    The spec's ``ui_updatable`` flag decides, so a harness a host plugin adds is
-    updatable the same way a core one is.
+    """Return the install key for *harness* when Settings may update it.
 
     :param harness: A report identifier, e.g. ``"claude"``, ``"codex-native"``,
         or a plugin key.
     :returns: The install key (e.g. ``"anthropic"``), or ``None`` when the harness
-        has no install spec or its spec is not UI-updatable (curl or brew CLIs,
+        has no install spec or is not in the update table (curl or brew CLIs,
         SDK harnesses).
     """
     key = harness_install_key_for(harness)
     if key is None:
         return None
-    spec = _all_harness_install().get(key)
-    return key if spec is not None and spec.ui_updatable else None
+    return key if key in updatable_install_keys() and key in _all_harness_install() else None
 
 
 def update_harness_cli(
@@ -105,7 +103,7 @@ def update_harness_cli(
             UPDATE_STATUS_FAILED,
             error=f"{harness!r} is not installed; install it before updating",
         )
-    source = spec.latest_source()
+    source = latest_source(spec)
     lookup = None
     if source is not None:
         lookup = (client or default_latest_version_client()).lookup(source)
@@ -121,13 +119,16 @@ def update_harness_cli(
         return HarnessUpdateOutcome(
             UPDATE_STATUS_NOOP, version_before=before, version_after=before
         )
-    result = try_install_harness_cli(key, previous_version=before)
+    # Our wrapper takes ``update``: it runs the installer although the CLI works.
+    # pyrefly: ignore[unexpected-keyword]
+    result = try_install_harness_cli(key, update=True)
     _, after = harness_cli_version_probe(key)
-    if not result.installed:
+    if not result.installed or not version_advanced_past(before, lambda: after):
         return HarnessUpdateOutcome(
             UPDATE_STATUS_FAILED,
             version_before=before,
             version_after=after,
-            error=result.reason or "update failed",
+            error=result.reason
+            or f"the update ran, but {spec.binary!r} did not move past {before}",
         )
     return HarnessUpdateOutcome(UPDATE_STATUS_OK, version_before=before, version_after=after)

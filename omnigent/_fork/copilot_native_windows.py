@@ -15,6 +15,53 @@ from omnigent._fork.patches import Patch, passthrough, register, replaces_upstre
 _BRIDGE = "omnigent.harnesses.copilot_native.bridge"
 
 
+def leave_former_folder(bridge_dir: Path) -> None:
+    """Take the mirror's position out of the session's former folder and remove that folder.
+
+    It holds logins of a relay that is gone; the new folder gets its own.
+    """
+    from omnigent.harnesses.copilot_native import bridge
+    from omnigent.harnesses.copilot_native.forwarder import _STATE_FILE
+    from omnigent.native.windows_bridge_cleanup import former_copilot_folder, remove_tree
+
+    former = former_copilot_folder(bridge_dir)
+    # A folder that others could write to is not read, and not ours to remove here.
+    if former is None or not owner_only(former):
+        return
+    state = former / _STATE_FILE
+    if state.is_file() and not (bridge_dir / _STATE_FILE).exists():
+        bridge.prepare_bridge_files(bridge_dir)
+        shutil.copyfile(state, bridge_dir / _STATE_FILE)
+    # The sweep of the host finishes what a held file stops.
+    with contextlib.suppress(OSError):
+        remove_tree(former)
+
+
+def _root_in_the_data_folder(original: Path, module: Any) -> Path:  # noqa: ARG001
+    if sys.platform != "win32":
+        return original
+    from omnigent.native.native_bridge_common import native_bridge_data_dir
+
+    return native_bridge_data_dir() / "copilot-native"
+
+
+def _relay_with_the_data_folder(original: Callable[..., Any], module: Any) -> Any:  # noqa: ARG001
+    """The relay accepts only a folder below the root, which it works out for itself."""
+    if sys.platform != "win32":
+        return passthrough(original)
+
+    @functools.wraps(original)
+    def build(*args: Any, **options: Any) -> Any:
+        from omnigent.native.native_bridge_common import native_bridge_data_dir
+        from omnigent.process_logging import DATA_DIR_ENV_VAR
+
+        entry = original(*args, **options)
+        entry["env"][DATA_DIR_ENV_VAR] = str(native_bridge_data_dir())
+        return entry
+
+    return build
+
+
 def _make_private(folder: Path, remove: Callable[[Path], None] = shutil.rmtree) -> None:
     """Create *folder* for this user only; *remove* it first when others could write to it."""
     from omnigent.inner import windows_private_path
@@ -57,7 +104,7 @@ def _private_folder(original: Callable[..., Any], module: Any) -> Any:
         from omnigent.harnesses.claude_native import bridge as claude_bridge
 
         folder = module._BRIDGE_ROOT
-        # Every native harness shares the parent and gives it this treatment.
+        # The data folder, which other harnesses keep their folders in too.
         claude_bridge._ensure_private_dir(folder.parent, None)
         # It holds the folders of running sessions.
         _make_private(folder, _remove_unused)
@@ -136,6 +183,25 @@ def _installed_cli(original: Callable[..., Any], module: Any) -> Any:
     return resolve
 
 
+register(
+    Patch(
+        _BRIDGE,
+        "_BRIDGE_ROOT",
+        _root_in_the_data_folder,
+        None,
+        "keep the logins of the policy check and the relay out of the temp folder",
+    )
+)
+register(
+    Patch(
+        _BRIDGE,
+        "build_mcp_server_entry",
+        _relay_with_the_data_folder,
+        "d861458c47582f3f",
+        "tell the MCP relay the data folder, which its bridge folder must be in",
+        layer=1,
+    )
+)
 register(
     Patch(
         _BRIDGE,
