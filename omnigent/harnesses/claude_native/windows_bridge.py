@@ -7,6 +7,7 @@ free of Windows mechanics.
 from __future__ import annotations
 
 import functools
+import os
 import secrets
 import subprocess
 from collections.abc import Callable
@@ -34,10 +35,27 @@ __all__ = [
 ]
 
 
+def _protect_content(folder: Path) -> None:
+    """Make everything below *folder* owner-only; a link or junction is left and not followed."""
+    for entry in folder.iterdir():
+        if is_link_or_reparse(entry):
+            continue
+        directory = entry.is_dir()
+        try:
+            windows_private_path.protect_private_path(entry, directory=directory)
+            if directory:
+                _protect_content(entry)
+        except OSError:
+            # A running session removes files too.
+            if os.path.lexists(entry):
+                raise
+
+
 def keep_directory_private(path: Path) -> None:
     """Make the existing directory *path* owner-only, whoever made it.
 
-    An own folder keeps its content: running sessions live in it. A folder of another
+    An own folder keeps its content, because running sessions live in it, and the content
+    becomes owner-only too: what another account put there kept its own rights. A folder of another
     account, or of this user's account before a move to another domain, is moved aside
     and replaced by an empty one.
 
@@ -53,7 +71,11 @@ def keep_directory_private(path: Path) -> None:
         return
     except OSError:
         if windows_private_path.owned_by_this_user(path):
+            # The content first: when that fails, the folder is refused the next time too.
+            _protect_content(path)
             windows_private_path.protect_private_path(path, directory=True)
+            # What another account added before the folder was closed.
+            _protect_content(path)
             return
     # Proven private before the other folder moves: a volume without ACLs fails here.
     fresh = path.with_name(f"{path.name}.new-{secrets.token_hex(4)}")

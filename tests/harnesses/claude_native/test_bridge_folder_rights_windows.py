@@ -11,6 +11,7 @@ import pytest
 import omnigent.cli  # noqa: F401  (installs the fork patches)
 from omnigent.harnesses.claude_native import bridge
 from omnigent.inner import windows_private_path
+from omnigent.inner.claude_sdk_key_file import _WindowsOwnerAcl
 
 pytestmark = pytest.mark.windows_only
 
@@ -80,6 +81,55 @@ def test_an_older_versions_folder_becomes_private_and_keeps_its_sessions(shared:
     assert _rights(shared) == ["(F)"]
     assert _rights(running / "bridge.json") == ["(F)"]
     assert (running / "bridge.json").read_text(encoding="utf-8") == '{"token": "kept"}'
+
+
+def _planted(folder: Path) -> list[Path]:
+    """A file and a folder in *folder* whose own rights let every account write."""
+    planted = [folder / "planted.json", folder / "planted"]
+    planted[0].write_text("{}", encoding="utf-8")
+    planted[1].mkdir()
+    for path in planted:
+        subprocess.run(
+            ["icacls", str(path), "/inheritance:r", "/grant", "*S-1-1-0:F"],
+            check=True,
+            capture_output=True,
+        )
+    return planted
+
+
+def test_what_was_planted_in_an_open_folder_becomes_private(shared: Path, tmp_path: Path) -> None:
+    import _winapi
+
+    running = shared / "claude-native" / "running"
+    running.mkdir(parents=True)
+    planted = _planted(running)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    before = _rights(elsewhere)
+    _winapi.CreateJunction(str(elsewhere), str(running / "link"))
+    bridge._ensure_secure_dir(shared / "claude-native" / "session")
+    for path in planted:
+        _WindowsOwnerAcl().verify(path, directory=path.is_dir())
+    assert _rights(elsewhere) == before
+
+
+def test_a_folder_stays_refused_while_its_content_is_open_to_others(
+    shared: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = shared / "claude-native" / "session"
+    session.mkdir(parents=True)
+    planted, _folder = _planted(session)
+    protect = windows_private_path.protect_private_path
+
+    def refuse(path: Path, *, directory: bool) -> None:
+        if path == planted:
+            raise PermissionError(5, "Could not restrict planted.json to the current user")
+        protect(path, directory=directory)
+
+    monkeypatch.setattr(windows_private_path, "protect_private_path", refuse)
+    for _attempt in range(2):
+        with pytest.raises(RuntimeError, match=r"planted\.json.*Delete it"):
+            bridge._ensure_secure_dir(session)
 
 
 def test_a_folder_another_account_made_first_is_moved_aside(
