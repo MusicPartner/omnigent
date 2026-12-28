@@ -84,10 +84,11 @@ def copilot_cli_executable() -> str | None:
 
 def copilot_listing_env() -> dict[str, str]:
     """The host environment for a read-only listing, with the host's Copilot home as default."""
+    from omnigent.harnesses.copilot_native.bridge import copilot_home
+
     # Inventory reads must not trigger self-updates or telemetry, regardless of the flag.
     env = {**os.environ, **COPILOT_PRIVACY_ENV, "COPILOT_AUTO_UPDATE": "false"}
-    if not env.get("COPILOT_HOME"):
-        env["COPILOT_HOME"] = str(Path.home() / ".copilot")
+    env["COPILOT_HOME"] = str(copilot_home())
     return env
 
 
@@ -290,6 +291,7 @@ def _with_copilot_terminal_skills(
 
     @functools.wraps(original)
     def resolve_harness_skills(ctx: SkillSourceContext, harness: str | None) -> list[SkillSpec]:
+        from omnigent.harnesses.copilot_native.bridge import copilot_home
         from omnigent.spec.parser import _discover_skills, skill_matches_names
         from omnigent.spec.repo_scope import repo_scope_dirs
 
@@ -302,7 +304,7 @@ def _with_copilot_terminal_skills(
             for root in ctx.roots
             for folder in repo_scope_dirs(root, outside_repo="self")
         ]
-        folders.append(Path(copilot_listing_env()["COPILOT_HOME"]) / "skills")
+        folders.append(copilot_home() / "skills")
         wanted = ctx.skills_filter if isinstance(ctx.skills_filter, list) else None
         for skill in (
             found for folder in folders for found in _discover_skills(folder, skipped=[])

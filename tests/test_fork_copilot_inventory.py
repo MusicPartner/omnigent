@@ -218,6 +218,9 @@ def test_listing_config_folder_follows_the_host_home_unless_the_user_set_one(
     monkeypatch.delenv("COPILOT_HOME", raising=False)
     assert inventory.copilot_listing_env()["COPILOT_HOME"] == str(tmp_path / ".copilot")
 
+    monkeypatch.setenv("COPILOT_HOME", "  ")
+    assert inventory.copilot_listing_env()["COPILOT_HOME"] == str(tmp_path / ".copilot")
+
     monkeypatch.setenv("COPILOT_HOME", str(tmp_path / "custom"))
     assert inventory.copilot_listing_env()["COPILOT_HOME"] == str(tmp_path / "custom")
 
