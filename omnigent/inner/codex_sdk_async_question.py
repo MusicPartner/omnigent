@@ -4,29 +4,27 @@ The async tool returns to the model at once and the question travels on an
 ``agentMessage`` item (``delivery: "async"``), not as a server request, so the
 ``requestUserInput`` bridge in :mod:`omnigent.inner.codex_sdk_question` never
 sees it. The turn loop hands each such item to :class:`AsyncQuestions`, which
-asks through the executor's ``_ask_question_handler`` while the turn runs; once
-the model finishes, the loop starts a follow-up turn carrying the answers in
-the tagged reply the Codex TUI sends.
+shows the same card while the turn runs; once the model finishes, the loop
+starts a follow-up turn carrying the answers in the tagged reply the Codex TUI
+sends.
 """
 
 from __future__ import annotations
 
 import asyncio
-import logging
 from typing import TYPE_CHECKING, Any
 
 from omnigent.inner.codex_sdk_policy_hook import _OWNER_ATTR
-from omnigent.inner.codex_sdk_question import build_question_input, build_user_input_result
+from omnigent.inner.codex_sdk_question import ask_person
+from omnigent.inner.unwatched_answer import UnwatchedAnswer
 
 if TYPE_CHECKING:
     from omnigent.harnesses.codex_native.async_question import CodexAsyncQuestion
     from omnigent.inner.codex_executor import _CodexAppServerSession
 
-logger = logging.getLogger(__name__)
-
 
 def _request_params(question: CodexAsyncQuestion) -> dict[str, Any]:
-    """Shape *question* as ``requestUserInput`` params for the shared builders."""
+    """Shape *question* as the params of a ``requestUserInput`` request."""
     return {
         "questions": [
             {
@@ -41,8 +39,7 @@ def _request_params(question: CodexAsyncQuestion) -> dict[str, Any]:
 class AsyncQuestions:
     """The async questions one Codex turn asked and their answers.
 
-    :param owner: The executor owning the session; its ``_ask_question_handler``
-        shows the card. ``None`` leaves questions unanswered.
+    :param owner: The executor owning the session. ``None`` leaves questions unanswered.
     """
 
     def __init__(self, owner: object | None) -> None:
@@ -107,16 +104,8 @@ class AsyncQuestions:
     async def _ask(self, question: CodexAsyncQuestion) -> str | None:
         from omnigent.harnesses.codex_native.async_question import async_question_reply_text
 
-        handler = getattr(self._owner, "_ask_question_handler", None)
-        params = _request_params(question)
-        tool_input = build_question_input(params)
-        if handler is None or not tool_input["questions"]:
+        result = await ask_person(self._owner, _request_params(question))
+        # The model did not wait, so it needs no turn to hear that nobody could answer.
+        if isinstance(result, UnwatchedAnswer):
             return None
-        try:
-            outcome = await handler(tool_input)
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            logger.exception("Codex async question bridge failed; leaving it unanswered")
-            return None
-        return async_question_reply_text(question, build_user_input_result(params, outcome))
+        return async_question_reply_text(question, result)

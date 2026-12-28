@@ -8,7 +8,9 @@ from typing import Any
 import pytest
 
 from omnigent.inner import codex_sdk_question as question
+from omnigent.inner.codex_executor import CodexExecutor
 from omnigent.inner.codex_sdk_policy_hook import _OWNER_ATTR
+from omnigent.server.schemas import ElicitationResult
 
 # Recorded app-server request frame.
 REQUEST_FRAME: dict[str, Any] = {
@@ -36,16 +38,20 @@ REQUEST_FRAME: dict[str, Any] = {
 
 
 class _Owner:
-    def __init__(self, outcome: Any = None, error: Exception | None = None) -> None:
-        self.outcome = outcome
-        self.error = error
-        self.seen: list[dict[str, Any]] = []
+    """An executor whose cards the person answers with *content*, or does not answer."""
 
-    async def _ask_question_handler(self, tool_input: dict[str, Any]) -> Any:
-        self.seen.append(tool_input)
+    def __init__(
+        self, content: dict[str, Any] | None = None, error: Exception | None = None
+    ) -> None:
+        self.result = ElicitationResult(action="accept" if content else "decline", content=content)
+        self.error = error
+        self.seen: list[list[dict[str, Any]]] = []
+
+    async def _form_elicitation_handler(self, _card_id: str, params: Any) -> ElicitationResult:
+        self.seen.append(params.ask_user_question["questions"])
         if self.error is not None:
             raise self.error
-        return self.outcome
+        return self.result
 
 
 class _Session:
@@ -58,52 +64,46 @@ class _Session:
         self.sent.append(frame)
 
 
-def test_build_question_input_keeps_only_questions_with_options() -> None:
-    params = {
-        "questions": [
-            {"id": "a", "question": "Pick?", "options": [{"label": "X"}, {"label": ""}]},
-            {"id": "b", "question": "Free text?", "options": []},
-            {"question": "No id", "options": [{"label": "X"}]},
-            "junk",
-        ]
+@pytest.mark.asyncio
+async def test_a_question_without_choices_is_shown_and_answered() -> None:
+    owner = _Owner({"framework": "React", "Why?": "It is known here"})
+    session = _Session(owner)
+    [choices] = REQUEST_FRAME["params"]["questions"]
+    questions = [choices, {"id": "why", "question": "Why?", "options": None}]
+
+    await question.answer_user_input(session, {"id": 7, "params": {"questions": questions}})
+
+    [shown] = owner.seen
+    assert [(q["question"], [o["label"] for o in q["options"]]) for q in shown] == [
+        ("Which framework?", ["React", "Vue"]),
+        ("Why?", []),
+    ]
+    answers = {
+        "framework": {"answers": ["React"]},
+        "why": {"answers": ["It is known here"]},
     }
-    assert question.build_question_input(params) == {
-        "questions": [
-            {"question": "Pick?", "options": [{"label": "X"}], "multiSelect": False},
-        ]
-    }
-
-
-def test_build_user_input_result_maps_text_to_question_id() -> None:
-    params = REQUEST_FRAME["params"]
-    outcome = {"questions": [], "answers": {"Which framework?": "Vue"}}
-    assert question.build_user_input_result(params, outcome) == {
-        "answers": {"framework": {"answers": ["Vue"]}}
-    }
-
-
-@pytest.mark.parametrize(
-    "outcome",
-    ["The user dismissed the question without answering.", {"answers": {}}, None],
-)
-def test_build_user_input_result_empty_for_decline(outcome: object) -> None:
-    assert question.build_user_input_result(REQUEST_FRAME["params"], outcome) == {"answers": {}}
+    assert session.sent == [{"id": 7, "result": {"answers": answers}}]
 
 
 @pytest.mark.asyncio
-async def test_accept_replies_with_selected_answer() -> None:
-    owner = _Owner({"answers": {"Which framework?": "React"}})
+@pytest.mark.parametrize("params", [None, {}, {"questions": ["junk", {"question": "No id"}]}])
+async def test_a_request_without_a_usable_question_gets_an_empty_answer(params: object) -> None:
+    owner = _Owner({"answer": "x"})
     session = _Session(owner)
-    await question.answer_user_input(session, REQUEST_FRAME)
-    assert session.sent == [
-        {"id": 7, "result": {"answers": {"framework": {"answers": ["React"]}}}}
-    ]
-    assert owner.seen[0]["questions"][0]["question"] == "Which framework?"
+    await question.answer_user_input(session, {"id": 7, "params": params})
+    assert session.sent == [{"id": 7, "result": {"answers": {}}}]
+    assert owner.seen == []
+
+
+def test_the_adapter_gives_codex_its_form_bridge() -> None:
+    executor = CodexExecutor(codex_path="/bin/echo")
+    # The adapter fills this name in an executor that has it empty.
+    assert executor._form_elicitation_handler is None
 
 
 @pytest.mark.asyncio
 async def test_decline_still_replies() -> None:
-    session = _Session(_Owner("The user dismissed the question without answering."))
+    session = _Session(_Owner())
     await question.answer_user_input(session, REQUEST_FRAME)
     assert session.sent == [{"id": 7, "result": {"answers": {}}}]
 
@@ -150,7 +150,7 @@ async def test_dispatch_ignores_notifications_and_tool_calls() -> None:
 async def test_wrapper_replies_through_reader_hook() -> None:
     seen: list[Any] = []
     wrapped = question.wrap_note_native_activity(lambda self, message: seen.append(message))
-    session = _Session(_Owner({"answers": {"Which framework?": "Vue"}}))
+    session = _Session(_Owner({"Which framework?": "Vue"}))
     wrapped(session, REQUEST_FRAME)
     for _ in range(3):
         await asyncio.sleep(0)
