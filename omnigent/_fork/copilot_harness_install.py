@@ -250,7 +250,7 @@ register(
         "omnigent.onboarding.harness_readiness",
         "configured_harness_map",
         _configured_map,
-        "f594ecb92a435406",
+        "f65ba8eda3db5e8b",
         "report the built-in Copilot CLI agent, and a Copilot SDK without its runtime",
         layer=1,
     )

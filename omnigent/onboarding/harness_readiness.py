@@ -1186,9 +1186,9 @@ def configured_harness_map() -> dict[str, HarnessAvailability]:
     cache_key_by_spelling: dict[str, tuple[str, ...]] = {}
     for spelling in spellings:
         canonical = _canonical_harness(spelling)
-        # A Windows-native spelling that cannot run must not share plain Codex's entry.
+        # Windows-native Codex must not share plain Codex's readiness cache entry.
         if _is_codex_family_harness(canonical) and not (
-            canonical in NATIVE_HARNESSES and not native_harness_terminal_supported(canonical)
+            IS_WINDOWS and canonical in NATIVE_HARNESSES
         ):
             cache_key: tuple[str, ...] = ("codex",)
         else:
