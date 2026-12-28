@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -21,6 +22,7 @@ from omnigent._fork import copilot_native_pane as pane
 from omnigent._fork import copilot_native_turns as turns
 from omnigent._fork.copilot_native_launch import NativeLaunch, current_launch
 from omnigent.entities.conversation import Conversation, ErrorData
+from omnigent.errors import OmnigentError
 from omnigent.harness_capabilities import ForkHistory
 from omnigent.harnesses.copilot_native import bridge, forwarder
 from omnigent.inner import copilot_native_executor as cne
@@ -99,7 +101,10 @@ class _Copilot:
             transport=httpx.MockTransport(answer), base_url="http://server.example.com"
         ) as client:
             route = copilot_route("https://gateway.example.com", "secret", connection or ())
-            token = current_launch.set(NativeLaunch({}, route if connection is not None else None))
+            checked = {"terminal_launch_args": args}
+            token = current_launch.set(
+                NativeLaunch(checked, route if connection is not None else None)
+            )
             try:
                 await orchestration._pi_native_launch_config(
                     session_id=SESSION, server_client=client, harness="copilot-native"
@@ -706,6 +711,35 @@ def test_the_server_marks_a_copilot_fork_to_carry_its_history() -> None:
         ForkHistory.PREAMBLE
     )
     assert "copilot-native" in common._CURSOR_FORK_HISTORY_HARNESSES
+
+
+@pytest.mark.parametrize(
+    ("changed", "message"),
+    [
+        ({}, None),
+        ({"external_session_id": bridge.copilot_session_id_for_conversation(SESSION)}, None),
+        ({"terminal_launch_args": ["--allow-all"]}, "arguments changed"),
+        ({"external_session_id": "11111111-2222-3333-4444-555555555555"}, "not its own"),
+    ],
+)
+@pytest.mark.usefixtures("copilot")
+async def test_a_launch_takes_only_checked_arguments_and_its_own_conversation(
+    changed: dict[str, Any], message: str | None
+) -> None:
+    """Whoever may edit the session could change both while its connection was fetched."""
+    checked = {"labels": {}, "terminal_launch_args": ["--no-color"]}
+    answers = httpx.MockTransport(lambda _: httpx.Response(200, json={**checked, **changed}))
+    async with httpx.AsyncClient(
+        transport=answers, base_url="http://server.example.com"
+    ) as client:
+        token = current_launch.set(NativeLaunch(checked))
+        try:
+            with pytest.raises(OmnigentError, match=message) if message else nullcontext():
+                await orchestration._pi_native_launch_config(
+                    session_id=SESSION, server_client=client, harness="copilot-native"
+                )
+        finally:
+            current_launch.reset(token)
 
 
 async def test_another_harness_gets_its_launch_config_unchanged(copilot: _Copilot) -> None:

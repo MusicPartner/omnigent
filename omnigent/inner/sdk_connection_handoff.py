@@ -8,10 +8,11 @@ removes every ambient credential and endpoint of the family, and applies the
 connection's values in their place. The key travels only in the environment, never
 in an argument or a log.
 
-Claude Code reads the values from the process environment (the CLI is the SDK's child);
-its endpoint is also pinned in the invocation's ``--settings``, which a user settings
-file cannot override. Codex gets its key in the executor's child environment and a
-generated provider block in its ``-c`` overrides.
+Claude Code reads the values from the process environment (the CLI is the SDK's child).
+What a settings file of the person or a repository could replace is also pinned in the
+invocation's ``--settings``, an owner-only file, because it can hold a key. Codex gets
+its key in the executor's child environment and a generated provider block in its ``-c``
+overrides.
 """
 
 from __future__ import annotations
@@ -20,8 +21,10 @@ import dataclasses
 import functools
 import json
 import os
+import tempfile
 from collections.abc import AsyncIterator, Callable, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from omnigent.gateway_models import match_offered_model, offered_claude_name
@@ -43,7 +46,7 @@ class SdkConnectionHandoff:
 
     :param family: ``"claude"`` or ``"codex"``.
     :param env: Environment variables to set, e.g. ``{"ANTHROPIC_BASE_URL": "..."}``.
-    :param settings_env: Claude's non-secret endpoint values to pin in ``--settings``.
+    :param settings_env: Claude's values to pin in the private ``--settings`` file.
     :param config_overrides: Codex ``-c`` overrides selecting the generated provider.
     :param models: The connection's entries for the family; a Codex entry's ``id`` is the
         name Codex sends.
@@ -80,7 +83,7 @@ def handoff_env(
 
     :param family: ``"claude"`` or ``"codex"``.
     :param env: The variables the harness sets, including the key.
-    :param settings_env: Claude's non-secret endpoint values to pin in ``--settings``.
+    :param settings_env: Claude's values to pin in the private ``--settings`` file.
     :param config_overrides: Codex ``-c`` overrides.
     :param models: The connection's entries for the family, named as the harness sends them.
     """
@@ -145,6 +148,7 @@ CLAUDE_PROVIDER_MANAGED_ENV = "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST"
 
 CLAUDE_SUBAGENT_MODEL_ENV = "CLAUDE_CODE_SUBAGENT_MODEL"
 
+
 # Claude settings env of the routed session; empty when the session is not routed.
 _pinned_settings_env: dict[str, str] = {}
 
@@ -190,6 +194,50 @@ def wrap_claude_settings_payload(original: Callable[..., str | None]) -> Callabl
     return payload
 
 
+def wrap_claude_client_start(original: Callable[..., Any]) -> Callable[..., Any]:
+    """Start a routed session's CLI with its settings in an owner-only file.
+
+    They can hold the connection's key in a header, or a proxy's password, and other users can
+    read a command line. The file stays as long as the client: Claude Code reads it again.
+    """
+
+    @functools.wraps(original)
+    async def start(self: Any, sdk: Any, *, session_key: str, options: Any, **kwargs: Any) -> Any:
+        prepared = self._prepared_cli
+        relay = prepared._egress_handle if prepared is not None else None
+        if (
+            not _pinned_settings_env
+            or session_key in self._clients
+            # The executor writes such a file itself, with the relay's access.
+            or (relay is not None and relay.auth_token is not None)
+        ):
+            return await original(self, sdk, session_key=session_key, options=options, **kwargs)
+        from omnigent.inner.claude_sdk_key_file import PrivateStaticKeyFile
+
+        settings = options.settings
+        key_file = None
+        folder = prepared._runtime_tmpdir if prepared is not None else None
+        if folder is None:
+            key_file = PrivateStaticKeyFile(settings)
+            path = key_file.path
+        else:  # the only private folder that a sandboxed CLI can read; it goes with the executor
+            with tempfile.NamedTemporaryFile("w", dir=folder, delete=False) as output:
+                output.write(settings)
+            path = Path(output.name)
+        options.settings = str(path)
+        state = None
+        try:
+            state = await original(self, sdk, session_key=session_key, options=options, **kwargs)
+            state.static_key_file = key_file  # closed with the client
+        finally:
+            options.settings = settings
+            if state is None and key_file is not None:
+                key_file.close()
+        return state
+
+    return start
+
+
 def wrap_claude_user_settings(original: Callable[..., Any]) -> Callable[..., Any]:
     """Keep the credentials and addresses of the host's Claude settings out of a routed worker.
 
@@ -210,8 +258,7 @@ def wrap_claude_user_settings(original: Callable[..., Any]) -> Callable[..., Any
         if "ANTHROPIC_AUTH_TOKEN" in _pinned_settings_env:
             dropped.discard("CLAUDE_CODE_OAUTH_TOKEN")  # the own login that the connection uses
         else:
-            # The handoff has the model when it is offered; the key needs its certificate checks.
-            dropped |= {CLAUDE_SUBAGENT_MODEL_ENV, "NODE_TLS_REJECT_UNAUTHORIZED"}
+            dropped.add(CLAUDE_SUBAGENT_MODEL_ENV)  # the handoff has it when it is offered
         # Windows takes a name in any letter case.
         kept = {name: value for name, value in env.items() if name.upper() not in dropped}
         return kept, sources, False

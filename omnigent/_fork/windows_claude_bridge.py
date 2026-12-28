@@ -28,6 +28,26 @@ def _lifecycle_read(original: Callable[..., Any], module: Any) -> Any:
     return wrapper
 
 
+def _ensure_private_dir(original: Callable[..., Any], module: Any) -> Any:
+    @functools.wraps(original)
+    def wrapper(path: Any, my_uid: int | None) -> None:
+        original(path, my_uid)
+        # Only the folder in TEMP, which every account may write to when TEMP is shared. The
+        # Codex and Pi bridges pass the user's own data folder here: Windows guards the profile.
+        if module.IS_WINDOWS and module._BRIDGE_ROOT_PARENT.name in path.parts:
+            from omnigent.harnesses.claude_native import windows_bridge
+
+            try:
+                windows_bridge.keep_directory_private(path)
+            except OSError as exc:
+                raise RuntimeError(
+                    f"refusing to use {path!s}: it cannot be made private to your account "
+                    f"({exc}). Delete it, or set TEMP to a folder only you can write to."
+                ) from exc
+
+    return wrapper
+
+
 def _pin_runner_tmpdir(original: Callable[..., Any], module: Any) -> Any:
     @functools.wraps(original)
     def wrapper(*args: Any, **kwargs: Any) -> Any:
@@ -113,6 +133,15 @@ def _bridge_http_server(original: Any, module: Any) -> Any:
     return windows_bridge.BridgeHTTPServer
 
 
+register(
+    Patch(
+        _BRIDGE,
+        "_ensure_private_dir",
+        _ensure_private_dir,
+        "aafd423aa354ec24",
+        "check junctions, owner and rights of the shared temp folder; Windows has no mode bits",
+    )
+)
 register(
     Patch(
         _BRIDGE,
@@ -242,10 +271,16 @@ def _config_edit_rules(original: Callable[..., Any], module: Any) -> Any:
     @functools.wraps(original)
     def wrapper() -> list[str]:
         # Claude Code writes C:/dir as //c/dir in a rule, and ignores another form.
-        return [
+        rules = [
             re.sub(r"^Edit\(/([A-Za-z]):/", lambda m: f"Edit(//{m[1].lower()}/", rule)
             for rule in original()
         ]
+        # Its // means "from the root", so a folder on a share is //server/share. How it matches
+        # a share is not documented: the other form stays beside it.
+        shares = (
+            [rule for rule in rules if rule.startswith("Edit(///")] if module.IS_WINDOWS else []
+        )
+        return rules + [rule.replace("///", "//", 1) for rule in shares]
 
     return wrapper
 
@@ -256,7 +291,7 @@ register(
         "_claude_config_edit_rules",
         _config_edit_rules,
         "794da8f0d9e81e2b",
-        "the edit guard covers a CLAUDE_CONFIG_DIR on a Windows drive",
+        "the edit guard covers a CLAUDE_CONFIG_DIR on a Windows drive or a network share",
     )
 )
 

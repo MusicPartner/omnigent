@@ -68,6 +68,7 @@ def setting_payload(
         "modes": list(setting.modes),
         "mode": mode,
         "value": list(value) if isinstance(value, tuple) else value,
+        "refusal": setting.refused(mode, value),
         "pinned": pin is not None,
         "pinned_source": pin.source if pin is not None else None,
         "pinned_key": pin.key if pin is not None else None,

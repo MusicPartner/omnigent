@@ -171,7 +171,7 @@ def _with_working_hooks(
     for path in filter(None, map(hook_switch_file, {workspace, workspace / (folder or "")})):
         raise _refusal(refuse(bridge_dir, path))
     watch_from(bridge_dir, workspace / (folder or ""))
-    hooks.modes = modes
+    hooks.launched(workspace / (folder or ""), modes)
     if modes is not None:
         spec = with_modes(spec, modes, version)
     return dataclasses.replace(

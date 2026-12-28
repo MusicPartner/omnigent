@@ -64,6 +64,7 @@ _TOPIC_OWNERS = {
     "codex_server_switches": "policy_parity",
     "omnigent_server_names": "policy_parity",
     "omnigent_tool_names": "policy_parity",
+    "codex_hook_facts": "policy_parity",
     "windows_claude_diagnostics": "windows",
     "windows_pi": "windows",
     "windows_harness_cli": "windows",
@@ -232,6 +233,7 @@ FEATURES: tuple[ForkFeature, ...] = (
         paths=(
             "omnigent/_fork/acp_copilot_policy.py",
             "omnigent/_fork/acp_question.py",
+            "omnigent/_fork/codex_hook_facts.py",
             "omnigent/_fork/codex_native_outage.py",
             "omnigent/_fork/claude_sdk_policy.py",
             "omnigent/_fork/claude_skill_shell.py",
@@ -417,7 +419,7 @@ FEATURES: tuple[ForkFeature, ...] = (
             "web/src/shell/ProjectSettingsDialog.connections.test.tsx",
             "web/src/shell/connectionsSettingsNav*",
         ),
-        depends=("copilot",),
+        depends=("copilot", "windows"),
     ),
     ForkFeature(
         id="claude_usage",

@@ -30,6 +30,41 @@ def test_inherited_acl_is_not_private_until_protected(tmp_path: Path) -> None:
     assert _is_private(target, directory=True)
 
 
+@pytest.fixture
+def data_drive(tmp_path: Path) -> Path:
+    """A folder with the rights of a second drive: users get Modify, not full control."""
+    import subprocess
+
+    drive = tmp_path / "drive"
+    drive.mkdir()
+    subprocess.run(
+        ["icacls", str(drive), "/inheritance:r", "/grant", "*S-1-5-11:(OI)(CI)M"],
+        check=True,
+        capture_output=True,
+    )
+    return drive
+
+
+@pytest.mark.parametrize("directory", [False, True])
+def test_a_path_on_a_data_drive_is_protected(data_drive: Path, directory: bool) -> None:
+    target = data_drive / "target"
+    if directory:
+        target.mkdir()
+    else:
+        target.write_text("key", encoding="ascii")
+    windows_private_path.protect_private_path(target, directory=directory)
+    assert _is_private(target, directory=directory)
+
+
+def test_a_server_creates_its_key_file_on_a_data_drive(data_drive: Path) -> None:
+    from omnigent.stores.credential_store import local_cipher
+
+    path = data_drive / "omnigent" / "credential.key"
+    key = local_cipher._read_key_file(path)
+    assert local_cipher._read_key_file(path) == key
+    assert _is_private(path, directory=False)
+
+
 def test_children_of_a_protected_directory_inherit_owner_only(tmp_path: Path) -> None:
     target = tmp_path / "bridge"
     target.mkdir()

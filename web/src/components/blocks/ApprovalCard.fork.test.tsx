@@ -163,6 +163,25 @@ describe("ApprovalCard — a preview the server cut", () => {
   });
 });
 
+describe("ApprovalCard — an agent's own choices", () => {
+  const requestedSchema = {
+    type: "object",
+    properties: { answer: { type: "string", enum: ["Allow once", "Reject"] } },
+    required: ["answer"],
+  };
+
+  it.each([
+    ["acp_sdk_permission", true],
+    ["workflow_question", false],
+  ])("shows the call it asks about for %s: %s", (policyName, shown) => {
+    const contentPreview = 'shell({"command": ["pwsh", "-Command", "Remove-Item x"]})';
+    render(<ApprovalCard {...props} {...{ policyName, requestedSchema, contentPreview }} />);
+
+    expect(screen.getByRole("button", { name: "Allow once" })).toBeInTheDocument();
+    expect(screen.queryAllByText(/Remove-Item x/)).toHaveLength(shown ? 1 : 0);
+  });
+});
+
 describe("ApprovalCard — Copilot's questions", () => {
   it("names GitHub Copilot in the title", () => {
     render(

@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from omnigent.inner.windows_links import link_entry
 from omnigent.native.windows_bridge_cleanup import remove_tree
 from omnigent.project_config_isolation import (
     claude_config_dir_env,
@@ -115,6 +116,33 @@ def test_a_relaunch_never_writes_through_a_link_to_an_outside_file(tmp_path: Pat
 
     assert outside.read_text(encoding="utf-8") == "mine"
     assert copied.read_text(encoding="utf-8") == "review"
+
+
+def test_a_relaunch_never_writes_through_a_swapped_folder_or_settings_file(
+    tmp_path: Path,
+) -> None:
+    source, target, outside = tmp_path / "source", tmp_path / "private", tmp_path / "outside"
+    (source / "commands").mkdir(parents=True)
+    (source / "commands" / "a.md").write_text("mine")
+    (source / "agents" / "team").mkdir(parents=True)
+    (source / "agents" / "team" / "b.md").write_text("mine")
+    (source / "settings.json").write_text('{"model": "x"}')
+    outside.mkdir()
+    (outside / "settings.json").write_text("other")
+    prepare_claude_config_dir(target, source)
+
+    for folder in ("commands", "agents/team"):
+        shutil.rmtree(target / folder)
+        assert link_entry(target / folder, outside)
+    (target / "settings.json").unlink()
+    (target / "settings.json").hardlink_to(outside / "settings.json")
+    prepare_claude_config_dir(target, source)
+
+    assert [path.name for path in outside.iterdir()] == ["settings.json"]
+    assert (outside / "settings.json").read_text() == "other"
+    assert (target / "commands" / "a.md").read_text() == "mine"
+    assert (target / "agents" / "team" / "b.md").read_text() == "mine"
+    assert json.loads((target / "settings.json").read_text()) == {"model": "x"}
 
 
 def test_a_file_that_disappears_during_the_copy_is_left_out(

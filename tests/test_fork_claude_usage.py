@@ -573,12 +573,65 @@ def test_the_label_follows_the_login_a_session_of_a_managed_connection_runs_on(
         _assert_dropped(env, refusal, monkeypatch, caplog)
 
 
-@pytest.mark.parametrize("label", ["cli", "claude-vscode", "claude-desktop", " CLI "])
+@pytest.mark.parametrize("label", ["cli", "claude-vscode", "claude-desktop", " CLI ", "sdk-py"])
 def test_a_label_of_anthropic_s_own_clients_is_refused(
     label: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     monkeypatch.setenv(LABEL_SETTING, label)
     _assert_dropped(_sdk_worker_env(), "Anthropic's own clients", monkeypatch, caplog)
+
+
+@pytest.mark.parametrize("pinned", [True, False], ids=["server config", "Admin page"])
+def test_a_refused_central_label_keeps_the_server_running_and_is_explained(
+    pinned: bool, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A name that an earlier version accepted."""
+    from omnigent._fork.central_settings.routes import setting_payload
+
+    state._warn_refused_once.cache_clear()
+    row = SimpleNamespace(mode=registry.ENFORCED, value="claude-example")
+    rows = {} if pinned else {CENTRAL_LABEL: row}
+    store = SimpleNamespace(cached=lambda: rows, read_all=lambda: rows)
+    central = state.build_central_settings(
+        config={"central_settings": {CENTRAL_LABEL: "claude-example"}} if pinned else {},
+        environ={},
+        store=store,  # type: ignore[arg-type]
+        feature_enabled=lambda feature: False,
+    )
+    central.enforced_value(CENTRAL_LABEL)
+    central.enforced_value(CENTRAL_LABEL)
+    setting = registry.setting_named(CENTRAL_LABEL)
+    assert setting is not None
+    hosts = SimpleNamespace(online_host_ids=list)
+    shown = setting_payload(setting, central.current(setting), hosts)
+    assert (shown["mode"], shown["value"]) == (registry.ENFORCED, "claude-example")
+    assert "'claude-example' is refused, because names like it belong to" in shown["refusal"]
+    assert caplog.text.count(shown["refusal"]) == 1
+
+    state.configure_server(None)
+    claude_usage._warn_once.cache_clear()
+    _run_as_a_runner_of(monkeypatch, {}, claude_client_label="claude-example")
+    assert LABEL_SETTING not in _sdk_worker_env()
+    assert "Ignoring the central setting claude_client_label" in caplog.text
+
+
+def test_a_refused_label_cannot_be_saved_but_can_be_left_behind() -> None:
+    writes: list[str] = []
+    rows = {CENTRAL_LABEL: SimpleNamespace(mode=registry.ENFORCED, value="claude-example")}
+
+    def write(_name: str, *, mode: str, **_options: object) -> None:
+        writes.append(mode)
+
+    central = state.CentralSettings(
+        store=SimpleNamespace(read_all=lambda: rows, write=write),  # type: ignore[arg-type]
+        feature_enabled=lambda feature: False,
+        pins={},
+    )
+    options = {"value": "claude-example", "actor": None, "require_admin": False}
+    with pytest.raises(state.InvalidSettingError, match="'claude-example' is refused"):
+        central.set_value(CENTRAL_LABEL, mode=registry.ENFORCED, **options)
+    central.set_value(CENTRAL_LABEL, mode=registry.HOST_DECIDES, **options)
+    assert writes == [registry.HOST_DECIDES]
 
 
 def test_a_window_is_the_enforced_one_then_the_host_s() -> None:
@@ -588,7 +641,7 @@ def test_a_window_is_the_enforced_one_then_the_host_s() -> None:
 
 
 def test_a_label_comes_from_claude_then_the_enforced_value_then_the_host() -> None:
-    assert claude_usage.chosen_label("claude", "central", "host") == "claude"
+    assert claude_usage.chosen_label("own", "central", "host") == "own"
     assert claude_usage.chosen_label(None, "central", "host") == "central"
     assert claude_usage.chosen_label(None, None, "host") == "host"
     assert claude_usage.chosen_label(None, None, "") is None

@@ -13,7 +13,12 @@ import pytest
 
 from omnigent._fork import claude_skill_shell
 from omnigent.harnesses.claude_native import bridge, caller_settings
-from omnigent.onboarding import harness_install
+
+# fork_copilot_install binds resolve_cli_binary on import: import it before a test replaces it.
+from omnigent.onboarding import (
+    fork_copilot_install,  # noqa: F401
+    harness_install,
+)
 from tests._helpers.mcp_disabled_servers import isolate_claude_settings
 from tests.harnesses.claude_native.test_caller_settings import _instance, validator  # noqa: F401
 

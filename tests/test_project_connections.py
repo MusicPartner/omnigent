@@ -315,6 +315,12 @@ def test_project_settings_merge_keeps_omnigent_hooks_and_permissions(tmp_path: P
     assert merged["permissions"] == {"allow": ["Read"], "defaultMode": "plan"}
 
 
+def test_given_settings_keep_their_variables_next_to_omnigents() -> None:
+    given = '{"env": {"HTTP_TIMEOUT": "9", "SHARED": "given"}}'
+    merged = merge_claude_settings({"env": {"SHARED": "omnigent"}}, [given])
+    assert merged["env"] == {"HTTP_TIMEOUT": "9", "SHARED": "omnigent"}
+
+
 def test_project_model_applies_when_omnigent_sets_none(tmp_path: Path) -> None:
     merged = merge_claude_settings({"hooks": {}}, ['{"model": "project-model"}'])
     assert merged["model"] == "project-model"

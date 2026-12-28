@@ -16,11 +16,13 @@ from pathlib import Path
 
 from omnigent.inner.claude_sdk_key_file import _WindowsOwnerAcl
 
+_ERROR_ACCESS_DENIED = 5
 _FILE_OBJECT = 1
 _OWNER_SECURITY_INFORMATION = 0x1
 _DACL_SECURITY_INFORMATION = 0x4
 _PROTECTED_DACL_SECURITY_INFORMATION = 0x80000000
 _SECURITY_DESCRIPTOR_REVISION = 1
+_WIN_BUILTIN_ADMINISTRATORS_SID = 26
 
 
 def protect_private_path(path: Path, *, directory: bool) -> None:
@@ -70,22 +72,48 @@ def protect_private_path(path: Path, *, directory: bool) -> None:
             pointer,
         ]
         owner.security.SetNamedSecurityInfoW.restype = wintypes.DWORD
-        result = owner.security.SetNamedSecurityInfoW(
-            str(path),
-            _FILE_OBJECT,
-            _OWNER_SECURITY_INFORMATION
-            | _DACL_SECURITY_INFORMATION
-            | _PROTECTED_DACL_SECURITY_INFORMATION,
-            owner_sid,
-            None,
-            dacl,
-            None,
-        )
+        rights = _DACL_SECURITY_INFORMATION | _PROTECTED_DACL_SECURITY_INFORMATION
+
+        def restrict(information: int) -> int:
+            return owner.security.SetNamedSecurityInfoW(
+                str(path), _FILE_OBJECT, information, owner_sid, None, dacl, None
+            )
+
+        result = restrict(_OWNER_SECURITY_INFORMATION | rights)
+        if result == _ERROR_ACCESS_DENIED:
+            # A drive for data grants users Modify, which cannot set the owner, not even to the
+            # present one; the owner may still set the rights. verify() reads both back.
+            result = restrict(rights)
         if result:
             raise OSError(result, f"Could not restrict {path.name} to the current user")
     finally:
         owner.kernel.LocalFree(descriptor)
     owner.verify(path, directory=directory)
+
+
+def owned_by_this_user(path: Path) -> bool:
+    """Return whether this user owns *path*; an elevated process creates as Administrators."""
+    acl = _WindowsOwnerAcl()
+    owner, descriptor = ctypes.c_void_p(), ctypes.c_void_p()
+    if acl.security.GetNamedSecurityInfoW(
+        str(path),
+        _FILE_OBJECT,
+        _OWNER_SECURITY_INFORMATION,
+        ctypes.byref(owner),
+        None,
+        None,
+        None,
+        ctypes.byref(descriptor),
+    ):
+        return False
+    try:
+        acl.security.IsWellKnownSid.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        return bool(
+            acl.security.EqualSid(owner, acl.sid)
+            or acl.security.IsWellKnownSid(owner, _WIN_BUILTIN_ADMINISTRATORS_SID)
+        )
+    finally:
+        acl.kernel.LocalFree(descriptor)
 
 
 def protect_private_path_if_present(path: Path) -> None:

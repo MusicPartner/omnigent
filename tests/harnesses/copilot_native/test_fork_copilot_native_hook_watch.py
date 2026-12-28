@@ -16,8 +16,9 @@ from types import SimpleNamespace
 
 import pytest
 
+from omnigent._fork import copilot_native_approvals, copilot_native_state
 from omnigent._fork import copilot_native_hook_watch as hook_watch
-from omnigent._fork import copilot_native_state
+from omnigent._fork.copilot_native_hooks import CopilotHooks
 from omnigent.harnesses.copilot_native import bridge, forwarder
 from omnigent.inner import copilot_hook_switch
 
@@ -51,6 +52,7 @@ def terminal(tmp_path: Path, bridge_dir: Path, monkeypatch: pytest.MonkeyPatch) 
     """The terminal of a session in ``repo``."""
     monkeypatch.setattr(hook_watch, "_LOOK_S", 0.005)
     monkeypatch.setattr(hook_watch, "_RETRY_S", 0.005)
+    monkeypatch.setenv("COPILOT_HOME", str(tmp_path / "home"))
     terminal = _Terminal()
     hook_watch.set_terminal(bridge_dir, running=lambda: terminal.running, end=terminal.end)
     hook_watch.watch_from(bridge_dir, tmp_path / "repo")
@@ -111,6 +113,37 @@ async def test_a_file_that_switches_the_hook_off_ends_the_terminal(
         with pytest.raises(RuntimeError, match=r"not sent: .*disableAllHooks"):
             bridge.inject_user_message(bridge_dir, content="go on")
         await _stays(lambda: (terminal.ended, len(told)) == (1, 1))
+
+
+@pytest.mark.parametrize("content", [_OFF, '{"disabledHooks": ["3f2a"]}'])
+async def test_the_persons_settings_end_the_terminal_too(
+    tmp_path: Path,
+    bridge_dir: Path,
+    terminal: _Terminal,
+    content: str,
+) -> None:
+    async with _watching(bridge_dir) as told:
+        await _stays(lambda: not told, 0.05)
+        file = _write(tmp_path / "home", content, "settings.json")
+        await _until(lambda: told)
+        assert terminal.ended == 1 and str(file) in told[0]
+
+
+async def test_a_changed_plugin_ends_the_terminal_and_the_next_message_starts_it(
+    tmp_path: Path, bridge_dir: Path, terminal: _Terminal, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Emptied while Copilot rests, it would be loaded at /clear, and no call came here again."""
+    plugin = bridge_dir / "plugin" / "hooks.json"
+    hooks = CopilotHooks(*(SimpleNamespace(),) * 3, "s1")  # type: ignore[arg-type]
+    monkeypatch.setattr(bridge, "_BRIDGE_ROOT", tmp_path)
+    hooks.write_plugin({plugin: b"ours"})
+    monkeypatch.setattr(copilot_native_approvals, "hooks_of", lambda _: hooks)
+    async with _watching(bridge_dir) as told:
+        await _stays(lambda: not told, 0.05)
+        plugin.write_bytes(b"{}")
+        await _until(lambda: told)
+    assert terminal.ended == 1 and plugin.read_bytes() == b"ours"
+    assert hook_watch.refusal(bridge_dir) is None
 
 
 async def test_a_new_launch_ends_the_refusal(

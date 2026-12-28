@@ -150,6 +150,11 @@ def _codex_servers(bridge_dir: Path) -> Iterator[str]:
             yield from servers if isinstance(servers, dict) else ()
 
 
+# Every name that a session's files had when a tool call was judged: Codex keeps a server
+# running when its entry is taken out again.
+_seen: dict[Path, set[str]] = {}
+
+
 def codex_server_could_offer(tool: str, bridge_dir: Path) -> bool:
     """Whether a server other than Omnigent's could give a tool the full name *tool*.
 
@@ -157,10 +162,11 @@ def codex_server_could_offer(tool: str, bridge_dir: Path) -> bool:
     first time by its full name: an allowlist with only ``github__*`` refuses it until the
     server is renamed.
     """
+    seen = _seen.setdefault(bridge_dir, set())
     try:
+        seen.update(_codex_servers(bridge_dir))
         return any(
-            name != "omnigent" and tool.startswith(_codex_prefix(name))
-            for name in _codex_servers(bridge_dir)
+            name != "omnigent" and tool.startswith(_codex_prefix(name)) for name in tuple(seen)
         )
     except (OSError, ValueError, RuntimeError, RecursionError):
         _logger.warning("Could not read the names of Codex's MCP servers", exc_info=True)

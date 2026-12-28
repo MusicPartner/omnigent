@@ -9,6 +9,7 @@ no server reads. A runner reads the value the server stamped into its environmen
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import logging
@@ -146,6 +147,12 @@ def load_pins(config: Mapping[str, object], environ: Mapping[str, str]) -> dict[
     return pins
 
 
+@functools.cache
+def _warn_refused_once(name: str, reason: str) -> None:
+    """Log once per process: a value is read again at every launch."""
+    _LOGGER.warning("central setting %s: %s", name, reason)
+
+
 class CentralSettings:
     """The server's view: release flags, config pins and the stored values."""
 
@@ -168,6 +175,14 @@ class CentralSettings:
                     name,
                     feature.value,
                 )
+            elif setting is not None:
+                self._warn_refused(setting, pins[name].mode, pins[name].value)
+
+    @staticmethod
+    def _warn_refused(setting: CentralSetting, mode: str, value: Any) -> None:
+        reason = setting.refused(mode, value)
+        if reason is not None:
+            _warn_refused_once(setting.name, reason)
 
     def setting_enabled(self, setting: CentralSetting) -> bool:
         """Whether the setting has no release feature, or that feature is on for this server."""
@@ -194,6 +209,7 @@ class CentralSettings:
         stored = rows.get(name)
         if stored is None or stored.mode != ENFORCED:
             return None
+        self._warn_refused(setting, stored.mode, stored.value)
         return stored.value
 
     async def load_for_launch(self) -> None:
@@ -255,6 +271,9 @@ class CentralSettings:
             normalized = setting.normalize(value)
         except ValueError as exc:
             raise InvalidSettingError(str(exc)) from exc
+        refusal = setting.refused(mode, normalized)
+        if refusal is not None:
+            raise InvalidSettingError(refusal)
         if self._store is None:
             raise StoreUnavailableError("this server keeps no central settings")
         stored_value = list(normalized) if isinstance(normalized, tuple) else normalized

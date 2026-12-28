@@ -28,8 +28,12 @@ MODE = "omnigent.copilot_permission_mode"
 EXECUTION = "omnigent.copilot_execution_mode"
 # Set at spawn for a session enrolled in the modes; blank for every other Copilot session.
 EXECUTION_ENV = "HARNESS_COPILOT_EXECUTION_MODE"
-# Slash commands that change what a session may do; a turn must not start with one.
-MODE_COMMANDS = ("/permissions", "/allow-all", "/yolo", "/autopilot", "/add-dir", "/fleet")
+# Slash commands that change what a session may do, or move it to a folder that nobody checked;
+# a turn must not start with one.
+MODE_COMMANDS = (
+    *("/permissions", "/allow-all", "/yolo", "/autopilot", "/fleet"),
+    *("/add-dir", "/cwd", "/cd"),
+)
 # The SDK calls "agent" interactive.
 _SDK_EXECUTION = {"agent": "interactive", "plan": "plan", "autopilot": "autopilot"}
 
@@ -79,7 +83,7 @@ def starts_with_slash(text: str) -> bool:
 
 
 MODE_REFUSAL = (
-    "A turn cannot change the permission or execution mode; "
+    "A turn cannot change the permission mode, the execution mode or the folder; "
     "they are chosen when the session is created."
 )
 

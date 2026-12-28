@@ -41,3 +41,18 @@ def test_only_a_server_with_spaces_on_is_refused(
         assert not root.exists()
     else:
         LocalSpaceStore(str(root), **options)
+
+
+def test_with_spaces_off_deleting_an_account_only_notes_its_spaces_cleanup(
+    db_uri: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Upstream's test also expects the lock file, which filelock deletes on Windows."""
+    from tests.stores import test_account_revocation as upstream
+
+    monkeypatch.setenv("OMNIGENT_FEATURES", "-spaces")
+    kept = tmp_path / "spaces" / ".locks" / "kept.lock"
+    kept.parent.mkdir(parents=True)
+    kept.touch()
+    upstream.test_with_spaces_off_deleting_an_account_only_notes_its_spaces_cleanup(
+        db_uri, tmp_path, monkeypatch
+    )

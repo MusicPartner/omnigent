@@ -108,3 +108,20 @@ def test_omni_resume_is_refused_before_a_server_starts(
 
 def test_the_run_command_dispatches_through_the_refusal() -> None:
     assert hasattr(cli._dispatch_native_terminal_harness, "__fork_original__")
+
+
+@pytest.mark.windows_only
+@pytest.mark.parametrize("command", ["claude", "codex"])
+def test_omni_run_resume_is_refused_where_it_would_attach(
+    monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    from omnigent import chat
+
+    monkeypatch.setattr("omnigent.terminals.psmux.native_terminal_supported", lambda: True)
+    wrapper = f"{command}-code-native-ui" if command == "claude" else f"{command}-native-ui"
+    monkeypatch.setattr(chat, "_wrapper_label_for_conversation", lambda **_options: wrapper)
+
+    with pytest.raises(click.ClickException, match="web UI"):
+        chat._redirect_native_resume_if_needed(
+            base_url="http://localhost:0", conversation_id="conv_1", auto_open_conversation=False
+        )

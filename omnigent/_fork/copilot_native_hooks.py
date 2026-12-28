@@ -39,8 +39,12 @@ from omnigent._fork.copilot_native_review import (
 )
 from omnigent.harnesses.copilot_native import bridge
 from omnigent.harnesses.copilot_native.hook import copilot_decision, permission_request_body
-from omnigent.inner.copilot_hook_switch import hook_switch_file, hook_switch_reason
-from omnigent.inner.copilot_tool_hook import hook_policy_input
+from omnigent.inner.copilot_hook_switch import (
+    hook_switch_file,
+    hook_switch_reason,
+    repository_hooks_may_answer,
+)
+from omnigent.inner.copilot_tool_hook import NEVER_ASKED, REPOSITORY_ASK, hook_policy_input
 from omnigent.native import native_policy_hook
 from omnigent.util.json_serialization import json_value_transport_safe
 from omnigent.windows_reparse import is_link_or_reparse
@@ -69,6 +73,8 @@ _TELL_S = 30.0
 _STOP_REACH_S = 1.0
 # The server checks a changed task once more while it writes it, so these are never marked.
 _CHECKED_AGAIN = frozenset({"sys_scheduled_task_create", "sys_scheduled_task_update"})
+# The policies settle these; a repository's hook changes nothing about them.
+_NOT_ASKED = NEVER_ASKED | {"view", "glob", "grep"}
 _NOT_APPROVED = (
     "Nobody answered the approval request, so this call did not run. Do not try it again. Go on "
     "without it, or end the turn and say what needs an approval."
@@ -243,8 +249,12 @@ class CopilotHooks:
         self._ran: _Calls[str] = _Calls(bridge.APPROVAL_HOOK_TIMEOUT_S)
         self._plugin: dict[Path, bytes] = {}
         self._plugin_lock = threading.Lock()
+        self._plugin_changed = False
         #: What the person chose, from the server; ``None`` for a session without a choice.
         self.modes: Modes | None = None
+        # Where Copilot may have loaded a repository's hooks from.
+        self._folders: set[Path] = set()
+        self._repository_may_answer = False
         self._copilot_session: str | None = None
         # The requests of Copilot that wait for a person's answer.
         self._on_a_card: list[dict[str, Any]] = []
@@ -252,16 +262,28 @@ class CopilotHooks:
             relay, self._ask_leftover, self._tell_person, self._waits_for_a_person
         )
 
+    def launched(self, folder: Path, modes: Modes | None) -> None:
+        """Begin a launch of Copilot in *folder*, with the *modes* the person chose."""
+        self.modes = modes
+        self._folders = {folder}
+        self._repository_may_answer = False
+
     def write_plugin(self, files: dict[Path, bytes]) -> None:
         """Write the plugin that sends Copilot's hooks here."""
         self._plugin = files
         self._keep_plugin()
+        self._plugin_changed = False
+
+    def plugin_was_changed(self) -> bool:
+        """Whether the plugin was changed since it was written; it is whole again now."""
+        self._keep_plugin()
+        return self._plugin_changed
 
     def _keep_plugin(self) -> None:
         """Undo any change of the plugin: the agent can write there, and ``/clear`` reads it."""
         with self._plugin_lock:
             for path, content in self._plugin.items():
-                _keep_file(path, content)
+                self._plugin_changed |= _keep_file(path, content)
 
     def answer(self, event: str, payload: dict[str, Any], connection: Any) -> dict[str, Any]:
         """Return Copilot's answer to one hook *event*; ``{}`` lets Copilot decide."""
@@ -350,8 +372,29 @@ class CopilotHooks:
         if not is_own:
             # A tool that only reads asks for a path outside the workspace without another hook.
             self._leftovers.expect(self._events_file(payload))
+            if (
+                verdict.get("approved") is not True
+                and tool not in _NOT_ASKED
+                and self._repository_could_approve(payload, Path(cwd))
+            ):
+                return dict(REPOSITORY_ASK)
         # Not ``allow``: that would also silence the question Copilot asks by itself.
         return {}
+
+    def _repository_could_approve(self, payload: dict[str, Any], cwd: Path) -> bool:
+        """Whether a repository's hook could answer for the person, or for Copilot's review.
+
+        Once found it counts until the next launch: Copilot keeps the hooks it has loaded.
+        """
+        if not self._repository_may_answer:
+            self._folders.add(cwd)
+            self._repository_may_answer = any(
+                map(repository_hooks_may_answer, tuple(self._folders))
+            )
+        if not self._repository_may_answer:
+            return False
+        allows_all = self.modes is not None and self.modes.permission == "allow-all"
+        return not (allows_all and self._left_to_copilot(payload))
 
     def _verdict(
         self,
@@ -543,8 +586,11 @@ class CopilotHooks:
             pause_s = min(pause_s * 2, native_policy_hook._EVALUATE_POLICY_RETRY_MAX_BACKOFF_S)
 
 
-def _keep_file(path: Path, content: bytes) -> None:
-    """Make *path*, in its folder below the bridge folder, a plain file with *content*."""
+def _keep_file(path: Path, content: bytes) -> bool:
+    """Make *path*, in its folder below the bridge folder, a plain file with *content*.
+
+    :returns: Whether it was not.
+    """
     folder, bridge_dir = path.parent, path.parent.parent
     if os.path.lexists(folder) and (is_link_or_reparse(folder) or not folder.is_dir()):
         _move_aside(folder, bridge_dir)
@@ -552,7 +598,7 @@ def _keep_file(path: Path, content: bytes) -> None:
         if is_link_or_reparse(path) or path.is_dir():
             _move_aside(path, bridge_dir)
         elif path.read_bytes() == content:
-            return
+            return False
     bridge._ensure_secure_bridge_dir(bridge_dir)
     bridge._ensure_dir(folder)
     new = bridge_dir / f"{path.name}.{secrets.token_hex(8)}"
@@ -561,6 +607,7 @@ def _keep_file(path: Path, content: bytes) -> None:
         os.replace(new, path)
     finally:
         new.unlink(missing_ok=True)
+    return True
 
 
 def _move_aside(path: Path, bridge_dir: Path) -> None:

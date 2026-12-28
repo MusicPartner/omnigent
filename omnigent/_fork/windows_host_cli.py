@@ -91,6 +91,12 @@ def _listener_ownership(original: Any, module: Any) -> Any:
     return windows_local_server.wrap_listener_ownership(module, original)
 
 
+def _unverifiable_server(original: Any, module: Any) -> Any:
+    from omnigent.host import windows_local_server
+
+    return windows_local_server.wrap_unverifiable_server_refusal(module, original)
+
+
 def _stop_server_and_daemon(original: Any, module: Any) -> Any:
     from omnigent.host import windows_local_server
 
@@ -206,6 +212,15 @@ register(
         _listener_ownership,
         "e5510075317b3229",
         "do not reuse a recorded port that another Windows account listens on",
+    )
+)
+register(
+    Patch(
+        _LOCAL_SERVER,
+        "_raise_if_recorded_server_unverifiable",
+        _unverifiable_server,
+        "7389e34d4abaa5ac",
+        "a program that got the pid of a dead server does not stop a new one on Windows",
     )
 )
 register(

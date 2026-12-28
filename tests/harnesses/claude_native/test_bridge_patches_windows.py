@@ -227,6 +227,18 @@ def test_edit_guard_names_a_relocated_config_folder_as_claude_does(
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Claude Code's path forms on Windows")
+def test_edit_guard_covers_a_config_folder_on_a_network_share(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", r"\\server.example.com\share\claude")
+
+    rules = bridge._claude_config_edit_rules()
+
+    assert "Edit(//server.example.com/share/claude/.claude.json)" in rules
+    assert "Edit(//server.example.com/share/claude/settings*.json)" in rules
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Claude Code's path forms on Windows")
 def test_mcp_choices_are_read_under_the_project_name_claude_writes(tmp_path: Path) -> None:
     from omnigent.harnesses.claude_native import mcp_controls
 

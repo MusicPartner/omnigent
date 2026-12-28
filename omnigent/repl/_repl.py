@@ -1217,16 +1217,13 @@ def _make_elicitation_prompt(
         if ctx.message:
             host.output(
                 Text.from_markup(
-                    f"   [{fmt.muted}]reason: {ctx.message}[/{fmt.muted}]",
+                    f"   [{fmt.muted}]reason: {escape(ctx.message)}[/{fmt.muted}]",
                 ),
             )
         if ctx.content_preview:
-            preview = ctx.content_preview
-            if len(preview) > 200:
-                preview = preview[:200] + "…"
             host.output(
                 Text.from_markup(
-                    f"   [{fmt.muted}]preview:[/{fmt.muted}] {preview}",
+                    f"   [{fmt.muted}]preview:[/{fmt.muted}] {escape(ctx.content_preview)}",
                 ),
             )
         _is_external_url = (
@@ -1369,6 +1366,8 @@ def _server_event_to_sdk_event(event: object) -> object | None:
         return ReasoningSummaryDelta(delta=event.delta)
     if isinstance(event, ElicitationRequestEvent):
         params = event.params
+        # A shell call comes whole beside its cut preview.
+        call = (params.model_extra or {}).get("tool_input")
         return ElicitationRequest(
             elicitation_id=event.elicitation_id,
             message=params.message,
@@ -1376,7 +1375,9 @@ def _server_event_to_sdk_event(event: object) -> object | None:
             mode=params.mode,
             phase=params.phase or "",
             policy_name=params.policy_name or "",
-            content_preview=params.content_preview or "",
+            content_preview=json.dumps(call, ensure_ascii=False)
+            if call
+            else params.content_preview or "",
             url=params.url,
             # Mirrored sub-agent prompts carry the child session id so the
             # verdict is POSTed back to the child that parked on it, not

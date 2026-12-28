@@ -13,42 +13,11 @@ from typing import Any
 from omnigent._fork.patches import Patch, passthrough, register, replaces_upstream
 
 _BRIDGE = "omnigent.harnesses.copilot_native.bridge"
-_FILE_OBJECT = 1
-_OWNER_SECURITY_INFORMATION = 1
-_WIN_BUILTIN_ADMINISTRATORS_SID = 26
-
-
-def _is_ours(path: Path) -> bool:
-    """Return whether this user owns *path*; an elevated process creates as Administrators."""
-    import ctypes
-
-    from omnigent.inner.claude_sdk_key_file import _WindowsOwnerAcl
-
-    acl = _WindowsOwnerAcl()
-    owner, descriptor = ctypes.c_void_p(), ctypes.c_void_p()
-    if acl.security.GetNamedSecurityInfoW(
-        str(path),
-        _FILE_OBJECT,
-        _OWNER_SECURITY_INFORMATION,
-        ctypes.byref(owner),
-        None,
-        None,
-        None,
-        ctypes.byref(descriptor),
-    ):
-        return False
-    try:
-        acl.security.IsWellKnownSid.argtypes = [ctypes.c_void_p, ctypes.c_int]
-        return bool(
-            acl.security.EqualSid(owner, acl.sid)
-            or acl.security.IsWellKnownSid(owner, _WIN_BUILTIN_ADMINISTRATORS_SID)
-        )
-    finally:
-        acl.kernel.LocalFree(descriptor)
 
 
 def _make_private(folder: Path, remove: Callable[[Path], None] = shutil.rmtree) -> None:
     """Create *folder* for this user only; *remove* it first when others could write to it."""
+    from omnigent.inner import windows_private_path
     from omnigent.inner.claude_sdk_key_file import _WindowsOwnerAcl
     from omnigent.windows_reparse import is_link_or_reparse
 
@@ -59,7 +28,7 @@ def _make_private(folder: Path, remove: Callable[[Path], None] = shutil.rmtree) 
             return
         if owner_only(folder):
             return
-        if is_link_or_reparse(folder) or not _is_ours(folder):
+        if is_link_or_reparse(folder) or not windows_private_path.owned_by_this_user(folder):
             raise PermissionError(f"{folder} belongs to someone else")
         # Nothing in an open folder can be trusted: a planted relay token would be kept.
         remove(folder)

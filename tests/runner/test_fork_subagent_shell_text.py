@@ -68,7 +68,7 @@ def test_a_command_that_changes_what_a_session_may_do_gets_a_line_in_front(text:
     "text",
     [
         *("review this", "/review", "say hi!", "\x01", "", "/"),
-        *("/compact", "/clear", "/model opus", "/effort high", "/goal ship it", "/init", "/plan"),
+        *("/compact", "/clear", "/goal ship it", "/init", "/plan"),
         *("/my-skill /permissions", "/configure-ci now", "/mcp__docs__search x", "/add a test"),
         *("/usr/bin/env is missing", "Run /permissions yourself"),
     ],
@@ -119,12 +119,11 @@ def test_a_terminal_gets_the_rest_unchanged(harness: str | None, text: str) -> N
 
 
 @pytest.mark.parametrize("harness", [*_TERMINALS, None])
-def test_the_model_command_takes_a_name_and_no_option(harness: str | None) -> None:
-    """Copilot's ``--repo`` and ``--local`` write a settings file into the project."""
-    for text in ("/model", "/model gpt-5.4-mini", "/model provider/name"):
-        assert for_terminal(text, harness, {"model"}) == text
-    for text in ("/model --repo x", "/model x --local", "/model x \u2014repo", "/model x\n-r"):
-        assert for_terminal(text, harness, {"model"}) == _PREFIX + text
+def test_a_command_that_reaches_past_its_session_is_text(harness: str | None) -> None:
+    """A model or an effort becomes the person's default; a skill can have any of the names."""
+    names = {"model", "effort", "session", "rewind"}
+    for text in ("/model", "/model x", "/effort high", "/session delete x", "/rewind"):
+        assert for_terminal(text, harness, names) == _PREFIX + text
 
 
 def test_goal_is_harmless_only_in_claude_code() -> None:
@@ -457,6 +456,36 @@ async def test_a_scheduled_command_follows_the_agent_that_runs_it(
         caller=caller,
     )
     assert body["prompt"] == stored
+
+
+@pytest.mark.parametrize("prompt", ["!whoami", _TRIGGER + "/add-dir /", "/unknown"])
+@pytest.mark.parametrize(
+    ("changed", "kept"),
+    [
+        ({"name": "new"}, True),
+        ({"agent_id": "worker"}, True),
+        ({"agent_id": "other"}, False),
+        ({"prompt": "!rm x"}, False),
+    ],
+)
+async def test_a_renamed_task_keeps_the_prompt_of_its_person(
+    prompt: str, changed: dict[str, str], kept: bool
+) -> None:
+    patches.install()
+    task = {"id": _TASK, "prompt": prompt, "agent_id": "worker"}
+    bodies: list[dict[str, object]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "PATCH":
+            bodies.append(json.loads(request.content))
+        return httpx.Response(200, json=task if _TASK in request.url.path else {})
+
+    transport = httpx.MockTransport(handler)
+    async with httpx.AsyncClient(transport=transport, base_url="http://server") as client:
+        sent = {"scheduled_task_id": _TASK, "prompt": prompt, "permission_mode": None, **changed}
+        result = await _execute(client, "sys_scheduled_task_update", sent, "parent", _CHILD)
+    assert len(bodies) == 1, result
+    assert bodies[0]["prompt"] == ("" if kept else _PREFIX) + sent["prompt"]
 
 
 @pytest.mark.parametrize(
