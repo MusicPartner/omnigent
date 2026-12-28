@@ -255,12 +255,15 @@ def test_hook_is_mandatory_in_every_mode_but_manual(
 @pytest.mark.parametrize(
     "action,approved,decision",
     [
-        ("POLICY_ACTION_ASK", True, None),
+        # The person's yes counts, so neither Copilot's review nor a second card follows.
+        ("POLICY_ACTION_ASK", True, "allow"),
         ("POLICY_ACTION_ASK", False, "deny"),
         ("POLICY_ACTION_DENY", True, "deny"),
+        # Nobody was asked, so Copilot's own review or card decides.
+        ("POLICY_ACTION_ALLOW", True, None),
     ],
 )
-@pytest.mark.parametrize("mode", ["assisted", "allow-all"])
+@pytest.mark.parametrize("mode", ["manual", "assisted", "allow-all"])
 async def test_gate_asks_a_card_for_a_policy_ask(
     mode: str, action: str, approved: bool, decision: str | None
 ) -> None:
@@ -296,7 +299,7 @@ async def test_parallel_allow_all_cards_are_answered_independently() -> None:
     outputs = await asyncio.gather(
         *(gate.decide({"toolName": "bash", "toolArgs": {"command": c}}) for c in answers)
     )
-    assert [(o or {}).get("permissionDecision") for o in outputs] == [None, "deny"]
+    assert [(o or {}).get("permissionDecision") for o in outputs] == ["allow", "deny"]
 
 
 FAKE_COPILOT = r"""

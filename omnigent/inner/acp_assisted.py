@@ -128,7 +128,8 @@ class AssistedGate(CodexPolicyGate):
         if action == "POLICY_ACTION_ASK":
             # A person decides when one is attached; with no reviewer the ask is denied.
             if await _review(getattr(self._owner, "_elicitation_handler", None), name, arguments):
-                return None
+                # The person's yes counts: no second card, and no refusal by Copilot's own review.
+                return {"permissionDecision": "allow"}
         if action in ("POLICY_ACTION_ALLOW", "POLICY_ACTION_UNSPECIFIED"):
             # An explicit hook allow would bypass the CLI's own safety judge.
             return None
