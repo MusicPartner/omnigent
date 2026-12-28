@@ -44,7 +44,7 @@ import {
 } from "./WorktreeRadioRow";
 import { WorkspacePickerEntry } from "./WorkspacePickerEntry";
 import { isWindowsDriveRoot } from "./hostPaths";
-import { workspaceBreadcrumbItems, workspaceBreadcrumbSeparator } from "./workspaceBreadcrumbs";
+import { driveBreadcrumbItems, workspaceBreadcrumbSeparator } from "./workspaceBreadcrumbs";
 
 /** True for Windows drive-letter paths such as `C:/Users/me` or `C:\\Users\\me`. */
 export function isWindowsDrivePath(path: string): boolean {
@@ -660,11 +660,37 @@ export function WorkspacePicker({
   })();
   const highlightedEntry = highlightedIndex !== null ? directories[highlightedIndex] : null;
 
-  const breadcrumbItems = workspaceBreadcrumbItems(
-    currentAbsolute,
-    resolvedHome,
-    basename(resolvedHome ?? ""),
-  );
+  const breadcrumbItems = (() => {
+    const drive = driveBreadcrumbItems(currentAbsolute, resolvedHome, basename(resolvedHome ?? ""));
+    if (drive !== null) return drive;
+    if (currentAbsolute === "") {
+      return [{ label: "~", path: "" }];
+    }
+    if (currentAbsolute === "/") {
+      return [{ label: "/", path: "/" }];
+    }
+    if (
+      resolvedHome !== null &&
+      (currentAbsolute === resolvedHome || currentAbsolute.startsWith(`${resolvedHome}/`))
+    ) {
+      const relativeParts = currentAbsolute.slice(resolvedHome.length).split("/").filter(Boolean);
+      return [
+        { label: basename(resolvedHome), path: resolvedHome },
+        ...relativeParts.map((label, index) => ({
+          label,
+          path: `${resolvedHome}/${relativeParts.slice(0, index + 1).join("/")}`,
+        })),
+      ];
+    }
+    const parts = currentAbsolute.split("/").filter(Boolean);
+    return [
+      { label: "/", path: "/" },
+      ...parts.map((label, index) => ({
+        label,
+        path: `/${parts.slice(0, index + 1).join("/")}`,
+      })),
+    ];
+  })();
   const breadcrumbSeparator = workspaceBreadcrumbSeparator(currentAbsolute);
 
   function navigateTo(next: string) {

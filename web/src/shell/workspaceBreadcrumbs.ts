@@ -10,25 +10,19 @@ export function workspaceBreadcrumbSeparator(path: string): "/" | "\\" {
   return isWindowsDrivePath(path) ? separatorOf(path) : "/";
 }
 
-/** Build clickable breadcrumbs without changing the host's path syntax. */
-export function workspaceBreadcrumbItems(
+/** Crumbs for a path with a drive letter, in the host's syntax; null for every other path. */
+export function driveBreadcrumbItems(
   currentAbsolute: string,
   resolvedHome: string | null,
   homeLabel: string,
-): WorkspaceBreadcrumbItem[] {
-  if (currentAbsolute === "") {
-    return [{ label: "~", path: "" }];
-  }
-  if (currentAbsolute === "/") {
-    return [{ label: "/", path: "/" }];
-  }
+): WorkspaceBreadcrumbItem[] | null {
+  if (!isWindowsDrivePath(currentAbsolute)) return null;
 
   if (resolvedHome !== null) {
     const normalizedCurrent = currentAbsolute.replace(/\\/g, "/");
     const normalizedHome = resolvedHome.replace(/\\/g, "/").replace(/\/$/, "");
-    const windowsPaths = isWindowsDrivePath(currentAbsolute) && isWindowsDrivePath(resolvedHome);
-    const comparableCurrent = windowsPaths ? normalizedCurrent.toLowerCase() : normalizedCurrent;
-    const comparableHome = windowsPaths ? normalizedHome.toLowerCase() : normalizedHome;
+    const comparableCurrent = normalizedCurrent.toLowerCase();
+    const comparableHome = normalizedHome.toLowerCase();
     if (
       comparableCurrent === comparableHome ||
       comparableCurrent.startsWith(`${comparableHome}/`)
@@ -49,25 +43,14 @@ export function workspaceBreadcrumbItems(
     }
   }
 
-  if (isWindowsDrivePath(currentAbsolute)) {
-    const sep = separatorOf(currentAbsolute);
-    const root = `${currentAbsolute.slice(0, 2)}${sep}`;
-    const parts = currentAbsolute.slice(3).split(/[\\/]/).filter(Boolean);
-    return [
-      { label: currentAbsolute.slice(0, 2), path: root },
-      ...parts.map((label, index) => ({
-        label,
-        path: `${root}${parts.slice(0, index + 1).join(sep)}`,
-      })),
-    ];
-  }
-
-  const parts = currentAbsolute.split("/").filter(Boolean);
+  const sep = separatorOf(currentAbsolute);
+  const root = `${currentAbsolute.slice(0, 2)}${sep}`;
+  const parts = currentAbsolute.slice(3).split(/[\\/]/).filter(Boolean);
   return [
-    { label: "/", path: "/" },
+    { label: currentAbsolute.slice(0, 2), path: root },
     ...parts.map((label, index) => ({
       label,
-      path: `/${parts.slice(0, index + 1).join("/")}`,
+      path: `${root}${parts.slice(0, index + 1).join(sep)}`,
     })),
   ];
 }
