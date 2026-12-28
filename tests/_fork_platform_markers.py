@@ -24,6 +24,7 @@ from collections.abc import Callable, Generator, Iterator
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
+import httpx
 import pytest
 
 
@@ -2032,6 +2033,33 @@ def _sweep_stale_home_data_dirs(max_age_s: float = 12 * 3600) -> None:
         except OSError:
             continue
 
+
+_E2E_LANES = ("tests/e2e/", "tests/e2e_ui/")
+
+
+def _list_every_agent_in_e2e() -> None:
+    """Ask for a large ``GET /v1/agents`` page in end-to-end tests.
+
+    The fork seeds more agents than upstream, so the default page of 20 misses some.
+    """
+    build = httpx.Client.build_request  # AsyncClient inherits the same function
+
+    def build_request(client: object, *args: object, **kwargs: object) -> httpx.Request:
+        request = build(client, *args, **kwargs)  # type: ignore[arg-type]
+        if (
+            request.method == "GET"
+            and request.url.path.endswith("/v1/agents")
+            and "limit" not in request.url.params
+            and os.environ.get("PYTEST_CURRENT_TEST", "").startswith(_E2E_LANES)
+        ):
+            request.url = request.url.copy_set_param("limit", 100)
+        return request
+
+    httpx.Client.build_request = build_request  # type: ignore[method-assign]
+    httpx.AsyncClient.build_request = build_request  # type: ignore[method-assign]
+
+
+_list_every_agent_in_e2e()
 
 if os.name == "nt":
     _isolate_windows_profile()
