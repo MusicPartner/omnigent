@@ -486,13 +486,17 @@ _PERSON_SURFACES = frozenset({"web", "desktop", "ios", "android", "mobile"})
 # CLI commands and scripts send the same User-Agent but not this header.
 VIEWER_HEADER = "x-omnigent-viewer"
 REPL_VIEWER = "repl"
-# Set for the REPL that the runner starts for a session's terminal view.
+# Names the session whose terminal view the runner starts a REPL for. That REPL says so too, as
+# ``/switch`` and ``/fork`` in it show another session to the person at that terminal.
 HOSTED_REPL_ENV = "OMNIGENT_HOSTED_REPL"
+_HOSTED_VIEWER = "hosted:"
 # Who has each session open, and where their access is stored; a client that does not say what it
 # is does not count. A viewer is ``None`` without sign-in and for the user of a local server.
 # The last value tells a stream (``None``) from a terminal, and whether that terminal pops up
 # a policy's card.
 _person_streams: dict[str, list[tuple[str | None, PermissionStore | None, bool | None]]] = {}
+# Per session, the sessions in whose terminal a hosted REPL shows it.
+_hosted_views: dict[str, list[str]] = {}
 # The terminals that show a policy's card; the runner has no popup for the others.
 _POPUP_HARNESSES = ("claude-native", "codex-native", "opencode-native")
 # The terminal with the REPL that the runner starts; it shows every card of its session.
@@ -505,7 +509,8 @@ def viewer_headers() -> dict[str, str]:
     On Windows the runner's REPL runs from the session's start, opened or not. There the person
     who attaches to its terminal counts.
     """
-    return {} if os.environ.get(HOSTED_REPL_ENV) else {VIEWER_HEADER: REPL_VIEWER}
+    host = os.environ.get(HOSTED_REPL_ENV)
+    return {VIEWER_HEADER: _HOSTED_VIEWER + host if host else REPL_VIEWER}
 
 
 def _mark_hosted_repl(original: Callable[..., Any], module: Any) -> Callable[..., Any]:
@@ -515,7 +520,7 @@ def _mark_hosted_repl(original: Callable[..., Any], module: Any) -> Callable[...
     async def launch(self: Any, *args: Any, **kwargs: Any) -> Any:
         if kwargs.get("resource_role") == module.OMNIGENT_REPL_TERMINAL_ROLE:
             spec = kwargs["spec"]
-            env = {**spec.env, HOSTED_REPL_ENV: "1"}
+            env = {**spec.env, HOSTED_REPL_ENV: kwargs.get("session_id") or args[0]}
             kwargs["spec"] = dataclasses.replace(spec, env=env)
         return await original(self, *args, **kwargs)
 
@@ -555,20 +560,34 @@ def _sent_by_person(connection: HTTPConnection, viewer: str | None) -> bool:
     return viewer is None or viewer != configured_machine_sub()
 
 
+def _hosting_session(request: Request) -> str | None:
+    """The session in whose terminal the hosted REPL that sends *request* runs."""
+    from omnigent.server.routes.scheduled_task_permissions import request_from_agent
+
+    viewer = getattr(request, "headers", {}).get(VIEWER_HEADER, "")
+    if not viewer.startswith(_HOSTED_VIEWER) or request_from_agent(request):
+        return None
+    return viewer.removeprefix(_HOSTED_VIEWER)
+
+
 @contextlib.contextmanager
-def _watching(
-    session_id: str, connection: HTTPConnection, viewer: str | None, popup: bool | None = None
-) -> Iterator[None]:
-    """Count *viewer* as a person who has the session open."""
-    # Without a viewer nothing is looked up, and upstream's stand-in has no app.
-    watcher = (viewer, connection.app.state.permission_store if viewer else None, popup)
-    _person_streams.setdefault(session_id, []).append(watcher)
+def _listed[Entry](lists: dict[str, list[Entry]], session_id: str, entry: Entry) -> Iterator[None]:
+    lists.setdefault(session_id, []).append(entry)
     try:
         yield
     finally:
-        _person_streams[session_id].remove(watcher)
-        if not _person_streams[session_id]:
-            del _person_streams[session_id]
+        lists[session_id].remove(entry)
+        if not lists[session_id]:
+            del lists[session_id]
+
+
+def _watching(
+    session_id: str, connection: HTTPConnection, viewer: str | None, popup: bool | None = None
+) -> contextlib.AbstractContextManager[None]:
+    """Count *viewer* as a person who has the session open."""
+    # Without a viewer nothing is looked up, and upstream's stand-in has no app.
+    watcher = (viewer, connection.app.state.permission_store if viewer else None, popup)
+    return _listed(_person_streams, session_id, watcher)
 
 
 def _may_answer(viewer: str | None, permissions: PermissionStore | None, session_id: str) -> bool:
@@ -594,7 +613,7 @@ def _is_watched(session_id: str, popup_only: bool = False) -> bool:
 
     A sub-agent's card is also shown in every session above it. A terminal shows its agent's own
     questions, but a policy's card only as the popup of its own session: with *popup_only*, no
-    other terminal counts.
+    other terminal counts. A hosted REPL shows its session to who is at the terminal it runs in.
     """
     from omnigent.runtime import get_conversation_store
     from omnigent.server.routes._sessions.helpers import _ancestor_session_ids
@@ -605,8 +624,10 @@ def _is_watched(session_id: str, popup_only: bool = False) -> bool:
     watchers = {
         (viewer, permissions)
         for shown in shown_in
-        for viewer, permissions, popup in _person_streams.get(shown, ())
-        if not popup_only or popup is None or (popup and shown == session_id)
+        for opened in (shown, *_hosted_views.get(shown, ()))
+        for viewer, permissions, popup in _person_streams.get(opened, ())
+        if (opened == shown or popup)
+        and (not popup_only or popup is None or (popup and shown == session_id))
     }
     return any(_may_answer(viewer, permissions, session_id) for viewer, permissions in watchers)
 
@@ -618,6 +639,8 @@ def _count_person_streams(original: Callable[..., Any], _module: object) -> Call
         counted: contextlib.AbstractContextManager[None] = contextlib.nullcontext()
         if _opened_by_person(request, viewer):
             counted = _watching(session_id, request, viewer)
+        elif host := _hosting_session(request):
+            counted = _listed(_hosted_views, session_id, host)
         with counted:
             async with contextlib.aclosing(original(request, session_id, *args, **kwargs)) as live:
                 async for chunk in live:

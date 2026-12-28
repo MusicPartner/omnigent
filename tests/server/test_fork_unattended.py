@@ -1729,6 +1729,50 @@ def test_a_terminal_without_a_popup_does_not_watch_a_policys_card(
     assert unattended._is_watched(child.id) is sees_question
 
 
+@pytest.mark.parametrize(
+    "host_watcher,headers,sees_card",
+    [
+        ((None, None, True), {}, True),
+        # Nobody is at the terminal, or the person has the host session open in a browser.
+        (None, {}, False),
+        (PERSON, {}, False),
+        (("reader@example.com", Mock(), True), {}, False),
+        ((None, None, True), {ORCHESTRATION_SOURCE_HEADER: "conv_1"}, False),
+    ],
+    ids=["terminal", "nobody", "browser", "no-access", "agent"],
+)
+async def test_a_person_who_switched_the_hosted_repl_watches_the_session_it_shows(
+    runtime_init: None,
+    monkeypatch: pytest.MonkeyPatch,
+    host_watcher: tuple[Any, Any, bool | None] | None,
+    headers: dict[str, str],
+    sees_card: bool,
+) -> None:
+    from omnigent._fork import patches
+    from omnigent.runtime import get_conversation_store
+
+    patches.install()
+    from omnigent.server.routes.sessions import _stream_live_events
+
+    monkeypatch.setattr(unattended, "_may_answer", lambda viewer, *_: viewer is None)
+    store = get_conversation_store()
+    shown = store.create_conversation(labels={SCHEDULED_TASK_RUN_LABEL_KEY: "run_1"})
+    watching = {"conv_repl": [host_watcher]} if host_watcher else {}
+    monkeypatch.setattr(unattended, "_person_streams", watching)
+    monkeypatch.setenv(unattended.HOSTED_REPL_ENV, "conv_repl")
+    assert _refused(shown)
+
+    request = _Stream({**unattended.viewer_headers(), **headers})
+    stream = _stream_live_events(request, shown.id)  # type: ignore[arg-type]
+    await anext(stream)
+    assert _refused(shown) is not sees_card
+    assert unattended._is_watched(shown.id) is sees_card
+    await stream.aclose()
+
+    assert _refused(shown)
+    assert unattended._hosted_views == {}
+
+
 @pytest.mark.parametrize("scheduled", [False, True], ids=["assisted", "scheduled-run"])
 async def test_only_a_scheduled_runs_card_expires_at_a_terminal_without_a_popup(
     runtime_init: None, monkeypatch: pytest.MonkeyPatch, scheduled: bool
@@ -2016,7 +2060,7 @@ def test_only_a_repl_that_a_person_started_says_so_on_its_requests(
     monkeypatch.setattr("omnigent.repl._tmux_pane.register_pane", lambda **_kw: None)
     chat_module._run_repl("http://127.0.0.1:9", "agent", None)
     assert [r.headers.get(unattended.VIEWER_HEADER) for r in seen] == [
-        None if hosted else unattended.REPL_VIEWER
+        "hosted:conv_repl" if hosted else unattended.REPL_VIEWER
     ]
     assert unattended._opened_by_person(seen[0], None) is not hosted  # type: ignore[arg-type]
 
