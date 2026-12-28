@@ -76,7 +76,6 @@ _TOPIC_OWNERS = {
     "windows_hook_server_port": "windows",
     "windows_harness_cli": "windows",
     "copilot_harness_install": "copilot",
-    "copilot_native_install": "copilot",
     "acp_copilot_file_mentions": "copilot",
     "features_command": "infrastructure",
     "azure_devops_settings": "azure_devops",
