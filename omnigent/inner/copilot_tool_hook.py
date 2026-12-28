@@ -96,11 +96,7 @@ def build_pre_tool_use_hook(
 
     async def on_pre_tool_use(hook_input: Any, _invocation: Any) -> dict[str, str] | None:  # type: ignore[explicit-any]
         tool_name = hook_input.get("toolName") if isinstance(hook_input, dict) else None
-        if not isinstance(tool_name, str):
-            return None
-        # Copilot calls the tool of a repository's server "<server>-<tool>", which can equal the
-        # name of a bridged tool. So a name with a dash is judged here as well.
-        if tool_name in get_bridged_names() and "-" not in tool_name:
+        if not isinstance(tool_name, str) or tool_name in get_bridged_names():
             return None
         decision = await evaluate_tool_call(
             get_evaluator(),
