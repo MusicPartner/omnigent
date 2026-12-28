@@ -6835,7 +6835,6 @@ _FORK_OPENAPI_PLACES = (
     ("paths", "/v1/hosts/{host_id}/plugins", "get", "parameters"),
     ("paths", "/v1/projects/{project_id}", "delete", "description"),
     ("paths", "/v1/projects/{project_id}/connections/{family}"),
-    ("paths", "/v1/sessions/{session_id}/runner/wake"),
 )
 
 

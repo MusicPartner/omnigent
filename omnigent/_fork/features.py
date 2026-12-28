@@ -488,7 +488,6 @@ FEATURES: tuple[ForkFeature, ...] = (
             "omnigent/runner/fork_*.py",
             "omnigent/server/fork_archived_runner_stop.py",
             "omnigent/server/fork_environment_instructions.py",
-            "omnigent/server/routes/sessions/fork_routes_wake.py",
             "web/src/components/approvals/pendingApprovals.fork.test.tsx",
             "web/src/components/blocks/TerminalSession.fork.test.ts",
             "web/src/components/composer/ComposerPermissionPicker.fork.test.tsx",
