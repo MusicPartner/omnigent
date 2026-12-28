@@ -19,6 +19,9 @@ from tests.server.routes.test_managed_connections_api import (  # noqa: F401
 
 
 def _bundle(harness: str, **executor: Any) -> dict[str, Any]:
+    harness, own_login, _ = harness.partition("+own-login")
+    if own_login:
+        executor["auth"] = {"type": "api_key", "api_key": "sk-agent"}
     block = {"type": "omnigent", "config": {"harness": harness}, **executor}
     content = build_agent_bundle("agent", executor=block, include_llm=False)
     return {"bundle": ("agent.tar.gz", content, "application/gzip")}
@@ -48,6 +51,11 @@ async def _session(client: httpx.AsyncClient, project: str | None, bundle: dict[
         ),
         ("claude", True, "pi", "claude-sdk", "in the project with the new agent"),
         ("claude", True, "pi", "acp:other", "Start a session with another agent"),
+        ("claude", True, "claude-sdk", "claude-sdk+own-login", "has its own sign-in"),
+        ("claude", True, "pi", "claude-native+own-login", "has its own sign-in"),
+        ("claude", True, "copilot", "copilot-native+own-login", None),
+        ("claude", False, "claude-sdk", "claude-sdk+own-login", None),
+        ("claude", False, "claude-sdk+own-login", "claude-native+own-login", None),
         ("claude", True, "claude-sdk", "claude-native", None),
         ("claude", True, "pi", "codex", None),
         ("claude", False, "pi", "claude-sdk", None),
@@ -87,6 +95,26 @@ async def test_a_new_bundle_keeps_the_session_on_its_connection(
         assert "The agent was not replaced." in replaced.text
         assert "session was not started" not in replaced.text
         assert now == version
+
+
+async def test_a_session_of_an_agent_with_its_own_login_is_not_created(
+    app_and_service: tuple[FastAPI, ManagedConnections],  # noqa: F811
+) -> None:
+    app, _ = app_and_service
+    async with _as(app, "alice") as alice:
+        project = (await alice.post("/v1/projects", json={"name": "p"})).json()["id"]
+        made = (await alice.post("/v1/managed-connections", json=BODY)).json()["id"]
+        for enforce, status in ((False, 201), (True, 400)):
+            binding = {"source": "managed", "connection_id": made, "enforce": enforce}
+            config = {"connections": {"claude": binding}}
+            await alice.patch(f"/v1/projects/{project}", json={"config": config})
+            created = await alice.post(
+                "/v1/sessions",
+                data={"metadata": json.dumps({"project_id": project})},
+                files=_bundle("claude-sdk+own-login"),
+            )
+            assert created.status_code == status, created.text
+    assert "own sign-in (executor.auth). Remove that from the agent" in created.text
 
 
 async def test_an_identical_bundle_is_taken_after_the_project_started_to_enforce(

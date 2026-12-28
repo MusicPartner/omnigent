@@ -62,6 +62,7 @@ from omnigent.project_connections import (
     MANAGED_CONNECTION_LABEL_KEY,
     PROJECT_CONNECTION_LABEL_KEY,
     ProjectConnectionError,
+    agent_login_refused,
     agent_without_connection,
     ambient_credentials_to_strip,
     harness_family,
@@ -419,13 +420,12 @@ def _refuse_own_login(request: LaunchRequest, routed: str | None) -> None:
         )
     stamped = (request.labels or {}).get(ENFORCED_FAMILIES_LABEL_KEY, "").split(",")
     enforced = [family for family in FAMILIES if family in stamped]
-    if not enforced or getattr(executor, "auth", None) is not None:
-        return
     family = harness_family(harness)
     # As at creation: an ACP agent without a connection of its own could run any model.
     if family is not None and family in enforced:
-        raise without_enforced_connection(family)
-    if family is None and request.harness == "acp":
+        own_login = getattr(executor, "auth", None) is not None
+        raise (agent_login_refused if own_login else without_enforced_connection)(family)
+    if enforced and family is None and request.harness == "acp":
         raise agent_without_connection(enforced)
 
 
