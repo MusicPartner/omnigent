@@ -1587,6 +1587,14 @@ def test_a_git_alias_on_the_command_line_asks(tool: str, command: str) -> None:
         ),
         ("Bash", "GIT_CONFIG_PARAMETERS=\"'a.b=c' 'alias.p=push'\" git p -f origin main"),
         ("Bash", "if ! git -c alias.p=push p -f origin main; then echo x; fi"),
+        ("Bash", "G=git; $G -c alias.p=push p -f origin main"),
+        ("Bash", "A=alias.p=push; git -c $A p -f origin main"),
+        ("Bash", 'A=alias.p=push; git -c "$A" p -f origin main'),
+        ("Bash", 'O="-c alias.p=push"; git $O p -f origin main'),
+        ("Bash", "env -S 'git -c alias.p=push p -f origin main'"),
+        ("Bash", "GIT_CONFIG_KEY_0=alias.p env -S 'A=b git p -f origin main'"),
+        ("Bash", "env.exe git -c alias.p=push p -f origin main"),
+        ("Bash", "/usr/bin/env.exe git -c alias.p=push p -f origin main"),
         ("PowerShell", "& git -c alias.p=push p -f origin main"),
         ("PowerShell", "$x = git -c alias.p=push p -f origin main"),
         ("PowerShell", "$a = @('-c','alias.p=push'); git @a p -f origin main"),
@@ -1622,13 +1630,24 @@ def test_a_git_alias_does_not_soften_a_refusal(tool: str) -> None:
         'git log --grep "-c alias.p=push"',
         'git commit -m "x\ngit -c alias.p=push p"',
         "rg -c alias. README.md",
+        "git -c user.name=alias.x log -1",
+        "git config alias.x status",
+        "git switch -c alias.branch",
+        "env git -c color.ui=never log -1",
     ],
 )
 def test_a_git_command_that_defines_no_alias_is_allowed(tool: str, command: str) -> None:
     assert set(_five_decisions(command, tool).values()) == {"ALLOW"}
 
 
-@pytest.mark.parametrize("command", ["cat > notes.md", "git commit -F -"])
-def test_a_git_alias_in_the_text_of_a_here_document_is_allowed(command: str) -> None:
-    text = f"{command} <<'EOF'\nfix\n\ngit -c alias.p=push p -f\nEOF"
-    assert set(_five_decisions(text, "Bash").values()) == {"ALLOW"}
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cat > notes.md <<'EOF'\nfix\n\ngit -c alias.p=push p -f\nEOF",
+        "git commit -F - <<'EOF'\nfix\n\ngit -c alias.p=push p -f\nEOF",
+        "A=color.ui=never; git -c $A log -1",
+        "A=alias.p=push; echo git -c $A p",
+    ],
+)
+def test_bash_text_that_only_names_a_git_alias_is_allowed(command: str) -> None:
+    assert set(_five_decisions(command, "Bash").values()) == {"ALLOW"}

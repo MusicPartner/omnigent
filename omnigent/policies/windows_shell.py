@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import contextlib
 import functools
 import re
 import shlex
@@ -466,6 +467,9 @@ def _read_command(
         _map_statement(tokens, analysis, depth, emit_all, literals=literals)
         if tokens.piped:
             _check_piped_shell(tokens, analysis, before)
+    for line in dict.fromkeys(analysis.commands):  # with variables and ``@name`` filled in
+        with contextlib.suppress(ValueError):
+            _check_git_alias(shlex.split(line), analysis)
     return tuple(analysis.commands), tuple(analysis.unanalysable), tuple(analysis.disk_destruction)
 
 
@@ -1420,6 +1424,9 @@ def _check_git_alias(tokens: list[str], analysis: ShellAnalysis) -> None:
     from omnigent.policies.builtins import _shell, github
 
     command = _shell.real_invocation_tokens(tokens)
+    if command and (split_argv := _env_split_argv(command)):
+        tokens = [*tokens[: len(tokens) - len(command)], *split_argv]
+        command = _shell.real_invocation_tokens(tokens)
     if not command or _command_name(command[0]) != "git":
         return
     found = any(map(_ALIAS_ASSIGNMENT.match, tokens[: len(tokens) - len(command)]))
@@ -1495,7 +1502,6 @@ def _map_statement(
     has_path_head = re.search(r"[\\/]", tokens[0]) is not None
     if literals is not None and name in _ARGUMENT_GATED:
         arguments = _expand_arguments(name, arguments, literals, analysis)
-        _check_git_alias([name, *arguments], analysis)  # in ``@name`` or behind ``$x =``
     if powershell and name in _ALIAS_VERBS and (alias_of := _alias_target(arguments)):
         if "$" in alias_of:
             analysis.unanalysable.append(f"{name} names a command that cannot be checked")
