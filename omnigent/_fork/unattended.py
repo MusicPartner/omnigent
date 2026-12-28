@@ -732,6 +732,9 @@ register(
 # How long the card of an automatic session stays once the last person closed the session.
 UNWATCHED_CARD_SECONDS = 300
 _WATCH_INTERVAL_SECONDS = 5
+# Seconds before each "no" to an MCP server's form. A runner ignores one it does not wait for; it
+# waits only with the reply to its request, which times out after 30 seconds.
+_FORM_ANSWER_DELAYS = (0.5, 2, 5, 10, 15)
 # Set when an automatic session's question became a card only because a person was watching.
 _shown_to_watcher: contextvars.ContextVar[bool] = contextvars.ContextVar(
     "unattended_shown_to_watcher", default=False
@@ -1097,8 +1100,8 @@ async def refuse_unwatched_question(
     For an agent's own permission or question and an MCP server's form. ``True`` keeps the card
     off the stream. A shown card gets the same "no" once nobody watched it for the usual limit.
 
-    :param registers_later: The asker starts waiting only after it has this request's reply, so
-        the answer is sent a moment later.
+    :param registers_later: The asker is a runner that starts waiting only after it has this
+        request's reply, so the answer is sent a few times.
     """
     import asyncio
 
@@ -1115,13 +1118,13 @@ async def refuse_unwatched_question(
 
     async def answer() -> None:
         from omnigent.server.routes._sessions.common import get_server_runner_router
+        from omnigent.server.routes._sessions.helpers import _forward_approval_to_runner
         from omnigent.server.routes._sessions.orchestration import _resolve_elicitation
 
-        if watched:
-            if not await _until_unwatched(session_id, _card_is_open(session_id, elicitation_id)):
-                return
-        elif registers_later:
-            await asyncio.sleep(_WATCH_INTERVAL_SECONDS)
+        if watched and not await _until_unwatched(
+            session_id, _card_is_open(session_id, elicitation_id)
+        ):
+            return
         _publish_refused_question(session_id, event.get("params") or {}, mode)
         # "cancel", not "decline": a declined card also interrupts the turn.
         verdict = {
@@ -1130,7 +1133,12 @@ async def refuse_unwatched_question(
             "content": {"unattended_rejection": _NOBODY_WATCHES},
         }
         router = get_server_runner_router()
-        await _resolve_elicitation(session_id, verdict, router, conversation_store)
+        if watched or not registers_later:
+            await _resolve_elicitation(session_id, verdict, router, conversation_store)
+            return
+        for delay in _FORM_ANSWER_DELAYS:
+            await asyncio.sleep(delay)
+            await _forward_approval_to_runner(session_id, verdict, router)
 
     task = asyncio.create_task(answer())
     _card_watchers.add(task)

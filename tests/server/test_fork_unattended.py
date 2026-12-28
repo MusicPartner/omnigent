@@ -808,7 +808,6 @@ async def _own_question(
     flag: bool = True,
     watched: bool = False,
     run: bool = True,
-    **kwargs: bool,
 ) -> tuple[bool, Mock, AsyncMock]:
     """Settle an agent's own card of a session; return the answer, the stream and the verdict."""
     from omnigent.server import feature_flags
@@ -816,7 +815,6 @@ async def _own_question(
     flags = resolve_feature_flags({"OMNIGENT_FEATURES": "unattended_sessions" if flag else ""})
     monkeypatch.setattr(feature_flags, "_serving_feature_flags", lambda: flags)
     monkeypatch.setattr(unattended, "_person_streams", {"conv_1": [PERSON]} if watched else {})
-    monkeypatch.setattr(unattended, "_WATCH_INTERVAL_SECONDS", 0)
     stream, resolve = Mock(), AsyncMock()
     monkeypatch.setattr(helpers, "session_stream", stream)
     monkeypatch.setattr(orchestration, "_resolve_elicitation", resolve)
@@ -827,16 +825,15 @@ async def _own_question(
         lambda: Mock(get_conversation=Mock(return_value=None)),
     )
     store = Mock(get_conversation=Mock(return_value=session))
-    refused = await unattended.refuse_unwatched_question("conv_1", _CARD, store, **kwargs)
+    refused = await unattended.refuse_unwatched_question("conv_1", _CARD, store)
     await asyncio.gather(*unattended._card_watchers)
     return refused, stream, resolve
 
 
-@pytest.mark.parametrize("registers_later", [False, True], ids=["agent", "mcp-server"])
 async def test_an_agents_own_question_is_answered_no_in_an_unwatched_run(
-    monkeypatch: pytest.MonkeyPatch, registers_later: bool
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    refused, stream, resolve = await _own_question(monkeypatch, registers_later=registers_later)
+    refused, stream, resolve = await _own_question(monkeypatch)
 
     assert refused
     denied = stream.publish.call_args.args[1]
@@ -904,11 +901,15 @@ async def test_an_acp_agent_is_told_why_the_server_answered(
     assert "_meta" not in AcpExecutor._permission_outcome(params, allow=False)
 
 
-async def test_an_mcp_servers_form_in_an_unwatched_run_shows_no_card(
+@pytest.mark.parametrize("late", [0, 0.15], ids=["at-once", "slow-runner"])
+async def test_an_mcp_servers_form_in_an_unwatched_run_is_answered_no_without_a_card(
     policy_client: httpx.AsyncClient,
     policy_app: FastAPI,
     monkeypatch: pytest.MonkeyPatch,
+    late: float,
 ) -> None:
+    """The runner waits for the answer only once it has read the server's reply."""
+    from omnigent.runner import pending_approvals
     from omnigent.runtime import get_conversation_store, pending_elicitations
     from omnigent.server import feature_flags
 
@@ -917,9 +918,16 @@ async def test_an_mcp_servers_form_in_an_unwatched_run_shows_no_card(
     policy_app.state.feature_flags = flags
     monkeypatch.setattr(feature_flags, "_serving_feature_flags", lambda: flags)
     monkeypatch.setattr(unattended, "_person_streams", {})
-    monkeypatch.setattr(unattended, "_WATCH_INTERVAL_SECONDS", 0)
-    resolve = AsyncMock()
-    monkeypatch.setattr(orchestration, "_resolve_elicitation", resolve)
+    monkeypatch.setattr(unattended, "_FORM_ANSWER_DELAYS", (0.01, 0.05, 0.1, 0.5, 1))
+    refusals = Mock(wraps=unattended._publish_refused_question)
+    monkeypatch.setattr(unattended, "_publish_refused_question", refusals)
+    sent: list[dict[str, Any]] = []
+
+    async def to_runner(_session_id: str, data: dict[str, Any], _router: object) -> None:
+        sent.append(data)
+        pending_approvals.resolve(data["elicitation_id"], data["action"] == "accept")
+
+    monkeypatch.setattr(helpers, "_forward_approval_to_runner", to_runner)
     agent = await create_test_agent(client)
     created = await client.post("/v1/sessions", json={"agent_id": agent["id"]})
     session_id = created.raise_for_status().json()["id"]
@@ -929,12 +937,20 @@ async def test_an_mcp_servers_form_in_an_unwatched_run_shows_no_card(
         f"/v1/sessions/{session_id}/events",
         json={"type": "mcp_elicitation", "data": {"message": "Which one?"}},
     )
-    await asyncio.gather(*unattended._card_watchers)
-
     elicitation_id = response.raise_for_status().json()["elicitation_id"]
     assert pending_elicitations.lookup(elicitation_id, conversation_id=session_id) is None
-    assert resolve.await_args.args[1]["elicitation_id"] == elicitation_id
-    assert resolve.await_args.args[1]["action"] == "cancel"
+    await asyncio.sleep(late)
+    async with asyncio.timeout(5):  # the wait's own limit is a day
+        verdict = await pending_approvals.wait_for_user_verdict(
+            elicitation_id=elicitation_id, conversation_id=session_id, publish_event=Mock()
+        )
+    await asyncio.gather(*unattended._card_watchers)
+
+    assert not verdict.approved
+    assert {(each["elicitation_id"], each["action"]) for each in sent} == {
+        (elicitation_id, "cancel")
+    }
+    assert refusals.call_count == 1
 
 
 def _refused(session: Conversation) -> bool:
