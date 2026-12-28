@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import functools
 import os
+import subprocess
 import sys
+import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from omnigent._platform import IS_WINDOWS
 
@@ -36,6 +39,42 @@ def mux_program() -> str:
     Every argv that drives a terminal multiplexer starts with this, never a literal.
     """
     return terminal_mux_program(windows=_HOST_MUX_IS_WINDOWS)
+
+
+# Waits before each further try. Windows gives every try the next local port.
+MUX_CONNECT_WAITS_S = (0.1, 0.2, 0.4, 0.8)
+
+
+def mux_not_reached(error: Any) -> bool:
+    """Whether psmux failed because Windows had no local port for its connection.
+
+    A psmux command connects to its server before it sends anything, and commands joined by
+    ``;`` for one session share that connection. So nothing was typed, and any command can be
+    repeated. The port was used for the same server moments ago (10048), or none is left (10055).
+
+    :param error: What psmux wrote to its error output, as text or bytes.
+    """
+    text = error.decode(errors="replace") if isinstance(error, bytes) else str(error)
+    return "(os error 10048)" in text or "(os error 10055)" in text
+
+
+def run_reaching_mux(run: Callable[[], Any]) -> Any:
+    """Call *run*, a ``subprocess.run`` of a multiplexer command, until it reached the server.
+
+    :param run: Starts the command; it must capture the error output to be repeated.
+    :returns: The last result, which may still be the failed connection.
+    """
+    for wait in MUX_CONNECT_WAITS_S:
+        try:
+            done = run()
+        except subprocess.CalledProcessError as exc:
+            if not mux_not_reached(exc.stderr):
+                raise
+        else:
+            if done.returncode == 0 or not mux_not_reached(done.stderr):
+                return done
+        time.sleep(wait)
+    return run()
 
 
 def wrap_program_status(instance: TerminalInstance, command: list[str]) -> list[str]:

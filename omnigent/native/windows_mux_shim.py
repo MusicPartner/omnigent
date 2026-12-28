@@ -12,7 +12,7 @@ import functools
 from collections.abc import Callable
 from typing import Any
 
-from omnigent.native.mux import terminal_mux_program
+from omnigent.native.mux import run_reaching_mux, terminal_mux_program
 
 # A psmux client that inherits this from a pane exits at once, without a message.
 _NESTED_SESSION_ENV = "PSMUX_SESSION"
@@ -186,7 +186,9 @@ def proxy_subprocess(real_subprocess: Any, flag: Callable[[], bool]) -> Any:
         if args and isinstance(args[0], list | tuple) and args[0]:
             call_args = ([_mux_name(args[0][0], flag), *args[0][1:]], *args[1:])
         real_run: Callable[..., Any] = subprocess.run
-        return real_run(*call_args, **kwargs)
+        if not flag():
+            return real_run(*call_args, **kwargs)
+        return run_reaching_mux(lambda: real_run(*call_args, **kwargs))
 
     return _ModuleProxy(real_subprocess, {"run": run})
 
