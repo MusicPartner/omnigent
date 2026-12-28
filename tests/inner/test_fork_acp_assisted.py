@@ -6,7 +6,7 @@ import sys
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import ANY, AsyncMock
 
 import pytest
 
@@ -19,6 +19,7 @@ from omnigent.inner import copilot_cli_modes as cli_modes
 from omnigent.inner.acp_executor import AcpAgentConfig, AcpExecutor
 from omnigent.inner.copilot_hook_switch import HOOK_NOT_RUN
 from omnigent.inner.executor import ExecutorError
+from omnigent.runtime.tool_events import APPROVAL_MARK
 
 patches.install()
 
@@ -74,8 +75,9 @@ async def test_assisted_forces_hook_before_review(
     hook.drop_plugin(ex)
     payload = {"toolName": "edit", "toolArgs": '{"path":"sample.txt"}'}
     assert await gate.decide(payload) is None
+    arguments = {"path": "sample.txt", "kind": "write"}
     evaluate.assert_awaited_once_with(
-        "PHASE_TOOL_CALL", {"name": "write", "arguments": {"path": "sample.txt", "kind": "write"}}
+        "PHASE_TOOL_CALL", {"name": "write", "arguments": arguments, APPROVAL_MARK: ANY}
     )
     evaluate.return_value = SimpleNamespace(action="POLICY_ACTION_DENY", reason="policy feedback")
     assert await gate.decide(payload) == {
@@ -255,7 +257,7 @@ def test_hook_is_mandatory_in_every_mode_but_manual(
 @pytest.mark.parametrize(
     "action,approved,decision",
     [
-        ("POLICY_ACTION_ASK", True, None),
+        ("POLICY_ACTION_ASK", True, "allow"),
         ("POLICY_ACTION_ASK", False, "deny"),
         ("POLICY_ACTION_DENY", True, "deny"),
     ],
@@ -296,7 +298,7 @@ async def test_parallel_allow_all_cards_are_answered_independently() -> None:
     outputs = await asyncio.gather(
         *(gate.decide({"toolName": "bash", "toolArgs": {"command": c}}) for c in answers)
     )
-    assert [(o or {}).get("permissionDecision") for o in outputs] == [None, "deny"]
+    assert [(o or {}).get("permissionDecision") for o in outputs] == ["allow", "deny"]
 
 
 FAKE_COPILOT = r"""

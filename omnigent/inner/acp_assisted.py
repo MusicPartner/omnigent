@@ -23,6 +23,7 @@ from omnigent.inner.acp_copilot_policy_hook import (
     note_prompt_hook,
 )
 from omnigent.inner.codex_sdk_policy_hook import CodexPolicyGate
+from omnigent.runtime.tool_events import PolicyCard
 
 if TYPE_CHECKING:
     from omnigent.inner.acp_executor import AcpExecutor
@@ -101,7 +102,7 @@ class AssistedGate(CodexPolicyGate):
 
     async def _decide(self, payload: object) -> dict[str, object] | None:
         from omnigent.inner.copilot_own_tools import own_tool
-        from omnigent.inner.copilot_tool_hook import hook_policy_input
+        from omnigent.inner.copilot_tool_hook import NEVER_ASKED, hook_policy_input
 
         denied: dict[str, object] = {
             "permissionDecision": "deny",
@@ -121,14 +122,23 @@ class AssistedGate(CodexPolicyGate):
             evaluator = getattr(self._owner, "_policy_evaluator", None)
             if evaluator is None:
                 return denied
-            verdict = await evaluator("PHASE_TOOL_CALL", {"name": name, "arguments": arguments})
+            card = PolicyCard(evaluator)
+            verdict = await card("PHASE_TOOL_CALL", {"name": name, "arguments": arguments})
         except Exception:  # noqa: BLE001
             return denied
         action = getattr(verdict, "action", None)
+        accepted = card.accepted
         if action == "POLICY_ACTION_ASK":
             # A person decides when one is attached; with no reviewer the ask is denied.
-            if await _review(getattr(self._owner, "_elicitation_handler", None), name, arguments):
-                return None
+            reviewer = getattr(self._owner, "_elicitation_handler", None)
+            accepted = await _review(reviewer, name, arguments)
+        if accepted:
+            # No permission request follows an allow, so the hook is looked at again here.
+            if await lost_hook(self._owner):
+                return denied
+            # The yes was to this call, so Copilot need not ask about it too. The plan and the
+            # question that these tools show are still the person's to answer.
+            return None if tool in NEVER_ASKED else {"permissionDecision": "allow"}
         if action in ("POLICY_ACTION_ALLOW", "POLICY_ACTION_UNSPECIFIED"):
             # An explicit hook allow would bypass the CLI's own safety judge.
             return None

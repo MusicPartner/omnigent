@@ -71,6 +71,7 @@ from omnigent.inner.copilot_hook_switch import (
     repository_hooks_may_answer,
 )
 from omnigent.inner.copilot_own_tools import note_spawn_env, own_tool
+from omnigent.inner.copilot_tool_hook import NEVER_ASKED
 from omnigent.inner.datamodel import OSEnvSandboxSpec, OSEnvSpec
 from omnigent.inner.executor import (
     ExecutorError,
@@ -546,6 +547,23 @@ def _copilot_call(
     executor: Any, params: _Params, *, titled_by_hook: bool = False
 ) -> ToolCallEvent | None:
     """The call a Copilot CLI request is about, or ``None`` to refuse it.
+
+    An accepted policy card answers the request too when both ask the same: whether this
+    one call may run. A plan's end, or a call that policies see without its name, does not.
+    """
+    event = _named_call(executor, params, titled_by_hook)
+    kinds = [o.get("kind") for o in params.get("options") or [] if isinstance(o, dict)]
+    return event and replace(
+        event,
+        one_card=kinds.count("allow_once") == 1
+        and event.vendor_name not in NEVER_ASKED
+        and event.vendor_kind != "switch_mode"
+        and (not event.managed_approval or event.vendor_kind in ("fetch", "search")),
+    )
+
+
+def _named_call(executor: Any, params: _Params, titled_by_hook: bool) -> ToolCallEvent | None:
+    """The call of the request by its name, or ``None``.
 
     The executor names shell, edit and file-read calls. The CLI asks about other tools too
     (search, fetch, MCP), which the protocol does not name: the hook's title does. Without it
