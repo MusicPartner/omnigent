@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import functools
 import json
+import logging
 import os
 import shlex
 import shutil
@@ -14,16 +15,22 @@ from pathlib import Path
 from typing import Any
 
 from omnigent._platform import IS_WINDOWS, resolve_cli_binary
+from omnigent.inner.claude_windows import package_of_shim, prefer_native_claude_exe
 from omnigent.inner.codex_windows_env import codex_hook_command_line
 from omnigent.inner.windows_powershell import prepare_native_powershell_env
 from omnigent.native import shell as native_shell
 
+_logger = logging.getLogger(__name__)
 
-def prefer_native_codex_exe(resolved: str) -> str:
-    """Resolve an npm ``.cmd``/``.bat`` codex shim to the native binary, if found.
+
+def prefer_native_codex_exe(resolved: str, *, on_path: bool = True) -> str | None:
+    """Resolve an npm or pnpm ``.cmd``/``.bat`` codex shim to the native binary.
 
     :param resolved: Path returned by :func:`resolve_cli_binary` for ``"codex"``.
-    :returns: A native ``codex.exe`` path when one can be found, else ``resolved``.
+    :param on_path: Whether a ``codex.exe`` on ``PATH`` may stand in when the shim has
+        none below it; ``False`` for a configured path, which names one installation.
+    :returns: A native ``codex.exe`` path, or ``None`` for a shim without one: Windows runs a
+        batch file through ``cmd.exe``, where a quote and ``&`` in an argument run a command.
     """
     path = Path(resolved)
     if path.suffix.lower() not in {".cmd", ".bat"}:
@@ -32,17 +39,90 @@ def prefer_native_codex_exe(resolved: str) -> str:
     # Passing TOML/JSON-valued ``-c`` arguments through an npm batch shim lets
     # cmd.exe split their embedded spaces. The npm package ships the real Rust
     # binary below the shim; invoke it directly so argv reaches Codex unchanged.
-    package_root = path.parent / "node_modules" / "@openai" / "codex"
+    package_root = package_of_shim(path, "@openai/codex")
     try:
-        native_candidates = sorted(package_root.glob("**/vendor/**/codex.exe"))
+        native_candidates = [
+            *sorted(package_root.glob("**/vendor/**/codex.exe")),
+            # pnpm links the package to a folder that also holds the one with the binary.
+            *package_root.resolve().parent.glob("codex-win32-*/vendor/**/codex.exe"),
+        ]
     except OSError:
         native_candidates = []
     for candidate in native_candidates:
         if candidate.is_file():
             return str(candidate)
 
-    native_on_path = resolve_cli_binary("codex.exe")
-    return native_on_path or resolved
+    native_on_path = resolve_cli_binary("codex.exe") if on_path else None
+    if native_on_path is None:
+        _logger.warning(lone_batch_file(resolved))
+    return native_on_path
+
+
+def lone_batch_file(resolved: str) -> str:
+    # The chat keeps the first 256 characters, so the remedy comes first.
+    return (
+        "Codex was not started. Install it again (npm install -g @openai/codex@latest) or set "
+        "OMNIGENT_CODEX_PATH to a codex.exe, then start the session again. "
+        f"{resolved} is only a batch file, and Windows could run parts of its arguments as "
+        "commands."
+    )
+
+
+def refused_codex() -> str | None:
+    """What to tell the person when the only Codex here is a batch file."""
+    if not IS_WINDOWS:
+        return None
+    resolved = resolve_cli_binary("codex", env_var="OMNIGENT_CODEX_PATH")
+    if resolved is None or prefer_native_codex_exe(resolved) is not None:
+        return None
+    return lone_batch_file(resolved)
+
+
+def wrap_build_server(original: Callable[..., Any]) -> Callable[..., Any]:
+    """Say why a Codex terminal does not start when the only Codex is a batch file."""
+
+    @functools.wraps(original)
+    def build_codex_native_server(*args: Any, **kwargs: Any) -> Any:
+        try:
+            return original(*args, **kwargs)
+        except ImportError as exc:
+            from omnigent.errors import ErrorCode, OmnigentError
+
+            if (message := refused_codex()) is None:
+                raise
+            raise OmnigentError(message, code=ErrorCode.HARNESS_NOT_CONFIGURED) from exc
+
+    return build_codex_native_server
+
+
+def wrap_cli_missing_message(original: Callable[[Any], str]) -> Callable[[Any], str]:
+    """The same reason for a Codex SDK session."""
+
+    @functools.wraps(original)
+    def _cli_missing_message(self: Any) -> str:
+        return refused_codex() or original(self)
+
+    return _cli_missing_message
+
+
+def wrap_harness_cli_binary(original: Callable[[str], str | None]) -> Callable[[str], str | None]:
+    """Report Codex or Claude as missing when all there is of it is a batch file."""
+
+    @functools.wraps(original)
+    def harness_cli_binary(key: str) -> str | None:
+        from omnigent.onboarding.provider_config import ANTHROPIC_FAMILY, OPENAI_FAMILY
+
+        resolved = original(key)
+        if not IS_WINDOWS or resolved is None:
+            return resolved
+        if key == OPENAI_FAMILY:
+            return prefer_native_codex_exe(resolved)
+        if key == ANTHROPIC_FAMILY:
+            native = prefer_native_claude_exe(resolved)
+            return None if Path(native).suffix.lower() in {".cmd", ".bat"} else native
+        return resolved
+
+    return harness_cli_binary
 
 
 CODEX_WINDOWS_SANDBOX_ENV_VAR = "OMNIGENT_CODEX_WINDOWS_SANDBOX"

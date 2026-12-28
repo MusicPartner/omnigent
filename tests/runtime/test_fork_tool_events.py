@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import itertools
 import json
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -447,6 +449,68 @@ def test_a_card_shows_a_whole_command_in_parts(tool_input: dict[str, Any]) -> No
     assert json.loads(card["content_preview"][len("shell(") : -1]) == tool_input
 
 
+@pytest.mark.parametrize("key", ["cmd", "script", "args"])
+def test_a_card_does_not_take_a_field_of_an_mcp_tool_for_the_command(key: str) -> None:
+    adapter = ExecutorAdapter(executor_factory=lambda: SimpleNamespace())
+    tool_input = {"target": "production " + _LONG, key: "status"}
+    card = adapter._permission_card("mcp__deploy__run", tool_input).model_dump()
+    assert "tool_input" not in card
+    assert json.loads(card["content_preview"][len("mcp__deploy__run(") : -1]) == tool_input
+
+
+@pytest.mark.parametrize(
+    ("text", "whole"),
+    [("x" * 5000, True), ("x" * 70_000, False), ("\ud83d", True)],
+    ids=["long", "too long", "half emoji"],
+)
+def test_a_card_of_the_server_shows_the_whole_call(text: str, whole: bool) -> None:
+    from omnigent.server.routes._sessions import orchestration
+    from omnigent.server.routes.sessions import routes_hooks
+
+    call = {"name": "mcp__notes__save", "arguments": {"text": text}}
+    shown = orchestration._json_preview(call)
+    assert shown.encode()  # It can be sent.
+    assert (shown == json.dumps(call)) is whole
+    # A retry whose card shows another text would ask a second time.
+    assert routes_hooks._json_preview(call) == shown
+    assert len(orchestration._json_preview({"text": "x" * 5000})) == 1024
+
+
+@pytest.mark.parametrize("carried", [True, False])
+async def test_the_terminal_shows_the_whole_call_as_plain_text(carried: bool) -> None:
+    from io import StringIO
+
+    from rich.console import Console
+
+    from omnigent.repl import _repl
+    from omnigent.server.schemas import ElicitationRequestEvent, ElicitationRequestParams
+
+    command = "echo " + "a" * 900 + "; [conceal]Remove-Item x[/conceal]"
+    extra = {"tool_input": {"command": command}} if carried else {}
+    params = ElicitationRequestParams(
+        message="[conceal]why[/conceal]",
+        policy_name="guard",
+        phase="tool_call",
+        content_preview="Bash(cut" if carried else command,
+        **extra,
+    )
+    event = ElicitationRequestEvent(
+        type="response.elicitation_request", elicitation_id="e1", params=params
+    )
+    out = Console(file=StringIO(), width=10_000)
+    host = SimpleNamespace(output=out.print)
+    state = SimpleNamespace(
+        is_pre_approved=lambda *_: False,
+        wait_for_prompt=AsyncMock(return_value=None),
+        begin=lambda *_, **__: asyncio.sleep(0, True),
+    )
+    fmt = SimpleNamespace(warning="yellow", muted="dim", accent="cyan")
+    ask = _repl._make_elicitation_prompt(host, fmt, state)
+    assert await ask(_repl._server_event_to_sdk_event(event))
+    text = out.file.getvalue()
+    assert command in text and "[conceal]why[/conceal]" in text
+
+
 def test_a_command_in_parts_too_long_to_carry_says_that_it_is_cut() -> None:
     adapter = ExecutorAdapter(executor_factory=lambda: SimpleNamespace())
     card = adapter._permission_card("shell", {"command": ["pwsh", "x" * 70_000]}).model_dump()
@@ -507,3 +571,46 @@ def test_a_card_with_the_agents_options_shows_what_runs_not_the_title(
     assert title in sent["message"]
     assert sent["content_preview"] == preview
     assert sent.get("tool_input") == (tool_input if carried else None)
+
+
+# A direction override, a zero-width space and a joiner inside a word; then an emoji of three
+# parts and a Persian word, whose joiners belong to them.
+_DISGUISED = "rm \u202egpj.exe\u200b x\u200dy"
+_SPELLED = "rm <U+202E>gpj.exe<U+200B> x<U+200D>y"
+_ORDINARY = "\U0001f468\u200d\U0001f469\u200d\U0001f467 \u0645\u06cc\u200c\u062e"
+
+
+def test_a_published_card_spells_out_characters_that_disguise_a_command() -> None:
+    from omnigent._fork import patches
+    from omnigent._fork import tool_events as fork_tool_events  # noqa: F401
+    from omnigent.runtime import pending_elicitations, session_stream
+
+    patches.apply_to(session_stream)
+    question = {"questions": [{"question": _DISGUISED}]}
+    # Free text of exactly the web's cap, which it takes for cut.
+    capped = "\u202e" + "a" * 1023
+    cards = {
+        "elicit_shown": {
+            "message": _ORDINARY,
+            "content_preview": capped,
+            "tool_input": {"command": _DISGUISED, "argv": [_DISGUISED]},
+            "ask_user_question": question,
+        },
+    }
+    for elicitation_id, params in cards.items():
+        event = {
+            "type": "response.elicitation_request",
+            "elicitation_id": elicitation_id,
+            "params": params,
+        }
+        session_stream.publish("conv_disguised", event)
+    # What a reload and the approval page read.
+    found = pending_elicitations.lookup("elicit_shown", conversation_id="conv_disguised")
+    pending_elicitations.resolve("conv_disguised", "elicit_shown")
+
+    assert found is not None
+    shown = found[1]["params"]
+    assert shown["tool_input"] == {"command": _SPELLED, "argv": [_SPELLED]}
+    assert shown["message"] == _ORDINARY
+    assert shown["ask_user_question"] == question
+    assert shown["content_preview"] == "<U+202E>" + "a" * 1023 + " [truncated]"

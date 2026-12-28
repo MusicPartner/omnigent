@@ -1,12 +1,15 @@
 """Register the harnesses' tool vocabularies for :mod:`omnigent.runtime.tool_events`.
 
-Also lets an approval card carry the whole command it asks about.
+Also lets an approval card carry the whole call it asks about, and shows the characters in
+it that would make a person read something else than what runs.
 """
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import json
+import re
 from collections.abc import Callable
 from typing import Any
 
@@ -45,7 +48,10 @@ def _whole_command_card(original: Callable[..., Any], _module: Any) -> Callable[
             card = card.model_copy(update={"policy_name": "copilot_sdk_permission"})
         # Codex may send a freeform tool's text instead of an object.
         fields = tool_input if isinstance(tool_input, dict) else {}
-        named = next((key for key in _COMMAND_KEYS if isinstance(fields.get(key), str)), None)
+        # What such a field of an MCP tool means is the server's to say.
+        of_mcp = tool_name.startswith("mcp__")
+        texts = (key for key in _COMMAND_KEYS if isinstance(fields.get(key), str))
+        named = None if of_mcp else next(texts, None)
         if named and "command" not in fields:
             # The web shows a command only under this name.
             tool_input = fields = {
@@ -55,7 +61,9 @@ def _whole_command_card(original: Callable[..., Any], _module: Any) -> Callable[
         command = fields.get("command")
         has_command = isinstance(command, str)
         # A command in parts has no one text to show, so its preview is whole instead.
-        in_parts = any(isinstance(fields.get(key), list) for key in ("command", *_COMMAND_KEYS))
+        in_parts = of_mcp or any(
+            isinstance(fields.get(key), list) for key in ("command", *_COMMAND_KEYS)
+        )
         shown = _MAX_WHOLE_CALL_CHARS if in_parts and not has_command else _PREVIEW_CHARS
         try:
             # The command goes first, so that a cut preview still shows it.
@@ -81,6 +89,89 @@ def _whole_command_card(original: Callable[..., Any], _module: Any) -> Callable[
 
     return _permission_card
 
+
+def _whole_call_in_question(original: Callable[..., Any], _module: Any) -> Callable[..., Any]:
+    """Show the whole call on a card that the server raises itself, not just its start."""
+
+    @functools.wraps(original)
+    def preview(value: Any) -> str:
+        with contextlib.suppress(TypeError, ValueError, RecursionError):
+            if isinstance(value, dict) and value.keys() >= {"name", "arguments"}:
+                whole = json.dumps(value, ensure_ascii=False)[:_MAX_WHOLE_CALL_CHARS]
+                return whole.encode(errors="backslashreplace").decode()
+        return original(value)
+
+    return preview
+
+
+# A retry joins the card of its first attempt only when both show the same text.
+for _module_name in (
+    "omnigent.server.routes._sessions.orchestration",
+    "omnigent.server.routes.sessions.routes_hooks",
+):
+    register(
+        Patch(
+            _module_name,
+            "_json_preview",
+            _whole_call_in_question,
+            "b0442c33f1341006",
+            "a card of the server shows the whole call that the person decides on",
+        )
+    )
+
+
+# Direction controls and invisible characters. Emoji and several scripts need the two joiners
+# between their own letters, so those count only next to plain text.
+_DISGUISING = re.compile(
+    r"[\u00ad\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff"
+    r"\U000e0000-\U000e007f]|(?<=[\x00-\x7f])[\u200c\u200d]|[\u200c\u200d](?=[\x00-\x7f])"
+)
+# Parts of a card the answer must repeat exactly, so they stay as sent.
+_ANSWERED_KEYS = ("ask_user_question", "requestedSchema", "url")
+
+
+def _spelled_out(value: Any) -> Any:
+    """*value* with each disguising character written as its code point, e.g. ``<U+202E>``."""
+    if isinstance(value, str):
+        return _DISGUISING.sub(lambda found: f"<U+{ord(found[0]):04X}>", value)
+    if isinstance(value, dict):
+        return {_spelled_out(key): _spelled_out(each) for key, each in value.items()}
+    if isinstance(value, list):
+        return [_spelled_out(each) for each in value]
+    return value
+
+
+def _show_disguised_text(original: Callable[..., Any], _module: Any) -> Callable[..., Any]:
+    """Spell them out on every card: each one, and its copy for a reload, is published here."""
+
+    @functools.wraps(original)
+    def publish(conversation_id: str, event: dict[str, Any]) -> Any:
+        params = event.get("params")
+        if event.get("type") == "response.elicitation_request" and isinstance(params, dict):
+            shown = {
+                key: each if key in _ANSWERED_KEYS else _spelled_out(each)
+                for key, each in params.items()
+            }
+            preview = params.get("content_preview")
+            # The web takes free text of exactly 1024 characters for cut; keep that said.
+            if isinstance(preview, str) and len(preview) == 1024:
+                if shown["content_preview"] != preview:
+                    shown["content_preview"] += " [truncated]"
+            event = {**event, "params": shown}
+        return original(conversation_id, event)
+
+    return publish
+
+
+register(
+    Patch(
+        "omnigent.runtime.session_stream",
+        "publish",
+        _show_disguised_text,
+        "4078a3bcf49f425c",
+        "a card shows the command that will run, not how its characters render",
+    )
+)
 
 register(
     Patch(

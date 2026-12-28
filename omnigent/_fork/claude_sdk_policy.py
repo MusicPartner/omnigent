@@ -14,9 +14,10 @@ calls Omnigent's.
 from __future__ import annotations
 
 import functools
+import hashlib
 import json
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from typing import Any
 
 from omnigent._fork.omnigent_tool_names import ForeignTool, claude_spelling
@@ -33,8 +34,19 @@ def _verdicts(executor: Any) -> tuple[Any, Any]:
     """The calls the hook let pass and, of those, the ones a person approved."""
     from omnigent.inner.claude_sdk_executor import _RelayConsents
 
+    class Verdicts(_RelayConsents):
+        # Claude asks about one call at a time, so the question can come long after the verdict.
+        # The key names one call; what is kept is a digest, as many calls are never asked about.
+        TTL_S = 24 * 3600.0
+
+        @staticmethod
+        def _key(arguments: Mapping[str, object]) -> str:
+            return hashlib.sha256(_RelayConsents._key(arguments).encode()).hexdigest()
+
     # On the executor: a client outlives the turn whose options carried its hook.
-    return vars(executor).setdefault("_fork_verdicts", (_RelayConsents(), _RelayConsents()))
+    if "_fork_verdicts" not in vars(executor):
+        executor._fork_verdicts = (Verdicts(), Verdicts())
+    return executor._fork_verdicts
 
 
 def _call_key(agent_id: object, tool_use_id: object) -> str:

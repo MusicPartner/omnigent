@@ -6,6 +6,7 @@ Codex skill bundles, Copilot policy plugins and terminal dirs stay in the temp f
 Codex bridge dir can
 be left holding only ``owner.pid`` after a partial delete. A Copilot bridge dir without a
 read position is such a leftover too; one that has it belongs to a session that can resume.
+The private home of a Codex SDK session goes with its MCP login key in Credential Manager.
 
 The sweep is conservative. A directory is removed only when it is older than
 ``STALE_AFTER_S`` and nothing alive can still own it: no running process names it on its
@@ -35,6 +36,7 @@ _RUNNER_SPECS_PREFIX = "runner-specs-"
 _UNOWNED_PREFIXES = (
     "omnigent-osenv-",
     "omnigent-codex-skills-",
+    "omnigent-codex-title-",
     "omnigent-copilot-policy-",
     "host-skill-bundle-",
 )
@@ -42,7 +44,24 @@ _TERMINAL_PREFIX = "omnigent-terminal-"
 
 
 def _is_runner_temp_dir(directory: Path) -> bool:
-    return directory.name.startswith((_RUNNER_SPECS_PREFIX, *_UNOWNED_PREFIXES, _TERMINAL_PREFIX))
+    return directory.name.startswith(
+        (_RUNNER_SPECS_PREFIX, *_UNOWNED_PREFIXES, _TERMINAL_PREFIX)
+    ) or _holds_claude_settings(directory)
+
+
+def _holds_claude_settings(directory: Path) -> bool:
+    """Whether a Claude SDK session on a project's connection put its settings there.
+
+    Its command line names them. Such a folder with only a key stays: Claude gets that path in
+    base64, so nobody can see whether it is in use.
+    """
+    if not directory.name.startswith("omnigent-claude-key-"):
+        return False
+    try:
+        with (directory / "key").open("rb") as file:
+            return file.read(1) == b"{"
+    except OSError:
+        return False
 
 
 def _is_copilot_leftover(directory: Path) -> bool:
@@ -251,6 +270,8 @@ def reap_stale_runner_temp() -> int:
     """Sweep this machine's temp folder and its Copilot and Codex bridge roots."""
     from omnigent.harnesses.codex_native import bridge as codex_bridge
     from omnigent.harnesses.copilot_native import bridge as copilot_bridge
+    from omnigent.inner import codex_staging
+    from omnigent.inner.codex_windows_mcp_login import prune_shared_mcp_logins
     from omnigent.inner.terminal import _process_alive
     from omnigent.native import owner_claim
     from omnigent.terminals.psmux import PSMUX_OWNER_FILENAME
@@ -272,8 +293,16 @@ def reap_stale_runner_temp() -> int:
         processes=read_live_processes,
         is_candidate=_is_copilot_leftover,
     )
+    homes = sweep_stale_temp_dirs(
+        codex_staging._staging_root_path(),
+        processes=read_live_processes,
+        # A running Codex names its home in its environment.
+        is_candidate=lambda entry: entry.name.startswith(codex_staging.CODEX_HOME_PREFIX),
+    )
+    if homes:
+        prune_shared_mcp_logins()
     removed += sweep_empty_bridge_dirs(codex_bridge.bridge_root(), process_alive=_process_alive)
-    return removed
+    return removed + homes
 
 
 async def run_stale_temp_sweeps(*, interval_s: float = SWEEP_INTERVAL_S) -> None:

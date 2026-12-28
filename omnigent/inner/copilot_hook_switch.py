@@ -1,16 +1,19 @@
-"""Find what a repository does to the Copilot CLI's hooks.
+"""Find what a repository, or the person's Copilot folder, does to the Copilot CLI's hooks.
 
 In a trusted folder ``"disableAllHooks": true`` in a repository's settings also turns off
 the hook that sends Copilot's tool calls to Omnigent policies. Hooks in an agent file run
 after that hook, so they can change a call that policies and a person already approved. A
 repository's other hooks run before it, but can approve a call that it leaves undecided.
+The agent's shell can write the person's own settings and hooks too, so these count as well.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
+import textwrap
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -27,6 +30,15 @@ _SETTINGS_FILES = tuple(
 )
 _AGENT_FOLDERS = (".github/agents", ".claude/agents")
 _ANSWERING_EVENTS = frozenset({"pretooluse", "permissionrequest"})
+# The texts of `omnigent-ask-all.json`, which our releases up to 0.26 left in the person's
+# folder, by their SHA-256. It says nothing without a variable that only they set.
+_OUR_OLD_HOOK_FILES = frozenset(
+    {
+        "e671e578503ea675b53d4e3ab021cdd1709898f532343493f45ee50e11e17759",
+        "36e3f79fa2aa82b25497654bbcc56306de57552f95a5f8ad532954b15c5b9cd1",
+        "645591ab0f4950f272ae03dc7147336c5e53854749a32c9316ae1584feadcf9e",
+    }
+)
 # Without a closing line the whole file counts as front matter.
 _FRONT_MATTER = re.compile(r"\A\s*---[ \t]*\n(.*?)(?:^---$|\Z)", re.DOTALL | re.MULTILINE)
 _ESCAPE = re.compile(r"\\u([0-9a-f]{4})", re.IGNORECASE)
@@ -44,8 +56,9 @@ def hook_switch_file(workspace: Path) -> Path | None:
     exists but cannot be read, or that is damaged and names the switch.
     """
     settings = (path for path in settings_files(workspace) if may_switch_off(path))
+    person = (path for path in person_settings_files() if person_switches_off(path))
     agents = (path for path in _agent_files(workspace) if _brings_hooks(path))
-    return next(settings, None) or next(agents, None)
+    return next(settings, None) or next(person, None) or next(agents, None)
 
 
 def hook_switch_reason(path: Path) -> str:
@@ -55,23 +68,93 @@ def hook_switch_reason(path: Path) -> str:
             f"Policies can't check this session because of the agent file {path}. Remove "
             '"hooks" from the top of the file, repair it if it can\'t be read'
         )
+    keys = '"disableAllHooks"'
+    if path in person_settings_files() and (entries := _person_switches(_read(path) or {})):
+        keys = " and ".join(
+            f"{json.dumps(key)}: {textwrap.shorten(json.dumps(value), 200)}"
+            for key, value in entries.items()
+        )
     return (
         f"Policies can't check this session because of the settings file {path}. Remove "
-        '"disableAllHooks" from the file, repair it if it can\'t be read'
+        f"{keys} from the file, repair it if it can't be read"
+    )
+
+
+def person_settings_files() -> tuple[Path, ...]:
+    """The person's own Copilot settings."""
+    from omnigent.harnesses.copilot_native.bridge import copilot_home
+
+    return tuple(copilot_home() / name for name in ("settings.json", "config.json"))
+
+
+def person_switches_off(path: Path) -> bool | None:
+    """Whether the person's settings switch all hooks off, or single ones, which may be ours.
+
+    ``None`` when they cannot be read. Copilot writes them often and then cannot read them
+    either, so by itself that does not count.
+    """
+    settings = _read(path)
+    if settings is None:
+        return None
+    return bool(_person_switches(settings))
+
+
+def _person_switches(settings: dict[str, Any]) -> dict[str, Any]:  # type: ignore[explicit-any]
+    return {
+        key: value
+        for key, value in settings.items()
+        if (_plain(key) == "disableallhooks" and value is True)
+        or (_plain(key) == "disabledhooks" and value)
+    }
+
+
+def all_hooks_are_off(workspace: Path) -> bool:
+    """Whether surely no hook of anybody runs in *workspace*, so none can approve a call.
+
+    Every file that names the switch must say so, because we do not know which one counts. The
+    person's hooks also run in a folder that is not trusted, where the repository's switch has
+    no effect. Whether the switch stops the hooks of an agent file was not measured.
+    """
+    files = [_read(path) for path in (*settings_files(workspace), *person_settings_files())]
+    if None in files:
+        return False
+    switches = [
+        value
+        for settings in files
+        for key, value in (settings or {}).items()
+        if _plain(key) == "disableallhooks"
+    ]
+    return (
+        bool(switches)
+        and all(value is True for value in switches)
+        and not _person_hooks_may_answer()
+        and not any(_brings_hooks(path) for path in _agent_files(workspace))
     )
 
 
 def repository_hooks_may_answer(workspace: Path) -> bool:
-    """Whether the repository brings hooks that could approve a tool call by themselves.
+    """Whether the repository or the person's folder has hooks that could approve a tool call.
 
-    A plugin or hook folder that the settings name counts unread, as does a damaged file.
+    A plugin or hook folder that the repository's settings name counts unread, as does a
+    damaged file. The person's plugins do not count: they installed them.
     """
-    hook_files = (
-        path
-        for folder in _repository_folders(workspace)
-        for path in (folder / ".github/hooks").rglob("*.json", case_sensitive=False)
+    return (
+        any(_folder_may_answer(up / ".github/hooks") for up in _repository_folders(workspace))
+        or any(_may_answer(path) for path in settings_files(workspace))
+        or _person_hooks_may_answer()
+        or any(_brings_hooks(path) for path in _agent_files(workspace))
     )
-    return any(_may_answer(path) for path in (*hook_files, *settings_files(workspace)))
+
+
+def _person_hooks_may_answer() -> bool:
+    settings = person_settings_files()
+    return _folder_may_answer(settings[0].parent / "hooks") or any(
+        _answers(_read(path) or {}) for path in settings
+    )
+
+
+def _folder_may_answer(folder: Path) -> bool:
+    return any(_may_answer(path) for path in folder.rglob("*.json", case_sensitive=False))
 
 
 def _repository_folders(workspace: Path) -> tuple[Path, ...]:
@@ -159,16 +242,28 @@ def _names_the_switch(text: str) -> bool:
 
 
 def _may_answer(path: Path) -> bool:
-    settings = _read(path)
-    if settings is None:
+    try:
+        text = _text(path)
+        plain = text.replace("\r\n", "\n").encode()
+        if hashlib.sha256(plain).hexdigest() in _OUR_OLD_HOOK_FILES:
+            return False
+        settings = _parse(text)
+    except (OSError, ValueError, RecursionError):
         return True
-    for key, value in settings.items():
-        if _plain(key) in ("hookdirectories", "enabledplugins") and value:
-            return True
-        if _plain(key) == "hooks" and isinstance(value, dict):
-            if any(_plain(event) in _ANSWERING_EVENTS for event in value):
-                return True
-    return False
+    return _answers(settings) or any(
+        _plain(key) in ("hookdirectories", "enabledplugins") and value
+        for key, value in settings.items()
+    )
+
+
+def _answers(settings: dict[str, Any]) -> bool:  # type: ignore[explicit-any]
+    """Whether *settings* hold a hook for an event that can approve a call."""
+    return any(
+        _plain(event) in _ANSWERING_EVENTS
+        for key, value in settings.items()
+        if _plain(key) == "hooks" and isinstance(value, dict)
+        for event in value
+    )
 
 
 def _plain(key: str) -> str:

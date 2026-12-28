@@ -38,10 +38,10 @@ _PREFIX = "[Message from an agent]\n"
 # The commands of a terminal that an agent may use, spelled exactly like this.
 _HARMLESS = {
     "claude-native": {
-        *("clear", "compact", "context", "effort", "goal", "init", "model", "review"),
+        *("clear", "compact", "context", "goal", "init", "review"),
     },
     # Its ``/goal`` starts autopilot.
-    "copilot-native": {"clear", "compact", "context", "init", "model", "review", "usage"},
+    "copilot-native": {"clear", "compact", "context", "init", "review", "usage"},
 }
 # Copilot corrects only a command without arguments.
 _NO_ARGUMENTS = " (no arguments)"
@@ -61,6 +61,8 @@ _GUARDED = {
         *("permissions", "allow-all", "yolo", "autopilot", "fleet", "add-dir"),
         *("allowed-tools", "approval-mode", "tools", "acceptall", "autonomous", "auto-mode-setup"),
         *("sandbox", "trust", "directory", "dir", "cd", "cwd", "config", "settings", "limits"),
+        # They also become the person's default for new sessions.
+        *("model", "effort"),
         # Programs, servers and hooks, and files written without a tool.
         *("mcp", "lsp", "plugin", "plugins", "marketplace", "reload-plugins", "extensions"),
         *("powers", "hooks", "import", "import-config", "computer", "chrome", "chat", "export"),
@@ -68,7 +70,7 @@ _GUARDED = {
         *("fork", "background", "bg", "worktree", "move", "new", "delegate", "after", "every"),
         *("remote", "remote-control", "rc", "teleport", "tp", "remote-env", "web-setup", "share"),
         *("ultrareview", "autofix-pr", "big-bets", "environments", "ahp"),
-        *("login", "logout", "auth", "user", "resume"),
+        *("login", "logout", "auth", "user", "resume", "session", "rewind"),
         # What the program loads, keeps or sends to its maker.
         *("skills", "experimental", "memory", "update", "feedback", "collect-debug-logs"),
     )
@@ -120,8 +122,6 @@ def for_terminal(message: str, harness: str | None, skills: Set[str]) -> str:
     typed = re.match(r"\s*/(\S+)\s*(\S?)", message)
     name, arguments = typed.groups() if typed else ("", "")
     harmless = _HARMLESS[harness] if harness else set.intersection(*_HARMLESS.values())
-    if name == "model" and re.search(r"\s[^\w\s]", message):
-        return _PREFIX + message  # Copilot's ``--repo`` and ``--local`` write a settings file.
     if name in harmless:
         return message
     # A skill file can be newer than the skills that the program has loaded. Its name must then
@@ -244,6 +244,19 @@ def _tells_the_agent(
     return execute
 
 
+async def _is_stored(client: httpx.AsyncClient | None, args: dict[str, Any]) -> bool:
+    """Whether the scheduled task has this prompt already, for the same agent.
+
+    An agent that only renames a person's task sends the prompt along unchanged.
+    """
+    task_id = args.get("scheduled_task_id")
+    if client is None or not isinstance(task_id, str):
+        return False
+    task = await _read(client, f"/v1/scheduled-tasks/{urllib.parse.quote(task_id, safe='')}")
+    agent = task.get("agent_id")
+    return task.get("prompt") == args["prompt"] and args.get("agent_id", agent) == agent
+
+
 def _remember_runner_skills(
     original: Callable[..., None], _module: ModuleType
 ) -> Callable[..., None]:
@@ -286,6 +299,8 @@ def _task_prompt(
                         harness = _harness(own)
                     skills = await _skills(server_client, conversation_id)
                 safe = for_terminal(sent, harness, skills)
+                if safe != sent and await _is_stored(server_client, args):
+                    safe = sent
                 note = _note(sent, safe, skills)
                 if safe.startswith(_PREFIX):
                     arguments = json.dumps({**args, "prompt": _PREFIX + prompt})

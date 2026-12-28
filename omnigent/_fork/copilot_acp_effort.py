@@ -222,14 +222,14 @@ async def apply_effort(
         {"sessionId": session_id, "configId": _OPTION, "value": target},
     )
     if "error" in response:
-        raise RuntimeError(response["error"].get("message", "Copilot rejected the effort"))
+        raise RuntimeError(response["error"].get("message", "GitHub Copilot rejected the effort"))
     result = response.get("result")
     options = result.get("configOptions") if isinstance(result, dict) else None
     executor._note_config_options(options)
     confirmed = _effort_option(options).get("currentValue")
     if confirmed != target:
         detail = f"reported {confirmed!r}" if isinstance(confirmed, str) else "did not confirm it"
-        raise ValueError(f"Requested reasoning effort {target!r}, but Copilot {detail}.")
+        raise ValueError(f"Requested reasoning effort {target!r}, but GitHub Copilot {detail}.")
 
 
 register(

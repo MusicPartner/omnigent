@@ -385,8 +385,8 @@ def _session_error_text(data: object) -> str:
             return message.strip()
         error_type = data.get("errorType")
         if isinstance(error_type, str) and error_type:
-            return f"Copilot reported a {error_type} error."
-    return "Copilot reported an error."
+            return f"GitHub Copilot reported a {error_type} error."
+    return "GitHub Copilot reported an error."
 
 
 def _event_to_compaction(event: dict[str, object]) -> _CompactionStatus | None:

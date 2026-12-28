@@ -301,9 +301,7 @@ def test_skill_wrapper_reports_a_host_without_the_cli_as_not_available(
     skills = host_skills.resolve_harness_skills(ctx, "copilot")
 
     assert skills == []
-    assert warnings == [
-        "Copilot skills not available: GitHub Copilot is not installed on this host."
-    ]
+    assert warnings == ["GitHub Copilot skills not available: it is not installed on this host."]
 
 
 def test_skill_wrapper_reports_a_failed_listing_as_a_warning(
@@ -317,7 +315,7 @@ def test_skill_wrapper_reports_a_failed_listing_as_a_warning(
     )
 
     assert host_skills.resolve_harness_skills(ctx, "acp:copilot-cli") == []
-    assert warnings == ["Copilot skills unavailable: `copilot skill list` exited 1."]
+    assert warnings == ["GitHub Copilot skills unavailable: `copilot skill list` exited 1."]
 
 
 def test_skill_wrapper_answers_the_home_request_for_copilot(
@@ -517,6 +515,7 @@ def test_the_copilot_terminal_lists_the_folders_that_only_copilot_reads(
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     for folder, label, extra in (
         ("top/.github/skills/top", "top", ""),
+        (".github/skills/planted", "planted", ""),
         ("top/repo/.github/skills/group/nested", "nested", ""),
         ("top/repo/.github/skills/internal", "internal", "user-invocable: false\n"),
         ("copilot/skills/own", "own", ""),
@@ -527,6 +526,8 @@ def test_the_copilot_terminal_lists_the_folders_that_only_copilot_reads(
         skill.mkdir(parents=True)
         text = f"---\nname: {label}\ndescription: d\n{extra}---\nbody\n"
         (skill / "SKILL.md").write_text(text, encoding="utf-8")
+    # The repository starts at top, above the workspace.
+    (tmp_path / "top" / ".git").mkdir()
     ctx = SkillSourceContext(
         roots=(tmp_path / "top" / "repo",),
         home=tmp_path / "home",

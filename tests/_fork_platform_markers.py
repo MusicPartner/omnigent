@@ -2463,9 +2463,10 @@ def _skip_at_the_symlink_call_without_privilege(
         return
     symlink_to = Path.symlink_to
 
-    def symlink_or_skip(link: Path, *args: object, **kwargs: object) -> None:
+    def symlink_or_skip(link: Path, target: str | Path, target_is_directory: bool = False) -> None:
         try:
-            symlink_to(link, *args, **kwargs)
+            # Windows needs the directory flag the POSIX-written calls leave out.
+            symlink_to(link, target, target_is_directory or (link.parent / target).is_dir())
         except OSError as exc:
             if getattr(exc, "winerror", None) != 1314:
                 raise
@@ -7612,6 +7613,126 @@ def _newer_claude_code_expectations(
         adapt(request, monkeypatch)
 
 
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    MarkerEntry(
+        f"{_COPILOT_EXECUTOR}test_session_restart_on_tools_change",
+        "skip",
+        "a changed tool set resumes the session, which keeps the conversation "
+        "(test_copilot_executor_fork.py)",
+    ),
+)
+
+# More upstream tests/inner symlink users (_skip_at_the_symlink_call_without_privilege).
+_SYMLINK_OR_SKIP_TESTS |= {
+    "tests/inner/test_bwrap_symlink_mask_3265.py::test_no_mask_targets_a_symlink",
+    "tests/inner/test_cwd_scan.py::test_walker_does_not_follow_symlink_loops",
+    "tests/inner/test_os_env_fork.py::TestCopyTree::test_symlinks_are_copied_as_symlinks",
+}
+
+# Upstream tests of POSIX quoting and process control. The code reads these flags at call
+# time, so they still run on Windows, against the POSIX branch. A target ending in "::" is
+# a whole file.
+_NATIVE_SHELL = "omnigent.native.shell"
+_LOCAL_SERVER_STOP = "tests/host/test_local_server.py::test_stop_local_omnigent_server_"
+_POSIX_BRANCH_TESTS: dict[str, tuple[str, ...]] = {
+    "tests/test_native_resume_hint.py::": (
+        _NATIVE_SHELL,
+        "omnigent.native._native_resume_hint",
+    ),
+    "tests/onboarding/test_openclaw_config.py::test_agent_args_are_shell_quoted": (_NATIVE_SHELL,),
+    "tests/onboarding/test_openclaw_config.py::test_command_path_with_spaces_is_shell_quoted": (
+        _NATIVE_SHELL,
+    ),
+    "tests/harnesses/codex_native/app_server/test_router_hooks.py::"
+    "test_policy_hook_command_runs_python_isolated": (_NATIVE_SHELL,),
+    f"{_LOCAL_SERVER_STOP}waits_for_process_exit": ("omnigent._platform",),
+    f"{_LOCAL_SERVER_STOP}escalates_to_sigkill": ("omnigent._platform",),
+}
+
+
+@pytest.fixture(autouse=True)
+def _posix_branch_for_upstream_tests(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if sys.platform != "win32":
+        return
+    nodeid = _base_nodeid(request)
+    file_target = nodeid.split("::", 1)[0] + "::"
+    modules = _POSIX_BRANCH_TESTS.get(nodeid) or _POSIX_BRANCH_TESTS.get(file_target, ())
+    for module in modules:
+        monkeypatch.setattr(f"{module}.IS_WINDOWS", False)
+    if nodeid.startswith(_LOCAL_SERVER_STOP):
+        monkeypatch.setattr("signal.SIGKILL", 9, raising=False)
+
+
+# These upstream tests spell signer paths "/private/...", which Windows calls relative.
+_ROOTED_SIGNER_PATH_TESTS = frozenset(
+    f"tests/inner/test_codex_worker_containment.py::test_signer_readiness_rejects_{case}"
+    for case in ("ordinary_egress_rules", "unwrapped_worker")
+)
+
+
+@pytest.fixture(autouse=True)
+def _containment_signer_paths_have_a_drive(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if os.name == "posix" or _base_nodeid(request) not in _ROOTED_SIGNER_PATH_TESTS:
+        return
+    anchor = Path.cwd().anchor
+    monkeypatch.setattr(request.module, "Path", lambda *parts: Path(anchor, *parts))
+
+
+@pytest.fixture(autouse=True)
+def _loader_temp_files_close_before_unlink(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Upstream test_loader unlinks its temp YAML while open, which Windows refuses."""
+    if sys.platform != "win32" or not _base_nodeid(request).startswith(
+        "tests/inner/test_loader.py::"
+    ):
+        return
+
+    def closing_at_flush(*args: object, **kwargs: object):
+        handle = tempfile.NamedTemporaryFile(*args, **kwargs)  # noqa: SIM115
+        flush = handle.flush
+
+        def flush_and_close() -> None:
+            flush()
+            handle.close()
+
+        handle.flush = flush_and_close
+        return handle
+
+    monkeypatch.setattr(
+        request.module,
+        "tempfile",
+        types.SimpleNamespace(**{**vars(tempfile), "NamedTemporaryFile": closing_at_flush}),
+    )
+
+
+# These stage a session home too (mock_codex_session_home).
+_CODEX_SESSION_HOME_TESTS |= {
+    f"tests/inner/test_codex_worker_containment.py::{name}"
+    for name in (
+        "test_session_containment_failure_prevents_worker_spawn",
+        "test_session_spawns_owned_launcher_and_releases_it",
+        "test_spawn_failure_releases_launcher_and_private_home",
+    )
+}
+
+
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    MarkerEntry(
+        "tests/inner/test_claude_router_hook.py::"
+        "test_rejection_diagnostics_never_echo_the_advertisement[http://127.0.0.1:9000/-4194303]",
+        "posix_only",
+        "needs a POSIX pid liveness probe",
+    ),
+)
+
+
 # Upstream's fakes of ``gh`` are shell scripts that a bare ``bash`` runs.
 MARKER_ENTRIES = (
     *MARKER_ENTRIES,
@@ -7699,3 +7820,28 @@ def pytest_sessionfinish(session: pytest.Session) -> None:
 
         for name in stop_processes_of(folder, since=_STARTED):
             print(f"\nstopped a process a test left running: {name}", file=sys.stderr)
+
+
+# These fake what Linux or macOS says about port 6767, where nothing listens. On Windows a free
+# port is refused before that answer counts (tests/host/test_windows_local_server_listener.py).
+_FAKED_LISTENER_TESTS = frozenset(
+    f"tests/host/test_local_server_reuse_owner.py::test_{name}"
+    for name in (
+        "our_ipv4_listener_ignores_a_foreign_dual_stack_wildcard",
+        "unrelated_rows_are_ignored",
+        "without_proc_the_recorded_pid_must_hold_the_listener",
+        "windows_keeps_probe_only_reuse",
+    )
+)
+
+
+@pytest.fixture(autouse=True)
+def _own_listener_for_faked_ports(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if sys.platform == "win32" and _base_nodeid(request) in _FAKED_LISTENER_TESTS:
+        from omnigent.host import windows_local_server
+
+        monkeypatch.setattr(
+            windows_local_server, "_loopback_listeners", lambda *_args: {os.getpid()}
+        )

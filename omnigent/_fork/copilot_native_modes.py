@@ -148,6 +148,7 @@ def confirm_modes(socket_path: str, tmux_target: str, modes: Modes) -> None:
     to_autopilot = "/autopilot on"
     trusted = typed = entered = answered = False
     asks = False
+    composer = None
     deadline = time.monotonic() + _CONFIRM_S
     while time.monotonic() < deadline and bridge._session_alive(socket_path, tmux_target):
         pane = bridge._capture_pane(socket_path, tmux_target)
@@ -182,6 +183,11 @@ def confirm_modes(socket_path: str, tmux_target: str, modes: Modes) -> None:
             "was pressed and it was stopped. Run 'copilot' in this folder in a terminal of your "
             "own and answer it there, or choose another execution mode. Then start the session "
             "again."
+        )
+    if composer and not composer.status:
+        raise _not_supported(
+            "GitHub Copilot's terminal was too low to show the permission mode, so it was "
+            "stopped. Make the window taller and start the session again."
         )
     raise _not_supported(
         f"GitHub Copilot did not confirm the permission mode {modes.permission} with the "

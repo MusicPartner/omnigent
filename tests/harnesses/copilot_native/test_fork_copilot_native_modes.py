@@ -295,6 +295,14 @@ def test_a_mode_copilot_does_not_confirm_is_refused(
         native_modes.confirm_modes("socket", "main", Modes("assisted"))
 
 
+def test_a_terminal_too_low_for_the_status_line_says_so(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(native_modes, "_CONFIRM_S", 0.1)
+    # Queued messages have pushed the end of the composer and the status line off the screen.
+    _Screen(monkeypatch, f"╻{'▄' * 40}\n┃\n")
+    with pytest.raises(OmnigentError, match="too low to show the permission mode"):
+        native_modes.confirm_modes("socket", "main", Modes("assisted"))
+
+
 def test_the_last_recorded_mode_counts_and_text_that_looks_like_one_does_not(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -790,6 +798,49 @@ def test_a_sidebar_beside_the_rows_does_not_hide_the_yes(
     copilot.pane = beside_sessions
     copilot.run(_shell("Get-Date"))
     assert copilot.keys == keys
+
+
+@pytest.mark.parametrize(
+    ("resizes", "policy", "keys"),
+    [(True, "latest", ["1"]), (True, "", ["1"]), (False, "latest", ["Escape"])],
+    ids=["made-taller", "made-taller-no-size-option", "stays-low"],
+)
+def test_a_low_terminal_is_made_taller_to_read_what_was_approved(
+    copilot: _Copilot, monkeypatch: pytest.MonkeyPatch, resizes: bool, policy: str, keys: list[str]
+) -> None:
+    """At 60x12 the command is scrolled off the screen, and the approval would be lost."""
+    height, sent = [12], []
+
+    def mux(_socket: str, *args: str) -> None:
+        if not resizes:
+            raise RuntimeError("no such command")
+        sent.append(args)
+        if args[0] == "resize-window":
+            height[0] = int(args[-1])
+
+    def read(argv: list[str], **_options: object) -> SimpleNamespace:
+        value = str(height[0]) if argv[3] == "display-message" else policy
+        return SimpleNamespace(returncode=0, stdout=f"{value}\n")
+
+    target = {"socket_path": "sock", "tmux_target": "main"}
+    monkeypatch.setattr(bridge, "read_tmux_info", lambda _dir: target)
+    monkeypatch.setattr(bridge, "_run_tmux", mux)
+    monkeypatch.setattr(bridge, "subprocess", SimpleNamespace(run=read))
+    whole = copilot.pane
+    copilot.pane = lambda: "\n".join(whole().splitlines()[-height[0] :])
+    copilot.width = 60
+    command = "Set-Content -Path a.txt -Value one"
+    copilot.questions.expect(copilot.log)
+    copilot.add(_shell(command), body=command + "\nwhy" * 12)
+    copilot.answers[command] = _YES
+    copilot.wait()
+    assert copilot.keys == keys and height == [12]
+    if resizes:
+        restore = ("-w", "-t", "main", "window-size", policy)
+        assert sent[-1] == ("set-option", *(restore if policy else ("-wu", *restore[1:4])))
+        assert not copilot.tell.called
+    else:
+        assert "If that terminal is small, make it larger" in copilot.told()
 
 
 def test_an_approval_never_goes_to_another_question(copilot: _Copilot) -> None:

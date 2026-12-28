@@ -6,6 +6,7 @@ import os
 import tempfile
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -39,12 +40,14 @@ def test_old_dirs_of_dead_runners_are_removed_and_other_dirs_stay(tmp_path: Path
     osenv = _make_dir(tmp_path, "omnigent-osenv-ab12cd34", mtime=_OLD)
     skills = _make_dir(tmp_path, "omnigent-codex-skills-ab12cd34", mtime=_OLD)
     policy = _make_dir(tmp_path, "omnigent-copilot-policy-ab12cd34", mtime=_OLD)
+    title = _make_dir(tmp_path, "omnigent-codex-title-ab12cd34", mtime=_OLD)
     unrelated = _make_dir(tmp_path, "other-tool-ab12cd34", mtime=_OLD)
     (tmp_path / "omnigent-osenv-file").write_text("x", encoding="utf-8")
 
-    assert _run(tmp_path, _process("python.exe", "-m", "something_else")) == 4
+    assert _run(tmp_path, _process("python.exe", "-m", "something_else")) == 5
 
-    assert not (specs.exists() or osenv.exists() or skills.exists() or policy.exists())
+    removed = (specs, osenv, skills, policy, title)
+    assert not any(directory.exists() for directory in removed)
     assert unrelated.exists()
     assert (tmp_path / "omnigent-osenv-file").exists()
 
@@ -79,6 +82,22 @@ def test_a_dir_named_by_a_live_process_is_kept(tmp_path: Path) -> None:
     assert removed == 1
     assert by_cmdline.exists() and by_environ.exists() and plugin.exists()
     assert not unused.exists()
+
+
+def test_the_settings_a_dead_claude_sdk_session_left_are_removed(tmp_path: Path) -> None:
+    """They can hold the key of the project's connection."""
+    running, dead, plain_key = (
+        _make_dir(tmp_path, f"omnigent-claude-key-{name}", mtime=_OLD) for name in "abc"
+    )
+    for folder, text in ((running, '{"env":{}}'), (dead, '{"env":{}}'), (plain_key, "sk-x")):
+        (folder / "key").write_text(text, encoding="utf-8")
+        os.utime(folder / "key", (_OLD, _OLD))
+        os.utime(folder, (_OLD, _OLD))
+
+    assert _run(tmp_path, _process("claude.exe", "--settings", str(running / "key"))) == 1
+    assert running.exists() and not dead.exists()
+    # Claude's command line has the path of a plain key only in base64, so it may be in use.
+    assert plain_key.exists()
 
 
 def test_a_runner_spec_cache_is_kept_while_its_runner_id_is_running(tmp_path: Path) -> None:
@@ -236,6 +255,40 @@ def test_reap_sweeps_the_temp_folder_and_the_codex_bridge_root(
 
     assert sweep.reap_stale_runner_temp() == 2
     assert not stale.exists() and not empty.exists()
+
+
+def test_reap_removes_the_home_and_the_login_key_of_a_crashed_codex_sdk_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from omnigent.harnesses.copilot_native import bridge as copilot_bridge
+    from omnigent.inner import codex_staging, codex_windows_mcp_login
+    from omnigent.inner.windows_links import link_entry
+
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(tmp_path))
+    monkeypatch.setattr(copilot_bridge, "_BRIDGE_ROOT", tmp_path / "missing")
+    logins = tmp_path / "logins"
+    logins.mkdir()
+    (logins / "mcp_oauth.age").write_text("login")
+    homes = codex_staging.codex_home_staging_root()
+    crashed, running = (
+        _make_dir(homes, codex_staging.CODEX_HOME_PREFIX + name, mtime=time.time())
+        for name in "ab"
+    )
+    assert link_entry(crashed / "secrets", logins)
+    later = time.time() + 2 * sweep.STALE_AFTER_S
+    monkeypatch.setattr(sweep, "time", SimpleNamespace(time=lambda: later))
+    codex = _process("codex.exe", environ={"CODEX_HOME": str(running)})
+    monkeypatch.setattr(sweep, "read_live_processes", lambda: [codex])
+    pruned: list[bool] = []
+    monkeypatch.setattr(
+        codex_windows_mcp_login,
+        "prune_shared_mcp_logins",
+        lambda: pruned.append(crashed.exists()),
+    )
+
+    assert sweep.reap_stale_runner_temp() == 1
+    assert running.exists() and pruned == [False]
+    assert (logins / "mcp_oauth.age").read_text() == "login"
 
 
 def test_missing_roots_are_ignored(tmp_path: Path) -> None:

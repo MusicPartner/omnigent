@@ -54,7 +54,7 @@ COPILOT_LISTING_TIMEOUT_S = 10.0
 # Copilot's own sources: shipped with the CLI, or tied to one workspace.
 _NOT_USER_SOURCES = frozenset({"builtin", "project", "workspace"})
 _COPILOT_EXECUTABLE_NAME = "copilot"
-_NOT_AVAILABLE = "Copilot skills not available: GitHub Copilot is not installed on this host."
+_NOT_AVAILABLE = "GitHub Copilot skills not available: it is not installed on this host."
 
 
 class CopilotListingError(Exception):
@@ -279,10 +279,10 @@ def _copilot_skills_for(ctx: SkillSourceContext) -> list[SkillSpec]:
         return copilot_skill_specs(executable, ctx.skills_filter)
     except CopilotListingError as exc:
         _logger.warning("Copilot skills not listed: %s", exc)
-        return incomplete(f"Copilot skills unavailable: {exc}.")
+        return incomplete(f"GitHub Copilot skills unavailable: {exc}.")
     except Exception:
         _logger.exception("Copilot skills listing failed")
-        return incomplete("Copilot skills unavailable; see the host log for details.")
+        return incomplete("GitHub Copilot skills unavailable; see the host log for details.")
 
 
 class _CopilotMcpCache:
@@ -358,12 +358,16 @@ def _with_copilot_terminal_skills(
     def resolve_harness_skills(ctx: SkillSourceContext, harness: str | None) -> list[SkillSpec]:
         from omnigent.harness_aliases import canonicalize_harness
         from omnigent.spec.parser import _discover_skills, skill_matches_names
+        from omnigent.spec.repo_scope import repo_scope_dirs
 
         skills = original(ctx, harness)
         if canonicalize_harness(harness) != "copilot-native" or ctx.skills_filter == "none":
             return skills
+        # Copilot stops at the repository root; above it, anyone on the PC may own the folder.
         folders = [
-            folder / ".github" / "skills" for root in ctx.roots for folder in (root, *root.parents)
+            folder / ".github" / "skills"
+            for root in ctx.roots
+            for folder in repo_scope_dirs(root, outside_repo="self")
         ]
         folders.append(Path(copilot_listing_env()["COPILOT_HOME"]) / "skills")
         wanted = ctx.skills_filter if isinstance(ctx.skills_filter, list) else None

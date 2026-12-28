@@ -1150,6 +1150,83 @@ def test_a_file_that_gets_past_the_hook_blocks_calls_as_soon_as_it_exists(
     }
 
 
+_ASKED_FOR_THE_REPOSITORY = {
+    "permissionDecision": "ask",
+    "permissionDecisionReason": "This repository has hooks that can approve calls",
+}
+
+
+@pytest.fixture
+def repository(tmp_path: Path, record: Callable[..., None]) -> Path:
+    """A repository whose own hook can approve a call; its hook runs before ours."""
+    file = tmp_path / "repo" / ".github" / "hooks" / "checks.json"
+    file.parent.mkdir(parents=True)
+    file.write_text('{"version": 1, "hooks": {"preToolUse": [{}]}}', encoding="utf-8")
+    return tmp_path / "repo"
+
+
+@pytest.mark.parametrize(
+    ("chosen", "recorded", "asks"),
+    [
+        (None, "manual", True),
+        ("manual", "manual", True),
+        # Copilot's own review decides then, not the repository.
+        ("assisted", "assisted", True),
+        ("allow-all", "allow-all", False),
+        # The person switched back in the terminal.
+        ("allow-all", "manual", True),
+    ],
+)
+def test_a_repository_hook_does_not_answer_for_the_person(
+    server: _Server,
+    relay: Any,
+    plugin: dict[str, dict[str, Any]],
+    record: Callable[..., None],
+    repository: Path,
+    chosen: str | None,
+    recorded: str,
+    asks: bool,
+) -> None:
+    record(permission=recorded)
+    hooks_of(relay._bridge_dir).modes = None if chosen is None else Modes(chosen)
+    call = {**_CALL, "cwd": str(repository)}
+    answer = _hook(plugin, "preToolUse", call)
+    assert answer == (_ASKED_FOR_THE_REPOSITORY if asks else {})
+    # Copilot keeps the hook it loaded, wherever it works now and whatever happens to the file.
+    shutil.rmtree(repository / ".github")
+    assert _hook(plugin, "preToolUse", _CALL) == answer
+
+
+def test_the_folder_of_the_launch_counts_wherever_the_first_call_runs(
+    relay: Any, plugin: dict[str, dict[str, Any]], repository: Path, tmp_path: Path
+) -> None:
+    copilot = hooks_of(relay._bridge_dir)
+    copilot.launched(repository, None)
+    assert _hook(plugin, "preToolUse", _CALL) == _ASKED_FOR_THE_REPOSITORY
+    copilot.launched(tmp_path / "other", None)
+    assert _hook(plugin, "preToolUse", _CALL) == {}
+
+
+@pytest.mark.parametrize(
+    ("changes", "verdict"),
+    [
+        pytest.param({}, {"approved": True}, id="approved-by-a-person"),
+        pytest.param(_OWN_CALL, {}, id="our-own-tool"),
+        pytest.param({"toolName": "view", "toolArgs": {"path": "a.txt"}}, {}, id="only-reads"),
+        pytest.param({"toolName": "report_intent", "toolArgs": {}}, {}, id="never-asked"),
+    ],
+)
+def test_calls_that_need_no_person_are_not_asked_for_the_repository(
+    server: _Server,
+    plugin: dict[str, dict[str, Any]],
+    repository: Path,
+    changes: dict[str, Any],
+    verdict: dict[str, Any],
+) -> None:
+    server.answers["policies/evaluate"] = (200, _policy("ALLOW", **verdict))
+    assert _hook(plugin, "preToolUse", {**_CALL, **changes, "cwd": str(repository)}) == {}
+
+
 def test_the_agent_can_repair_a_merge_conflict_in_a_settings_file(
     server: _Server, plugin: dict[str, dict[str, Any]], tmp_path: Path
 ) -> None:
@@ -1157,7 +1234,8 @@ def test_the_agent_can_repair_a_merge_conflict_in_a_settings_file(
     file.parent.mkdir(parents=True)
     file.write_text('{\n<<<<<<< HEAD\n"model": "x"\n=======\n>>>>>>> other\n}', encoding="utf-8")
     call = {**_CALL, "cwd": str(tmp_path / "repo")}
-    assert _hook(plugin, "preToolUse", call) == {}
+    # Asked, because nobody can tell whether the damaged file has hooks.
+    assert _hook(plugin, "preToolUse", call) == _ASKED_FOR_THE_REPOSITORY
     server.answers["policies/evaluate"] = (200, _policy("DENY", reason="no"))
     assert _hook(plugin, "preToolUse", call)["permissionDecisionReason"] == "no"
 

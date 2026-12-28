@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 import logging
 import os
@@ -27,8 +28,12 @@ MODE = "omnigent.copilot_permission_mode"
 EXECUTION = "omnigent.copilot_execution_mode"
 # Set at spawn for a session enrolled in the modes; blank for every other Copilot session.
 EXECUTION_ENV = "HARNESS_COPILOT_EXECUTION_MODE"
-# Slash commands that change what a session may do; a turn must not start with one.
-MODE_COMMANDS = ("/permissions", "/allow-all", "/yolo", "/autopilot", "/add-dir", "/fleet")
+# Slash commands that change what a session may do, or move it to a folder that nobody checked;
+# a turn must not start with one.
+MODE_COMMANDS = (
+    *("/permissions", "/allow-all", "/yolo", "/autopilot", "/fleet"),
+    *("/add-dir", "/cwd", "/cd"),
+)
 # The SDK calls "agent" interactive.
 _SDK_EXECUTION = {"agent": "interactive", "plan": "plan", "autopilot": "autopilot"}
 
@@ -78,15 +83,43 @@ def starts_with_slash(text: str) -> bool:
 
 
 MODE_REFUSAL = (
-    "A turn cannot change the permission or execution mode; "
+    "A turn cannot change the permission mode, the execution mode or the folder; "
     "they are chosen when the session is created."
 )
+
+
+async def _summary_as_answer(
+    turn: AsyncGenerator[ExecutorEvent, None],
+) -> AsyncGenerator[ExecutorEvent, None]:
+    """Give a turn that answered only by completing its task that summary as its answer.
+
+    Autopilot can end with ``task_complete`` and no message, and the summary would then
+    show only in a collapsed tool row.
+    """
+    from omnigent.inner.executor import TextChunk, ToolCallRequest, TurnComplete
+
+    said, summary = False, ""
+    try:
+        async for event in turn:
+            if isinstance(event, TextChunk):
+                said = said or bool(event.text.strip())
+            elif isinstance(event, ToolCallRequest) and event.name == "task_complete":
+                summary = str(event.args.get("summary") or "").strip()
+            elif isinstance(event, TurnComplete) and summary and not (said or event.response):
+                yield TextChunk(text=summary)
+                event = dataclasses.replace(event, response=summary)
+            yield event
+    finally:
+        await turn.aclose()
 
 
 def wrap_run_turn(
     original: Callable[..., AsyncGenerator[ExecutorEvent, None]],
 ) -> Callable[..., AsyncGenerator[ExecutorEvent, None]]:
-    """Refuse a turn of an enrolled SDK session that starts with a mode-changing command."""
+    """Refuse a turn that starts with a mode-changing command in an enrolled SDK session.
+
+    Every other turn runs, and keeps a summary that is its only answer.
+    """
 
     @functools.wraps(original)
     async def run_turn(
@@ -99,7 +132,7 @@ def wrap_run_turn(
         if enrolled() and starts_with_mode_command(_latest_user_text(messages)):
             yield ExecutorError(message=MODE_REFUSAL)
             return
-        turn = original(self, messages, *args, **kwargs)
+        turn = _summary_as_answer(original(self, messages, *args, **kwargs))
         try:
             async for event in turn:
                 yield event

@@ -72,6 +72,10 @@ class CodexPolicyGate:
         self._server: asyncio.Server | None = None
         self.port: int | None = None
         self.registered = False
+        # A session without Codex's own tools has nothing for the hook to check.
+        self.own_tools = True
+        # A signer relays the model traffic of a session whose sandbox has no network.
+        self.signed = False
 
     async def start(self) -> None:
         self._server = await asyncio.start_server(self._serve, "127.0.0.1", 0)
@@ -165,10 +169,19 @@ class CodexPolicyGate:
         from omnigent.inner.codex_executor import write_codex_hooks_file
 
         if launch.sandboxed and not launch.allow_network:
-            logger.warning(
-                "codex policy gate: the sandboxed worker cannot reach loopback; "
-                "Codex's own tools are not policy-gated in this session"
-            )
+            # Rules for the outgoing traffic, or a signer, also take the network away. Such
+            # sessions start without the check, because nobody can allow them the network.
+            if self.own_tools and launch._egress_handle is None and not self.signed:
+                raise RuntimeError(
+                    "Codex was not started because policies cannot check its tool calls in a "
+                    "sandbox without network. Allow the network in the agent's sandbox, or use "
+                    "another harness."
+                )
+            if self.own_tools:
+                logger.warning(
+                    "codex policy gate: the sandboxed worker cannot reach loopback; "
+                    "Codex's own tools are not policy-gated in this session"
+                )
             return
         endpoint = codex_home / ENDPOINT_FILE
         fd = os.open(endpoint, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -186,13 +199,31 @@ class CodexPolicyGate:
         logger.info("codex policy gate: PreToolUse hook registered on port %s", self.port)
 
 
-def _unchecked_tools(detail: str) -> RuntimeError:
+def _unchecked_tools(detail: str, config_errors: str = "") -> RuntimeError:
     """What to tell the person when the hook stays off; the log gets *detail*."""
     logger.warning("codex policy gate: %s", detail)
-    return RuntimeError(
-        "Codex was not started because policies could not check its tool calls. Start the "
-        "session again. If it keeps happening, tell your administrator."
+    remedy = (
+        f"Correct Codex's configuration, then start the session again: {config_errors}"
+        if config_errors
+        else "Start the session again. If it keeps happening, tell your administrator."
     )
+    return RuntimeError(
+        f"Codex was not started because policies could not check its tool calls. {remedy}"
+    )
+
+
+def codex_config_errors(listed: dict[str, Any]) -> str:
+    """Why Codex could not load its configuration, from a ``hooks/list`` answer.
+
+    Codex then lists no hook at all and runs on its defaults.
+    """
+    from omnigent.harnesses.diagnostics import sanitize_diagnostic_text
+
+    entries = (listed.get("result") or listed).get("data") or []
+    messages = [
+        str(error.get("message")) for entry in entries for error in entry.get("errors", [])
+    ]
+    return sanitize_diagnostic_text("; ".join(dict.fromkeys(messages)))
 
 
 async def trust_policy_hooks(request: CodexRequestFn, *, cwd: str) -> None:
@@ -208,8 +239,11 @@ async def trust_policy_hooks(request: CodexRequestFn, *, cwd: str) -> None:
     def untrusted(listed: dict[str, object]) -> list[dict[str, object]]:
         ours = _our_hooks_from_list(listed, cwd, HOOK_MODULE)
         if not ours:
+            errors = codex_config_errors(listed)
             raise _unchecked_tools(
-                f"hook was not discovered: {_hooks_list_diagnostics(listed, cwd)}"
+                f"hook was not discovered: {_hooks_list_diagnostics(listed, cwd)}. "
+                f"Codex's configuration errors: {errors or 'none'}",
+                errors,
             )
         return [hook for hook in ours if hook.get("trustStatus") not in _TRUSTED_HOOK_STATUSES]
 
@@ -250,6 +284,8 @@ async def _gate_for(module: Any, session: Any) -> CodexPolicyGate | None:
             "newer, then start the session again."
         )
     gate = CodexPolicyGate(owner)
+    gate.own_tools = not getattr(session, "_disable_native_tools", False)
+    gate.signed = getattr(session, "_signer_factory", None) is not None
     await gate.start()
     return gate
 

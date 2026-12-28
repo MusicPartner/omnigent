@@ -230,8 +230,9 @@ async def test_claude_sdk_on_passthrough_keeps_its_login() -> None:
     assert taken is not None and taken.family == "claude"
     assert "ANTHROPIC_AUTH_TOKEN" not in taken.env and "ANTHROPIC_API_KEY" not in taken.env
     assert f"X-Archestra-Virtual-Key: {PASS}" in taken.env["ANTHROPIC_CUSTOM_HEADERS"]
-    # The passthrough key stays out of the argv-visible settings.
-    assert PASS not in json.dumps(taken.settings_env)
+    # No settings file of the person or a repository can take the key out or replace it.
+    pinned = taken.settings_env["ANTHROPIC_CUSTOM_HEADERS"]
+    assert pinned == taken.env["ANTHROPIC_CUSTOM_HEADERS"]
 
 
 async def test_claude_sdk_on_the_inference_key_gets_the_key_as_its_token() -> None:

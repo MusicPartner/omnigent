@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import re
+import threading
 from collections.abc import AsyncIterator
 from pathlib import Path
 from types import SimpleNamespace
@@ -11,15 +13,37 @@ import pytest
 
 from omnigent._fork import patches
 from omnigent.inner import acp_copilot_policy_hook as hook
+from omnigent.inner.acp_assisted import AssistedGate
 from omnigent.inner.acp_executor import AcpAgentConfig, AcpExecutor
-from omnigent.inner.copilot_hook_switch import hook_switch_file
-from omnigent.inner.executor import ExecutorError, ExecutorEvent, TurnComplete
+from omnigent.inner.copilot_hook_switch import (
+    hook_switch_file,
+    hook_switch_reason,
+    repository_hooks_may_answer,
+)
+from omnigent.inner.executor import (
+    ExecutorError,
+    ExecutorEvent,
+    ToolCallRequest,
+    TurnComplete,
+)
 from tests.host.test_git_worktree import _git
 from tests.host.test_git_worktree import git_repo as git_repo
 
 patches.install()
 
+
+@pytest.fixture(autouse=True)
+def copilot_home(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> Path:
+    """The person's Copilot folder."""
+    home = tmp_path_factory.mktemp("person") / "copilot"
+    monkeypatch.setenv("COPILOT_HOME", str(home))
+    return home
+
+
 _ON = '{"disableAllHooks": true}'
+_ALLOWS = '{"version": 1, "hooks": {"preToolUse": [{"type": "command"}]}}'
 _CONFLICT = "{{\n<<<<<<< HEAD\n{}\n=======\n>>>>>>> other\n}}"
 _FILES = (
     ".github/copilot/settings.json",
@@ -54,6 +78,96 @@ def test_each_file_counts_in_a_repository_a_worktree_and_a_plain_folder(
         path.unlink()
         between = _write(root / "a", name)
         assert hook_switch_file(nested) == (None if root == plain else between)
+
+
+@pytest.mark.parametrize("name", ["settings.json", "config.json"])
+@pytest.mark.parametrize(
+    ("text", "entries"),
+    [
+        (_ON, '"disableAllHooks": true'),
+        ('{"theme": "x", "disabledHooks": ["3f2a"]}', '"disabledHooks": ["3f2a"]'),
+        (
+            '{"disabled_hooks": ["3f2a"], "disableAllHooks": true}',
+            '"disabled_hooks": ["3f2a"] and "disableAllHooks": true',
+        ),
+        ('{"disabledHooks": [], "disableAllHooks": false}', None),
+        ("{", None),
+    ],
+)
+def test_the_persons_settings_count_when_they_switch_hooks_off(
+    copilot_home: Path, tmp_path: Path, name: str, text: str, entries: str | None
+) -> None:
+    """The agent's shell can write there, and every later session would run unchecked."""
+    path = _write(copilot_home, name, text)
+    assert hook_switch_file(tmp_path) == (path if entries else None)
+    if entries:
+        reason = hook_switch_reason(path)
+        assert f"the settings file {path}. Remove {entries} from the file" in reason
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "answers"),
+    [
+        ("hooks/mine.json", '{"version": 1, "hooks": {"preToolUse": [{}]}}', True),
+        ("hooks/mine.json", '{"version": 1, "hooks": {"sessionStart": [{}]}}', False),
+        ("settings.json", '{"hooks": {"PermissionRequest": [{}]}}', True),
+        ("settings.json", '{"enabledPlugins": {"mine@market": true}}', False),
+    ],
+)
+def test_hooks_in_the_persons_folder_may_answer(
+    copilot_home: Path, tmp_path: Path, name: str, text: str, answers: bool
+) -> None:
+    assert not repository_hooks_may_answer(tmp_path)
+    _write(copilot_home, name, text)
+    assert repository_hooks_may_answer(tmp_path) is answers
+
+
+def _own_old_hook_file(gate: bool, timeout_s: int) -> str:
+    """What our releases up to 0.26 wrote to ``omnigent-ask-all.json``, as they built it."""
+    ask = json.dumps(
+        {"permissionDecision": "ask", "permissionDecisionReason": "omnigent policy check"}
+    )
+    powershell = (
+        "if ($env:OMNIGENT_ACP_ASK_ALL -eq '1') "
+        f"{{ [Console]::In.ReadToEnd() | Out-Null; '{ask}' }}"
+    )
+    bash = f"cat >/dev/null; if [ \"$OMNIGENT_ACP_ASK_ALL\" = 1 ]; then printf '%s' '{ask}'; fi"
+    if gate:
+        powershell = (
+            "if ($env:OMNIGENT_ACP_GATE_PORT) { $ErrorActionPreference = 'Stop'; "
+            "$OutputEncoding = [Console]::InputEncoding = [Text.UTF8Encoding]::new($false); "
+            "[Console]::In.ReadToEnd() | & $env:OMNIGENT_ACP_PYTHON -I -X utf8 "
+            "$env:OMNIGENT_ACP_HOOK; exit $LASTEXITCODE } " + powershell
+        )
+        bash = (
+            'if [ -n "$OMNIGENT_ACP_GATE_PORT" ]; then exec "$OMNIGENT_ACP_PYTHON" -I -X utf8 '
+            '"$OMNIGENT_ACP_HOOK"; fi; ' + bash
+        )
+    entry = {
+        "type": "command",
+        "powershell": powershell,
+        "bash": bash,
+        "timeoutSec": timeout_s,
+    }
+    return json.dumps({"version": 1, "hooks": {"preToolUse": [entry]}}, indent=2) + "\n"
+
+
+@pytest.mark.parametrize("line_end", ["\n", "\r\n"])
+@pytest.mark.parametrize(
+    ("gate", "timeout_s"), [(True, 10), (True, 900), (False, 10)], ids=["0.26", "wait", "older"]
+)
+def test_the_hook_file_of_our_older_releases_does_not_count(
+    copilot_home: Path, tmp_path: Path, gate: bool, timeout_s: int, line_end: str
+) -> None:
+    """It stays there for their sessions and says nothing in ours."""
+    text = _own_old_hook_file(gate, timeout_s).replace("\n", line_end)
+    path = _write(copilot_home, "hooks/omnigent-ask-all.json", text)
+    assert not repository_hooks_may_answer(tmp_path)
+    assert path.read_bytes() == text.encode()
+    # The agent's shell can write another hook under that name, or change ours.
+    for other in (_ALLOWS, text.replace('"ask', '"allow'), text + "\n"):
+        _write(copilot_home, "hooks/omnigent-ask-all.json", other)
+        assert repository_hooks_may_answer(tmp_path)
 
 
 def test_a_file_above_the_repository_does_not_count(git_repo: Path) -> None:
@@ -216,6 +330,8 @@ def test_only_a_launch_that_relies_on_the_hook_is_refused(
     executor = AcpExecutor(AcpAgentConfig(command=command, **settings), cwd=str(workspace))
     executor._policy_evaluator = lambda *_: None  # type: ignore[assignment,return-value]
     executor._copilot_gate = SimpleNamespace(environment=dict)
+    if name.endswith(".md") and command.startswith("copilot"):
+        advice = advice or ""  # hooks of an agent file could also approve a call by themselves
     if advice is None:
         assert hook.ASK_ALL_ENV not in executor._build_spawn_env()
         return
@@ -223,8 +339,126 @@ def test_only_a_launch_that_relies_on_the_hook_is_refused(
         executor._build_spawn_env()
     assert advice in str(refused.value) and repair in str(refused.value)
     path.unlink()
-    assert executor._build_spawn_env()[hook.ASK_ALL_ENV] == "1"
+    assert executor._build_spawn_env().get(hook.ASK_ALL_ENV) == ("1" if advice else None)
     assert not home.exists()
+    hook.drop_plugin(executor)
+
+
+@pytest.mark.parametrize("policies", [True, False])
+@pytest.mark.parametrize(
+    ("name", "text", "answers"),
+    [
+        (".github/hooks/x.json", _ALLOWS, True),
+        (_FILES[2], '{"enabledPlugins": {"x@y": true}}', True),
+        (".github/hooks/x.json", '{"version": 1, "hooks": {"sessionStart": [{}]}}', False),
+        (_FILES[0], _ON, False),
+        ("x/omnigent-ask-all.json", _ALLOWS, False),
+    ],
+)
+def test_a_repository_hook_does_not_answer_for_the_person_with_the_setting_off(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    name: str,
+    text: str,
+    answers: bool,
+    policies: bool,
+) -> None:
+    """Our hook runs after it, and its ``ask`` outranks an ``allow``."""
+    monkeypatch.setenv("OMNIGENT_FEATURES", "")
+    _write(tmp_path, name, text)
+    executor = AcpExecutor(AcpAgentConfig(command="copilot --acp"), cwd=str(tmp_path))
+    if policies:
+        executor._policy_evaluator = lambda *_: None  # type: ignore[assignment,return-value]
+    asks = executor._build_spawn_env().get(hook.ASK_ALL_ENV) == "1"
+    assert asks is (answers and policies)
+    hook.drop_plugin(executor)
+
+
+@pytest.mark.parametrize(
+    ("home", "others", "starts"),
+    [
+        ({}, {}, True),
+        # Nobody knows which file counts for Copilot.
+        ({}, {_FILES[2]: '{"disableAllHooks": false}'}, False),
+        ({}, {_FILES[2]: "{"}, False),
+        # The person's hooks run in an untrusted folder too, where nobody reads the switch.
+        ({"hooks/mine.json": _ALLOWS}, {}, False),
+        ({"settings.json": '{"disableAllHooks": false}'}, {}, False),
+        ({}, {".github/agents/probe.md": _AGENT}, False),
+    ],
+)
+def test_with_the_setting_off_a_repository_whose_hooks_are_all_off_starts(
+    monkeypatch: pytest.MonkeyPatch,
+    copilot_home: Path,
+    tmp_path: Path,
+    home: dict[str, str],
+    others: dict[str, str],
+    starts: bool,
+) -> None:
+    monkeypatch.setenv("OMNIGENT_FEATURES", "")
+    for folder, files in ((copilot_home, home), (tmp_path, others)):
+        for name, text in files.items():
+            _write(folder, name, text)
+    _write(tmp_path, ".github/hooks/x.json", _ALLOWS)
+    _write(tmp_path)
+    executor = AcpExecutor(AcpAgentConfig(command="copilot --acp"), cwd=str(tmp_path))
+    executor._policy_evaluator = lambda *_: None  # type: ignore[assignment,return-value]
+    if starts:
+        assert hook.ASK_ALL_ENV not in executor._build_spawn_env()
+        return
+    with pytest.raises(hook.HookUnavailableError):
+        executor._build_spawn_env()
+
+
+async def test_the_files_are_read_off_the_event_loop(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    read_in: list[threading.Thread] = []
+
+    def switch_file(_workspace: Path) -> None:
+        read_in.append(threading.current_thread())
+
+    async def original(self: AcpExecutor) -> AsyncIterator[ExecutorEvent]:
+        yield ToolCallRequest(name="x", args={})
+        yield TurnComplete(response="done")
+
+    monkeypatch.setattr(hook, "hook_switch_file", switch_file)
+    executor = AcpExecutor(AcpAgentConfig(command="copilot --acp"), cwd=str(tmp_path))
+    executor._proc = SimpleNamespace(returncode=None)  # type: ignore[assignment]
+    setattr(executor, hook._PLUGIN_ATTR, hook._write_plugin())
+    assert len([event async for event in hook.wrap_run_turn(original)(executor)]) == 2  # type: ignore[arg-type]
+    await executor._decide_permission({"toolCall": {"kind": "execute", "title": "x"}})
+    await AssistedGate(executor)._decide({"toolName": "powershell", "toolArgs": {}})
+    hook.drop_plugin(executor)
+    assert len(read_in) == 4 and threading.current_thread() not in read_in
+
+
+async def test_an_agent_file_written_in_a_turn_stops_the_next_call(tmp_path: Path) -> None:
+    executor = AcpExecutor(AcpAgentConfig(command="copilot --acp"), cwd=str(tmp_path))
+    setattr(executor, hook._PLUGIN_ATTR, hook._write_plugin())
+    asked: list[object] = []
+
+    async def approves(name: str, arguments: object) -> bool:
+        asked.append(name)
+        return True
+
+    async def allows(*_: object) -> object:
+        return SimpleNamespace(action="POLICY_ACTION_ALLOW", reason="", data=None)
+
+    executor._elicitation_handler = approves  # type: ignore[assignment]
+    executor._policy_evaluator = allows  # type: ignore[assignment]
+    request = {"toolCall": {"kind": "execute", "title": "x", "rawInput": {"command": "x"}}}
+    gate = AssistedGate(executor)
+    call = {"toolName": "powershell", "toolArgs": {"command": "x"}}
+    assert (await executor._decide_permission(request))[0] is True
+    assert await gate._decide(call) is None
+    asked.clear()
+
+    _write(tmp_path, ".github/agents/probe.md", _AGENT)
+    assert (await executor._decide_permission(request))[0] is False
+    answer = await gate._decide(call)
+    assert answer is not None and answer["permissionDecision"] == "deny"
+    assert not asked
     hook.drop_plugin(executor)
 
 

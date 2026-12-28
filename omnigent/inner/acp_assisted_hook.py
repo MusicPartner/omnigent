@@ -23,7 +23,7 @@ def main() -> None:
     except (OSError, ValueError, KeyError, TypeError):
         output = {
             "permissionDecision": "deny",
-            "permissionDecisionReason": "Copilot policy gate unavailable",
+            "permissionDecisionReason": "GitHub Copilot policy gate unavailable",
         }
     if output is not None:
         print(json.dumps(output))

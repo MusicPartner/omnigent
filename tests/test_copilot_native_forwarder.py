@@ -281,7 +281,7 @@ def test_session_error_posts_failed_with_message(tmp_path: Path) -> None:
     failed = [action for action in actions if isinstance(action, _TerminalStatus)]
     assert [(action.status, action.output) for action in failed] == [
         ("failed", "You have exceeded your monthly quota"),
-        ("failed", "Copilot reported a rate_limit error."),
+        ("failed", "GitHub Copilot reported a rate_limit error."),
     ]
 
 

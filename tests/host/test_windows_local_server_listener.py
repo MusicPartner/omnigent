@@ -57,11 +57,12 @@ def _listen(monkeypatch: pytest.MonkeyPatch, *listeners: tuple[str, int, int]) -
 @pytest.mark.parametrize(
     ("listeners", "foreign"),
     [
-        ([], False),
+        ([], True),  # whoever takes the free port gets the request
         ([("127.0.0.1", 8123, 2)], False),
         ([("127.0.0.1", 8123, 3)], True),
         ([("127.0.0.1", 8123, 99)], True),  # its owner cannot be read
-        ([("127.0.0.1", 9000, 3), ("192.0.2.1", 8123, 3)], False),
+        ([("127.0.0.1", 9000, 3), ("192.0.2.1", 8123, 3)], True),  # none on loopback
+        ([("127.0.0.1", 8123, 2), ("192.0.2.1", 8123, 3)], False),
         ([("0.0.0.0", 8123, 3)], True),
         ([("::1", 8123, 2), ("0.0.0.0", 8123, 3)], True),
         # The listener on the loopback address takes its connections.
@@ -69,7 +70,7 @@ def _listen(monkeypatch: pytest.MonkeyPatch, *listeners: tuple[str, int, int]) -
         ([("127.0.0.1", 8123, 2), ("127.0.0.1", 8123, 3)], True),
     ],
 )
-def test_only_a_listener_of_another_account_is_foreign(
+def test_only_a_listener_of_this_account_is_trusted(
     monkeypatch: pytest.MonkeyPatch, listeners: list[tuple[str, int, int]], foreign: bool
 ) -> None:
     _listen(monkeypatch, *listeners)

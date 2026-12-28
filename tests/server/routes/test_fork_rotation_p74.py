@@ -8,6 +8,11 @@ from fastapi import FastAPI
 
 from omnigent._wrapper_labels import CLAUDE_NATIVE_WRAPPER_VALUE, WRAPPER_LABEL_KEY
 from omnigent.managed_connections import ManagedConnections
+from omnigent.project_connections import (
+    MANAGED_CONNECTION_LABEL_KEY,
+    PROJECT_CONNECTION_LABEL_KEY,
+)
+from omnigent.stores.permission_store.sqlalchemy_store import SqlAlchemyPermissionStore
 from tests.server.routes.test_fork_connection_session_sweep import (
     _bound_project,
     _session,
@@ -94,6 +99,62 @@ async def test_next_turn_after_reconnect_replaces_busy_runner_once(
             )
             assert delivered and delivered["api_key"] == "replacement"
     assert ended_runners == [sid]
+
+
+@pytest.mark.parametrize("on_the_key", ["root", "sub-agent"])
+async def test_a_runner_is_kept_while_a_sub_agent_in_it_works(
+    app_and_service: tuple[FastAPI, ManagedConnections],  # noqa: F811
+    ended_runners: list[str],  # noqa: F811
+    db_uri: str,
+    on_the_key: str,
+) -> None:
+    """A terminal agent's root reads idle while its sub-agent runs in the same runner."""
+    from omnigent._fork import patches, rotation  # noqa: F401
+    from omnigent.server.routes.sessions import routes_events
+
+    app, service = app_and_service
+    app.state.host_registry = object()
+    store = service.session_store
+    assert store is not None
+    patches.apply_to(routes_events)
+    async with _as(app, "root") as client:
+        url = "/v1/managed-connections"
+        connection = (await client.post(url, json=BODY)).json()["id"]
+        labels = {
+            PROJECT_CONNECTION_LABEL_KEY: "claude+isolated",
+            MANAGED_CONNECTION_LABEL_KEY: connection,
+        }
+        root = store.create_conversation(
+            host_id=HOST,
+            workspace="/work",
+            runner_id="runner-1",
+            labels=labels if on_the_key == "root" else {},
+        ).id
+        SqlAlchemyPermissionStore(db_uri).grant("root", root, 4)
+        child = store.create_conversation(
+            kind="sub_agent",
+            parent_conversation_id=root,
+            runner_id="runner-1",
+            labels=labels if on_the_key == "sub-agent" else {},
+        ).id
+        store.set_session_live_status(root, "idle")
+        store.set_session_live_status(child, "running")
+        response = await client.patch(f"{url}/{connection}", json={"api_key": "replacement"})
+        assert response.status_code == 200, response.text
+
+    async def next_message_to_the_root() -> bool:
+        conv = store.get_conversation(root)
+        assert conv is not None
+        return await routes_events._maybe_wake_stale_resumable_managed_sandbox(
+            session_id=root, conv=conv, app_state=app.state, conversation_store=store
+        )
+
+    assert not await next_message_to_the_root()
+    assert ended_runners == []
+
+    store.set_session_live_status(child, "idle")
+    assert await next_message_to_the_root()
+    assert ended_runners == [root]
 
 
 _SETTINGS = "web/src/components/connections/ProjectConnectionsSection.tsx"

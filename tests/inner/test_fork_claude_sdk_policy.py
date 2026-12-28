@@ -6,6 +6,7 @@ import json
 import os
 import sys
 import threading
+import time
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -17,6 +18,7 @@ import claude_agent_sdk as sdk
 import pytest
 
 from omnigent._fork.claude_sdk_policy import _sparing_own_tools_only
+from omnigent.inner import claude_sdk_executor
 from omnigent.inner.claude_sdk_executor import ClaudeSDKExecutor
 from omnigent.inner.executor import ToolCallComplete, ToolCallStatus
 from tests._helpers.mcp_disabled_servers import isolate_claude_settings
@@ -212,6 +214,21 @@ async def test_a_call_is_judged_and_shown_once(tool: str, evaluations: int) -> N
 
     assert executor._policy_evaluator.await_count == evaluations
     executor._elicitation_handler.assert_awaited_once_with(tool, {})
+
+
+async def test_a_late_question_is_not_judged_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Of many calls at once, Claude asks about the last when the others are answered."""
+    executor = _executor("default", "POLICY_ACTION_ASK")
+    options = await _turn_options(executor)
+    call = {"tool_name": ALLOWED, "tool_input": {"text": "\ud83d"}}
+    await _run_hooks(options, call)
+    later = SimpleNamespace(**{**vars(time), "monotonic": lambda: time.monotonic() + 7200})
+    monkeypatch.setattr(claude_sdk_executor, "time", later)
+    context = SimpleNamespace(tool_use_id="call", agent_id=None)
+    result = await options.can_use_tool(ALLOWED, call["tool_input"], context)
+    assert result.behavior == "allow"
+    executor._policy_evaluator.assert_awaited_once()
+    executor._elicitation_handler.assert_awaited_once()
 
 
 async def test_input_rewritten_after_the_hook_is_judged_again() -> None:

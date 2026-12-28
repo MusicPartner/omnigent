@@ -148,9 +148,12 @@ def _composer(pane: str) -> _Composer | None:
     """Return the composer of *pane*, or ``None`` while a question or a picker replaces it.
 
     Its lower edge is the landmark: a person's own status line can add lines under
-    Copilot's, and the sidebar can stand beside all of them.
+    Copilot's, also an input box of its own, and the sidebar can stand beside all of them.
+    So of the boxes at the end of the screen, the highest one is Copilot's.
     """
     lines = [line.rstrip() for line in pane.splitlines() if line.strip()]
+    found: _Composer | None = None
+    depth = column = 0
     for pattern, read in ((_BLOCK_EDGE, _block_text), (_PLAIN_EDGE, _plain_text)):
         for index in reversed(range(len(lines) - 1)):
             edge = pattern.fullmatch(lines[index])
@@ -163,14 +166,21 @@ def _composer(pane: str) -> _Composer | None:
                 has_the_keys = not (behind and hints.strip())
                 main = [_BORDER.split(line, maxsplit=1)[-1] for line in lines]
             status, *_ = under = main[index + 1 :]
+            # A higher box starts in the same column; the chat is indented.
+            if found and not (
+                edge.start(1) == column and depth < len(under) <= _MOST_LINES_UNDER_A_HINT + 1
+            ):
+                continue
             if status.startswith("╭") or _QUESTION_HINT.search("\n".join(under)):
+                if found:
+                    continue
                 return None
             composer = _Composer(pane, read(main[:index]), status.strip(), has_the_keys)
             # A person's own status line can hold a rule and stand under a question, whose
             # first answer is yes. So a rule alone is no composer.
             if composer.text is not None or pattern is _BLOCK_EDGE:
-                return composer
-    return _cut_composer(pane, lines)
+                found, depth, column = composer, len(under), edge.start(1)
+    return found or _cut_composer(pane, lines)
 
 
 def _cut_composer(pane: str, lines: list[str]) -> _Composer | None:
@@ -342,7 +352,7 @@ def _stop_turn(original: Callable[..., Any], module: Any) -> Any:
             calls = _last_records(bridge_dir, _CALL_ENDS)
             module._run_tmux(terminal[0], "send-keys", "-t", terminal[1], "C-c")
             unanswered[terminal] = pane
-            asked, goes_on = question_on(pane), 0
+            asked, goes_on, drafted_at = question_on(pane), 0, 0.0
             deadline = time.monotonic() + _STOP_CONFIRM_S
             while time.monotonic() < deadline:
                 time.sleep(module._POLL_INTERVAL_S)
@@ -360,10 +370,19 @@ def _stop_turn(original: Callable[..., Any], module: Any) -> Any:
                     or _last_records(bridge_dir, _CALL_ENDS) != calls
                 )
                 goes_on = goes_on + 1 if again else 0
+                # At a composer that has just gone idle Ctrl+C removes the draft. So with one
+                # the turn must go on for longer than the screen can lag behind its end.
+                if not (again and _typed(pane)):
+                    drafted_at = 0.0
+                elif not drafted_at:
+                    drafted_at = time.monotonic()
+                    deadline = max(deadline, drafted_at + _SCREEN_S + _STOP_CONFIRM_S)
+                if drafted_at and time.monotonic() - drafted_at < _SCREEN_S:
+                    continue
                 if goes_on >= 2 and not _turn_has_ended(bridge_dir):
                     calls = _last_records(bridge_dir, _CALL_ENDS)
                     module._run_tmux(terminal[0], "send-keys", "-t", terminal[1], "C-c")
-                    unanswered[terminal], asked, goes_on = pane, other, 0
+                    unanswered[terminal], asked, goes_on, drafted_at = pane, other, 0, 0.0
                     deadline = time.monotonic() + _STOP_CONFIRM_S
 
     return inject_interrupt

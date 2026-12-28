@@ -38,6 +38,30 @@ def test_prefer_native_codex_exe_finds_vendor_exe_behind_cmd_shim(tmp_path: Path
     assert codex_windows.prefer_native_codex_exe(str(shim)) == str(native)
 
 
+@pytest.mark.parametrize("vendored", [True, False], ids=["vendor-exe", "own-wrapper"])
+def test_a_configured_codex_shim_runs_only_the_exe_installed_beside_it(
+    vendored: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from omnigent.inner import codex_harness
+
+    shim = tmp_path / "codex.cmd"
+    shim.write_text("@echo off\n", encoding="utf-8")
+    native = tmp_path / "node_modules/@openai/codex/vendor/x/codex.exe"
+    if vendored:
+        native.parent.mkdir(parents=True)
+        native.write_bytes(b"")
+    monkeypatch.setattr(codex_windows, "resolve_cli_binary", lambda name: r"C:\other\codex.exe")
+    monkeypatch.setenv("OMNIGENT_CODEX_PATH", str(shim))
+
+    if vendored or os.name != "nt":
+        expected = native if os.name == "nt" else shim
+        assert codex_harness.resolve_harness_path("codex") == str(expected)
+    else:
+        # Windows could run parts of the arguments as commands, also through one's own wrapper.
+        with pytest.raises(ImportError, match=r"OMNIGENT_CODEX_PATH to a codex\.exe"):
+            codex_harness.resolve_harness_path("codex")
+
+
 def test_prefer_native_codex_exe_handles_uppercase_cmd_suffix(tmp_path: Path) -> None:
     shim = tmp_path / "npm" / "codex.CMD"
     native = shim.parent / "node_modules" / "@openai" / "codex" / "vendor" / "win" / "codex.exe"
@@ -60,15 +84,82 @@ def test_prefer_native_codex_exe_falls_back_to_resolver_without_vendor_exe(
     assert codex_windows.prefer_native_codex_exe(str(shim)) == r"C:\bin\codex.exe"
 
 
-def test_prefer_native_codex_exe_returns_shim_when_resolver_finds_nothing(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+def test_a_batch_file_without_its_native_program_is_not_used(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
+    """An argument of a batch file can run a command: ``" & calc & "``."""
     shim = tmp_path / "npm" / "codex.cmd"
     shim.parent.mkdir(parents=True)
     shim.write_text("@echo off\n", encoding="utf-8")
 
     monkeypatch.setattr(codex_windows, "resolve_cli_binary", lambda name: None)
-    assert codex_windows.prefer_native_codex_exe(str(shim)) == str(shim)
+    assert codex_windows.prefer_native_codex_exe(str(shim)) is None
+    assert "npm install -g @openai/codex" in caplog.text
+
+
+@pytest.fixture
+def lone_shims(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """A folder where Codex and Claude are only batch files."""
+    from omnigent.harnesses.codex_native import app_server
+    from omnigent.inner import claude_windows, codex_executor
+    from omnigent.onboarding import harness_install
+
+    for name in ("codex", "claude"):
+        (tmp_path / f"{name}.cmd").write_text("@echo off\n", encoding="utf-8")
+
+    def resolve(name: str, **_options: object) -> str | None:
+        shim = tmp_path / f"{name}.cmd"
+        return str(shim) if shim.exists() else None
+
+    assert app_server._find_codex_cli is codex_executor._find_codex_cli
+    monkeypatch.setattr(codex_windows, "IS_WINDOWS", True)
+    for module in (codex_windows, claude_windows, codex_executor, harness_install):
+        monkeypatch.setattr(module, "resolve_cli_binary", resolve)
+    monkeypatch.setattr("omnigent._platform.resolve_cli_binary", resolve)
+    return tmp_path
+
+
+def test_the_chat_says_why_a_lone_batch_file_does_not_start(
+    monkeypatch: pytest.MonkeyPatch, lone_shims: Path
+) -> None:
+    from omnigent.errors import OmnigentError
+    from omnigent.harnesses.codex_native.app_server import build_codex_native_server
+    from omnigent.inner.codex_executor import CodexExecutor
+    from omnigent.runner.native.orchestration import _native_terminal_start_error_payload
+
+    def build() -> None:
+        build_codex_native_server(
+            socket_path=lone_shims / "codex.sock",
+            codex_home=lone_shims / "home",
+            cwd=lone_shims,
+            model=None,
+            profile=None,
+            bridge_dir=lone_shims / "bridge",
+            ap_server_url=None,
+            ap_auth_headers={},
+        )
+
+    with pytest.raises(OmnigentError) as refused:
+        build()
+    shown = _native_terminal_start_error_payload(refused.value, "Codex", session_id="conv_1")
+    with pytest.raises(ImportError) as sdk_refused:
+        CodexExecutor()
+    for message in (shown["message"], str(sdk_refused.value)):
+        assert "npm install -g @openai/codex@latest" in message[:200]
+        assert str(lone_shims / "codex.cmd") in message and "runner log" not in message
+    # Without any Codex the message is upstream's.
+    (lone_shims / "codex.cmd").unlink()
+    with pytest.raises(ImportError, match="on PATH"):
+        build()
+
+
+def test_readiness_does_not_call_a_lone_batch_file_installed(lone_shims: Path) -> None:
+    from omnigent.harnesses.codex_native import main
+    from omnigent.onboarding.harness_install import harness_cli_binary, harness_cli_installed
+
+    assert main._codex_auth_unavailable_reason() == main.HARNESS_BINARY_MISSING
+    for family in ("openai", "anthropic"):
+        assert harness_cli_binary(family) is None and not harness_cli_installed(family)
 
 
 def test_find_codex_cli_on_non_windows_returns_resolver_value_unchanged(

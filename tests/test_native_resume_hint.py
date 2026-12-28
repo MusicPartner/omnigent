@@ -10,16 +10,6 @@ from omnigent.native._native_resume_hint import (
 )
 
 
-@pytest.fixture(autouse=True)
-def _force_posix_shell_for_legacy_expectations(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Keep the existing copy/paste examples deterministic across test hosts."""
-    from omnigent.native import _native_resume_hint as resume_hint
-    from omnigent.native import shell as native_shell
-
-    monkeypatch.setattr(resume_hint, "IS_WINDOWS", False)
-    monkeypatch.setattr(native_shell, "IS_WINDOWS", False)
-
-
 def test_format_native_resume_command_includes_remote_context(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

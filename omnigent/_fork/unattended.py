@@ -6,6 +6,7 @@ import contextlib
 import contextvars
 import dataclasses
 import functools
+import logging
 from collections.abc import Callable, Coroutine, Iterable, Iterator, Mapping
 from typing import TYPE_CHECKING, Any
 
@@ -46,6 +47,8 @@ if TYPE_CHECKING:
     from omnigent.stores.agent_store import AgentStore
     from omnigent.stores.conversation_store import ConversationStore
     from omnigent.stores.permission_store import PermissionStore
+
+_logger = logging.getLogger(__name__)
 
 # Each Copilot harness by its label, and the harness whose worker gets the modes in its
 # environment; the launch of the terminal reads the labels itself.
@@ -472,7 +475,11 @@ VIEWER_HEADER = "x-omnigent-viewer"
 REPL_VIEWER = "repl"
 # Who has each session open, and where their access is stored; a client that does not say what it
 # is does not count. A viewer is ``None`` without sign-in and for the user of a local server.
-_person_streams: dict[str, list[tuple[str | None, PermissionStore | None]]] = {}
+# The last value tells a stream (``None``) from a terminal, and whether that terminal pops up
+# a policy's card.
+_person_streams: dict[str, list[tuple[str | None, PermissionStore | None, bool | None]]] = {}
+# The terminals that show a policy's card; the runner has no popup for the others.
+_POPUP_HARNESSES = ("claude-native", "codex-native", "opencode-native")
 
 
 def _opened_by_person(request: Request, viewer: str | None) -> bool:
@@ -498,10 +505,12 @@ def _sent_by_person(connection: HTTPConnection, viewer: str | None) -> bool:
 
 
 @contextlib.contextmanager
-def _watching(session_id: str, connection: HTTPConnection, viewer: str | None) -> Iterator[None]:
+def _watching(
+    session_id: str, connection: HTTPConnection, viewer: str | None, popup: bool | None = None
+) -> Iterator[None]:
     """Count *viewer* as a person who has the session open."""
     # Without a viewer nothing is looked up, and upstream's stand-in has no app.
-    watcher = (viewer, connection.app.state.permission_store if viewer else None)
+    watcher = (viewer, connection.app.state.permission_store if viewer else None, popup)
     _person_streams.setdefault(session_id, []).append(watcher)
     try:
         yield
@@ -529,10 +538,12 @@ def _may_answer(viewer: str | None, permissions: PermissionStore | None, session
     return True
 
 
-def _is_watched(session_id: str) -> bool:
+def _is_watched(session_id: str, popup_only: bool = False) -> bool:
     """Whether a person who may answer the session's cards has it, or one above it, open.
 
-    A sub-agent's card is also shown in every session above it.
+    A sub-agent's card is also shown in every session above it. A terminal shows its agent's own
+    questions, but a policy's card only as the popup of its own session: with *popup_only*, no
+    other terminal counts.
     """
     from omnigent.runtime import get_conversation_store
     from omnigent.server.routes._sessions.helpers import _ancestor_session_ids
@@ -540,7 +551,12 @@ def _is_watched(session_id: str) -> bool:
     if not _person_streams:
         return False
     shown_in = (session_id, *_ancestor_session_ids(get_conversation_store(), session_id))
-    watchers = {watcher for shown in shown_in for watcher in _person_streams.get(shown, ())}
+    watchers = {
+        (viewer, permissions)
+        for shown in shown_in
+        for viewer, permissions, popup in _person_streams.get(shown, ())
+        if not popup_only or popup is None or (popup and shown == session_id)
+    }
     return any(_may_answer(viewer, permissions, session_id) for viewer, permissions in watchers)
 
 
@@ -585,16 +601,18 @@ def _count_typing_person(original: Callable[..., Any], _module: object) -> Calla
 
         # The attach route authorized this user, and lets only the owner type.
         viewer = attribution_user(current_user_id())
-        agents = {
-            terminal_resource_id(each.terminal_name, "main") for each in NATIVE_CODING_AGENTS
+        popups = {
+            terminal_resource_id(each.terminal_name, "main"): each.harness in _POPUP_HARNESSES
+            for each in NATIVE_CODING_AGENTS
         }
+        popup = popups.get(websocket.path_params.get("terminal_id"))
         counted: contextlib.AbstractContextManager[None] = contextlib.nullcontext()
         if (
-            websocket.path_params.get("terminal_id") in agents
+            popup is not None
             and websocket.query_params.get("read_only", "false").lower() == "false"
             and _sent_by_person(websocket, viewer)
         ):
-            counted = _watching(websocket.path_params["session_id"], websocket, viewer)
+            counted = _watching(websocket.path_params["session_id"], websocket, viewer, popup)
         with counted:
             return await original(websocket, *args, **kwargs)
 
@@ -622,8 +640,7 @@ def gate_wait(labels: Mapping[str, str]) -> float | None:
 
     if labels.get(LABEL) not in COPILOT:
         return None
-    if _modes_off():
-        labels = _labels_with_flag_off(labels)
+    # A session that runs when the flag goes off keeps its gate, so its stored modes count.
     mode = labels.get(MODE)
     if mode not in PERMISSION_MODES or (
         mode == "manual" and labels.get(EXECUTION) not in ("plan", "autopilot")
@@ -667,6 +684,10 @@ _WATCH_INTERVAL_SECONDS = 5
 _shown_to_watcher: contextvars.ContextVar[bool] = contextvars.ContextVar(
     "unattended_shown_to_watcher", default=False
 )
+# Set when that card is a scheduled run's: only a terminal that pops it up counts as watching.
+_popup_only: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "unattended_popup_only", default=False
+)
 
 
 async def _until_unwatched(session_id: str, is_open: Callable[[], bool]) -> bool:
@@ -677,13 +698,14 @@ async def _until_unwatched(session_id: str, is_open: Callable[[], bool]) -> bool
 
     now = asyncio.get_running_loop().time
     last_seen = now()
+    popup_only = _popup_only.get()
     while now() - last_seen < UNWATCHED_CARD_SECONDS:
         await asyncio.sleep(_WATCH_INTERVAL_SECONDS)
         if not is_open():
             return False
         # A database that is busy for a moment must not end the watch: the card would stay.
         with contextlib.suppress(SQLAlchemyError):
-            if await asyncio.to_thread(_is_watched, session_id):
+            if await asyncio.to_thread(_is_watched, session_id, popup_only):
                 last_seen = now()
     return True
 
@@ -737,30 +759,84 @@ def end_unwatched_card(
         task.add_done_callback(_card_watchers.discard)
 
 
+async def _clear_expired_card(session_id: str, ids: Mapping[str, Any]) -> None:
+    """Take an expired card away at once: upstream keeps it for a retry that will not come, and
+    a click on it meanwhile would be answered "no" unheard."""
+    import asyncio
+
+    from omnigent.server.routes._sessions.helpers import (
+        _publish_elicitation_resolved,
+        _publish_elicitation_resolved_to_ancestors,
+    )
+
+    elicitation_id = ids["elicitation_id"]
+    _publish_elicitation_resolved(session_id, elicitation_id, reason="unanswered")
+    if store := ids.get("conversation_store"):
+        await asyncio.to_thread(
+            _publish_elicitation_resolved_to_ancestors,
+            store,
+            session_id,
+            elicitation_id,
+            reason="unanswered",
+        )
+
+
 async def _while_answerable[Answer](
-    card: Coroutine[Any, Any, Answer],
+    card: Callable[..., Coroutine[Any, Any, Answer]],
     session_id: str,
+    ids: dict[str, Any],
     deadline: float | None,
     watched: bool,
     expired: Answer,
 ) -> Answer:
-    """Await *card* until *deadline*, and with *watched* until nobody has the session open."""
-    import asyncio
+    """Await *card* until *deadline*, and with *watched* until nobody has the session open.
 
+    *ids* are the keyword arguments of *card*, which needs a known id to be taken away.
+    """
+    import asyncio
+    import secrets
+
+    ids["elicitation_id"] = ids.get("elicitation_id") or f"elicit_{secrets.token_hex(16)}"
     limit = asyncio.timeout_at(deadline)
     watcher = None
     try:
         async with limit:
             if watched:
                 watcher = asyncio.create_task(_expire_when_unwatched(session_id, limit))
-            return await card
+            return await card(**ids)
     except TimeoutError:
         if not limit.expired():
             raise
+        await _clear_expired_card(session_id, ids)
         return expired
     finally:
         if watcher is not None:
             watcher.cancel()
+
+
+def _spec_gate_labels(session_id: str, store: ConversationStore) -> dict[str, str]:
+    """The labels of a session without any whose agent's own settings bring a Copilot gate."""
+    from omnigent.runtime import get_agent_cache, get_agent_store
+
+    try:
+        session = store.get_conversation(session_id)
+        if session is None or session.agent_id is None:
+            return {}
+        agent = get_agent_store().get(session.agent_id)
+        if agent is None:
+            return {}
+        spec = get_agent_cache().load(agent.id, agent.bundle_location, expand_env=True).spec
+        harness = session.harness_override or spec.executor.config.get("harness")
+        harness = builtin_acp_harness(harness) or harness
+        mode = spec.executor.config.get("permission_mode")
+    except Exception:
+        _logger.debug("could not read the agent of %s", session_id, exc_info=True)
+        return {}
+    # Only "assisted" does: manual has no gate, and allow-all from a spec is not applied. The
+    # terminal takes its mode from the session alone.
+    if mode != "assisted" or harness not in ("copilot", "acp:copilot-cli"):
+        return {}
+    return {LABEL: harness, MODE: mode}
 
 
 def _bound_ask_hold(original: Callable[..., Any], _module: object) -> Callable[..., Any]:
@@ -784,6 +860,8 @@ def _bound_ask_hold(original: Callable[..., Any], _module: object) -> Callable[.
             if phase == Phase.TOOL_CALL
             else {}
         )
+        if phase == Phase.TOOL_CALL and LABEL not in labels:
+            labels = await asyncio.to_thread(_spec_gate_labels, session_id, store)
         bound = gate_wait(labels)
         watched = bound is None and _shown_to_watcher.get()
         if bound is None and not watched:
@@ -795,8 +873,9 @@ def _bound_ask_hold(original: Callable[..., Any], _module: object) -> Callable[.
             return False
         # An expired card is cleared as an unanswered one; approving it later applies nothing.
         return await _while_answerable(
-            original(request, session_id=session_id, phase=phase, **kwargs),
+            functools.partial(original, request, session_id=session_id, phase=phase),
             session_id,
+            kwargs,
             deadline,
             watched,
             False,
@@ -854,6 +933,7 @@ class _UnattendedDisposition:
         from omnigent.server.feature_flags import Feature
 
         _shown_to_watcher.set(False)
+        _popup_only.set(False)
         if not ask.flags.enabled(Feature.UNATTENDED_SESSIONS):
             return None
         session = ask.session
@@ -863,8 +943,10 @@ class _UnattendedDisposition:
         from omnigent.server.routes._sessions.helpers import session_stream
 
         # A person who is watching gets the card; only an unwatched session rejects.
-        if _is_watched(session.id):
+        popup_only = mode == _SCHEDULED_RUN
+        if _is_watched(session.id, popup_only):
             _shown_to_watcher.set(True)
+            _popup_only.set(popup_only)
             return None
 
         reason = ask.reason or "Approval required"
@@ -1030,23 +1112,23 @@ def _bound_own_card(original: Callable[..., Any], _module: object) -> Callable[.
         from omnigent.server.feature_flags import Feature, FeatureFlags
         from omnigent.server.schemas import ElicitationResult
 
-        card = functools.partial(original, request, session_id=session_id, params=params, **kwargs)
+        card = functools.partial(original, request, session_id=session_id, params=params)
         asker = params.policy_name or ""
         # A policy's name is free text, but only a policy's card has one of these phases.
         answers_no = asker.startswith(("claude_native_", "codex_native_")) and (
             params.phase not in ("tool_call", "request", "llm_request")
         )
         if not answers_no and not asker.startswith("copilot_native_"):
-            return await card()
+            return await card(**kwargs)
         flags = getattr(request.app.state, "feature_flags", FeatureFlags())
         if not flags.enabled(Feature.UNATTENDED_SESSIONS):
-            return await card()
+            return await card(**kwargs)
         session = await asyncio.to_thread(get_conversation_store().get_conversation, session_id)
         if session is None:
-            return await card()
+            return await card(**kwargs)
         mode = await asyncio.to_thread(_automatic_mode, session)
         if answers_no and mode != _SCHEDULED_RUN:
-            return await card()
+            return await card(**kwargs)
         # Claude tells its agent the feedback; the mark is for the answer to Codex.
         no = {"unattended_rejection": _NOBODY_WATCHES, "feedback": _NOBODY_WATCHES}
         refusal = ElicitationResult(action="cancel", content=no) if answers_no else None
@@ -1055,7 +1137,9 @@ def _bound_own_card(original: Callable[..., Any], _module: object) -> Callable[.
         else:
             bound = gate_wait(session.labels)
             deadline = None if bound is None else asyncio.get_running_loop().time() + bound
-            answer = await _while_answerable(card(), session_id, deadline, bool(mode), refusal)
+            answer = await _while_answerable(
+                card, session_id, kwargs, deadline, bool(mode), refusal
+            )
         if mode and refusal and answer is refusal:
             _publish_refused_question(session_id, params.model_dump(), mode)
         return answer

@@ -24,6 +24,7 @@ import contextlib
 import logging
 import math
 import re
+import subprocess
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -74,6 +75,10 @@ _KEY_LANDS_S = 1.5
 _RENEW_S = 0.5
 _NEEDLE_CHARS = 60
 _SHOWN_CHARS = 200
+# A terminal of so many rows shows a question with the call that it is about.
+_ROOM_ROWS = 40
+# How long Copilot may take to draw a question again in a resized terminal.
+_REDRAW_S = 1.5
 _FIRST_ROW, _REFUSE = "1", "Escape"
 # Copilot takes no "Yes" to a long command before its end was on the screen.
 _MORE_TO_VIEW = re.compile(r"pgdn/spacetoviewbeforeapproving|view\d+moretoapprove")
@@ -85,6 +90,7 @@ _APPROVABLE = frozenset({"commands", "write", "mcp", "path", "url"})
 # Copilot shows the questions of tools first, then these; those of one kind in the log's order.
 _SHOWN_LATER = {"hook": 1, "path": 2, "url": 3}
 _NOT_PASSED_ON = "You approved it, but the answer could not be passed on to its terminal."
+_NOT_READ = f"{_NOT_PASSED_ON} If that terminal is small, make it larger before you try again."
 _OTHER_CALL = (
     "You approved it, but another call was still at work, and your answer could have approved "
     "that one instead."
@@ -219,14 +225,69 @@ def interactive_plan(arguments: dict[str, Any]) -> dict[str, Any]:
     return {**arguments, "actions": ["interactive"], "recommendedAction": "interactive"}
 
 
-def _in_time(done: Callable[[], bool]) -> bool:
+def _in_time(done: Callable[[], bool], limit_s: float | None = None) -> bool:
     """Wait until *done*; tell whether it came."""
-    deadline = time.monotonic() + _KEY_S
+    deadline = time.monotonic() + (_KEY_S if limit_s is None else limit_s)
     while not done():
         if time.monotonic() >= deadline:
             return False
         time.sleep(_KEY_POLL_S)
     return True
+
+
+@contextlib.contextmanager
+def _room_to_read(bridge_dir: Path, readable: Callable[[], bool]) -> Iterator[None]:
+    """Give a low terminal more rows while its question cannot be read, then its own again.
+
+    A low terminal scrolls the call out of the question, and no key may go to a call unread.
+    """
+    info = None if readable() else bridge.read_tmux_info(bridge_dir)
+    if info is None:
+        yield
+        return
+    from omnigent.native.mux import mux_program
+
+    socket_path, target = info["socket_path"], info["tmux_target"]
+
+    def ask(*args: str) -> str:
+        done = bridge.subprocess.run(
+            [mux_program(), "-S", socket_path, *args],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=bridge._TMUX_SEND_TIMEOUT_S,
+        )
+        return done.stdout.strip() if done.returncode == 0 else ""
+
+    def resize(rows: int) -> None:
+        bridge._run_tmux(socket_path, "resize-window", "-t", target, "-y", str(rows))
+
+    policy = ""
+    try:
+        rows = int(ask("display-message", "-p", "-t", target, "#{window_height}"))
+        # A resize makes this "manual", and a person's terminal would no longer set the size.
+        policy = ask("show-options", "-w", "-v", "-t", target, "window-size")
+    except (ValueError, OSError, subprocess.SubprocessError):
+        rows = 0
+    if not 0 < rows < _ROOM_ROWS:
+        yield
+        return
+    try:
+        try:
+            resize(_ROOM_ROWS)
+            _in_time(readable, _REDRAW_S)
+        except (OSError, RuntimeError):
+            _logger.warning("copilot terminal could not be made taller", exc_info=True)
+        yield
+    finally:
+        restore = (
+            ("-w", "-t", target, "window-size", policy)
+            if policy
+            else ("-wu", "-t", target, "window-size")
+        )
+        with contextlib.suppress(OSError, RuntimeError):
+            resize(rows)
+            bridge._run_tmux(socket_path, "set-option", *restore)
 
 
 def _kind(question: dict[str, Any]) -> str:
@@ -618,23 +679,28 @@ class LeftoverQuestions:
             pane = bridge.capture_copilot_pane(bridge_dir) or ""
             return _compact(pane) if marked(pane) and _asks(pane) and unchanged() else None
 
-        text = shown()
-        named = text is not None and (start in text or end in text)
-        if text and _MORE_TO_VIEW.search(text):
-            self._paged = subject if named else ""
-            bridge.send_copilot_pane_keys(bridge_dir, *_PAGES)
-        elif named or (text and self._paged == subject):
-            # First the hold, then the look: a hook that was answered before is in the record.
-            with contextlib.suppress(OSError), _no_hook_answers(bridge_dir):
-                if not may_go():
-                    return _OTHER_CALL
-                if shown() and _is_announced(bridge_dir, KEY_GOES_IN):
-                    self._pressed_at = time.time()
-                    bridge.send_copilot_pane_keys(bridge_dir, _FIRST_ROW)
-                    self._lands_until = time.time() + _KEY_LANDS_S
-                    if _in_time(done):
-                        return None
-        return _NOT_PASSED_ON
+        def readable() -> bool:
+            text = shown()
+            return text is not None and (start in text or end in text or self._paged == subject)
+
+        with _room_to_read(bridge_dir, readable):
+            text = shown()
+            named = text is not None and (start in text or end in text)
+            if text and _MORE_TO_VIEW.search(text):
+                self._paged = subject if named else ""
+                bridge.send_copilot_pane_keys(bridge_dir, *_PAGES)
+            elif named or (text and self._paged == subject):
+                # First the hold, then the look: an earlier hook's answer is in the record.
+                with contextlib.suppress(OSError), _no_hook_answers(bridge_dir):
+                    if not may_go():
+                        return _OTHER_CALL
+                    if shown() and _is_announced(bridge_dir, KEY_GOES_IN):
+                        self._pressed_at = time.time()
+                        bridge.send_copilot_pane_keys(bridge_dir, _FIRST_ROW)
+                        self._lands_until = time.time() + _KEY_LANDS_S
+                        if _in_time(done):
+                            return None
+            return _NOT_READ
 
     def _stop_unseen(self, log: _Log) -> None:
         """Stop a call that nobody saw on a card, when the last key can have approved it.

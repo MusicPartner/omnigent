@@ -31,7 +31,7 @@ from tests.server.helpers import create_test_agent, policy_tool_call_request
 
 LATE = "conv_" + "0" * 31 + "1"
 # The open stream of a person on a server without sign-in.
-PERSON = (None, None)
+PERSON = (None, None, None)  # an open stream: no viewer, so nothing is looked up
 
 
 @pytest.mark.parametrize(
@@ -1047,11 +1047,11 @@ async def test_only_a_viewer_who_may_resolve_the_card_counts_as_watching(
         ({LABEL: "claude-sdk", MODE: "assisted"}, True, None),
         ({LABEL: "claude-native"}, True, None),
         ({}, True, None),
-        # With the flag off a session keeps its strict modes, and so the gate they need.
+        # A session that runs when the flag goes off keeps the gate it started with.
         ({LABEL: "copilot", MODE: "assisted"}, False, 780),
         ({LABEL: "copilot", MODE: "allow-all", EXECUTION: "plan"}, False, 780),
-        ({LABEL: "copilot", MODE: "allow-all", EXECUTION: "agent"}, False, None),
-        ({LABEL: "copilot", MODE: "manual", EXECUTION: "autopilot"}, False, None),
+        ({LABEL: "copilot", MODE: "allow-all", EXECUTION: "agent"}, False, 780),
+        ({LABEL: "copilot", MODE: "manual", EXECUTION: "autopilot"}, False, 780),
     ],
 )
 def test_a_card_is_bounded_by_the_gate_that_guards_the_session(
@@ -1096,7 +1096,8 @@ async def test_a_card_the_gate_guards_is_held_only_until_the_gate_gives_up(
     assert store.get_labels.call_args_list == (
         [call("conv_1", (LABEL, MODE, EXECUTION))] if phase == Phase.TOOL_CALL else []
     )
-    assert store.get_conversation.called is (phase == Phase.REQUEST)
+    # The session is read for a request's card, and to clear an expired card on its parents.
+    assert store.get_conversation.called is (phase == Phase.REQUEST or not approved)
 
 
 async def test_a_timeout_of_the_hold_itself_is_not_taken_for_the_bound(
@@ -1114,24 +1115,34 @@ async def test_a_timeout_of_the_hold_itself_is_not_taken_for_the_bound(
         await hold(None, session_id="conv_1", phase=Phase.TOOL_CALL, conversation_store=store)
 
 
+@pytest.mark.parametrize(
+    "config,chosen",
+    [
+        ({"harness": "copilot"}, {"permission_mode": "allow-all"}),
+        # No review labels: the gate comes from the agent's own setting.
+        ({"harness": "copilot", "permission_mode": "assisted"}, {}),
+    ],
+    ids=["picked", "the agent's own"],
+)
 async def test_a_card_the_gate_gave_up_on_expires_and_a_late_accept_applies_nothing(
-    policy_client: httpx.AsyncClient, policy_app: FastAPI, monkeypatch: pytest.MonkeyPatch
+    policy_client: httpx.AsyncClient,
+    policy_app: FastAPI,
+    monkeypatch: pytest.MonkeyPatch,
+    config: dict[str, str],
+    chosen: dict[str, str],
 ) -> None:
     """The real hold: no person answers, the card ends with the gate, the call is denied."""
     from omnigent._fork import patches
     from omnigent.inner import acp_copilot_policy_hook
+    from omnigent.runtime import session_stream
 
     patches.install()
     flags = resolve_feature_flags({"OMNIGENT_FEATURES": "unattended_sessions"})
     policy_app.state.feature_flags = flags
     monkeypatch.setattr("omnigent.server.feature_flags._serving_feature_flags", lambda: flags)
     monkeypatch.setattr(acp_copilot_policy_hook, "GATE_REVIEW_SECONDS", 60.2)
-    agent = await create_test_agent(
-        policy_client, executor={"type": "omnigent", "config": {"harness": "copilot"}}
-    )
-    created = await policy_client.post(
-        "/v1/sessions", json={"agent_id": agent["id"], "permission_mode": "allow-all"}
-    )
+    agent = await create_test_agent(policy_client, executor={"type": "omnigent", "config": config})
+    created = await policy_client.post("/v1/sessions", json={"agent_id": agent["id"], **chosen})
     session_id = created.raise_for_status().json()["id"]
     path = f"/v1/sessions/{session_id}/policies"
     await policy_client.post(
@@ -1144,6 +1155,10 @@ async def test_a_card_the_gate_gave_up_on_expires_and_a_late_accept_applies_noth
         },
     )
     monkeypatch.setattr(unattended, "_person_streams", {session_id: [PERSON]})
+    published: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        session_stream, "publish", lambda _session_id, event: published.append(event)
+    )
     # The policy's own limit is a day: only the gate's bound ends the wait within the test.
     response = await asyncio.wait_for(
         policy_client.post(
@@ -1154,6 +1169,10 @@ async def test_a_card_the_gate_gave_up_on_expires_and_a_late_accept_applies_noth
     )
     assert response.raise_for_status().json()["result"] == "POLICY_ACTION_DENY"
     assert not orchestration._harness_parked_elicitations
+    # The card is gone with the answer, not only after upstream's grace for a hook's retry.
+    assert [e["reason"] for e in published if e["type"] == "response.elicitation_resolved"] == [
+        "unanswered"
+    ]
 
 
 @pytest.mark.parametrize("stays", [True, False])
@@ -1453,6 +1472,8 @@ async def test_a_terminals_own_question_does_not_wait_for_nobody(
 
     interrupt.assert_not_awaited()
     denied = [event for event in published if event["type"] == "response.policy_denied"]
+    if case.endswith("person-leaves") and refused:
+        assert any(e.get("reason") == "unanswered" for e in published)
     if refused:
         assert answer == refusal
         assert [(event["tool"], event["reason"]) for event in denied] == [
@@ -1469,16 +1490,17 @@ async def test_a_terminals_own_question_does_not_wait_for_nobody(
 
 
 @pytest.mark.parametrize(
-    "terminal,query,headers,typing",
+    "terminal,query,headers,popup",
     [
         ("terminal_claude_main", "", {}, True),
-        ("terminal_copilot_main", "?read_only=false", {}, True),
+        # Typed in, but no policy card pops up there.
+        ("terminal_copilot_main", "?read_only=false", {}, False),
         # Who only looks cannot answer in the terminal.
-        ("terminal_claude_main", "?read_only=true", {}, False),
+        ("terminal_claude_main", "?read_only=true", {}, None),
         # A shell of the session does not show the agent's question.
-        ("terminal_bash_s1", "", {}, False),
-        ("terminal_claude_main", "", {RUNNER_TUNNEL_TOKEN_HEADER: "token"}, False),
-        ("terminal_claude_main", "", {"X-Forwarded-Email": "machine@example.com"}, False),
+        ("terminal_bash_s1", "", {}, None),
+        ("terminal_claude_main", "", {RUNNER_TUNNEL_TOKEN_HEADER: "token"}, None),
+        ("terminal_claude_main", "", {"X-Forwarded-Email": "machine@example.com"}, None),
     ],
     ids=["claude", "copilot", "read-only", "shell", "agent", "machine"],
 )
@@ -1487,7 +1509,7 @@ def test_who_can_type_in_the_sessions_terminal_counts_as_watching(
     terminal: str,
     query: str,
     headers: dict[str, str],
-    typing: bool,
+    popup: bool | None,
 ) -> None:
     from omnigent._fork import patches
     from omnigent.server.auth import UnifiedAuthProvider
@@ -1515,7 +1537,9 @@ def test_who_can_type_in_the_sessions_terminal_counts_as_watching(
             if self.told:
                 await asyncio.Event().wait()
             self.told = True
-            return json.dumps({key: [who for who, _ in value] for key, value in watching.items()})
+            return json.dumps(
+                {key: [(who, shows) for who, _, shows in value] for key, value in watching.items()}
+            )
 
     monkeypatch.setattr(terminal_attach, "get_runner_ws_factory", lambda: lambda _path: Runner())
     app = FastAPI()
@@ -1531,9 +1555,71 @@ def test_who_can_type_in_the_sessions_terminal_counts_as_watching(
     with TestClient(app).websocket_connect(path, headers=who) as attached:
         told = json.loads(attached.receive_text())
 
-    assert told == ({"conv_1": ["owner@example.com"]} if typing else {})
+    assert told == ({} if popup is None else {"conv_1": [["owner@example.com", popup]]})
     # Detached again: nobody is left.
     assert watching == {}
+
+
+@pytest.mark.parametrize(
+    "attached,popup,sees_policy_card,sees_question",
+    [
+        ("child", None, True, True),
+        ("parent", None, True, True),
+        ("child", True, True, True),
+        ("child", False, False, True),
+        # A parent's terminal pops up only the parent's own cards.
+        ("parent", True, False, True),
+    ],
+    ids=["stream", "parent-stream", "popup", "no-popup", "parent-popup"],
+)
+def test_a_terminal_without_a_popup_does_not_watch_a_policys_card(
+    runtime_init: None,
+    monkeypatch: pytest.MonkeyPatch,
+    attached: str,
+    popup: bool | None,
+    sees_policy_card: bool,
+    sees_question: bool,
+) -> None:
+    from omnigent.runtime import get_conversation_store
+
+    store = get_conversation_store()
+    parent = store.create_conversation(labels={SCHEDULED_TASK_RUN_LABEL_KEY: "run_1"})
+    child = store.create_conversation(kind="sub_agent", parent_conversation_id=parent.id)
+    session_id = {"parent": parent.id, "child": child.id}[attached]
+    monkeypatch.setattr(unattended, "_person_streams", {session_id: [(None, None, popup)]})
+    # The disposition asks about a policy's card: without a watcher that sees it, it refuses.
+    assert _refused(child) is not sees_policy_card
+    assert unattended._is_watched(child.id) is sees_question
+
+
+@pytest.mark.parametrize("scheduled", [False, True], ids=["assisted", "scheduled-run"])
+async def test_only_a_scheduled_runs_card_expires_at_a_terminal_without_a_popup(
+    runtime_init: None, monkeypatch: pytest.MonkeyPatch, scheduled: bool
+) -> None:
+    """A person who started the session is at its terminal: the card waits for them."""
+    from omnigent.runtime import get_conversation_store
+
+    labels = {unattended.LABEL: "copilot-native", unattended.MODE: unattended.REVIEW_MODES[1]}
+    if scheduled:
+        labels = {SCHEDULED_TASK_RUN_LABEL_KEY: "run_1"}
+    session = get_conversation_store().create_conversation(labels=labels)
+    monkeypatch.setattr(unattended, "_WATCH_INTERVAL_SECONDS", 0)
+    monkeypatch.setattr(unattended, "UNWATCHED_CARD_SECONDS", 0.05)
+    popupless = {session.id: [(None, None, False)]}
+    monkeypatch.setattr(unattended, "_person_streams", popupless)
+    assert contextvars.copy_context().run(_refused, session) is scheduled
+
+    # A card shown in a browser that is then closed, the terminal still attached.
+    monkeypatch.setattr(unattended, "_person_streams", {session.id: [PERSON]})
+    context = contextvars.copy_context()
+    assert not context.run(_refused, session)
+    monkeypatch.setattr(unattended, "_person_streams", popupless)
+    checks = iter(range(200))
+    expired = await asyncio.create_task(
+        unattended._until_unwatched(session.id, lambda: next(checks, None) is not None),
+        context=context,
+    )
+    assert expired is scheduled
 
 
 @pytest.mark.parametrize("phase", ["tool_call", "request", "llm_request"])

@@ -54,6 +54,12 @@ CODEX_GATEWAY = "https://gateway.example.com/openai"
 KEY = "sk-fixture-1234567890"
 HOST_KEY = "host-login"
 _CLAUDE_CREDENTIALS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN")
+_CLAUDE_NAMES = (
+    *_CLAUDE_CREDENTIALS,
+    "OMNIGENT_CLAUDE_KEY_CLAUDE",
+    "ANTHROPIC_BASE_URL",
+    "ANTHROPIC_MODEL",
+)
 
 DELIVERED = {
     "connected": True,
@@ -192,7 +198,12 @@ class _StopAtLaunchError(RuntimeError):
     """The terminal registry was reached."""
 
 
-async def _start_claude(case: Case, monkeypatch: pytest.MonkeyPatch, workspace: Path) -> Launched:
+async def _start_claude(
+    case: Case,
+    monkeypatch: pytest.MonkeyPatch,
+    workspace: Path,
+    launch_args: list[str] | None = None,
+) -> Launched:
     launched = Launched()
     monkeypatch.setattr(
         project_connection_native,
@@ -206,7 +217,11 @@ async def _start_claude(case: Case, monkeypatch: pytest.MonkeyPatch, workspace: 
     registry.client_surface_env.return_value = {}
     registry.launch_required_terminal.side_effect = _StopAtLaunchError()
     snapshot = RunnerSessionInitSnapshot(
-        created_at=0, updated_at=0, workspace=str(workspace), labels=_labels(case, "claude")
+        created_at=0,
+        updated_at=0,
+        workspace=str(workspace),
+        labels=_labels(case, "claude"),
+        terminal_launch_args=launch_args,
     )
     try:
         await orchestration._auto_create_claude_terminal(
@@ -233,10 +248,7 @@ async def _start_claude(case: Case, monkeypatch: pytest.MonkeyPatch, workspace: 
     spec = registry.launch_required_terminal.await_args.kwargs["spec"]
     host = dict.fromkeys(_CLAUDE_CREDENTIALS, HOST_KEY)
     child = {k: v for k, v in {**host, **spec.env}.items() if k not in spec.env_unset}
-    launched.env = {
-        name: child.get(name)
-        for name in (*_CLAUDE_CREDENTIALS, "ANTHROPIC_BASE_URL", "ANTHROPIC_MODEL")
-    }
+    launched.env = {name: child.get(name) for name in _CLAUDE_NAMES}
     launched.isolated = "CLAUDE_CONFIG_DIR" in child
     launched.argv = tuple(spec.args)
     settings = Path(spec.args[spec.args.index("--settings") + 1])
@@ -271,13 +283,13 @@ async def _start_codex(case: Case, monkeypatch: pytest.MonkeyPatch, workspace: P
 
 
 def _claude_env(**values: str | None) -> dict[str, str | None]:
-    names = (*_CLAUDE_CREDENTIALS, "ANTHROPIC_BASE_URL", "ANTHROPIC_MODEL")
-    return {**dict.fromkeys(names), **values}
+    return {**dict.fromkeys(_CLAUDE_NAMES), **values}
 
 
 CLAUDE_ON_THE_KEY = _claude_env(
     ANTHROPIC_API_KEY="",
-    ANTHROPIC_AUTH_TOKEN=KEY,
+    # The key helper of the session's settings reads the key from here.
+    OMNIGENT_CLAUDE_KEY_CLAUDE=KEY,
     ANTHROPIC_BASE_URL=CLAUDE_GATEWAY,
     ANTHROPIC_MODEL="team-sonnet",
 )

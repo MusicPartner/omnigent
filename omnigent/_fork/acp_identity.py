@@ -107,16 +107,19 @@ def _shown(named: list[AcpAgentEntry]) -> dict[int, AcpAgentEntry]:
 
 
 def _as_shown(entry: AcpAgentEntry) -> AcpAgentEntry:
-    """Return *entry* under the built-in agent's name where it is that agent as it comes.
+    """Return *entry* under the built-in agent's name where it runs under that agent's id.
 
-    One with its own settings keeps its name, as does one that runs under another id, so no
-    two entries are shown alike.
+    Only another spelling of that name changes, whatever arguments and settings the entry has:
+    the web names it so by its id. ``_settings`` saves the config's own name.
     """
     from omnigent.onboarding.fork_copilot_names import shown_acp_entry
 
-    if entry.slug != COPILOT_CLI.slug or _has_own_settings(entry):
+    if entry.slug != COPILOT_CLI.slug:
         return entry
-    return shown_acp_entry(entry)
+    # ``shown_acp_entry`` compares the command too; under this id only the name counts.
+    command = " ".join((COPILOT_CLI.program, *COPILOT_CLI.args))
+    plain = dataclasses.replace(entry, command=command)
+    return dataclasses.replace(entry, name=shown_acp_entry(plain).name)
 
 
 def _agents(original: Any, _module: Any) -> Any:

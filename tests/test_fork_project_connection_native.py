@@ -56,6 +56,8 @@ from omnigent.runtime.launch_contributions import (
 )
 from tests._helpers.managed_route import route_session
 
+# Where a terminal's key helper finds the key of session "conv_1".
+_KEY_ENV = "OMNIGENT_CLAUDE_KEY_CONV_1"
 _GATEWAY = "https://gateway.example.com/v1"
 _MODELS = (
     {"id": "sonnet-team", "anthropic_id": "claude-sonnet-team", "family": "claude"},
@@ -163,12 +165,12 @@ async def test_a_managed_claude_launch_runs_on_the_connections_key_and_model(
     launch.pin_settings(["--settings", str(_empty_settings(tmp_path))])
     env, unset = await _terminal(launch, tmp_path, ["CLAUDECODE"])
     assert env["CLAUDE_CONFIG_DIR"] == str(tmp_path / "config")
-    assert env["ANTHROPIC_AUTH_TOKEN"] == "key-1"
+    assert env[_KEY_ENV] == "key-1"
     assert env["ANTHROPIC_BASE_URL"] == _GATEWAY
     assert unset[0] == "CLAUDECODE"
     # Ambient credentials go; the variables the connection sets itself stay.
-    assert "CLAUDE_CODE_OAUTH_TOKEN" in unset
-    assert "ANTHROPIC_AUTH_TOKEN" not in unset and "ANTHROPIC_API_KEY" not in unset
+    assert "CLAUDE_CODE_OAUTH_TOKEN" in unset and "ANTHROPIC_AUTH_TOKEN" in unset
+    assert "ANTHROPIC_API_KEY" not in unset
 
 
 @pytest.mark.parametrize("connection,token", [("conn-1", "key-1"), ("own-login", None)])
@@ -191,8 +193,8 @@ async def test_the_hosts_own_provider_supplies_no_credential_to_a_managed_launch
 
     assert "host-key" not in Path(settings).read_text(encoding="utf-8")
     assert "ANTHROPIC_AUTH_TOKEN" in host_unset
-    assert env.get("ANTHROPIC_AUTH_TOKEN") == token
-    assert ("ANTHROPIC_AUTH_TOKEN" in unset) is (token is None)
+    assert env.get(_KEY_ENV) == token
+    assert "ANTHROPIC_AUTH_TOKEN" in unset
     assert not set(unset) & env.keys()
 
 
@@ -407,7 +409,7 @@ async def test_the_runners_managed_claude_launch_pins_the_endpoint_in_its_settin
         )
 
     spec = registry.launch_required_terminal.await_args.kwargs["spec"]
-    assert spec.env["ANTHROPIC_AUTH_TOKEN"] == "key-1"
+    assert spec.env[_KEY_ENV] == "key-1"
     assert "CLAUDE_CODE_OAUTH_TOKEN" in spec.env_unset
     assert spec.args[spec.args.index("--model") + 1] == "claude-opus-4-8"
     catalog.assert_not_awaited()
@@ -533,7 +535,7 @@ async def test_a_native_launch_request_carries_its_session_and_no_part_prints_th
     env, _ = await _terminal(claude, tmp_path)
     codex.apply_env(server)
 
-    assert (env["ANTHROPIC_AUTH_TOKEN"], server.env[CODEX_KEY_ENV]) == ("key-1", "key-1")
+    assert (env[_KEY_ENV], server.env[CODEX_KEY_ENV]) == ("key-1", "key-1")
     requests = [item for item in seen if isinstance(item, LaunchRequest)]
     # One request per launch and contributor.
     assert {(item.stage, item.harness, item.session_id) for item in requests} == {

@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import sys
 import textwrap
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import psutil
 import pytest
@@ -24,6 +26,8 @@ _AGENT_SOURCE = textwrap.dedent(
     marker = os.environ.get("FAKE_ACP_MARKER")
     if marker:
         open(marker, "w").write(str(os.getpid()))
+    if args_file := os.environ.get("FAKE_ACP_ARGS"):
+        open(args_file, "w").write(json.dumps(sys.argv[1:]))
     for line in sys.stdin:
         msg = json.loads(line)
         method, rid = msg.get("method"), msg.get("id")
@@ -32,7 +36,7 @@ _AGENT_SOURCE = textwrap.dedent(
         elif method == "session/new":
             if mode == "hang":
                 time.sleep(60)
-            result = {"sessionId": "s1"}
+            result = {"sessionId": os.environ.get("FAKE_ACP_SESSION", "s1")}
             if mode == "models":
                 result["models"] = {
                     "currentModelId": "fast",
@@ -74,7 +78,12 @@ def _agent(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
         slug="fake",
         name="Fake",
         command=command,
-        env_passthrough=("FAKE_ACP_MODE", "FAKE_ACP_MARKER"),
+        env_passthrough=(
+            "FAKE_ACP_MODE",
+            "FAKE_ACP_MARKER",
+            "FAKE_ACP_ARGS",
+            "FAKE_ACP_SESSION",
+        ),
     )
     monkeypatch.setattr(
         "omnigent.onboarding.acp_auth.resolve_acp_agent",
@@ -203,6 +212,41 @@ async def test_handler_serves_acp_rows_and_falls_back(monkeypatch: pytest.Monkey
     assert missing.status == "failed"
     assert "unsupported" in (missing.error or "")
     _cleanup_host(host)
+
+
+@pytest.mark.parametrize(
+    ("session_id", "removed"),
+    [("0b6f1c9e-4a53-4f1e-9d0a-2f8c5b7e1a34", True), ("other", False)],
+    ids=["uuid", "not-a-uuid"],
+)
+async def test_a_copilot_look_up_starts_no_mcp_server_and_leaves_no_session_folder(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, session_id: str, removed: bool
+) -> None:
+    from omnigent._fork import copilot_cli, copilot_inventory
+
+    home = tmp_path / "home"
+    own = home / "session-state" / session_id
+    other = home / "session-state" / "1f0d9a52-7c1b-4d8e-8a44-6b3f2e9c0d17"
+    for folder in (own, other):
+        folder.mkdir(parents=True)
+    args_file = tmp_path / "args.json"
+    monkeypatch.setenv("COPILOT_HOME", str(home))
+    monkeypatch.setenv("FAKE_ACP_ARGS", str(args_file))
+    monkeypatch.setenv("FAKE_ACP_SESSION", session_id)
+    monkeypatch.setattr(copilot_cli, "drives_copilot_cli", lambda _executor: True)
+    servers = [SimpleNamespace(summary={"name": name}) for name in ("tickets", "files")]
+    monkeypatch.setattr(copilot_inventory, "copilot_mcp_servers", lambda _program: servers)
+
+    assert await acp_models.acp_model_rows("acp:fake") is not None
+
+    assert json.loads(args_file.read_text()) == [
+        "--disable-mcp-server",
+        "tickets",
+        "--disable-mcp-server",
+        "files",
+    ]
+    assert own.exists() is not removed
+    assert other.exists()
 
 
 def test_listing_copilot_models_needs_no_policy_and_no_hook(

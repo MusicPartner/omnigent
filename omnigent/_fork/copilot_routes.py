@@ -12,7 +12,7 @@ import dataclasses
 import functools
 import logging
 import os
-from collections.abc import AsyncGenerator, Callable, Sequence
+from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
 from typing import Any
 
 from omnigent.acp_builtin_agents import builtin_started_by
@@ -62,17 +62,32 @@ def offered_models(route: PreparedRoute) -> list[dict[str, Any]]:
     return [{"id": name, "default": info.default} for name, info in route.models.items()]
 
 
-def auto_refusal(route: PreparedRoute, model: str | None) -> str | None:
-    """Why Copilot cannot start on *model*, when it is ``auto`` with no default to run instead.
+def auto_refusal(
+    route: PreparedRoute, model: str | None, agent: str = "GitHub Copilot"
+) -> str | None:
+    """Why *agent* cannot start on *model*, when it is ``auto`` with no default to run instead.
 
     The CLI would ask the GitHub account for it, and the gateway does not know the name.
     """
     if not is_copilot_auto(model) or model in route.models:
         return None
     return (
-        "GitHub Copilot was not started: the model auto needs a default model, and the project's "
+        f"{agent} was not started: the model auto needs a default model, and the project's "
         "connection offers no models. Add them under Settings > Model connections, then start "
         "the session again."
+    )
+
+
+def _no_model_refusal(model: str | None, agent: str) -> str | None:
+    """Why *agent* cannot start without a model: the CLI needs one for a connection.
+
+    *model* is ``None`` only when none was picked and the connection offers none.
+    """
+    if model:
+        return None
+    return (
+        f"{agent} was not started: the project's connection offers no models and none was "
+        "picked. Add them under Settings > Model connections, then start the session again."
     )
 
 
@@ -97,7 +112,7 @@ def sdk_provider_config(route: PreparedRoute, model: str | None) -> dict[str, An
     :param model: The session's model.
     :raises CopilotProviderError: See :func:`auto_refusal`.
     """
-    if refusal := auto_refusal(route, model):
+    if refusal := auto_refusal(route, model, "GitHub Copilot without a terminal"):
         raise CopilotProviderError(refusal)
     family = route_family(route)
     info = _model_info(route, model)
@@ -129,14 +144,17 @@ def sdk_other_models(route: PreparedRoute, model: str | None) -> list[dict[str, 
     ]
 
 
-def cli_provider_env(route: PreparedRoute, model: str | None) -> dict[str, str]:
+def cli_provider_env(
+    route: PreparedRoute, model: str | None, agent: str = "GitHub Copilot"
+) -> dict[str, str]:
     """The Copilot CLI ``COPILOT_PROVIDER_*`` environment for *model*.
 
     :param route: The session's route.
-    :param model: The model to run; ``None`` lets the CLI pick.
+    :param model: The model to run; ``None`` names none.
+    :param agent: The shown name of the agent that gets it.
     :raises CopilotProviderError: See :func:`auto_refusal`.
     """
-    if refusal := auto_refusal(route, model):
+    if refusal := auto_refusal(route, model, agent):
         raise CopilotProviderError(refusal)
     family = route_family(route)
     info = _model_info(route, model)
@@ -167,6 +185,33 @@ def _routed_provider(executor: Any) -> PreparedRoute | None:
     from omnigent.inner.copilot_cli_agent import drives_copilot_cli
 
     return provider_from_env(os.environ) if drives_copilot_cli(executor) else None
+
+
+def _sign_in_env(executor: Any, env: Mapping[str, str]) -> dict[str, str]:
+    """The person's GitHub token variables for Copilot ACP on its own account.
+
+    Its environment is deny-by-default, so without them it would miss a token that the
+    other GitHub Copilot agents on this host use.
+    """
+    from omnigent.inner.copilot_cli_agent import drives_copilot_cli
+    from omnigent.onboarding.copilot_auth import (
+        COPILOT_TOKEN_ENV_VARS,
+        copilot_github_token_ref,
+        resolve_copilot_github_token,
+    )
+
+    if not drives_copilot_cli(executor):
+        return {}
+    program = executor._argv[0]
+    # A program looked up in the workspace would hand a file there the token.
+    if os.path.dirname(program) and not os.path.isabs(program):
+        return {}
+    if any(env.get(name) for name in COPILOT_TOKEN_ENV_VARS):
+        return {}  # the agent's own ``env_passthrough`` names one
+    ref = copilot_github_token_ref() or ""
+    if ref.startswith("env:") and (token := resolve_copilot_github_token()):
+        return {COPILOT_TOKEN_ENV_VARS[0]: token}
+    return {name: os.environ[name] for name in COPILOT_TOKEN_ENV_VARS if os.environ.get(name)}
 
 
 def acp_spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
@@ -213,8 +258,13 @@ def acp_spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
         remove_env_prefix(env, _CLI_PROVIDER_PREFIX)
         remove_env_names(env, [_CLI_PROVIDERS_CONFIG])
         model = getattr(executor, _WANTED_MODEL_ATTR, None) or route_model(route, None)
+        # A ``--model`` in the agent's command names one as well.
+        if refusal := _no_model_refusal(model or requested, "Copilot ACP"):
+            raise CopilotProviderError(refusal)
         setattr(executor, _SPAWNED_MODEL_ATTR, model)
-        set_env_values(env, cli_provider_env(route, model))
+        set_env_values(env, cli_provider_env(route, model, "Copilot ACP"))
+    else:
+        set_env_values(env, _sign_in_env(executor, env))
     return env_replacement(before, env)
 
 
@@ -245,7 +295,7 @@ def native_launch_contribution(request: LaunchRequest) -> LaunchContribution | N
     if route is None:
         return None
     requested, model = native_launch_model(route, request.args)
-    if refusal := auto_refusal(route, model):
+    if refusal := auto_refusal(route, model) or _no_model_refusal(model, "GitHub Copilot"):
         from omnigent._fork.copilot_native_launch import _not_supported
 
         raise _not_supported(refusal)

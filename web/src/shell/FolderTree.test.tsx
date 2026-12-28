@@ -187,9 +187,9 @@ describe("buildTree", () => {
 });
 
 describe("FolderTree runner-offline state", () => {
-  it("shows the reconnect hint when the runner went offline", () => {
-    // The "All" tab shows the same reconnect hint as the Changed tab, not the
-    // generic "Failed to load".
+  it("shows the reconnect hint when the runner went offline (session failed)", () => {
+    // With runnerWentOffline the "All" tab shows the same reconnect hint as
+    // the Changed tab, not the generic "Failed to load".
     renderTree({ isError: true, error: new RunnerOfflineError(), runnerWentOffline: true });
 
     expect(screen.getByText(/agent is asleep/i)).toBeInTheDocument();
@@ -197,11 +197,14 @@ describe("FolderTree runner-offline state", () => {
     expect(screen.queryByText(/failed to load/i)).not.toBeInTheDocument();
   });
 
-  it("shows the empty state (not the asleep hint) for a runner that has not started", () => {
+  it("shows the empty state (not the asleep hint) for a new session that hasn't started", () => {
+    // A new session 503s while connecting but never went "failed" — show
+    // the normal empty state, not the asleep alarm.
     renderTree({ isError: true, error: new RunnerOfflineError(), runnerWentOffline: false });
 
     expect(screen.getByText(/no files in workspace/i)).toBeInTheDocument();
     expect(screen.queryByText(/agent is asleep/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/failed to load/i)).not.toBeInTheDocument();
   });
 
   it("still shows the raw error for a non-runner-offline failure", () => {

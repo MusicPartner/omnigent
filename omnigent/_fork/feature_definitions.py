@@ -69,8 +69,8 @@ def fork_feature_definitions() -> tuple[FeatureDefinition, ...]:
         FeatureDefinition(
             feature=Feature.CREDENTIALS_FAIL_CLOSED,
             description=(
-                "Block a Cursor, Copilot or Antigravity session whose key stored by omnigent "
-                "setup cannot be read, instead of running it on an inherited key"
+                "Block a Cursor, GitHub Copilot or Antigravity session whose key stored by "
+                "omnigent setup cannot be read, instead of running it on an inherited key"
             ),
             owner="runner",
             review_by_release="0.28.0",
@@ -99,7 +99,7 @@ def fork_feature_definitions() -> tuple[FeatureDefinition, ...]:
         ),
         FeatureDefinition(
             feature=Feature.UNATTENDED_SESSIONS,
-            description="Offer Copilot modes and reject policy ASK in automatic review",
+            description="Offer GitHub Copilot modes and reject policy ASK in automatic review",
             owner="server",
             review_by_release="0.33.0",
         ),

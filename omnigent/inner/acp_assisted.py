@@ -16,6 +16,7 @@ from omnigent.inner.acp_copilot_policy_hook import (
     GATE_PORT_ENV,
     GATE_REVIEW_SECONDS,
     drop_plugin,
+    lost_hook,
 )
 from omnigent.inner.codex_sdk_policy_hook import CodexPolicyGate
 
@@ -49,9 +50,11 @@ class AssistedGate(CodexPolicyGate):
 
         denied: dict[str, object] = {
             "permissionDecision": "deny",
-            "permissionDecisionReason": "Copilot policy check failed",
+            "permissionDecisionReason": "GitHub Copilot policy check failed",
         }
         if not isinstance(payload, dict) or not payload.get("toolName"):
+            return denied
+        if await lost_hook(self._owner):
             return denied
         name, arguments = hook_policy_input(payload["toolName"], payload.get("toolArgs"))
         try:

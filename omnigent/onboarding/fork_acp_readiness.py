@@ -34,7 +34,7 @@ _CHANGED_BY_CMD = re.compile(r'["%!^&|<>\r\n]|^[^ \t]*[()][^ \t]*$')
 # Package runners, interpreters and shells, also with a version (``python3.12``).
 _RUNNER = re.compile(
     r"(npx|npm|pnpm|pnpx|yarn|bunx?|node|deno|tsx|uvx?|pipx?|pythonw?|pypy|py|ruby|java|dotnet"
-    r"|docker|podman|cmd|powershell|pwsh|(ba|da|z|fi)?sh|env|wsl)[\d.]*"
+    r"|docker|podman|cmd|powershell|pwsh|(ba|da|z|fi)?sh|env|wsl|sudo|gh|mise|perl|php)[\d.]*"
 )
 # Config file versions and reasons already logged; the readiness checks repeat every few seconds.
 _logged: set[tuple[tuple[str, int, int] | None, str]] = set()
