@@ -371,12 +371,17 @@ def test_a_server_started_as_administrator_is_the_recorded_one(
     assert local_server.local_url_has_foreign_listener("http://127.0.0.1:6767") is foreign
 
 
-def test_an_unreadable_list_of_listeners_refuses_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_unreadable_list_of_listeners_gets_no_login(monkeypatch: pytest.MonkeyPatch) -> None:
     def refuse(kind: str) -> None:
         raise psutil.AccessDenied
 
     monkeypatch.setattr(local_server.psutil, "net_connections", refuse)
+    assert local_server.local_url_has_foreign_listener("http://127.0.0.1:6767") is True
+    # The record of the server is not trusted either; starting one says how to switch this off.
+    assert local_server._listener_ownership(6767, os.getpid()) is None
+    monkeypatch.setenv(local_server._REUSE_OWNER_CHECK_ENV_VAR, "0")
     assert local_server.local_url_has_foreign_listener("http://127.0.0.1:6767") is False
+    assert local_server._reused_server_listener_is_ours(6767, os.getpid())
 
 
 @pytest.mark.parametrize(

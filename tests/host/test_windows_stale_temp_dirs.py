@@ -100,6 +100,32 @@ def test_the_settings_a_dead_claude_sdk_session_left_are_removed(tmp_path: Path)
     assert plain_key.exists()
 
 
+@pytest.mark.windows_only
+def test_a_plain_key_is_removed_once_its_session_is_gone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import omnigent.cli  # noqa: F401  (installs the fork patches)
+    from omnigent.inner.claude_sdk_key_file import PrivateStaticKeyFile
+
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(tmp_path))
+    running, killed, unrecorded, closed = (PrivateStaticKeyFile("sk-x") for _ in range(4))
+    # Not made by us: its rights let others in.
+    foreign = tmp_path / "omnigent-claude-key-foreign"
+    foreign.mkdir()
+    for folder in (killed.directory, foreign):
+        (folder / "owner.pid").write_text("999999999\npid_ns=none\n", encoding="utf-8")
+    (unrecorded.directory / "owner.pid").unlink()
+    closed.close()
+    assert not closed.directory.exists()
+
+    # A recent key stays, whoever made it.
+    assert sweep.sweep_stale_temp_dirs(tmp_path, processes=list) == 0
+    later = time.time() + 2 * sweep.STALE_AFTER_S
+    assert sweep.sweep_stale_temp_dirs(tmp_path, now=later, processes=list) == 1
+    assert not killed.directory.exists()
+    assert all(path.exists() for path in (running.path, unrecorded.path, foreign))
+
+
 def test_a_runner_spec_cache_is_kept_while_its_runner_id_is_running(tmp_path: Path) -> None:
     live = _make_dir(tmp_path, "runner-specs-runner_live-ab12cd34", mtime=_OLD)
     dead = _make_dir(tmp_path, "runner-specs-runner_dead-ab12cd34", mtime=_OLD)

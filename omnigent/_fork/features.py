@@ -68,6 +68,7 @@ _TOPIC_OWNERS = {
     "turn_end_questions": "policy_parity",
     "windows_claude_diagnostics": "windows",
     "windows_pi": "windows",
+    "windows_hook_server_port": "windows",
     "windows_harness_cli": "windows",
     "copilot_harness_install": "copilot",
     "copilot_native_install": "copilot",

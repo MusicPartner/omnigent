@@ -7,6 +7,8 @@ The spelling rules for child environments live in :mod:`omnigent.inner.secret_en
 
 from __future__ import annotations
 
+import contextlib
+import functools
 from typing import Any
 
 from omnigent._fork.patches import Patch, register
@@ -42,6 +44,57 @@ def _stdio_client(original: Any, module: Any) -> Any:
     return secret_env.wrap_stdio_client(original)
 
 
+def _record_key_owner(original: Any, module: Any) -> Any:
+    @functools.wraps(original)
+    def wrapper(self: Any, secret: str) -> None:
+        original(self, secret)
+        if module.os.name == "nt":
+            from omnigent.native.owner_claim import write_owner_claim
+
+            # Without the record the key works and the sweep leaves it.
+            with contextlib.suppress(OSError):
+                write_owner_claim(self.directory)
+
+    return wrapper
+
+
+def _remove_key_owner(original: Any, module: Any) -> Any:
+    @functools.wraps(original)
+    def wrapper(self: Any) -> None:
+        if module.os.name == "nt":
+            from omnigent.native.owner_claim import OWNER_PID_FILENAME
+
+            # *original* reports a folder that it cannot remove.
+            with contextlib.suppress(OSError):
+                (self.directory / OWNER_PID_FILENAME).unlink()
+        original(self)
+
+    return wrapper
+
+
+for _method, _factory, _fingerprint, _reason in (
+    (
+        "__init__",
+        _record_key_owner,
+        "3ee967f01a135027",
+        "record whose key it is, for the sweep on Windows",
+    ),
+    (
+        "close",
+        _remove_key_owner,
+        "5b40f6106665e959",
+        "remove the record of the key's owner on Windows",
+    ),
+):
+    register(
+        Patch(
+            "omnigent.inner.claude_sdk_key_file",
+            f"PrivateStaticKeyFile.{_method}",
+            _factory,
+            _fingerprint,
+            _reason,
+        )
+    )
 register(
     Patch(
         "omnigent.cli_auth",

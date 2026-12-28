@@ -13,18 +13,23 @@ The sweep is conservative. A directory is removed only when it is older than
 command line or in its environment, and, for a runner spec cache, no running process
 carries that runner id. If the process table cannot be read for a process that could be a
 runner, nothing is removed.
+
+The same loop makes the session folders that an older version left open private.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import shutil
 import tempfile
 import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
+from threading import Event
 
 _logger = logging.getLogger(__name__)
 
@@ -46,17 +51,38 @@ _TERMINAL_PREFIX = "omnigent-terminal-"
 def _is_runner_temp_dir(directory: Path) -> bool:
     return directory.name.startswith(
         (_RUNNER_SPECS_PREFIX, *_UNOWNED_PREFIXES, _TERMINAL_PREFIX)
-    ) or _holds_claude_settings(directory)
+    ) or (
+        directory.name.startswith("omnigent-claude-key-")
+        and (_holds_claude_settings(directory) or _is_abandoned_key(directory))
+    )
+
+
+def _is_abandoned_key(directory: Path) -> bool:
+    """Whether the session that put a key there is gone.
+
+    Claude gets the path of a plain key in base64, so its command line does not show whether
+    the key is in use. The session records itself beside the key; without that record, or with
+    rights that only another program gives, the folder stays.
+    """
+    from omnigent.inner.claude_sdk_key_file import _WindowsOwnerAcl
+    from omnigent.inner.terminal import _process_alive
+    from omnigent.native import owner_claim
+
+    claim = owner_claim.read_owner_claim(directory)
+    if claim is None or not owner_claim.owner_is_gone(claim, process_alive=_process_alive):
+        return False
+    try:
+        _WindowsOwnerAcl().verify(directory, directory=True)
+    except OSError:
+        return False
+    return True
 
 
 def _holds_claude_settings(directory: Path) -> bool:
     """Whether a Claude SDK session on a project's connection put its settings there.
 
-    Its command line names them. Such a folder with only a key stays: Claude gets that path in
-    base64, so nobody can see whether it is in use.
+    Its command line names them.
     """
-    if not directory.name.startswith("omnigent-claude-key-"):
-        return False
     try:
         with (directory / "key").open("rb") as file:
             return file.read(1) == b"{"
@@ -305,11 +331,77 @@ def reap_stale_runner_temp() -> int:
     return removed + homes
 
 
+def _close_own_folder(folder: Path, *, content: bool) -> bool:
+    """Make *folder* private, unless it is another account's, in preparation or fails."""
+    from omnigent.harnesses.claude_native.windows_bridge import keep_directory_private
+    from omnigent.inner import windows_private_path
+    from omnigent.native.native_bridge_common import _try_bridge_dir_cleanup_lock
+    from omnigent.windows_reparse import is_link_or_reparse
+
+    try:
+        if is_link_or_reparse(folder) or not windows_private_path.owned_by_this_user(folder):
+            return False
+        with (
+            _try_bridge_dir_cleanup_lock(folder)
+            if content
+            else contextlib.nullcontext(True) as free
+        ):
+            if free:
+                keep_directory_private(folder, content=content)
+            return free
+    except (OSError, RuntimeError) as exc:
+        _logger.warning("Could not make %s private; will retry: %s", folder.name, exc)
+        return False
+
+
+def make_session_folders_private(shared: Path, stopped: Event | None = None) -> int:
+    """Close the session folders in *shared* that an older version left open. Blocking.
+
+    A start closes only its own session's folder. The others hold a login too, and nobody may
+    open them again. Only rights change, so a running session goes on; one that is being
+    prepared has its lock and is left.
+
+    :param shared: The folder ``omnigent-<id>`` in the temp folder.
+    :param stopped: Set when the host ends, which waits for this thread.
+    :returns: The number of session folders that became private.
+    """
+    from omnigent.inner.claude_sdk_key_file import _WindowsOwnerAcl
+    from omnigent.native.native_bridge_common import _LOCK_DIR_NAME
+
+    if not _close_own_folder(shared, content=False):
+        return 0
+    acl = _WindowsOwnerAcl()
+    closed = 0
+    for harness in [entry for entry in shared.iterdir() if entry.is_dir()]:
+        if not _close_own_folder(harness, content=False):
+            continue
+        for session in [entry for entry in harness.iterdir() if entry.is_dir()]:
+            if stopped is not None and stopped.is_set():
+                return closed
+            if session.name == _LOCK_DIR_NAME:
+                continue
+            with contextlib.suppress(OSError):
+                acl.verify(session, directory=True)
+                continue
+            closed += _close_own_folder(session, content=True)
+    return closed
+
+
 async def run_stale_temp_sweeps(*, interval_s: float = SWEEP_INTERVAL_S) -> None:
     """Sweep at once, then every *interval_s*, until cancelled."""
-    while True:
-        try:
-            await asyncio.to_thread(reap_stale_runner_temp)
-        except Exception:
-            _logger.warning("Stale runner temp sweep failed", exc_info=True)
-        await asyncio.sleep(interval_s)
+    from omnigent.harnesses.claude_native import bridge
+
+    stopped = Event()
+    try:
+        while True:
+            for sweep in (
+                reap_stale_runner_temp,
+                partial(make_session_folders_private, bridge._BRIDGE_ROOT_PARENT, stopped),
+            ):
+                try:
+                    await asyncio.to_thread(sweep)
+                except Exception:
+                    _logger.warning("Stale runner temp sweep failed", exc_info=True)
+            await asyncio.sleep(interval_s)
+    finally:
+        stopped.set()

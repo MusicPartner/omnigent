@@ -38,7 +38,12 @@ def _ensure_private_dir(original: Callable[..., Any], module: Any) -> Any:
             from omnigent.harnesses.claude_native import windows_bridge
 
             try:
-                windows_bridge.keep_directory_private(path)
+                # Below omnigent-<id>/<harness>, so the folder of one session.
+                one_session = module._BRIDGE_ROOT_PARENT.name not in (
+                    path.name,
+                    path.parent.name,
+                )
+                windows_bridge.keep_directory_private(path, content=one_session)
             except OSError as exc:
                 raise RuntimeError(
                     f"refusing to use {path!s}: it cannot be made private to your account "
