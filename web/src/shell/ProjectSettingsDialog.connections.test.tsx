@@ -105,6 +105,7 @@ async function expectModelOptions(listed: string, unlisted: string[]) {
 }
 
 beforeEach(() => {
+  vi.clearAllMocks();
   order.length = 0;
   catalog.agents.data = [];
   catalog.hosts.data = [];
@@ -147,7 +148,7 @@ describe("ProjectSettingsDialog connections", () => {
     expect(screen.queryByText(/Quick/)).toBeNull();
   });
 
-  it("has one Save that writes the config, then the edited connection, then closes", async () => {
+  const claudeTeam = () => {
     api.listManagedConnections.mockResolvedValue([
       {
         id: "team",
@@ -158,21 +159,84 @@ describe("ProjectSettingsDialog connections", () => {
         models: [],
       },
     ]);
-    const onOpenChange = renderDialog();
-    await waitFor(() => expect(screen.getByTestId("project-settings-save")).not.toBeDisabled());
-    expect(screen.queryByRole("button", { name: /^Save (Claude|Codex)$/ })).toBeNull();
+    const bound = {
+      base_branch: "old",
+      connections: { claude: { source: "managed", connection_id: "team" } },
+    };
+    vi.mocked(getProject).mockResolvedValue({
+      id: "p_1",
+      name: "Work",
+      config: { base_branch: "old", use_worktree: true },
+    });
+    api.setProjectConnection.mockImplementation(async () => {
+      order.push("connection");
+      return { id: "p_1", name: "Work", config: { ...bound, use_worktree: true } };
+    });
+  };
 
+  const pickClaudeConnection = async () => {
     const claude = await screen.findByTestId("project-connection-claude");
     fireEvent.click(claude.querySelector("[role=combobox]") as HTMLElement);
     fireEvent.click(await screen.findByRole("option", { name: "Model connection" }));
     fireEvent.click(screen.getByRole("combobox", { name: "Claude model connection" }));
     fireEvent.click(await screen.findByRole("option", { name: /Team/ }));
+  };
+
+  const saveConnections = () =>
+    fireEvent.click(screen.getByRole("button", { name: "Save connections" }));
+  const saveDialog = () => fireEvent.click(screen.getByTestId("project-settings-save"));
+  const sentConfig = () => vi.mocked(updateProjectConfig).mock.calls[0][1];
+
+  it("keeps a connection saved first out of the dialog's Save, and the edits in it", async () => {
+    claudeTeam();
+    const onOpenChange = renderDialog();
+    const branch = await screen.findByDisplayValue("old");
+    fireEvent.change(branch, { target: { value: "new" } });
+    await pickClaudeConnection();
+    saveConnections();
+    await waitFor(() => expect(order).toEqual(["connection"]));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Save connections" })).toBeDisabled(),
+    );
+    expect(branch).toHaveValue("new");
+
+    saveDialog();
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(sentConfig()).toMatchObject({ base_branch: "new" });
+    expect(sentConfig()).not.toHaveProperty("connections");
+  });
+
+  it("asks before the dialog's Save drops an unsaved connection, which saves after", async () => {
+    claudeTeam();
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const onOpenChange = renderDialog();
+    await screen.findByDisplayValue("old");
+    await pickClaudeConnection();
     expect(api.setProjectConnection).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByTestId("project-settings-save"));
-    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
-    expect(order).toEqual(["config", "connection"]);
-    expect(api.setProjectConnection).toHaveBeenCalledTimes(1);
+    saveDialog();
+    await waitFor(() => expect(confirm).toHaveBeenCalled());
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(sentConfig()).not.toHaveProperty("connections");
+
+    saveConnections();
+    await waitFor(() => expect(order).toEqual(["config", "connection"]));
+    confirm.mockRestore();
+  });
+
+  it.each([
+    [false, 0],
+    [true, 1],
+  ])("closes over an unsaved connection only when confirmed (%s)", async (answer, closed) => {
+    claudeTeam();
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(answer);
+    const onOpenChange = renderDialog();
+    await pickClaudeConnection();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(onOpenChange).toHaveBeenCalledTimes(closed);
+    expect(api.setProjectConnection).not.toHaveBeenCalled();
+    confirm.mockRestore();
   });
 
   it("lists the pinned connection's models as default models, not the host's", async () => {
@@ -181,23 +245,24 @@ describe("ProjectSettingsDialog connections", () => {
     await expectModelOptions("Team Model", ["auto"]);
   });
 
-  it("lists the newly picked connection's models before Save", async () => {
+  it("lists a newly picked connection's models once it is saved", async () => {
     pinCopilotProject();
+    api.setProjectConnection.mockResolvedValue({
+      id: "p_1",
+      name: "Work",
+      config: {
+        agent_id: "ag_copilot",
+        connections: { copilot: { source: "managed", connection_id: "c2", enforce: true } },
+      },
+    });
     renderDialog();
     const copilot = await screen.findByTestId("project-connection-copilot");
     fireEvent.click(
       await within(copilot).findByRole("combobox", { name: "Copilot model connection" }),
     );
     fireEvent.click(await screen.findByRole("option", { name: /Other/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Save connections" }));
+    await waitFor(() => expect(api.setProjectConnection).toHaveBeenCalled());
     await expectModelOptions("Other Model", ["auto", "Team Model"]);
-  });
-
-  it("disables Save while an edited connection is incomplete", async () => {
-    renderDialog();
-    await waitFor(() => expect(screen.getByTestId("project-settings-save")).not.toBeDisabled());
-    const claude = await screen.findByTestId("project-connection-claude");
-    fireEvent.click(claude.querySelector("[role=combobox]") as HTMLElement);
-    fireEvent.click(await screen.findByRole("option", { name: "Model connection" }));
-    expect(screen.getByTestId("project-settings-save")).toBeDisabled();
   });
 });

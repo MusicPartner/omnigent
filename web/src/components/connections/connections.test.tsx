@@ -1,5 +1,6 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -7,7 +8,6 @@ import type { ManagedConnection } from "@/lib/connectionsApi";
 import { describeTestResult } from "./ManagedConnectionModels";
 import { ManagedConnectionsSettings } from "./ManagedConnectionsSettings";
 import { ProjectConnectionsSection } from "./ProjectConnectionsSection";
-import { useProjectConnectionDrafts } from "./useProjectConnectionDrafts";
 
 const state = vi.hoisted(() => ({
   features: { project_connections: true } as Record<string, boolean>,
@@ -596,18 +596,18 @@ describe("describeTestResult", () => {
   });
 });
 
-/** Stands in for the project settings dialog: the section plus its one Save. */
+/** The section of a project whose stored config is `config`. */
 function SectionWithSave({ projectId, config }: { projectId: string | null; config: object }) {
-  const connections = useProjectConnectionDrafts(projectId, config, true);
-  return (
-    <>
-      <ProjectConnectionsSection projectId={projectId} config={config} state={connections} />
-      <button type="button" disabled={connections.problem !== null} onClick={connections.saveAll}>
-        Save
-      </button>
-    </>
-  );
+  const client = useQueryClient();
+  useState(() => client.setQueryData(["project-config", projectId], config));
+  return <ProjectConnectionsSection projectId={projectId} />;
 }
+
+function renderSection(projectId: string | null, config: object) {
+  return renderWithClient(<SectionWithSave projectId={projectId} config={config} />);
+}
+
+const sectionSave = () => screen.getByRole("button", { name: "Save connections" });
 
 async function chooseSource(family: "claude" | "codex", option: string) {
   const block = await screen.findByTestId(`project-connection-${family}`);
@@ -630,16 +630,16 @@ describe("ProjectConnectionsSection", () => {
 
   it("renders nothing while the flag is off or without a stored project", () => {
     state.features = {};
-    const off = renderWithClient(<SectionWithSave projectId="p1" config={config} />);
+    const off = renderSection("p1", config);
     expect(screen.queryByTestId("project-connections")).toBeNull();
     off.unmount();
     state.features = { project_connections: true };
-    renderWithClient(<SectionWithSave projectId={null} config={{}} />);
+    renderSection(null, {});
     expect(screen.queryByTestId("project-connections")).toBeNull();
   });
 
   it("shows the current binding for each family and no per-harness Save", async () => {
-    renderWithClient(<SectionWithSave projectId="p1" config={config} />);
+    renderSection("p1", config);
     expect(await screen.findByTestId("project-connection-codex-current")).toHaveTextContent(
       "No longer supported",
     );
@@ -647,7 +647,8 @@ describe("ProjectConnectionsSection", () => {
       "No connection",
     );
     expect(screen.queryByRole("button", { name: /^Save (Claude|Codex)$/ })).toBeNull();
-    expect(screen.getAllByRole("button", { name: "Save" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: /^Save/ })).toHaveLength(1);
+    expect(sectionSave()).toBeDisabled();
   });
 
   const managedConfig = {
@@ -704,9 +705,7 @@ describe("ProjectConnectionsSection", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't load model connections.");
     expect(screen.queryByRole("combobox")).toBeNull();
     expect(screen.queryByText(/No model connection allows|503/)).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    expect(api.setProjectConnection).not.toHaveBeenCalled();
-    expect(api.clearProjectConnection).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Save connections" })).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByTestId("project-connection-claude")).toBeInTheDocument();
@@ -719,14 +718,12 @@ describe("ProjectConnectionsSection", () => {
   ])(
     "explains a stored harness configuration (enforce %s) and keeps it on Save",
     async (enforce, text) => {
-      renderWithClient(<SectionWithSave projectId="p1" config={hostConfig(enforce)} />);
+      renderSection("p1", hostConfig(enforce));
       const codex = await screen.findByTestId("project-connection-codex");
       expect(within(codex).getAllByText(/no longer supported/i)).toHaveLength(1);
       expect(codex).toHaveTextContent(text);
       expect(codex.querySelector("[role=switch]")).toBeNull();
-      fireEvent.click(screen.getByRole("button", { name: "Save" }));
-      expect(api.setProjectConnection).not.toHaveBeenCalled();
-      expect(api.clearProjectConnection).not.toHaveBeenCalled();
+      expect(sectionSave()).toBeDisabled();
     },
   );
 
@@ -736,11 +733,11 @@ describe("ProjectConnectionsSection", () => {
     renderWithClient(<SectionWithSave projectId="p1" config={config} />);
     await pickManaged("codex", "Codex", /Team gateway/);
     await chooseSource("codex", "Harness configuration");
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save connections" }));
     expect(api.setProjectConnection).not.toHaveBeenCalled();
 
     await pickManaged("codex", "Codex", /Team gateway/);
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save connections" }));
     await waitFor(() =>
       expect(api.setProjectConnection).toHaveBeenCalledWith("p1", "codex", {
         source: "managed",
@@ -756,7 +753,7 @@ describe("ProjectConnectionsSection", () => {
     renderWithClient(<SectionWithSave projectId="p1" config={{}} />);
     await pickManaged("claude", "Claude", /Team gateway/);
     expect(api.setProjectConnection).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save connections" }));
     await waitFor(() => expect(api.setProjectConnection).toHaveBeenCalledTimes(1));
     expect(api.setProjectConnection).toHaveBeenCalledWith("p1", "claude", {
       source: "managed",
@@ -770,7 +767,7 @@ describe("ProjectConnectionsSection", () => {
     api.clearProjectConnection.mockResolvedValue({ id: "p1", name: "P", config: {} });
     renderWithClient(<SectionWithSave projectId="p1" config={config} />);
     await chooseSource("codex", "None");
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save connections" }));
     await waitFor(() => expect(api.clearProjectConnection).toHaveBeenCalledWith("p1", "codex"));
     expect(api.setProjectConnection).not.toHaveBeenCalled();
   });
@@ -779,7 +776,7 @@ describe("ProjectConnectionsSection", () => {
     api.listManagedConnections.mockResolvedValue([]);
     renderWithClient(<SectionWithSave projectId="p1" config={{}} />);
     await chooseSource("claude", "Model connection");
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save connections" })).toBeDisabled();
     expect(screen.getByText(/No model connection allows Claude/)).toBeInTheDocument();
     // Codex, which chose no connection, has nothing to be told.
     expect(screen.queryByText(/No model connection allows Codex/)).toBeNull();
@@ -797,7 +794,7 @@ describe("ProjectConnectionsSection", () => {
     // Only the connection that allows Codex is offered.
     expect(screen.queryByRole("option", { name: /Team gateway/ })).toBeNull();
     fireEvent.click(await screen.findByRole("option", { name: /Org gateway/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save connections" }));
     await waitFor(() =>
       expect(api.setProjectConnection).toHaveBeenCalledWith("p1", "codex", {
         source: "managed",
@@ -821,7 +818,7 @@ describe("ProjectConnectionsSection", () => {
     fireEvent.click(managed);
     fireEvent.click(screen.getByRole("combobox", { name: "Copilot model connection" }));
     fireEvent.click(await screen.findByRole("option", { name: /Team gateway/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save connections" }));
     await waitFor(() =>
       expect(api.setProjectConnection).toHaveBeenCalledWith("p1", "copilot", {
         source: "managed",

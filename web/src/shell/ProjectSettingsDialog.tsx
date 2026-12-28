@@ -2,7 +2,6 @@
 // composer prefills (host, workspace, agent, worktree and base branch, and a model
 // and effort for native harnesses), shown with the project's last start applied.
 
-import { toast } from "sonner";
 import { useQueryClient } from "@tanstack/react-query";
 import { ChevronDownIcon } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -62,7 +61,7 @@ import {
 } from "@/lib/projectLaunchPreferences";
 import { shouldGuardDialogDismiss } from "@/lib/dialogDismissGuard";
 import { ProjectConnectionsSection } from "@/components/connections/ProjectConnectionsSection";
-import { useProjectConnectionDrafts } from "@/components/connections/useProjectConnectionDrafts";
+import * as connections from "@/components/connections/useProjectSettingsConnections";
 import { AgentHarnessPicker, ConnectHostDialog } from "./NewChatDialog";
 import { SandboxRepositoryPicker } from "./SandboxRepositoryPicker";
 import { WorkspacePickerDialog } from "./WorkspacePickerDialog";
@@ -111,7 +110,7 @@ function repositorySelection(repository: ProjectConfig["repository"]): LastSandb
 
 export function ProjectSettingsDialog({
   open,
-  onOpenChange,
+  onOpenChange: requestOpenChange,
   projectId,
   projectName,
 }: {
@@ -120,7 +119,8 @@ export function ProjectSettingsDialog({
   projectId: string;
   projectName: string;
 }) {
-  const { data: stored, isLoading, isError } = useProjectConfig(open ? projectId : null);
+  const projectConfig = useProjectConfig(open ? projectId : null);
+  const { data: stored, isLoading, isError } = connections.useSettingsQuery(projectConfig);
   // A failed read must not turn a config replacement into an accidental reset.
   const loadFailed = isError;
   // The project's last start fills the fields, as it does the composer, until
@@ -134,7 +134,8 @@ export function ProjectSettingsDialog({
   );
   const queryClient = useQueryClient();
   const updateConfig = useUpdateProjectConfig();
-  const connections = useProjectConnectionDrafts(projectId, stored, open);
+  const guard = connections.useUnsavedConnectionGuard(requestOpenChange);
+  const { onOpenChange } = guard;
   const hosts = useHosts();
   // Pin the stored default agent into discovery so an already-configured
   // session-scoped agent (archived / paginated out of the scan) still
@@ -279,7 +280,7 @@ export function ProjectSettingsDialog({
     if (
       !open ||
       placementChanged ||
-      connections.edited ||
+      guard.unsaved ||
       modeEdited ||
       (repositoryVisible && repositoryChanged) ||
       useWorktree !== (seeded.use_worktree ?? readAlwaysUseWorktree()) ||
@@ -308,6 +309,8 @@ export function ProjectSettingsDialog({
     const config: ProjectConfig = {
       ...(savedAgentId === (seeded.agent_id ?? null) ? seeded : (stored ?? {})),
     };
+    // Left out, the server keeps the stored connections; the copy here can be old.
+    delete (config as { connections?: unknown }).connections;
     if (!placementChanged) {
       if (seeded.host_type !== undefined) config.host_type = seeded.host_type;
       else delete config.host_type;
@@ -402,12 +405,7 @@ export function ProjectSettingsDialog({
           // The saved settings replace the last start, even when they match the
           // settings it was recorded against.
           if (projectId !== null) clearProjectLaunchDefaults(projectId);
-          // Connections write after the config so its copy of them is never stale.
-          connections.saveAll().then(
-            () => onOpenChange(false),
-            (error: unknown) =>
-              toast.error(error instanceof Error ? error.message : "Couldn't save connections."),
-          );
+          onOpenChange(false);
         },
       },
     );
@@ -465,7 +463,7 @@ export function ProjectSettingsDialog({
   // fallback a Codex project (no static catalog) could never populate the
   // picker unless a host default was also stored.
   const modelCatalogHostId = browsableHostId ?? onlineHosts[0]?.host_id ?? null;
-  const choices = useProjectHarnessModels(selectedAgent, connections.drafted).over(
+  const choices = useProjectHarnessModels(selectedAgent, projectId).over(
     useAgentModelChoices(selectedAgent, modelCatalogHostId),
   );
   const { modelOptions } = choices;
@@ -1026,7 +1024,7 @@ export function ProjectSettingsDialog({
             />
           )}
 
-          <ProjectConnectionsSection projectId={projectId} config={stored} state={connections} />
+          <ProjectConnectionsSection projectId={projectId} onUnsavedChange={guard.setUnsaved} />
 
           {loadFailed && (
             <p
@@ -1057,7 +1055,7 @@ export function ProjectSettingsDialog({
               type="submit"
               data-testid="project-settings-save"
               loading={updateConfig.isPending}
-              disabled={isLoading || loadFailed || factoryPending || connections.problem !== null}
+              disabled={isLoading || loadFailed || factoryPending}
             >
               Save
             </Button>

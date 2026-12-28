@@ -1,5 +1,4 @@
-// The project settings dialog's connection drafts, one per harness family. The dialog's Save
-// writes them (after the project config) through `saveAll`; nothing saves on its own.
+// The drafts of a project's connections, one per harness family, written by `saveAll`.
 
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -30,19 +29,18 @@ export interface ProjectConnectionDrafts {
   problems: Record<ConnectionFamily, string | null>;
   /** The first problem across the families, or `null`. */
   problem: string | null;
-  /** The managed connections picked now, in a project config's shape. */
-  drafted: object;
   /** Whether a draft differs from its stored binding. */
   edited: boolean;
+  /** Whether a write is running. */
+  saving: boolean;
   /** Writes every family whose draft differs from its stored binding. */
   saveAll: () => Promise<void>;
 }
 
-/** Drafts follow the project's stored config; changing `resetKey` (dialog opens) drops edits. */
+/** Drafts follow the project's stored bindings; another project drops edits. */
 export function useProjectConnectionDrafts(
   projectId: string | null,
   config: object | undefined,
-  resetKey: unknown,
 ): ProjectConnectionDrafts {
   const change = useChangeProjectConnection();
   const [drafts, setDrafts] = useState(() => storedDrafts(config));
@@ -53,7 +51,7 @@ export function useProjectConnectionDrafts(
     setDrafts(storedDrafts(config));
     // `storedKey` stands for the bindings in `config`, which changes identity too often.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [storedKey, resetKey]);
+  }, [storedKey, projectId]);
 
   const stored = storedDrafts(config);
   const edited = (family: ConnectionFamily) =>
@@ -85,14 +83,8 @@ export function useProjectConnectionDrafts(
     drafts,
     setDraft: (family, patch) =>
       setDrafts((prev) => ({ ...prev, [family]: { ...prev[family], ...patch } })),
-    drafted: {
-      connections: Object.fromEntries(
-        CONNECTION_FAMILIES.filter((family) => drafts[family].choice === "managed").map(
-          (family) => [family, buildProjectConnectionBody(drafts[family])],
-        ),
-      ),
-    },
     edited: CONNECTION_FAMILIES.some(edited),
+    saving: change.isPending,
     problems,
     problem: CONNECTION_FAMILIES.map((family) => problems[family]).find(Boolean) ?? null,
     saveAll,
