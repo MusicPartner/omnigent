@@ -1601,6 +1601,13 @@ MARKER_ENTRIES: tuple[MarkerEntry, ...] = (
         "posix_only",
         "resolves a linux_bwrap sandbox, which is Linux only",
     ),
+    MarkerEntry(
+        "tests/e2e_ui/approvals/test_factory_answered_prompt_clears.py",
+        "skip",
+        "on every OS until the next integration: it waits for a status badge on a Team row, "
+        "which upstream renders only with pinned roles (#19019) and the Team row spinner "
+        "(#19098); v0.27.0 shows a text badge there",
+    ),
 )
 
 
