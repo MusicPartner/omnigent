@@ -686,6 +686,7 @@ class CopilotExecutor(Executor):
            preserving prior behavior.
         """
         from copilot.rpc import (  # lazy: optional dependency
+            PermissionDecisionApproveOnce,
             PermissionDecisionReject,
         )
 
@@ -694,7 +695,22 @@ class CopilotExecutor(Executor):
         except _PermissionPolicyInputError as exc:
             return PermissionDecisionReject(feedback=f"Denied by Omnigent policy: {exc}")
 
-        return await self._sdk.decide_permission(request, _invocation, name, args)
+        # Stage 1 — hard policy deny: block immediately, no elicitation.
+        evaluator = self._policy_evaluator
+        if evaluator is not None:
+            verdict = await evaluator("PHASE_TOOL_CALL", {"name": name, "arguments": args})
+            if getattr(verdict, "action", "") == "POLICY_ACTION_DENY":
+                reason = getattr(verdict, "reason", "") or "blocked by policy"
+                return PermissionDecisionReject(feedback=f"Denied by Omnigent policy: {reason}")
+
+        # Stage 2 — user elicitation: surface an approval card.
+        handler = self._elicitation_handler
+        if handler is not None:
+            approved = await handler(name, args)
+            if not approved:
+                return PermissionDecisionReject(feedback="Denied via Omnigent approval UI")
+
+        return PermissionDecisionApproveOnce()
 
     async def _ensure_session(
         self,
@@ -712,7 +728,89 @@ class CopilotExecutor(Executor):
         """
         if state.session is not None:
             return
-        await self._sdk.open_session(state, model, tools, system_prompt, reasoning_effort)
+        try:
+            from copilot import CopilotClient
+        except ImportError as exc:
+            from omnigent.onboarding.copilot_auth import COPILOT_EXTRA
+            from omnigent.onboarding.extra_install import extra_install_display
+
+            raise ImportError(
+                "CopilotExecutor requires the 'github-copilot-sdk' package. "
+                f"Install it with: {extra_install_display(COPILOT_EXTRA)}"
+            ) from exc
+
+        # The Copilot SDK rejects a relative working_directory ("Directory path
+        # must be absolute"), and a spec / os_env can hand us a relative cwd
+        # (e.g. ``.``), so always resolve to an absolute path.
+        cwd = os.path.abspath(self._cwd or os.getcwd())
+        # A GHE hostname reaches the bundled CLI only as an env var; the SDK has
+        # no host parameter. Set it in our own environment rather than passing
+        # ``env=`` — the SDK inherits ``os.environ`` only when ``env`` is None,
+        # so handing it a dict would strip everything else from the subprocess.
+        # Assign both ways so a hostless executor can't inherit a host another
+        # one left behind.
+        if self._github_host:
+            os.environ[COPILOT_HOST_ENV_VAR] = self._github_host
+        else:
+            os.environ.pop(COPILOT_HOST_ENV_VAR, None)
+        provider: dict[str, object] | None = None
+        if self._gateway is not None or self._provider is not None:
+            if model is None:
+                raise ValueError(
+                    "the Databricks gateway needs a model; set executor.model to a "
+                    "Databricks serving endpoint id (databricks-*)"
+                    if self._gateway is not None
+                    else "the Copilot model provider needs a model; set executor.model "
+                    "or the provider's models.default"
+                )
+            provider = await self._byok_provider_config(model)
+            state.provider_config = provider
+            state.token_minted_at = time.monotonic()
+            client = CopilotClient(
+                working_directory=cwd, log_level="error", use_logged_in_user=False
+            )
+        else:
+            client = CopilotClient(
+                github_token=self._github_token,
+                working_directory=cwd,
+                log_level="error",
+            )
+        try:
+            # ``start()`` is inside the try: it spawns the bundled Copilot CLI
+            # subprocess *before* connecting/verifying, and the SDK's own error
+            # path re-raises without terminating that subprocess — only
+            # ``client.stop()`` reaps it. So a start failure (bad token, version
+            # skew) must still hit ``_safe_stop`` below, or it orphans the CLI.
+            await client.start()
+            # ``append`` keeps Copilot's own operating instructions (how to use
+            # its built-in tools) and layers the Omnigent agent's system prompt
+            # on top — a ``replace`` would strip the tool-use guidance the model
+            # relies on. ``None`` when the spec carries no system prompt.
+            system_message = (
+                {"mode": "append", "content": system_prompt} if system_prompt else None
+            )
+            session_options: dict[str, Any] = {  # type: ignore[explicit-any]
+                "model": model,
+                "streaming": True,
+                "system_message": system_message,
+                "tools": self._make_tools(tools) or None,
+                "on_permission_request": self._on_permission_request,
+                "working_directory": cwd,
+                "reasoning_effort": reasoning_effort or None,
+            }
+            if provider is not None:
+                # ``provider`` matches the SDK's ``ProviderConfig`` TypedDict, which
+                # lives in the optional dependency.
+                gateway_client: Any = client  # type: ignore[explicit-any]
+                session = await gateway_client.create_session(**session_options, provider=provider)
+            else:
+                session = await client.create_session(**session_options)
+        except BaseException:
+            await _safe_stop(client)
+            raise
+        state.client = client
+        state.session = session
+        state.session_options = session_options
 
     async def _byok_provider_config(self, model: str) -> dict[str, object]:
         """Mint a bearer and build the SDK ``ProviderConfig`` for *model*."""
