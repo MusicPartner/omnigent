@@ -39,7 +39,7 @@ _PUSH = re.compile(
     rf"[ \t]*(?:{_HARMLESS}{_THEN})*(?:{_POSIX_ASSIGNMENT}[ \t]+)*"
     r"(?P<push>git(?:\.exe)?[ \t]+push[ \t]+"
     r"(?:(?:-[uvqfn]+|--(?:set-upstream|force|force-with-lease|dry-run|tags|delete))[ \t]+)*"
-    r"(?P<alias>[a-zA-Z0-9_][a-zA-Z0-9_.-]*)(?P<refs>(?:[ \t]+[a-zA-Z0-9_./:+-]+)*))"
+    r"(?P<alias>[a-zA-Z0-9_][a-zA-Z0-9_.-]*)(?:[ \t]+[a-zA-Z0-9_./:+-]+)*)"
     rf"(?:{_TO_NOWHERE}|{_TO_LOG})*(?:{_THEN}{_HARMLESS})*[ \t]*",
     re.ASCII,
 )
@@ -55,7 +55,7 @@ def _push_settings(alias: str, cwd: str) -> dict[str, str]:
     remote = alias.replace(".", r"\.")
     names = (
         rf"^(remote\.{remote}\.(url|push|mirror)"
-        r"|push\.(default|followtags|recursesubmodules))$"
+        r"|push\.(default|followtags|recursesubmodules)|submodule\.recurse)$"
     )
     listed = subprocess.run(
         ["git", "config", "-z", "--get-regexp", names],
@@ -68,12 +68,23 @@ def _push_settings(alias: str, cwd: str) -> dict[str, str]:
     if listed.returncode != 1:  # 1: none is set
         listed.check_returncode()
     entries = (entry.partition("\n") for entry in listed.stdout.split("\0") if entry)
-    # A name without any value is on.
-    return {name.rpartition(".")[2]: value if has else "true" for name, has, value in entries}
+    # A name without any value is on. ``submodule.recurse`` and ``push.recurseSubmodules`` are one
+    # setting to a push: the last of the two counts.
+    return {
+        name.rpartition(".")[2].removesuffix("submodules"): value if has else "true"
+        for name, has, value in entries
+    }
 
 
-def _sends_what_it_names(alias: str, refs: list[str], cwd: str) -> bool:
-    """Whether a push of *refs* to *alias* sends these refs, to the remote only."""
+def _sends_what_it_names(alias: str, arguments: list[str], cwd: str) -> bool:
+    """Whether a push with *arguments* to *alias* sends the refs it names, to the remote only."""
+    from omnigent.policies.builtins import github
+
+    # The policy's own reading, so that both take the same words for refs.
+    parsed = github._parse_git_push_args(arguments)
+    if parsed is None:
+        return False
+    _remote, refs, flags = parsed
     settings = _push_settings(alias, cwd)
     # Without an address there Git reads the remote from a file, which can name refs as well.
     if not settings.get("url") or "push" in settings:
@@ -81,15 +92,13 @@ def _sends_what_it_names(alias: str, refs: list[str], cwd: str) -> bool:
     if any(settings.get(name, "").lower() not in _OFF for name in ("mirror", "followtags")):
         return False
     # Submodules have remotes of their own.
-    if settings.get("recursesubmodules", "").lower() not in {*_OFF, "check"}:
+    recurse = "true" if "--recurse-submodules" in flags else settings.get("recurse", "")
+    if recurse.lower() not in {*_OFF, "check"}:
         return False
-    refs = [ref for ref in refs if not ref.startswith("-")]
     if not refs:
         return settings.get("default") != "matching"
-    # The name of a local tag pushes that tag, and the policy would read it as a branch, except
-    # after the word ``tag``.
-    bare = (ref for before, ref in zip(["", *refs], refs, strict=False) if before != "tag")
-    tags = {f"refs/tags/{name}" for ref in bare for name in ref.lstrip("+").split(":") if name}
+    # The name of a local tag pushes that tag, and the policy would read it as a branch.
+    tags = {f"refs/tags/{name}" for ref in refs for name in ref.lstrip("+").split(":") if name}
     found = subprocess.check_output(
         ["git", "for-each-ref", "--format=%(refname)", *tags],
         cwd=cwd,
@@ -111,7 +120,7 @@ def _resolve(data: dict[str, Any], cwd: str, match: re.Match[str]) -> dict[str, 
             timeout=3,
             encoding="utf-8",
         ).splitlines()
-        as_named = _sends_what_it_names(match["alias"], match["refs"].split(), cwd)
+        as_named = _sends_what_it_names(match["alias"], match["push"].split()[2:], cwd)
     except (OSError, subprocess.SubprocessError, UnicodeError):
         return data
     if len(urls) != 1 or not as_named:

@@ -254,6 +254,9 @@ def _is_resolved(command: str, cwd: Path) -> bool:
         (("remote.origin.push", "+b:refs/heads/main"), "git push origin", False),
         (("push.recurseSubmodules", "on-demand"), "git push origin b", False),
         (("push.recurseSubmodules", "only"), "git push origin b", False),
+        (("submodule.recurse", "true"), "git push origin b", False),
+        (("submodule.recurse", "false"), "git push origin b", True),
+        (None, "git push origin --recurse-submodules on-demand b", False),
         # The setting of another remote.
         (("remote.other.mirror", "true"), "git push origin", True),
         # A local tag is pushed as a tag, and its name can be the remote's tag.
@@ -266,6 +269,11 @@ def _is_resolved(command: str, cwd: Path) -> bool:
         (None, "git push origin tag v1", True),
         (None, "git push origin tag v1 v1", False),
         (None, "git push origin refs/heads/v1", True),
+        # The value of an option is no ref.
+        (None, "git push origin -o tag v1", False),
+        (None, "git push origin --push-option tag v1", False),
+        (None, "git push origin b -o v1", True),
+        (("push.default", "matching"), "git push origin -o ci.skip", False),
         # ``old`` is a tag's folder, not a tag.
         (None, "git push origin old", True),
         (None, "git push origin old/v0", False),
@@ -300,6 +308,15 @@ def test_a_setting_without_a_value_is_on_and_the_last_value_counts(
 
     git("config", "--add", "push.followTags", "false")
     assert _is_resolved("git push origin b", tmp_path)
+
+    # Two names of one setting.
+    for lines, resolved in (
+        ("[submodule]\n\trecurse\n", False),
+        ("[push]\n\trecurseSubmodules = no\n", True),
+    ):
+        with config.open("a", encoding="utf-8") as file:
+            file.write(lines)
+        assert _is_resolved("git push origin b", tmp_path) is resolved
 
 
 @pytest.mark.parametrize("folder", ["remotes", "branches"])
