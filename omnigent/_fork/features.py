@@ -430,7 +430,6 @@ FEATURES: tuple[ForkFeature, ...] = (
             "omnigent/server/connection_session_sweep.py",
             "omnigent/server/managed_connection_broker.py",
             "omnigent/server/routes/managed_connections.py",
-            "omnigent/server/token_scopes.py",
             "omnigent/stores/credential_store/local_cipher.py",
             "omnigent/stores/credential_store/windows_local_key.py",
             "web/src/components/connections/*",
