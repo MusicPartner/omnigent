@@ -68,7 +68,7 @@ for _module, _attr, _wrapper, _fingerprint, _reason in (
         "omnigent.harnesses.claude_native.main",
         "build_native_claude_terminal_env",
         "wrap_claude_terminal_env",
-        "678f0327d2657aca",
+        "2356d93eb20a7ca4",
         "add each feature's contribution to the native Claude terminal environment, in order",
     ),
     (

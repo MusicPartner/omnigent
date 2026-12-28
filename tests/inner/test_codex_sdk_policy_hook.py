@@ -249,11 +249,15 @@ def _hooks_list(cwd: str, status: str | None) -> dict[str, object]:
             ":1:16: unknown variant, expected one of `read-only`, `full`",
         ),
         (
+            ":1:16: unknown variant `s3cret\ns3cret`, expected one of `read-only`, `full`",
+            ":1:16: unknown variant, expected one of `read-only`, `full`",
+        ),
+        (
             ":2:11: invalid type: sequence, expected a string",
             ":2:11: invalid type: sequence, expected a string",
         ),
     ],
-    ids=["string", "table", "arguments", "number", "fraction", "variant", "no value"],
+    ids=["string", "table", "arguments", "number", "fraction", "variant", "two lines", "no value"],
 )
 def test_a_broken_configuration_is_named_without_its_values(said: str, shown: str) -> None:
     """The messages are those of Codex 0.180; any value of the file can be a secret."""
@@ -412,6 +416,32 @@ async def test_codex_is_ended_when_its_check_ended_without_an_answer(
     # The turn is not repeated by itself, and the next message starts another Codex.
     assert not said.replay_safe
     assert session._transport_error is said
+
+
+def test_a_call_without_a_report_of_our_hook_is_logged_once(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Codex can number the hook differently than its list; nothing would end Codex then."""
+    let_run = policy_hook.LetRun()
+
+    def finished(call: str, number: int) -> None:
+        path = "home/hooks.json"
+        run = {"eventName": "preToolUse", "sourcePath": path, "status": "completed"}
+        run["id"] = f"pre-tool-use:{number}:{path}:{call}"
+        reports = (
+            {"method": "hook/completed", "params": {"run": {**run, "displayOrder": number}}},
+            {"method": "item/completed", "params": {"item": {"id": call}}},
+        )
+        let_run.add(call)
+        for report in reports:
+            assert not let_run.ended_unanswered(report, lambda run: run["displayOrder"] == 0)
+
+    finished("call_1", 0)
+    assert "reported no end of the policy hook" not in caplog.text
+    finished("call_2", 1)
+    finished("call_3", 1)
+    assert caplog.text.count("reported no end of the policy hook for a tool call (call_2)") == 1
+    assert "call_3" not in caplog.text
 
 
 @pytest.mark.parametrize(

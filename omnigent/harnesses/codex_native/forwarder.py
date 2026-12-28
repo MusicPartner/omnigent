@@ -538,7 +538,7 @@ class _CodexChildStream:
 @dataclass(frozen=True)
 class _CodexToolCall:
     """
-    Normalized view of one completed Codex built-in tool call.
+    Normalized view of one completed Codex tool call.
 
     :param call_id: Codex item id reused as the Omnigent call id, e.g.
         ``"call_abc"``.
@@ -758,12 +758,15 @@ class _CodexForwarderState:
 
     model: str | None = None
     posted_model: str | None = None
-    # The running thread's authoritative model, from a live
-    # ``thread/settings/updated``; beats a stale config.toml re-read.
+    # The running thread's authoritative model, from ``thread/resume``, a live
+    # ``thread/settings/updated`` or a config.toml rewrite; beats a stale re-read.
     settings_model: str | None = None
     # The config.toml model as of the last _refresh_model_from_config read,
     # so the refresh can tell an unchanged file from a rewritten one.
     last_config_model: str | None = None
+    # Whether _refresh_model_from_config has read config.toml yet; its first read
+    # is the launch's baseline, not a rewrite.
+    config_model_read: bool = False
     developer_instructions: str | None = None
     developer_instructions_known: bool = False
     effort: str | None = None
@@ -799,6 +802,7 @@ class _CodexForwarderState:
     user_message_copy_balance: dict[tuple[str, str, str], int] = field(default_factory=dict)
     resume_echo_thread_ids: set[str] = field(default_factory=set)
     posted_tool_calls: set[str] = field(default_factory=set)
+    turns_awaiting_reply: set[str] = field(default_factory=set)
     # User shell commands whose input was mirrored at item start.
     started_user_shell_items: set[str] = field(default_factory=set)
     # Unfinished file changes by item id, as (item/started params, item with the latest patch).
@@ -920,6 +924,12 @@ class _CodexForwarderState:
             return
         self._note_model_fields(result)
         self._note_approval_mode_fields(result)
+        # The thread runs this model. A launch that pinned none keeps the user's
+        # copied config.toml line, which Codex may not run (one its catalog does
+        # not list), so only a later rewrite of that file outranks it.
+        model = result.get("model")
+        if isinstance(model, str) and model:
+            self.settings_model = model
         # Do NOT seed ``posted_model`` here. Omnigent must learn the session's
         # ACTUAL model — including the spawn default — because the cost-budget
         # gate resolves the model as ``conv.model_override or spec.llm.model``,
@@ -1806,7 +1816,7 @@ class _PreparedTerminalTurn:
     edge: _CodexTurnStatusEdge | None
 
 
-# Codex ``item/completed`` item types that represent a built-in tool call.
+# Codex ``item/completed`` item types that represent a tool call.
 # Each maps to a builder that extracts a normalized :class:`_CodexToolCall`.
 # ``_TOOL_ITEM_BUILDERS`` is populated after the builders are defined.
 _ToolItemBuilder = Callable[[str, _JsonObject], "_CodexToolCall | None"]
@@ -3769,10 +3779,9 @@ async def _finish_subscription(
     """
     if forwarder_state is not None:
         forwarder_state.note_resume_response(response)
-        # Source of truth for the cost policy is config.toml's model (what
-        # /model writes). Read it now so model_override reflects it from
-        # the first tool call, not a turn later. Falls back to the resume
-        # response's model when config.toml has none.
+        # Settle the model now so model_override reflects it from the first
+        # tool call, not a turn later: a config.toml /model rewrite since the
+        # last read wins, otherwise the resume response's model does.
         _refresh_model_from_config(bridge_dir, forwarder_state)
         _refresh_developer_instructions_from_config(bridge_dir, forwarder_state)
         _refresh_effort_from_config(bridge_dir, forwarder_state)
@@ -4021,6 +4030,28 @@ async def _post_resume_turn_status(
         and forwarder_state.running_reported_turn_id == edge.turn_id
     ):
         return
+    if edge is not None and edge.turn_id is not None and edge.status != "running":
+        recovered_turn = next(
+            (
+                turn
+                for turn in turns
+                if isinstance(turn, dict) and _turn_id_from_payload(turn) == edge.turn_id
+            ),
+            None,
+        )
+        await _finish_turn_reply(
+            client,
+            session_id,
+            {"threadId": thread_id},
+            turn_id=edge.turn_id,
+            succeeded=(
+                edge.status == "idle"
+                and recovered_turn is not None
+                and _omnigent_status_from_resume_turn(recovered_turn) == "idle"
+                and _raw_turn_status(recovered_turn) == "completed"
+            ),
+            forwarder_state=forwarder_state,
+        )
     published = await _post_turn_status_edge(client, session_id, edge)
     if edge is not None and edge.status == "failed" and forwarder_state is not None:
         # As for a live failed turn: a later goal failure must not replace its detail.
@@ -4639,12 +4670,15 @@ def _refresh_model_from_config(bridge_dir: Path, forwarder_state: _CodexForwarde
 
     Precedence: a config.toml value that CHANGED since the last read wins
     (an in-TUI ``/model`` or the executor's mirror write — the freshest
-    signal). An unchanged config defers to the last live
-    ``thread/settings/updated`` model when one was seen: an
+    signal), and becomes the thread's model, so later unchanged reads keep
+    it. The first read is the baseline, not a change. An unchanged
+    config defers to the thread's own model when one was seen, from
+    ``thread/resume`` or a live ``thread/settings/updated``: an
     Omnigent-initiated ``thread/settings/update`` switches the running
     thread without touching config.toml, so re-adopting the stale file
-    would revert a routed model one turn after it applied. No-op when
-    nothing is known, leaving the prior value.
+    would revert a routed model one turn after it applied, and a launch
+    that pinned no model keeps the user's copied line, which Codex may not
+    run. No-op when nothing is known, leaving the prior value.
 
     :param bridge_dir: The session's native-Codex bridge directory.
     :param forwarder_state: Mutable forwarder state whose ``model`` is
@@ -4652,11 +4686,18 @@ def _refresh_model_from_config(bridge_dir: Path, forwarder_state: _CodexForwarde
     :returns: None.
     """
     config_model = read_codex_config_model(bridge_dir)
-    config_changed = bool(config_model) and config_model != forwarder_state.last_config_model
+    config_changed = (
+        forwarder_state.config_model_read
+        and bool(config_model)
+        and config_model != forwarder_state.last_config_model
+    )
+    forwarder_state.config_model_read = True
     if config_model:
         forwarder_state.last_config_model = config_model
     if config_changed:
         forwarder_state.model = config_model
+        # The rewrite switched the thread, so later unchanged reads keep it.
+        forwarder_state.settings_model = config_model
     elif forwarder_state.settings_model:
         forwarder_state.model = forwarder_state.settings_model
     elif config_model:
@@ -5863,6 +5904,19 @@ async def _handle_terminal_turn_boundary_inner(
                 params=params,
                 forwarder_state=forwarder_state,
             )
+            if terminal.edge is not None and terminal.edge.turn_id is not None:
+                await _finish_turn_reply(
+                    client,
+                    session_id,
+                    params,
+                    turn_id=terminal.edge.turn_id,
+                    succeeded=(
+                        method == "turn/completed"
+                        and terminal.edge.status == "idle"
+                        and _turn_status_from_params(params) in (None, "completed")
+                    ),
+                    forwarder_state=forwarder_state,
+                )
     except Exception as exc:  # noqa: BLE001 -- re-raised after publishing the native outcome.
         preparation_error = exc
     if preparation_error is not None and bridge_dir is not None:
@@ -7909,10 +7963,19 @@ async def _handle_completed_item_inner(
         # bubbles. Recover and post the turn's user message first so it
         # always takes the earlier position.
         await _ensure_user_message_posted(client, session_id, params, forwarder_state)
-        await _post_agent_message(client, session_id, params, item, source_id=source_id)
+        posted = await _post_agent_message(client, session_id, params, item, source_id=source_id)
+        if (
+            posted
+            and forwarder_state is not None
+            and turn_id
+            and item.get("phase") != "commentary"
+        ):
+            forwarder_state.turns_awaiting_reply.discard(turn_id)
         return
     if item_type == "plan":
-        await _post_plan_item(client, session_id, params, item, source_id=source_id)
+        posted = await _post_plan_item(client, session_id, params, item, source_id=source_id)
+        if posted and forwarder_state is not None and turn_id:
+            forwarder_state.turns_awaiting_reply.discard(turn_id)
         return
     if _user_shell_command(item) is not None:
         await _post_user_shell_item(
@@ -9340,6 +9403,8 @@ async def _post_started_tool_call(
     call_id = await _post_tool_call_item(client, session_id, params, item)
     if call_id is not None and forwarder_state is not None:
         forwarder_state.note_tool_call_posted(call_id)
+        if turn_id:
+            forwarder_state.turns_awaiting_reply.add(turn_id)
 
 
 async def _post_tool_call_item(
@@ -9350,7 +9415,7 @@ async def _post_tool_call_item(
     *,
     source_id: str | None = None,
 ) -> str | None:
-    """Persist the function-call half of a Codex built-in tool item."""
+    """Persist the function-call half of a Codex tool item."""
     tool_call = _codex_tool_call_from_item(item)
     if tool_call is None:
         return None
@@ -9494,12 +9559,10 @@ async def _post_tool_item(
     source_id: str,
 ) -> None:
     """
-    Mirror one completed Codex built-in tool call into Omnigent history.
+    Mirror one completed Codex tool call into Omnigent history.
 
-    A native Codex session runs Codex's own tools (shell commands, file
-    edits, web search) rather than client-tunneled dynamic tools, so a
-    single ``item/completed`` notification carries both the invocation
-    and its result. This translates that one item into the AP
+    A single ``item/completed`` notification carries both the invocation
+    and result of a built-in or MCP tool. This translates that item into the AP
     ``function_call`` / ``function_call_output`` pair the web UI renders.
 
     :param client: HTTP client for Omnigent event posts.
@@ -9527,6 +9590,8 @@ async def _post_tool_item(
             is None
         ):
             return
+    if forwarder_state is not None and (turn_id := _turn_id_from_payload(params)):
+        forwarder_state.turns_awaiting_reply.add(turn_id)
     await _post_external_item(
         client,
         session_id,
@@ -9571,6 +9636,64 @@ async def _post_plan_item(
         message_id=_completed_streaming_message_id(params, item, "plan"),
         source_id=source_id or _source_id(params, item),
     )
+
+
+async def _post_missing_reply_marker(
+    client: httpx.AsyncClient,
+    session_id: str,
+    params: _JsonObject,
+    turn_id: str,
+) -> bool:
+    """Persist a visible reply before a successful tool-only turn becomes idle."""
+    params = _params_with_turn_id(params, turn_id)
+    return await _post_external_item(
+        client,
+        session_id,
+        item_type="message",
+        item_data={
+            "role": "assistant",
+            "agent": _AGENT_NAME,
+            "content": [
+                {
+                    "type": "output_text",
+                    "text": "Codex ended this turn without a reply after its last tool call.",
+                }
+            ],
+        },
+        response_id=_response_id(params),
+        source_id=_source_id(params, {"id": "missing-reply"}),
+    )
+
+
+async def _finish_turn_reply(
+    client: httpx.AsyncClient,
+    session_id: str,
+    params: _JsonObject,
+    *,
+    turn_id: str,
+    succeeded: bool,
+    forwarder_state: _CodexForwarderState | None,
+) -> None:
+    """
+    Settle a terminal turn's reply state before its status edge posts.
+
+    Live completion and recovery both call this, so a successful turn left
+    awaiting a reply after a tool call gets one notice, keyed by turn.
+
+    :param client: HTTP client for Omnigent event posts.
+    :param session_id: Omnigent conversation id, e.g. ``"conv_abc123"``.
+    :param params: Params carrying the turn's ``threadId``, e.g.
+        ``{"threadId": "thread_123"}``.
+    :param turn_id: Terminal Codex turn id, e.g. ``"turn_123"``.
+    :param succeeded: Whether the turn completed without error or interruption.
+    :param forwarder_state: Mutable state holding turns awaiting a reply, or ``None``.
+    :returns: None.
+    """
+    if forwarder_state is None or turn_id not in forwarder_state.turns_awaiting_reply:
+        return
+    forwarder_state.turns_awaiting_reply.discard(turn_id)
+    if succeeded:
+        await _post_missing_reply_marker(client, session_id, params, turn_id)
 
 
 async def _post_review_mode_marker(
@@ -9711,6 +9834,35 @@ def _command_execution_tool_call(call_id: str, item: _JsonObject) -> _CodexToolC
     # recovery guidance; a no-op for any other output.
     output_text = _augment_sandbox_namespace_error(output_text)
     return _CodexToolCall(call_id=call_id, name="shell", arguments=arguments, output=output_text)
+
+
+def _mcp_tool_call_tool_call(call_id: str, item: _JsonObject) -> _CodexToolCall | None:
+    """Build a tool call from the app-server's camelCase MCP item fields."""
+    tool = item.get("tool")
+    arguments = item.get("arguments")
+    if arguments is None:
+        arguments = {}
+    if not isinstance(tool, str) or not tool or not isinstance(arguments, dict):
+        _logger.warning("Codex mcpToolCall missing tool or arguments: call_id=%s", call_id)
+        return None
+    output = ""
+    error = item.get("error")
+    result = item.get("result")
+    if isinstance(error, dict) and isinstance(error.get("message"), str):
+        output = error["message"]
+    elif isinstance(result, dict):
+        content = result.get("content")
+        if isinstance(content, list):
+            output = "\n".join(
+                block["text"]
+                for block in content
+                if isinstance(block, dict)
+                and block.get("type") == "text"
+                and isinstance(block.get("text"), str)
+            )
+        if not output and result.get("structuredContent") is not None:
+            output = json.dumps(result["structuredContent"], ensure_ascii=False)
+    return _CodexToolCall(call_id=call_id, name=tool, arguments=arguments, output=output)
 
 
 def _file_change_tool_call(call_id: str, item: _JsonObject) -> _CodexToolCall | None:
@@ -9901,12 +10053,10 @@ def _image_generation_tool_call(call_id: str, item: _JsonObject) -> _CodexToolCa
     )
 
 
-# Codex built-in tool item types this forwarder mirrors into Omnigent history.
-# ``mcpToolCall`` is intentionally absent: its event shape has not been
-# verified, so it is logged-but-skipped rather than mirrored with guessed
-# fields. Add it here once its real shape is captured.
+# Codex tool item types this forwarder mirrors into Omnigent history.
 _TOOL_ITEM_BUILDERS: dict[str, _ToolItemBuilder] = {
     "commandExecution": _command_execution_tool_call,
+    "mcpToolCall": _mcp_tool_call_tool_call,
     "fileChange": _file_change_tool_call,
     "webSearch": _web_search_tool_call,
     "imageView": _image_view_tool_call,

@@ -84,7 +84,7 @@ for _module, _attr, _factory, _fingerprint, _reason in (
         "omnigent.policies.builtins.working_dir",
         "block_working_dir_changes",
         _working_dir_gate,
-        "d2d9247827c64e70",
+        "7177b4bf33e103a0",
         "see Set-Location and Windows wrapper commands; accept Windows allowed_dirs",
     ),
     (
