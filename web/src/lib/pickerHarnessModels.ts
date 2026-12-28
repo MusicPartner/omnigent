@@ -1,5 +1,7 @@
 /** Host model catalogs for `acp:<slug>` picker entries, and a project's connection models. */
-import type { AvailableAgent } from "@/hooks/useAvailableAgents";
+import { useAvailableAgents, type AvailableAgent } from "@/hooks/useAvailableAgents";
+import { agentRootName } from "@/lib/forkHarness";
+import { isOwnerLevel } from "@/lib/permissionsApi";
 import { QueryClient, QueryClientContext, useQuery } from "@tanstack/react-query";
 
 import { useContext, useMemo } from "react";
@@ -23,7 +25,7 @@ import {
 import { effortLevelsForFamily } from "@/lib/sessionCapabilities";
 import { forkAcpEffortLevels } from "@/lib/forkHarnessRows";
 import { builtinHarness } from "@/lib/harnessRows";
-import type { NativeModelOption } from "@/lib/types";
+import type { NativeModelOption, Session } from "@/lib/types";
 
 type PickerAgent = Pick<AvailableAgent, "harness" | "mine">;
 
@@ -204,6 +206,33 @@ export function useProjectHarnessModels(
           }
         : choices,
   };
+}
+
+/**
+ * `useProjectHarnessModels` for the agent a fork runs. A row of the agent list says itself
+ * whether it is the person's own; the source's agent is only a name and harness, so the list
+ * is asked for that name. *harness* is the one the fork runs, where the agent names none.
+ */
+export function useForkProjectHarnessModels(
+  agent: Pick<AvailableAgent, "name" | "harness"> & Partial<Pick<AvailableAgent, "id" | "mine">>,
+  session: Pick<Session, "projectId" | "permissionLevel"> | null | undefined,
+  harness: string | null,
+) {
+  const connected = useConnectionsEnabled();
+  // Not in another person's session, whose agent may carry the name of one of yours.
+  const askList =
+    agent.id === undefined &&
+    connected &&
+    projectFamilies[builtinHarness(harness ?? "")] !== undefined &&
+    session?.projectId != null &&
+    isOwnerLevel(session.permissionLevel);
+  const { data } = useAvailableAgents({ enabled: askList });
+  const named = askList
+    ? data?.filter((row) => agentRootName(row.name) === agentRootName(agent.name))
+    : undefined;
+  // A name that someone else's agent also carries tells nothing: the connection applies.
+  const mine = agent.mine ?? (named?.length && named.every((row) => row.mine) ? true : undefined);
+  return useProjectHarnessModels({ harness, mine }, session?.projectId);
 }
 
 /**

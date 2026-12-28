@@ -59,7 +59,7 @@ import { useSessionAgent } from "@/hooks/useAgents";
 import { useSession } from "@/hooks/useSession";
 import type { NativeModelOption, Session } from "@/lib/types";
 import { useHosts, useHostModelOptions, type Host } from "@/hooks/useHosts";
-import { useProjectHarnessModels } from "@/lib/pickerHarnessModels";
+import { useForkProjectHarnessModels } from "@/lib/pickerHarnessModels";
 import { cursorBaseModelId } from "@/lib/cursorModelIds";
 import {
   newSandboxModelOptions,
@@ -276,7 +276,7 @@ export interface ForkRunConfigValue {
 
 export interface ForkRunConfigProps {
   targetHarness: string | null;
-  targetAgent: Pick<AvailableAgent, "name" | "harness" | "mine">;
+  targetAgent: Pick<AvailableAgent, "name" | "harness">;
   sourceSession: Session | null;
   sameFamilyAsSource: boolean;
   sameAgentAsSource: boolean;
@@ -341,10 +341,7 @@ export function useForkRunConfig({
     catalogHarness,
     showModel && selectedHostId !== null && modelCatalog === undefined,
   );
-  const pinned = useProjectHarnessModels(
-    { harness: targetHarness, mine: targetAgent.mine },
-    sourceSession?.projectId,
-  );
+  const pinned = useForkProjectHarnessModels(targetAgent, sourceSession, targetHarness);
   const catalogOptions = pinned.models ?? modelCatalog?.options ?? hostCatalog.data;
   const modelsLoading = pinned.loading ?? modelCatalog?.loading ?? hostCatalog.isLoading;
   // Loaded, or failed once: retries keep the query pending but can't be waited on.
@@ -1297,15 +1294,11 @@ function SupportedForkSessionForm({
   // The agent the fork will bind: the switched-to target, else the source's
   // own agent. Its harness drives the run-config section (shown only for a
   // native target) and whether the pickers seed from the source.
-  const targetAgent = useMemo<Pick<AvailableAgent, "name" | "harness" | "mine"> | null>(() => {
+  const targetAgent = useMemo<Pick<AvailableAgent, "name" | "harness"> | null>(() => {
     if (switching) return switchableAgents.find((a) => a.id === agentChoice) ?? null;
-    if (sourceAgent) {
-      // Only the agent list says which agents are the person's own.
-      const mine = agents?.find((a) => a.mine && a.name === sourceAgentBaseName)?.mine;
-      return { name: sourceAgent.name, harness: sourceAgent.harness ?? null, mine };
-    }
+    if (sourceAgent) return { name: sourceAgent.name, harness: sourceAgent.harness ?? null };
     return null;
-  }, [switching, switchableAgents, agentChoice, sourceAgent, sourceAgentBaseName, agents]);
+  }, [switching, switchableAgents, agentChoice, sourceAgent]);
   // Effective target harness key, resolved from the target agent (or the
   // source session's wrapper label when keeping the source's agent — a UI
   // session's bound agent may report a null harness).
