@@ -61,8 +61,8 @@ def require_ui_session(request: Request, auth_provider: AuthProvider | None) -> 
 def _is_browser_session(token: str | None) -> bool:
     """Whether *token* can be a browser's session, not one minted for a program.
 
-    Its claims only narrow who is let in: ``require_user`` verifies this same cookie. The
-    session token of a new ``omnigent login`` has the same claims and passes.
+    Its claims only narrow who is let in: ``require_user`` verifies this same cookie. An app's
+    renewed session carries ``grant_id``, so a login's token passes, new or renewed.
     """
     from omnigent.server.routes.runner_tunnel import _MANAGED_RUNNER_TOKEN_TTL_S
 
@@ -71,4 +71,4 @@ def _is_browser_session(token: str | None) -> bool:
         lifetime = claims["exp"] - claims["iat"]
     except (jwt.InvalidTokenError, KeyError, TypeError):
         return False
-    return not {"grant_id", "scope"} & claims.keys() and lifetime > _MANAGED_RUNNER_TOKEN_TTL_S
+    return "scope" not in claims and lifetime > _MANAGED_RUNNER_TOKEN_TTL_S

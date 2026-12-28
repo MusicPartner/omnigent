@@ -186,7 +186,8 @@ async def test_only_the_owner_in_a_signed_in_web_session(
     stranger = {**signed_in, "X-Forwarded-Email": "someone@example.com"}
     # A runner token and a device-grant token, each sent as the session cookie.
     runner = {**owner, "Cookie": f"ap_test={_session_token(1800)}"}
-    device = {**owner, "Cookie": f"ap_test={_session_token(3600, grant_id='grant-1')}"}
+    grant = _session_token(3600, grant_id="grant-1", scope="sessions")
+    device = {**owner, "Cookie": f"ap_test={grant}"}
     requests = [("GET", _URL), ("PUT", _URL), ("DELETE", f"{_URL}/goose")]
 
     async with _client(app) as client:

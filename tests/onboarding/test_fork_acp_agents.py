@@ -91,6 +91,7 @@ def test_the_built_in_copilot_is_listed_read_only(config_path: Path) -> None:
         (None, AcpAgentForm("x" * 49, "goose acp"), "shorter"),
         (None, AcpAgentForm("Other", " "), "command"),
         (None, AcpAgentForm("Other", 'other "--acp'), "command"),
+        (None, AcpAgentForm("Other", "other\0 --acp"), "command"),
         (None, AcpAgentForm("Other", "other", None, ("KEY=value",)), "names"),
         (None, AcpAgentForm("Other", "other", None, ("sk-abc123",)), "names"),
         (None, AcpAgentForm("Mine", "copilot --acp"), "Copilot"),

@@ -145,7 +145,7 @@ def _fields(form: AcpAgentForm) -> dict[str, object]:
         parts = split_command(command, windows=IS_WINDOWS)
     except ValueError:
         parts = []
-    if not parts:
+    if not parts or "\0" in command:
         raise AcpAgentRefused("Enter the command that starts the agent, with its quotes closed.")
     if path := _unquoted_path(command, parts[0]):
         raise AcpAgentRefused(f'Put the path in quotes: "{path}"')

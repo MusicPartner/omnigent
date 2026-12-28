@@ -88,10 +88,16 @@ def test_logout_allows_request_with_session_cookie(cookie_provider: UnifiedAuthP
     require_ui_session(_request({"ap_test": _token(3600)}), cookie_provider)  # type: ignore[arg-type]
 
 
+def test_logout_allows_the_session_an_app_renewed(cookie_provider: UnifiedAuthProvider) -> None:
+    # Desktop and mobile apps renew from a login grant, which keeps ``grant_id`` in the cookie.
+    token = _token(3600, grant_id="grant-1")
+    require_ui_session(_request({"ap_test": token}), cookie_provider)  # type: ignore[arg-type]
+
+
 @pytest.mark.parametrize(
     ("lifetime_s", "claims"),
     [
-        (3600, {"grant_id": "grant-1"}),
+        (3600, {"grant_id": "grant-1", "scope": "sessions"}),
         (3600, {"scope": "sessions"}),
         # A runner's token carries neither claim, but lasts half an hour.
         (1800, {}),
