@@ -2,14 +2,14 @@
 // composer prefills (host, workspace, agent, worktree and base branch, and a model
 // and effort for native harnesses), shown with the project's last start applied.
 
+import { useQueryClient } from "@tanstack/react-query";
+import { ChevronDownIcon } from "lucide-react";
+import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ProjectConnectionsSection } from "@/components/connections/ProjectConnectionsSection";
 import {
   useHeldProjectConfig as useProjectConfig,
   useUnsavedConnectionGuard,
 } from "@/components/connections/useProjectSettingsConnections";
-import { useQueryClient } from "@tanstack/react-query";
-import { ChevronDownIcon } from "lucide-react";
-import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { ComposerAgentIcon } from "@/components/ComposerAgentIcon";
 import {
