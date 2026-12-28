@@ -119,7 +119,7 @@ _CLAUDE_CODE_LINUX_MANAGED_DIR = Path("/etc/claude-code")
 CLAUDE_CODE_MANAGED_SETTINGS_PATHS: tuple[Path, ...] = (
     _CLAUDE_CODE_MACOS_MANAGED_DIR / "managed-settings.json",
     _CLAUDE_CODE_LINUX_MANAGED_DIR / "managed-settings.json",
-    Path(os.environ.get("PROGRAMDATA", "C:/ProgramData")) / "ClaudeCode" / "managed-settings.json",
+    Path("C:/Program Files/ClaudeCode/managed-settings.json"),
 )
 
 # Maps each provider whose env key we surface to the served model family.

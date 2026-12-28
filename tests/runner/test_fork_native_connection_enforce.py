@@ -407,14 +407,22 @@ async def test_a_claude_start_reads_its_session_a_second_time(
 
 
 @pytest.mark.parametrize("family", FAMILIES)
-async def test_an_agent_with_its_own_credential_still_starts(
-    family: str, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("envelope", [True, False], ids=["envelope", "read"])
+async def test_an_agents_own_credential_starts_only_where_nothing_is_enforced(
+    envelope: bool, family: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    auth = ApiKeyAuth(api_key="sk-fixture-agent")
-    read = await _start(family, monkeypatch, FILED, auth=auth)
-    assert read == [f"/v1/sessions/{SESSION}"]
-    stamped = {"labels": {ENFORCED_FAMILIES_LABEL_KEY: family}}
-    assert await _start(family, monkeypatch, stamped, auth=auth, envelope=True) == []
+    options: dict[str, Any] = {"auth": ApiKeyAuth(api_key="sk-agent"), "envelope": envelope}
+    for enforce in (False, True):
+        labels = {ENFORCED_FAMILIES_LABEL_KEY: family if enforce else ""} if envelope else {}
+        server = _project(family, enforce=enforce)
+        # The agent of a session with the connection can get a credential later.
+        for route in ({}, _routed(family)):
+            session = {**({} if envelope else FILED), "labels": {**labels, **route}}
+            if not enforce:
+                await _start(family, monkeypatch, session, answers=server, **options)
+                continue
+            with pytest.raises(ProjectConnectionError, match="has its own sign-in"):
+                await _start(family, monkeypatch, session, answers=server, **options)
 
 
 async def test_another_harness_reading_its_session_is_not_checked() -> None:

@@ -15,10 +15,9 @@ and carries a note. No such binding can be saved.
 Precedence at session start, highest first: the agent's explicit
 ``executor.auth`` (native Copilot never applies it), the project's connection, the
 host default. On an SDK harness, other model access the agent names or an inference
-binding wins over a managed connection that is not enforced and conflicts with an
-enforced one. Under
-``enforce`` a session whose harness cannot apply the connection refuses to
-start instead of running on another credential.
+binding wins over the connection too. Nothing wins over an enforced one: a session
+whose agent names its own access, or whose harness cannot apply the connection,
+refuses to start instead of running on another credential.
 
 The whole feature sits behind the ``project_connections`` release feature
 (``OMNIGENT_FEATURES=project_connections``); the server answers as upstream
@@ -636,6 +635,15 @@ def without_enforced_connection(family: str) -> ProjectConnectionError:
     )
 
 
+def agent_login_refused(family: str) -> ProjectConnectionError:
+    """The refusal of an agent with its own ``executor.auth`` where *family* is enforced."""
+    return ProjectConnectionError(
+        f"This project requires its {FAMILY_LABELS[family]} connection, and this agent has its "
+        "own sign-in (executor.auth). Remove that from the agent or choose another agent, then "
+        "start a new session in the project."
+    )
+
+
 def agent_without_connection(enforced: Sequence[str]) -> ProjectConnectionError:
     """The refusal of an agent that can use none of the *enforced* families' connections."""
     names = " and ".join(FAMILY_LABELS[family] for family in enforced)
@@ -675,11 +683,10 @@ def require_applicable_connection(
 ) -> None:
     """Refuse a session that cannot run under a connection its project enforces.
 
-    The agent's explicit ``executor.auth`` wins over the connection.
     A harness with no connection of its own family is left alone. Under
-    ``enforce`` the session refuses to start when the connection cannot route it,
-    or when the caller's launch args select a profile, provider, settings file, login or
-    remote session.
+    ``enforce`` the session refuses to start when the connection cannot route it, when the
+    agent has its own ``executor.auth``, or when the caller's launch args select a profile,
+    provider, settings file, login or remote session.
 
     :param project_config: The project's ``config`` object.
     :param harness: The session's harness, e.g. ``"codex-native"``.
@@ -691,8 +698,6 @@ def require_applicable_connection(
     family = harness_family(harness)
     connections = connections_from_config(project_config)
     connection = connections.get(family) if family else None
-    if executor_auth is not None:
-        return
     if connection is None:
         _refuse_unroutable_harness(harness, connections)
         return
@@ -703,6 +708,8 @@ def require_applicable_connection(
             f"{_host_configuration_unused(connection.family)}, so the session can't start. "
             "Choose a model connection or None in the project's settings."
         )
+    if executor_auth is not None and harness != "copilot-native":  # which never applies it
+        raise agent_login_refused(connection.family)
     entry = harness_entry(harness)
     if entry is not None and entry.kind == "terminal":  # it runs the launch arguments
         refuse_launch_arguments(connection.family, launch_args or [])
@@ -795,8 +802,8 @@ def connection_for_new_session(
     """The labels that put a new session on its project's connection, on any creation path.
 
     A child session without its own project uses its parent's. The agent's own
-    ``executor.auth`` wins, then the project's connection; enforce refuses a
-    harness that cannot apply it. A session whose project still names the host's own
+    ``executor.auth`` wins over the project's connection; enforce refuses it, and a
+    harness that cannot apply the connection. A session whose project still names the host's own
     harness configuration gets a note instead of a route. While the feature is off there
     are no labels. Blocking (reads the project store).
 
