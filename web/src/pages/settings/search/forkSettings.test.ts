@@ -3,8 +3,6 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
-import { matchText } from "@/components/ui/quick-pick/match";
-
 import { SETTINGS_ENTRIES } from "./catalog";
 import {
   CENTRAL_SETTING_ENTRIES,
@@ -14,7 +12,6 @@ import {
   MODEL_CONNECTIONS_ENTRY,
 } from "./catalog/forkSettings";
 import { harnessOfSettingsEntry } from "./catalog/harnesses";
-import { forkSearchResults } from "./forkSearchResults";
 import type { SettingsAvailability } from "./catalog/types";
 import { settingsItemPath } from "./settingsControl";
 import { searchSettings, settingsSearchTargets } from "./settingsSearchIndex";
@@ -136,71 +133,4 @@ it("titles the central settings as the server registers them", () => {
   expect(CENTRAL_SETTING_ENTRIES.entries.map((entry) => entry.label).toSorted()).toEqual(
     registered.toSorted(),
   );
-});
-
-describe("the Settings search results shown", () => {
-  function shown(query: string) {
-    const availability = {
-      adminView: true,
-      integrationProviders: {},
-      forkFeatures: { centralSettings: true, modelConnections: true, harnessVersions: true },
-    } as unknown as SettingsAvailability;
-    const targets = settingsSearchTargets(SETTINGS_ENTRIES, SECTIONS, availability);
-    return forkSearchResults(searchSettings(query, targets)).map((result) => result.target);
-  }
-
-  it("lists each named harness's card before its other rows, all in the shown results", () => {
-    const keys = shown("copilot").map((target) => target.key);
-    for (const card of ["harness-acp-copilot-cli", "harness-copilot", "harness-copilot-native"]) {
-      const at = keys.indexOf(card);
-      expect(at).toBeGreaterThanOrEqual(0);
-      expect(at).toBeLessThan(10);
-      const version = keys.indexOf(`${card}-version`);
-      if (version >= 0) expect(at).toBeLessThan(version);
-    }
-  });
-
-  it("names a dialog's subject once in the place of its controls", () => {
-    const availability = {
-      forkFeatures: { harnessVersions: true },
-      integrationProviders: {},
-    } as unknown as SettingsAvailability;
-    const target = settingsSearchTargets(SETTINGS_ENTRIES, SECTIONS, availability).find(
-      ({ entry, part }) => entry.id === "acp-agents" && part === "command",
-    )!;
-    const placeRanges = matchText("agents harnesses", target.place) ?? [];
-    const [result] = forkSearchResults([{ target, labelRanges: [], placeRanges }]);
-
-    expect(result?.target.place).toBe("Manage ACP agents · Harnesses");
-    // The marks stay on their words: the one on the dropped name goes, the next one moves up.
-    expect(
-      result?.placeRanges.map(({ start, end }) => result.target.place.slice(start, end)),
-    ).toEqual(["agents", "Harnesses"]);
-  });
-
-  it.each(["copilot", "claude"])("lists no harness page's tab bar: %s", (query) => {
-    expect(shown(query).filter((target) => target.label.endsWith(" view"))).toEqual([]);
-  });
-
-  it("never lifts a harness above a setting that outranks its rows", () => {
-    const keys = shown("code").map((target) => target.key);
-    for (const card of ["harness-claude-native", "harness-qwen-native"]) {
-      expect(keys.indexOf("code-font-size")).toBeLessThan(keys.indexOf(card));
-    }
-    expect(keys.indexOf("code-font-size")).toBeLessThan(5);
-  });
-
-  it.each(["copilot", "claude"])("never lists one title twice for one harness: %s", (query) => {
-    const listed = shown(query)
-      .slice(0, 10)
-      .filter((target) => target.label.toLowerCase().includes(query))
-      .map((target) => target.label);
-    expect(new Set(listed).size).toBe(listed.length);
-  });
-
-  it("keeps rows that share a title on different pages, and the best match first", () => {
-    const plugins = shown("plugin").filter((target) => target.label === "Plugin");
-    expect(plugins.length).toBeGreaterThan(3);
-    expect(shown("Copilot ACP version")[0]?.key).toBe("harness-acp-copilot-cli-version");
-  });
 });
