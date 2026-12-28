@@ -1370,21 +1370,47 @@ def test_the_automatic_answer_to_the_trust_question_stays(
     assert cli.keys == ["Enter"]
 
 
-def test_a_message_waits_for_a_still_pane_only_while_no_turn_is_open(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    starting = iter(f"loading {step}" for step in range(4))
+def _captures_until_settled(
+    monkeypatch: pytest.MonkeyPatch, starting: list[str], then: Callable[[int], str]
+) -> list[str]:
+    """The captures of a start that shows *starting* and then, by its number, each of *then*."""
     captures: list[str] = []
 
     def capture(_socket: str, _target: str) -> str:
-        captures.append(next(starting, _IDLE))
+        step = len(captures)
+        captures.append(starting[step] if step < len(starting) else then(step))
         return captures[-1]
 
     monkeypatch.setattr(bridge, "_POLL_INTERVAL_S", 0.001)
     monkeypatch.setattr(bridge, "_capture_pane", capture)
     bridge._settle_pane("sock", "cop:0.0", timeout_s=5)
-    assert captures[-1 - bridge._SETTLE_STABLE_POLLS :] == [_IDLE] * 4
+    return captures
 
+
+def test_a_message_does_not_wait_for_the_rest_of_a_starting_screen(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Around an input box that takes text, Copilot goes on drawing for about ten seconds."""
+    loading = [_composer(" ◐ Loading: 2 MCP servers"), _composer(_IDLE_STATUS, chat=" Loading…")]
+    captures = _captures_until_settled(
+        monkeypatch, loading * 3, lambda step: _composer(_IDLE_STATUS, chat=f" tip {step}")
+    )
+    # Never during "Loading", and not at the first look without it.
+    assert len(captures) == len(loading * 3) + bridge._SETTLE_STABLE_POLLS
+
+
+@pytest.mark.parametrize("pane", ["a welcome", _composer(_IDLE_STATUS, chat=" ● Loading is slow")])
+def test_another_screen_must_stand_still(monkeypatch: pytest.MonkeyPatch, pane: str) -> None:
+    """Also one whose chat only speaks of loading."""
+    moving = [f"{pane} {step}" for step in range(5)]
+    captures = _captures_until_settled(monkeypatch, moving, lambda _step: pane)
+    assert captures[len(moving) :] == [pane] * (1 + bridge._SETTLE_STABLE_POLLS)
+
+
+def test_a_message_waits_for_no_still_pane_while_a_turn_is_open(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(bridge, "_POLL_INTERVAL_S", 0.001)
     monkeypatch.setattr(bridge, "_capture_pane", _Cli(_BUSY).capture)
     started = time.monotonic()
     bridge._settle_pane("sock", "cop:0.0", timeout_s=30)
@@ -1392,7 +1418,6 @@ def test_a_message_waits_for_a_still_pane_only_while_no_turn_is_open(
 
 
 def test_a_turn_that_opens_during_the_wait_ends_it(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(copilot_native_pane, "_SETTLE_SLICE_S", 0.05)
     monkeypatch.setattr(bridge, "_POLL_INTERVAL_S", 0.001)
     frames = iter(f"sending {step}" for step in range(3))
     cli = _Cli(_BUSY)
