@@ -6,16 +6,14 @@ Registered through ``omnigent/_fork/windows_harness_cli.py``. Two concerns:
   instead of ``bash -c "curl ... | bash"``, skip a CLI that is already usable,
   and find CLIs in the folders vendor installers and npm write to (a running
   host cannot see PATH changes an installer makes).
-- Readiness probes on every platform: a per-CLI timeout override, offline mode
-  for version-manager shims, a limit on the output that is read, and Windows
-  "command not recognized" detection.
+- Readiness probes on every platform: offline mode for version-manager shims, a
+  limit on the output that is read, and Windows "command not recognized" detection.
 """
 
 from __future__ import annotations
 
 import logging
 import os
-import re
 import threading
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -137,28 +135,6 @@ def is_command_not_recognized(returncode: int, output: str) -> bool:
     return returncode == _CMD_NOT_RECOGNIZED_EXIT or _NOT_RECOGNIZED_TEXT in output.lower()
 
 
-def probe_timeout_env_name(argv0: str) -> str:
-    """Return ``OMNIGENT_<CLI>_PROBE_TIMEOUT_S`` for a probe command, e.g. ``claude``."""
-    stem = re.sub(r"[^A-Za-z0-9]+", "_", Path(argv0).stem).strip("_").upper()
-    return f"OMNIGENT_{stem}_PROBE_TIMEOUT_S"
-
-
-def probe_timeout(argv0: str, default: float | None, environ: Mapping[str, str]) -> float | None:
-    """Return the env override for a CLI's probe timeout, else *default*."""
-    name = probe_timeout_env_name(argv0)
-    raw = environ.get(name, "").strip()
-    if not raw:
-        return default
-    try:
-        value = float(raw)
-    except ValueError:
-        value = 0.0
-    if value <= 0:
-        _logger.warning("%s=%r is not a positive number of seconds; ignoring it", name, raw)
-        return default
-    return value
-
-
 def _as_text(value: Any) -> str:
     if isinstance(value, bytes):
         return value.decode("utf-8", errors="replace")
@@ -206,7 +182,6 @@ def wrap_run_isolated(original: Callable[..., Any], module: Any):
 
     def run_isolated(args: Any, *, timeout: float | None = None, **kwargs: Any) -> Any:
         argv0 = str(args[0])
-        timeout = probe_timeout(argv0, timeout, os.environ)
         # A mise shim would otherwise download the tool during a background probe.
         env = dict(kwargs.get("env") or os.environ)
         env.setdefault("MISE_OFFLINE", "1")

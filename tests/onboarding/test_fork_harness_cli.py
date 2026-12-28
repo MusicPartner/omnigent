@@ -128,24 +128,6 @@ def test_fallback_dirs_add_windows_folders_only_on_windows(monkeypatch, tmp_path
     assert tmp_path / "Roaming" / "npm" not in _platform._cli_fallback_dirs()
 
 
-# --- probe timeout ----------------------------------------------------------
-
-
-def test_probe_timeout_env_name():
-    assert fork.probe_timeout_env_name("/x/claude.exe") == "OMNIGENT_CLAUDE_PROBE_TIMEOUT_S"
-    assert fork.probe_timeout_env_name("cursor-agent") == "OMNIGENT_CURSOR_AGENT_PROBE_TIMEOUT_S"
-
-
-def test_probe_timeout_override_and_default():
-    assert fork.probe_timeout("claude", 10.0, {}) == 10.0
-    assert fork.probe_timeout("claude", 10.0, {"OMNIGENT_CLAUDE_PROBE_TIMEOUT_S": "45"}) == 45.0
-
-
-@pytest.mark.parametrize("bad", ["abc", "0", "-3"])
-def test_probe_timeout_ignores_invalid_values(bad):
-    assert fork.probe_timeout("claude", 10.0, {"OMNIGENT_CLAUDE_PROBE_TIMEOUT_S": bad}) == 10.0
-
-
 # --- run_isolated wrapper ---------------------------------------------------
 
 
@@ -153,18 +135,17 @@ def _completed(rc: int, out: str = "", err: str = "") -> subprocess.CompletedPro
     return subprocess.CompletedProcess(["x"], rc, out, err)
 
 
-def test_wrapper_applies_timeout_override_and_mise_offline(monkeypatch):
+def test_wrapper_keeps_the_timeout_and_sets_mise_offline(monkeypatch):
     seen: dict = {}
 
     def original(args, *, timeout=None, **kwargs):
         seen.update(timeout=timeout, env=kwargs["env"])
         return _completed(0, "1.0.0")
 
-    monkeypatch.setenv("OMNIGENT_CODEX_PROBE_TIMEOUT_S", "99")
     monkeypatch.delenv("MISE_OFFLINE", raising=False)
     wrapped = fork.wrap_run_isolated(original, None)
     wrapped(["codex", "--version"], timeout=10.0)
-    assert seen["timeout"] == 99.0
+    assert seen["timeout"] == 10.0
     assert seen["env"]["MISE_OFFLINE"] == "1"
 
 
