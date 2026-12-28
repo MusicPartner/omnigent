@@ -15,7 +15,6 @@ from omnigent.inner.claude_model_access import ClaudeModelAccess
 from omnigent.inner.datamodel import OSEnvSandboxSpec, OSEnvSpec
 from omnigent.project_connections import ENFORCED_FAMILIES_LABEL_KEY, ProjectConnectionError
 from omnigent.runner import create_runner_app, harness_connection
-from omnigent.runner.harness_connection import terminal_model_access
 from omnigent.runner.managed_connection_delivery import DeliveredConnection
 from omnigent.runner.resource_registry import SessionResourceRegistry
 from omnigent.runner.tool_dispatch import _execute_os_env_tool
@@ -45,7 +44,7 @@ class _Broker:
 
     async def fetch(self, *_args: Any, **_kwargs: Any) -> DeliveredConnection:
         if self.delivers is None:
-            raise ProjectConnectionError("declined")
+            raise ProjectConnectionError("the connection has no key")
         return self.delivers
 
 
@@ -91,40 +90,70 @@ def _used(access: ClaudeModelAccess | None) -> tuple[str, str]:
     return access.base_url, access.credential()
 
 
+@pytest.fixture
+def shell_access(monkeypatch: pytest.MonkeyPatch, project: Path) -> Any:
+    """Run a shell command as the session's tool; return what a ``claude`` in it would use.
+
+    A command that is refused before it starts gives the tool's error text instead.
+    """
+
+    async def run(session_id: str | None, **options: Any) -> ClaudeModelAccess | str | None:
+        environment = Mock()
+        environment.shell = AsyncMock(return_value={"stdout": "ok", "exit_code": 0})
+        create = Mock(return_value=environment)
+        monkeypatch.setattr("omnigent.inner.os_env.create_os_environment", create)
+        output = await _execute_os_env_tool(
+            "sys_os_shell",
+            {"command": "claude -p hello"},
+            conversation_id=session_id,
+            runner_workspace=project,
+            **{"agent_spec": _spec(project), **options},
+        )
+        if not create.called:
+            return json.loads(output)["error"]
+        environment.shell.assert_awaited_once()
+        return create.call_args.kwargs.get("model_access")
+
+    return run
+
+
 @pytest.mark.parametrize(
     ("enforced", "agent_key", "expected"),
     [(True, False, GATEWAY), (False, False, GATEWAY), (False, True, AGENT)],
     ids=["enforced", "optional", "optional-but-the-agent-names-a-key"],
 )
-async def test_the_access_is_the_one_the_sessions_worker_has(
-    enforced: bool, agent_key: bool, expected: tuple[str, str], project: Path, broker: _Broker
+async def test_claude_in_the_shell_uses_the_access_the_sessions_worker_has(
+    enforced: bool,
+    agent_key: bool,
+    expected: tuple[str, str],
+    project: Path,
+    broker: _Broker,
+    shell_access: Any,
 ) -> None:
     broker.delivers = _delivered(enforced=enforced)
     auth = {"auth": ApiKeyAuth(api_key="sk-agent")} if agent_key else {}
-    assert _used(await terminal_model_access("s1", _spec(project, **auth))) == expected
+    assert _used(await shell_access("s1", agent_spec=_spec(project, **auth))) == expected
 
 
-async def test_a_session_without_a_connection_keeps_the_hosts_access(project: Path) -> None:
+async def test_a_session_without_a_connection_keeps_the_hosts_access(shell_access: Any) -> None:
     note_session_labels("s1", {})
     for session_id in ("s1", "unknown", None):
-        assert _used(await terminal_model_access(session_id, _spec(project))) == HOST
-    other = await terminal_model_access("s1", _spec(project), effective_harness="codex")
-    assert other is None
+        assert _used(await shell_access(session_id)) == HOST
+    assert await shell_access("s1", effective_harness="codex") is None
 
 
 async def test_a_passthrough_connection_keeps_the_persons_own_login(
-    project: Path, tmp_path: Path, broker: _Broker
+    tmp_path: Path, broker: _Broker, shell_access: Any
 ) -> None:
     login = {"CLAUDE_CODE_OAUTH_TOKEN": "own-login", "ANTHROPIC_AUTH_TOKEN": HOST[1]}
     (tmp_path / "claude-config" / "settings.json").write_text(json.dumps({"env": login}))
     broker.delivers = _delivered(auth_mode="subscription_passthrough")
-    access = await terminal_model_access("s1", _spec(project))
-    assert _used(access) == (GATEWAY[0], "own-login")
+    assert _used(await shell_access("s1")) == (GATEWAY[0], "own-login")
 
 
 @pytest.mark.parametrize("case", ["no-key", "agent-names-a-key", "enforced-later"])
 async def test_tools_are_refused_where_the_worker_is(
-    case: str, project: Path, broker: _Broker
+    case: str, project: Path, broker: _Broker, shell_access: Any
 ) -> None:
     auth = {}
     if case == "enforced-later":
@@ -132,26 +161,8 @@ async def test_tools_are_refused_where_the_worker_is(
     elif case == "agent-names-a-key":
         broker.delivers = _delivered()
         auth = {"auth": ApiKeyAuth(api_key="sk-agent")}
-    with pytest.raises(ProjectConnectionError):
-        await terminal_model_access("s1", _spec(project, **auth))
-
-
-async def test_a_shell_tool_gets_the_connection(
-    project: Path, monkeypatch: pytest.MonkeyPatch, broker: _Broker
-) -> None:
-    broker.delivers = _delivered()
-    environment = Mock()
-    environment.read = AsyncMock(return_value={"content": "ok"})
-    create = Mock(return_value=environment)
-    monkeypatch.setattr("omnigent.inner.os_env.create_os_environment", create)
-    await _execute_os_env_tool(
-        "sys_os_read",
-        {"path": "notes.txt"},
-        agent_spec=_spec(project),
-        conversation_id="s1",
-        runner_workspace=project,
-    )
-    assert _used(create.call_args.kwargs["model_access"]) == GATEWAY
+    refusal = await shell_access("s1", agent_spec=_spec(project, **auth))
+    assert isinstance(refusal, str) and "connection" in refusal
 
 
 @pytest.mark.parametrize("routed", [True, False])

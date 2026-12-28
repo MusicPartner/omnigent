@@ -10632,7 +10632,7 @@ def create_runner_app(
 
     async def _terminal_model_access(session_id: str, cwd: Path) -> ClaudeModelAccess | None:
         from omnigent.harness_aliases import is_claude_sdk_harness_name
-        from omnigent.runner.harness_connection import terminal_model_access
+        from omnigent.runtime.workflow import claude_terminal_model_access
 
         entry = await _resolve_session_spec_entry(session_id)
         spec = _unwrap_spec_entry(entry)
@@ -10641,10 +10641,9 @@ def create_runner_app(
             if not snapshot.ok or is_claude_sdk_harness_name(_session_harness_name(session_id)):
                 raise RuntimeError("Claude SDK terminals require a resolved session spec")
             return None
-        return await terminal_model_access(
-            session_id,
+        return await asyncio.to_thread(
+            claude_terminal_model_access,
             spec,
-            server_client=server_client,
             bundle_dir=_resolved_spec_workdir(entry),
             effective_harness=_session_harness_name(session_id),
             cwd=cwd,

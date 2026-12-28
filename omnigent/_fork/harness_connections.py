@@ -128,6 +128,43 @@ def _build_codex_executor(original: Any, module: Any) -> Any:
     return sdk_connection_handoff.wrap_build_codex_executor(original)
 
 
+def _runner_wrapper(name: str) -> Any:
+    def factory(original: Any, module: Any) -> Any:
+        from omnigent.runner import harness_connection
+
+        return getattr(harness_connection, name)(original)
+
+    return factory
+
+
+register(
+    Patch(
+        "omnigent.runner.tool_dispatch",
+        "_execute_os_env_tool",
+        _runner_wrapper("wrap_execute_os_env_tool"),
+        "f59bb73a251e2905",
+        "say which session a sandboxed tool's model access is for",
+    )
+)
+register(
+    Patch(
+        "omnigent.runner.app",
+        "register_model_option_routes",
+        _runner_wrapper("wrap_register_routes"),
+        "46ce61e53bb1e696",
+        "say which session a sandboxed terminal's model access is for",
+        layer=1,
+    )
+)
+register(
+    Patch(
+        "omnigent.runtime.workflow",
+        "claude_terminal_model_access",
+        _runner_wrapper("wrap_claude_terminal_model_access"),
+        "9a46d2c7fbbfe794",
+        "a Claude SDK session's sandboxed tools and terminals use its project's connection",
+    )
+)
 register(
     Patch(
         "omnigent.inner.copilot_harness",

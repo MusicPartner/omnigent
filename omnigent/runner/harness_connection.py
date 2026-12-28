@@ -31,14 +31,16 @@ whose server does not say, or cannot be asked, counts as enforced.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import functools
 import json
 import logging
 import os
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Iterator, Mapping
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from omnigent.gateway_models import FAMILY_LABELS, models_for_family
 from omnigent.harness_plugins import model_env_keys
@@ -508,45 +510,102 @@ async def _state_for_tools(
     return await session_route_ready(session_id, "claude-sdk", server_client, turn)
 
 
-async def terminal_model_access(
-    session_id: str | None,
-    spec: AgentSpec,
-    *,
-    server_client: httpx.AsyncClient | None = None,
-    bundle_dir: Path | None = None,
-    effective_harness: str | None = None,
-    cwd: str | Path | None = None,
-) -> ClaudeModelAccess | None:
-    """The model access of a Claude SDK session's sandboxed tools and terminals.
+#: The session whose tool or terminal asks for model access, and the client of its server.
+_asking: ContextVar[tuple[str, httpx.AsyncClient | None, asyncio.AbstractEventLoop] | None] = (
+    ContextVar("connection_asking_session", default=None)
+)
 
-    It is the access the session's worker has: its connection's, else the host's own.
 
-    :param server_client: Reads a session that the runner does not know yet.
-    :raises ProjectConnectionError: When the session's worker could not start either.
+@contextlib.contextmanager
+def _asks(session_id: str | None, server_client: httpx.AsyncClient | None) -> Iterator[None]:
+    asking = (session_id, server_client, asyncio.get_running_loop()) if session_id else None
+    token = _asking.set(asking)
+    try:
+        yield
+    finally:
+        _asking.reset(token)
+
+
+def wrap_execute_os_env_tool(original: Callable[..., Awaitable[str]]) -> Callable[..., Any]:
+    """Let the model access of a ``sys_os_*`` tool see which session it is for."""
+
+    @functools.wraps(original)
+    async def execute(tool_name: str, args: Any, **options: Any) -> str:
+        with _asks(options.get("conversation_id"), None):
+            return await original(tool_name, args, **options)
+
+    return execute
+
+
+def wrap_register_routes(original: Callable[..., None]) -> Callable[..., None]:
+    """Let the model access of a terminal see its session.
+
+    The runner has just given its terminal registry the resolver, and names its client here.
+    """
+
+    @functools.wraps(original)
+    def register_routes(app: Any, **options: Any) -> None:
+        from omnigent.runtime import _globals
+
+        terminals = _globals._terminal_registry
+        resolver = terminals.model_access_resolver if terminals is not None else None
+        if terminals is not None and resolver is not None:
+
+            async def resolve(session_id: str, cwd: Path) -> ClaudeModelAccess | None:
+                with _asks(session_id, options["server_client"]):
+                    return await resolver(session_id, cwd)
+
+            terminals.model_access_resolver = resolve
+        original(app, **options)
+
+    return register_routes
+
+
+def wrap_claude_terminal_model_access(original: Callable[..., Any]) -> Callable[..., Any]:
+    """Give a Claude SDK session's sandboxed tools and terminals its worker's model access.
+
+    That is the access of the session's connection, else the host's own. Upstream calls this
+    in a thread, so the session's loop is free to fetch the connection.
     """
     from omnigent.harness_aliases import is_claude_sdk_harness_name
-    from omnigent.runtime import workflow
 
-    handoff = None
-    if session_id and is_claude_sdk_harness_name(effective_harness or spec.executor.harness_kind):
-        state = await _state_for_tools(session_id, server_client)
-        if state is not None:
-            stage, harness = LaunchStage.WORKER_SPAWN, "claude-sdk"
-            contribution = spawn_contribution(
-                LaunchRequest(
-                    stage, harness, harness, session_id, {}, spec, None, state.labels, state.route
-                )
-            )
-            handoff = take_handoff(dict(contribution.env)) if contribution else None
-    if handoff is not None:
-        return await asyncio.to_thread(_connection_access, handoff, spec, bundle_dir, cwd)
-    return await asyncio.to_thread(
-        workflow.claude_terminal_model_access,
-        spec,
-        bundle_dir=bundle_dir,
-        effective_harness=effective_harness,
-        cwd=cwd,
+    @functools.wraps(original)
+    def access(
+        spec: AgentSpec,
+        *,
+        bundle_dir: Path | None = None,
+        effective_harness: str | None = None,
+        cwd: str | Path | None = None,
+    ) -> ClaudeModelAccess | None:
+        asking = _asking.get()
+        harness = effective_harness or spec.executor.harness_kind
+        if asking is not None and is_claude_sdk_harness_name(harness):
+            session_id, server_client, loop = asking
+            state = asyncio.run_coroutine_threadsafe(
+                _state_for_tools(session_id, server_client), loop
+            ).result()
+            handoff = _worker_handoff(session_id, spec, state) if state is not None else None
+            if handoff is not None:
+                return _connection_access(handoff, spec, bundle_dir, cwd)
+        return original(spec, bundle_dir=bundle_dir, effective_harness=effective_harness, cwd=cwd)
+
+    return access
+
+
+def _worker_handoff(
+    session_id: str, spec: AgentSpec, state: SessionLaunchState
+) -> SdkConnectionHandoff | None:
+    """The connection that a Claude SDK worker of this session would get now.
+
+    :raises ProjectConnectionError: When that worker could not start either.
+    """
+    stage, harness = LaunchStage.WORKER_SPAWN, "claude-sdk"
+    contribution = spawn_contribution(
+        LaunchRequest(
+            stage, harness, harness, session_id, {}, spec, None, state.labels, state.route
+        )
     )
+    return take_handoff(dict(contribution.env)) if contribution else None
 
 
 def _connection_access(
