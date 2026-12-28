@@ -66,7 +66,11 @@ class _Copilot:
         return SimpleNamespace(action=self.action, reason="why")
 
     async def start(self) -> None:
-        """Open the ACP session, as the executor does once its own server runs."""
+        """Open the ACP session of a CLI that was started with the policy plugin."""
+        copilot_own_tools.note_spawn_env(self.executor, {"PATH": "x"})
+        await self.open()
+
+    async def open(self) -> None:
         reply = AsyncMock(return_value={"error": {"message": "enough for this test"}})
         rpc = copilot_own_tools.wrap_rpc(reply, copilot_inventory.session_mcp_servers)
         await rpc(self.executor, "session/new", {})
@@ -175,7 +179,10 @@ async def test_a_folder_that_copilot_does_not_trust_is_read_too(
     assert copilot.names == ["sys_os_shell" if ours else _SHELL]
 
 
-@pytest.mark.parametrize("option", ["--agent x", "--additional-mcp-config=@x", "--plugin-dir x"])
+@pytest.mark.parametrize(
+    "option",
+    ["--agent x", "--additional-mcp-config=@x", "--plugin-dir x", "--config-dir x"],
+)
 async def test_a_server_that_only_the_command_brings_may_be_a_namesake(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, option: str
 ) -> None:
@@ -242,3 +249,22 @@ async def test_without_our_own_server_nothing_is_listed(
 
     assert copilot.names == [_SHELL]
     assert copilot.listed == []
+
+
+async def test_only_a_session_with_the_policy_plugin_lists_its_servers(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Nothing else reads the names, and a listing starts a process."""
+    monkeypatch.setenv("COPILOT_HOME", str(tmp_path / "home"))
+    copilot = _Copilot(monkeypatch, tmp_path, mode="manual")
+    ex: Any = copilot.executor
+    ex._copilot_gate = AssistedGate(ex)
+    ex._copilot_gate.port = 1234
+    # The second start is a restart after the setting was turned off.
+    for checks_all, listings in ((True, 1), (False, 1)):
+        monkeypatch.setattr(acp_hook, "opted_in", lambda _environ, on=checks_all: on)
+        ex._build_spawn_env()
+        await copilot.open()
+        assert (await copilot_own_tools.own_tool(ex, _SHELL) == "sys_os_shell") is checks_all
+        assert len(copilot.listed) == listings
+    acp_hook.drop_plugin(ex)

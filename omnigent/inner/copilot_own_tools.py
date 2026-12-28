@@ -34,9 +34,10 @@ OWN_PREFIX = f"{_MCP_SERVER_NAME}-"
 # Copilot's files for a repository's servers, which it lists only for a trusted folder.
 _WORKSPACE_FILES = (".mcp.json", ".github/mcp.json")
 # With these the command itself brings servers that a listing does not show.
-_SERVER_OPTIONS = ("--additional-mcp-config", "--agent", "--plugin-dir")
+_SERVER_OPTIONS = ("--additional-mcp-config", "--agent", "--config-dir", "--plugin-dir")
 _ODD = re.compile(r"[^A-Za-z0-9_-]")
-# Executor attributes: the environment of its last spawn, and the servers its session may have.
+# Executor attributes: the environment of its last spawn if that has the policy plugin, and
+# the servers its session may have.
 _SPAWN_ENV_ATTR = "_omnigent_copilot_env"
 _SERVERS_ATTR = "_omnigent_copilot_servers"
 
@@ -47,13 +48,20 @@ def own_tool_name(tool: str, offered: Collection[str]) -> str | None:
     return own if own != tool and own in offered else None
 
 
-def note_spawn_env(executor: Any, env: Mapping[str, str]) -> None:
-    """Remember what the CLI starts with, so that a listing reads the same configuration."""
-    setattr(executor, _SPAWN_ENV_ATTR, dict(env))
+def note_spawn_env(executor: Any, env: Mapping[str, str] | None) -> None:
+    """Remember what the CLI starts with, so that a listing reads the same configuration.
+
+    :param env: ``None`` when it starts without the policy plugin. No call is named by a hook
+        then, so its servers are not listed.
+    """
+    setattr(executor, _SPAWN_ENV_ATTR, None if env is None else dict(env))
+    setattr(executor, _SERVERS_ATTR, None)
 
 
 def look_for_namesakes(executor: Any, list_servers: ListServers) -> None:
     """List the servers of a Copilot session that opens now, while the CLI starts them."""
+    if getattr(executor, _SPAWN_ENV_ATTR, None) is None:
+        return
     if _offered(executor) and drives_copilot_cli(executor):
         loop = asyncio.get_running_loop()
         listing = loop.run_in_executor(None, _other_servers, executor, list_servers)

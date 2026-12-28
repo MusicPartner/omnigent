@@ -124,6 +124,7 @@ async def test_a_policy_on_our_tools_holds_where_the_tool_runs(
     executor._mcp._relay = SimpleNamespace(_advertised_tool_names=frozenset({tool}))
     # With a namesake of our server the gate judges the call by its full name.
     servers = [] if bare else ["omnigent"]
+    copilot_own_tools.note_spawn_env(executor, {})
     copilot_own_tools.look_for_namesakes(executor, lambda *_args: servers)
 
     answer: Any = await AssistedGate(executor).decide(

@@ -277,6 +277,7 @@ def spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
         env.setdefault("COPILOT_HOME", home)
     if not getattr(executor, "only_lists_models", False):
         drop_plugin(executor)
+        note_spawn_env(executor, None)
         gated = getattr(executor, _GATED_ATTR, False)
         if (
             gated
@@ -294,7 +295,7 @@ def spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
                 del env[name]
             env.update(added)
             _keep_loopback_direct(env)
-        note_spawn_env(executor, env)
+            note_spawn_env(executor, env)
     return env_replacement(before, env)
 
 
