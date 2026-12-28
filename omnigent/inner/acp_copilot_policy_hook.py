@@ -36,6 +36,10 @@ turn with an error, which drops the process so the next turn respawns it with a 
 A repository's settings can switch the hook off, and its agent files can bring hooks that
 run after it. A session that relies on it is refused there, at launch and with the same checks
 as the plugin (see :mod:`omnigent.inner.copilot_hook_switch`).
+
+An organization can also allow only its own hooks, which skips this plugin without a sign. So
+its prompt hook, which the CLI waits for before it asks the model, leaves a marker: a turn that
+shows the model's work without one is ended, and no request is approved.
 """
 
 from __future__ import annotations
@@ -55,6 +59,7 @@ from omnigent.inner import acp_policy_server_setting as server_setting
 from omnigent.inner.copilot_cli_agent import drives_copilot_cli as drives_copilot_cli
 from omnigent.inner.copilot_cli_agent import is_copilot_command
 from omnigent.inner.copilot_hook_switch import (
+    HOOK_NOT_RUN,
     all_hooks_are_off,
     hook_switch_file,
     hook_switch_reason,
@@ -64,6 +69,8 @@ from omnigent.inner.datamodel import OSEnvSpec
 from omnigent.inner.executor import (
     ExecutorError,
     ExecutorEvent,
+    ReasoningChunk,
+    TextChunk,
     ToolCallComplete,
     ToolCallRequest,
 )
@@ -90,6 +97,11 @@ GATE_PORT_ENV = "OMNIGENT_ACP_POLICY_GATE_PORT"
 _PLUGIN_ATTR = "_omnigent_policy_plugin"
 # Executor attribute: whether that spawn sends every call to its gate.
 _GATED_ATTR = "_omnigent_policy_gated"
+# Where the plugin's prompt hook leaves its marker.
+RAN_ENV = "OMNIGENT_ACP_POLICY_RAN"
+_RAN_DIR = "ran"
+# Executor attribute: that spawn's marker, until it has been seen.
+_RAN_ATTR = "_omnigent_policy_ran"
 # Executor attribute: whether that spawn, though gated, asks a person.
 _ASKS_PERSON_ATTR = "_omnigent_policy_asks_person"
 HOOK_REASON = "omnigent policy check"
@@ -124,7 +136,20 @@ _HOOK = {
     ),
     "timeoutSec": _HOOK_WAIT_SECONDS,
 }
-_HOOKS_FILE = json.dumps({"version": 1, "hooks": {"preToolUse": [_HOOK]}}, indent=2)
+_PROMPT_HOOK = {
+    "type": "command",
+    "powershell": (
+        "[Console]::In.ReadToEnd() | Out-Null; "
+        f"if ($env:{RAN_ENV}) {{ Set-Content -LiteralPath $env:{RAN_ENV} -Value '' }}"
+    ),
+    "bash": f'cat >/dev/null; if [ -n "${RAN_ENV}" ]; then : > "${RAN_ENV}"; fi',
+    # A slow start of the shell must not look like a hook that does not run.
+    "timeoutSec": _HOOK_WAIT_SECONDS,
+}
+_HOOKS_FILE = json.dumps(
+    {"version": 1, "hooks": {"preToolUse": [_HOOK], "userPromptSubmitted": [_PROMPT_HOOK]}},
+    indent=2,
+)
 
 
 class HookUnavailableError(RuntimeError):
@@ -152,6 +177,7 @@ def _write_plugin() -> tempfile.TemporaryDirectory[str]:
         )
         for name, content in _plugin_files(Path(plugin.name)).items():
             Path(plugin.name, name).write_text(content, encoding="utf-8")
+        Path(plugin.name, _RAN_DIR).mkdir()
     except OSError as exc:
         raise HookUnavailableError(
             f"Cannot write the Copilot ACP policy hook ({exc}), so its tool calls would skip "
@@ -165,6 +191,7 @@ def drop_plugin(executor: Any) -> None:
     """Delete the plugin of *executor*'s last spawn."""
     plugin = getattr(executor, _PLUGIN_ATTR, None)
     setattr(executor, _PLUGIN_ATTR, None)
+    setattr(executor, _RAN_ATTR, None)
     if plugin is not None:
         plugin.cleanup()
 
@@ -287,23 +314,29 @@ def _rely_on_hook(executor: Any, gated: bool) -> dict[str, str]:
         and repository_hooks_may_answer(Path(executor._cwd))
     )
     setattr(executor, _ASKS_PERSON_ATTR, asks)
-    setattr(executor, _PLUGIN_ATTR, _write_plugin())
-    env = {ASK_ALL_ENV: "1"}
+    plugin = _write_plugin()
+    setattr(executor, _PLUGIN_ATTR, plugin)
+    marker = Path(plugin.name, _RAN_DIR, "prompt")
+    setattr(executor, _RAN_ATTR, marker)
+    env = {ASK_ALL_ENV: "1", RAN_ENV: str(marker)}
     if gated and not asks:
         env.update(executor._copilot_gate.environment())
         env["OMNIGENT_ACP_HOOK"] = str(Path(__file__).with_name("acp_assisted_hook.py"))
     return env
 
 
-def _with_read_root(os_env: OSEnvSpec, folder: str) -> OSEnvSpec:
-    """*os_env* with *folder* readable in its sandbox, if it has one."""
+def _with_plugin_access(os_env: OSEnvSpec, folder: str) -> OSEnvSpec:
+    """*os_env* with the plugin in *folder* readable in its sandbox, and its marker writable."""
     from omnigent.inner.sandbox import _default_sandbox_for_platform
 
     sandbox = os_env.sandbox or _default_sandbox_for_platform()
     if sandbox.type == "none":
         return os_env
     read_paths = [*(sandbox.read_paths or ()), folder]
-    return replace(os_env, sandbox=replace(sandbox, read_paths=read_paths))
+    write_paths = [*(sandbox.write_paths or ()), str(Path(folder, _RAN_DIR))]
+    return replace(
+        os_env, sandbox=replace(sandbox, read_paths=read_paths, write_paths=write_paths)
+    )
 
 
 def wrap_sandbox_launch(
@@ -318,7 +351,7 @@ def wrap_sandbox_launch(
             return original(self, spawn_env_names)
         os_env = self._os_env
         try:
-            self._os_env = os_env and _with_read_root(os_env, plugin.name)
+            self._os_env = os_env and _with_plugin_access(os_env, plugin.name)
             launch_path, argv = original(self, spawn_env_names)
         finally:
             self._os_env = os_env
@@ -349,6 +382,32 @@ def _lost_hook(executor: Any) -> ExecutorError | None:
     return None
 
 
+def _never_ran(executor: Any) -> ExecutorError | None:
+    """Why *executor*'s CLI is stopped when no prompt hook of its plugin has run.
+
+    Ask only once the model has been asked: before that the CLI runs no prompt hook.
+    """
+    marker = getattr(executor, _RAN_ATTR, None)
+    if marker is None:
+        return None
+    if marker.exists():
+        setattr(executor, _RAN_ATTR, None)
+        return None
+    logger.warning("copilot policy hook: no prompt hook ran")
+    return ExecutorError(message=HOOK_NOT_RUN, title=_STOPPED)
+
+
+def _is_slash_command(turn_args: tuple[Any, ...]) -> bool:
+    """Whether the turn may be a command, which the CLI can answer without the model."""
+    messages = turn_args[0] if turn_args else []
+    content = next((m.get("content") for m in reversed(messages) if m.get("role") == "user"), "")
+    if isinstance(content, list):
+        content = "".join(
+            str(part.get("text") or "") for part in content if isinstance(part, dict)
+        )
+    return str(content).lstrip().startswith("/")
+
+
 def wrap_run_turn(
     original: Callable[..., AsyncGenerator[ExecutorEvent, None]],
 ) -> Callable[..., AsyncIterator[ExecutorEvent]]:
@@ -364,13 +423,18 @@ def wrap_run_turn(
             yield error
             return
         turn = original(self, *args, **kwargs)
+        work = (ToolCallRequest, ToolCallComplete, TextChunk, ReasoningChunk)
+        if _is_slash_command(args):
+            work = (ToolCallRequest, ToolCallComplete)
         try:
             async for event in turn:
-                if isinstance(event, (ToolCallRequest, ToolCallComplete)):
-                    if error := await lost_hook(self):
-                        await self.interrupt_session("")
-                        yield error
-                        return
+                error = _never_ran(self) if isinstance(event, work) else None
+                if error is None and isinstance(event, (ToolCallRequest, ToolCallComplete)):
+                    error = await lost_hook(self)
+                if error:
+                    await self.interrupt_session("")
+                    yield error
+                    return
                 yield event
         finally:
             await turn.aclose()
@@ -409,7 +473,7 @@ def wrap_decide_permission(
 
     @functools.wraps(original)
     async def _decide_permission(self: Any, params: _Params) -> _Decision:
-        if await lost_hook(self):
+        if await lost_hook(self) or _never_ran(self):
             return False, None
         plain, from_hook = strip_hook_reason(params)
         # Only this executor's own hook may skip the card; any other hook's request keeps it.

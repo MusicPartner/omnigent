@@ -297,7 +297,7 @@ async def test_parallel_allow_all_cards_are_answered_independently() -> None:
 
 
 FAKE_COPILOT = r"""
-import json, sys
+import json, os, sys
 log = open(sys.argv[1], "a", encoding="utf-8")
 policy = "Manual Approval"
 MODE = "https://agentclientprotocol.com/protocol/session-modes#"
@@ -344,6 +344,10 @@ for line in sys.stdin:
         sid, text = params["sessionId"], params["prompt"][0]["text"]
         log.write(json.dumps(text) + "\n")
         log.flush()
+        # The CLI runs the plugin's prompt hook before it asks the model, not for a command.
+        ran = os.environ.get("OMNIGENT_ACP_POLICY_RAN")
+        if ran and not text.startswith("/"):
+            open(ran, "w").close()
         if text == "/permissions show":
             chunk(sid, "Permission policy: " + policy + " for this session.")
         elif text.startswith("/permissions "):
@@ -669,6 +673,7 @@ async def test_a_person_decides_where_a_repository_hook_could_approve_a_gated_ca
     asks = answers and mode != "allow-all"
     env = ex._build_spawn_env()
     assert env[hook.ASK_ALL_ENV] == "1" and (hook.GATE_PORT_ENV in env) is not asks
+    Path(env[hook.RAN_ENV]).write_text("")  # as the prompt hook does before any request
     if asks or mode == "assisted":
         call = {**COMMAND, "title": f"bash: {hook.HOOK_REASON}"}
         options = [

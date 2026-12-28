@@ -122,6 +122,8 @@ def _refuse_without_hook(original: Callable[..., Awaitable[Any]], module: Any) -
             modes = chosen_modes(current_launch.get().session.get("labels") or {})
             spec = await asyncio.to_thread(_with_working_hooks, session_id, spec, modes)
             running = _running_terminal(self, session_id)
+            if running is None:
+                _expect_hooks(session_id)
             view = await original(self, session_id, terminal_name, session_key, spec, **options)
             # A terminal that already ran is kept as it is.
             if modes is not None and "-i" in spec.args and running is None:
@@ -130,6 +132,15 @@ def _refuse_without_hook(original: Callable[..., Awaitable[Any]], module: Any) -
         return await original(self, session_id, terminal_name, session_key, spec, **options)
 
     return launch_required_terminal
+
+
+def _expect_hooks(session_id: str) -> None:
+    """Ask the terminal that starts now to show that it runs the hooks."""
+    from omnigent._fork.copilot_native_approvals import hooks_of
+    from omnigent.harnesses.copilot_native import bridge
+
+    if hooks := hooks_of(bridge.bridge_dir_for_session_id(session_id)):
+        hooks.ran = False
 
 
 def _running_terminal(registry: Any, session_id: str) -> Any:

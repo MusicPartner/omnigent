@@ -56,13 +56,15 @@ _logger = logging.getLogger(__name__)
 
 HOOK_PATH = "/hook/copilot/"
 _PERMISSION = "permissionRequest"
+# Copilot waits for it before it asks the model, so it shows that hooks run at all.
+_PROMPT = "userPromptSubmitted"
 # Copilot's event names, and the names the shared policy helpers know.
 _TOOL_EVENTS = {
     "preToolUse": "PreToolUse",
     "postToolUse": "PostToolUse",
     "postToolUseFailure": "PostToolUseFailure",
 }
-EVENTS = (*_TOOL_EVENTS, _PERMISSION)
+EVENTS = (*_TOOL_EVENTS, _PERMISSION, _PROMPT)
 _OWN_PREFIX = f"{bridge._MCP_SERVER_NAME}-"
 _ALLOW = {"behavior": "allow"}
 # How long a checked call may take to its next step: Copilot's question, or our own tool.
@@ -137,6 +139,9 @@ def serve_copilot_hooks(
             try:
                 body = self._read_json_body() or {}
                 answer = hooks.answer(event, body, self.connection)
+                if event == _PROMPT:
+                    self._send_json(answer)
+                    return
                 with answering(relay._bridge_dir, event, body, answer):
                     self._send_json(answer)
             except (_CallerLeftError, ConnectionError):
@@ -240,6 +245,8 @@ class CopilotHooks:
         self._loop = loop
         self._client = client
         self._url = f"/v1/sessions/{urllib.parse.quote(session_id, safe='')}"
+        #: Whether Copilot has called a hook since its terminal started.
+        self.ran = False
         # Calls Copilot need not ask about: a person approved them, or they are our own tools.
         self._approved: _Calls[dict[str, Any]] = _Calls(_REMEMBER_S)
         # Our own tools whose verdict the server need not repeat, by their name in the relay.
@@ -287,7 +294,10 @@ class CopilotHooks:
 
     def answer(self, event: str, payload: dict[str, Any], connection: Any) -> dict[str, Any]:
         """Return Copilot's answer to one hook *event*; ``{}`` lets Copilot decide."""
+        self.ran = True
         wait = _Wait(self.relay, functools.partial(_readable, connection))
+        if event == _PROMPT:
+            return {}
         try:
             try:
                 self._keep_plugin()

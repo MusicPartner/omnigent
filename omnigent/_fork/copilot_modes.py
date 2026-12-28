@@ -126,6 +126,7 @@ def wrap_run_turn(
         self: CopilotExecutor, messages: list, *args: Any, **kwargs: Any
     ) -> AsyncGenerator[ExecutorEvent, None]:
         from omnigent.inner.copilot_executor import _latest_user_text
+        from omnigent.inner.copilot_hook_switch import HOOK_NOT_RUN
         from omnigent.inner.executor import ExecutorError
 
         # The system prompt travels apart from the prompt, so the latest user text starts it.
@@ -135,6 +136,9 @@ def wrap_run_turn(
         turn = _summary_as_answer(original(self, messages, *args, **kwargs))
         try:
             async for event in turn:
+                if isinstance(event, ExecutorError) and self._sdk.hooks_missing:
+                    # Its own words, and not tried again: the same hooks would be missing.
+                    event = ExecutorError(message=HOOK_NOT_RUN)
                 yield event
         finally:
             await turn.aclose()

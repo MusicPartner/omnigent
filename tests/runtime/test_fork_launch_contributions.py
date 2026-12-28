@@ -430,6 +430,7 @@ def test_the_acp_agent_env_composes_connection_privacy_and_hook(
         expected["COPILOT_TELEMETRY_DISABLED"] = "true"
     if copilot and hook_on:
         expected[hook.ASK_ALL_ENV] = "1"
+        expected[hook.RAN_ENV] = str(getattr(executor, hook._RAN_ATTR))
     if is_batch_file(executor._argv[0]):  # This machine has the agent as an npm shim.
         expected[NO_CWD_SEARCH] = "1"
     assert env == expected

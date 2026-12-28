@@ -18,10 +18,13 @@ from omnigent._fork import patches
 from omnigent.inner import acp_copilot_policy_hook as hook
 from omnigent.inner import sandbox
 from omnigent.inner.acp_executor import AcpAgentConfig, AcpExecutor
+from omnigent.inner.copilot_hook_switch import HOOK_NOT_RUN
 from omnigent.inner.datamodel import OSEnvSandboxSpec, OSEnvSpec
 from omnigent.inner.executor import (
     ExecutorError,
     ExecutorEvent,
+    ReasoningChunk,
+    TextChunk,
     ToolCallComplete,
     ToolCallRequest,
     ToolCallStatus,
@@ -134,7 +137,7 @@ def test_the_plugin_asks_for_every_tool_only_under_its_own_variable(
     manifest = json.loads(Path(plugin.name, "plugin.json").read_text(encoding="utf-8"))
     hooks = json.loads(Path(plugin.name, manifest["hooks"]).read_text(encoding="utf-8"))["hooks"]
     [entry] = hooks["preToolUse"]
-    assert list(hooks) == ["preToolUse"] and entry["timeoutSec"] == 900
+    assert list(hooks) == ["preToolUse", "userPromptSubmitted"] and entry["timeoutSec"] == 900
     names = (hook.ASK_ALL_ENV, hook.GATE_PORT_ENV, "OMNIGENT_ACP_ASK_ALL")
     env = {name: value for name, value in os.environ.items() if name not in names}
     if variable:
@@ -560,7 +563,7 @@ _Script = list[ExecutorEvent | Callable[[], None]]
 
 
 def _run(script: _Script) -> Callable[..., AsyncIterator[ExecutorEvent]]:
-    async def original(self: _Turn) -> AsyncGenerator[ExecutorEvent, None]:
+    async def original(self: _Turn, *_args: object) -> AsyncGenerator[ExecutorEvent, None]:
         self.started = True
         try:
             for step in script:
@@ -627,3 +630,78 @@ async def test_turn_without_the_setting_ignores_the_hook_file() -> None:
     script = [*_shell_call(), TurnComplete(response="done")]
     assert await _events(turn, script) == script
     assert turn.interrupts == 0
+
+
+def _run_prompt_hook(plugin_folder: str, env: dict[str, str]) -> None:
+    """Run the plugin's prompt hook as the Copilot CLI does before it asks the model."""
+    hooks = json.loads(Path(plugin_folder, "hooks.json").read_text(encoding="utf-8"))["hooks"]
+    [entry] = hooks["userPromptSubmitted"]
+    shell = ["powershell", "-NoProfile", "-Command"] if os.name == "nt" else ["bash", "-c"]
+    script = entry["powershell" if os.name == "nt" else "bash"]
+    done = subprocess.run(
+        [*shell, script],
+        input="{}",
+        capture_output=True,
+        text=True,
+        env={**os.environ, **env},
+        check=True,
+    )
+    assert not done.stdout.strip()  # it must not change the prompt
+
+
+def test_the_prompt_hook_leaves_the_proof_that_hooks_run() -> None:
+    ex, _calls = _executor("POLICY_ACTION_ALLOW", None)
+    env = hook._rely_on_hook(ex, False)
+    assert hook._never_ran(ex) is not None
+    _run_prompt_hook(getattr(ex, hook._PLUGIN_ATTR).name, env)
+    assert hook._never_ran(ex) is None
+    hook.drop_plugin(ex)
+
+
+@pytest.mark.parametrize(
+    "event",
+    [
+        ToolCallRequest(name="view"),
+        TextChunk(text="reading"),
+        ReasoningChunk(delta="hm", event_type="reasoning_text"),
+    ],
+)
+async def test_a_turn_of_which_no_hook_ran_is_stopped_at_its_first_sign(
+    plugin: Plugin, tmp_path: Path, event: ExecutorEvent
+) -> None:
+    """An organization that lets only its own hooks run takes the policy hook away."""
+    turn = _Turn(plugin)
+    setattr(turn, hook._RAN_ATTR, tmp_path / "ran")
+    [error] = await _events(turn, [event, *_shell_call()])
+    assert isinstance(error, ExecutorError) and error.message == HOOK_NOT_RUN
+    assert turn.interrupts == 1 and turn.closed
+
+
+async def test_a_turn_whose_prompt_hook_ran_goes_on(plugin: Plugin, tmp_path: Path) -> None:
+    turn = _Turn(plugin)
+    marker = tmp_path / "ran"
+    setattr(turn, hook._RAN_ATTR, marker)
+    script = [*_shell_call(), TurnComplete(response="done")]
+    assert await _events(turn, [lambda: marker.write_text(""), *script]) == script
+    assert turn.interrupts == 0
+
+
+@pytest.mark.parametrize(
+    "event", [TextChunk(text="Usage: ..."), TurnComplete(response=None), ExecutorError("no")]
+)
+async def test_what_needs_no_model_is_not_judged(
+    plugin: Plugin, tmp_path: Path, event: ExecutorEvent
+) -> None:
+    """A slash command answers without a model call, so without the prompt hook."""
+    turn = _Turn(plugin)
+    setattr(turn, hook._RAN_ATTR, tmp_path / "ran")
+    messages = [{"role": "user", "content": "/usage"}]
+    assert [e async for e in _run([event])(turn, messages)] == [event]
+
+
+async def test_a_request_without_a_hook_that_ran_is_denied(plugin: Plugin, tmp_path: Path) -> None:
+    ex, calls = _executor("POLICY_ACTION_ALLOW", plugin, ask=True)
+    setattr(ex, hook._RAN_ATTR, tmp_path / "ran")
+    request = _request("execute", "powershell", {"command": "echo hi"})
+    assert await ex._decide_permission(request) == (False, None)
+    assert calls == []

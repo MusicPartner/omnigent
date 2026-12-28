@@ -2,13 +2,22 @@
 
 from __future__ import annotations
 
+import asyncio
 import types
 from typing import Any
 
 import pytest
 
 from omnigent.inner.copilot_executor import CopilotExecutor
-from tests.inner.test_copilot_executor import _install_fake_copilot, _user, _verdict
+from omnigent.inner.copilot_hook_switch import HOOK_NOT_RUN
+from omnigent.inner.executor import ExecutorError, TurnComplete
+from tests.inner.test_copilot_executor import (
+    _FakeEvent,
+    _FakeSession,
+    _install_fake_copilot,
+    _user,
+    _verdict,
+)
 
 
 def _hook_input(tool_name: str, tool_args: Any, call_id: str | None = "call-1") -> dict[str, Any]:
@@ -42,7 +51,12 @@ async def test_session_registers_pre_tool_use_hook(monkeypatch: pytest.MonkeyPat
     executor = CopilotExecutor(github_token="fixture-token")
     _ = [event async for event in executor.run_turn([_user("hi")], [], "")]
     hooks = state["create_kwargs"][0]["hooks"]
-    assert hooks == {"handlers": {"on_pre_tool_use": executor._sdk.pre_tool_use_hook}}
+    assert hooks == {
+        "handlers": {
+            "on_pre_tool_use": executor._sdk.pre_tool_use_hook,
+            "on_user_prompt_submitted": executor._sdk.prompt_hook,
+        }
+    }
     await executor.close()
 
 
@@ -279,4 +293,52 @@ async def test_a_call_id_repeated_during_its_evaluation_asks(
 
     assert first["permissionDecision"] == "deny"
     assert [output and output["permissionDecision"] for output in repeated] == ["ask"]
+    await executor.close()
+
+
+def _runtime(monkeypatch: pytest.MonkeyPatch, state: dict[str, Any], *, hooked: bool) -> None:
+    """Begin a turn as the runtime does: the prompt hook first, if it may run at all."""
+
+    async def send_and_wait(self: _FakeSession, prompt: str, **_options: Any) -> None:
+        if hooked:
+            handlers = state["create_kwargs"][0]["hooks"]["handlers"]
+            await handlers["on_user_prompt_submitted"]({"prompt": prompt}, {})
+        for handler in list(self._handlers):
+            handler(_FakeEvent("SessionEventType.ASSISTANT_TURN_START", {}))
+        if not hooked:
+            await asyncio.Event().wait()  # the model is still answering
+
+    monkeypatch.setattr(_FakeSession, "send_and_wait", send_and_wait)
+
+
+@pytest.mark.asyncio
+async def test_a_turn_without_the_prompt_hook_is_stopped_before_the_model_answers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An organization that lets only its own hooks run takes the policy hook away."""
+    state = _install_fake_copilot(monkeypatch)
+    _runtime(monkeypatch, state, hooked=False)
+    executor = CopilotExecutor(github_token="fixture-token")
+
+    async with asyncio.timeout(10):
+        events = [event async for event in executor.run_turn([_user("hi")], [], "")]
+
+    [error] = events
+    assert isinstance(error, ExecutorError)
+    assert error.message == HOOK_NOT_RUN and not error.retryable
+    assert state["aborted"] == 1 and state["client_closed"] == 1
+    await executor.close()
+
+
+@pytest.mark.asyncio
+async def test_a_turn_with_the_prompt_hook_runs(monkeypatch: pytest.MonkeyPatch) -> None:
+    state = _install_fake_copilot(monkeypatch)
+    _runtime(monkeypatch, state, hooked=True)
+    executor = CopilotExecutor(github_token="fixture-token")
+
+    events = [event async for event in executor.run_turn([_user("hi")], [], "")]
+
+    assert isinstance(events[-1], TurnComplete)
+    assert not any(isinstance(event, ExecutorError) for event in events)
+    assert state["aborted"] == 0
     await executor.close()
