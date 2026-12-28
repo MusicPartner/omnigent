@@ -8,16 +8,8 @@ from typing import Any
 
 import click
 
-# Harnesses whose CLI command attaches the local console (termios, SIGWINCH).
+# Harnesses whose CLI command attaches the local console.
 _LOCAL_ATTACH_HARNESSES = frozenset({"claude", "codex", "copilot"})
-
-
-def local_attach_unsupported_message(harness: str) -> str:
-    """Return the refusal shown when a CLI console attach is asked for on Windows."""
-    return (
-        f"The native {harness} terminal cannot attach this console on Windows yet. "
-        "Start the session from the web UI and use its terminal."
-    )
 
 
 def _psmux_supported() -> bool:
@@ -41,14 +33,25 @@ def wrap_reject_native(module: Any, original: Callable[[str], None]) -> Callable
         )
         if reason:
             raise click.ClickException(reason)
-        if module.IS_WINDOWS and harness in _LOCAL_ATTACH_HARNESSES:
-            raise click.ClickException(local_attach_unsupported_message(harness))
 
     return reject_native_on_windows
 
 
+def wrap_attach_local_terminal(original: Callable[..., Any]) -> Callable[..., Any]:
+    """Refuse the attach over the network on Windows: its console handling is POSIX-only."""
+
+    @functools.wraps(original)
+    async def attach(*_args: Any, **_options: Any) -> bool:
+        raise click.ClickException(
+            "This console can only show a terminal that runs on this computer. "
+            "Use the session's terminal in the web UI."
+        )
+
+    return attach
+
+
 def wrap_resolve_hook_for_key(original: Callable[..., Any]) -> Callable[..., Any]:
-    """Refuse resuming a native session in this console, before a server starts."""
+    """Refuse resuming a native session psmux cannot host, before a server starts."""
 
     @functools.wraps(original)
     def resolve_hook_for_key(key: str, hook: str) -> Any:

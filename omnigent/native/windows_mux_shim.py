@@ -7,10 +7,15 @@ source untouched; the rewrite is active only while the owner's Windows flag is s
 
 from __future__ import annotations
 
+import dataclasses
+import functools
 from collections.abc import Callable
 from typing import Any
 
 from omnigent.native.mux import terminal_mux_program
+
+# A psmux client that inherits this from a pane exits at once, without a message.
+_NESTED_SESSION_ENV = "PSMUX_SESSION"
 
 
 class _ModuleProxy:
@@ -42,11 +47,53 @@ def proxy_asyncio(real_asyncio: Any, flag: Callable[[], bool]) -> Any:
     async def create_subprocess_exec(*args: Any, **kwargs: Any) -> Any:
         import asyncio
 
-        if args:
-            args = (_mux_name(args[0], flag), *args[1:])
-        return await asyncio.create_subprocess_exec(*args, **kwargs)
+        program = _mux_name(args[0], flag) if args else None
+        if program is None or program == args[0]:
+            return await asyncio.create_subprocess_exec(*args, **kwargs)
+        if kwargs.get("env"):
+            env = kwargs["env"].items()
+            kwargs["env"] = {name: text for name, text in env if name != _NESTED_SESSION_ENV}
+        process = await asyncio.create_subprocess_exec(program, *args[1:], **kwargs)
+        if "attach" in args:
+            process.kill = functools.partial(_end_attach, process.kill, (program, *args[1:]))
+        return process
 
     return _ModuleProxy(real_asyncio, {"create_subprocess_exec": create_subprocess_exec})
+
+
+def _end_attach(kill: Callable[[], None], attach: tuple[Any, ...]) -> None:
+    """Detach the console instead: a killed psmux client leaves it raw on its other screen.
+
+    Upstream kills the client once the terminal's program has ended.
+    """
+    import subprocess
+
+    at = attach.index("attach")
+    detach = [*attach[:at], "detach-client", "-s", attach[-1]]
+    try:
+        subprocess.run(detach, check=True, capture_output=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        kill()
+
+
+def wrap_attach_check(original: Callable[[Any], Any], flag: Callable[[], bool]) -> Any:
+    """Let upstream's check for a local terminal find psmux's, which has no socket file.
+
+    :param original: The harness's check; it asks whether ``prepared.tmux_socket`` exists.
+    :param flag: Reads the owner's Windows flag at call time.
+    """
+
+    @functools.wraps(original)
+    def check(prepared: Any) -> Any:
+        from omnigent.terminals.psmux import PSMUX_OWNER_FILENAME
+
+        if flag() and prepared.tmux_socket is not None:
+            owner = prepared.tmux_socket.with_name(PSMUX_OWNER_FILENAME)
+            if owner.exists():
+                prepared = dataclasses.replace(prepared, tmux_socket=owner)
+        return original(prepared)
+
+    return check
 
 
 def proxy_subprocess(real_subprocess: Any, flag: Callable[[], bool]) -> Any:

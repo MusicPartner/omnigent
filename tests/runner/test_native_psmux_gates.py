@@ -44,9 +44,7 @@ def test_cli_guard_depends_on_psmux(harness, supported, monkeypatch):
         ):
             cli_common.reject_native_on_windows(harness)
     elif supported:
-        # psmux can host the terminal, but the CLI cannot attach this console on Windows.
-        with pytest.raises(click.ClickException, match="cannot attach this console"):
-            cli_common.reject_native_on_windows(harness)
+        cli_common.reject_native_on_windows(harness)
     else:
         with pytest.raises(click.ClickException, match="not supported on Windows"):
             cli_common.reject_native_on_windows(harness)

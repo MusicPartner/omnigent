@@ -1,4 +1,4 @@
-"""Windows refuses the local console attach cleanly, before any session exists."""
+"""``omni claude``, ``omni codex`` and ``omni run`` need psmux on Windows, and say so early."""
 
 from __future__ import annotations
 
@@ -9,82 +9,47 @@ import click
 import pytest
 
 from omnigent import cli, cli_common, windows_cli_common
+from omnigent.harnesses.claude_native import main as claude_main
+
+_ATTACHING = ("claude", "codex", "copilot")
 
 
-def _module(*, windows: bool) -> Any:
-    return SimpleNamespace(IS_WINDOWS=windows)
-
-
-@pytest.mark.parametrize("harness", ["claude", "codex", "copilot"])
-def test_native_terminals_refuse_on_windows_with_web_ui_hint(
-    monkeypatch: pytest.MonkeyPatch, harness: str
-) -> None:
-    from omnigent.native import windows_harness_gate
-
+@pytest.fixture(params=[True, False], ids=["psmux", "no-psmux"])
+def psmux(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> bool:
+    """A Windows host with or without a psmux that can hold a native terminal."""
+    monkeypatch.setattr(cli_common, "IS_WINDOWS", True)
     monkeypatch.setattr(
-        windows_harness_gate, "native_harness_unavailable_reason", lambda *_a, **_k: None
+        "omnigent.terminals.psmux.native_terminal_supported", lambda: request.param
     )
-    monkeypatch.setattr("omnigent.terminals.psmux.native_terminal_supported", lambda: True)
-    reject = windows_cli_common.wrap_reject_native(_module(windows=True), lambda _h: None)
-    with pytest.raises(click.ClickException, match="web UI"):
-        reject(harness)
+    return request.param
 
 
-def test_cursor_is_not_refused_by_the_attach_check(monkeypatch: pytest.MonkeyPatch) -> None:
-    from omnigent.native import windows_harness_gate
-
-    monkeypatch.setattr(
-        windows_harness_gate, "native_harness_unavailable_reason", lambda *_a, **_k: None
-    )
-    monkeypatch.setattr("omnigent.terminals.psmux.native_terminal_supported", lambda: True)
-    windows_cli_common.wrap_reject_native(_module(windows=True), lambda _h: None)("cursor")
-
-
-@pytest.mark.parametrize("windows", [True, False], ids=["windows", "posix"])
-@pytest.mark.parametrize(
-    "harness",
-    ["claude-native", "codex-native", "copilot-native", "copilot", "pi-native", "openai-agents"],
-)
-def test_omni_run_refuses_what_omni_claude_and_omni_codex_refuse(
-    monkeypatch: pytest.MonkeyPatch, harness: str, windows: bool
-) -> None:
-    monkeypatch.setattr(cli_common, "IS_WINDOWS", windows)
-    monkeypatch.setattr("omnigent.terminals.psmux.native_terminal_supported", lambda: True)
-    dispatched: list[dict[str, Any]] = []
-    dispatch = windows_cli_common.wrap_dispatch_native_terminal(
-        lambda **options: dispatched.append(options) or True
-    )
-
-    command = harness.removesuffix("-native")
-    if windows and harness in {"claude-native", "codex-native", "copilot-native"}:
-        with pytest.raises(click.ClickException) as refused:
-            dispatch(harness=harness, server=None)
-        message = windows_cli_common.local_attach_unsupported_message(command)
-        assert refused.value.message == message
-        assert dispatched == []
-    else:
-        assert dispatch(harness=harness, server=None) is True
-        assert dispatched == [{"harness": harness, "server": None}]
-
-
-@pytest.mark.parametrize("windows", [True, False], ids=["windows", "posix"])
-@pytest.mark.parametrize("command", ["claude", "codex", "copilot", "pi"])
-def test_resume_refuses_what_omni_claude_and_omni_codex_refuse(
-    monkeypatch: pytest.MonkeyPatch, command: str, windows: bool
-) -> None:
-    monkeypatch.setattr(cli_common, "IS_WINDOWS", windows)
-    monkeypatch.setattr("omnigent.terminals.psmux.native_terminal_supported", lambda: True)
+@pytest.mark.parametrize("command", _ATTACHING)
+def test_run_and_resume_are_refused_only_without_psmux(psmux: bool, command: str) -> None:
+    dispatch = windows_cli_common.wrap_dispatch_native_terminal(lambda **_options: True)
     resolve = windows_cli_common.wrap_resolve_hook_for_key(lambda key, hook: (key, hook))
-
     # The runner asks the same function for its own hooks.
     assert resolve(command, "input_ready_probe") == (command, "input_ready_probe")
-    if windows and command != "pi":
-        with pytest.raises(click.ClickException) as refused:
-            resolve(command, "run_native")
-        message = windows_cli_common.local_attach_unsupported_message(command)
-        assert refused.value.message == message
-    else:
+    if psmux:
+        cli_common.reject_native_on_windows(command)
+        assert dispatch(harness=f"{command}-native", server=None) is True
         assert resolve(command, "run_native") == (command, "run_native")
+        return
+    for start in (
+        lambda: cli_common.reject_native_on_windows(command),
+        lambda: dispatch(harness=f"{command}-native", server=None),
+        lambda: resolve(command, "run_native"),
+    ):
+        with pytest.raises(click.ClickException, match="not supported on Windows"):
+            start()
+
+
+def test_other_harnesses_run_without_psmux(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cli_common, "IS_WINDOWS", True)
+    monkeypatch.setattr("omnigent.terminals.psmux.native_terminal_supported", lambda: False)
+    dispatch = windows_cli_common.wrap_dispatch_native_terminal(lambda **_options: True)
+    for harness in ("copilot", "openai-agents"):
+        assert dispatch(harness=harness, server=None) is True
 
 
 @pytest.mark.windows_only
@@ -94,12 +59,12 @@ def test_omni_resume_is_refused_before_a_server_starts(
 ) -> None:
     from omnigent import resume_dispatch
 
-    monkeypatch.setattr("omnigent.terminals.psmux.native_terminal_supported", lambda: True)
+    monkeypatch.setattr("omnigent.terminals.psmux.native_terminal_supported", lambda: False)
     started: list[str] = []
     monkeypatch.setattr(cli, "_ensure_backend", started.append)
     wrapper = f"{command}-code-native-ui" if command == "claude" else f"{command}-native-ui"
 
-    with pytest.raises(click.ClickException, match="web UI"):
+    with pytest.raises(click.ClickException, match="not supported on Windows"):
         resume_dispatch._dispatch_wrapper(
             wrapper=wrapper, server="http://localhost:0", session_id="conv_1"
         )
@@ -111,17 +76,12 @@ def test_the_run_command_dispatches_through_the_refusal() -> None:
 
 
 @pytest.mark.windows_only
-@pytest.mark.parametrize("command", ["claude", "codex"])
-def test_omni_run_resume_is_refused_where_it_would_attach(
-    monkeypatch: pytest.MonkeyPatch, command: str
-) -> None:
-    from omnigent import chat
+async def test_a_terminal_on_another_computer_is_shown_in_the_web_ui_only() -> None:
+    """Upstream's attach over the network sets up the console with ``termios``."""
+    from omnigent.harnesses.codex_native import main as codex_main
 
-    monkeypatch.setattr("omnigent.terminals.psmux.native_terminal_supported", lambda: True)
-    wrapper = f"{command}-code-native-ui" if command == "claude" else f"{command}-native-ui"
-    monkeypatch.setattr(chat, "_wrapper_label_for_conversation", lambda **_options: wrapper)
-
+    prepared: Any = SimpleNamespace(tmux_socket=None, tmux_target=None)
+    assert claude_main._can_attach_direct_tmux(prepared) is False
+    assert codex_main.attach_local_terminal is claude_main.attach_local_terminal
     with pytest.raises(click.ClickException, match="web UI"):
-        chat._redirect_native_resume_if_needed(
-            base_url="http://localhost:0", conversation_id="conv_1", auto_open_conversation=False
-        )
+        await claude_main.attach_local_terminal("ws://server.example.com/attach", headers={})

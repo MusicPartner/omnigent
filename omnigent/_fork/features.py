@@ -28,6 +28,7 @@ _TOPIC_OWNERS = {
     "claude_native_bridge_fixes": "upstream_fixes",
     "windows_os_env": "windows",
     "windows_host_cli": "windows",
+    "windows_session_env": "windows",
     "windows_host_service": "windows",
     "windows_runner": "windows",
     "copilot_login": "copilot",
