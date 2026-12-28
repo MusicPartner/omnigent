@@ -1592,6 +1592,8 @@ def test_a_git_alias_on_the_command_line_asks(tool: str, command: str) -> None:
         ("Bash", 'A=alias.p=push; git -c "$A" p -f origin main'),
         ("Bash", 'O="-c alias.p=push"; git $O p -f origin main'),
         ("Bash", "env -S 'git -c alias.p=push p -f origin main'"),
+        ("Bash", "env -S'git -c alias.p=push p -f origin main'"),
+        ("Bash", "env -vS 'git -c alias.p=push p -f origin main'"),
         ("Bash", "GIT_CONFIG_KEY_0=alias.p env -S 'A=b git p -f origin main'"),
         ("Bash", "env.exe git -c alias.p=push p -f origin main"),
         ("Bash", "/usr/bin/env.exe git -c alias.p=push p -f origin main"),

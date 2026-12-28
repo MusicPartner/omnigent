@@ -1424,8 +1424,10 @@ def _check_git_alias(tokens: list[str], analysis: ShellAnalysis) -> None:
     from omnigent.policies.builtins import _shell, github
 
     command = _shell.real_invocation_tokens(tokens)
-    if command and (split_argv := _env_split_argv(command)):
-        tokens = [*tokens[: len(tokens) - len(command)], *split_argv]
+    if command[:1] and _command_name(command[0]) == "env":
+        with contextlib.suppress(ValueError):
+            split = shlex.split(_shell.unwrap_shell_command(["env", *command[1:]]) or "")
+            tokens = [*tokens[: len(tokens) - len(command)], *split]
         command = _shell.real_invocation_tokens(tokens)
     if not command or _command_name(command[0]) != "git":
         return
