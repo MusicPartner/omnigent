@@ -71,7 +71,6 @@ _TOPIC_OWNERS = {
     "codex_hook_facts": "policy_parity",
     "codex_config_paths": "policy_parity",
     "turn_end_questions": "policy_parity",
-    "windows_claude_diagnostics": "windows",
     "windows_hook_server_port": "windows",
     "windows_harness_cli": "windows",
     "copilot_harness_install": "copilot",

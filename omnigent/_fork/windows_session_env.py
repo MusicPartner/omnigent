@@ -43,7 +43,7 @@ def _folder_problem(original: Callable[[Path], str | None], module: Any) -> Any:
 
     @functools.wraps(original)
     def problem(directory: Path) -> str | None:
-        from omnigent.harnesses.claude_native.windows_diagnostics import open_directory
+        from omnigent.inner.windows_private_path import open_directory
 
         found = original(directory)
         if found is None and os.path.lexists(directory):

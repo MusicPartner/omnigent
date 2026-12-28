@@ -9,13 +9,13 @@ from pathlib import Path
 import click
 import pytest
 
-from omnigent.harnesses.claude_native.windows_diagnostics import open_directory
 from omnigent.host.session_env import (
     SESSION_ENV_PASSTHROUGH_ENV_VAR,
     consume_session_env_handoff,
     requested_session_env,
     session_env_handoff,
 )
+from omnigent.inner.windows_private_path import open_directory
 
 pytestmark = pytest.mark.windows_only
 _VALUES = {"TOOL_TOKEN": "fixture-value"}

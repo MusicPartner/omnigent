@@ -117,10 +117,10 @@ def _private_folder(original: Callable[..., Any], module: Any) -> Any:
 
 def owner_only(path: Path) -> bool:
     """Return whether *path* is a real folder whose ACL grants only this user."""
-    from omnigent.harnesses.claude_native import windows_diagnostics
+    from omnigent.inner.windows_private_path import open_directory
 
     try:
-        windows_diagnostics.open_directory(path)
+        open_directory(path)
     except OSError:
         return False
     return True

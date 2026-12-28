@@ -675,8 +675,6 @@ def _count_calls(module_name: str, pattern: str) -> int:
         ("omnigent.inner.os_env", r"shutil\.which\(", 2, "shutil"),
         ("omnigent.inner.acp_executor", r"shlex\.\w+\(", 2, "shlex"),
         ("omnigent.inner.claude_model_access", r"os\.O_NOFOLLOW", 1, "os"),
-        ("omnigent.harnesses.claude_native.diagnostics", r"dir_fd=", 5, "os"),
-        ("omnigent.harnesses.claude_native.diagnostics", r"os\.close\(", 11, "os"),
         (
             "omnigent.harnesses.codex_native.app_server",
             r"policy_allow_cache\.\w+\(",
