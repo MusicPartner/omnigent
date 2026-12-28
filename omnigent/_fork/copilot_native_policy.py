@@ -8,7 +8,7 @@ import functools
 import json
 import re
 import subprocess
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from contextvars import ContextVar
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -36,44 +36,31 @@ _CHECKED_QUERY = "copilot_checked_call"
 _marked_request: ContextVar[Request | None] = ContextVar("copilot_marked_request", default=None)
 
 
-def _relay_before_terminal(original: Callable[..., Awaitable[Any]], _module: Any) -> Any:
-    """Start the relay first: the hooks need its address, and a call must find it running."""
+async def start_relay(
+    session_id: str,
+    resource_registry: Any,
+    publish_event: Callable[[str, dict[str, Any]], None],
+    ensure_comment_relay: Any,
+) -> None:
+    """Start the relay before the terminal: the hooks need its address and must find it running.
 
-    @functools.wraps(original)
-    async def create(
-        session_id: str,
-        resource_registry: Any,
-        publish_event: Callable[[str, dict[str, Any]], None],
-        *,
-        ensure_comment_relay: Any = None,
-        **options: Any,
-    ) -> Any:
-        import asyncio
+    :param ensure_comment_relay: Upstream's starter, or ``None`` for a session without a server.
+    """
+    import asyncio
 
-        from omnigent._fork.copilot_native_hook_watch import set_terminal
-        from omnigent.harnesses.copilot_native import bridge
+    from omnigent._fork.copilot_native_hook_watch import set_terminal
+    from omnigent.harnesses.copilot_native import bridge
 
-        bridge_dir = bridge.bridge_dir_for_session_id(session_id)
-        set_terminal(
-            bridge_dir,
-            running=lambda: _running_terminal(resource_registry, session_id) is not None,
-            end=functools.partial(_end_terminal, session_id, resource_registry, publish_event),
-        )
-        await asyncio.to_thread(_end_orphan, session_id, bridge_dir, resource_registry)
-        if ensure_comment_relay is not None and options.get("server_client") is not None:
-            bridge.prepare_bridge_files(bridge_dir)
-            await ensure_comment_relay(
-                session_id, explicit_bridge_dir=bridge_dir, await_notify=False
-            )
-        return await original(
-            session_id,
-            resource_registry,
-            publish_event,
-            ensure_comment_relay=ensure_comment_relay,
-            **options,
-        )
-
-    return create
+    bridge_dir = bridge.bridge_dir_for_session_id(session_id)
+    set_terminal(
+        bridge_dir,
+        running=lambda: _running_terminal(resource_registry, session_id) is not None,
+        end=functools.partial(_end_terminal, session_id, resource_registry, publish_event),
+    )
+    await asyncio.to_thread(_end_orphan, session_id, bridge_dir, resource_registry)
+    if ensure_comment_relay is not None:
+        bridge.prepare_bridge_files(bridge_dir)
+        await ensure_comment_relay(session_id, explicit_bridge_dir=bridge_dir, await_notify=False)
 
 
 async def _end_terminal(
@@ -108,28 +95,26 @@ def _end_orphan(session_id: str, bridge_dir: Path, resource_registry: Any) -> No
         (bridge_dir / bridge._TMUX_FILE).unlink()
 
 
-def _refuse_without_hook(original: Callable[..., Awaitable[Any]], module: Any) -> Any:
-    @functools.wraps(original)
-    async def launch_required_terminal(
-        self: Any, session_id: str, terminal_name: str, session_key: str, spec: Any, **options: Any
-    ) -> Any:
-        if options.get("resource_role") == module.COPILOT_NATIVE_TERMINAL_ROLE:
-            import asyncio
+async def launch_with_policies(
+    launch: Callable[[TerminalEnvSpec], Awaitable[Any]],
+    registry: Any,
+    session_id: str,
+    spec: TerminalEnvSpec,
+    labels: Mapping[str, str],
+) -> Any:
+    """*launch* the finished *spec*, or raise when its tool calls would skip the policies."""
+    import asyncio
 
-            from omnigent._fork.copilot_native_launch import current_launch
-            from omnigent._fork.copilot_native_modes import chosen_modes
+    from omnigent._fork.copilot_native_modes import chosen_modes
 
-            modes = chosen_modes(current_launch.get().session.get("labels") or {})
-            spec = await asyncio.to_thread(_with_working_hooks, session_id, spec, modes)
-            running = _running_terminal(self, session_id)
-            view = await original(self, session_id, terminal_name, session_key, spec, **options)
-            # A terminal that already ran is kept as it is.
-            if modes is not None and "-i" in spec.args and running is None:
-                await _confirm(self, session_id, view.id, modes)
-            return view
-        return await original(self, session_id, terminal_name, session_key, spec, **options)
-
-    return launch_required_terminal
+    modes = chosen_modes(labels)
+    spec = await asyncio.to_thread(_with_working_hooks, session_id, spec, modes)
+    running = _running_terminal(registry, session_id)
+    view = await launch(spec)
+    # A terminal that already ran is kept as it is.
+    if modes is not None and "-i" in spec.args and running is None:
+        await _confirm(registry, session_id, view.id, modes)
+    return view
 
 
 def _running_terminal(registry: Any, session_id: str) -> Any:
@@ -357,24 +342,6 @@ def _has_verdict(request: Request, conv: Any, ctx: Any) -> bool:
     )
 
 
-register(
-    Patch(
-        "omnigent.runner.native.orchestration",
-        "_auto_create_copilot_terminal",
-        _relay_before_terminal,
-        "a39bd663add228a2",
-        "the relay that answers native Copilot's hooks runs before its terminal",
-    )
-)
-register(
-    Patch(
-        "omnigent.runner.resource_registry",
-        "SessionResourceRegistry.launch_required_terminal",
-        _refuse_without_hook,
-        "8f38a76b8d4fc452",
-        "native Copilot does not start when its tool calls would skip the policies",
-    )
-)
 register(
     Patch(
         "omnigent.server.routes.sessions.routes_hooks",
