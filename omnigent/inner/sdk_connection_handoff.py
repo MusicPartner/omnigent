@@ -133,7 +133,7 @@ def take_handoff(environ: MutableMapping[str, str]) -> SdkConnectionHandoff | No
         ) from None
 
 
-def _apply(environ: MutableMapping[str, str], handoff: SdkConnectionHandoff) -> None:
+def apply_handoff(environ: MutableMapping[str, str], handoff: SdkConnectionHandoff) -> None:
     """Swap the family's ambient credentials and endpoints in *environ* for the connection's."""
     strip = set(ambient_credentials_to_strip(handoff.family))
     if "ANTHROPIC_AUTH_TOKEN" in handoff.settings_env:
@@ -166,7 +166,7 @@ def wrap_build_claude_sdk_executor(original: Callable[[], Any]) -> Callable[[], 
         nonlocal taken
         handoff = taken = take_handoff(os.environ) or taken
         if handoff is not None:
-            _apply(os.environ, handoff)
+            apply_handoff(os.environ, handoff)
             _pinned_settings_env.clear()
             _pinned_settings_env.update(handoff.settings_env)
         executor = original()
@@ -238,6 +238,20 @@ def wrap_claude_client_start(original: Callable[..., Any]) -> Callable[..., Any]
     return start
 
 
+def without_host_credentials(env: Mapping[str, str], pinned: Mapping[str, str]) -> dict[str, str]:
+    """The host's Claude settings *env* without what a session's connection decides.
+
+    :param pinned: The connection's :attr:`SdkConnectionHandoff.settings_env`.
+    """
+    dropped = {*ambient_credentials_to_strip("claude"), *pinned, CLAUDE_PROVIDER_MANAGED_ENV}
+    if "ANTHROPIC_AUTH_TOKEN" in pinned:
+        dropped.discard("CLAUDE_CODE_OAUTH_TOKEN")  # the own login that the connection uses
+    else:
+        dropped.add(CLAUDE_SUBAGENT_MODEL_ENV)  # the handoff has it when it is offered
+    # Windows takes a name in any letter case.
+    return {name: value for name, value in env.items() if name.upper() not in dropped}
+
+
 def wrap_claude_user_settings(original: Callable[..., Any]) -> Callable[..., Any]:
     """Keep the credentials and addresses of the host's Claude settings out of a routed worker.
 
@@ -250,18 +264,7 @@ def wrap_claude_user_settings(original: Callable[..., Any]) -> Callable[..., Any
         env, sources, has_api_key_helper = original(*args, **kwargs)
         if not _pinned_settings_env:
             return env, sources, has_api_key_helper
-        dropped = {
-            *ambient_credentials_to_strip("claude"),
-            *_pinned_settings_env,
-            CLAUDE_PROVIDER_MANAGED_ENV,
-        }
-        if "ANTHROPIC_AUTH_TOKEN" in _pinned_settings_env:
-            dropped.discard("CLAUDE_CODE_OAUTH_TOKEN")  # the own login that the connection uses
-        else:
-            dropped.add(CLAUDE_SUBAGENT_MODEL_ENV)  # the handoff has it when it is offered
-        # Windows takes a name in any letter case.
-        kept = {name: value for name, value in env.items() if name.upper() not in dropped}
-        return kept, sources, False
+        return without_host_credentials(env, _pinned_settings_env), sources, False
 
     return read
 
@@ -297,7 +300,7 @@ def wrap_build_codex_executor(original: Callable[[], Any]) -> Callable[[], Any]:
         handoff = taken = take_handoff(os.environ) or taken
         executor = original()
         if handoff is not None:
-            _apply(executor._env, handoff)
+            apply_handoff(executor._env, handoff)
             executor._codex_config_overrides.extend(handoff.config_overrides)
             executor.run_turn = _on_connection_model(executor.run_turn, handoff)
         return executor

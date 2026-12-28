@@ -10084,10 +10084,10 @@ async def _execute_os_env_tool(
             and _effective_harness_name(agent_spec, effective_harness) == "claude-sdk"
             and (effective_spec.sandbox is None or effective_spec.sandbox.type != "none")
         ):
-            from omnigent.runtime.workflow import claude_terminal_model_access
+            from omnigent.runner.harness_connection import terminal_model_access
 
-            model_access = await asyncio.to_thread(
-                claude_terminal_model_access,
+            model_access = await terminal_model_access(
+                conversation_id,
                 agent_spec,
                 bundle_dir=bundle_dir,
                 effective_harness=effective_harness,

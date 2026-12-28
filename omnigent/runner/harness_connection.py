@@ -30,17 +30,28 @@ whose server does not say, or cannot be asked, counts as enforced.
 
 from __future__ import annotations
 
+import asyncio
 import functools
+import json
 import logging
+import os
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from omnigent.gateway_models import FAMILY_LABELS, models_for_family
 from omnigent.harness_plugins import model_env_keys
 from omnigent.inference_config import binding_for_harness, load_runtime_inference_config
 from omnigent.inner.copilot_provider import copilot_route, provider_handoff_env, route_family
-from omnigent.inner.sdk_connection_handoff import CLAUDE_PROVIDER_MANAGED_ENV, handoff_env
+from omnigent.inner.sdk_connection_handoff import (
+    CLAUDE_PROVIDER_MANAGED_ENV,
+    SdkConnectionHandoff,
+    apply_handoff,
+    handoff_env,
+    take_handoff,
+    without_host_credentials,
+)
 from omnigent.model_routes import PreparedRoute, RouteRequest, sign_in_adapter
 from omnigent.project_connections import (
     ENFORCED_FAMILIES_LABEL_KEY,
@@ -75,13 +86,20 @@ from omnigent.runner.managed_connection_delivery import (
     person_claude_env,
 )
 from omnigent.runtime.launch_contributions import (
+    TURN_LABEL,
     LaunchContribution,
     LaunchRequest,
     LaunchStage,
+    SessionLaunchState,
     building_route,
+    session_launch_state,
+    session_route_ready,
 )
 
 if TYPE_CHECKING:
+    import httpx
+
+    from omnigent.inner.claude_model_access import ClaudeModelAccess
     from omnigent.onboarding.provider_config import ProviderEntry
     from omnigent.spec.types import AgentSpec
 
@@ -465,6 +483,105 @@ def spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
     elif model_env not in (request.env or {}):
         env[model_env] = ""  # not the host's own, which the gateway would be asked for
     return LaunchContribution(env=env, env_unset=frozenset({*NETWORK_REDIRECT_ENV, *env}))
+
+
+async def _state_for_tools(
+    session_id: str, server_client: httpx.AsyncClient | None
+) -> SessionLaunchState | None:
+    """What the session may use now; ``None`` when nothing routes or restricts it."""
+    known = session_launch_state(session_id)
+    if known is not None:
+        # The last rule the server named counts; only an unread one is asked for again.
+        turn = known.labels
+    elif server_client is None:
+        return None  # the turn that calls the tool found no source for the session
+    else:
+        # A person's terminal can start without an init, which would have brought the labels.
+        from omnigent.runner.native.orchestration import _fetch_native_launch_snapshot
+
+        snapshot = await _fetch_native_launch_snapshot(
+            server_client=server_client, session_id=session_id, runtime_label=TURN_LABEL
+        )
+        turn = snapshot.get("labels") or {}
+        if _routing(turn) is None and not turn.get(ENFORCED_FAMILIES_LABEL_KEY):
+            return None
+    return await session_route_ready(session_id, "claude-sdk", server_client, turn)
+
+
+async def terminal_model_access(
+    session_id: str | None,
+    spec: AgentSpec,
+    *,
+    server_client: httpx.AsyncClient | None = None,
+    bundle_dir: Path | None = None,
+    effective_harness: str | None = None,
+    cwd: str | Path | None = None,
+) -> ClaudeModelAccess | None:
+    """The model access of a Claude SDK session's sandboxed tools and terminals.
+
+    It is the access the session's worker has: its connection's, else the host's own.
+
+    :param server_client: Reads a session that the runner does not know yet.
+    :raises ProjectConnectionError: When the session's worker could not start either.
+    """
+    from omnigent.harness_aliases import is_claude_sdk_harness_name
+    from omnigent.runtime import workflow
+
+    handoff = None
+    if session_id and is_claude_sdk_harness_name(effective_harness or spec.executor.harness_kind):
+        state = await _state_for_tools(session_id, server_client)
+        if state is not None:
+            stage, harness = LaunchStage.WORKER_SPAWN, "claude-sdk"
+            contribution = spawn_contribution(
+                LaunchRequest(
+                    stage, harness, harness, session_id, {}, spec, None, state.labels, state.route
+                )
+            )
+            handoff = take_handoff(dict(contribution.env)) if contribution else None
+    if handoff is not None:
+        return await asyncio.to_thread(_connection_access, handoff, spec, bundle_dir, cwd)
+    return await asyncio.to_thread(
+        workflow.claude_terminal_model_access,
+        spec,
+        bundle_dir=bundle_dir,
+        effective_harness=effective_harness,
+        cwd=cwd,
+    )
+
+
+def _connection_access(
+    handoff: SdkConnectionHandoff,
+    spec: AgentSpec,
+    bundle_dir: Path | None,
+    cwd: str | Path | None,
+) -> ClaudeModelAccess:
+    """``claude_terminal_model_access`` with the connection in place of the host's credentials."""
+    from omnigent.inner.claude_model_access import HELPER_ENV, resolve_claude_model_access
+    from omnigent.inner.claude_sdk_executor import (
+        _claude_user_settings_env_with_sources,
+        _resolve_sandbox_cwd,
+    )
+    from omnigent.runtime.workflow import _build_claude_sdk_spawn_env
+
+    config = {**spec.executor.config, "harness": "claude-sdk"}
+    worker = _build_claude_sdk_spawn_env(
+        replace(spec, executor=replace(spec.executor, config=config))
+    )
+    folder = _resolve_sandbox_cwd(
+        str(cwd) if cwd is not None else spec.os_env.cwd if spec.os_env else None
+    )
+    settings_env, sources, _ = _claude_user_settings_env_with_sources(str(folder))
+    env = dict(os.environ)
+    apply_handoff(env, handoff)
+    env.update(without_host_credentials(settings_env, handoff.settings_env))
+    env.pop(HELPER_ENV, None)  # a key helper outranks every token
+    return resolve_claude_model_access(
+        env,
+        cwd=folder,
+        source_paths=sources,
+        # The sandbox drops the host's own credentials too, whatever they are named.
+        source_env_names=frozenset(json.loads(worker["HARNESS_CLAUDE_SDK_CREDENTIAL_ENV_NAMES"])),
+    ).with_bundle_sources(bundle_dir)
 
 
 def native_contribution(request: LaunchRequest) -> LaunchContribution | None:
