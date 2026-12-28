@@ -408,7 +408,7 @@ register(
         "omnigent.onboarding.harness_readiness",
         "_harness_availability_core",
         _availability,
-        "aa61a008f06ce63b",
+        "0b346e0451b4fb54",
         "report native Copilot as binary-missing or version-too-low when it cannot start",
     )
 )
