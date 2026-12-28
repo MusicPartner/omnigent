@@ -39,12 +39,14 @@ _OUR_OLD_HOOK_FILES = frozenset(
         "645591ab0f4950f272ae03dc7147336c5e53854749a32c9316ae1584feadcf9e",
     }
 )
-#: Why a session is stopped when its policy hook never ran. The setting of an organization that
-#: does this takes no exception: only hooks the organization installs itself still run.
+#: Why a session is stopped when its policy hook never ran, with each cause and what to do. The
+#: setting of an organization takes no exception: only hooks it installs itself still run.
 HOOK_NOT_RUN = (
     "GitHub Copilot did not run Omnigent's policy hook, so its tool calls would skip the "
-    "policies, and Omnigent stopped it. An organization setting that allows only its own hooks "
-    "(allowManagedHooksOnly) does this: ask your GitHub Copilot administrator to turn it off."
+    "policies, and Omnigent stopped it. One of these causes it. An organization setting that "
+    "allows only its own hooks (allowManagedHooksOnly): ask your GitHub Copilot administrator to "
+    "turn it off. The agent's sandbox has no network or has egress rules: allow the network and "
+    "remove the rules. GitHub Copilot is older than 1.0.35: update it."
 )
 # Without it Copilot refuses a hook that calls this machine over plain HTTP, and goes on.
 ALLOW_LOOPBACK_HOOKS_ENV = "COPILOT_HOOK_ALLOW_LOCALHOST"
