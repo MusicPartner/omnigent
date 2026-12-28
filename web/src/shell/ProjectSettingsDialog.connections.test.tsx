@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { getProject, updateProjectConfig } from "@/lib/projectsApi";
+import { testAgent } from "@/test/agentFixtures";
 import { ProjectSettingsDialog } from "./ProjectSettingsDialog";
 
 vi.mock("@/lib/projectsApi", () => ({
@@ -11,12 +12,17 @@ vi.mock("@/lib/projectsApi", () => ({
   updateProjectConfig: vi.fn(),
   createProject: vi.fn(),
 }));
+const catalog = vi.hoisted(() => ({
+  agents: { data: [] as unknown[] },
+  hosts: { data: [] as unknown[] },
+  models: { data: [] as unknown[] },
+}));
 vi.mock("@/hooks/useHosts", () => ({
-  useHosts: () => ({ data: [] }),
-  useHostModelOptions: () => ({ data: [] }),
+  useHosts: () => catalog.hosts,
+  useHostModelOptions: () => catalog.models,
 }));
 vi.mock("@/hooks/useAvailableAgents", () => ({
-  useAvailableAgents: () => ({ data: [] }),
+  useAvailableAgents: () => catalog.agents,
   prefetchAvailableAgentDetails: vi.fn(),
 }));
 vi.mock("@/lib/CapabilitiesContext", () => ({
@@ -56,8 +62,53 @@ function renderDialog(onOpenChange = vi.fn()) {
   return onOpenChange;
 }
 
+const teamConnection = (id: string, name: string) => ({
+  id,
+  name,
+  scope: "personal",
+  harnesses: ["copilot"],
+  passthrough_families: [],
+  models: [],
+  effective_models: { copilot: [{ id: `${id}-model`, display_name: `${name} Model` }] },
+});
+
+/** A project on a native Copilot agent, pinned to c1, on a host that lists `auto`. */
+function pinCopilotProject() {
+  catalog.agents.data = [
+    testAgent("ag_copilot", "copilot-native-ui", {
+      display_name: "GitHub Copilot",
+      harness: "copilot-native",
+    }),
+  ];
+  catalog.hosts.data = [{ host_id: "host_1", name: "laptop", status: "online" }];
+  catalog.models.data = [{ id: "auto", displayName: "auto" }];
+  const config = {
+    agent_id: "ag_copilot",
+    connections: { copilot: { source: "managed", connection_id: "c1", enforce: true } },
+  };
+  vi.mocked(getProject).mockResolvedValue({ id: "p_1", name: "Work", config });
+  api.listManagedConnections.mockResolvedValue([
+    teamConnection("c1", "Team"),
+    teamConnection("c2", "Other"),
+  ]);
+}
+
+async function expectModelOptions(listed: string, unlisted: string[]) {
+  const trigger = await screen.findByTestId("project-settings-model");
+  await waitFor(() => expect(trigger).not.toBeDisabled());
+  fireEvent.click(trigger);
+  await waitFor(() => {
+    const options = screen.getAllByRole("option").map((option) => option.textContent);
+    expect(options).toContain(listed);
+    for (const label of unlisted) expect(options).not.toContain(label);
+  });
+}
+
 beforeEach(() => {
   order.length = 0;
+  catalog.agents.data = [];
+  catalog.hosts.data = [];
+  catalog.models.data = [];
   vi.mocked(getProject).mockResolvedValue({ id: "p_1", name: "Work", config: {} });
   vi.mocked(updateProjectConfig).mockImplementation(async () => {
     order.push("config");
@@ -122,6 +173,23 @@ describe("ProjectSettingsDialog connections", () => {
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
     expect(order).toEqual(["config", "connection"]);
     expect(api.setProjectConnection).toHaveBeenCalledTimes(1);
+  });
+
+  it("lists the pinned connection's models as default models, not the host's", async () => {
+    pinCopilotProject();
+    renderDialog();
+    await expectModelOptions("Team Model", ["auto"]);
+  });
+
+  it("lists the newly picked connection's models before Save", async () => {
+    pinCopilotProject();
+    renderDialog();
+    const copilot = await screen.findByTestId("project-connection-copilot");
+    fireEvent.click(
+      await within(copilot).findByRole("combobox", { name: "Copilot model connection" }),
+    );
+    fireEvent.click(await screen.findByRole("option", { name: /Other/ }));
+    await expectModelOptions("Other Model", ["auto", "Team Model"]);
   });
 
   it("disables Save while an edited connection is incomplete", async () => {

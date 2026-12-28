@@ -9,6 +9,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useAgentModelChoices } from "@/hooks/useAgentModelChoices";
+import { useProjectHarnessModels } from "@/lib/pickerHarnessModels";
 import { useAgentCatalog } from "@/hooks/useAvailableAgents";
 import { useHosts } from "@/hooks/useHosts";
 import { normalizeEffortLabel } from "@/lib/composerModelLabel";
@@ -98,7 +99,9 @@ function DefaultsForm({
   const onlineHosts = (useHosts({ enabled }).data ?? []).filter((h) => h.status === "online");
   const catalogHostId = onlineHosts.find((h) => h.host_id === defaults.host_id)?.host_id ?? null;
   // One catalog read when the panel opens; the panel doesn't keep polling the host.
-  const choices = useAgentModelChoices(agent, enabled ? catalogHostId : null, { poll: false });
+  const choices = useProjectHarnessModels(agent, enabled ? projectId : null).over(
+    useAgentModelChoices(agent, enabled ? catalogHostId : null, { poll: false }),
+  );
   // A saved model or level the lists don't offer still shows, so nothing is lost silently.
   const modelMissing = model !== null && !choices.modelOptions.some((m) => m.id === model);
   // Unknown levels offer every level; a known ladder offers only its levels, none for a

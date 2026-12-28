@@ -30,6 +30,7 @@ import { Switch } from "@/components/ui/switch";
 import { useProjectConfig, useUpdateProjectConfig } from "@/hooks/useConversations";
 import { useAvailableAgents } from "@/hooks/useAvailableAgents";
 import { useAgentModelChoices } from "@/hooks/useAgentModelChoices";
+import { useProjectHarnessModels } from "@/lib/pickerHarnessModels";
 import { useStableCallback } from "@/hooks/useStableCallback";
 import { useHosts } from "@/hooks/useHosts";
 import { selectableSessionAgents } from "@/lib/agentGrouping";
@@ -464,7 +465,9 @@ export function ProjectSettingsDialog({
   // fallback a Codex project (no static catalog) could never populate the
   // picker unless a host default was also stored.
   const modelCatalogHostId = browsableHostId ?? onlineHosts[0]?.host_id ?? null;
-  const choices = useAgentModelChoices(selectedAgent, modelCatalogHostId);
+  const choices = useProjectHarnessModels(selectedAgent, connections.drafted).over(
+    useAgentModelChoices(selectedAgent, modelCatalogHostId),
+  );
   const { modelOptions } = choices;
   const pinned = (value: string) => (value === NONE ? null : value);
   // Keep a stored model the current options don't list as a labeled fallback
