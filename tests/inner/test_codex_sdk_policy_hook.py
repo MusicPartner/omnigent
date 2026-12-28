@@ -8,10 +8,12 @@ import io
 import json
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
 from omnigent.inner import codex_sdk_policy_hook as policy_hook
+from omnigent.inner.codex_executor import _CodexAppServerSession
 from omnigent.inner.codex_sdk_policy_hook import (
     ENDPOINT_FILE,
     HOOK_MODULE,
@@ -205,6 +207,8 @@ def _hooks_list(cwd: str, status: str | None) -> dict[str, object]:
                 "key": "k1",
                 "command": f"py -I -m {HOOK_MODULE} evaluate-policy",
                 "currentHash": "h1",
+                "sourcePath": "home/hooks.json",
+                "displayOrder": 0,
                 "trustStatus": status,
             }
         ]
@@ -317,6 +321,7 @@ def test_the_gate_serves_until_the_codex_reader_stops(tmp_path: Path) -> None:
             _cwd=str(tmp_path),
             _request=request,
             _reader_task=None,
+            _events=asyncio.Queue(),
         )
         attach_policy_owner(session, owner)
 
@@ -337,6 +342,76 @@ def test_the_gate_serves_until_the_codex_reader_stops(tmp_path: Path) -> None:
     assert methods == ["hooks/list"]
     assert _decision(while_running) == ("deny", "blocked")  # type: ignore[arg-type]
     assert "unreachable" in _decision(after_exit)[1]  # type: ignore[arg-type, index]
+
+
+@pytest.mark.parametrize(
+    ("allowed", "changed", "ended"),
+    [
+        (False, {}, True),
+        (True, {}, False),
+        (False, {"status": "blocked"}, False),
+        # Codex numbers the hooks of all files; this one is the person's own.
+        (False, {"displayOrder": 1}, False),
+        (False, {"sourcePath": "other/hooks.json"}, False),
+    ],
+    ids=["unanswered", "allowed", "denied", "another hook of the file", "another file"],
+)
+async def test_codex_is_ended_when_its_check_ended_without_an_answer(
+    tmp_path: Path, allowed: bool, changed: dict[str, object], ended: bool
+) -> None:
+    """On Windows, Codex runs a call whose hook was ended, whatever the exit code was."""
+    killed: list[object] = []
+
+    async def version(_path: str) -> tuple[int, int, int]:
+        return (0, 180, 0)
+
+    executor_module = SimpleNamespace(
+        _codex_binary_identity=lambda _path: None,
+        _codex_cli_version=version,
+        _kill_process_tree=killed.append,
+    )
+    reader = asyncio.get_running_loop().create_future()
+    session = _CodexAppServerSession(
+        codex_path="codex", cwd=str(tmp_path), env={}, tool_executor=None
+    )
+    session._request = AsyncMock(return_value=_hooks_list(str(tmp_path), "trusted"))
+    attach_policy_owner(
+        session, _Owner("POLICY_ACTION_ALLOW" if allowed else "POLICY_ACTION_DENY")
+    )
+
+    async def start(self: _CodexAppServerSession) -> None:
+        prepare = policy_hook.wrap_prepare_codex_worker(lambda **_kw: _REACHABLE_WORKER)
+        prepare(codex_home=str(tmp_path))
+        self._started, self._reader_task = True, reader
+        self._proc = SimpleNamespace(pid=1)
+
+    run = {
+        "eventName": "preToolUse",
+        "sourcePath": "home/hooks.json",
+        "displayOrder": 0,
+        "status": "completed",
+        **changed,
+    }
+    run["id"] = f"pre-tool-use:{run['displayOrder']}:{run['sourcePath']}:call_1"
+    report = {"method": "hook/completed", "params": {"threadId": "t", "turnId": "u", "run": run}}
+
+    await policy_hook.wrap_start_unchecked(executor_module, start)(session)
+    try:
+        payload = {**_pre_tool_use("Bash", {"command": "ls"}), "tool_use_id": "call_1"}
+        await asyncio.to_thread(ask_gate, tmp_path, payload)
+        await session._events.put(report)
+    finally:
+        reader.set_result(None)
+
+    said = session._events.get_nowait()
+    if not ended:
+        assert (said, killed) == (report, [])
+        return
+    assert killed == [session._proc]
+    assert "Send your message again" in str(said)
+    # The turn is not repeated by itself, and the next message starts another Codex.
+    assert not said.replay_safe
+    assert session._transport_error is said
 
 
 @pytest.mark.parametrize(

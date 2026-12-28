@@ -77,10 +77,6 @@ _FLAG = "--ask-launcher"
 # The events that are judged, by the name Codex gives them in a trust key.
 _EVENTS = {"PreToolUse": "pre_tool_use", "PostToolUse": "post_tool_use"}
 _OURS = (*(f"hooks.{event}=" for event in _EVENTS), "hooks.state=")
-_CHECK_ENDED = (
-    "Codex was ended, because a program ended Omnigent's check of a tool call before it had an "
-    "answer. Send your message again to start Codex again."
-)
 
 # The relays of this process by bridge folder; the runner owns them.
 _relays: WeakValueDictionary[str, Any] = WeakValueDictionary()
@@ -310,6 +306,8 @@ def _end_codex_without_an_answer(
     async def _reader_loop(self: Any) -> None:
         import asyncio
 
+        from omnigent.inner.codex_sdk_policy_hook import CHECK_ENDED
+
         url = self._ws_url or f"unix://{self._socket_path}"
         # The newest: an earlier Codex can have had the same address.
         ours = (
@@ -334,7 +332,7 @@ def _end_codex_without_an_answer(
             turn = {"id": message["params"].get("turnId"), "status": "failed"}
             params = {
                 "threadId": message["params"]["threadId"],
-                "turn": {**turn, "error": {"message": _CHECK_ENDED}},
+                "turn": {**turn, "error": {"message": CHECK_ENDED}},
             }
             await put({"method": "turn/completed", "params": params})
             await asyncio.to_thread(_end_what_is_left, secret)
