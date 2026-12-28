@@ -332,14 +332,22 @@ async def test_an_agent_creates_automations_only_on_the_connection_its_project_r
         assert [task.get("project_id") for task in written] == [outcome]
 
 
-_TASK = {"agent_id": "ag", "project_id": "p", "session_mode": "new", "session_id": None}
+_TASK = {
+    "agent_id": "ag",
+    "project_id": "p",
+    "session_mode": "new",
+    "session_id": None,
+    "prompt": "Review.",
+    "permission_mode": None,
+}
+_OUTSIDE = {"project_id": None}
 
 
 @pytest.mark.parametrize("guarded", [False, True])
 @pytest.mark.parametrize(
     ("answers", "stored", "change", "refusal"),
     [
-        pytest.param(_FILED, {}, {"name": "x"}, None, id="stays"),
+        pytest.param(_FILED, {}, {"state": "active"}, None, id="stays"),
         pytest.param(_FILED, {}, {"project_id": None}, _REQUIRES, id="leaves-the-project"),
         pytest.param(_AS_CHILD, {}, {"project_id": None}, _REQUIRES, id="sub-agent-leaves"),
         pytest.param(_FILED, {}, {"project_id": "other"}, _REQUIRES, id="moves"),
@@ -379,12 +387,28 @@ _TASK = {"agent_id": "ag", "project_id": "p", "session_mode": "new", "session_id
         pytest.param(
             _FILED,
             {"agent_id": "ag_claude", "project_id": "default"},
-            {"name": "x"},
+            {"state": "active"},
             None,
             id="another-harness",
         ),
-        # The rule is about the automation that results, not about what changed.
-        pytest.param(_FILED, {"project_id": None}, {"name": "x"}, _REQUIRES, id="was-outside"),
+        # Neither starts a run, so a person's own automation elsewhere stays where it is.
+        pytest.param(_FILED, _OUTSIDE, {"state": "paused"}, None, id="pauses-outside"),
+        pytest.param(_FILED, _OUTSIDE, {"name": "x"}, None, id="renames-outside"),
+        pytest.param(
+            _FILED,
+            _OUTSIDE,
+            {"state": "paused", "prompt": "Other work."},
+            _REQUIRES,
+            id="pauses-outside-with-a-new-prompt",
+        ),
+        pytest.param(
+            _FILED,
+            _OUTSIDE,
+            {"name": "x", "permission_mode": "acceptEdits"},
+            _REQUIRES,
+            id="renames-outside-with-a-new-mode",
+        ),
+        pytest.param(_FILED, _OUTSIDE, {"state": "active"}, _REQUIRES, id="resumes-outside"),
         pytest.param(_NOT_REQUIRED, {}, {"project_id": None}, None, id="not-required"),
         pytest.param(
             {**_FILED, f"/v1/scheduled-tasks/{_TASK_ID}": 500},
