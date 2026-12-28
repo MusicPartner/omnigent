@@ -9,6 +9,7 @@ import re
 import subprocess
 import tempfile
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -16,7 +17,7 @@ from typing import Any
 import httpx
 import pytest
 
-from omnigent._fork import patches
+from omnigent._fork import copilot_cli, patches
 from omnigent.inner import acp_assisted as assisted
 from omnigent.inner import acp_copilot_policy_hook as hook
 from omnigent.inner import sandbox
@@ -758,6 +759,81 @@ async def test_a_turn_of_the_recording_without_a_hook_ends_the_cli(
         assert not event.preserve_session
     else:
         assert isinstance(event, TurnComplete)
+
+
+@pytest.mark.parametrize("how", ["raises", "ends", "says more"])
+async def test_the_reason_is_the_last_word_of_a_killed_turn(
+    plugin: Plugin, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    killed = asyncio.Event()
+    monkeypatch.setattr(hook._proc, "kill_tree", lambda _proc: killed.set())
+    turn = _Turn(plugin)
+    setattr(turn, hook._UNPROVEN_ATTR, True)
+
+    async def original(self: _Turn, *_args: object) -> AsyncGenerator[ExecutorEvent, None]:
+        await asyncio.wait_for(killed.wait(), 3)
+        if how == "raises":
+            raise BrokenPipeError("a refusal written to the dead process")
+        if how == "says more":
+            yield TextChunk(text="late")
+            yield TurnComplete(response="late")
+
+    run = hook.wrap_run_turn(original, lambda _executor: lambda: True)
+    [error] = [event async for event in run(turn)]
+    assert isinstance(error, ExecutorError) and error.message == HOOK_NOT_RUN
+
+
+async def test_a_fault_of_a_turn_that_runs_on_is_not_hidden(plugin: Plugin) -> None:
+    async def original(self: _Turn, *_args: object) -> AsyncGenerator[ExecutorEvent, None]:
+        raise BrokenPipeError("the CLI left")
+        yield
+
+    run = hook.wrap_run_turn(original, lambda _executor: lambda: False)
+    with pytest.raises(BrokenPipeError):
+        [event async for event in run(_Turn(plugin))]
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "allowManagedHooksOnly",
+        "administrator",
+        "sandbox has no network or has egress rules",
+        "allow the network and remove the rules",
+        "older than 1.0.35",
+        "update it",
+    ],
+)
+def test_the_reason_names_each_cause_and_what_to_do(words: str) -> None:
+    assert words in HOOK_NOT_RUN
+
+
+@pytest.mark.parametrize(
+    ("options", "folder"),
+    [
+        ("", "home"),
+        ('--config-dir "{root}/own"', "own"),
+        ('"--config-dir={root}/own"', "own"),
+        # The CLI reads a relative folder from the folder it was started in.
+        ("--config-dir own", "own"),
+        ("--config-dir first --config-dir=own", "own"),
+    ],
+)
+def test_the_watch_reads_the_recording_of_the_clis_config_folder(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, options: str, folder: str
+) -> None:
+    monkeypatch.setenv("COPILOT_HOME", str(tmp_path / "home"))
+    command = f"copilot --acp {options.format(root=tmp_path.as_posix())}"
+    ex = AcpExecutor(AcpAgentConfig(command=command), cwd=str(tmp_path))
+    began = copilot_cli._turn_began(ex)
+    assert began is not None and not began()
+    ex._session_id = "s1"
+    recording = tmp_path / folder / "session-state" / "s1"
+    recording.mkdir(parents=True)
+    stamp = datetime.now(UTC).isoformat()
+    record = {"id": "1", "type": "assistant.turn_start", "data": {}, "timestamp": stamp}
+    (recording / "events.jsonl").write_text(json.dumps(record) + "\n", encoding="utf-8")
+    assert began()
 
 
 async def test_a_request_without_a_hook_that_ran_is_denied(plugin: Plugin) -> None:
