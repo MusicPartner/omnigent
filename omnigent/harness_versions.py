@@ -29,7 +29,7 @@ from typing import Any
 from packaging.version import InvalidVersion, Version
 
 from omnigent import update_check
-from omnigent.harness_install_spec import LatestVersionSource
+from omnigent._fork.harness_version_sources import LatestVersionSource
 
 STATUS_OK = "ok"
 STATUS_UPDATE_AVAILABLE = "update-available"

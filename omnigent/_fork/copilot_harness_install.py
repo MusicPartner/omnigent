@@ -240,7 +240,7 @@ register(
         _INSTALL,
         "try_install_harness_cli",
         _try_install,
-        "93e1ce5c44d34cdc",
+        "063f84189605e048",
         "install the Copilot SDK extra and its runtime instead of a binary",
         layer=1,
     )
