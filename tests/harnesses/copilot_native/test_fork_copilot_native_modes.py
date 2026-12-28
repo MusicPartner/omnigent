@@ -777,6 +777,42 @@ def test_a_question_that_the_log_does_not_have_is_told_once(
     copilot.wait()
 
 
+@pytest.mark.parametrize("late_s", [0.0, 0.1], ids=["during-the-look", "after-the-look"])
+def test_a_question_drawn_before_its_record_gets_only_its_card(
+    copilot: _Copilot, monkeypatch: pytest.MonkeyPatch, late_s: float
+) -> None:
+    """The log was still for long, and the look at the screen came before the question's record."""
+    monkeypatch.setattr(review, "_UNSEEN_S", 0.3)
+    monkeypatch.setattr(review, "_REVIEW_S", 0.0)
+    question = _hooked("Get-Date")
+    screen = "● the chat\n" + _hook_screen(question["permissionRequest"], copilot.width)
+    looked = threading.Event()
+
+    def written() -> None:
+        copilot.add(question)
+        copilot.pane = copilot._pane
+
+    def drawn() -> str:
+        if not looked.is_set():
+            looked.set()
+            if late_s:
+                threading.Timer(late_s, written).start()
+            else:
+                written()
+        return screen
+
+    copilot.pane = drawn
+    copilot.answers["Get-Date"] = _YES
+    copilot.questions.expect(copilot.log, begins_turn=True)
+    copilot.record("assistant.turn_start")
+    copilot.record("assistant.message", **_message("1"))
+    poll_until(lambda: copilot.ran, timeout_s=5, interval_s=0.01)
+    copilot.record("abort")
+    copilot.wait()
+    assert looked.is_set() and len(copilot.asked) == 1 and copilot.keys == ["1"]
+    assert not copilot.tell.called
+
+
 @pytest.mark.parametrize(
     ("records", "open_after"),
     [
