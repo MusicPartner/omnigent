@@ -40,18 +40,18 @@ function boolSetting(overrides: Partial<Extract<CentralSetting, { value_type: "b
 }
 
 const onlyOnSetting = boolSetting({
-  name: "credentials_fail_closed",
-  title: "Fail closed on credentials",
-  description: "Stop runners that cannot read their credentials.",
+  name: "acp_policy_all_tools",
+  title: "Check all tool calls",
+  description: "Policies check every tool call.",
   allowed_values: [true],
   stricter_locally: false,
   mode: "host_decides",
 });
 
-const secretSetting = boolSetting({
-  name: "request_secret",
-  title: "Request secrets",
-  description: "Allow runners to request secrets from the host.",
+const toggleSetting = boolSetting({
+  name: "example_toggle",
+  title: "Example toggle",
+  description: "A setting that can be on or off.",
   allowed_values: [true, false],
   stricter_locally: false,
 });
@@ -141,24 +141,24 @@ describe("ForkCentralSettings", () => {
   it("shows only on, not a switch, when Enforced can only turn the setting on", () => {
     mockSettings([onlyOnSetting]);
     render(<ForkCentralSettings />, { wrapper: MemoryRouter });
-    expect(row("credentials_fail_closed").getByRole("switch")).toBeVisible();
+    expect(row("acp_policy_all_tools").getByRole("switch")).toBeVisible();
 
-    fireEvent.click(row("credentials_fail_closed").getByRole("radio", { name: "Enforced" }));
-    expect(row("credentials_fail_closed").queryByRole("switch")).toBeNull();
-    expect(row("credentials_fail_closed").getByText("On for every host")).toBeVisible();
+    fireEvent.click(row("acp_policy_all_tools").getByRole("radio", { name: "Enforced" }));
+    expect(row("acp_policy_all_tools").queryByRole("switch")).toBeNull();
+    expect(row("acp_policy_all_tools").getByText("On for every host")).toBeVisible();
 
-    fireEvent.click(row("credentials_fail_closed").getByRole("button", { name: "Save" }));
+    fireEvent.click(row("acp_policy_all_tools").getByRole("button", { name: "Save" }));
     expect(mutate).toHaveBeenCalledWith({
-      name: "credentials_fail_closed",
+      name: "acp_policy_all_tools",
       update: { mode: "enforced", value: true },
     });
   });
 
   it("keeps a normal switch for a setting whose allowed values are both", () => {
-    mockSettings([secretSetting]);
+    mockSettings([toggleSetting]);
     render(<ForkCentralSettings />, { wrapper: MemoryRouter });
-    fireEvent.click(row("request_secret").getByRole("radio", { name: "Enforced" }));
-    expect(row("request_secret").getByRole("switch", { name: "Request secrets" })).toBeVisible();
+    fireEvent.click(row("example_toggle").getByRole("radio", { name: "Enforced" }));
+    expect(row("example_toggle").getByRole("switch", { name: "Example toggle" })).toBeVisible();
   });
 
   it("saves a toggled switch with the chosen mode", () => {
@@ -347,7 +347,7 @@ describe("ForkCentralSettings", () => {
     expect(screen.queryByText(note)).toBeNull();
 
     fireEvent.click(row("outbound_privacy").getByRole("radio", { name: "Enforced" }));
-    fireEvent.click(row("credentials_fail_closed").getByRole("radio", { name: "Enforced" }));
+    fireEvent.click(row("acp_policy_all_tools").getByRole("radio", { name: "Enforced" }));
 
     expect(row("outbound_privacy").getByText(note)).toBeVisible();
     expect(screen.getAllByText(note)).toHaveLength(1);

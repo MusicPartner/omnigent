@@ -152,12 +152,12 @@ function listSetting(
   } as CentralSetting;
 }
 
-/** Enforced can only turn the setting on, as the fail-closed credentials setting does. */
+/** Enforced can only turn the setting on. */
 function onlySetting(overrides: Partial<Extract<CentralSetting, { value_type: "bool" }>> = {}) {
   return boolSetting({
-    name: "credentials_fail_closed",
-    title: "Fail closed on credentials",
-    description: "Stop runners that cannot read their credentials.",
+    name: "acp_policy_all_tools",
+    title: "Check all tool calls",
+    description: "Policies check every tool call.",
     allowed_values: [true],
     stricter_locally: false,
     ...overrides,
@@ -192,7 +192,7 @@ describe("centralSettingUpdate for a forced-on setting", () => {
 
 describe("a setting with unrestricted allowed values", () => {
   it("keeps a normal switch value under Enforced", () => {
-    const setting = boolSetting({ name: "request_secret", allowed_values: [true, false] });
+    const setting = boolSetting({ name: "example_toggle", allowed_values: [true, false] });
     const draft = { ...centralSettingDraft(setting), mode: "enforced" as const, boolValue: false };
     expect(centralSettingUpdate(setting, draft)).toEqual({ mode: "enforced", value: false });
   });

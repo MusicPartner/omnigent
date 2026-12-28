@@ -368,8 +368,6 @@ FEATURES: tuple[ForkFeature, ...] = (
             "omnigent/inner/request_secret_tool.py",
             "omnigent/runtime/strict_secrets.py",
             "omnigent/server/fork_request_secret.py",
-            "web/src/components/blocks/ElicitationSchemaForm.secret.test.tsx",
-            "web/src/lib/secretFields.ts",
         ),
         depends=("central_settings",),
     ),

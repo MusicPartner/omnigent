@@ -24,7 +24,6 @@ import { CheckIcon, XIcon } from "lucide-react";
 import { useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { secretInputProps } from "@/lib/secretFields";
 
 /** One value MCP allows in an ``ElicitResult.content`` map. */
 export type ElicitValue = string | number | boolean | string[];
@@ -381,7 +380,6 @@ export function ElicitationSchemaForm({ fields, onSubmit, onReject }: Elicitatio
               <Input
                 id={controlId}
                 type={prop.type === "number" || prop.type === "integer" ? "number" : "text"}
-                {...secretInputProps(prop)}
                 required={required}
                 aria-required={required}
                 aria-describedby={describedBy}

@@ -51,7 +51,6 @@ describe("the fork's settings in Settings search", () => {
     ["billing", "modelConnections", "model-connections"],
     // Words these settings were known by before they were renamed.
     ["managed connection", "modelConnections", "model-connections"],
-    ["Fail closed", "centralSettings", "central-setting-credentials_fail_closed"],
     ["telemetry", "centralSettings", "central-setting-outbound_privacy"],
   ] as const)("finds %s only while the server offers it", (query, feature, key) => {
     expect(found(query, { [feature]: true })).toContain(key);
@@ -130,7 +129,9 @@ it("titles the central settings as the server registers them", () => {
       ].map((match) => match[1]),
     );
   expect(registered.length).toBeGreaterThan(0);
+  // The secret request tool is being removed; the server may still register its two settings.
+  const leaving = ["Block sessions when a stored key can't be read", "Secret request tool"];
   expect(CENTRAL_SETTING_ENTRIES.entries.map((entry) => entry.label).toSorted()).toEqual(
-    registered.toSorted(),
+    registered.filter((title) => !leaving.includes(title!)).toSorted(),
   );
 });
