@@ -256,6 +256,8 @@ async def refused_automation(
                 task = await _read(server_client, "scheduled-tasks", task_id)
         except _NotFound:
             return None
+        if task and _only_pauses_or_renames(args, task):
+            return None
         harness = await _agent_harness(server_client, args.get("agent_id") or task.get("agent_id"))
         # An agent whose connection cannot be told here needs all of them.
         if harness is not None and not takes_no_connection(harness):
@@ -278,6 +280,16 @@ async def refused_automation(
             "project requires a model connection. Try again."
         )
     return None
+
+
+def _only_pauses_or_renames(args: Mapping[str, Any], task: Mapping[str, Any]) -> bool:
+    """Whether an update gives *task* no work; a reviewed one repeats its prompt and mode."""
+    repeated = args.keys() - {"scheduled_task_id", "name", "state"}
+    return (
+        args.get("state", "paused") == "paused"
+        and repeated <= {"prompt", "permission_mode"}
+        and all(key in task and args[key] == task[key] for key in repeated)
+    )
 
 
 def _automation_arguments(tool_name: str, arguments: str, guarded: bool) -> dict[str, Any] | None:
