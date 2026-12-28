@@ -2,8 +2,12 @@
 
 from functools import wraps
 from typing import Any
+from weakref import WeakValueDictionary
 
 from omnigent._fork.patches import Patch, register
+
+# By root: a second message waits for the runner that the first one starts.
+_replacing: WeakValueDictionary[str, Any] = WeakValueDictionary()
 
 
 async def _retire_runner(module: Any, conv: Any, app_state: Any, conversation_store: Any) -> bool:
@@ -73,7 +77,7 @@ def _rotate_before_dispatch(original: Any, module: Any) -> Any:
 async def _rotate_root(
     module: Any, conv: Any, app_state: Any, conversation_store: Any, runner_router: Any
 ) -> None:
-    """Move the sub-agent *conv* to a new runner of its root when theirs is superseded.
+    """Start a new runner for the root of the sub-agent *conv* when theirs is superseded.
 
     The mark is on the root, whose own next message would replace the runner.
     """
@@ -92,20 +96,16 @@ async def _rotate_root(
     if not await _retire_runner(module, root, app_state, conversation_store):
         return
     root = await asyncio.to_thread(conversation_store.get_conversation, root.id)
-    await module.ensure_runner_connected(
+    client, _root = await module.ensure_runner_connected(
         session_id=root.id,
         conv=root,
         app_state=app_state,
         conversation_store=conversation_store,
         runner_router=runner_router,
     )
-    await module._heal_subagent_runner_binding_via_parent(
-        conv, runner_router, getattr(app_state, "tunnel_registry", None), conversation_store
-    )
-    # The caller sends the message with the row it has.
-    conv.runner_id = (
-        await asyncio.to_thread(conversation_store.get_conversation, conv.id)
-    ).runner_id
+    if client is not None:
+        # The caller moves it to the root's runner, also while the old one still answers.
+        conv.runner_id = None
 
 
 def _rotate_for_sub_agent(original: Any, module: Any) -> Any:
@@ -115,6 +115,10 @@ def _rotate_for_sub_agent(original: Any, module: Any) -> Any:
     async def evaluate(
         request, session_id, conv, body, conversation_store, agent_store, runner_router, **kwargs
     ):
+        import asyncio
+
+        from omnigent.harness_plugins import is_parent_owned_subagent_labels
+
         verdict = await original(
             request,
             session_id,
@@ -125,11 +129,18 @@ def _rotate_for_sub_agent(original: Any, module: Any) -> Any:
             runner_router,
             **kwargs,
         )
-        if verdict is None and request is not None and conv.kind == "sub_agent":
+        if (
+            verdict is None
+            and request is not None
+            and conv.kind == "sub_agent"
+            # A part of its parent's own process, such as a Codex thread, would end with it.
+            and not is_parent_owned_subagent_labels(conv.labels)
+        ):
             try:
-                await _rotate_root(
-                    module, conv, request.app.state, conversation_store, runner_router
-                )
+                async with _replacing.setdefault(conv.root_conversation_id, asyncio.Lock()):
+                    await _rotate_root(
+                        module, conv, request.app.state, conversation_store, runner_router
+                    )
             except Exception:
                 # The caller would call it a refusal by a policy. Without a runner it says so.
                 module._logger.warning(

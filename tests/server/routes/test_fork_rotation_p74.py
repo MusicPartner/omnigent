@@ -1,5 +1,7 @@
 """Managed connection key changes at the runner boundary."""
 
+import asyncio
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -163,23 +165,29 @@ async def test_a_runner_is_kept_while_a_sub_agent_in_it_works(
     assert ended_runners == [root]
 
 
-@pytest.mark.parametrize("has_host", [False, True])
+@pytest.mark.parametrize("kind", ["own host", "no host", "codex", "side chat"])
 @pytest.mark.parametrize("root_status", ["idle", "running"])
 async def test_a_message_to_a_sub_agent_does_not_use_the_roots_old_key(
     app_and_service: tuple[FastAPI, ManagedConnections],  # noqa: F811
     ended_runners: list[str],  # noqa: F811
     db_uri: str,
     monkeypatch: pytest.MonkeyPatch,
-    has_host: bool,
+    kind: str,
     root_status: str,
 ) -> None:
-    """The sub-agent works in its root's runner, and the root has had no turn since."""
+    """The sub-agent works in its root's runner, and the root has had no turn since.
+
+    A Codex sub-agent or side chat is a thread of the root's own Codex, which would end.
+    """
     from omnigent._fork import patches, rotation  # noqa: F401
+    from omnigent.harnesses.codex_native.side_chat import SIDE_CHAT_DISPLAY_NAME
     from omnigent.server.connection_session_sweep import STALE_RUNNER_LABEL
     from omnigent.server.routes import sessions as sessions_facade
     from omnigent.server.routes._sessions import orchestration
     from omnigent.server.routes._sessions.common import _session_status_cache
+    from omnigent.server.routes._sessions.helpers import _codex_subagent_labels_from_body
     from omnigent.server.routes.sessions import routes_events
+    from omnigent.server.schemas import SessionEventInput
 
     app, service = app_and_service
     store = service.session_store
@@ -199,8 +207,14 @@ async def test_a_message_to_a_sub_agent_does_not_use_the_roots_old_key(
         kind="sub_agent",
         parent_conversation_id=root,
         runner_id="runner-1",
-        **({"host_id": HOST, "workspace": "/work"} if has_host else {}),
+        **({"host_id": HOST, "workspace": "/work"} if kind == "own host" else {}),
     ).id
+    in_the_roots_codex = kind in ("codex", "side chat")
+    if in_the_roots_codex:
+        nickname = SIDE_CHAT_DISPLAY_NAME if kind == "side chat" else "Ada"
+        start = {"thread_id": "thread", "agent_nickname": nickname}
+        event = SessionEventInput(type="external_codex_subagent_start", data=start)
+        store.set_labels(child, _codex_subagent_labels_from_body("thread", event))
     store.set_labels(root, {STALE_RUNNER_LABEL: "runner-1"})
     store.set_session_live_status(root, root_status)
     store.set_session_live_status(child, "idle")
@@ -226,6 +240,7 @@ async def test_a_message_to_a_sub_agent_does_not_use_the_roots_old_key(
         return client((conversation or store.get_conversation(session_id)).runner_id)
 
     async def launch(conv: Any, *_args: object, **_options: object) -> Any:
+        await asyncio.sleep(0.5)  # The second message arrives in this time.
         store.set_runner_id(conv.id, "runner-2")
         return SimpleNamespace(
             runner_id="runner-2", error=None, error_code=None, acknowledged=True
@@ -246,15 +261,16 @@ async def test_a_message_to_a_sub_agent_does_not_use_the_roots_old_key(
         "data": {"role": "user", "content": [{"type": "input_text", "text": "hello"}]},
     }
     async with _as(app, "root") as http:
-        answer = await http.post(f"/v1/sessions/{child}/events", json=message)
+        post = partial(http.post, f"/v1/sessions/{child}/events", json=message)
+        answers = await asyncio.gather(post(), post())
 
-    assert answer.status_code == 202, answer.text
-    rotated = root_status == "idle"
+    assert [answer.status_code for answer in answers] == [202, 202], answers[1].text
+    rotated = root_status == "idle" and not in_the_roots_codex
     runner = "runner-2" if rotated else "runner-1"
-    assert received == [(runner, child)]
+    assert received == [(runner, root if in_the_roots_codex else child)] * 2
     assert ended_runners == ([root] if rotated else [])
     assert {store.get_conversation(each).runner_id for each in (root, child)} == {runner}
-    # A busy root keeps the mark for the next message.
+    # A root that keeps its runner keeps the mark for its next message.
     assert (STALE_RUNNER_LABEL in store.get_conversation(root).labels) is not rotated
 
 
