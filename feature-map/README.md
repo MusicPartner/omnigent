@@ -258,8 +258,7 @@ map an area, remove it here in the same change.
 - Onboarding and host import review: `tests/e2e_ui/onboarding/` (the import
   review modal's link to Harnesses and provider profile selection/clone flows are mapped)
 - Visual snapshots: `tests/e2e_ui/visual/`
-- Windows psmux terminal evidence (manual, gated by `OMNIGENT_WINDOWS_EVIDENCE=1`):
-  `tests/e2e_ui/windows/`
+- Windows terminal evidence: `tests/e2e_ui/windows/`
 
 **CLI commands:**
 
@@ -274,18 +273,7 @@ map an area, remove it here in the same change.
 - Bundled agents and the Copilot harness: `omnigent polly`, `omnigent debby`,
   `omnigent copilot`
 - Installing reusable agents: `omnigent agent`
-- Project connections (Windows fork): set in the project's settings, behind the
-  `project_connections` release flag (default off; `OMNIGENT_FEATURES=project_connections`).
-  The server config key `project_required: true` applies only while it is on. Off, the
-  connection routes answer 404 and sessions launch as upstream.
-- Windows fork host features behind runner release flags, default off:
-  `runner_pool` (a pool of pre-started runner processes on a Windows host) and
-  `acp_policy_all_tools` (every Copilot CLI tool call reaches TOOL_CALL policies).
-  Set `runner_pool` in the host's `OMNIGENT_FEATURES`. `acp_policy_all_tools` is decided by
-  the server: the flag on the server plus `acp_policy.all_tools: true` in its config,
-  sent to runners at launch (Admin settings > General shows it). With the key unset, the
-  server flag off, or an older server, the host's own flag stays in charge. `runner_pool` is
-  not in `/v1/info`; `acp_policy_all_tools` is, for the Admin settings section.
+- Windows host checks and release flags: `omnigent prerequisites`, `omnigent features`
 - Integrations, extensions, and remote sandboxes: `omnigent integration`,
   `omnigent extensions`, `omnigent sandbox`
 
