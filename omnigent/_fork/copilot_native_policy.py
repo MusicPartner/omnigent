@@ -214,13 +214,13 @@ def _relay_answers(relay: Any) -> bool:
     """Send one hook request as Copilot does; without a tool's name the answer is a denial."""
     import httpx
 
-    from omnigent._fork.copilot_native_hooks import hook_headers, hook_url
+    from omnigent._fork.copilot_native_hooks import START_CHECK, hook_headers, hook_url
 
     try:
         response = httpx.post(
             hook_url(relay, "preToolUse"),
             headers=hook_headers(relay),
-            json={},
+            json=START_CHECK,
             timeout=_PROBE_TIMEOUT_S,
             trust_env=False,
         )

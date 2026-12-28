@@ -432,6 +432,17 @@ def test_a_call_without_a_verdict_is_denied(
     assert reason in output["permissionDecisionReason"]
 
 
+@pytest.mark.parametrize(("payload", "warns"), [(hooks.START_CHECK, False), (b"{not json", True)])
+def test_the_check_at_a_start_is_denied_without_a_warning(
+    plugin: dict[str, dict[str, Any]],
+    caplog: pytest.LogCaptureFixture,
+    payload: object,
+    warns: bool,
+) -> None:
+    assert _hook(plugin, "preToolUse", payload)["permissionDecision"] == "deny"
+    assert ("has no verdict" in caplog.text) is warns
+
+
 def test_a_short_outage_of_the_server_is_waited_out(
     server: _Server, plugin: dict[str, dict[str, Any]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
