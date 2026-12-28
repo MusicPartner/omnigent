@@ -82,8 +82,30 @@ def test_patched_executors_inline_the_text_the_decoder_returns(uri: str) -> None
     block = {"type": "input_file", "filename": "a.txt", "file_data": uri}
     before = dict(block)
     items = codex_executor._to_codex_input_items([{"type": "input_text", "text": "q"}, block])
-    assert items == [{"type": "text", "text": text} for text in ("q", expected) if text]
+    unread = "[Attachment a.txt could not be loaded]" if uri.partition(",")[2] else ""
+    assert items == [{"type": "text", "text": text} for text in ("q", expected or unread) if text]
     assert block == before
+
+
+@pytest.mark.parametrize("new_thread", [True, False])
+@pytest.mark.parametrize(
+    ("name", "kind", "shown"),
+    [
+        ("data.json", "json", SWEDISH),
+        ("app.js", "javascript", SWEDISH),
+        ("report.pdf", "pdf", "[Attachment report.pdf could not be loaded]"),
+    ],
+)
+def test_no_attachment_disappears_on_its_way_to_codex(
+    name: str, kind: str, shown: str, new_thread: bool
+) -> None:
+    uri = _uri(SWEDISH.encode(), f"data:application/{kind};base64")
+    file = {"type": "input_file", "filename": name, "file_data": uri}
+    messages = [{"role": "user", "content": "hi"}, {"role": "user", "content": [file]}]
+    prompt = codex_executor._prompt_for_turn(
+        messages, is_new_thread=new_thread, after_interrupt=False, inline_images_only=False
+    )
+    assert {"type": "text", "text": shown} in codex_executor._to_codex_input_items(prompt)
 
 
 @pytest.mark.parametrize("value", ["plain å", "", None, 123])

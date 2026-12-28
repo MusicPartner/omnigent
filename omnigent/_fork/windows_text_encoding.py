@@ -91,18 +91,23 @@ def _inline_text_file_data(original: Any, module: Any) -> Any:
 
 
 def _to_codex_input_items(original: Any, module: Any) -> Any:
-    from omnigent.windows_text import utf8_text_data_uri
+    from omnigent.windows_text import labelled_as_text, utf8_text_data_uri
+
+    def items_of(block: dict[str, Any]) -> list[dict[str, Any]]:
+        if block.get("type") != "input_file" or "file_data" not in block:
+            return original([block])
+        data = utf8_text_data_uri(labelled_as_text(block["file_data"]))
+        items = original([{**block, "file_data": data}])
+        if not items and block.get("filename") and str(data).partition(",")[2]:
+            from omnigent.inner.native_attachments import unresolved_attachment_marker
+
+            # Codex takes only text and images: the model must know that a file is missing.
+            items = [{"type": "text", "text": unresolved_attachment_marker(block)}]
+        return items
 
     @functools.wraps(original)
     def to_codex_input_items(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        return original(
-            [
-                {**block, "file_data": utf8_text_data_uri(block["file_data"])}
-                if block.get("type") == "input_file" and "file_data" in block
-                else block
-                for block in blocks
-            ]
-        )
+        return [item for block in blocks for item in items_of(block)]
 
     return to_codex_input_items
 
@@ -257,7 +262,8 @@ register(
         "_to_codex_input_items",
         _to_codex_input_items,
         "adac22bdf06c6235",
-        "read cp1252, UTF-16 and BOM-prefixed text attachments without U+FFFD",
+        "read cp1252, UTF-16 and BOM-prefixed text attachments without U+FFFD, JSON and "
+        "JavaScript ones as text, and name a file that Codex cannot take",
     )
 )
 register(
