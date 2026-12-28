@@ -18,6 +18,7 @@ from omnigent._fork.patches import Patch, register
 _AGENT = frozenset(
     {
         "ask_user",
+        "ask_user_question",  # Omnigent's own, for an ACP agent
         "exit_plan_mode",
         "fetch_copilot_cli_documentation",
         "list_agents",

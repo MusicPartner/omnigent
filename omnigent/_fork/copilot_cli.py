@@ -97,6 +97,13 @@ def _modes(wrapper: str) -> Any:
     return apply
 
 
+def _rpc(original: Any, module: Any) -> Any:
+    from omnigent._fork.copilot_inventory import session_mcp_servers
+    from omnigent.inner import copilot_cli_modes, copilot_own_tools
+
+    return copilot_own_tools.wrap_rpc(copilot_cli_modes.wrap_rpc(original), session_mcp_servers)
+
+
 def _turn_began(executor: Any) -> Callable[[], bool] | None:
     """A look at whether the recording of *executor*'s CLI shows a turn from now on."""
     from omnigent._fork import copilot_native_hook_watch as hook_watch
@@ -149,9 +156,9 @@ for _attr, _factory, _fingerprint, _why in (
     ),
     (
         "AcpExecutor._rpc",
-        _modes("wrap_rpc"),
+        _rpc,
         "4924dcf44392ede3",
-        "select Copilot ACP permission mode",
+        "select Copilot ACP permission mode, and see which MCP servers the session gets",
     ),
     (
         "AcpExecutor._respond_to_agent_request",

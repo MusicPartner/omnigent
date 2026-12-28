@@ -100,6 +100,7 @@ class AssistedGate(CodexPolicyGate):
             }
 
     async def _decide(self, payload: object) -> dict[str, object] | None:
+        from omnigent.inner.copilot_own_tools import own_tool
         from omnigent.inner.copilot_tool_hook import hook_policy_input
 
         denied: dict[str, object] = {
@@ -110,7 +111,11 @@ class AssistedGate(CodexPolicyGate):
             return denied
         if await lost_hook(self._owner):
             return denied
-        name, arguments = hook_policy_input(payload["toolName"], payload.get("toolArgs"))
+        tool = payload["toolName"]
+        name, arguments = hook_policy_input(tool, payload.get("toolArgs"))
+        # A sub-agent's file can bring a server with our name, so there the full name is judged.
+        own = None if "agentId" in payload else await own_tool(self._owner, tool)
+        name = own or name
         try:
             evaluator = getattr(self._owner, "_policy_evaluator", None)
             if evaluator is None:
@@ -120,6 +125,8 @@ class AssistedGate(CodexPolicyGate):
             return denied
         action = getattr(verdict, "action", None)
         if action == "POLICY_ACTION_ASK":
+            if own:
+                return None  # The server asks before it runs the tool, so one card is enough.
             # A person decides when one is attached; with no reviewer the ask is denied.
             if await _review(getattr(self._owner, "_elicitation_handler", None), name, arguments):
                 return None

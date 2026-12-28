@@ -2,28 +2,22 @@
 
 from __future__ import annotations
 
-import contextvars
 import functools
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from omnigent.inner.acp_assisted import reject_once
 from omnigent.inner.tool_event_wrappers import POLICY_REFUSAL
+from omnigent.inner.unwatched_answer import UNANSWERED, unwatched_answer
 
 if TYPE_CHECKING:
     from omnigent.inner.acp_executor import AcpExecutor
     from omnigent.server.schemas import ElicitationResult
 
-# The reason an unwatched session refused the card this task asked for.
-_UNANSWERED: contextvars.ContextVar[str | None] = contextvars.ContextVar(
-    "acp_unattended_answer", default=None
-)
-
 
 def note_elicitation_answer(result: ElicitationResult) -> None:
     """Record why the server answered this task's card itself, or that a person did."""
-    reason = (result.content or {}).get("unattended_rejection")
-    _UNANSWERED.set(reason if result.action == "cancel" and isinstance(reason, str) else None)
+    UNANSWERED.set(unwatched_answer(result))
 
 
 def wrap_permission_outcome(
@@ -33,9 +27,9 @@ def wrap_permission_outcome(
 
     @functools.wraps(original)
     def permission_outcome(params: dict, *, allow: bool, option_id: str | None = None) -> dict:
-        refusal, unanswered = POLICY_REFUSAL.get(), _UNANSWERED.get()
+        refusal, unanswered = POLICY_REFUSAL.get(), UNANSWERED.get()
         POLICY_REFUSAL.set(None)
-        _UNANSWERED.set(None)
+        UNANSWERED.set(None)
         reason = None if allow else unanswered
         if refusal and refusal.reason and refusal.data == {"unattended_rejection": True}:
             reason = refusal.reason

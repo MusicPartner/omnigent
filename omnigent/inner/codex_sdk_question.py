@@ -16,6 +16,7 @@ from collections.abc import Callable
 from typing import Any
 
 from omnigent.inner.codex_sdk_policy_hook import _OWNER_ATTR
+from omnigent.inner.unwatched_answer import UnwatchedAnswer
 
 logger = logging.getLogger(__name__)
 
@@ -93,7 +94,12 @@ async def answer_user_input(session: Any, message: dict[str, Any]) -> None:
     tool_input = build_question_input(params)
     if handler is not None and tool_input["questions"]:
         try:
-            result = build_user_input_result(params, await handler(tool_input))
+            outcome = await handler(tool_input)
+            if isinstance(outcome, UnwatchedAnswer):
+                # Codex takes nothing but answers, so the model reads the reason as one.
+                ids = [entry.get("id") for entry in params["questions"] if isinstance(entry, dict)]
+                outcome = {"answers": {key: str(outcome) for key in ids if isinstance(key, str)}}
+            result = build_user_input_result(params, outcome)
         except asyncio.CancelledError:
             raise
         except Exception:

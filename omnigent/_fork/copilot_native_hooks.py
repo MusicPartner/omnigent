@@ -44,6 +44,7 @@ from omnigent.inner.copilot_hook_switch import (
     hook_switch_reason,
     repository_hooks_may_answer,
 )
+from omnigent.inner.copilot_own_tools import OWN_PREFIX, own_tool_name
 from omnigent.inner.copilot_tool_hook import NEVER_ASKED, REPOSITORY_ASK, hook_policy_input
 from omnigent.native import native_policy_hook
 from omnigent.util.json_serialization import json_value_transport_safe
@@ -67,7 +68,6 @@ _TOOL_EVENTS = {
 EVENTS = (*_TOOL_EVENTS, _PERMISSION, _PROMPT)
 # Sent at each start to see that the hooks answer; a call without a tool is denied.
 START_CHECK = {"toolName": ""}
-_OWN_PREFIX = f"{bridge._MCP_SERVER_NAME}-"
 _ALLOW = {"behavior": "allow"}
 # How long a checked call may take to its next step: Copilot's question, or our own tool.
 _REMEMBER_S = 15.0
@@ -340,22 +340,21 @@ class CopilotHooks:
             raise _NoVerdictError("GitHub Copilot sent a call that could not be read")
         arguments = _arguments(payload.get("toolArgs"))
         # A sub-agent's file can bring a server with our name, so there the full name is judged.
-        own = tool.removeprefix(_OWN_PREFIX)
-        is_own = (
-            own != tool and own in self.relay._advertised_tool_names and "agentId" not in payload
-        )
-        if event != "PreToolUse" and is_own:
+        own = None
+        if "agentId" not in payload:
+            own = own_tool_name(tool, self.relay._advertised_tool_names)
+        if event != "PreToolUse" and own:
             ran = (own, call_digest(own, arguments))
             if self._ran.take(lambda *call: call == ran):
                 return {}
-        policy_input = (own, arguments) if is_own else hook_policy_input(tool, arguments)
+        policy_input = (own, arguments) if own else hook_policy_input(tool, arguments)
         verdict = self._verdict(event, *policy_input, payload, wait)
         answer = _copilot_shape(
             native_policy_hook.evaluation_response_to_hook_output(event, verdict)
         )
         if answer or event != "PreToolUse":
             return answer
-        if not is_own and verdict.get("data") is not None:
+        if not own and verdict.get("data") is not None:
             return _deny(
                 "A policy changed this call, but GitHub Copilot can only run it unchanged, so it "
                 "did not run. Change the call to what the policy allows."
@@ -374,15 +373,15 @@ class CopilotHooks:
             raise _NoVerdictError("GitHub Copilot did not say in which folder the call runs")
         if path := hook_switch_file(Path(cwd)):
             return _deny(f"{hook_switch_reason(path)}, then send your message again.")
-        if is_own or verdict.get("approved") is True:
+        if own or verdict.get("approved") is True:
             self._approved.add(tool, arguments)
         # Only the server can put a policy's changed arguments in place of the original ones.
-        if is_own and own not in _CHECKED_AGAIN and verdict.get("data") is None:
+        if own and own not in _CHECKED_AGAIN and verdict.get("data") is None:
             self._checked.add(own, arguments)
         if is_plan:
             self._leftovers.accept_plan(self._events_file(payload), str(payload.get("toolCallId")))
             return {"modifiedArgs": interactive_plan(arguments)}
-        if not is_own:
+        if not own:
             # A tool that only reads asks for a path outside the workspace without another hook.
             self._leftovers.expect(self._events_file(payload))
             if (
@@ -459,7 +458,7 @@ class CopilotHooks:
             return dict(_ALLOW)
         if self._left_to_copilot(payload):
             return {}
-        own = self._checked.take(lambda name, args: same_call(_OWN_PREFIX + name, args, payload))
+        own = self._checked.take(lambda name, args: same_call(OWN_PREFIX + name, args, payload))
         self._on_a_card.append(payload)
         try:
             answer = copilot_decision(self._ask("/hooks/permission-request", body, wait))

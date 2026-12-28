@@ -69,6 +69,7 @@ from omnigent.inner.copilot_hook_switch import (
     hook_switch_reason,
     repository_hooks_may_answer,
 )
+from omnigent.inner.copilot_own_tools import note_spawn_env, own_tool
 from omnigent.inner.datamodel import OSEnvSpec
 from omnigent.inner.executor import (
     ExecutorError,
@@ -293,6 +294,7 @@ def spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
                 del env[name]
             env.update(added)
             _keep_loopback_direct(env)
+        note_spawn_env(executor, env)
     return env_replacement(before, env)
 
 
@@ -503,6 +505,15 @@ def wrap_decide_permission(
             return await decide_permission(self, params, read(self, params))
         request = plain["toolCall"]
         event = _copilot_call(self, plain, titled_by_hook=True)
+        # The request does not say whether a sub-agent asks, whose file can bring a server with
+        # our name. So our own tool gets its bare name only where a person decides after policies.
+        if (
+            event is not None
+            and event.vendor_name == request.get("title")
+            and event.permission_mode != "bypassPermissions"
+            and (own := await own_tool(self, event.vendor_name))
+        ):
+            return await decide_permission(self, plain, replace(event, vendor_name=own))
         if (
             event is None
             or request.get("kind") not in _READ_ONLY_KINDS

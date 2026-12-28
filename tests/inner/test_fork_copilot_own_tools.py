@@ -1,0 +1,244 @@
+"""Policies see Omnigent's own tools by their bare name when Copilot runs over ACP.
+
+Covers ``omnigent.inner.copilot_own_tools`` and its use by the gate and by a permission request.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import AsyncMock
+
+import pytest
+
+from omnigent._fork import copilot_inventory, patches
+from omnigent.inner import acp_copilot_policy_hook as acp_hook
+from omnigent.inner import copilot_own_tools
+from omnigent.inner.acp_assisted import AssistedGate
+from omnigent.inner.acp_executor import AcpAgentConfig, AcpExecutor
+
+patches.install()
+
+_SHELL = "omnigent-sys_os_shell"
+_ARGS = {"command": "git push"}
+
+
+class _Copilot:
+    """An ACP session of the Copilot CLI whose server listing and policy are fakes."""
+
+    def __init__(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        folder: Path,
+        *,
+        servers: object = (),
+        command: str = "copilot --acp",
+        mode: str = "allow-all",
+        action: str = "ALLOW",
+    ) -> None:
+        self.listed: list[tuple[tuple[str, ...], dict[str, str]]] = []
+        self.seen: list[tuple[str, dict[str, Any]]] = []
+        self.servers = servers
+        self.action = f"POLICY_ACTION_{action}"
+        self.executor = ex = AcpExecutor(
+            AcpAgentConfig(command=command, permission_mode=mode), cwd=str(folder)
+        )
+        ex._policy_evaluator = self._evaluate
+        ex._elicitation_handler = self.card = AsyncMock(return_value=True)
+        ex._mcp._relay = SimpleNamespace(
+            _advertised_tool_names=frozenset({"sys_os_shell", "view", "ask_user_question"})
+        )
+        monkeypatch.setattr(copilot_inventory, "_run_listing", self._list)
+
+    def _list(self, _executable: str, *args: str, env: dict[str, str]) -> object:
+        self.listed.append((args, env))
+        if isinstance(self.servers, Exception):
+            raise self.servers
+        if not isinstance(self.servers, tuple):
+            return self.servers
+        return {"mcpServers": {name: {"source": "user"} for name in self.servers}}
+
+    async def _evaluate(self, _phase: str, data: dict[str, Any]) -> SimpleNamespace:
+        self.seen.append((data["name"], data["arguments"]))
+        return SimpleNamespace(action=self.action, reason="why")
+
+    async def start(self) -> None:
+        """Open the ACP session, as the executor does once its own server runs."""
+        reply = AsyncMock(return_value={"error": {"message": "enough for this test"}})
+        rpc = copilot_own_tools.wrap_rpc(reply, copilot_inventory.session_mcp_servers)
+        await rpc(self.executor, "session/new", {})
+
+    async def hook(self, tool: str, **payload: object) -> dict[str, Any] | None:
+        call = {"toolName": tool, "toolArgs": json.dumps(_ARGS), **payload}
+        answer: Any = await AssistedGate(self.executor).decide(call)
+        return answer
+
+    async def request(self, title: str, kind: str = "other") -> bool:
+        call = {"toolCallId": "1", "kind": kind, "rawInput": _ARGS}
+        call["title"] = f"{title}: {acp_hook.HOOK_REASON}"
+        allowed, _option = await self.executor._decide_permission({"toolCall": call})
+        return allowed
+
+    @property
+    def names(self) -> list[str]:
+        return [name for name, _arguments in self.seen]
+
+
+@pytest.fixture
+def _plugin() -> Iterator[Any]:
+    with acp_hook._write_plugin() as folder:
+        yield SimpleNamespace(name=folder)
+
+
+async def test_the_gate_judges_our_tool_by_its_bare_name(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    copilot = _Copilot(monkeypatch, tmp_path, servers=("github", "omnigent-x"))
+    await copilot.start()
+
+    assert await copilot.hook(_SHELL) is None
+    assert await copilot.hook(_SHELL) is None
+
+    assert copilot.seen == [("sys_os_shell", _ARGS)] * 2
+    # One listing for the session, of the folder it runs in.
+    ((args, env),) = copilot.listed
+    assert args == ("-C", str(tmp_path), "mcp", "list")
+    assert env["COPILOT_AUTO_UPDATE"] == "false"
+
+
+@pytest.mark.parametrize(("action", "refused"), [("ALLOW", False), ("ASK", False), ("DENY", True)])
+async def test_the_gate_leaves_the_card_of_our_tool_to_the_server(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, action: str, refused: bool
+) -> None:
+    copilot = _Copilot(monkeypatch, tmp_path, action=action)
+    await copilot.start()
+
+    answer = await copilot.hook(_SHELL)
+
+    assert (answer is not None) is refused
+    copilot.card.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "servers",
+    [
+        ("omnigent",),
+        # Copilot replaces what a tool's name may not hold, in a way it does not document.
+        ("omni gent", "omnigent!"),
+        copilot_inventory.CopilotListingError("no answer"),
+        OSError("not started"),
+        {"unexpected": "shape"},
+        ["unexpected"],
+    ],
+    ids=["same-name", "same-once-cleaned", "failed", "not-started", "other-shape", "list"],
+)
+async def test_a_possible_namesake_keeps_the_full_name(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, servers: object
+) -> None:
+    copilot = _Copilot(monkeypatch, tmp_path, servers=servers, action="ASK")
+    await copilot.start()
+
+    assert await copilot.hook(_SHELL) is None
+
+    assert copilot.names == [_SHELL]
+    copilot.card.assert_awaited_once()
+
+
+@pytest.mark.parametrize("name", [".mcp.json", ".github/mcp.json"])
+@pytest.mark.parametrize(
+    ("text", "ours"),
+    [
+        ('{"mcpServers": {"omnigent": {"command": "x"}}}', False),
+        ('{"mcpServers": {"github": {"command": "x"}}}', True),
+        ("{", False),
+    ],
+    ids=["namesake", "another", "damaged"],
+)
+async def test_a_folder_that_copilot_does_not_trust_is_read_too(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, name: str, text: str, ours: bool
+) -> None:
+    """The listing leaves out the servers of such a folder."""
+    (tmp_path / ".git").mkdir()
+    path = tmp_path / name
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    below = tmp_path / "src"
+    below.mkdir()
+    copilot = _Copilot(monkeypatch, below)
+    await copilot.start()
+
+    await copilot.hook(_SHELL)
+
+    assert copilot.names == ["sys_os_shell" if ours else _SHELL]
+
+
+@pytest.mark.parametrize("option", ["--agent x", "--additional-mcp-config=@x", "--plugin-dir x"])
+async def test_a_server_that_only_the_command_brings_may_be_a_namesake(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, option: str
+) -> None:
+    copilot = _Copilot(monkeypatch, tmp_path, command=f"copilot --acp {option}")
+    await copilot.start()
+
+    await copilot.hook(_SHELL)
+
+    assert copilot.names == [_SHELL]
+
+
+async def test_other_calls_keep_the_full_name(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    copilot = _Copilot(monkeypatch, tmp_path)
+    await copilot.hook(_SHELL)  # before the session's servers are known
+    await copilot.start()
+
+    # The file of a sub-agent can bring its own server.
+    await copilot.hook(_SHELL, agentId="a1")
+    others = ["Omnigent-sys_os_shell", "omnigent-other", "omnigent-x-sys_os_shell", "sys-view"]
+    for tool in others:
+        await copilot.hook(tool)
+
+    assert copilot.names == [_SHELL, _SHELL, *others]
+
+
+@pytest.mark.parametrize("action", ["ALLOW", "ASK"])
+async def test_a_permission_request_names_our_tool_and_still_asks_a_person(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, _plugin: Any, action: str
+) -> None:
+    copilot = _Copilot(monkeypatch, tmp_path, mode="manual", action=action)
+    copilot.executor._omnigent_policy_plugin = _plugin  # type: ignore[attr-defined]
+    await copilot.start()
+
+    # The second has the name of a built-in tool that Copilot runs without a card.
+    for number, (title, own) in enumerate(((_SHELL, "sys_os_shell"), ("omnigent-view", "view"))):
+        assert await copilot.request(title, "read")
+        assert copilot.names[-1] == own
+        assert copilot.card.await_count == number + 1
+
+
+async def test_a_permission_request_without_a_card_keeps_the_full_name(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, _plugin: Any
+) -> None:
+    """It does not say whether a sub-agent asks, so there a person has to decide."""
+    copilot = _Copilot(monkeypatch, tmp_path, mode="bypassPermissions")
+    copilot.executor._omnigent_policy_plugin = _plugin  # type: ignore[attr-defined]
+    await copilot.start()
+
+    await copilot.request(_SHELL)
+
+    assert copilot.names == [_SHELL]
+
+
+async def test_without_our_own_server_nothing_is_listed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    copilot = _Copilot(monkeypatch, tmp_path)
+    copilot.executor._mcp._relay = None
+    await copilot.start()
+
+    await copilot.hook(_SHELL)
+
+    assert copilot.names == [_SHELL]
+    assert copilot.listed == []
