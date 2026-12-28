@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import io
 import json
+import traceback
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -266,6 +267,60 @@ def test_a_broken_configuration_is_named_without_its_values(said: str, shown: st
     reason = codex_config_errors({"result": {"data": [{"errors": errors}, {"errors": errors}]}})
 
     assert reason == f"Error parsing config.toml{shown}"
+
+
+@pytest.mark.parametrize(
+    ("method", "said", "shown"),
+    [
+        (
+            "thread/start",
+            "failed to load configuration: config.toml: TOML parse error at line 1, column 22\n"
+            '  |\n1 | MY_PAT = "s3cret\r\n  |                 ^\ninvalid basic string\n',
+            "failed to load configuration: config.toml: TOML parse error at line 1, column 22: "
+            "invalid basic string",
+        ),
+        (
+            "thread/start",
+            'failed to load configuration: config.toml:3:8: invalid type: string "s3cret", '
+            "expected a sequence",
+            "failed to load configuration: config.toml:3:8: invalid type: string, "
+            "expected a sequence",
+        ),
+        ("turn/start", "thread not found:\n  | x\n", "thread not found:\n  | x\n"),
+    ],
+    ids=["line", "value", "another request"],
+)
+async def test_a_refused_thread_names_a_broken_configuration_without_its_values(
+    method: str, said: str, shown: str
+) -> None:
+    """A session without network has no check that would read the configuration first."""
+    session = object.__new__(_CodexAppServerSession)
+    session._transport_error = None
+    session._next_id = 1
+    session._pending_requests = {}
+    refusal = {"code": -32600, "message": said}
+
+    async def answer(message: dict[str, object]) -> None:
+        session._pending_requests[message["id"]].set_result({"error": refusal})
+
+    session._send_message = answer
+
+    with pytest.raises(RuntimeError) as refused:
+        await session._request(method, {})
+
+    assert str(refused.value) == str({"code": -32600, "message": shown})
+    # A logged traceback shows the causes as well.
+    assert "s3cret" not in "".join(traceback.format_exception(refused.value))
+
+
+async def test_a_lost_codex_keeps_its_own_error_when_a_thread_starts() -> None:
+    session = object.__new__(_CodexAppServerSession)
+    session._transport_error = lost = RuntimeError("Codex closed")
+
+    with pytest.raises(RuntimeError) as refused:
+        await session._request("thread/start", {})
+
+    assert refused.value is lost
 
 
 @pytest.mark.parametrize(

@@ -29,6 +29,10 @@ def _start_unchecked(original: Any, module: Any) -> Any:
     return _leaf().wrap_start_unchecked(module, original)
 
 
+def _request(original: Any, module: Any) -> Any:
+    return _leaf().wrap_request(original)
+
+
 def _prepare_codex_worker(original: Any, module: Any) -> Any:
     return _leaf().wrap_prepare_codex_worker(original)
 
@@ -45,6 +49,12 @@ for _attr, _factory, _fp, _why in (
         _start_unchecked,
         "19e85a988457f47f",
         "run the PreToolUse policy gate and trust its hook",
+    ),
+    (
+        "_CodexAppServerSession._request",
+        _request,
+        "9f332ffe72078584",
+        "a refused thread does not repeat the configuration in the chat",
     ),
     (
         "prepare_codex_worker",
