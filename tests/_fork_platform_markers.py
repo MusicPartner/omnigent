@@ -52,6 +52,12 @@ _WINDOWS_CODEX_STOP = (
 
 MARKER_ENTRIES: tuple[MarkerEntry, ...] = (
     MarkerEntry(
+        "tests/tools/builtins/test_terminal_cwd_override_containment.py::"
+        "test_sandbox_decision_is_the_one_the_refusal_relies_on",
+        "posix_only",
+        "resolves a linux_bwrap sandbox, which is Linux only",
+    ),
+    MarkerEntry(
         "tests/runner/test_app_sessions_native_events_lifecycle.py::"
         "test_events_stop_session_on_codex_native_uses_turn_interrupt_without_marker",
         "posix_only",
