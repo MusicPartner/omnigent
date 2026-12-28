@@ -252,6 +252,85 @@ async def test_push_target(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, harn
         git("config", "--unset", key)
 
 
+async def test_claude_sdks_bash_hook_judges_each_push_in_its_own_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+    from functools import partial
+
+    import claude_agent_sdk as sdk
+
+    from omnigent.inner.claude_sdk_executor import ClaudeSDKExecutor
+
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "global"))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    allowed, blocked = tmp_path / "allowed", tmp_path / "blocked"
+    for folder, remote in ((allowed, _ALLOWED), (blocked, _BLOCKED)):
+        folder.mkdir()
+        for args in (("init", "-q"), ("remote", "add", "origin", remote)):
+            subprocess.run(["git", *args], cwd=folder, check=True)
+    together = asyncio.Barrier(2)
+
+    def session(**settings: list[str]) -> SimpleNamespace:
+        policy = github_policy(**settings)
+
+        async def judge(_self: object, _phase: str, data: dict[str, object]) -> object:
+            verdict = policy({"type": "tool_call", "data": data}) or {"result": "ALLOW"}
+            action = f"POLICY_ACTION_{verdict['result']}"
+            return SimpleNamespace(action=action, reason=verdict.get("reason", ""))
+
+        evaluator = partial(push_target._sdk(judge, None), None)
+
+        async def evaluate(phase: str, data: dict[str, object]) -> object:
+            # Both hooks have started before either call is judged.
+            await together.wait()
+            return await evaluator(phase, data)
+
+        executor = ClaudeSDKExecutor()
+        executor._policy_evaluator = evaluate
+        executor._elicitation_handler = AsyncMock(return_value=True)
+        options = sdk.ClaudeAgentOptions()
+        executor._install_bash_policy_hook(sdk, options)
+        [matcher] = options.hooks["PreToolUse"]
+        return SimpleNamespace(
+            hook=matcher.hooks[0], card=executor._elicitation_handler, evaluator=evaluator
+        )
+
+    command = {"command": "git push origin b"}
+
+    async def push(where: SimpleNamespace, folder: Path | None, arguments: object) -> str:
+        payload = {"tool_name": "Bash", "tool_input": arguments, "cwd": folder and str(folder)}
+        output = await where.hook(payload, "call", {})
+        # In the task of the call: nothing of it is left for the next one.
+        later = await where.evaluator("PHASE_TOOL_CALL", {"name": "Bash", "arguments": arguments})
+        assert later.action != "POLICY_ACTION_ALLOW"
+        return output.get("hookSpecificOutput", {}).get("permissionDecisionReason", "")
+
+    first, second = (session(write_repos=["example/allowed"]) for _ in range(2))
+    # Two calls of one session, then of two sessions, even with the same arguments object.
+    for one, other in ((first, first), (first, second)):
+        passed, refused = await asyncio.gather(
+            push(one, allowed, command), push(other, blocked, command)
+        )
+        assert passed == ""
+        assert "example/blocked" in refused
+    first.card.assert_not_awaited()
+    second.card.assert_not_awaited()
+
+    # A call without a folder gets a card, whatever folder the other call has.
+    passed, _ = await asyncio.gather(
+        push(first, allowed, dict(command)), push(second, None, dict(command))
+    )
+    assert passed == ""
+    first.card.assert_not_awaited()
+    second.card.assert_awaited_once()
+
+    unset = session()
+    refused = await asyncio.gather(push(unset, allowed, command), push(unset, blocked, command))
+    assert all(refused)
+    unset.card.assert_not_awaited()
+
+
 def _repository(folder: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
     """Git in a new repository with one commit in *folder*, without the host's settings."""
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(folder / "global"))

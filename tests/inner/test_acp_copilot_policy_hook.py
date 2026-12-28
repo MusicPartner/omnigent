@@ -296,7 +296,7 @@ def test_a_sandbox_that_keeps_the_hook_from_the_gate_is_refused_at_launch(
     os_env = OSEnvSpec(sandbox=OSEnvSandboxSpec(type=kind, allow_network=network))
     ex = _opted_in_executor(monkeypatch, tmp_path, os_env=os_env)
     if refused:
-        with pytest.raises(hook.HookUnavailableError, match=r"sandbox\.allow_network to true"):
+        with pytest.raises(hook.HookUnavailableError, match="Allow the network"):
             ex._build_spawn_env()
         assert getattr(ex, hook._PLUGIN_ATTR) is None
     else:
@@ -361,7 +361,7 @@ def test_a_launch_that_cannot_have_the_hook_is_refused(
     # Other modes need the file too, so that setting is no way out.
     assert "acp_policy.all_tools" not in str(raised.value)
     ex._policy_evaluator = None
-    with pytest.raises(hook.HookUnavailableError, match="policy evaluator"):
+    with pytest.raises(hook.HookUnavailableError, match="policies can't be reached"):
         ex._build_spawn_env()
 
 

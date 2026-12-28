@@ -320,7 +320,8 @@ def _rely_on_hook(executor: Any, gated: bool) -> dict[str, str]:
     """
     if getattr(executor, "_policy_evaluator", None) is None:
         raise HookUnavailableError(
-            "Cannot launch Copilot ACP: acp_policy.all_tools requires a policy evaluator."
+            "Copilot ACP was not started: Omnigent's policies can't be reached. "
+            "Start the session again."
         )
     refusal = _switched_off(executor._cwd, gated)
     if refusal is not None:
@@ -330,8 +331,8 @@ def _rely_on_hook(executor: Any, gated: bool) -> dict[str, str]:
     if sandbox and sandbox.type != "none" and not sandbox.allow_network:
         raise HookUnavailableError(
             "Cannot launch Copilot ACP: its sandbox has no network, so it cannot call Omnigent's "
-            "policy hook, and its tool calls would skip the policies. Set "
-            "os_env.sandbox.allow_network to true for this agent."
+            "policy hook, and its tool calls would skip the policies. Allow the network in "
+            "the agent's sandbox."
         )
     # The gate leaves an allowed call undecided, so a repository's hook could approve it.
     asks = (

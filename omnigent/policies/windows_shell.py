@@ -35,6 +35,7 @@ from omnigent.policies.windows_shell_text import (
 from omnigent.policies.windows_shell_variables import (
     COMMAND_KEYWORDS,
     OTHER_WRITER,
+    RUNS_NOTHING,
     unknown_command,
     variable_arguments,
 )
@@ -1132,13 +1133,11 @@ def _add_variable_arguments(command: str, analysis: ShellAnalysis) -> None:
 
 def _behind_bash_keywords(tokens: list[str]) -> list[list[str]]:
     """Return the command behind ``do``, ``then`` ...; nothing for one like ``bash -n x``."""
-    from omnigent.policies.builtins import _shell
-
     start = 0
     while start < len(tokens) - 1 and tokens[start] in COMMAND_KEYWORDS:
         start += 2 if tokens[start : start + 2] == ["time", "-p"] else 1
     command = tokens[start:]  # nothing is behind a bare ``time -p``
-    runs = start and command and not _shell._RUNS_NOTHING.match(" ".join(command))
+    runs = start and command and not RUNS_NOTHING.match(" ".join(command))
     return [command] if runs else []
 
 

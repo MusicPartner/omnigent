@@ -31,7 +31,7 @@ from __future__ import annotations
 import logging
 from collections.abc import AsyncIterator, Mapping
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Literal, Protocol, cast
+from typing import TYPE_CHECKING, Protocol, cast
 
 from omnigent.spec.types import Phase, PolicyAction, StateUpdate
 
@@ -220,10 +220,6 @@ class EvaluationContext:
         label state via ``event["context"]["labels"]``. ``None`` means
         "not populated" (runner-local gate, test contexts) — policies
         must treat that the same as an empty mapping.
-    :param project: The project the session is filed in, e.g.
-        ``{"id": "…", "name": "Team A"}``. Surfaced as
-        ``event["context"]["project"]``; ``None`` when the session has no
-        project or the caller could not resolve it.
     :param llm_client: An :class:`~omnigent.policies.types.PolicyLLMClient`
         instance configured with the server-level LLM credentials.
         Available to function policy callables via
@@ -262,7 +258,6 @@ class EvaluationContext:
     model: str | None = None
     harness: str | None = None
     labels: dict[str, str] | None = None
-    project: dict[str, str] | None = None
     llm_client: PolicyLLMClient | None = None
     conversation_id: str | None = None
     conversation_title: str | None = None
@@ -344,7 +339,6 @@ class PolicyResult:
     data: object | None = None
     state_updates: list[StateUpdate] | None = None
     deciding_policy_workspace_id: int | None = None
-    ask_kind: Literal["policy", "unanalysable"] = "policy"
 
     @property
     def deciding_policy(self) -> str | None:

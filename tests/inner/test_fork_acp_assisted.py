@@ -61,7 +61,7 @@ async def test_assisted_forces_hook_before_review(
     monkeypatch.setenv("COPILOT_HOME", str(tmp_path))
     monkeypatch.setattr(hook, "opted_in", lambda _: False)
     ex = executor()
-    with pytest.raises(hook.HookUnavailableError, match="evaluator"):
+    with pytest.raises(hook.HookUnavailableError, match="policies can't be reached"):
         ex._build_spawn_env()
     evaluate = AsyncMock(return_value=SimpleNamespace(action="POLICY_ACTION_ALLOW"))
     ex._policy_evaluator = evaluate
@@ -567,7 +567,7 @@ async def test_a_slash_turn_that_changes_the_mode_stops_the_session(copilot) -> 
 async def test_residual_permission_never_grants_or_errors(once: bool, generic: bool) -> None:
     ex = AcpExecutor(AcpAgentConfig(command="example")) if generic else executor()
     ex._elicitation_handler = AsyncMock(return_value=True)
-    feedback = "Please rewrite the command in a checkable form."
+    feedback = "Write the command in a simpler form, so that it can be checked."
     ex._policy_evaluator = AsyncMock(
         return_value=SimpleNamespace(
             action="POLICY_ACTION_DENY", reason=feedback, data={"unattended_rejection": True}

@@ -110,7 +110,7 @@ def test_the_first_disposition_that_rejects_wins() -> None:
         def disposition(self, ask: Any) -> AskDisposition | None:
             return self.answer
 
-    result = SimpleNamespace(reason="r", ask_kind=None)
+    result = SimpleNamespace(reason="r")
     tool_events.register_ask_disposition(Provider("leaves", None))
     tool_events.register_ask_disposition(Provider("first", AskDisposition("no")))
     tool_events.register_ask_disposition(Provider("second", AskDisposition("never")))
@@ -124,14 +124,14 @@ def test_an_ask_without_a_tool_goes_by_its_phase() -> None:
         def disposition(self, ask: Any) -> AskDisposition | None:
             return AskDisposition(ask.tool)
 
-    result = SimpleNamespace(reason="r", ask_kind=None)
+    result = SimpleNamespace(reason="r")
     tool_events.register_ask_disposition(Provider())
     settled = ask_disposition(None, None, None, result, "llm_request")  # type: ignore[arg-type]
     assert settled == AskDisposition("llm_request")
 
 
 def test_an_ask_without_a_disposition_shows_its_card() -> None:
-    result = SimpleNamespace(reason="r", ask_kind=None)
+    result = SimpleNamespace(reason="r")
     assert ask_disposition(None, None, "tool", result, "tool_call") is None  # type: ignore[arg-type]
 
 
