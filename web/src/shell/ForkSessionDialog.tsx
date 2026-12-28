@@ -59,6 +59,7 @@ import { useSessionAgent } from "@/hooks/useAgents";
 import { useSession } from "@/hooks/useSession";
 import type { NativeModelOption, Session } from "@/lib/types";
 import { useHosts, useHostModelOptions, type Host } from "@/hooks/useHosts";
+import { useForkProjectHarnessModels } from "@/lib/pickerHarnessModels";
 import { cursorBaseModelId } from "@/lib/cursorModelIds";
 import {
   newSandboxModelOptions,
@@ -340,8 +341,9 @@ export function useForkRunConfig({
     catalogHarness,
     showModel && selectedHostId !== null && modelCatalog === undefined,
   );
-  const catalogOptions = modelCatalog?.options ?? hostCatalog.data;
-  const modelsLoading = modelCatalog?.loading ?? hostCatalog.isLoading;
+  const pinned = useForkProjectHarnessModels(targetAgent, sourceSession, targetHarness);
+  const catalogOptions = pinned.models ?? modelCatalog?.options ?? hostCatalog.data;
+  const modelsLoading = pinned.loading ?? modelCatalog?.loading ?? hostCatalog.isLoading;
   // Loaded, or failed once: retries keep the query pending but can't be waited on.
   const catalogSettled =
     !modelsLoading ||

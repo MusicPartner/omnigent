@@ -30,6 +30,8 @@ export interface ProjectConnectionDrafts {
   problems: Record<ConnectionFamily, string | null>;
   /** The first problem across the families, or `null`. */
   problem: string | null;
+  /** The managed connections picked now, in a project config's shape. */
+  drafted: object;
   /** Whether a draft differs from its stored binding. */
   edited: boolean;
   /** Writes every family whose draft differs from its stored binding. */
@@ -83,6 +85,13 @@ export function useProjectConnectionDrafts(
     drafts,
     setDraft: (family, patch) =>
       setDrafts((prev) => ({ ...prev, [family]: { ...prev[family], ...patch } })),
+    drafted: {
+      connections: Object.fromEntries(
+        CONNECTION_FAMILIES.filter((family) => drafts[family].choice === "managed").map(
+          (family) => [family, buildProjectConnectionBody(drafts[family])],
+        ),
+      ),
+    },
     edited: CONNECTION_FAMILIES.some(edited),
     problems,
     problem: CONNECTION_FAMILIES.map((family) => problems[family]).find(Boolean) ?? null,

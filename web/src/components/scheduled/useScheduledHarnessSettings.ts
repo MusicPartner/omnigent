@@ -5,6 +5,7 @@ import {
   writeModelCatalogCache,
 } from "@/lib/modelCatalogCache";
 import { useHostModelOptions, type Host } from "@/hooks/useHosts";
+import { useProjectHarnessModels } from "@/lib/pickerHarnessModels";
 import { useSandboxModelOptions, previewIsUnsupported } from "@/hooks/useSandboxModelOptions";
 import type { AvailableAgent } from "@/hooks/useAvailableAgents";
 import { useServerInfo } from "@/lib/CapabilitiesContext";
@@ -36,6 +37,7 @@ export function useScheduledHarnessSettings(
   sandbox: boolean,
   model: string,
   enabled: boolean,
+  projectId: string | null = null,
 ) {
   const info = useServerInfo();
   const harness = nativeCodingAgentForAvailableAgent(agent)?.harness ?? agent?.harness ?? null;
@@ -111,7 +113,9 @@ export function useScheduledHarnessSettings(
     : null;
   // Claude aliases cover older servers. Fusion rows require a separate editor;
   // saved concrete model IDs remain available in the field even without a catalog.
+  const pinned = useProjectHarnessModels(agent, enabled ? projectId : null);
   const models: readonly NativeModelOption[] =
+    pinned.models ??
     catalog?.filter((option) => !option.fusion) ??
     (harness === "claude-native" && !(sandbox && sandboxCatalogOffered)
       ? CLAUDE_NATIVE_MODELS.map((option) => ({ id: option.id, displayName: option.label }))
@@ -131,7 +135,7 @@ export function useScheduledHarnessSettings(
           approvalSkippingAccepted || !APPROVAL_SKIPPING_PERMISSION_MODES.has(option.value),
       )
     : [];
-  const loading = sandbox ? sandboxModels.isLoading : hostModels.isLoading;
+  const loading = pinned.loading ?? (sandbox ? sandboxModels.isLoading : hostModels.isLoading);
   const error = sandbox
     ? (sandboxModels.error ??
       (sandboxData?.status === "unavailable" ? sandboxData.error || "Models unavailable" : null))

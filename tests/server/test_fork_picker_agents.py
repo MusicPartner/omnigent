@@ -612,6 +612,32 @@ async def test_a_single_user_server_offers_the_agents_a_host_has(
     assert (await client.get(agent_url)).status_code == 200
 
 
+async def test_a_host_that_has_not_checked_its_harnesses_keeps_its_agents(
+    stores: SimpleNamespace, app: FastAPI, client: httpx.AsyncClient, db_uri: str
+) -> None:
+    app.state.suppressed_agent_names = _seed(stores)
+    hosts = app.state.host_store = HostStore(db_uri)
+    host_id = uuid.uuid4().hex
+    readiness: dict[str, bool | str] = {"acp:kept": True}
+    hosts.upsert_on_connect(host_id, "laptop", "local", configured_harnesses=readiness)
+    fork_picker_agents.seed_advertised_acp_agents(readiness, "local")
+
+    # It connects again: nothing is said until the startup check ends, or if that fails.
+    hosts.upsert_on_connect(host_id, "laptop", "local")
+
+    listed = (await client.get("/v1/agents?limit=100")).json()
+    assert "kept" in {agent["name"] for agent in listed["data"]}
+
+
+async def test_on_a_shared_server_such_a_host_keeps_only_its_owners_agents(
+    two_people: SimpleNamespace, auth_client: httpx.AsyncClient
+) -> None:
+    two_people.hosts.upsert_on_connect(two_people.host_ids[ALICE], "laptop", ALICE)
+
+    assert await _offered(auth_client, ALICE) == ({"my-tool"}, set())
+    assert await _offered(auth_client, BOB) == ({"bob-tool"}, set())
+
+
 @pytest.fixture()
 def client_with(
     two_people: SimpleNamespace,

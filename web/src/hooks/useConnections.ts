@@ -1,7 +1,7 @@
 // Query hooks for project connections and managed connections (the `project_connections`
 // release flag). The flag hook gates every surface; the rest are plain react-query hooks.
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerInfo } from "@/lib/CapabilitiesContext";
 import { isFeatureEnabled, isSingleUserMode } from "@/lib/capabilities";
 import {
@@ -38,13 +38,16 @@ export function useCanManageShared(): boolean {
 }
 
 /** The viewer's managed connections; `null` if none are offered, `undefined` while loading. */
-export function useManagedConnections(enabled = true) {
-  return useQuery<ManagedConnection[] | null>({
-    queryKey: MANAGED_CONNECTIONS_KEY,
-    queryFn: listManagedConnections,
-    enabled,
-    staleTime: 30_000,
-  });
+export function useManagedConnections(enabled = true, client?: QueryClient) {
+  return useQuery<ManagedConnection[] | null>(
+    {
+      queryKey: MANAGED_CONNECTIONS_KEY,
+      queryFn: listManagedConnections,
+      enabled,
+      staleTime: 30_000,
+    },
+    client,
+  );
 }
 
 export function useCreateManagedConnection() {
