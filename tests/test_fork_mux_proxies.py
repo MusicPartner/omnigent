@@ -40,7 +40,12 @@ async def _record_exec(monkeypatch: pytest.MonkeyPatch, library: Any, argv_head:
 
 def _record_run(monkeypatch: pytest.MonkeyPatch, library: Any, argv: list[str]) -> list[Any]:
     calls: list[Any] = []
-    monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: calls.append(args))
+
+    def record(*args: Any, **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+        calls.append(args)
+        return subprocess.CompletedProcess(args[0], 0)
+
+    monkeypatch.setattr(subprocess, "run", record)
     library.run(argv, check=False)
     return calls
 

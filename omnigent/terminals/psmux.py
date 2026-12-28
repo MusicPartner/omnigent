@@ -18,8 +18,9 @@ import sys
 import tempfile
 import time
 from asyncio import wait_for
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path, PureWindowsPath
+from typing import Any, TypeVar
 
 from omnigent._platform import IS_WINDOWS
 from omnigent.inner import terminal as terminal_module
@@ -33,13 +34,32 @@ from omnigent.inner.terminal import (
     terminal_pane_environment,
 )
 from omnigent.native import owner_claim
+from omnigent.native.mux import MUX_CONNECT_WAITS_S, mux_not_reached, psmux_on_path
 from omnigent.native.mux import _psmux_on_path_cached as _psmux_on_path_cached
-from omnigent.native.mux import psmux_on_path
 
 logger = logging.getLogger(__name__)
 
 
 _PSMUX_LAUNCH_TIMEOUT_S = 30.0
+
+# Every look at a pane costs a local port for two minutes, and new connections run into those.
+# At 1.0 s a repeating spinner can show the same picture twice and pass for idle.
+_PSMUX_WATCH_INTERVAL_S = 0.5
+
+_T = TypeVar("_T")
+
+
+async def _reaching_psmux(run: Callable[[], Awaitable[_T]]) -> _T:
+    """Await *run*, one psmux command, until it reached the server; see ``mux_not_reached``."""
+    for wait in MUX_CONNECT_WAITS_S:
+        try:
+            return await run()
+        except terminal_module._TmuxCommandError as exc:
+            # The error's own text also holds the command, with what a person typed.
+            if not mux_not_reached(exc.detail):
+                raise
+        await asyncio.sleep(wait)
+    return await run()
 
 
 def psmux_executable() -> str:
@@ -269,7 +289,38 @@ class PsmuxTerminalInstance(TerminalInstance):
         """Send a trailing ``;`` as typed: psmux keeps the backslash that tmux strips."""
         if args and args[0] == "send-keys" and args[-1].endswith("\\;"):
             args = (*args[:-1], args[-1][:-2] + ";")
-        await super()._tmux(*args)
+        command = super()._tmux
+        await _reaching_psmux(lambda: command(*args))
+
+    async def _tmux_output(self, *args: str) -> str:
+        command = super()._tmux_output
+        return await _reaching_psmux(lambda: command(*args))
+
+    def _next_watch_interval(
+        self,
+        interval: float,
+        base_interval: float,
+        *,
+        woken: bool,
+        hold_base_until: float,
+        now: float,
+        **quiet: Any,
+    ) -> float:
+        """Look at a pane that keeps changing twice a second.
+
+        After a message or a person's key the first looks stay fast.
+        """
+        following = super()._next_watch_interval(
+            interval,
+            base_interval,
+            woken=woken,
+            hold_base_until=hold_base_until,
+            now=now,
+            **quiet,
+        )
+        if woken or now < hold_base_until:
+            return following
+        return max(following, _PSMUX_WATCH_INTERVAL_S)
 
     def _remember_exit_status(self, fields: str) -> None:
         """Take a dead pane's status from the launch wrapper's record, never from psmux.
