@@ -39,13 +39,62 @@ _PUSH = re.compile(
     rf"[ \t]*(?:{_HARMLESS}{_THEN})*(?:{_POSIX_ASSIGNMENT}[ \t]+)*"
     r"(?P<push>git(?:\.exe)?[ \t]+push[ \t]+"
     r"(?:(?:-[uvqfn]+|--(?:set-upstream|force|force-with-lease|dry-run|tags|delete))[ \t]+)*"
-    r"(?P<alias>[a-zA-Z0-9_][a-zA-Z0-9_.-]*)(?:[ \t]+[a-zA-Z0-9_./:+-]+)*)"
+    r"(?P<alias>[a-zA-Z0-9_][a-zA-Z0-9_.-]*)(?P<refs>(?:[ \t]+[a-zA-Z0-9_./:+-]+)*))"
     rf"(?:{_TO_NOWHERE}|{_TO_LOG})*(?:{_THEN}{_HARMLESS})*[ \t]*",
     re.ASCII,
 )
 # Codex's shell tool has the same name on every system, so it is not taken for PowerShell.
 _POWERSHELL_TOOLS = frozenset({"PowerShell", "powershell", "pwsh"})
 _TARGET = "_host_git_push"
+# The values that Git reads as off.
+_OFF = frozenset({"", "false", "no", "off", "0"})
+
+
+def _push_settings(alias: str, cwd: str) -> dict[str, str]:
+    """The last value of each setting that decides what a push to *alias* sends."""
+    remote = alias.replace(".", r"\.")
+    names = (
+        rf"^(remote\.{remote}\.(url|push|mirror)"
+        r"|push\.(default|followtags|recursesubmodules))$"
+    )
+    listed = subprocess.run(
+        ["git", "config", "-z", "--get-regexp", names],
+        cwd=cwd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        timeout=3,
+        encoding="utf-8",
+    )
+    if listed.returncode != 1:  # 1: none is set
+        listed.check_returncode()
+    entries = (entry.partition("\n") for entry in listed.stdout.split("\0") if entry)
+    # A name without any value is on.
+    return {name.rpartition(".")[2]: value if has else "true" for name, has, value in entries}
+
+
+def _sends_what_it_names(alias: str, refs: list[str], cwd: str) -> bool:
+    """Whether a push of *refs* to *alias* sends these refs, to the remote only."""
+    settings = _push_settings(alias, cwd)
+    # Without an address there Git reads the remote from a file, which can name refs as well.
+    if not settings.get("url") or "push" in settings:
+        return False
+    if any(settings.get(name, "").lower() not in _OFF for name in ("mirror", "followtags")):
+        return False
+    # Submodules have remotes of their own.
+    if settings.get("recursesubmodules", "").lower() not in {*_OFF, "check"}:
+        return False
+    if not refs:
+        return settings.get("default") != "matching"
+    # The name of a local tag pushes that tag, and the policy would read it as a branch.
+    tags = {f"refs/tags/{name}" for ref in refs for name in ref.lstrip("+").split(":") if name}
+    found = subprocess.check_output(
+        ["git", "for-each-ref", "--format=%(refname)", *tags],
+        cwd=cwd,
+        stderr=subprocess.DEVNULL,
+        timeout=3,
+        encoding="utf-8",
+    )
+    return tags.isdisjoint(found.splitlines())
 
 
 def _resolve(data: dict[str, Any], cwd: str, match: re.Match[str]) -> dict[str, Any]:
@@ -59,18 +108,10 @@ def _resolve(data: dict[str, Any], cwd: str, match: re.Match[str]) -> dict[str, 
             timeout=3,
             encoding="utf-8",
         ).splitlines()
-        # These send other refs than the command names, or force them.
-        alias = match["alias"].replace(".", r"\.")
-        names = rf"^(remote\.{alias}\.(push|mirror)|push\.followtags)$"
-        changed = subprocess.run(
-            ["git", "config", "--name-only", "--get-regexp", names],
-            cwd=cwd,
-            capture_output=True,
-            timeout=3,
-        )
+        as_named = _sends_what_it_names(match["alias"], match["refs"].split(), cwd)
     except (OSError, subprocess.SubprocessError, UnicodeError):
         return data
-    if len(urls) != 1 or changed.returncode != 1:  # 1: none is set
+    if len(urls) != 1 or not as_named:
         return data
     # Do not send userinfo or query parameters from the remote to the policy server.
     repo = _repo_from_url(urls[0], allow_subpath=False)

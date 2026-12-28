@@ -1,12 +1,14 @@
 """Exercise both pre-tool paths against a real, changing Git config."""
 
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 
+from omnigent._fork import push_target
 from omnigent.native.native_policy_hook import hook_payload_to_evaluation_request
 from omnigent.policies.builtins.github import github_policy
 from omnigent.runtime.harnesses._executor_adapter import ExecutorAdapter
@@ -207,3 +209,107 @@ async def test_push_target(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, harn
         git("config", key, _BLOCKED)
         assert await check(push) == "ALLOW"
         git("config", "--unset", key)
+
+
+def _repository(folder: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
+    """Git in a new repository with one commit in *folder*, without the host's settings."""
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(folder / "global"))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+
+    def git(*args: str) -> None:
+        subprocess.run(["git", *args], cwd=folder, check=True)
+
+    git("init", "-q")
+    author = ("-c", "user.name=t", "-c", "user.email=t@example.com")
+    git(*author, "commit", "-q", "--allow-empty", "-m", "one")
+    return git
+
+
+def _is_resolved(command: str, cwd: Path) -> bool:
+    data = {"name": "Bash", "arguments": {"command": command}}
+    match = push_target._literal_push(data)
+    assert match
+    return push_target._TARGET in push_target._resolve(data, str(cwd), match)
+
+
+@pytest.mark.parametrize(
+    ("setting", "command", "resolved"),
+    [
+        (None, "git push origin", True),
+        (None, "git push origin b", True),
+        # Off, in each way that Git reads as off.
+        (("push.followTags", "false"), "git push origin b", True),
+        (("push.followTags", ""), "git push origin b", True),
+        (("remote.origin.mirror", ""), "git push origin", True),
+        (("remote.origin.mirror", "No"), "git push origin", True),
+        (("push.recurseSubmodules", "check"), "git push origin b", True),
+        (("push.recurseSubmodules", "no"), "git push origin b", True),
+        (("push.default", "current"), "git push origin", True),
+        # Which refs match counts only for a push that names none.
+        (("push.default", "matching"), "git push origin b", True),
+        (("push.default", "matching"), "git push -f origin", False),
+        (("push.followTags", "1"), "git push origin b", False),
+        (("remote.origin.mirror", "on"), "git push origin", False),
+        (("remote.origin.push", "+b:refs/heads/main"), "git push origin", False),
+        (("push.recurseSubmodules", "on-demand"), "git push origin b", False),
+        (("push.recurseSubmodules", "only"), "git push origin b", False),
+        # The setting of another remote.
+        (("remote.other.mirror", "true"), "git push origin", True),
+        # A local tag is pushed as a tag, and its name can be the remote's tag.
+        (None, "git push origin v1", False),
+        (None, "git push origin +v1", False),
+        (None, "git push origin b v1:v1", False),
+        (None, "git push origin b:v1", False),
+        (None, "git push origin -d v1", False),
+        (None, "git push origin refs/heads/v1", True),
+        # ``old`` is a tag's folder, not a tag.
+        (None, "git push origin old", True),
+        (None, "git push origin old/v0", False),
+    ],
+)
+def test_a_push_that_sends_something_else_than_it_names_is_not_resolved(
+    setting: tuple[str, str] | None,
+    command: str,
+    resolved: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    git = _repository(tmp_path, monkeypatch)
+    git("config", "remote.origin.url", _ALLOWED)
+    for tag in ("v1", "old/v0"):
+        git("tag", tag)
+    if setting:
+        git("config", *setting)
+
+    assert _is_resolved(command, tmp_path) is resolved
+
+
+def test_a_setting_without_a_value_is_on_and_the_last_value_counts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git = _repository(tmp_path, monkeypatch)
+    git("config", "remote.origin.url", _ALLOWED)
+    config = tmp_path / ".git" / "config"
+    with config.open("a", encoding="utf-8") as file:
+        file.write("[push]\n\tfollowTags\n")
+    assert not _is_resolved("git push origin b", tmp_path)
+
+    git("config", "--add", "push.followTags", "false")
+    assert _is_resolved("git push origin b", tmp_path)
+
+
+@pytest.mark.parametrize("folder", ["remotes", "branches"])
+def test_a_remote_outside_the_configuration_is_not_resolved(
+    folder: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Such a file can name the refs to push: a ``Push:`` line, or a branch after ``#``."""
+    git = _repository(tmp_path, monkeypatch)
+    file = tmp_path / ".git" / folder / "old"
+    file.parent.mkdir(exist_ok=True)
+    push = f"URL: {_ALLOWED}\nPush: refs/heads/b:refs/heads/main\n"
+    file.write_text(push if folder == "remotes" else f"{_ALLOWED}#main\n", encoding="utf-8")
+    assert not _is_resolved("git push old", tmp_path)
+
+    # Git reads the file only while the configuration has no address.
+    git("config", "remote.old.url", _ALLOWED)
+    assert _is_resolved("git push old", tmp_path)
