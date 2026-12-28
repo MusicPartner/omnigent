@@ -277,6 +277,7 @@ FEATURES: tuple[ForkFeature, ...] = (
             "omnigent/inner/tool_vocabularies.py",
             "omnigent/inner/unwatched_answer.py",
             "omnigent/runtime/tool_events.py",
+            "omnigent/server/fork_acp_policy_host_gate.py",
             "web/src/components/blocks/ApprovalCard.fork.test.tsx",
             "web/src/lib/forkPreviewCut.ts",
             "web/src/pages/ApprovePage.fork.test.tsx",
