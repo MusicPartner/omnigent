@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-import shutil
 from pathlib import Path
 
 from omnigent._platform import resolve_cli_binary
@@ -21,7 +20,7 @@ def package_of_shim(shim: Path, name: str) -> Path:
         return beside
     windows_name = re.escape(name.replace("/", "\\"))
     elsewhere = re.search(rf'"%(?:~dp0|dp0%)\\([^"%]*?\\{windows_name})\\', text)
-    return shim.parent / elsewhere[1] if elsewhere else beside
+    return shim.parent / elsewhere[1].replace("\\", "/") if elsewhere else beside
 
 
 def prefer_native_claude_exe(resolved: str) -> str:
@@ -48,22 +47,31 @@ def prefer_native_claude_exe(resolved: str) -> str:
 
 
 def claude_terminal_program(command: str) -> str:
-    """The program to start for *command*, never Claude's npm batch file.
+    """The program to start for *command*: never Claude's npm batch file or its bare name.
 
     Windows runs a batch file through ``cmd.exe``, which reads its arguments again: a quote
-    and ``&`` in one of them would run a command.
+    and ``&`` in one of them would run a command. A bare name could start a program of the
+    workspace, where the terminal opens.
     """
     from omnigent.errors import ErrorCode, OmnigentError
 
-    program = prefer_native_claude_exe(shutil.which(command) or command)
+    program = prefer_native_claude_exe(resolve_cli_binary(command) or command)
     path = Path(program)
-    if path.stem.lower() == "claude" and path.suffix.lower() in {".cmd", ".bat"}:
+    if path.stem.lower() != "claude":
+        return program
+    reason = None
+    if not path.is_absolute():
+        reason = "No installed Claude Code was found on this computer."
+    elif path.suffix.lower() in {".cmd", ".bat"}:
+        reason = (
+            f"{program} is only a batch file, and Windows could run parts of its arguments as "
+            "commands."
+        )
+    if reason is not None:
         raise OmnigentError(
             # The chat keeps the first 256 characters, so the remedy comes first.
             "Claude Code was not started. Install its native program "
-            "(irm https://claude.ai/install.ps1 | iex), then start the session again. "
-            f"{program} is only a batch file, and Windows could run parts of its arguments as "
-            "commands.",
+            f"(irm https://claude.ai/install.ps1 | iex), then start the session again. {reason}",
             code=ErrorCode.HARNESS_NOT_CONFIGURED,
         )
     return program

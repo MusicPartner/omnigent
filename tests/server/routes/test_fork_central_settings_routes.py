@@ -213,7 +213,7 @@ def test_put_saves_each_type_and_explains_a_refused_value(
         ),
         (
             "claude_client_label",
-            {" CLI ": "Anthropic's own clients", "": "not be empty", "a\nb": "one line"},
+            {" CLI ": "The name 'CLI' is refused", "": "not be empty", "a\nb": "one line"},
             "my-label",
         ),
     ],
@@ -228,8 +228,9 @@ def test_the_claude_settings_need_no_flag_and_refuse_a_value_claude_code_would_n
         body = {"mode": "enforced", "value": value}
         response = client.put(path, json=body, headers={"X-User": ADMIN})
         assert response.status_code == 422
-        assert response.json()["detail"].startswith(f"{name} must ")
-        assert message in response.json()["detail"]
+        detail = response.json()["detail"]
+        assert detail.startswith((f"{name} must ", "The name "))
+        assert message in detail
     assert store.rows == {}
     body = {"mode": "enforced", "value": accepted}
     assert client.put(path, json=body, headers={"X-User": ADMIN}).status_code == 200

@@ -19,7 +19,10 @@ import pytest
 from omnigent._fork import project_connection_copilot
 from omnigent._fork.copilot_routes import native_launch_contribution
 from omnigent.errors import OmnigentError
-from omnigent.harnesses.copilot_native.bridge import copilot_session_state_dir
+from omnigent.harnesses.copilot_native.bridge import (
+    copilot_session_id_for_conversation,
+    copilot_session_state_dir,
+)
 from omnigent.inner.copilot_provider import copilot_route, provider_handoff_env
 from omnigent.inner.datamodel import TerminalEnvSpec
 from omnigent.inner.terminal import terminal_pane_environment
@@ -410,13 +413,13 @@ async def test_the_session_id_that_omnigent_adds_is_not_refused(
     added: str,
     start: Callable[..., Any],  # noqa: F811
 ) -> None:
-    own_id = "0b7c1f0e-0000-4000-8000-000000000001"
+    own_id = copilot_session_id_for_conversation(SESSION)
     if recorded:
         copilot_session_state_dir(own_id).mkdir(parents=True)
     spec = await start(
         labels={**CONN, **labels},
         launch_args=["--model", "team-gpt"],
-        external_session_id=own_id,
+        external_session_id=own_id if recorded else None,
         answers={**ON, **_project()},
         **FILED,
     )
