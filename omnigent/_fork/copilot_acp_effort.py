@@ -155,12 +155,19 @@ def _reset(original: Callable, _module: ModuleType):
     return reset
 
 
+def _on_connection(executor: Any) -> bool:
+    from omnigent._fork.copilot_routes import _routed_provider
+
+    return _routed_provider(executor) is not None
+
+
 def _note_options(original: Callable, _module: ModuleType):
     def note(self: Any, options: object) -> str | None:
         if self._copilot_effort is not None and isinstance(options, list):
             from omnigent.inner.copilot_cli_modes import note_mode
 
-            self._copilot_effort.option = _effort_option(options)
+            # On a connection Copilot takes a level and never sends it to the gateway.
+            self._copilot_effort.option = {} if _on_connection(self) else _effort_option(options)
             note_mode(self, options)
         return original(self, options)
 
@@ -196,6 +203,12 @@ async def apply_effort(
 ) -> None:
     from omnigent.inner.acp_executor import _AGENT_METHOD_SET_CONFIG_OPTION
 
+    if effort is not None and _on_connection(executor):
+        raise ValueError(
+            "This session uses the project's model connection, and Copilot ACP does not pass a "
+            "reasoning effort on to it. Pick another model, or start a new session without an "
+            "effort."
+        )
     option = state.option
     levels = _offered_levels(option)
     if not levels:

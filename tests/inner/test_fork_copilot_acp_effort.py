@@ -265,3 +265,56 @@ def test_a_copilot_entry_with_other_arguments_is_a_copilot_session(
     assert session_harness_name(harness) == session
     copilot = efforts_for_harness("acp:copilot-cli")
     assert (efforts_for_harness(harness) == copilot) is (session == "acp:copilot-cli")
+
+
+_EFFORT_OPTIONS = [
+    {
+        "id": "reasoning_effort",
+        "type": "select",
+        "currentValue": "low",
+        "options": [{"value": "low"}, {"value": "high"}],
+    }
+]
+
+
+def _on_a_connection(monkeypatch: pytest.MonkeyPatch) -> None:
+    from omnigent.inner.copilot_provider import copilot_route, provider_handoff_env
+
+    route = copilot_route("https://gateway.example.com/v1", "key", ({"id": "model-a"},))
+    for name, value in provider_handoff_env(route).items():
+        monkeypatch.setenv(name, value)
+
+
+def _executor(command: str = "copilot --acp") -> AcpExecutor:
+    executor = AcpExecutor(AcpAgentConfig(command=command, omnigent_mcp=False))
+    executor._advertised_models = [("model-a", "Model A")]
+    executor._active_model = "model-a"
+    executor._note_config_options(_EFFORT_OPTIONS)
+    return executor
+
+
+@pytest.mark.parametrize("routed", [False, True])
+def test_a_connection_offers_no_effort(monkeypatch: pytest.MonkeyPatch, routed: bool) -> None:
+    if routed:
+        _on_a_connection(monkeypatch)
+    [row] = _executor()._model_options()
+    levels = [level["reasoningEffort"] for level in row["supportedReasoningEfforts"]]
+    assert levels == ([] if routed else ["low", "high"])
+
+
+@pytest.mark.asyncio
+async def test_a_connection_refuses_an_effort_in_words(monkeypatch: pytest.MonkeyPatch) -> None:
+    _on_a_connection(monkeypatch)
+    executor = _executor()
+    rpc = AsyncMock()
+    monkeypatch.setattr(executor, "_rpc", rpc)
+
+    configure = executor._turn_options(ExecutorConfig(extra={"reasoning_effort": "high"}))
+    error = await configure("session")
+    assert isinstance(error, ExecutorError)
+    assert "model connection" in error.message
+    assert error.preserve_session
+
+    configure = executor._turn_options(ExecutorConfig())
+    assert await configure("session") is None
+    rpc.assert_not_awaited()
