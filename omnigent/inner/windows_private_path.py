@@ -25,7 +25,9 @@ _SECURITY_DESCRIPTOR_REVISION = 1
 _WIN_BUILTIN_ADMINISTRATORS_SID = 26
 
 
-def protect_private_path(path: Path, *, directory: bool) -> None:
+def protect_private_path(
+    path: Path, *, directory: bool, finished: bool = True, pass_on: bool = True
+) -> None:
     """Give ``path`` a protected, owner-only DACL and verify it (no-op off Windows).
 
     A directory's ACE is inheritable, so files created in it afterwards (and
@@ -33,13 +35,19 @@ def protect_private_path(path: Path, *, directory: bool) -> None:
 
     :param path: Existing file or directory to protect.
     :param directory: Whether ``path`` is a directory.
+    :param finished: ``False`` closes a directory with the same rights in two entries, which
+        the verifier refuses, so that work left in it is not forgotten.
+    :param pass_on: ``False`` leaves the existing content of a directory as it is; Windows
+        needs more than a second for each thousand entries.
     :raises OSError: When the ACL cannot be applied or does not verify.
     """
     if os.name != "nt":
         return
     owner = _WindowsOwnerAcl()
     inherit = "OICI" if directory else ""
-    sddl = f"O:{owner.sid_text}D:P(A;{inherit};FA;;;{owner.sid_text})"
+    entries = [inherit] if finished else ["", "OICIIO"]
+    rights_text = "".join(f"(A;{flags};FA;;;{owner.sid_text})" for flags in entries)
+    sddl = f"O:{owner.sid_text}D:P{rights_text}"
     pointer = ctypes.c_void_p
     descriptor = pointer()
     owner._check(
@@ -75,6 +83,9 @@ def protect_private_path(path: Path, *, directory: bool) -> None:
         rights = _DACL_SECURITY_INFORMATION | _PROTECTED_DACL_SECURITY_INFORMATION
 
         def restrict(information: int) -> int:
+            if not pass_on:
+                done = owner.security.SetFileSecurityW(str(path), information, descriptor)
+                return 0 if done else vars(ctypes)["get_last_error"]()
             return owner.security.SetNamedSecurityInfoW(
                 str(path), _FILE_OBJECT, information, owner_sid, None, dacl, None
             )
@@ -88,7 +99,8 @@ def protect_private_path(path: Path, *, directory: bool) -> None:
             raise OSError(result, f"Could not restrict {path.name} to the current user")
     finally:
         owner.kernel.LocalFree(descriptor)
-    owner.verify(path, directory=directory)
+    if finished:
+        owner.verify(path, directory=directory)
 
 
 def owned_by_this_user(path: Path) -> bool:

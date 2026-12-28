@@ -77,9 +77,15 @@ def test_an_older_versions_folder_becomes_private_and_keeps_its_sessions(shared:
     running = shared / "claude-native" / "running"
     running.mkdir(parents=True)
     (running / "bridge.json").write_text('{"token": "kept"}', encoding="utf-8")
+    others = _rights(running / "bridge.json")
     bridge._ensure_secure_dir(shared / "claude-native" / "session")
-    assert _rights(shared) == ["(F)"]
-    assert _rights(running / "bridge.json") == ["(F)"]
+    for path in (shared, shared / "claude-native"):
+        _WindowsOwnerAcl().verify(path, directory=True)
+    # Each session follows when it is opened: all at once takes longer than a start may.
+    assert _rights(running / "bridge.json") == others
+    bridge._ensure_secure_dir(running)
+    _WindowsOwnerAcl().verify(running, directory=True)
+    _WindowsOwnerAcl().verify(running / "bridge.json", directory=False)
     assert (running / "bridge.json").read_text(encoding="utf-8") == '{"token": "kept"}'
 
 
@@ -97,20 +103,88 @@ def _planted(folder: Path) -> list[Path]:
     return planted
 
 
-def test_what_was_planted_in_an_open_folder_becomes_private(shared: Path, tmp_path: Path) -> None:
+def _calls(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
+    """Every path whose rights change, in order."""
+    calls: list[Path] = []
+    protect = windows_private_path.protect_private_path
+
+    def note(path: Path, **options: bool) -> None:
+        calls.append(path)
+        protect(path, **options)
+
+    monkeypatch.setattr(windows_private_path, "protect_private_path", note)
+    return calls
+
+
+def test_what_was_planted_in_a_session_becomes_private_when_it_is_opened(
+    shared: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     import _winapi
 
-    running = shared / "claude-native" / "running"
-    running.mkdir(parents=True)
-    planted = _planted(running)
+    session = shared / "claude-native" / "session"
+    session.mkdir(parents=True)
+    planted = _planted(session)
+    (planted[1] / "inner.json").write_text("{}", encoding="utf-8")
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
-    before = _rights(elsewhere)
-    _winapi.CreateJunction(str(elsewhere), str(running / "link"))
-    bridge._ensure_secure_dir(shared / "claude-native" / "session")
-    for path in planted:
+    (elsewhere / "file").write_text("{}", encoding="utf-8")
+    # Windows itself passes the rights of a folder on to a file without rights of its own.
+    subprocess.run(
+        ["icacls", str(elsewhere / "file"), "/inheritance:r", "/grant", "*S-1-1-0:M"],
+        check=True,
+        capture_output=True,
+    )
+    before = _rights(elsewhere), _rights(elsewhere / "file")
+    _winapi.CreateJunction(str(elsewhere), str(session / "junction"))
+    (session / "hard link").hardlink_to(elsewhere / "file")
+    calls = _calls(monkeypatch)
+
+    bridge._ensure_secure_dir(session)
+
+    for path in (*planted, planted[1] / "inner.json"):
         _WindowsOwnerAcl().verify(path, directory=path.is_dir())
-    assert _rights(elsewhere) == before
+    assert (_rights(elsewhere), _rights(elsewhere / "file")) == before
+    # A folder is closed before its content, so nobody can swap what is in it.
+    assert calls.index(session) < calls.index(planted[1]) < calls.index(planted[1] / "inner.json")
+
+
+def test_a_folder_that_became_a_junction_is_not_followed(
+    shared: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import _winapi
+
+    session = shared / "claude-native" / "session"
+    session.mkdir(parents=True)
+    _file, planted = _planted(session)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "file").write_text("{}", encoding="utf-8")
+    before = _rights(elsewhere / "file")
+    protect = windows_private_path.protect_private_path
+
+    def swap(path: Path, **options: bool) -> None:
+        protect(path, **options)
+        if path == planted:
+            planted.rmdir()
+            _winapi.CreateJunction(str(elsewhere), str(planted))
+
+    monkeypatch.setattr(windows_private_path, "protect_private_path", swap)
+    bridge._ensure_secure_dir(session)
+    assert _rights(elsewhere / "file") == before
+
+
+def test_the_other_sessions_do_not_slow_a_start_down(
+    shared: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An older version left tens of thousands of files, and a start has ten seconds."""
+    root = shared / "claude-native"
+    for number in range(20):
+        old = root / f"old-{number}"
+        old.mkdir(parents=True)
+        (old / "bridge.json").write_text("{}", encoding="utf-8")
+    calls = _calls(monkeypatch)
+    bridge._ensure_secure_dir(root / "session")
+    assert set(calls) == {shared, root, root / "session"}
 
 
 def test_a_folder_stays_refused_while_its_content_is_open_to_others(
@@ -121,10 +195,10 @@ def test_a_folder_stays_refused_while_its_content_is_open_to_others(
     planted, _folder = _planted(session)
     protect = windows_private_path.protect_private_path
 
-    def refuse(path: Path, *, directory: bool) -> None:
+    def refuse(path: Path, **options: bool) -> None:
         if path == planted:
             raise PermissionError(5, "Could not restrict planted.json to the current user")
-        protect(path, directory=directory)
+        protect(path, **options)
 
     monkeypatch.setattr(windows_private_path, "protect_private_path", refuse)
     for _attempt in range(2):
