@@ -392,7 +392,6 @@ FEATURES: tuple[ForkFeature, ...] = (
             "web/src/pages/settings/ForkHarnessRows.tsx",
             "web/src/pages/settings/HarnessVersionInfo*",
             "web/src/pages/settings/SettingsCustomAgentsSection.fork.test.tsx",
-            "web/src/pages/settings/SettingsHarnessesSection.diskWarning.test.tsx",
             "web/src/pages/settings/search/catalog/forkHarnessMembers.ts",
             "web/src/pages/settings/search/catalog/forkHarnessPages.ts",
             "web/src/pages/settings/search/catalog/harnessInventoryPages.test.ts",

@@ -105,13 +105,14 @@ function openBadgeMenu() {
   return within(screen.getByTestId("composer-host-menu"));
 }
 
-it("reads host-routed detail for the badge", async () => {
+it("reads host-routed detail for the badge and selected Machine warning", async () => {
   // This cross-replica journey catches a missing warning that single-replica fixtures hide.
   const { client, state } = mountWarnings();
   const settings = within(screen.getByRole("region", { name: "Machine settings" }));
-  await waitFor(() => expect(client.isFetching()).toBe(0));
+  await waitFor(() => expect(settings.getByText("Disk almost full")).toBeInTheDocument());
   const badge = openBadgeMenu();
   expect(badge.getByText("Disk almost full")).toBeInTheDocument();
+  expect(settings.getByText(/1.0 GiB free of/)).toBeInTheDocument();
   state.critical = false;
   await act(() => client.invalidateQueries({ queryKey: ["hosts"] }));
   await waitFor(() => expect(badge.queryByText(/Disk almost full/)).toBeNull());
@@ -135,6 +136,7 @@ it.each([
     const settings = within(screen.getByRole("region", { name: "Machine settings" }));
     const badge = openBadgeMenu();
     expect(badge.getByText("Disk almost full")).toBeInTheDocument();
+    expect(settings.getByText("Disk almost full")).toBeInTheDocument();
 
     state.detail = failure;
     state.list = failList ? failure : "ok";
@@ -155,6 +157,7 @@ it.each([
       await vi.advanceTimersByTimeAsync(1);
     });
     expect(badge.getByText("Disk space is low")).toBeInTheDocument();
+    expect(settings.getByText("Disk space is low")).toBeInTheDocument();
 
     await client.cancelQueries({ queryKey: ["hosts"] });
     state.detail = "ok";
