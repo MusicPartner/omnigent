@@ -17,7 +17,6 @@ from omnigent.inner.acp_policy_feedback import wrap_permission_outcome
 from omnigent.inner.claude_sdk_executor import ClaudeSDKExecutor
 from omnigent.inner.codex_sdk_async_question import AsyncQuestions
 from omnigent.inner.copilot_executor import CopilotExecutor
-from omnigent.inner.unwatched_answer import UnwatchedAnswer
 from omnigent.runtime.harnesses._executor_adapter import ExecutorAdapter
 from omnigent.runtime.tool_events import install_port
 from omnigent.server.schemas import ElicitationResult
@@ -109,8 +108,8 @@ async def test_codex_sdk() -> None:
     async def send(frame: dict[str, Any]) -> None:
         sent.append(frame)
 
-    handler = _adapter(_REFUSED)._stable_ask_question_handler
-    owner = SimpleNamespace(_ask_question_handler=handler)
+    handler = _adapter(_REFUSED)._stable_form_elicitation_handler
+    owner = SimpleNamespace(_form_elicitation_handler=handler)
     session = SimpleNamespace(_send_message=send, **{codex_sdk_question._OWNER_ATTR: owner})
     params = {"questions": [{"id": "q1", **_QUESTION}, {"id": "q2", "question": "Why?"}]}
 
@@ -122,11 +121,8 @@ async def test_codex_sdk() -> None:
 
 async def test_an_async_question_of_codex_starts_no_turn_for_it() -> None:
     """The model did not wait for the answer, and a turn to say there is none costs money."""
-
-    async def handler(_tool_input: object) -> str:
-        return UnwatchedAnswer(_NOBODY)
-
-    questions = AsyncQuestions(SimpleNamespace(_ask_question_handler=handler))
+    handler = _adapter(_REFUSED)._stable_form_elicitation_handler
+    questions = AsyncQuestions(SimpleNamespace(_form_elicitation_handler=handler))
     questions.observe(ASYNC_FRAME)
 
     assert await questions.collect() == []

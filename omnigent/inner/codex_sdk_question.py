@@ -1,8 +1,7 @@
 """Answer the Codex SDK app-server's own requests so a turn never waits on them.
 
-``item/tool/requestUserInput`` becomes an ``ask_user_question`` elicitation
-through the executor's ``_ask_question_handler`` (the bridge the Copilot SDK
-uses); any other server request gets a JSON-RPC error. Not Windows-specific:
+``item/tool/requestUserInput`` becomes the card that a Codex terminal shows for
+it; any other server request gets a JSON-RPC error. Not Windows-specific:
 :mod:`omnigent._fork.codex_sdk_question` wraps the session's frame reader.
 """
 
@@ -12,11 +11,12 @@ import asyncio
 import contextlib
 import functools
 import logging
+import secrets
 from collections.abc import Callable
 from typing import Any
 
 from omnigent.inner.codex_sdk_policy_hook import _OWNER_ATTR
-from omnigent.inner.unwatched_answer import UnwatchedAnswer
+from omnigent.inner.unwatched_answer import UnwatchedAnswer, unwatched_answer
 
 logger = logging.getLogger(__name__)
 
@@ -27,83 +27,40 @@ _METHOD_NOT_FOUND = -32601
 _TASKS_ATTR = "_omnigent_question_tasks"
 
 
-def build_question_input(params: dict[str, Any]) -> dict[str, Any]:
-    """Turn Codex ``requestUserInput`` params into an ``AskUserQuestion`` tool input.
+async def ask_person(owner: object, params: dict[str, Any]) -> dict[str, Any] | UnwatchedAnswer:
+    """Show the questions in *params* on the card that a Codex terminal uses.
 
-    Only questions with selectable options are kept; ``id`` stays so the answer
-    can be keyed back. Empty ``questions`` means nothing can be shown.
-
-    :param params: e.g. ``{"questions": [{"id": "fw", "question": "Pick",
-        "options": [{"label": "React"}]}]}``.
+    :param owner: The executor; its ``_form_elicitation_handler`` shows the card.
+    :param params: The params of a ``requestUserInput`` request.
+    :returns: Codex's ``ToolRequestUserInputResponse``, without answers when there are none, or
+        why nobody could answer.
     """
-    questions: list[dict[str, Any]] = []
-    for entry in params.get("questions") or []:
-        if not isinstance(entry, dict):
-            continue
-        text = entry.get("question")
-        options = [
-            opt
-            for opt in entry.get("options") or []
-            if isinstance(opt, dict) and isinstance(opt.get("label"), str) and opt["label"]
-        ]
-        if not isinstance(entry.get("id"), str) or not isinstance(text, str):
-            continue
-        if not text or not options:
-            continue
-        question: dict[str, Any] = {"question": text, "options": options, "multiSelect": False}
-        if isinstance(entry.get("header"), str) and entry["header"]:
-            question["header"] = entry["header"]
-        questions.append(question)
-    return {"questions": questions}
+    from omnigent.server.routes._codex_elicitation import parse_codex_elicitation_request
 
-
-def build_user_input_result(params: dict[str, Any], outcome: object) -> dict[str, Any]:
-    """Shape the handler *outcome* as Codex's ``ToolRequestUserInputResponse``.
-
-    :param params: The original request params (question ids and texts).
-    :param outcome: The ask handler's return: a dict carrying ``answers``
-        (question text -> label or labels) on accept, a string reason otherwise.
-    :returns: ``{"answers": {question_id: {"answers": [label, ...]}}}``; empty
-        ``answers`` for a decline, a dismissal or an unusable outcome.
-    """
-    answers: dict[str, dict[str, list[str]]] = {}
-    given = outcome.get("answers") if isinstance(outcome, dict) else None
-    if isinstance(given, dict):
-        for entry in params.get("questions") or []:
-            if not isinstance(entry, dict) or not isinstance(entry.get("id"), str):
-                continue
-            value = given.get(entry.get("question"), given.get(entry["id"]))
-            labels = [value] if isinstance(value, str) else value
-            if isinstance(labels, list):
-                labels = [label for label in labels if isinstance(label, str) and label]
-                if labels:
-                    answers[entry["id"]] = {"answers": labels}
-    return {"answers": answers}
+    handler = getattr(owner, "_form_elicitation_handler", None)
+    if handler is None:
+        return {"answers": {}}
+    card_id = f"elicit_{secrets.token_hex(16)}"
+    try:
+        request = parse_codex_elicitation_request(
+            {"id": card_id, "method": REQUEST_USER_INPUT, "params": params}
+        )
+        result = await handler(card_id, request.params)
+        return unwatched_answer(result) or request.build_response(result)
+    except Exception:
+        logger.exception("Codex question failed; answering empty")
+        return {"answers": {}}
 
 
 async def answer_user_input(session: Any, message: dict[str, Any]) -> None:
-    """Reply to one ``item/tool/requestUserInput`` request, always.
-
-    Any failure still sends an empty answer so Codex never waits.
-    """
-    params = message.get("params")
-    params = params if isinstance(params, dict) else {}
-    result: dict[str, Any] = {"answers": {}}
-    owner = getattr(session, _OWNER_ATTR, None)
-    handler = getattr(owner, "_ask_question_handler", None)
-    tool_input = build_question_input(params)
-    if handler is not None and tool_input["questions"]:
-        try:
-            outcome = await handler(tool_input)
-            if isinstance(outcome, UnwatchedAnswer):
-                # Codex takes nothing but answers, so the model reads the reason as one.
-                ids = [entry.get("id") for entry in params["questions"] if isinstance(entry, dict)]
-                outcome = {"answers": {key: str(outcome) for key in ids if isinstance(key, str)}}
-            result = build_user_input_result(params, outcome)
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            logger.exception("Codex requestUserInput bridge failed; answering empty")
+    """Reply to one ``item/tool/requestUserInput`` request, always, so Codex never waits."""
+    params = message.get("params") or {}
+    result = await ask_person(getattr(session, _OWNER_ATTR, None), params)
+    if isinstance(result, UnwatchedAnswer):
+        # Codex takes nothing but answers, so the model reads the reason as one.
+        told = {"answers": [str(result)]}
+        ids = [entry.get("id") for entry in params["questions"] if isinstance(entry, dict)]
+        result = {"answers": {key: told for key in ids if isinstance(key, str)}}
     await _reply(session, {"id": message["id"], "result": result})
 
 

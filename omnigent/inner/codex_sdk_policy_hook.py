@@ -30,7 +30,7 @@ import secrets
 import shlex
 import socket
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
 from contextvars import ContextVar
 from pathlib import Path
 from threading import Lock
@@ -45,6 +45,9 @@ logger = logging.getLogger(__name__)
 HOOK_MODULE = "omnigent.inner.codex_sdk_policy_hook"
 ENDPOINT_FILE = "omnigent_policy_gate.json"
 _OWNER_ATTR = "_omnigent_policy_owner"
+_SERVER_JUDGED_ATTR = "_omnigent_server_judged_tools"
+# Every agent has it. An API caller's tool of this name is left out (caller_tool_names.py).
+ON_EVERY_AGENT = "load_skill"
 _PRE_TOOL_USE = "PreToolUse"
 # A server-side ASK parks until a human answers, so Codex waits as long as the
 # native policy hook does; the deciding policy's ask_timeout is the real cap.
@@ -191,7 +194,8 @@ class CodexPolicyGate:
         name = str(payload.get("tool_name") or "")
         # Omnigent's own tools are gated where they are dispatched. They reach Codex under their
         # bare names, so an MCP server named ``omnigent`` here is the user's own.
-        if name.startswith("sys_"):
+        # The server judges the tools of the agent's MCP servers when the runner calls them.
+        if name.startswith("sys_") or name in getattr(self._owner, _SERVER_JUDGED_ATTR, ()):
             return None
         event = ToolCallEvent(
             harness="codex",
@@ -397,6 +401,39 @@ def _end_codex_without_an_answer(
         session._note_transport_closed(CHECK_ENDED, clean_eof=False)
 
     session._events.put = watched
+
+
+def server_judged_tools(tools: Iterable[Mapping[str, object]]) -> frozenset[str]:
+    """The names in *tools*, beside ``sys_`` ones, that the runner calls through the server.
+
+    The runner lists ``server__tool`` names flat. A tool of the API caller has a ``function``
+    object, and loses its ``type`` with it: the caller runs that one, so only the hook can judge
+    it. Codex's names for its own MCP tools start with ``mcp__``. Omnigent's other tools look like
+    the caller's here, so the hook judges them too, except the one that every agent has.
+    """
+    return frozenset(
+        name
+        for tool in tools
+        if isinstance(name := tool.get("name"), str)
+        if name == ON_EVERY_AGENT
+        or (
+            tool.get("type") == "function"
+            and "function" not in tool
+            and "__" in name
+            and not name.startswith("mcp__")
+        )
+    )
+
+
+def wrap_run_turn(original: Callable[..., Any]) -> Callable[..., Any]:
+    """Tell the gate which of the turn's tools the server judges."""
+
+    @functools.wraps(original)
+    def run_turn(self: Any, messages: Any, tools: Any, *args: Any, **kwargs: Any) -> Any:
+        setattr(self, _SERVER_JUDGED_ATTR, server_judged_tools(tools))
+        return original(self, messages, tools, *args, **kwargs)
+
+    return run_turn
 
 
 def attach_policy_owner(session: object, owner: object) -> None:
