@@ -9,7 +9,7 @@ import re
 import subprocess
 import tempfile
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -830,7 +830,8 @@ def test_the_watch_reads_the_recording_of_the_clis_config_folder(
     ex._session_id = "s1"
     recording = tmp_path / folder / "session-state" / "s1"
     recording.mkdir(parents=True)
-    stamp = datetime.now(UTC).isoformat()
+    # Later than the look's own clock, which is finer on Windows.
+    stamp = (datetime.now(UTC) + timedelta(seconds=1)).isoformat()
     record = {"id": "1", "type": "assistant.turn_start", "data": {}, "timestamp": stamp}
     (recording / "events.jsonl").write_text(json.dumps(record) + "\n", encoding="utf-8")
     assert began()
