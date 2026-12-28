@@ -18,6 +18,7 @@ from omnigent.inner.codex_sdk_policy_hook import (
     CodexPolicyGate,
     ask_gate,
     attach_policy_owner,
+    codex_config_errors,
     trust_policy_hooks,
 )
 from omnigent.inner.codex_worker import CodexWorkerLaunch
@@ -210,6 +211,53 @@ def _hooks_list(cwd: str, status: str | None) -> dict[str, object]:
     )
     errors = [] if hooks else [{"path": cwd, "message": "config.toml:2:4: key with no value"}]
     return {"result": {"data": [{"cwd": cwd, "hooks": hooks, "errors": errors}]}}
+
+
+@pytest.mark.parametrize(
+    ("said", "shown"),
+    [
+        (
+            ": TOML parse error at line 1, column 22\n  |\n"
+            '1 | MY_PAT = "s3cret\r\n  |                 ^\n'
+            'invalid basic string, expected `"`\n',
+            ': TOML parse error at line 1, column 22: invalid basic string, expected `"`',
+        ),
+        (
+            ": TOML parse error at line 12, column 26\n   |\n"
+            '12 | env = { DB = "s3cret" \r\n   |                      ^\n'
+            "unclosed inline table, expected `}`\n",
+            ": TOML parse error at line 12, column 26: unclosed inline table, expected `}`",
+        ),
+        (
+            ':3:8: invalid type: string "--k \\"s3cret\\", expected s3cret", expected a sequence',
+            ":3:8: invalid type: string, expected a sequence",
+        ),
+        (
+            ":3:14: invalid type: integer `5343237`, expected a string",
+            ":3:14: invalid type: integer, expected a string",
+        ),
+        (
+            ":2:11: invalid type: floating point `53.43237`, expected a string",
+            ":2:11: invalid type: floating point, expected a string",
+        ),
+        (
+            ":1:16: unknown variant `s3cret-`x` y`, expected one of `read-only`, `full`",
+            ":1:16: unknown variant, expected one of `read-only`, `full`",
+        ),
+        (
+            ":2:11: invalid type: sequence, expected a string",
+            ":2:11: invalid type: sequence, expected a string",
+        ),
+    ],
+    ids=["string", "table", "arguments", "number", "fraction", "variant", "no value"],
+)
+def test_a_broken_configuration_is_named_without_its_values(said: str, shown: str) -> None:
+    """The messages are those of Codex 0.180; any value of the file can be a secret."""
+    errors = [{"path": "x", "message": f"Error parsing config.toml{said}"}]
+
+    reason = codex_config_errors({"result": {"data": [{"errors": errors}, {"errors": errors}]}})
+
+    assert reason == f"Error parsing config.toml{shown}"
 
 
 @pytest.mark.parametrize(

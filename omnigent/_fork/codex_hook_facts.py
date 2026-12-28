@@ -96,6 +96,12 @@ def _key(folder: Path) -> str:
     return os.path.normcase(os.path.abspath(folder))
 
 
+def _let_run() -> Any:
+    from omnigent.inner.codex_sdk_policy_hook import LetRun
+
+    return LetRun()
+
+
 @dataclass
 class _Session:
     """What the hook of one Codex may believe."""
@@ -105,17 +111,7 @@ class _Session:
     server_url: str
     server: Any
     # The calls that the hook let run.
-    let_run: set[str] = field(default_factory=set)
-
-    def ended_unanswered(self, message: dict[str, Any]) -> bool:
-        """Whether Codex reports a check without an objection for a call it did not let run."""
-        if message.get("method") != "hook/completed":
-            return False
-        run = message["params"]["run"]
-        if (run.get("eventName"), run.get("source")) != ("preToolUse", "sessionFlags"):
-            return False
-        _, named, call = run["id"].partition(f"{run['sourcePath']}:")
-        return bool(named) and run["status"] == "completed" and call not in self.let_run
+    let_run: Any = field(default_factory=_let_run)
 
     def facts(self) -> dict[str, Any]:
         relay = _relays.get(_key(self.folder))
@@ -324,8 +320,11 @@ def _end_codex_without_an_answer(
         secret, session = next(ours, ("", None))
         put = self._events.put
 
+        def ours_ended(run: dict[str, Any]) -> bool:
+            return run.get("source") == "sessionFlags"
+
         async def watched(message: dict[str, Any]) -> None:
-            if session is None or not session.ended_unanswered(message):
+            if session is None or not session.let_run.ended_unanswered(message, ours_ended):
                 await put(message)
                 return
             # First of all: Codex starts the command a moment after this report.

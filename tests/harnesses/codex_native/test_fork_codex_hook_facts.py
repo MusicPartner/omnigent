@@ -491,7 +491,12 @@ def _hook_ended(call: str = CALL, **changed: Any) -> dict[str, Any]:
         "eventName": "preToolUse",
         "source": "sessionFlags",
         "sourcePath": path,
+        "displayOrder": 0,
         "status": "completed",
+        "startedAt": 1798434423,
+        "completedAt": 1798434426,
+        "durationMs": 2511,
+        "entries": [],
     }
     params = {"threadId": "thread", "turnId": "turn", "run": {**run, **changed}}
     return {"method": "hook/completed", "params": params}
@@ -542,16 +547,78 @@ async def test_codex_is_ended_when_its_check_ended_without_an_answer(
     assert "Send your message again" in edge.error.message
 
 
+async def test_an_id_that_a_model_server_repeats_needs_its_own_answer(
+    terminal: SimpleNamespace, killed: list[Any]
+) -> None:
+    server = await terminal.start(terminal.forged.url)
+    server.listen_url = "ws://127.0.0.1:1"
+    await asyncio.to_thread(terminal.call)
+    assert await _events(server, _hook_ended()) == [_hook_ended()]
+    later = _hook_ended(startedAt=1798434430, completedAt=1798434432)
+
+    # The turn fails on each connection.
+    for _ in range(2):
+        [report, failed] = await _events(server, later)
+        assert (report, failed["params"]["turn"]["status"]) == (later, "failed")
+    assert killed
+
+
+async def test_codex_goes_on_after_a_call_that_the_policy_denied(
+    terminal: SimpleNamespace, killed: list[Any]
+) -> None:
+    server = await terminal.start(terminal.policies.url)
+    server.listen_url = "ws://127.0.0.1:1"
+    assert await asyncio.to_thread(terminal.call) == JUDGED
+    # As Codex 0.180 reported it, with other thread, turn and call ids.
+    path = "C:\\<session-flags>\\config.toml"
+    run = {
+        "id": f"pre-tool-use:2:{path}:{CALL}",
+        "eventName": "preToolUse",
+        "handlerType": "command",
+        "executionMode": "sync",
+        "scope": "turn",
+        "sourcePath": path,
+        "source": "sessionFlags",
+        "displayOrder": 2,
+        "status": "blocked",
+        "statusMessage": None,
+        "startedAt": 1798434423,
+        "completedAt": 1798434426,
+        "durationMs": 2511,
+        "entries": [{"kind": "feedback", "text": "judged"}],
+    }
+    params = {"threadId": "thread", "turnId": "turn", "run": run}
+    denied = {"method": "hook/completed", "params": params}
+
+    assert await _events(server, denied) == [denied]
+    assert killed == []
+    # The denied call did not count as one that may run.
+    await _events(server, _hook_ended())
+    assert killed == [server.proc]
+
+
+async def test_a_report_that_names_no_call_is_logged_once(
+    terminal: SimpleNamespace, killed: list[Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    """A Codex with another form of the id would switch this protection off without a sign."""
+    server = await terminal.start(terminal.policies.url)
+    server.listen_url = "ws://127.0.0.1:1"
+    reports = [_hook_ended(id=changed) for changed in ("another form", None, "a third")]
+
+    assert await _events(server, *reports) == reports
+    assert killed == []
+    assert caplog.text.count("names no tool call") == 1
+
+
 @pytest.mark.parametrize(
     "report",
     [
         _hook_ended(status="blocked"),
         _hook_ended(source="user"),
         _hook_ended(eventName="postToolUse"),
-        _hook_ended(id="a form that names no call"),
         {"method": "hook/started", "params": _hook_ended()["params"]},
     ],
-    ids=["stopped the call", "another hook", "after the tool", "unknown id", "just started"],
+    ids=["stopped the call", "another hook", "after the tool", "just started"],
 )
 async def test_other_reports_leave_codex_alone(
     report: dict[str, Any], terminal: SimpleNamespace, killed: list[Any]

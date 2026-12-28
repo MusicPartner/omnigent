@@ -20,6 +20,7 @@ import functools
 import json
 import logging
 import os
+import re
 import secrets
 import shlex
 import socket
@@ -27,6 +28,7 @@ import sys
 from collections.abc import Callable
 from contextvars import ContextVar
 from pathlib import Path
+from threading import Lock
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -48,6 +50,64 @@ _STARTING_GATE: ContextVar[CodexPolicyGate | None] = ContextVar(
     "codex_sdk_policy_gate", default=None
 )
 _VERSION_CACHE: dict[tuple[str, tuple[int, int, int, int]], tuple[int, int, int] | None] = {}
+# Where Codex's configuration errors repeat the file: the line itself, or the refused value.
+_QUOTED_LINES = re.compile(r"\n(?: *\d* *\|.*\n)+")
+_QUOTED_VALUE = re.compile(
+    r"""(invalid (?:type|value): [a-z ]+|unknown variant) (?:".*"|`.*`)(?=, expected)"""
+)
+
+
+class LetRun:
+    """The calls that the policy hook of one Codex let run, compared with Codex's reports.
+
+    Codex runs a call when its hook ends without an objection, also when a program ended the hook.
+    An id counts for one report, because a model server can repeat ids. An interrupted call has no
+    report, so its id stays.
+    """
+
+    def __init__(self) -> None:
+        self._calls: list[str] = []
+        # What each report meant: every connection to Codex gets the same ones.
+        self._reports: dict[tuple[object, ...], bool] = {}
+        self._lock = Lock()
+        self._warned = False
+
+    def add(self, call: str) -> None:
+        with self._lock:
+            self._calls.append(call)
+
+    def ended_unanswered(
+        self, message: dict[str, Any], ours: Callable[[dict[str, Any]], bool]
+    ) -> bool:
+        """Whether *message* reports our hook without an objection for a call it did not let run.
+
+        :param ours: Tells from the ``run`` of a report whether it is about our hook.
+        """
+        if message.get("method") != "hook/completed":
+            return False
+        params = message["params"]
+        run = params["run"]
+        if run.get("eventName") != "preToolUse" or not ours(run):
+            return False
+        call = str(run.get("id")).partition(f"{run.get('sourcePath')}:")[2]
+        if not call:
+            if not self._warned:
+                self._warned = True
+                logger.warning(
+                    "Codex's report of a policy hook names no tool call (%s). Codex will not be "
+                    "ended when a program ends the hook before it has an answer.",
+                    run.get("id"),
+                )
+            return False
+        times = (run.get(name) for name in ("startedAt", "completedAt", "durationMs"))
+        report = (params.get("threadId"), params.get("turnId"), run["id"], *times)
+        with self._lock:
+            if report not in self._reports:
+                known = call in self._calls
+                if known:
+                    self._calls.remove(call)
+                self._reports[report] = not known and run.get("status") == "completed"
+            return self._reports[report]
 
 
 def _deny(reason: str) -> dict[str, object] | None:
@@ -215,7 +275,8 @@ def _unchecked_tools(detail: str, config_errors: str = "") -> RuntimeError:
 def codex_config_errors(listed: dict[str, Any]) -> str:
     """Why Codex could not load its configuration, from a ``hooks/list`` answer.
 
-    Codex then lists no hook at all and runs on its defaults.
+    Codex then lists no hook at all and runs on its defaults. Its messages repeat lines and values
+    of the file, which can be secrets; the file, the position and the reason stay.
     """
     from omnigent.harnesses.diagnostics import sanitize_diagnostic_text
 
@@ -223,7 +284,8 @@ def codex_config_errors(listed: dict[str, Any]) -> str:
     messages = [
         str(error.get("message")) for entry in entries for error in entry.get("errors", [])
     ]
-    return sanitize_diagnostic_text("; ".join(dict.fromkeys(messages)))
+    reasons = (_QUOTED_VALUE.sub(r"\1", _QUOTED_LINES.sub(": ", text)) for text in messages)
+    return sanitize_diagnostic_text("; ".join(dict.fromkeys(reasons)))
 
 
 async def trust_policy_hooks(request: CodexRequestFn, *, cwd: str) -> None:
