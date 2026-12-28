@@ -134,7 +134,8 @@ def test_claude_terminal_env_gets_privacy_switches_only_when_enabled(
         outbound_privacy.CLAUDE_CODE_PRIVACY_ENV
     )
     assert "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC" not in env_on
-    assert "DISABLE_AUTOUPDATER" not in env_on
+    # Upstream sets this for every native terminal; it is not a privacy switch.
+    assert env_on["DISABLE_AUTOUPDATER"] == "1"
 
     _set_flag(monkeypatch, enabled=False)
     env_off = claude_main.build_native_claude_terminal_env(None)
