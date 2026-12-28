@@ -115,7 +115,9 @@ def catalog_rows(
     for host in sorted(hosts, key=lambda host: (host.status != "online", host.host_id)):
         for slug, name in _names.get(host.host_id, {}).items():
             harness = f"acp:{slug}"
-            if harness not in listed:
+            # ``omni setup`` sends no list: readiness alone says that an agent is gone.
+            ready = host.configured_harnesses
+            if harness not in listed and (ready is None or harness in ready):
                 row: dict[str, object] = {"id": harness, "label": name}
                 if acp is not None:
                     row["capabilities"] = acp

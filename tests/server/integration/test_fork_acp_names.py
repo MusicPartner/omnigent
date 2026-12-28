@@ -54,7 +54,13 @@ def _connection(mock: _Mock, *slugs: str) -> HostConnection:
     connection = mock.registry.get(_HOST_ID)
     assert connection is not None
     connection.hello.configured_harnesses = {f"acp:{slug}": True for slug in slugs}
+    _ready(mock, *slugs)
     return connection
+
+
+def _ready(mock: _Mock, *slugs: str) -> None:
+    """Store the host's readiness, as its report does."""
+    mock.host_store.update_harness_readiness(_HOST_ID, {f"acp:{slug}": True for slug in slugs})
 
 
 async def _labels(mock: _Mock) -> dict[str, str]:
@@ -116,12 +122,24 @@ async def test_a_change_in_the_form_names_the_agent_at_once(catalog: _Mock) -> N
     assert (await _labels(catalog))["acp:goose"] == "Goose"
 
 
+async def test_an_agent_that_the_host_no_longer_has_is_not_listed(catalog: _Mock) -> None:
+    acp_names.record(_HOST_ID, [_AGENT])
+    _ready(catalog, "goose")
+    assert (await _labels(catalog))["acp:goose"] == "Goose"
+
+    # Deleted with ``omni setup``, which sends no list of names.
+    _ready(catalog)
+
+    assert "acp:goose" not in await _labels(catalog)
+
+
 def test_a_built_in_is_left_to_the_web_and_a_listed_id_keeps_its_name() -> None:
     acp_names.record("h", [_BUILTIN, _AGENT])
 
     class _Store:
         def list_hosts(self, _user: str) -> list[Any]:
-            return [type("Host", (), {"host_id": "h", "status": "online"})()]
+            fields = {"host_id": "h", "status": "online", "configured_harnesses": None}
+            return [type("Host", (), fields)()]
 
     assert acp_names.catalog_rows(_Store(), None, set(), None) == [  # type: ignore[arg-type]
         {"id": "acp:goose", "label": "Goose"}

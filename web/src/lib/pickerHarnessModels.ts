@@ -161,21 +161,22 @@ export function useProjectHarnessModels(
   project: string | object | null | undefined,
 ) {
   const client = useContext(QueryClientContext) ?? unused;
+  const connected = useConnectionsEnabled();
+  const family =
+    connected && !agent?.mine ? projectFamilies[builtinHarness(agent?.harness ?? "")] : undefined;
   const projectId = typeof project === "string" ? project : null;
   const read = useQuery(
     {
       // The key and data of `useProjectConfig`.
       queryKey: ["project-config", projectId],
       queryFn: async () => (await getProject(projectId as string)).config ?? {},
-      enabled: projectId !== null && client !== unused,
+      // Without a family no project connection applies, and nothing is read or waited for.
+      enabled: family !== undefined && projectId !== null && client !== unused,
       staleTime: 30_000,
     },
     client,
   );
   const config = typeof project === "string" ? read.data : (project ?? undefined);
-  const connected = useConnectionsEnabled();
-  const family =
-    connected && !agent?.mine ? projectFamilies[builtinHarness(agent?.harness ?? "")] : undefined;
   const managed = useManagedConnections(
     Boolean(family && readProjectConnection(config, family)?.connectionId),
     client,
@@ -188,7 +189,11 @@ export function useProjectHarnessModels(
     family,
     models,
     /** Undefined when neither the project nor its connection has anything to say. */
-    loading: models !== undefined ? managed.isLoading : read.isLoading || undefined,
+    // A project that cannot be read holds nothing up, also while the read is retried.
+    loading:
+      models !== undefined
+        ? managed.isLoading
+        : (read.isLoading && read.failureCount === 0) || undefined,
     over: <Choices extends { modelOptions: { id: string; label: string }[] }>(
       choices: Choices,
     ): Choices =>
