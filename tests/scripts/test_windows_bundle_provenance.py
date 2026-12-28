@@ -80,7 +80,7 @@ def test_inspection_refuses_missing_sdk_and_stale_wheel_checksums(tmp_path: Path
         CHECKER.inspect_bundle(bundle, expected_version=VERSION, source_sha=SOURCE_SHA)
 
 
-def test_record_then_verify_detects_installer_tamper_without_overwriting_record(
+def test_record_then_verify_detects_script_tamper_without_overwriting_record(
     tmp_path: Path,
 ) -> None:
     bundle = make_bundle(tmp_path / "bundle")
@@ -97,7 +97,7 @@ def test_record_then_verify_detects_installer_tamper_without_overwriting_record(
     saved = manifest.read_bytes()
     assert b"\r\n" not in saved
     assert CHECKER.main(arguments) == 0
-    (bundle / "install.ps1").write_bytes(b"different installer")
+    (bundle / "windows_safe_pytest.ps1").write_bytes(b"different script")
     assert CHECKER.main(arguments) == 1
     assert manifest.read_bytes() == saved
     assert CHECKER.main([*arguments, "--write-manifest"]) == 1

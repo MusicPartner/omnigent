@@ -566,8 +566,8 @@ jobs:
           python .github/scripts/ci/verify-windows-wheel.py --dist-dir dist --expected-version $expectedVersion --source-sha $env:GITHUB_SHA
           if ($LASTEXITCODE -ne 0) { throw "Windows wheel verification failed" }
 
-      # Keep the upstream release-style clean wheel smoke before exercising the
-      # downloadable installer itself.
+      # Keep the upstream release-style clean wheel smoke before assembling the
+      # downloadable bundle.
       - name: Smoke-install built wheels like upstream
         shell: pwsh
         run: |
@@ -607,67 +607,22 @@ jobs:
           python .github/scripts/ci/verify-windows-bundle-provenance.py --bundle-dir windows-bundle --expected-version $expectedVersion --source-sha $env:GITHUB_SHA --repository-root . --write-manifest
           if ($LASTEXITCODE -ne 0) { throw "Bundle provenance recording failed" }
 
-      - name: Test upstream-style artifact installer and uninstaller
+      - name: Install the bundle wheels into a fresh environment
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $installDir = Join-Path $env:RUNNER_TEMP ("omnigent-artifact-install-" + [guid]::NewGuid().ToString("N"))
-          $uvState = @{}
-          foreach ($name in @("UV_SYSTEM_CERTS", "UV_TOOL_DIR", "UV_TOOL_BIN_DIR")) {
-            $uvState[$name] = @{ Present = Test-Path "Env:$name"; Value = [Environment]::GetEnvironmentVariable($name, "Process") }
-          }
-          function Assert-UvEnvironmentRestored {
-            foreach ($name in $uvState.Keys) {
-              if ((Test-Path "Env:$name") -ne $uvState[$name].Present -or
-                  [Environment]::GetEnvironmentVariable($name, "Process") -cne $uvState[$name].Value) {
-                throw "Bundle operation did not restore $name"
-              }
-            }
-          }
-          & .\windows-bundle\install.ps1 -InstallDir $installDir -NoPath -SkipPsmux
-          if ($LASTEXITCODE -ne 0) { throw "artifact installer failed" }
-          Assert-UvEnvironmentRestored
-          $receiptPath = Join-Path $installDir ".omnigent-bundle-receipt.json"
-          $receipt = Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json
-          if ($receipt.schema_version -ne 1 -or $receipt.product -ne "omnigent-windows-bundle") {
-            throw "Artifact installer did not create a valid ownership receipt"
-          }
-          & .\windows-bundle\install.ps1 -InstallDir $installDir -NoPath -SkipPsmux
-          if ($LASTEXITCODE -ne 0) { throw "receipted artifact reinstall failed" }
-          Assert-UvEnvironmentRestored
-
-          $binDir = Join-Path $installDir "bin"
-          $omni = Join-Path $binDir "omni.exe"
-          $omnigent = Join-Path $binDir "omnigent.exe"
-          if (-not (Test-Path $omni)) { throw "uv tool installer did not create omni.exe" }
-          if (-not (Test-Path $omnigent)) { throw "uv tool installer did not create omnigent.exe" }
-
+          $environment = Join-Path $env:RUNNER_TEMP ("omnigent-bundle-install-" + [guid]::NewGuid().ToString("N"))
+          uv venv --python 3.12 $environment
+          if ($LASTEXITCODE -ne 0) { throw "could not create the install environment" }
+          $python = Join-Path $environment "Scripts\python.exe"
+          $wheels = Get-ChildItem windows-bundle\wheels\*.whl | ForEach-Object { $_.FullName }
+          uv pip install --python $python --constraints windows-bundle\constraints.txt $wheels
+          if ($LASTEXITCODE -ne 0) { throw "bundle wheels did not install" }
+          $omni = Join-Path $environment "Scripts\omni.exe"
           & $omni --version
           if ($LASTEXITCODE -ne 0) { throw "installed omni.exe --version failed" }
-          & $omni --help | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw "installed omni.exe --help failed" }
           & $omni server --help | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "installed omni.exe server --help failed" }
-          & $omni host --help | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw "installed omni.exe host --help failed" }
-          & $omnigent --version
-          if ($LASTEXITCODE -ne 0) { throw "installed omnigent.exe --version failed" }
-
-          $sentinel = Join-Path $installDir "unrelated-sentinel.txt"
-          [IO.File]::WriteAllText($sentinel, "preserve")
-          $refused = $false
-          try { & .\windows-bundle\uninstall.ps1 -InstallDir $installDir } catch { $refused = $true }
-          if (-not $refused -or -not [IO.File]::Exists($sentinel) -or
-              -not [IO.File]::Exists($omni) -or -not [IO.File]::Exists($receiptPath)) {
-            throw "Artifact uninstaller did not preserve unexpected content and owned files"
-          }
-          Assert-UvEnvironmentRestored
-          [IO.File]::Delete($sentinel)
-          & .\windows-bundle\uninstall.ps1 -InstallDir $installDir
-          if (Test-Path $installDir) { throw "artifact uninstaller left the install directory behind" }
-          Assert-UvEnvironmentRestored
-          & .\windows-bundle\uninstall.ps1 -InstallDir $installDir
-          Assert-UvEnvironmentRestored
 
       - name: Verify inspected Windows bundle provenance before upload
         if: ${{ startsWith(github.base_ref || github.ref_name, 'windows-parity/') }}
