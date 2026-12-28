@@ -919,6 +919,53 @@ def test_powershell_ends_a_string_at_an_escaped_quote() -> None:
     assert _strictest_verdict("PowerShell", r'rg "\"(start|a)\"" src')[0] == "ASK"
 
 
+@pytest.mark.parametrize("line_end", ["\n", "\r\n"])
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("@'\nvalue $name\n'@ | Set-Content a.txt", "ALLOW"),
+        ("@'\nit's `$(x) \"$name\n'@ | Set-Content a.txt; git status", "ALLOW"),
+        ("$x = @'\nvalue $name\n'@", "ALLOW"),
+        ('$x = @("a$b", "c")', "ALLOW"),
+        ('$x = @("a$b"\n"c")\n$x.Count', "ALLOW"),
+        ('$x = "value $name"', "ALLOW"),
+        ('[System.IO.File]::ReadAllText("a.txt").Length', "ALLOW"),
+        ('$text = [IO.File]::ReadAllText("$dir\\a.txt")', "ALLOW"),
+        # The text is run, or sent to a command that uses it.
+        ("& @'\nvalue$name\n'@", "ASK"),
+        (". @'\nvalue$name\n'@", "ASK"),
+        ("@'\nvalue $name\n'@ | iex", "ASK"),
+        ("@'\nvalue $name\n'@ | cmd", "ASK"),
+        ("@'\nC:\\Users$name\n'@ | Remove-Item -Recurse", "ASK"),
+        ("@'\nfunction:$name\n'@ | Rename-Item -NewName up", "ASK"),
+        ('$x = "a$b", "c"; & $x', "ASK"),
+        ("$x = 'git'; $x = \"$tool\"; & $x status", "ASK"),
+        ("$x = 'git'; @'\nit is\n'@; $x = Get-Tool; & $x status", "ASK"),
+        ("$x = \"$y\"; $y = 'git'; & $y status", "ASK"),
+        ('$x = "${function:cd}"', "ASK"),
+        ('& "a$b", "c"', "ASK"),
+        ('[System.IO.File]::ReadAllText("a.txt") | iex', "ASK"),
+        ('& [System.IO.File]::ReadAllText("a.txt")', "ASK"),
+        ('[System.IO.File]::ReadAllText("a.txt").Invoke("b")', "ASK"),
+        ('[System.IO.File]::WriteAllText("a.txt", "b")', "ASK"),
+        # Something behind the text, or in it, runs.
+        ("@'\nvalue $name\n'@; git push -f origin main", "DENY"),
+        ("@'\nvalue $name\n'@\ngit push -f origin main\n@'\n'@", "DENY"),
+        ("$x = @'\nvalue $name\n'@\ngit push -f origin main", "DENY"),
+        ('@"\n$(git push -f origin main)\n"@ | Set-Content a.txt', "DENY"),
+        ('$x = @("a$b", (git push -f origin main))', "DENY"),
+        ('$x = @("a$b", "$(git push -f origin main)")', "DENY"),
+        ("[System.IO.File]::ReadAllText((git push -f origin main)).Length", "DENY"),
+        ('[System.IO.File]::ReadAllText("$(git push -f origin main)")', "DENY"),
+    ],
+)
+def test_text_with_a_variable_in_it_names_no_command(
+    command: str, expected: str, line_end: str
+) -> None:
+    result, reasons = _strictest_verdict("PowerShell", command.replace("\n", line_end))
+    assert result == expected, reasons
+
+
 def test_a_quoted_drive_name_alone_is_not_a_drive_switch() -> None:
     assert _result(_CD(_event("PowerShell", command='"D:"'))) == "ALLOW"
     assert _result(_CD(_event("PowerShell", command="D:"))) == "DENY"
