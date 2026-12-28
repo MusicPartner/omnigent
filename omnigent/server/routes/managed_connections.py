@@ -30,7 +30,6 @@ from omnigent.managed_connections import (
     ManagedConnection,
     ManagedConnectionError,
     ManagedConnections,
-    without_auth_mode,
 )
 from omnigent.project_connections import connections_enabled, owning_session
 from omnigent.runner.identity import RUNNER_TUNNEL_TOKEN_HEADER, token_bound_runner_id
@@ -58,7 +57,7 @@ def _changed_fields(
 
     :param before: The connection as stored before the update.
     :param after: The connection as stored after it.
-    :param body: The request body, without ``auth_mode`` (see ``without_auth_mode``).
+    :param body: The request body.
     """
     if before is None:
         return set(body)
@@ -292,7 +291,6 @@ def create_managed_connections_router(
         """
         response.headers["Cache-Control"] = "no-store"
         user_id = require_user(request, auth_provider)
-        body = without_auth_mode(body)
         try:
             previous = await asyncio.to_thread(connections.secrets, connection_id, user_id=user_id)
         except ManagedConnectionError:

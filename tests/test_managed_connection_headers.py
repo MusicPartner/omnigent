@@ -40,9 +40,11 @@ BODY = {
     "name": "Mine",
     "gateway_url": "https://gateway.example.com",
     "backend": "archestra",
-    "api_key": KEY,
-    "auth_mode": "subscription_passthrough",
+    "harnesses": ["claude"],
+    "passthrough_families": ["claude"],
+    "passthrough_key": KEY,
 }
+ON_KEY = {"passthrough_families": [], "passthrough_key": None, "api_key": KEY}
 HEADERS = (("X-Example-Agent-Id", "copilot"), ("X-Example-Key", "made-up"))
 
 
@@ -55,7 +57,7 @@ def _create(service: ManagedConnections, **overrides: Any):
     return service.create({**BODY, **overrides}, user_id="alice", allow_shared=True)
 
 
-# -- auth mode ----------------------------------------------------------------
+# -- passthrough --------------------------------------------------------------
 
 
 def test_a_subscription_connection_is_personal_archestra_for_claude_only(
@@ -63,49 +65,33 @@ def test_a_subscription_connection_is_personal_archestra_for_claude_only(
 ) -> None:
     created = _create(service)
     assert created.passthrough_families == created.harnesses == ("claude",)
-    assert created.to_response()["auth_mode"] == "subscription_passthrough"
     assert KEY not in repr(created.to_response())
-    # The key such a request names is the passthrough key, not an inference key.
     secrets = service.secrets(created.id, user_id="alice")
     assert secrets is not None and (secrets.passthrough_key, secrets.api_key) == (KEY, "")
     for bad in (
         {"shared": True},
         {"backend": "litellm"},
-        {"harnesses": ["claude", "codex"]},
-        {"auth_mode": "oauth"},
+        {"harnesses": ["codex"]},
+        {"harnesses": ["claude", "codex"]},  # Codex would need an inference key.
     ):
         with pytest.raises(ManagedConnectionError):
             _create(service, **bad)
 
 
-def test_the_auth_mode_can_change_back_but_not_onto_an_unfit_connection(
-    service: ManagedConnections,
-) -> None:
-    plain = _create(service, auth_mode="virtual_key", harnesses=["claude", "codex"])
+def test_a_connection_can_change_to_passthrough_and_back(service: ManagedConnections) -> None:
+    plain = _create(service, **ON_KEY)
     assert plain.passthrough_families == ()
-    with pytest.raises(ManagedConnectionError, match="Claude only"):
-        service.update(
-            plain.id,
-            {"auth_mode": "subscription_passthrough", "harnesses": ["claude", "codex"]},
-            user_id="alice",
-            is_admin=False,
-        )
+
+    def change(**body: Any) -> Any:
+        return service.update(plain.id, body, user_id="alice", is_admin=False)
+
     # The stored inference key is never taken as the passthrough key.
     with pytest.raises(ManagedConnectionError, match="passthrough_key is required"):
-        service.update(
-            plain.id, {"auth_mode": "subscription_passthrough"}, user_id="alice", is_admin=False
-        )
-    switched = service.update(
-        plain.id,
-        {"auth_mode": "subscription_passthrough", "api_key": "pk-other-1234567890abcd"},
-        user_id="alice",
-        is_admin=False,
-    )
-    assert switched is not None and switched.harnesses == ("claude",)
-    assert switched.passthrough_families == ("claude",)
-    back = service.update(plain.id, {"auth_mode": "virtual_key"}, user_id="alice", is_admin=False)
+        change(passthrough_families=["claude"])
+    switched = change(passthrough_families=["claude"], passthrough_key="pk-other-1234567890abcd")
+    assert switched is not None and switched.passthrough_families == ("claude",)
+    back = change(passthrough_families=[])
     assert back is not None and back.passthrough_families == ()
-    assert back.to_response()["auth_mode"] == "virtual_key"
 
 
 def test_a_subscription_connection_has_nothing_to_discover_or_test_server_side(
@@ -161,7 +147,7 @@ def test_an_untagged_archestra_model_is_offered_to_claude_only_when_served_over_
     ]
     # A LiteLLM connection serves any id over Messages, so nothing is narrowed.
     litellm = service.create(
-        {**BODY, "auth_mode": "virtual_key", "backend": "litellm", "models": ["team/claude-x"]},
+        {**BODY, **ON_KEY, "backend": "litellm", "models": ["team/claude-x"]},
         user_id="alice",
         allow_shared=False,
     )
@@ -180,7 +166,7 @@ def _broker_service(service: ManagedConnections) -> ManagedConnections:
 
 
 async def test_the_broker_names_the_key_mode_and_no_headers(service: ManagedConnections) -> None:
-    created = _create(service, auth_mode="virtual_key", backend="litellm", harnesses=["claude"])
+    created = _create(service, **ON_KEY, backend="litellm")
     payload = await resolve_managed_connection(
         "alice",
         store=_broker_service(service),

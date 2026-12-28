@@ -32,9 +32,7 @@ from urllib.parse import urlsplit
 
 from omnigent.errors import ErrorCode, OmnigentError
 from omnigent.gateway_models import (
-    AUTH_MODES,
     AUTH_SUBSCRIPTION,
-    AUTH_VIRTUAL_KEY,
     CONNECTION_KEY_MISSING,
     FAMILY_LABELS,
     HARNESS_FAMILIES,
@@ -97,7 +95,6 @@ _CREATE_FIELDS = {
     "passthrough_key",
     "budget_key",
     "shared",
-    "auth_mode",
 }
 _MODEL_FIELDS = {
     "id",
@@ -340,12 +337,6 @@ class ManagedConnection:
         return tuple(f for f in self.harnesses if f not in self.passthrough_families)
 
     @property
-    def auth_mode(self) -> str:
-        """The pre-``passthrough_families`` name of a Claude-only passthrough connection."""
-        claude_only = self.harnesses == ("claude",) and self.passthrough_families == ("claude",)
-        return AUTH_SUBSCRIPTION if claude_only else AUTH_VIRTUAL_KEY
-
-    @property
     def openai_base_url(self) -> str:
         """The base URL Codex calls on its own login; see :func:`openai_base_url`."""
         return openai_base_url(self.backend, self.gateway_url, self.route)
@@ -410,8 +401,6 @@ class ManagedConnection:
             "passthrough_key": self.passthrough_key_masked,
             "budget_key": self.budget_key_masked,
             "auto_models": dict(self.auto_models) if self.auto_models else None,
-            # For API clients from before ``passthrough_families``.
-            "auth_mode": self.auth_mode,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
         }
@@ -672,36 +661,6 @@ def _validate_passthrough_families(raw: object) -> tuple[str, ...]:
             f"passthrough_families must be a list with any of {list(PASSTHROUGH_FAMILIES)}"
         )
     return tuple(f for f in HARNESS_FAMILIES if f in raw)
-
-
-def without_auth_mode(body: Mapping[str, Any]) -> dict[str, Any]:
-    """A request body with ``auth_mode`` (clients from before ``passthrough_families``)
-    rewritten to the current fields.
-
-    ``subscription_passthrough`` was a Claude-only connection whose ``api_key`` was the
-    person's passthrough key; ``virtual_key`` is a connection without passthrough.
-
-    :param body: e.g. ``{"auth_mode": "subscription_passthrough", "api_key": "<key>"}``.
-    :returns: e.g. ``{"harnesses": ["claude"], "passthrough_families": ["claude"],
-        "passthrough_key": "<key>"}``.
-    """
-    body = dict(body)
-    if "auth_mode" not in body:
-        return body
-    auth_mode = body.pop("auth_mode")
-    if auth_mode not in AUTH_MODES:
-        raise ManagedConnectionError(f"auth_mode must be one of {list(AUTH_MODES)}")
-    if auth_mode == AUTH_VIRTUAL_KEY:
-        body.setdefault("passthrough_families", [])
-        return body
-    if body.setdefault("harnesses", ["claude"]) != ["claude"]:
-        raise ManagedConnectionError(
-            'A Claude subscription connection serves Claude only: set harnesses to ["claude"]'
-        )
-    body.setdefault("passthrough_families", ["claude"])
-    if "api_key" in body and "passthrough_key" not in body:
-        body["passthrough_key"] = body.pop("api_key")
-    return body
 
 
 def _require_no_litellm_reporting_key(body: Mapping[str, Any], backend: str) -> None:
@@ -999,7 +958,6 @@ class ManagedConnections:
         :param allow_shared: Whether the caller may create a shared connection.
         :raises ManagedConnectionError: On invalid input, or ``shared`` without permission.
         """
-        body = without_auth_mode(body)
         fields = _validate_fields(body, partial=False)
         self._require_allowed_gateway(fields["gateway_url"])
         fields["models"] = tuple(m for m in fields["models"] if not m.get("auto"))
@@ -1079,7 +1037,6 @@ class ManagedConnections:
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         """The metadata and keys of *row*, read as *current*, after the edit *body*."""
         _, secret = _stored_keys(row.metadata, row.secret or {})
-        body = without_auth_mode(body)
         fields = _validate_fields(body, partial=True)
         backend = fields.get("backend", current.backend)
         harnesses = fields.get("harnesses", current.harnesses)
