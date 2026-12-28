@@ -317,7 +317,7 @@ def _without_quotes(text: str) -> str:
 
 def _missing_files(text: str, home: Path, cwd: Path) -> str:
     """The settings behind a *text* of Codex that says only that some file is missing."""
-    from omnigent._fork.codex_config_paths import missing_config_files
+    from omnigent.inner.codex_config_files import missing_config_files
 
     # Windows translates the words, not the number: no such file, no such folder.
     if not re.search(r"\(os error [23]\)", text):
@@ -448,8 +448,8 @@ def wrap_ensure_app_session(original: Callable[..., Any]) -> Callable[..., Any]:
 async def _start_or_name_the_file(
     module: Any, original: Callable[[Any], Any], session: Any
 ) -> None:
-    from omnigent._fork.codex_config_paths import missing_config_files
     from omnigent.errors import HarnessTransportClosedError
+    from omnigent.inner.codex_config_files import missing_config_files
 
     try:
         await original(session)

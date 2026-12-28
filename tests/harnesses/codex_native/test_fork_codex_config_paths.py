@@ -8,9 +8,9 @@ from typing import Any
 
 import pytest
 
-from omnigent._fork.codex_config_paths import missing_config_files
 from omnigent.harnesses.codex_native.launch_args import materialize_codex_config_profile
 from omnigent.inner import codex_executor
+from omnigent.inner.codex_config_files import missing_config_files
 
 _CATALOG = 'model_catalog_json = "catalog.json"\n'
 
@@ -64,7 +64,10 @@ def test_relative_paths_point_to_the_persons_folder(homes: tuple[Path, Path]) ->
 
 def test_a_copy_without_relative_paths_stays_as_it_is(homes: tuple[Path, Path]) -> None:
     person, private = homes
-    text = 'model   =  "m" # mine\n[projects."/work"]\ntrust_level = "trusted"\n'
+    text = (
+        'model   =  "m" # mine\nlog_dir = "~/log"\n'
+        '[sandbox_workspace_write]\nwritable_roots = ["/shared"]\n'
+    )
     (person / "config.toml").write_text(text, encoding="utf-8")
 
     _fill(private, person)
