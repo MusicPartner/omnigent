@@ -292,6 +292,7 @@ FEATURES: tuple[ForkFeature, ...] = (
             "omnigent/server/fork_agent_owners.py",
             "omnigent/server/fork_picker_agents.py",
             "web/src/lib/pickerHarnessModels*",
+            "web/src/pages/settings/ForkAcpAgentForm*",
             "web/src/lib/scheduledTaskAgentName.fork.test.ts",
         ),
     ),

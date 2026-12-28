@@ -289,7 +289,7 @@ export const SettingsHarnessesSection = () => {
                   : "No installed harnesses."}
             </p>
           )}
-          <Rows.HarnessGrid rows={filtered} active={!!selectedHost} versions={harnessVersions}>
+          <Rows.HarnessGrid rows={filtered} host={selectedHost} versions={harnessVersions}>
             {(entry) => (
               <HarnessCard
                 key={entry.harness}

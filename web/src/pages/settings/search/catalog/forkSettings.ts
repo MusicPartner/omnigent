@@ -417,6 +417,43 @@ export const MODEL_CONNECTIONS_ENTRY = settingsEntry({
   available: whileOn("modelConnections"),
 });
 
+const ACP_FORM = { overlay: "manage", states: ["adding or changing"] } as const;
+
+/** The Harnesses page's dialog that adds, changes and deletes a host's ACP agents. */
+export const ACP_AGENTS_ENTRY = settingsEntry({
+  id: "acp-agents",
+  section: "harnesses",
+  label: "ACP agents",
+  description: "Add, change and delete the ACP agents of a host.",
+  keywords: ["acp", "agent", "custom", "command", "harness"],
+  parts: {
+    manage: "Manage ACP agents",
+    add: "Add agent",
+    name: "Name",
+    command: "Command",
+    model: "Model (optional)",
+    variables: "Environment variables (optional)",
+    cancel: "Cancel",
+    save: "Save",
+    confirmDelete: "Delete agent",
+  },
+  presence: {
+    add: { overlay: "manage" },
+    name: ACP_FORM,
+    command: ACP_FORM,
+    model: ACP_FORM,
+    variables: ACP_FORM,
+    cancel: { overlay: "manage", states: ["adding, changing or deleting"] },
+    save: ACP_FORM,
+    confirmDelete: { overlay: "manage", states: ["deleting"] },
+  },
+  overlays: { manage: {} },
+  regions: { agents: { rowActions: { edit: "Edit", delete: "Delete" } } },
+  focus: "manage",
+  revealedBy: "harnesses",
+  available: whileOn("harnessVersions"),
+});
+
 /** Every entry of the fork's own settings, for the search index. */
 export const FORK_SETTINGS: readonly SettingsEntry[] = [
   HARNESS_UPDATE_CHECK_ENTRY,
@@ -425,4 +462,5 @@ export const FORK_SETTINGS: readonly SettingsEntry[] = [
   CENTRAL_SETTINGS_ENTRY,
   ...CENTRAL_SETTING_ENTRIES.entries,
   MODEL_CONNECTIONS_ENTRY,
+  ACP_AGENTS_ENTRY,
 ];
