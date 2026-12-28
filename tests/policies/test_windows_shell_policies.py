@@ -894,6 +894,31 @@ def test_a_statement_that_is_only_a_string_prints_it(command: str, expected: str
         assert max(verdicts, key=["ALLOW", "ASK", "DENY"].index) == expected
 
 
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        (r'sed -n 1,50p a.py; rg -n "\"thread/(start|resume|fork)\"" src | head -20', "ALLOW"),
+        (r'rg -n "\"(stop|start)\"" src', "ALLOW"),
+        # Bash reads the word itself somewhere, or it starts something.
+        (r'rg "\"a\"" src; start evil.exe', "ASK"),
+        (r'rg "\"(start|a)\"" src; echo evil.exe | start', "ASK"),
+        (r'rg "\"(start|a)\"" src; S=start; $S evil.exe', "ASK"),
+        (r'rg "\"(start|a)\"" "$(start)"', "DENY"),
+        (r'echo "\"(a|start evil.exe)\""', "ASK"),
+        ("(start | cat)", "ASK"),
+        ("start {evil.exe,}", "ASK"),
+    ],
+)
+def test_start_inside_a_bash_search_pattern_runs_nothing(command: str, expected: str) -> None:
+    result, reasons = _strictest_verdict("Bash", command)
+    assert result == expected, reasons
+
+
+def test_powershell_ends_a_string_at_an_escaped_quote() -> None:
+    """There ``start`` stands outside the string and does run."""
+    assert _strictest_verdict("PowerShell", r'rg "\"(start|a)\"" src')[0] == "ASK"
+
+
 def test_a_quoted_drive_name_alone_is_not_a_drive_switch() -> None:
     assert _result(_CD(_event("PowerShell", command='"D:"'))) == "ALLOW"
     assert _result(_CD(_event("PowerShell", command="D:"))) == "DENY"

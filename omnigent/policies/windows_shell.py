@@ -897,6 +897,10 @@ def _read_text(
         analysis.other_writer |= OTHER_WRITER.search(written) is not None
         for words in (*(statement.tokens for statement in split), *plain):
             _remember_literals(words, analysis)
+    # Bash goes on with a string at ``\"``, where the splitter ends it: ``"\"(start|stop)\""``.
+    start_is_text = bash and not any(
+        _command_name(word) == "start" for words in plain for word in words
+    )
     for statement in split:
         tokens = statement.tokens
         if (
@@ -907,6 +911,9 @@ def _read_text(
         ):
             # PowerShell prints a string; what a subexpression in it runs is in ``embedded``.
             _check_function_drive(tokens, analysis, literals)
+            sources[statement.level] = tokens
+            continue
+        if start_is_text and statement.level and tokens == ["start"]:
             sources[statement.level] = tokens
             continue
         behind: list[list[str]] = []
