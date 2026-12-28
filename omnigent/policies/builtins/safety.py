@@ -11,7 +11,6 @@ from __future__ import annotations
 import hashlib as _hashlib
 import json as _json
 import re as _re
-from collections.abc import Callable
 from typing import Literal
 
 from omnigent.entities.scheduled_task import (
@@ -1428,23 +1427,9 @@ _PII_CATEGORY_LABELS: dict[str, str] = {
 }
 
 
-# A category binds its display label and regex to an optional match filter.
-_PiiCategory = tuple[str, _re.Pattern[str], Callable[[_re.Match[str]], bool] | None]
-
-
-def _pii_categories(
-    allowed_email_domains: list[str] | None,  # noqa: ARG001
-) -> dict[str, _PiiCategory]:
-    return {
-        key: (_PII_CATEGORY_LABELS.get(key, key), pattern, None)
-        for key, pattern in _PII_CATEGORY_PATTERNS.items()
-    }
-
-
 def deny_pii_in_llm_request(
     pii_types: list[str] | None = None,
     action: str = "DENY",
-    allowed_email_domains: list[str] | None = None,
 ) -> PolicyCallable:
     """Factory: scan the system prompt preview in ``llm_request`` for PII.
 
@@ -1461,16 +1446,14 @@ def deny_pii_in_llm_request(
         when ``None`` or empty. Unknown keys are silently ignored.
     :param action: The verdict to emit on match — ``"DENY"`` or
         ``"ASK"``. Defaults to ``"DENY"``.
-    :param allowed_email_domains: Extra email domains (and subdomains)
-        that are never flagged, on top of ``users.noreply.github.com``.
     :returns: A policy callable that scans LLM request prompts
         for PII patterns.
-    :raises ValueError: If *allowed_email_domains* is not a list of strings.
     """
-    categories = _pii_categories(allowed_email_domains)
-    selected = [
-        category for key, category in categories.items() if not pii_types or key in pii_types
-    ]
+    if pii_types:
+        selected = {k: v for k, v in _PII_CATEGORY_PATTERNS.items() if k in pii_types}
+    else:
+        # None or empty list → all categories enabled.
+        selected = dict(_PII_CATEGORY_PATTERNS)
 
     effective_action: Literal["DENY", "ASK"] = "ASK" if action == "ASK" else "DENY"
 
@@ -1527,12 +1510,10 @@ def deny_pii_in_llm_request(
         :param text: The string to scan.
         :returns: DENY/ASK if PII found, ALLOW otherwise.
         """
-        for label, regex, validator in selected:
-            match = next(
-                (m for m in regex.finditer(text) if validator is None or validator(m)),
-                None,
-            )
+        for category, regex in selected.items():
+            match = regex.search(text)
             if match:
+                label = _PII_CATEGORY_LABELS.get(category, category)
                 return {
                     "result": effective_action,
                     "reason": (f"PII detected ({label}): '{match.group()[:20]}...'"),
