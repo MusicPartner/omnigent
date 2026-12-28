@@ -30,6 +30,8 @@ const EXECUTION_OPTIONS: readonly Option[] = [
 interface DeclaredModes {
   permission_modes?: string[];
   execution_modes?: string[];
+  /** The only permission mode the harness runs autopilot with; the server refuses the others. */
+  autopilot_permission_mode?: string;
 }
 
 async function fetchDeclaredModes(): Promise<Record<string, DeclaredModes>> {
@@ -76,10 +78,15 @@ export function useCopilotPermission(info: ServerInfo | "loading", harness: stri
   const offered = (choices: readonly Option[], modes?: string[]) =>
     modes ? choices.filter((choice) => modes.includes(choice.value)) : choices;
   const options = copilot ? offered(COPILOT_OPTIONS, declared?.permission_modes) : REVIEW_OPTIONS;
-  const executions = offered(EXECUTION_OPTIONS, declared?.execution_modes);
   const current = selection?.harness === harness ? selection : null;
   const permission = current?.permission ?? options[0];
-  const execution = current?.execution ?? EXECUTION_OPTIONS[0];
+  const needed = declared?.autopilot_permission_mode;
+  const autopilot = !needed || permission.value === needed;
+  const executions = offered(EXECUTION_OPTIONS, declared?.execution_modes).filter(
+    (choice) => autopilot || choice.value !== "autopilot",
+  );
+  const execution =
+    executions.find((choice) => choice === current?.execution) ?? EXECUTION_OPTIONS[0];
   const select = (value: string, choices: readonly Option[], key: "permission" | "execution") => {
     const next = choices.find((item) => item.value === value);
     if (next) setSelection({ ...current, harness, [key]: next });

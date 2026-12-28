@@ -17,9 +17,14 @@ from omnigent._fork import unattended
 from omnigent._fork.copilot_modes import EXECUTION_ENV
 from omnigent._fork.unattended import COPILOT, EXECUTION, LABEL, MODE, review_env
 from omnigent.entities import Conversation
+from omnigent.entities.session_resources import terminal_resource_id
 from omnigent.native.bridge_labels import CLAUDE_NATIVE_BRIDGE_ID_LABEL_KEY
 from omnigent.policies.types import PolicyAction, PolicyResult
 from omnigent.runner.identity import ORCHESTRATION_SOURCE_HEADER, RUNNER_TUNNEL_TOKEN_HEADER
+from omnigent.runner.native.orchestration import (
+    _REPL_TERMINAL_NAME,
+    _REPL_TERMINAL_SESSION_KEY,
+)
 from omnigent.server.auth import LEVEL_EDIT, LEVEL_OWNER, LEVEL_READ
 from omnigent.server.feature_flags import resolve_feature_flags
 from omnigent.server.routes._sessions import common, helpers, orchestration
@@ -375,7 +380,7 @@ async def test_copilot_modes_are_server_owned_and_flag_gated(
     assert review_env(created["labels"], "copilot-native") == {}
     # An execution mode alone keeps the default review, which is then applied and read back.
     only = await client.post(
-        "/v1/sessions", json={"agent_id": agent["id"], "execution_mode": "autopilot"}
+        "/v1/sessions", json={"agent_id": agent["id"], "execution_mode": "plan"}
     )
     assert only.raise_for_status().json()["labels"][MODE] == "manual"
     for refused in (
@@ -391,6 +396,33 @@ async def test_copilot_modes_are_server_owned_and_flag_gated(
     ):
         response = await client.post("/v1/sessions", json={"agent_id": agent["id"], **refused})
         assert response.status_code == 400, refused
+
+
+@pytest.mark.parametrize("harness", list(COPILOT))
+@pytest.mark.parametrize("mode", [None, "manual", "assisted", "allow-all"])
+async def test_copilot_acp_takes_autopilot_only_with_allow_all(
+    policy_client: httpx.AsyncClient, policy_app: FastAPI, harness: str, mode: str | None
+) -> None:
+    """Its autopilot turns Allow all on, so every turn of a stricter session would stop."""
+    policy_app.state.feature_flags = resolve_feature_flags(
+        {"OMNIGENT_FEATURES": "unattended_sessions"}
+    )
+    agent = await create_test_agent(
+        policy_client, executor={"type": "omnigent", "config": {"harness": harness}}
+    )
+    body = {"agent_id": agent["id"], "execution_mode": "autopilot"}
+    if mode:
+        body["permission_mode"] = mode
+    created = await policy_client.post("/v1/sessions", json=body)
+    if harness == "acp:copilot-cli" and mode != "allow-all":
+        assert created.status_code == 400
+        assert created.json()["error"]["message"] == (
+            "Copilot ACP runs Autopilot only with the permission mode Allow all: choose Allow "
+            "all, or the execution mode Agent or Plan."
+        )
+    else:
+        labels = created.raise_for_status().json()["labels"]
+        assert (labels[MODE], labels[EXECUTION]) == (mode or "manual", "autopilot")
 
 
 @pytest.mark.parametrize("harness", [*COPILOT, "claude-sdk", "claude-native"])
@@ -1495,6 +1527,8 @@ async def test_a_terminals_own_question_does_not_wait_for_nobody(
         ("terminal_claude_main", "", {}, True),
         # Typed in, but no policy card pops up there.
         ("terminal_copilot_main", "?read_only=false", {}, False),
+        # The REPL that the runner hosts for a session without a terminal shows every card.
+        (terminal_resource_id(_REPL_TERMINAL_NAME, _REPL_TERMINAL_SESSION_KEY), "", {}, True),
         # Who only looks cannot answer in the terminal.
         ("terminal_claude_main", "?read_only=true", {}, None),
         # A shell of the session does not show the agent's question.
@@ -1502,7 +1536,7 @@ async def test_a_terminals_own_question_does_not_wait_for_nobody(
         ("terminal_claude_main", "", {RUNNER_TUNNEL_TOKEN_HEADER: "token"}, None),
         ("terminal_claude_main", "", {"X-Forwarded-Email": "machine@example.com"}, None),
     ],
-    ids=["claude", "copilot", "read-only", "shell", "agent", "machine"],
+    ids=["claude", "copilot", "hosted-repl", "read-only", "shell", "agent", "machine"],
 )
 def test_who_can_type_in_the_sessions_terminal_counts_as_watching(
     monkeypatch: pytest.MonkeyPatch,
@@ -1825,10 +1859,36 @@ async def test_an_accept_after_the_bound_applies_nothing_and_the_card_clears(
     assert call(LATE, "elicit_late", reason="unanswered") in cleared.call_args_list
 
 
-def test_the_repl_says_it_is_the_repl_on_its_requests(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A real SDK client built by the REPL entry point carries the viewer header."""
+async def _hosted_repl_env() -> dict[str, str]:
+    """The environment the runner gives the REPL it starts for a session's terminal view."""
+    from omnigent._fork import patches
+
+    patches.install()
+    from omnigent.runner.native.orchestration import _auto_create_repl_terminal
+    from omnigent.runner.resource_registry import SessionResourceRegistry
+
+    class Launched(Exception):
+        """The terminal was launched; the test needs nothing after that."""
+
+    terminals = Mock(launch=AsyncMock(side_effect=Launched))
+    with pytest.raises(Launched):
+        await _auto_create_repl_terminal(
+            "conv_repl", SessionResourceRegistry(terminals), Mock(), server_client=AsyncMock()
+        )
+    return terminals.launch.await_args.kwargs["spec"].env
+
+
+@pytest.mark.parametrize("hosted", [False, True], ids=["by-hand", "by-the-runner"])
+def test_only_a_repl_that_a_person_started_says_so_on_its_requests(
+    monkeypatch: pytest.MonkeyPatch, hosted: bool
+) -> None:
+    """The runner's own REPL runs in every session without a terminal, watched or not."""
     import omnigent.chat as chat_module
 
+    monkeypatch.delenv(unattended.HOSTED_REPL_ENV, raising=False)
+    if hosted:
+        for name, value in asyncio.run(_hosted_repl_env()).items():
+            monkeypatch.setenv(name, value)
     seen: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -1852,7 +1912,10 @@ def test_the_repl_says_it_is_the_repl_on_its_requests(monkeypatch: pytest.Monkey
     monkeypatch.setattr("omnigent.repl.run_repl", run_repl)
     monkeypatch.setattr("omnigent.repl._tmux_pane.register_pane", lambda **_kw: None)
     chat_module._run_repl("http://127.0.0.1:9", "agent", None)
-    assert [r.headers.get(unattended.VIEWER_HEADER) for r in seen] == [unattended.REPL_VIEWER]
+    assert [r.headers.get(unattended.VIEWER_HEADER) for r in seen] == [
+        None if hosted else unattended.REPL_VIEWER
+    ]
+    assert unattended._opened_by_person(seen[0], None) is not hosted  # type: ignore[arg-type]
 
 
 # What an ACP agent needs to be told the reason; the other harnesses ignore it.

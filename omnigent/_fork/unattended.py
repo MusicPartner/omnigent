@@ -7,6 +7,7 @@ import contextvars
 import dataclasses
 import functools
 import logging
+import os
 from collections.abc import Callable, Coroutine, Iterable, Iterator, Mapping
 from typing import TYPE_CHECKING, Any
 
@@ -62,6 +63,9 @@ COPILOT = {
 REVIEW_LABEL_KEYS = (LABEL, MODE, EXECUTION)
 # Manual and assisted review for every picker; allow-all and execution modes are Copilot only.
 REVIEW_MODES = ("manual", "assisted")
+# The harnesses whose autopilot turns this permission mode on, whatever a person chose: the
+# read-back would stop every turn of another mode.
+_AUTOPILOT_PERMISSION = {"acp:copilot-cli": "allow-all"}
 # How much a Copilot mode runs without a person; any other spec value asks, like manual.
 _FREEDOM = {"assisted": 1, "allow-all": 2, "bypassPermissions": 2}
 # Spec values that choose no mode: unset, YAML ``null`` (parsed to text), the ACP default.
@@ -102,6 +106,8 @@ def _declare_modes(
                 "permission_modes": list(PERMISSION_MODES),
                 "execution_modes": list(EXECUTION_MODES),
             }
+            if needed := _AUTOPILOT_PERMISSION.get(harness):
+                row["capabilities"]["autopilot_permission_mode"] = needed
         return rows
 
     return harness_catalog
@@ -184,6 +190,13 @@ def review_labels(
         )
     # An execution mode alone keeps Copilot's default review, applied and read back.
     mode = mode or (REVIEW_MODES[0] if execution_mode else None)
+    needed = _AUTOPILOT_PERMISSION.get(harness or "", mode)
+    if execution_mode == "autopilot" and mode != needed:
+        raise OmnigentError(
+            "Copilot ACP runs Autopilot only with the permission mode Allow all: choose Allow "
+            "all, or the execution mode Agent or Plan.",
+            code=ErrorCode.INVALID_INPUT,
+        )
     if harness and _has_review_picker(harness) and mode in _picker_modes(harness):
         if args is not None:
             raise OmnigentError(
@@ -469,10 +482,12 @@ register(
 
 # Surfaces where a person reads an approval card; a script, runner or parent session streams too.
 _PERSON_SURFACES = frozenset({"web", "desktop", "ios", "android", "mobile"})
-# The interactive REPL (``omnigent attach``, the session view) says so on its requests; other CLI
-# commands and scripts send the same User-Agent but not this header.
+# The interactive REPL that a person starts (``omnigent attach``) says so on its requests; other
+# CLI commands and scripts send the same User-Agent but not this header.
 VIEWER_HEADER = "x-omnigent-viewer"
 REPL_VIEWER = "repl"
+# Set for the REPL that the runner starts for a session's terminal view.
+HOSTED_REPL_ENV = "OMNIGENT_HOSTED_REPL"
 # Who has each session open, and where their access is stored; a client that does not say what it
 # is does not count. A viewer is ``None`` without sign-in and for the user of a local server.
 # The last value tells a stream (``None``) from a terminal, and whether that terminal pops up
@@ -480,6 +495,42 @@ REPL_VIEWER = "repl"
 _person_streams: dict[str, list[tuple[str | None, PermissionStore | None, bool | None]]] = {}
 # The terminals that show a policy's card; the runner has no popup for the others.
 _POPUP_HARNESSES = ("claude-native", "codex-native", "opencode-native")
+# The terminal with the REPL that the runner starts; it shows every card of its session.
+_HOSTED_REPL_TERMINAL = "terminal_tui_main"
+
+
+def viewer_headers() -> dict[str, str]:
+    """What the REPL says on its requests: a person reads it, unless the runner started it.
+
+    On Windows the runner's REPL runs from the session's start, opened or not. There the person
+    who attaches to its terminal counts.
+    """
+    return {} if os.environ.get(HOSTED_REPL_ENV) else {VIEWER_HEADER: REPL_VIEWER}
+
+
+def _mark_hosted_repl(original: Callable[..., Any], module: Any) -> Callable[..., Any]:
+    """Tell the REPL that the runner starts that no person started it."""
+
+    @functools.wraps(original)
+    async def launch(self: Any, *args: Any, **kwargs: Any) -> Any:
+        if kwargs.get("resource_role") == module.OMNIGENT_REPL_TERMINAL_ROLE:
+            spec = kwargs["spec"]
+            env = {**spec.env, HOSTED_REPL_ENV: "1"}
+            kwargs["spec"] = dataclasses.replace(spec, env=env)
+        return await original(self, *args, **kwargs)
+
+    return launch
+
+
+register(
+    Patch(
+        "omnigent.runner.resource_registry",
+        "SessionResourceRegistry.launch_auxiliary_terminal",
+        _mark_hosted_repl,
+        "9182529caa1c833b",
+        "the REPL that the runner starts is not a person watching the session",
+    )
+)
 
 
 def _opened_by_person(request: Request, viewer: str | None) -> bool:
@@ -587,7 +638,7 @@ register(
 
 
 def _count_typing_person(original: Callable[..., Any], _module: object) -> Callable[..., Any]:
-    """Count who is attached to the agent's own terminal and can type there, as in the CLI.
+    """Count who can type in the agent's own terminal, or in the REPL that the runner hosts.
 
     A CLI that attaches to a local tmux itself does not pass here.
     """
@@ -605,6 +656,7 @@ def _count_typing_person(original: Callable[..., Any], _module: object) -> Calla
             terminal_resource_id(each.terminal_name, "main"): each.harness in _POPUP_HARNESSES
             for each in NATIVE_CODING_AGENTS
         }
+        popups[_HOSTED_REPL_TERMINAL] = True
         popup = popups.get(websocket.path_params.get("terminal_id"))
         counted: contextlib.AbstractContextManager[None] = contextlib.nullcontext()
         if (
