@@ -661,7 +661,6 @@ class PolicyEngine:
         """
         accumulated: dict[str, str] = {}
         accumulated_state: list[StateUpdate] = []
-        unanalysable = False
         ask_reasons: list[str] = []
         seen_ask_reasons: set[str] = set()
         deciding_ask_policies: list[str] = []
@@ -715,7 +714,6 @@ class PolicyEngine:
                 # in the chain sees this policy's output, not the original.
                 ctx = replace(ctx, content=composed_data)
             if result.action == PolicyAction.ASK:
-                unanalysable |= result.ask_kind == "unanalysable"
                 ask_reason = result.reason or "approval required"
                 # Policies wrapped by one shared check give the same reason; show it once.
                 shown = "(same reason)" if ask_reason in seen_ask_reasons else ask_reason
@@ -734,7 +732,6 @@ class PolicyEngine:
             return PolicyResult(
                 action=PolicyAction.ASK,
                 reason="; ".join(ask_reasons),
-                ask_kind="unanalysable" if unanalysable else "policy",
                 set_labels=dict(accumulated) if accumulated else None,
                 state_updates=list(accumulated_state) if accumulated_state else None,
                 deciding_policies=deciding_ask_policies,

@@ -1051,6 +1051,7 @@ class _UnattendedDisposition:
         mode = _automatic_mode(session)
         if mode is None:
             return None
+        from omnigent.policies.windows_wrappers import UNCHECKED
         from omnigent.server.routes._sessions.helpers import session_stream
 
         # A person who is watching gets the card, and an answer given is heard; only an
@@ -1063,7 +1064,8 @@ class _UnattendedDisposition:
         _clear_refused_card(session.id, ask.elicitation_id)
 
         reason = ask.reason or "Approval required"
-        if ask.ask_kind == "unanalysable":
+        kind = "unanalysable" if UNCHECKED in reason else "policy"
+        if kind == "unanalysable":
             reason = f"{reason} Please rewrite the command in a checkable form."
         session_stream.publish(
             session.id,
@@ -1072,9 +1074,9 @@ class _UnattendedDisposition:
                 "conversation_id": session.id,
                 "phase": ask.phase,
                 "tool": ask.tool,
-                "kind": ask.ask_kind,
+                "kind": kind,
                 "mode": mode,
-                "reason": f"{ask.tool} ({ask.ask_kind}, {mode}): {reason}",
+                "reason": f"{ask.tool} ({kind}, {mode}): {reason}",
             },
         )
         # An ACP agent learns the reason only with this mark; the other harnesses ignore it. A

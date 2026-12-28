@@ -989,7 +989,7 @@ def _refused(session: Conversation) -> bool:
     from omnigent.runtime.tool_events import PolicyAsk
 
     flags = resolve_feature_flags({"OMNIGENT_FEATURES": "unattended_sessions"})
-    ask = PolicyAsk(session, flags, "PowerShell", "tool_call", None, None)
+    ask = PolicyAsk(session, flags, "PowerShell", "tool_call", None)
     return unattended._UnattendedDisposition().disposition(ask) is not None
 
 
@@ -2101,7 +2101,7 @@ _ACP = {"unattended_rejection": True}
 
 
 @pytest.mark.parametrize(
-    "labels,enabled,watched,ask_kind,expected",
+    "labels,enabled,watched,reason,expected",
     [
         ({LABEL: "copilot", MODE: "assisted"}, True, False, None, ("Approval required", None)),
         ({LABEL: "copilot", MODE: "assisted"}, True, True, None, None),
@@ -2115,9 +2115,10 @@ _ACP = {"unattended_rejection": True}
             {LABEL: "acp:example", MODE: "assisted"},
             True,
             False,
-            "unanalysable",
+            "guard: Could not check this shell command: x. Approve to run it?",
             (
-                "Approval required Please rewrite the command in a checkable form.",
+                "guard: Could not check this shell command: x. Approve to run it?"
+                " Please rewrite the command in a checkable form.",
                 _ACP,
             ),
         ),
@@ -2128,7 +2129,7 @@ def test_the_unattended_disposition_rejects_an_unwatched_ask(
     labels: dict[str, str],
     enabled: bool,
     watched: bool,
-    ask_kind: str | None,
+    reason: str | None,
     expected: tuple[str, dict[str, bool] | None] | None,
 ) -> None:
     from types import SimpleNamespace
@@ -2143,7 +2144,7 @@ def test_the_unattended_disposition_rejects_an_unwatched_ask(
     monkeypatch.setattr(unattended, "_person_streams", {"conv_1": [PERSON]} if watched else {})
     flags = resolve_feature_flags({"OMNIGENT_FEATURES": "unattended_sessions"} if enabled else {})
     session = SimpleNamespace(id="conv_1", labels=labels, root_conversation_id="conv_1")
-    ask = PolicyAsk(session, flags, "PowerShell", "tool_call", None, ask_kind)  # type: ignore[arg-type]
+    ask = PolicyAsk(session, flags, "PowerShell", "tool_call", reason)  # type: ignore[arg-type]
 
     context = contextvars.copy_context()
     # An earlier question in the same task got a card.

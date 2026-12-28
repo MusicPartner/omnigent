@@ -174,7 +174,6 @@ class PolicyAsk:
     tool: str
     phase: str
     reason: str | None
-    ask_kind: str | None
     # The card's id when the hook that asks keeps it over its retries.
     elicitation_id: str | None = None
 
@@ -269,7 +268,7 @@ def ask_disposition(
     An ask without a *tool*, such as one about a model request, goes by its phase.
     """
     name = tool or phase
-    ask = PolicyAsk(session, flags, name, phase, result.reason, result.ask_kind, elicitation_id)
+    ask = PolicyAsk(session, flags, name, phase, result.reason, elicitation_id)
     return next((d for p in _ask_dispositions.items() if (d := p.disposition(ask))), None)
 
 
