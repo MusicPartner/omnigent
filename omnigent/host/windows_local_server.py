@@ -141,7 +141,8 @@ def wrap_foreign_listener_check(
     """Read the listener's owner on Windows, where *original* calls every listener foreign.
 
     No listener counts as foreign too. Windows tries a closed loopback port for two seconds,
-    and whoever takes the port in that time would get the request with its login.
+    and whoever takes the port in that time would get the request with its login. When Windows
+    does not list the listeners, nobody knows who would get it.
     """
 
     @functools.wraps(original)
@@ -158,7 +159,7 @@ def wrap_foreign_listener_check(
         try:
             listeners = _loopback_listeners(module.psutil, url.port, url.hostname)
         except (module.psutil.Error, OSError):
-            return False
+            return True
         if not listeners:
             return True
         recorded = module._read_local_server_pid_file()
@@ -204,8 +205,8 @@ def wrap_listener_ownership(
 ) -> Callable[[int, int], bool | None]:
     """Refuse a recorded server's port on Windows when another account listens there.
 
-    *original* trusts every listener on Windows. That answer stays when Windows cannot list
-    the listeners. A port where nothing listens is not the server's, as on Linux.
+    *original* trusts every listener on Windows. A list that Windows does not give verifies
+    nothing. A port where nothing listens is not the server's, as on Linux.
     """
 
     @functools.wraps(original)
@@ -217,7 +218,7 @@ def wrap_listener_ownership(
         try:
             listeners = _loopback_listeners(module.psutil, port)
         except (module.psutil.Error, OSError):
-            return original(port, pid)
+            return None
         ours = bool(listeners) and _listeners_are_ours(module, pid, listeners)
         return original(port, pid) if ours else ours
 

@@ -95,14 +95,14 @@ def test_the_owner_check_can_be_switched_off(monkeypatch: pytest.MonkeyPatch) ->
     assert local_server._reused_server_listener_is_ours(8123, 1)
 
 
-def test_the_recorded_server_is_reused_when_windows_cannot_list_listeners(
+def test_the_recorded_server_is_not_reused_when_windows_cannot_list_listeners(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def refuse(kind: str) -> None:
         raise psutil.AccessDenied
 
     monkeypatch.setattr(local_server.psutil, "net_connections", refuse)
-    assert local_server._reused_server_listener_is_ours(8123, 1)
+    assert not local_server._reused_server_listener_is_ours(8123, 1)
 
 
 @pytest.mark.parametrize(("owner", "url"), [(2, _URL), (3, None)])
