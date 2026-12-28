@@ -6649,7 +6649,6 @@ _WORKFLOW_INVENTORY_TEST = (
 # Fork workflows without a model consumer, which upstream's inventory does not list.
 _FORK_WORKFLOWS = (
     "fork-docker-build.yml",
-    "fork-housekeeping.yml",
     "fork-release-ci.yml",
 )
 
