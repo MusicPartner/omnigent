@@ -20,6 +20,7 @@ def _connection_state(server: ForkServer, app: Any, stores: AppStores) -> None:
         project_connection_refusal,
     )
     from omnigent.gateway_discovery import gateway_policy_from_config
+    from omnigent.managed_connections import build_managed_connections
     from omnigent.project_connections import project_required_from_config
 
     app.state.project_store = stores.project_store
@@ -27,9 +28,10 @@ def _connection_state(server: ForkServer, app: Any, stores: AppStores) -> None:
     app.state.conversation_store = stores.conversation_store
     app.state.project_required = project_required_from_config(server.config)
     # The host credential broker looks stores up as ``<provider>_store``.
-    connections = stores.managed_connections
+    # A configured cipher whose key or database is unusable raises here and stops the start:
+    # without its connections a server could not enforce any.
+    connections = build_managed_connections(stores.conversation_store.storage_location)
     app.state.managed_connections_store = connections
-    app.state.managed_connections_client = None
     if connections is not None:
         connections.project_store = stores.project_store
         connections.session_store = stores.conversation_store
@@ -68,13 +70,14 @@ def _project_connection_routes(server: ForkServer, app: Any, stores: AppStores) 
 
 
 def _managed_connection_routes(server: ForkServer, app: Any, stores: AppStores) -> None:
-    if stores.managed_connections is None:
+    connections = app.state.managed_connections_store
+    if connections is None:
         return
     from omnigent.server.routes.managed_connections import create_managed_connections_router
 
     app.include_router(
         create_managed_connections_router(
-            stores.managed_connections, stores.auth_provider, server.permission_store
+            connections, stores.auth_provider, server.permission_store
         ),
         prefix="/v1",
         tags=["managed_connections"],

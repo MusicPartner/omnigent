@@ -364,6 +364,7 @@ def test_the_server_seam_sets_the_reporting_headers_flag(
 
     monkeypatch.setattr(project_connection_launch, "_server_enabled", None)
     store = SimpleNamespace(attribution_headers_enabled=None)
+    monkeypatch.setattr("omnigent.managed_connections.build_managed_connections", lambda _: store)
     flags = SimpleNamespace(
         enabled=lambda feature: flag and feature == Feature.CONNECTION_ATTRIBUTION_HEADERS
     )
@@ -376,6 +377,7 @@ def test_the_server_seam_sets_the_reporting_headers_flag(
     app = FastAPI()
     app.state.mcp_registry_auth = app.state.host_store = None
     app.state.host_registry = SimpleNamespace()
-    fork_server.install(app, None, SimpleNamespace(), store)  # type: ignore[arg-type]
+    sessions = SimpleNamespace(storage_location="")
+    fork_server.install(app, None, sessions)  # type: ignore[arg-type]
     assert store.attribution_headers_enabled is flag
     assert app.state.managed_connections_store is store
