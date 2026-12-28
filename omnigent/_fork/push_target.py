@@ -83,10 +83,13 @@ def _sends_what_it_names(alias: str, refs: list[str], cwd: str) -> bool:
     # Submodules have remotes of their own.
     if settings.get("recursesubmodules", "").lower() not in {*_OFF, "check"}:
         return False
+    refs = [ref for ref in refs if not ref.startswith("-")]
     if not refs:
         return settings.get("default") != "matching"
-    # The name of a local tag pushes that tag, and the policy would read it as a branch.
-    tags = {f"refs/tags/{name}" for ref in refs for name in ref.lstrip("+").split(":") if name}
+    # The name of a local tag pushes that tag, and the policy would read it as a branch, except
+    # after the word ``tag``.
+    bare = (ref for before, ref in zip(["", *refs], refs, strict=False) if before != "tag")
+    tags = {f"refs/tags/{name}" for ref in bare for name in ref.lstrip("+").split(":") if name}
     found = subprocess.check_output(
         ["git", "for-each-ref", "--format=%(refname)", *tags],
         cwd=cwd,

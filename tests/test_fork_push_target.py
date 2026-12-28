@@ -248,6 +248,7 @@ def _is_resolved(command: str, cwd: Path) -> bool:
         # Which refs match counts only for a push that names none.
         (("push.default", "matching"), "git push origin b", True),
         (("push.default", "matching"), "git push -f origin", False),
+        (("push.default", "matching"), "git push origin -q --no-verify", False),
         (("push.followTags", "1"), "git push origin b", False),
         (("remote.origin.mirror", "on"), "git push origin", False),
         (("remote.origin.push", "+b:refs/heads/main"), "git push origin", False),
@@ -261,6 +262,9 @@ def _is_resolved(command: str, cwd: Path) -> bool:
         (None, "git push origin b v1:v1", False),
         (None, "git push origin b:v1", False),
         (None, "git push origin -d v1", False),
+        # Here the policy itself reads a tag.
+        (None, "git push origin tag v1", True),
+        (None, "git push origin tag v1 v1", False),
         (None, "git push origin refs/heads/v1", True),
         # ``old`` is a tag's folder, not a tag.
         (None, "git push origin old", True),
