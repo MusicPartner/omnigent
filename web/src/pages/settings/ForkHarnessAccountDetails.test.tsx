@@ -636,6 +636,26 @@ describe("Harnesses grid", () => {
     expect(screen.getAllByText("Installed 1.0.0")).toHaveLength(2);
   });
 
+  it.each([
+    [null, 0],
+    ["4.5.6", 1],
+  ])("shows a custom agent as configured only, at version %s", (installed, footers) => {
+    hosts = [host({ configured_harnesses: { "acp:my-agent": true } })];
+    versions = {
+      "acp:my-agent": versionView("acp:my-agent", "My agent", {
+        installed_version: installed,
+        status: installed ? "ok" : "unknown",
+      }),
+    };
+    renderAt("/settings/harnesses");
+
+    const card = screen.getByTestId("harness-card-acp:my-agent");
+    expect(within(card).getByText("Configured").parentElement?.textContent).toBe("Configured");
+    // A footer sits beside a card's link, so the card's cell is searched.
+    const cell = within(card.parentElement as HTMLElement);
+    expect(cell.queryAllByText(/^Installed/)).toHaveLength(footers);
+  });
+
   it("says on the card why an ACP agent's command is refused", () => {
     hosts = [host({ configured_harnesses: { "acp:my-agent": false } })];
     versions = {

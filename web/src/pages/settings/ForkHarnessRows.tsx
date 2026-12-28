@@ -24,6 +24,7 @@ import {
   FORK_ACP_ALWAYS_IDS,
   FORK_GRID_ROWS,
   forkAcpDisplayNames,
+  isCustomAcpAgent,
   terminalOutdated,
 } from "@/lib/forkHarnessRows";
 import {
@@ -159,7 +160,7 @@ export function forkStatusText(
     return (
       <ForkHarnessReadyStatus
         signIn={signIn === undefined ? ownSignIn : signIn}
-        credential={credential}
+        credential={isCustomAcpAgent(entry.harness) ? undefined : credential}
         providers={copilot && !gateway ? copilotProviders(account, entry.harness) : null}
         // The details page lists the accounts below, so its line has no list of its own.
         accountsEntry={signIn === undefined ? harnessRowEntries(entry).accounts : undefined}
@@ -252,9 +253,11 @@ export function HarnessCardFrame({
   children: ReactNode;
 }) {
   const { card, version: versionEntry } = harnessRowEntries(entry);
-  // A row the host doesn't report has no installed version to show.
+  // A row the host doesn't report has no installed version to show, and a person's own agent
+  // whose version the host could not read has nothing to say about it.
+  const unread = isCustomAcpAgent(entry.harness) && version?.row.installed_version === null;
   const footer =
-    version && !rowUnreported(entry, host) ? (
+    version && !unread && !rowUnreported(entry, host) ? (
       <HarnessVersionFooter
         version={version}
         entry={versionEntry}

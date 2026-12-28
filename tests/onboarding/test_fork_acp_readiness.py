@@ -436,6 +436,9 @@ def test_a_launch_with_an_inference_binding_also_finds_a_missing_program(
     assert missing is not None
     assert missing.install_hint == "its program is not installed on that host"
     assert harness_install.harness_setup_hint("acp:agent-1") == missing.install_hint
+    # An agent that was deleted: `omni setup` cannot bring it back.
+    removed = harness_install.harness_setup_hint("acp:not-in-the-config")
+    assert "add it again under Settings > Harnesses, or start a new chat" in removed
 
 
 @pytest.mark.parametrize("stream", ["stdout", "stderr"])

@@ -5,6 +5,7 @@
 import { FORK_HARNESS_NAMES, harnessTextName } from "@/lib/forkHarnessNames";
 import type { Host } from "@/hooks/useHosts";
 import { harnessStatus } from "@/lib/harnessFix";
+import { isCopilotAccountHarness } from "@/lib/forkCopilotAccount";
 import type { HarnessRow } from "@/lib/harnessRows";
 import type { NativeModelOption } from "@/lib/types";
 
@@ -33,6 +34,14 @@ export function forkAcpDisplayNames(
 ): Readonly<Record<string, string>> {
   const own = labels["acp:copilot-cli"];
   return own && own !== FORK_HARNESS_NAMES["acp:copilot-cli"] ? {} : FORK_ACP_DISPLAY_NAMES;
+}
+
+/**
+ * Whether *harness* is an agent a person added. Omnigent knows nothing of its sign-in or of where
+ * its version comes from; a Copilot entry with other arguments has Copilot's.
+ */
+export function isCustomAcpAgent(harness: string): boolean {
+  return harness.startsWith("acp:") && !isCopilotAccountHarness(harness);
 }
 
 /** ACP agents that always have a row: an older host that doesn't report one shows it as such. */

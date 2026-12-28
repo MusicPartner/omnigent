@@ -41,13 +41,34 @@ function isTabBar({ target }: SettingsSearchResult): boolean {
 }
 
 /**
+ * A dialog's control would name its subject twice, "Manage ACP agents · ACP agents · …", which
+ * pushes the section off a phone's screen.
+ */
+function subjectOnce(result: SettingsSearchResult): SettingsSearchResult {
+  const { target, placeRanges } = result;
+  const [opener = "", subject] = target.place.split(" · ");
+  if (subject !== target.entry.label || !opener.includes(subject)) return result;
+  const from = `${opener} · `.length;
+  const length = `${subject} · `.length;
+  return {
+    ...result,
+    target: { ...target, place: target.place.slice(0, from) + target.place.slice(from + length) },
+    // The marks behind the dropped name move up with their text.
+    placeRanges: placeRanges.flatMap(({ start, end }) => {
+      if (end <= from) return [{ start, end }];
+      return start >= from + length ? [{ start: start - length, end: end - length }] : [];
+    }),
+  };
+}
+
+/**
  * A harness's card comes before its other rows. A title is not listed again in the same place,
  * or in the place that carries the title: a card's link and its harness's page.
  */
 export function forkSearchResults(results: SettingsSearchResult[]): SettingsSearchResult[] {
   const listed: SettingsSearchTarget[] = [];
   const shown = results.filter((result) => !isTabBar(result));
-  return cardsFirst(shown).filter(({ target }) => {
+  const once = cardsFirst(shown).filter(({ target }) => {
     const repeated = listed.some(
       (other) =>
         other.label === target.label &&
@@ -56,4 +77,5 @@ export function forkSearchResults(results: SettingsSearchResult[]): SettingsSear
     if (!repeated) listed.push(target);
     return !repeated;
   });
+  return once.map(subjectOnce);
 }

@@ -576,8 +576,11 @@ def test_a_card_with_the_agents_options_shows_what_runs_not_the_title(
 
 # A direction override, a zero-width space and a joiner inside a word; then an emoji of three
 # parts and a Persian word, whose joiners belong to them.
-_DISGUISED = "rm \u202egpj.exe\u200b x\u200dy\x80\x9b2K\x9f"
-_SPELLED = "rm <U+202E>gpj.exe<U+200B> x<U+200D>y<U+0080><U+009B>2K<U+009F>"
+_DISGUISED = "rm \u202egpj.exe\u200b x\u200dy\x80\x9b2K\x9f\x00\x07\x1b[2K\x7f\t\r\n"
+_SPELLED = (
+    "rm <U+202E>gpj.exe<U+200B> x<U+200D>y<U+0080><U+009B>2K<U+009F>"
+    "<U+0000><U+0007><U+001B>[2K<U+007F>\t\r\n"
+)
 _ORDINARY = "\U0001f468\u200d\U0001f469\u200d\U0001f467 \u0645\u06cc\u200c\u062e"
 
 

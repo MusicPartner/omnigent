@@ -571,17 +571,45 @@ async def test_the_former_id_of_another_persons_agent_is_not_named(
     assert (await auth_client.get(url, headers=_as(BOB))).status_code == 404
 
 
-async def test_a_single_user_server_offers_every_agent(
+async def test_a_single_user_server_offers_the_agents_a_host_has(
     stores: SimpleNamespace, app: FastAPI, client: httpx.AsyncClient, db_uri: str
 ) -> None:
     app.state.suppressed_agent_names = _seed(stores)
-    app.state.host_store = HostStore(db_uri)
-    fork_picker_agents.seed_advertised_acp_agents({"acp:left-over": True})
+    hosts = app.state.host_store = HostStore(db_uri)
+    host_id = uuid.uuid4().hex
 
-    listed = (await client.get("/v1/agents?limit=100")).json()
-    assert "left-over" in {agent["name"] for agent in listed["data"]}
-    url = f"/v1/agents/{builtin_agent_id('left-over')}"
-    assert (await client.get(url)).status_code == 200
+    def report(*slugs: str) -> None:
+        readiness: dict[str, bool | str] = {f"acp:{slug}": True for slug in slugs}
+        hosts.upsert_on_connect(host_id, "laptop", "local", configured_harnesses=readiness)
+        fork_picker_agents.seed_advertised_acp_agents(readiness, "local")
+
+    async def offered() -> tuple[set[str], set[str]]:
+        listed = (await client.get("/v1/agents?limit=100")).json()
+        names = {agent["name"] for agent in listed["data"]}
+        return names & {"kept", "gone"}, {"kept", "gone"} & set(listed["suppressed_agent_names"])
+
+    report("kept", "gone")
+    agent_url = f"/v1/agents/{builtin_agent_id('gone')}"
+    created = await client.post("/v1/sessions", json={"agent_id": builtin_agent_id("gone")})
+    assert created.status_code == 201, created.text
+    assert await offered() == ({"kept", "gone"}, set())
+
+    # Deleted on the host. Named as hidden, or the web would offer it from the recent chat.
+    report("kept")
+    assert await offered() == ({"kept"}, {"gone"})
+    assert (await client.get(agent_url)).status_code == 404
+    kept_chat = await client.get(f"/v1/sessions/{created.json()['id']}/agent")
+    assert (kept_chat.json()["name"], kept_chat.json()["harness"]) == ("gone", "acp:gone")
+
+    # An offline host keeps its agents, also after a server restart.
+    hosts.set_offline(host_id)
+    app.state.suppressed_agent_names = _seed(stores)
+    app.state.host_store = HostStore(db_uri)
+    assert await offered() == ({"kept"}, {"gone"})
+
+    report("kept", "gone")
+    assert await offered() == ({"kept", "gone"}, set())
+    assert (await client.get(agent_url)).status_code == 200
 
 
 @pytest.fixture()

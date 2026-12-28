@@ -122,11 +122,11 @@ for _module_name in (
     )
 
 
-# Direction controls, invisible characters and C1 controls, which can move the cursor or clear
-# text in a terminal. Emoji and several scripts need the two joiners between their own letters,
-# so those count only next to plain text.
+# Direction controls, invisible characters, and the C0 (but tab, CR and LF), DEL and C1 controls,
+# which can move the cursor or clear text in a terminal. Emoji and several scripts need the two
+# joiners between their own letters, so those count only next to plain text.
 _DISGUISING = re.compile(
-    r"[\x80-\x9f\u00ad\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff"
+    r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u00ad\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff"
     r"\U000e0000-\U000e007f]|(?<=[\x00-\x7f])[\u200c\u200d]|[\u200c\u200d](?=[\x00-\x7f])"
 )
 # Parts of a card the answer must repeat exactly, so they stay as sent.

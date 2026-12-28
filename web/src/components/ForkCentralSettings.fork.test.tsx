@@ -257,6 +257,20 @@ describe("ForkCentralSettings", () => {
     render(<ForkCentralSettings />, { wrapper: MemoryRouter });
     expect(row("example_text").getByRole("alert")).toHaveTextContent(refusal);
     expect(row("example_choice").queryByRole("alert")).toBeNull();
+    // The heading does not name a value that is not sent.
+    const heading = row("example_text").queryByText(
+      (_, element) => element?.textContent === "Enforced · not used",
+    );
+    expect(heading !== null).toBe(pinned);
+  });
+
+  it("breaks a long configuration name at its dots only", () => {
+    mockSettings([
+      boolSetting({ pinned: true, pinned_key: "central_settings.claude_client_label" }),
+    ]);
+    render(<ForkCentralSettings />, { wrapper: MemoryRouter });
+    const name = row("outbound_privacy").getByText("central_settings.claude_client_label");
+    expect(name.innerHTML).toBe("central_settings.<wbr>claude_client_label");
   });
 
   it("shows a pinned setting read-only with the reason", () => {
