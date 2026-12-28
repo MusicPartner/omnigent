@@ -199,6 +199,16 @@ it.each([
   vi.unstubAllGlobals();
 });
 
+it("claims nothing about Copilot plugins when no row names one", () => {
+  hosts = [SDK_ONLY];
+  inventory = { ...COPILOT_INVENTORY, context: { ...COPILOT_INVENTORY.context, plugins: [] } };
+  renderAt("/settings/harnesses/copilot");
+
+  expect(screen.getByRole("tab", { name: "Skills · 1" })).toBeTruthy();
+  expect(screen.queryByRole("tab", { name: /Plugins/ })).toBeNull();
+  expect(screen.queryByText(/No plugins found/)).toBeNull();
+});
+
 describe("Copilot SDK page", () => {
   it("lists its MCP servers, skills and plugins, read-only, from the Copilot configuration", () => {
     hosts = [SDK_ONLY];

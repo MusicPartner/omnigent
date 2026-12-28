@@ -1,5 +1,5 @@
 import { FamilyList, PassedMcpServers } from "./ForkHarnessDetails";
-import { hasPluginMetadata } from "@/hooks/forkHarnessInventory";
+import { shownKinds } from "@/hooks/forkHarnessInventory";
 import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useSetMcpServerEnabled } from "@/hooks/useSetMcpServerEnabled";
@@ -166,7 +166,7 @@ export function HarnessCatalog({
   const [contentSupported, setContentSupported] = useState(DETAILED_HARNESSES.has(family));
   const families = useMemo(() => [family], [family]);
   const inventory = useHarnessInventory(host, {
-    includePluginMetadata: hasPluginMetadata(family),
+    includePluginMetadata: family === "claude",
     families,
   });
   const back = () => setOpen(null);
@@ -211,7 +211,7 @@ export function HarnessCatalog({
   };
   const loading = inventory.status === "loading";
   const failed = (kind: CatalogKind) =>
-    kind === "plugins" && !hasPluginMetadata(family)
+    kind === "plugins" && family !== "claude"
       ? unavailable.includes("skills") && unavailable.includes("mcps")
       : unavailable.includes(kind);
 
@@ -257,6 +257,8 @@ export function HarnessCatalog({
           Couldn't load {noun} from {host.name}.
         </Notice>
       );
+    if (count === 0 && family === "copilot" && kind === "plugins")
+      return <Notice>Omnigent doesn't list Copilot's plugins.</Notice>;
     if (count === 0)
       return (
         <Notice>
@@ -280,7 +282,7 @@ export function HarnessCatalog({
           className="w-full justify-start border-b border-border px-0"
           {...settingsControlProps(HARNESS_DETAIL_ENTRIES.entry(entries.harness), "tab")}
         >
-          {KINDS.map((k) => (
+          {shownKinds(KINDS, family, own.plugins.length).map((k) => (
             <TabsTrigger
               key={k.id}
               value={k.id}
