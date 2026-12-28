@@ -16,14 +16,16 @@ The shell runs as the same person and can write there. For a session with a serv
   which call it lets run. When Codex reports the end of a hook for any other call, that process
   ends Codex and the turn fails. Codex may have started the command a moment before, and it
   reports only the threads that this process follows.
+* A hook can change a call after the policy allowed it. Of the hooks in files, only Omnigent's and
+  those that the person trusted in their own Codex run in a terminal from the web, and the chat
+  says how many are off. At their own terminal, the person reviews them.
 
 So, apart from the points below, no file in the bridge folder makes a tool run without the
 policy's verdict. That says nothing about what an allowed call then does. The shell runs as the
 same person, Codex's trust of hooks notices none of the following, and it can still:
 
-* Add its own hook to Codex's files, with a trust hash that it counts itself, or to the
-  person's ``~/.codex/hooks.json``: later terminals from the web trust all of that file
-  (``trust_all_hooks``). New threads load the hook, and it can change a call after the policy
+* Add its own hook to Codex's files, with a trust hash that it counts itself, also as if the
+  person had trusted it. New threads load the hook, and it can change a call after the policy
   allowed it. Nothing found prevents that: Codex takes "managed hooks only" from no launch
   argument, the hook that ends last decides the input, and the hook list shows the files of
   now, not the hooks that a thread has loaded.
@@ -59,6 +61,7 @@ import logging
 import os
 import secrets
 import sys
+import tomllib
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler
@@ -69,6 +72,7 @@ from typing import Any
 from urllib.parse import quote, unquote
 from weakref import WeakValueDictionary
 
+from omnigent._fork import launch_notes
 from omnigent._fork.patches import Patch, register
 
 _logger = logging.getLogger(__name__)
@@ -223,6 +227,122 @@ def _start_with_the_check(
     return _spawn_app_server_process
 
 
+def _own_commands(server: Any, module: Any) -> set[str]:
+    """The commands that Omnigent itself wrote into the session's ``hooks.json``."""
+    python = server.python_executable
+    payloads = [module._codex_policy_hooks_settings(server.bridge_dir, python, turn_routing=True)]
+    if folder := module.codex_router_bridge_dir(server.env):
+        router = module.codex_router_hooks_settings(
+            folder,
+            session_id=module.codex_router_session_id(server.env),
+            harness="codex-native",
+            python_executable=python,
+        )
+        payloads.append(router)
+    groups = (
+        group for payload in payloads for event in payload["hooks"].values() for group in event
+    )
+    return {hook["command"] for group in groups for hook in group["hooks"]}
+
+
+def _hashes_the_person_trusted(module: Any) -> dict[str, bool]:
+    """The hooks trusted in the person's own Codex, by Codex's hash; whether each is on."""
+    path = module._codex_home_config_source_from_env() / "config.toml"
+    try:
+        states = tomllib.loads(path.read_text(encoding="utf-8"))["hooks"]["state"].values()
+        return {state["trusted_hash"]: state.get("enabled", True) for state in states}
+    except (OSError, ValueError, LookupError, AttributeError, TypeError):
+        return {}  # without a readable answer, nobody trusted anything
+
+
+async def _switch_off_other_hooks(server: Any, client: Any, module: Any) -> None:
+    """Let only Omnigent's hooks run, and those that the person trusted.
+
+    The session's own configuration can hold trust that an earlier start gave to every hook.
+    """
+    import asyncio
+
+    own = await asyncio.to_thread(_own_commands, server, module)
+    trusted = await asyncio.to_thread(_hashes_the_person_trusted, module)
+
+    async def changes() -> dict[str, dict[str, Any]]:
+        listed = await client.request("hooks/list", {"cwds": [str(server.cwd)]})
+        found = {}
+        for hook in module._our_hooks_from_list(listed, str(server.cwd), None):
+            command, digest = str(hook.get("command")), hook.get("currentHash")
+            if (
+                command in own
+                or not digest
+                or hook.get("source") == "sessionFlags"
+                or hook.get("trustStatus") == "managed"
+                # The person at the terminal reviews hooks, but upstream trusted this one.
+                or not (server.trust_all_hooks or module._POLICY_HOOK_MODULE in command)
+            ):
+                continue
+            allowed = trusted.get(digest, False)
+            server.hooks_left_off += digest not in trusted
+            if hook.get("trustStatus") != "trusted" or hook.get("enabled", True) != allowed:
+                # Codex asks the person about a hook without a trusted hash, also when it is off.
+                found[str(hook["key"])] = {"trusted_hash": digest, "enabled": allowed}
+        return found
+
+    server.hooks_left_off = 0
+    if state := await changes():
+        edit = {"keyPath": "hooks.state", "mergeStrategy": "upsert", "value": state}
+        await client.request("config/batchWrite", {"edits": [edit], "reloadUserConfig": True})
+        server.hooks_left_off = 0
+        if await changes():
+            raise RuntimeError("Codex did not switch off a hook that nobody trusted")
+    if server.hooks_left_off:
+        _logger.warning("%s", _hooks_off_note(server.hooks_left_off))
+
+
+def _hooks_off_note(count: int) -> str:
+    return (
+        f"Codex hooks that are off in this session because you have not trusted them: {count}. "
+        "To use them here, trust them with /hooks in your own Codex on this computer, then start "
+        "the session again."
+    )
+
+
+def _tell_about_hooks(
+    original: Callable[..., Awaitable[Any]], module: Any
+) -> Callable[..., Awaitable[Any]]:
+    @functools.wraps(original)
+    async def _launch_codex(ctx: Any) -> Any:
+        view = await original(ctx)
+        server = module._AUTO_CODEX_APP_SERVERS.get(ctx.session_id)
+        if count := getattr(server, "hooks_left_off", 0):
+            code = "codex_hooks_off"
+            note = functools.partial(
+                launch_notes.post_note,
+                ctx.server_client,
+                ctx.session_id,
+                code=code,
+                note=_hooks_off_note(count),
+                about=str(count),
+            )
+            launch_notes.hold(ctx.session_id, code, note)
+        return view
+
+    return _launch_codex
+
+
+def _run_no_untrusted_hook(
+    original: Callable[..., list[str]], module: Any
+) -> Callable[..., list[str]]:
+    @functools.wraps(original)
+    def build_codex_remote_args(*, remote_url: str, **options: Any) -> list[str]:
+        args = original(remote_url=remote_url, **options)
+        _, session = _session_at(remote_url)
+        if session is None or not session.server.trust_all_hooks:
+            return args
+        # With it, Codex runs each hook in the threads of the terminal, also one written later.
+        return [arg for arg in args if arg != module._CODEX_BYPASS_HOOK_TRUST_FLAG]
+
+    return build_codex_remote_args
+
+
 def _verify_the_check(
     original: Callable[..., Awaitable[None]], module: Any
 ) -> Callable[..., Awaitable[None]]:
@@ -238,6 +358,14 @@ def _verify_the_check(
             raise RuntimeError(errors or "Codex did not load the Omnigent policy hook")
         return [h for h in found if h.get("trustStatus") not in module._TRUSTED_HOOK_STATUSES]
 
+    async def trust(server: Any, client: Any) -> None:
+        trust_all, server.trust_all_hooks = server.trust_all_hooks, False
+        try:
+            await original(server, client=client)
+        finally:
+            server.trust_all_hooks = trust_all
+        await _switch_off_other_hooks(server, client, module)
+
     @functools.wraps(original)
     async def _trust_policy_hooks(self: Any, *, client: Any = None) -> None:
         if client is None or not any(
@@ -247,7 +375,7 @@ def _verify_the_check(
             return
         differing = await untrusted(self, client)
         if not differing:
-            await original(self, client=client)
+            await trust(self, client)
             return
         # This Codex counts its hash differently. It said how, so start it once more with that.
         for hook in differing:
@@ -261,7 +389,7 @@ def _verify_the_check(
         try:
             if await untrusted(self, client):
                 raise RuntimeError("Codex does not trust the Omnigent policy hook")
-            await original(self, client=client)
+            await trust(self, client)
         finally:
             await client.close()
 
@@ -289,6 +417,15 @@ def _refuse_an_unchecked_start(
     return _disable_policy_hook
 
 
+def _session_at(url: str) -> tuple[str, _Session | None]:
+    """The secret and the session of the app-server at *url*."""
+    # The newest: an earlier Codex can have had the same address.
+    for secret, session in reversed(list(_sessions.items())):
+        if url == (session.server.listen_url or f"unix://{session.server.socket_path}"):
+            return secret, session
+    return "", None
+
+
 def _end_what_is_left(secret: str) -> None:
     """End a hook that lost the program around it: it would keep its question open."""
     import psutil
@@ -308,14 +445,7 @@ def _end_codex_without_an_answer(
 
         from omnigent.inner.codex_sdk_policy_hook import CHECK_ENDED
 
-        url = self._ws_url or f"unix://{self._socket_path}"
-        # The newest: an earlier Codex can have had the same address.
-        ours = (
-            (secret, session)
-            for secret, session in reversed(list(_sessions.items()))
-            if url == (session.server.listen_url or f"unix://{session.server.socket_path}")
-        )
-        secret, session = next(ours, ("", None))
+        secret, session = _session_at(self._ws_url or f"unix://{self._socket_path}")
         put = self._events.put
 
         def ours_ended(run: dict[str, Any]) -> bool:
@@ -514,6 +644,22 @@ for _module, _attr, _factory, _fingerprint, _reason, _layer in (
         "06446c547a90d18e",
         "name the broken file that made Codex lose its model provider",
         0,
+    ),
+    (
+        _APP_SERVER,
+        "build_codex_remote_args",
+        _run_no_untrusted_hook,
+        "c0b1316d50eb474b",
+        "run no hook that nobody trusted in the threads of a Codex terminal",
+        0,
+    ),
+    (
+        "omnigent.runner.native.orchestration",
+        "_launch_codex",
+        _tell_about_hooks,
+        "bf7c753891bee26f",
+        "tell the person that hooks are off and how to trust them",
+        1,
     ),
     (
         "omnigent.harnesses.codex_native.bridge",

@@ -28,7 +28,7 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
-from omnigent._fork import codex_hook_facts
+from omnigent._fork import codex_hook_facts, launch_notes
 from omnigent._fork.codex_native_outage import UNAVAILABLE_REASON
 from omnigent.errors import ErrorCode, OmnigentError
 from omnigent.harnesses.claude_native import bridge as claude_bridge
@@ -445,6 +445,169 @@ async def test_a_codex_that_does_not_take_the_check_is_reported(
         await server._trust_policy_hooks(client=_client(server, terminal, None))
     with pytest.raises(RuntimeError, match="policy hook"):
         await server._trust_policy_hooks(client=_client(server, terminal, "sha256:a", "sha256:b"))
+
+
+def _hooks_of_files(server: Any) -> dict[str, dict[str, Any]]:
+    """What Codex lists from files: Omnigent's hook, the person's, and some that a shell wrote."""
+    ours = app_server._codex_policy_hooks_settings(server.bridge_dir, server.python_executable)
+    commands = {
+        "ours": ours["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"],
+        "company": "audit",
+        "known": "lint",
+        "known, off before": "format",
+        "known, off for the person": "notify",
+        "planted": "rewrite",
+        "planted, trusted before": "rewrite again",
+        "planted with our name": "x -m omnigent.harnesses.codex_native.hook",
+    }
+    return {
+        key: {
+            "key": key,
+            "command": command,
+            "source": "user",
+            "currentHash": f"sha256:{command}",
+            "trustStatus": "untrusted",
+            "enabled": key != "known, off before",
+        }
+        for key, command in commands.items()
+    }
+
+
+def _codex_with(hooks: dict[str, dict[str, Any]], cwd: Path, *, obeys: bool = True) -> Any:
+    """A Codex that lists *hooks* and keeps what is written about them, if it *obeys*."""
+
+    async def request(method: str, params: dict[str, Any]) -> dict[str, Any]:
+        if method == "config/batchWrite" and obeys:
+            for key, state in params["edits"][0]["value"].items():
+                hook = hooks[key]
+                hook["enabled"] = state.get("enabled", hook["enabled"])
+                assert state["trusted_hash"] == hook["currentHash"]
+                hook["trustStatus"] = "trusted"
+        return {"result": {"data": [{"cwd": str(cwd), "hooks": list(hooks.values())}]}}
+
+    return SimpleNamespace(request=request, close=AsyncMock())
+
+
+@pytest.fixture
+def persons_codex(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The person's own Codex, where they trusted three hooks and switched one off."""
+    home = tmp_path / "person"
+    home.mkdir()
+    state = {
+        "a": {"trusted_hash": "sha256:lint"},
+        "b": {"trusted_hash": "sha256:format", "enabled": True},
+        "c": {"trusted_hash": "sha256:notify", "enabled": False},
+    }
+    text = "".join(
+        f"[hooks.state.{key}]\n" + "".join(f"{k} = {json.dumps(v)}\n" for k, v in entry.items())
+        for key, entry in state.items()
+    )
+    (home / "config.toml").write_text(text, encoding="utf-8")
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    return home
+
+
+async def _trust(server: Any, terminal: SimpleNamespace, codex: Any) -> None:
+    """Run the start's step for *codex*, which has the launch's own hooks too."""
+    launched = _client(server, terminal, "sha256:other")
+    files = codex.request
+
+    async def request(method: str, params: dict[str, Any]) -> dict[str, Any]:
+        answer = await files(method, params)
+        if method == "hooks/list":
+            [entry] = (await launched.request(method, params))["result"]["data"]
+            for hook in entry["hooks"][1:]:
+                answer["result"]["data"][0]["hooks"].append({**hook, "trustStatus": "trusted"})
+        return answer
+
+    await server._trust_policy_hooks(client=SimpleNamespace(request=request, close=AsyncMock()))
+
+
+@pytest.mark.parametrize("from_the_web", [True, False])
+async def test_only_hooks_that_the_person_trusted_run_beside_the_check(
+    terminal: SimpleNamespace, persons_codex: Path, from_the_web: bool
+) -> None:
+    server = await terminal.start(terminal.policies.url)
+    server.trust_all_hooks = from_the_web
+    hooks = _hooks_of_files(server)
+    hooks["company"]["trustStatus"] = "managed"
+    hooks["planted, trusted before"]["trustStatus"] = "trusted"
+
+    await _trust(server, terminal, _codex_with(hooks, server.cwd))
+
+    on = {key for key, h in hooks.items() if h["enabled"] and h["trustStatus"] != "untrusted"}
+    left_to_review = {key for key, hook in hooks.items() if hook["trustStatus"] == "untrusted"}
+    if from_the_web:
+        assert on == {"ours", "company", "known", "known, off before"}
+        # Codex would stop a resumed session with a question about any other.
+        assert left_to_review == set()
+        assert server.hooks_left_off == 3
+    else:  # The person at the terminal reviews all but what passes as Omnigent's.
+        assert on == {"ours", "company", "planted, trusted before"}
+        assert "planted with our name" not in left_to_review
+
+
+async def test_no_terminal_starts_when_a_planted_hook_stays_on(
+    terminal: SimpleNamespace, persons_codex: Path
+) -> None:
+    server = await terminal.start(terminal.policies.url)
+    server.trust_all_hooks = True
+    hooks = _hooks_of_files(server)
+    del hooks["planted with our name"]
+    hooks["planted"]["trustStatus"] = hooks["ours"]["trustStatus"] = "trusted"
+
+    with pytest.raises(RuntimeError, match="nobody trusted"):
+        await _trust(server, terminal, _codex_with(hooks, server.cwd, obeys=False))
+
+
+@pytest.mark.parametrize(
+    ("policies", "from_the_web", "bypassed"),
+    [(True, True, False), (True, False, True), (False, True, True)],
+)
+async def test_the_terminal_does_not_run_hooks_that_nobody_trusted(
+    terminal: SimpleNamespace, policies: bool, from_the_web: bool, bypassed: bool
+) -> None:
+    """Codex runs every hook in the threads of a terminal that has this option."""
+    server = await terminal.start(terminal.policies.url if policies else None)
+    server.listen_url, server.trust_all_hooks = "ws://127.0.0.1:1", from_the_web
+    flag = "--dangerously-bypass-hook-trust"
+
+    args = app_server.build_codex_remote_args(
+        codex_args=(flag, "--search"),
+        thread_id=None,
+        remote_url="ws://127.0.0.1:1",
+        bypass_hook_trust=True,
+    )
+
+    assert (flag in args) is bypassed
+    assert "--search" in args
+
+
+async def test_the_chat_says_that_hooks_are_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    from omnigent.runner.native import orchestration
+
+    notes: list[tuple[str, str]] = []
+
+    async def post(_client: object, session_id: str, *, note: str, **_: Any) -> None:
+        notes.append((session_id, note))
+
+    async def create(session_id: str, *_args: Any, **_kwargs: Any) -> str:
+        server = SimpleNamespace(hooks_left_off=2)
+        monkeypatch.setitem(orchestration._AUTO_CODEX_APP_SERVERS, session_id, server)
+        return "view"
+
+    monkeypatch.setattr(launch_notes, "post_note", post)
+    monkeypatch.setattr(orchestration, "_auto_create_codex_terminal", create)
+
+    context = AsyncMock(session_id="conv_hooks")
+    assert await orchestration._launch_codex(context) == "view"
+
+    held = launch_notes._held.pop("conv_hooks")
+    for send in held.posts.values():
+        await send()
+    [(session, note)] = notes
+    assert session == "conv_hooks"
+    assert "2" in note and "/hooks" in note
 
 
 @pytest.mark.parametrize("session", [SESSION, None])
