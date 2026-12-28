@@ -511,7 +511,8 @@ def persons_codex(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         + "".join(f"{k} = {json.dumps(v)}\n" for k, v in entry.items())
         for key, entry in state.items()
     )
-    (home / "config.toml").write_text(text, encoding="utf-8")
+    # With the byte order mark that some Windows editors write.
+    (home / "config.toml").write_text(text, encoding="utf-8-sig")
     monkeypatch.setenv("CODEX_HOME", str(home))
     return home
 

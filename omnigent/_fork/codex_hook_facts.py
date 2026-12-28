@@ -61,7 +61,6 @@ import logging
 import os
 import secrets
 import sys
-import tomllib
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler
@@ -247,15 +246,17 @@ def _own_commands(server: Any, module: Any) -> set[str]:
 
 def _trusted_by_the_person(module: Any) -> dict[str, tuple[str, bool]]:
     """The hooks trusted in the person's own Codex, by key: Codex's hash and whether it is on."""
-    path = module._codex_home_config_source_from_env() / "config.toml"
+    from omnigent.inner.codex_config_files import read_config
+
     try:
-        states = tomllib.loads(path.read_text(encoding="utf-8"))["hooks"]["state"].items()
+        config = read_config(module._codex_home_config_source_from_env() / "config.toml")
+        states = config["hooks"]["state"].items()
         return {
             key: (state["trusted_hash"], state.get("enabled", True))
             for key, state in states
             if "trusted_hash" in state  # Codex also keeps whether an untrusted hook is on
         }
-    except (OSError, ValueError, LookupError, AttributeError, TypeError):
+    except (LookupError, AttributeError, TypeError):
         return {}  # without a readable answer, nobody trusted anything
 
 
