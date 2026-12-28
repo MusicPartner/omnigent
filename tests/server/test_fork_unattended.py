@@ -808,7 +808,6 @@ async def _own_question(
     flag: bool = True,
     watched: bool = False,
     run: bool = True,
-    **kwargs: bool,
 ) -> tuple[bool, Mock, AsyncMock]:
     """Settle an agent's own card of a session; return the answer, the stream and the verdict."""
     from omnigent.server import feature_flags
@@ -816,7 +815,6 @@ async def _own_question(
     flags = resolve_feature_flags({"OMNIGENT_FEATURES": "unattended_sessions" if flag else ""})
     monkeypatch.setattr(feature_flags, "_serving_feature_flags", lambda: flags)
     monkeypatch.setattr(unattended, "_person_streams", {"conv_1": [PERSON]} if watched else {})
-    monkeypatch.setattr(unattended, "_WATCH_INTERVAL_SECONDS", 0)
     stream, resolve = Mock(), AsyncMock()
     monkeypatch.setattr(helpers, "session_stream", stream)
     monkeypatch.setattr(orchestration, "_resolve_elicitation", resolve)
@@ -827,16 +825,15 @@ async def _own_question(
         lambda: Mock(get_conversation=Mock(return_value=None)),
     )
     store = Mock(get_conversation=Mock(return_value=session))
-    refused = await unattended.refuse_unwatched_question("conv_1", _CARD, store, **kwargs)
+    refused = await unattended.refuse_unwatched_question("conv_1", _CARD, store)
     await asyncio.gather(*unattended._card_watchers)
     return refused, stream, resolve
 
 
-@pytest.mark.parametrize("registers_later", [False, True], ids=["agent", "mcp-server"])
 async def test_an_agents_own_question_is_answered_no_in_an_unwatched_run(
-    monkeypatch: pytest.MonkeyPatch, registers_later: bool
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    refused, stream, resolve = await _own_question(monkeypatch, registers_later=registers_later)
+    refused, stream, resolve = await _own_question(monkeypatch)
 
     assert refused
     denied = stream.publish.call_args.args[1]
@@ -904,11 +901,15 @@ async def test_an_acp_agent_is_told_why_the_server_answered(
     assert "_meta" not in AcpExecutor._permission_outcome(params, allow=False)
 
 
-async def test_an_mcp_servers_form_in_an_unwatched_run_shows_no_card(
+@pytest.mark.parametrize("late", [0, 0.15], ids=["at-once", "slow-runner"])
+async def test_an_mcp_servers_form_in_an_unwatched_run_is_answered_no_without_a_card(
     policy_client: httpx.AsyncClient,
     policy_app: FastAPI,
     monkeypatch: pytest.MonkeyPatch,
+    late: float,
 ) -> None:
+    """The runner waits for the answer only once it has read the server's reply."""
+    from omnigent.runner import pending_approvals
     from omnigent.runtime import get_conversation_store, pending_elicitations
     from omnigent.server import feature_flags
 
@@ -917,9 +918,16 @@ async def test_an_mcp_servers_form_in_an_unwatched_run_shows_no_card(
     policy_app.state.feature_flags = flags
     monkeypatch.setattr(feature_flags, "_serving_feature_flags", lambda: flags)
     monkeypatch.setattr(unattended, "_person_streams", {})
-    monkeypatch.setattr(unattended, "_WATCH_INTERVAL_SECONDS", 0)
-    resolve = AsyncMock()
-    monkeypatch.setattr(orchestration, "_resolve_elicitation", resolve)
+    monkeypatch.setattr(unattended, "_FORM_ANSWER_DELAYS", (0.01, 0.05, 0.1, 0.5, 1))
+    refusals = Mock(wraps=unattended._publish_refused_question)
+    monkeypatch.setattr(unattended, "_publish_refused_question", refusals)
+    sent: list[dict[str, Any]] = []
+
+    async def to_runner(_session_id: str, data: dict[str, Any], _router: object) -> None:
+        sent.append(data)
+        pending_approvals.resolve(data["elicitation_id"], data["action"] == "accept")
+
+    monkeypatch.setattr(helpers, "_forward_approval_to_runner", to_runner)
     agent = await create_test_agent(client)
     created = await client.post("/v1/sessions", json={"agent_id": agent["id"]})
     session_id = created.raise_for_status().json()["id"]
@@ -929,12 +937,51 @@ async def test_an_mcp_servers_form_in_an_unwatched_run_shows_no_card(
         f"/v1/sessions/{session_id}/events",
         json={"type": "mcp_elicitation", "data": {"message": "Which one?"}},
     )
-    await asyncio.gather(*unattended._card_watchers)
-
     elicitation_id = response.raise_for_status().json()["elicitation_id"]
     assert pending_elicitations.lookup(elicitation_id, conversation_id=session_id) is None
-    assert resolve.await_args.args[1]["elicitation_id"] == elicitation_id
-    assert resolve.await_args.args[1]["action"] == "cancel"
+    await asyncio.sleep(late)
+    async with asyncio.timeout(5):  # the wait's own limit is a day
+        verdict = await pending_approvals.wait_for_user_verdict(
+            elicitation_id=elicitation_id, conversation_id=session_id, publish_event=Mock()
+        )
+    await asyncio.gather(*unattended._card_watchers)
+
+    assert not verdict.approved
+    assert {(each["elicitation_id"], each["action"]) for each in sent} == {
+        (elicitation_id, "cancel")
+    }
+    assert refusals.call_count == 1
+
+
+@pytest.mark.parametrize("afterwards", [None, "resp_2"], ids=["turn-ended", "next-turn"])
+async def test_a_repeated_no_never_reaches_the_next_turn(
+    monkeypatch: pytest.MonkeyPatch, afterwards: str | None
+) -> None:
+    """There, before the harness process is up, it would mark the new turn as failed."""
+    turns = {"conv_1": "resp_1"}
+    monkeypatch.setattr(common, "_session_active_response_cache", turns)
+    monkeypatch.setattr(unattended, "_serving_flag", lambda: True)
+    monkeypatch.setattr(unattended, "_automatic_mode", lambda _session: "scheduled run")
+    monkeypatch.setattr(unattended, "_is_watched", lambda _session_id: False)
+    monkeypatch.setattr(unattended, "_publish_refused_question", Mock())
+    monkeypatch.setattr(unattended, "_FORM_ANSWER_DELAYS", (0, 0, 0, 0))
+    sent: list[str] = []
+
+    async def to_runner(session_id: str, _data: dict[str, Any], _router: object) -> None:
+        sent.append(session_id)
+        if len(sent) == 2:
+            turns.pop(session_id)
+            if afterwards:
+                turns[session_id] = afterwards
+
+    monkeypatch.setattr(helpers, "_forward_approval_to_runner", to_runner)
+
+    assert await unattended.refuse_unwatched_question(
+        "conv_1", {"elicitation_id": "elicit_1"}, Mock(), registers_later=True
+    )
+    await asyncio.gather(*unattended._card_watchers)
+
+    assert len(sent) == 2
 
 
 def _refused(session: Conversation) -> bool:
@@ -1255,6 +1302,93 @@ async def test_the_card_of_an_automatic_session_ends_after_the_last_person_left(
     response = await asyncio.wait_for(evaluation, timeout=20)
     assert response.raise_for_status().json()["result"] == "POLICY_ACTION_DENY"
     assert not orchestration._harness_parked_elicitations
+
+
+@pytest.mark.parametrize("asks", ["policy", "terminal"])
+@pytest.mark.parametrize("gap", ["answered", "other-question", "unanswered"])
+async def test_an_answer_given_while_the_hooks_poll_is_broken_reaches_the_hook(
+    policy_client: httpx.AsyncClient,
+    policy_app: FastAPI,
+    monkeypatch: pytest.MonkeyPatch,
+    asks: str,
+    gap: str,
+) -> None:
+    """The person answers, leaves, and only then the hook asks again under the same id."""
+    from omnigent.runtime import get_conversation_store, pending_elicitations, session_stream
+
+    flags = resolve_feature_flags({"OMNIGENT_FEATURES": "unattended_sessions"})
+    policy_app.state.feature_flags = flags
+    monkeypatch.setattr(unattended, "UNWATCHED_CARD_SECONDS", 0.3)
+    monkeypatch.setattr(unattended, "_WATCH_INTERVAL_SECONDS", 0.02)
+    published: list[dict[str, Any]] = []
+    publish = session_stream.publish
+    monkeypatch.setattr(
+        session_stream,
+        "publish",
+        lambda session_id, event: (published.append(event), publish(session_id, event))[1],
+    )
+    agent = await create_test_agent(
+        policy_client, executor={"type": "omnigent", "config": {"harness": "claude-native"}}
+    )
+    created = await policy_client.post("/v1/sessions", json={"agent_id": agent["id"]})
+    session_id = created.raise_for_status().json()["id"]
+    get_conversation_store().update_scheduled_run_label(session_id, "run_1", action="begin")
+    path = f"/v1/sessions/{session_id}"
+    policy = await policy_client.post(
+        f"{path}/policies",
+        json={
+            "name": "guard",
+            "type": "python",
+            "handler": "omnigent.policies.builtins.orchestration.blast_radius",
+            "factory_params": {"gate_pushes": True},
+        },
+    )
+    policy.raise_for_status()
+    kind, route = {
+        "policy": ("evaluate", "policies/evaluate"),
+        "terminal": ("claude", "hooks/permission-request"),
+    }[asks]
+    elicitation_id = f"elicit_{kind}_" + "0" * 32
+
+    async def ask(command: str) -> httpx.Response:
+        call = {"tool_name": "Bash", "tool_input": {"command": command}}
+        if asks == "policy":
+            call = policy_tool_call_request("Bash", {"command": command})
+        body = {**call, "_omnigent_elicitation_id": elicitation_id}
+        return await policy_client.post(f"{path}/{route}", json=body)
+
+    watching = {session_id: [PERSON]}
+    monkeypatch.setattr(unattended, "_person_streams", watching)
+    broken = asyncio.create_task(ask("git push origin a"))
+    async with asyncio.timeout(20):
+        while not orchestration._harness_parked_elicitations:
+            await asyncio.sleep(0.02)
+    broken.cancel()
+    await asyncio.gather(broken, return_exceptions=True)
+    assert pending_elicitations.lookup(elicitation_id, conversation_id=session_id)
+    if gap != "unanswered":
+        verdict = await policy_client.post(
+            f"{path}/elicitations/{elicitation_id}/resolve", json={"action": "accept"}
+        )
+        assert verdict.status_code == 202, verdict.text
+    watching.clear()
+    published.clear()
+
+    command = "git push origin b" if gap == "other-question" else "git push origin a"
+    answer = (await asyncio.wait_for(ask(command), timeout=20)).raise_for_status().json()
+
+    if asks == "policy":
+        allowed = answer["result"] == "POLICY_ACTION_ALLOW"
+    else:
+        allowed = answer["hookSpecificOutput"]["decision"]["behavior"] == "allow"
+    assert allowed is (gap == "answered")
+    # An answer to another question counts for nothing: the new one gets a card of its own.
+    cards = [event for event in published if event["type"] == "response.elicitation_request"]
+    assert bool(cards) is (gap == "other-question")
+    # Nobody can click any more on a card whose hook was told "no".
+    assert pending_elicitations.lookup(elicitation_id, conversation_id=session_id) is None
+    if gap != "answered":
+        assert "unanswered" in [event.get("reason") for event in published]
 
 
 _COPILOT_ASKS = [
@@ -1626,6 +1760,50 @@ def test_a_terminal_without_a_popup_does_not_watch_a_policys_card(
     assert unattended._is_watched(child.id) is sees_question
 
 
+@pytest.mark.parametrize(
+    "host_watcher,headers,sees_card",
+    [
+        ((None, None, True), {}, True),
+        # Nobody is at the terminal, or the person has the host session open in a browser.
+        (None, {}, False),
+        (PERSON, {}, False),
+        (("reader@example.com", Mock(), True), {}, False),
+        ((None, None, True), {ORCHESTRATION_SOURCE_HEADER: "conv_1"}, False),
+    ],
+    ids=["terminal", "nobody", "browser", "no-access", "agent"],
+)
+async def test_a_person_who_switched_the_hosted_repl_watches_the_session_it_shows(
+    runtime_init: None,
+    monkeypatch: pytest.MonkeyPatch,
+    host_watcher: tuple[Any, Any, bool | None] | None,
+    headers: dict[str, str],
+    sees_card: bool,
+) -> None:
+    from omnigent._fork import patches
+    from omnigent.runtime import get_conversation_store
+
+    patches.install()
+    from omnigent.server.routes.sessions import _stream_live_events
+
+    monkeypatch.setattr(unattended, "_may_answer", lambda viewer, *_: viewer is None)
+    store = get_conversation_store()
+    shown = store.create_conversation(labels={SCHEDULED_TASK_RUN_LABEL_KEY: "run_1"})
+    watching = {"conv_repl": [host_watcher]} if host_watcher else {}
+    monkeypatch.setattr(unattended, "_person_streams", watching)
+    monkeypatch.setenv(unattended.HOSTED_REPL_ENV, "conv_repl")
+    assert _refused(shown)
+
+    request = _Stream({**unattended.viewer_headers(), **headers})
+    stream = _stream_live_events(request, shown.id)  # type: ignore[arg-type]
+    await anext(stream)
+    assert _refused(shown) is not sees_card
+    assert unattended._is_watched(shown.id) is sees_card
+    await stream.aclose()
+
+    assert _refused(shown)
+    assert unattended._hosted_views == {}
+
+
 @pytest.mark.parametrize("scheduled", [False, True], ids=["assisted", "scheduled-run"])
 async def test_only_a_scheduled_runs_card_expires_at_a_terminal_without_a_popup(
     runtime_init: None, monkeypatch: pytest.MonkeyPatch, scheduled: bool
@@ -1913,7 +2091,7 @@ def test_only_a_repl_that_a_person_started_says_so_on_its_requests(
     monkeypatch.setattr("omnigent.repl._tmux_pane.register_pane", lambda **_kw: None)
     chat_module._run_repl("http://127.0.0.1:9", "agent", None)
     assert [r.headers.get(unattended.VIEWER_HEADER) for r in seen] == [
-        None if hosted else unattended.REPL_VIEWER
+        "hosted:conv_repl" if hosted else unattended.REPL_VIEWER
     ]
     assert unattended._opened_by_person(seen[0], None) is not hosted  # type: ignore[arg-type]
 

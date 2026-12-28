@@ -86,6 +86,47 @@ def test_each_spelling_of_a_tag_is_a_tag_to_push(refs: str, verdict: str) -> Non
     assert (result["result"] if result else "ALLOW") == verdict
 
 
+@pytest.mark.parametrize("tool", ["Bash", "PowerShell"])
+@pytest.mark.parametrize(
+    ("command", "verdict"),
+    [
+        (f"git -c submodule.recurse=true push {_ALLOWED} b", "ASK"),
+        (f"git -c Submodule.Recurse push {_ALLOWED} b", "ASK"),
+        (f"git -C . -c push.recurseSubmodules=on-demand push {_ALLOWED} b", "ASK"),
+        (f"git --config-env=submodule.recurse=VALUE push {_ALLOWED} b", "ASK"),
+        (f"git --config-env submodule.recurse=VALUE push {_ALLOWED} b", "ASK"),
+        (f"git -c push.followTags=1 push {_ALLOWED} b", "ASK"),
+        (f"git -c push.default=matching push {_ALLOWED}", "ASK"),
+        (f"git --config-env=push.default=VALUE push {_ALLOWED}", "ASK"),
+        (f"git -c remote.{_ALLOWED}.mirror=true push {_ALLOWED}", "ASK"),
+        (f"git -c remote.{_ALLOWED}.push=b:main push {_ALLOWED}", "ASK"),
+        # Another address, or a file with any of these settings.
+        (f"git -c remote.{_ALLOWED}.pushurl={_BLOCKED} push {_ALLOWED} b", "ASK"),
+        (f"git -c url.{_BLOCKED}.insteadOf={_ALLOWED} push {_ALLOWED} b", "ASK"),
+        (f"git -c include.path=other push {_ALLOWED} b", "ASK"),
+        (f"bash -c 'git -c submodule.recurse=true push {_ALLOWED} b'", "ASK"),
+        # What the policy refuses stays refused.
+        (f"git -c submodule.recurse=true push {_BLOCKED} b", "DENY"),
+        (f"git -c submodule.recurse=true push -f {_ALLOWED} b", "DENY"),
+        # Off, or no concern of the push; the last value counts.
+        (f"git -c submodule.recurse=false push {_ALLOWED} b", "ALLOW"),
+        (f"git -c submodule.recurse=1 -c push.recurseSubmodules=no push {_ALLOWED} b", "ALLOW"),
+        (f"git -c push.recurseSubmodules=check push {_ALLOWED} b", "ALLOW"),
+        (f"git -c push.default=matching push {_ALLOWED} b", "ALLOW"),
+        (f"git -c user.name=submodule.recurse push {_ALLOWED} b", "ALLOW"),
+        ("git -c submodule.recurse=true status", "ALLOW"),
+    ],
+)
+def test_a_setting_on_the_command_line_counts_for_the_push(
+    command: str, verdict: str, tool: str
+) -> None:
+    policy = github_policy(write_repos=["example/allowed"])
+    result = policy(
+        {"type": "tool_call", "data": {"name": tool, "arguments": {"command": command}}}
+    )
+    assert (result["result"] if result else "ALLOW") == verdict
+
+
 @pytest.mark.parametrize(
     "harness", ["claude-native", "codex-native", "claude", "codex", "copilot", "acp"]
 )
@@ -254,6 +295,9 @@ def _is_resolved(command: str, cwd: Path) -> bool:
         (("remote.origin.push", "+b:refs/heads/main"), "git push origin", False),
         (("push.recurseSubmodules", "on-demand"), "git push origin b", False),
         (("push.recurseSubmodules", "only"), "git push origin b", False),
+        (("submodule.recurse", "true"), "git push origin b", False),
+        (("submodule.recurse", "false"), "git push origin b", True),
+        (None, "git push origin --recurse-submodules on-demand b", False),
         # The setting of another remote.
         (("remote.other.mirror", "true"), "git push origin", True),
         # A local tag is pushed as a tag, and its name can be the remote's tag.
@@ -266,6 +310,11 @@ def _is_resolved(command: str, cwd: Path) -> bool:
         (None, "git push origin tag v1", True),
         (None, "git push origin tag v1 v1", False),
         (None, "git push origin refs/heads/v1", True),
+        # The value of an option is no ref.
+        (None, "git push origin -o tag v1", False),
+        (None, "git push origin --push-option tag v1", False),
+        (None, "git push origin b -o v1", True),
+        (("push.default", "matching"), "git push origin -o ci.skip", False),
         # ``old`` is a tag's folder, not a tag.
         (None, "git push origin old", True),
         (None, "git push origin old/v0", False),
@@ -300,6 +349,15 @@ def test_a_setting_without_a_value_is_on_and_the_last_value_counts(
 
     git("config", "--add", "push.followTags", "false")
     assert _is_resolved("git push origin b", tmp_path)
+
+    # Two names of one setting.
+    for lines, resolved in (
+        ("[submodule]\n\trecurse\n", False),
+        ("[push]\n\trecurseSubmodules = no\n", True),
+    ):
+        with config.open("a", encoding="utf-8") as file:
+            file.write(lines)
+        assert _is_resolved("git push origin b", tmp_path) is resolved
 
 
 @pytest.mark.parametrize("folder", ["remotes", "branches"])
