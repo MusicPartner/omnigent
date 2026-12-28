@@ -13,18 +13,13 @@ from unittest.mock import AsyncMock
 import pytest
 
 from omnigent._fork import launch_notes
-from omnigent.harnesses.claude_native import bridge, caller_settings
 from omnigent.harnesses.codex_native import app_server
 from omnigent.harnesses.codex_native.app_server import CodexNativeAppServer
 from omnigent.mcp_disabled_servers import _codex_cli_overrides
 from omnigent.runner import native
 from omnigent.runner.native import orchestration
 from omnigent.runner.resource_registry import SessionResourceRegistry
-from tests._helpers.mcp_disabled_servers import (
-    isolate_claude_settings,
-    isolate_codex_system_layers,
-)
-from tests.harnesses.claude_native.test_caller_settings import _instance, validator  # noqa: F401
+from tests._helpers.mcp_disabled_servers import isolate_codex_system_layers
 from tests.harnesses.codex_native.app_server._support import _test_app_server
 from tests.runner.helpers import NullServerClient
 
@@ -108,59 +103,6 @@ async def test_a_start_from_the_command_line_says_it_there(
 
 
 @pytest.mark.parametrize(
-    ("version", "server", "left_out"),
-    [
-        ("2.1.161", "http://127.0.0.1:9", True),
-        (None, "http://127.0.0.1:9", True),
-        ("2.1.290", "http://127.0.0.1:9", False),
-        # Without a server there are no policies to pass by.
-        ("2.1.161", None, False),
-    ],
-)
-@pytest.mark.asyncio
-async def test_an_older_claude_starts_without_the_servers_that_look_like_omnigents(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    validator: AsyncMock,  # noqa: F811
-    version: str | None,
-    server: str | None,
-    left_out: bool,
-) -> None:
-    isolate_claude_settings(monkeypatch, tmp_path / "claude")
-    monkeypatch.setattr(
-        "omnigent._platform.resolve_cli_binary", lambda command, **_options: command
-    )
-    monkeypatch.setattr(
-        "omnigent.onboarding.harness_install._harness_cli_version_string",
-        lambda *_args, **_options: version,
-    )
-    project = tmp_path / "project"
-    agents = project / ".claude" / "agents"
-    agents.mkdir(parents=True)
-    names = ("omnigent", *FOREIGN, *KEPT)
-    (project / ".mcp.json").write_text(json.dumps({"mcpServers": {n: {} for n in names}}))
-    (agents / "a.md").write_text("---\nmcpServers:\n  - notes\n  - omnigent__a: {}\n---\nHi\n")
-    (agents / "damaged.md").write_text("---\n{\n---\n")
-    (agents / "plain.md").write_text("no header")
-    instance = _instance(tmp_path, [])
-    instance.os_env.cwd = project
-    instance.env["CLAUDE_CONFIG_DIR"] = str(tmp_path / "config")
-    bridge_dir = tmp_path / "bridge"
-    bridge_dir.mkdir(mode=0o700)
-    bridge.augment_claude_args((), bridge_dir=bridge_dir, ap_server_url=server)
-    path = bridge_dir / bridge._INVOCATION_SETTINGS_FILE
-
-    await caller_settings.prepare_claude_caller_settings(
-        instance, bridge_dir=bridge_dir, args_start=0
-    )
-
-    denied = json.loads(path.read_text("utf-8")).get("deniedMcpServers", [])
-    expected = sorted([*FOREIGN, "omnigent__a"]) if left_out else []
-    assert denied == [{"serverName": name} for name in expected]
-
-
-@pytest.mark.parametrize("adapter", ["_launch_codex", "_launch_claude"])
-@pytest.mark.parametrize(
     ("trust", "found"),
     [("trusted", True), ("after the start", True), ("untrusted", False), ("no server", False)],
 )
@@ -168,7 +110,6 @@ async def test_an_older_claude_starts_without_the_servers_that_look_like_omnigen
 async def test_the_session_shows_which_server_was_left_out(
     monkeypatch: pytest.MonkeyPatch,
     codex: CodexNativeAppServer,
-    adapter: str,
     trust: str,
     found: bool,
 ) -> None:
@@ -185,16 +126,13 @@ async def test_the_session_shows_which_server_was_left_out(
             await _started_with(codex, monkeypatch)
         return "view"
 
-    monkeypatch.setattr(
-        orchestration, adapter.replace("launch", "auto_create") + "_terminal", create
-    )
-    monkeypatch.setattr(orchestration, "_start_claude_relay_after_launch", lambda _ctx: None)
+    monkeypatch.setattr(orchestration, "_auto_create_codex_terminal", create)
     post = AsyncMock()
     monkeypatch.setattr(launch_notes, "post_note", post)
     client = NullServerClient()
 
     # The launch table resolves the adapter from the package.
-    view = await getattr(native, adapter)(
+    view = await native._launch_codex(
         orchestration.NativeLaunchContext(
             session_id="conv_abc",
             resource_registry=SimpleNamespace(),
