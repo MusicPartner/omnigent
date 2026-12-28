@@ -51,6 +51,7 @@ import functools
 import json
 import logging
 import os
+import re
 import tempfile
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import replace
@@ -489,8 +490,37 @@ def wrap_run_turn(
     return _run_turn
 
 
+_OLD_NAME = re.compile(r"^(?:--- a/|rename from )(.+)$", re.MULTILINE)
+_NEW_NAME = re.compile(r"^(?:\+\+\+ b/|rename to )(.+)$", re.MULTILINE)
+_NO_FILE = "dev/null"
+
+
+def _edited_files(raw: dict[str, Any], file: str) -> list[str]:
+    """The files of the CLI's edit request: its ``fileName``, and what a move takes away.
+
+    ``fileName`` is only where the file ends up. The CLI names both sides in ``fileEdits``, and
+    leaves that out when it has no complete preview: then the head of the diff has them.
+    """
+    files = [file]
+    edits = raw.get("fileEdits")
+    for edit in edits if isinstance(edits, list) else []:
+        sides = (edit.get("before"), edit.get("after")) if isinstance(edit, dict) else ()
+        paths = [side.get("path") for side in sides if isinstance(side, dict)]
+        files += [path for path in paths if isinstance(path, str) and path]
+    head = str(raw.get("diff") or "").split("\n@@", 1)[0].replace("\r\n", "\n")
+    old, new = _OLD_NAME.search(head), _NEW_NAME.search(head)
+    if old and new and old[1] != new[1] and _NO_FILE not in (old[1], new[1]):
+        # Both have the root that the head leaves out of the new one.
+        plain = file.replace("\\", "/")
+        files.append((plain.removesuffix(new[1]) if plain.endswith(new[1]) else "") + old[1])
+    known: dict[str, str] = {}
+    for path in files:
+        known.setdefault(os.path.normcase(os.path.normpath(path)), path)
+    return list(known.values())
+
+
 def _with_known_target(params: _Params) -> _Params:
-    """Give the file of the CLI's own edit request, its ``fileName``, a name the executor reads.
+    """Give the files of the CLI's own edit request a name the executor reads.
 
     The executor refuses a request with a target that it doesn't know, so no card would show.
     The CLI writes the ``diff`` from that one file for a person to read: as ``change`` it still
@@ -508,7 +538,8 @@ def _with_known_target(params: _Params) -> _Params:
         for name, value in raw.items()
         if name != "fileName"
     }
-    return {**params, "toolCall": {**request, "rawInput": {**known, "paths": [file]}}}
+    known["paths"] = _edited_files(raw, file)
+    return {**params, "toolCall": {**request, "rawInput": known}}
 
 
 def _copilot_call(
