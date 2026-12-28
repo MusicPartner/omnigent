@@ -7942,10 +7942,33 @@ MARKER_ENTRIES = (
 )
 
 
-# Upstream tests of the runner that use Pi or Qwen Code as an example of any harness.
+# Upstream files and tests of the runner that use Pi or Qwen Code as an example of any harness.
+_APP_NATIVE = "tests/runner/test_app_sessions_native_"
 _REFUSED_HARNESS_AS_EXAMPLE = frozenset(
     {
         "tests/runner/test_agent_start_gate_deny_capable_policy.py",
+        f"{_APP_NATIVE}terminals_autocreate.py::"
+        "test_first_launch_and_relaunch_read_the_latest_session_instructions",
+        f"{_APP_NATIVE}terminals_autocreate.py::"
+        "test_native_launch_arms_resolve_agent_spec_for_terminal",
+        f"{_APP_NATIVE}terminals_runtime.py::test_create_session_threads_workspace_to_pi_cwd",
+        f"{_APP_NATIVE}terminals_runtime.py::"
+        "test_create_session_threads_runner_workspace_to_pi_cwd_when_session_workspace_missing",
+        *(
+            f"{_APP_NATIVE}workflow_init.py::{name}"
+            for name in (
+                "test_launch_adapters_forward_expected_kwarg_subset",
+                "test_launch_native_terminal_creates_when_absent",
+                "test_launch_native_terminal_force_recreate_tears_down_existing",
+                "test_launch_native_terminal_publishes_start_error_on_failure",
+                "test_launch_native_terminal_publishes_model_outside_allowlist_without_stack",
+                "test_launch_native_terminal_resolves_spec_lazily_only_on_create",
+                "test_launch_native_terminal_build_context_enriches_only_on_create",
+                "test_launch_native_terminal_reraise_propagates_without_error_event",
+                "test_create_session_spawns_the_snapshot_harness_override",
+                "test_message_turn_resolves_the_recorded_harness_override",
+            )
+        ),
     }
 )
 
@@ -7954,10 +7977,8 @@ _REFUSED_HARNESS_AS_EXAMPLE = frozenset(
 def _start_the_example_harness_on_windows(
     request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    if (
-        sys.platform == "win32"
-        and _base_nodeid(request).split("::")[0] in _REFUSED_HARNESS_AS_EXAMPLE
-    ):
+    test = _base_nodeid(request)
+    if sys.platform == "win32" and _REFUSED_HARNESS_AS_EXAMPLE & {test, test.split("::")[0]}:
         from omnigent.native import windows_harness_gate
 
         monkeypatch.setattr(windows_harness_gate, "IS_WINDOWS", False)
@@ -7979,5 +8000,15 @@ MARKER_ENTRIES = (
         "test_shared_and_cli_launch_arguments_opt_in_to_owned_debug_file[shared-true]",
         "test_shared_and_cli_launch_arguments_opt_in_to_owned_debug_file[cli-true]",
         "test_cli_launch_failure_drains_diagnostics_and_preserves_original_error",
+    ),
+    *_posix_only(
+        "tests/host/test_connect.py::test_handle_launch_refuses_unconfigured_harness",
+        "expects the setup advice for Pi, where Windows says that it does not run Pi",
+        "[pi-native-None-False-False-token_abc]",
+        "[pi-native-None-False-False-]",
+        "[pi-native-None-False-False-   ]",
+        "[pi-native-selected_pi_version5-False-False-token_abc]",
+        "[pi-native-selected_pi_version5-False-False-]",
+        "[pi-native-selected_pi_version5-False-False-   ]",
     ),
 )
