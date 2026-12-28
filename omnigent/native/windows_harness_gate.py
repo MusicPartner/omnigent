@@ -1,63 +1,72 @@
-"""Honest per-harness native terminal availability on Windows.
+"""Which harnesses Windows refuses, and the reason it gives.
 
-The load-buffer bridges are unverified against psmux's session-owned buffers. Whether
-psmux is installed is a separate check, ``omnigent.terminals.psmux.native_terminal_supported``.
+Whether psmux is installed is a separate check,
+``omnigent.terminals.psmux.native_terminal_supported``.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 from collections.abc import Callable
 from typing import Any
 
 from omnigent._platform import IS_WINDOWS
 
-# Bridges that paste with an untargeted ``load-buffer``; psmux buffers belong to
-# a session, so the load could follow another pane. To enable a harness, remove its name
-# here and restore its Windows patches (git log -S <name>_native -- omnigent/_fork).
-PSMUX_UNVERIFIED_LOAD_BUFFER_HARNESSES: frozenset[str] = frozenset(
-    {"antigravity", "cursor", "devin", "goose", "hermes", "kimi", "kiro"}
+# Harnesses whose terminal does not start on Windows. Most paste with an untargeted
+# ``load-buffer``, and a psmux buffer belongs to a session; the others are not supported
+# there. To enable one, remove its name here and restore its Windows code
+# (git log -S <name>_native -- omnigent/_fork).
+WINDOWS_REFUSED_TERMINALS: frozenset[str] = frozenset(
+    {
+        "antigravity",
+        "cursor",
+        "devin",
+        "goose",
+        "hermes",
+        "kimi",
+        "kiro",
+        "opencode",
+        "pi",
+        "qwen",
+    }
 )
+# Of those, the harnesses that do not start without a terminal either.
+_REFUSED_WITHOUT_TERMINAL = frozenset({"pi", "qwen"})
 
 _BASE_ALIASES: dict[str, str] = {"agy": "antigravity"}
 
 
-def _base_name(harness: str) -> str | None:
-    """Return the harness family for a ``<name>-native`` / ``native-<name>`` spelling."""
-    name = harness.strip().lower()
-    if name.endswith("-native"):
-        name = name[: -len("-native")]
-    elif name.startswith("native-"):
-        name = name[len("native-") :]
-    else:
-        return None
-    return _BASE_ALIASES.get(name, name)
+def harness_unavailable_reason(harness: str, *, windows: bool | None = None) -> str | None:
+    """Return why *harness* cannot run on Windows, or ``None`` when it can.
 
-
-def native_harness_unavailable_reason(harness: str, *, windows: bool | None = None) -> str | None:
-    """Return why a native *harness* cannot run on Windows, or ``None`` when it can.
-
-    :param harness: Canonical native spelling, e.g. ``"cursor-native"``.
+    :param harness: A harness id or alias, e.g. ``"cursor-native"`` or ``"pi"``.
     :param windows: Whether the host is native Windows (default: this module's ``IS_WINDOWS``,
         read at call time); POSIX always returns ``None``.
     """
     if not (IS_WINDOWS if windows is None else windows):
         return None
-    base = _base_name(harness)
-    if base is None:
+    from omnigent.harness_aliases import canonicalize_harness
+    from omnigent.native.native_coding_agents import native_coding_agent_for_harness
+
+    name = harness.strip().lower()
+    name = canonicalize_harness(name) or name
+    base = name.removesuffix("-native").removeprefix("native-")
+    in_terminal = base != name
+    base = _BASE_ALIASES.get(base, base)
+    if base not in (WINDOWS_REFUSED_TERMINALS if in_terminal else _REFUSED_WITHOUT_TERMINAL):
         return None
-    if base in PSMUX_UNVERIFIED_LOAD_BUFFER_HARNESSES:
-        return (
-            f"The {base.capitalize()} terminal is not available on Windows yet. "
-            "Choose another agent."
-        )
-    return None
+    agent = native_coding_agent_for_harness(f"{base}-native")
+    subject = agent.display_name if agent else base.capitalize()
+    if base not in _REFUSED_WITHOUT_TERMINAL:
+        subject = f"The {subject} terminal"
+    return f"{subject} is not available on Windows yet. Choose another agent."
 
 
 def wrap_harness_setup_hint(
     original: Callable[[str | None], str],
 ) -> Callable[[str | None], str]:
-    """Name why Windows cannot run a native harness where upstream suggests an install.
+    """Name why Windows cannot run a harness where upstream suggests an install.
 
     Readiness answers a bare ``False`` for both reasons below, so the launch refusal would
     otherwise tell the user to install a CLI that may well be there.
@@ -70,10 +79,9 @@ def wrap_harness_setup_hint(
         from omnigent.harness_aliases import NATIVE_HARNESSES, canonicalize_harness
 
         canonical = canonicalize_harness(harness)
-        if IS_WINDOWS and canonical is not None and canonical in NATIVE_HARNESSES:
-            reason = native_harness_unavailable_reason(canonical, windows=True)
-            if reason:
-                return reason.rstrip(".")
+        if canonical is not None and (reason := harness_unavailable_reason(canonical)):
+            return reason.rstrip(".")
+        if IS_WINDOWS and canonical in NATIVE_HARNESSES:
             from omnigent.cli_invocation import cli_invocation
             from omnigent.terminals.psmux import native_terminal_supported
 
@@ -85,6 +93,26 @@ def wrap_harness_setup_hint(
         return original(harness)
 
     return harness_setup_hint
+
+
+def wrap_missing_harness_cli(original: Callable[..., Any], module: Any) -> Callable[..., Any]:
+    """Report a refused harness as one that cannot start, whether its CLI is there or not.
+
+    A parent agent that starts a sub-agent quotes the install hint, and a launch with an
+    inference binding asks nothing else.
+
+    :param original: Upstream's ``missing_harness_cli``.
+    """
+
+    @functools.wraps(original)
+    def missing_harness_cli(harness: str, timeout: float | None = None) -> Any:
+        reason = harness_unavailable_reason(harness)
+        spec = module.required_cli_for_harness(harness) if reason else None
+        if spec is None:
+            return original(harness, timeout)
+        return dataclasses.replace(spec, package=None, install_hint=f"nothing. {reason}")
+
+    return missing_harness_cli
 
 
 def wrap_normalize_extra_args(
@@ -100,7 +128,7 @@ def wrap_normalize_extra_args(
 
     @functools.wraps(original)
     def normalize_extra_args(*, legacy_param: str, **kwargs: Any) -> tuple[str, ...]:
-        reason = native_harness_unavailable_reason(f"{legacy_param.removesuffix('_args')}-native")
+        reason = harness_unavailable_reason(f"{legacy_param.removesuffix('_args')}-native")
         if reason:
             import click
 
@@ -119,24 +147,24 @@ def wrap_resolve_hook(original: Callable[..., Any]) -> Callable[..., Any]:
     @functools.wraps(original)
     def resolve_hook(provider: Any, hook: str) -> Any:
         harness = f"{provider.key}-native"
-        if hook != "auto_create_terminal" or native_harness_unavailable_reason(harness) is None:
+        if hook != "auto_create_terminal" or harness_unavailable_reason(harness) is None:
             return original(provider, hook)
 
         async def refuse(_ctx: Any) -> None:
-            ensure_native_harness_available(harness)
+            ensure_harness_available(harness)
 
         return refuse
 
     return resolve_hook
 
 
-def ensure_native_harness_available(harness: str) -> None:
-    """Fail a native start with the gate's reason when *harness* cannot run on Windows.
+def ensure_harness_available(harness: str) -> None:
+    """Fail a start with the gate's reason when *harness* cannot run on Windows.
 
-    :param harness: Canonical native spelling, e.g. ``"cursor-native"``.
+    :param harness: A harness id or alias, e.g. ``"cursor-native"`` or ``"pi"``.
     :raises OmnigentError: ``HARNESS_NOT_CONFIGURED`` carrying the reason text.
     """
-    reason = native_harness_unavailable_reason(harness)
+    reason = harness_unavailable_reason(harness)
     if reason:
         from omnigent.errors import ErrorCode, OmnigentError
 

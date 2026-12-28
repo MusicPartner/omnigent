@@ -1,4 +1,4 @@
-"""Per-harness native availability on Windows (the load-buffer gate)."""
+"""Which harnesses Windows refuses, in a terminal and without one."""
 
 from __future__ import annotations
 
@@ -15,21 +15,39 @@ import omnigent.onboarding.harness_readiness as readiness
 from omnigent.native import windows_harness_gate as gate
 
 
-@pytest.mark.parametrize("base", sorted(gate.PSMUX_UNVERIFIED_LOAD_BUFFER_HARNESSES))
+@pytest.mark.parametrize("base", sorted(gate.WINDOWS_REFUSED_TERMINALS))
 @pytest.mark.parametrize("spelling", ["{}-native", "native-{}"])
-def test_load_buffer_harnesses_unavailable_on_windows(base: str, spelling: str) -> None:
-    reason = gate.native_harness_unavailable_reason(spelling.format(base), windows=True)
+def test_refused_terminals_are_unavailable_on_windows(base: str, spelling: str) -> None:
+    reason = gate.harness_unavailable_reason(spelling.format(base), windows=True)
 
     assert reason is not None and "is not available on Windows yet" in reason
 
 
-def test_agy_alias_is_gated() -> None:
-    assert gate.native_harness_unavailable_reason("agy-native", windows=True)
-
-
 @pytest.mark.parametrize(
-    "harness", ["claude-native", "codex-native", "opencode-native", "pi-native", "qwen-native"]
+    ("harness", "subject"),
+    [
+        ("agy-native", "The Antigravity terminal"),
+        ("opencode-native", "The OpenCode terminal"),
+        ("opencode", "The OpenCode terminal"),
+        ("pi-native", "Pi"),
+        ("pi", "Pi"),
+        ("qwen-native", "Qwen Code"),
+        ("qwen", "Qwen Code"),
+        ("qwen-code", "Qwen Code"),
+    ],
 )
+def test_the_reason_names_the_harness(harness: str, subject: str) -> None:
+    reason = gate.harness_unavailable_reason(harness, windows=True)
+
+    assert reason == f"{subject} is not available on Windows yet. Choose another agent."
+
+
+@pytest.mark.parametrize("harness", ["goose", "cursor", "hermes", "acp:goose", "claude-sdk"])
+def test_a_refused_terminal_does_not_refuse_the_harness_without_one(harness: str) -> None:
+    assert gate.harness_unavailable_reason(harness, windows=True) is None
+
+
+@pytest.mark.parametrize("harness", ["claude-native", "codex-native"])
 def test_psmux_alone_makes_a_harness_available(
     harness: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -41,9 +59,9 @@ def test_psmux_alone_makes_a_harness_available(
     assert readiness.native_harness_terminal_supported(harness) is True
 
 
-@pytest.mark.parametrize("harness", sorted(readiness.NATIVE_HARNESSES))
+@pytest.mark.parametrize("harness", sorted({*readiness.NATIVE_HARNESSES, "pi", "qwen"}))
 def test_posix_availability_is_unchanged(harness: str) -> None:
-    assert gate.native_harness_unavailable_reason(harness, windows=False) is None
+    assert gate.harness_unavailable_reason(harness, windows=False) is None
 
 
 def test_readiness_predicate_follows_gate(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -55,6 +73,8 @@ def test_readiness_predicate_follows_gate(monkeypatch: pytest.MonkeyPatch) -> No
     assert readiness._harness_availability("cursor-native") is False
     assert readiness._harness_availability_core("goose-native") is False
     assert readiness.harness_is_configured("kiro-native") is False
+    for harness in ("pi", "qwen", "qwen-code"):
+        assert readiness.harness_is_configured(harness) is False
 
 
 def test_readiness_posix_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -89,7 +109,7 @@ def refused_launches(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     monkeypatch.setattr("omnigent.terminals.psmux.native_terminal_supported", lambda: True)
     monkeypatch.setattr("omnigent.cli._ensure_backend", lambda _server: "http://localhost:0")
     monkeypatch.setattr("omnigent.cli._load_effective_config", dict)
-    for base in gate.PSMUX_UNVERIFIED_LOAD_BUFFER_HARNESSES:
+    for base in gate.WINDOWS_REFUSED_TERMINALS:
         main = import_module(f"omnigent.harnesses.{base}_native.main")
         monkeypatch.setattr(main, "_preflight_local_tools", lambda *_a: None)
         monkeypatch.setattr(
@@ -98,25 +118,38 @@ def refused_launches(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return started
 
 
-@pytest.mark.parametrize("base", sorted(gate.PSMUX_UNVERIFIED_LOAD_BUFFER_HARNESSES))
+@pytest.mark.parametrize("base", sorted(gate.WINDOWS_REFUSED_TERMINALS))
 @pytest.mark.parametrize("arguments", [["{}"], ["run", "--harness", "{}-native"]], ids=" ".join)
 def test_launch_command_says_why_before_a_session(
     refused_launches: list[str], base: str, arguments: list[str]
 ) -> None:
-    from omnigent.cli import cli
-
-    result = CliRunner().invoke(cli, [argument.format(base) for argument in arguments])
-
-    assert result.exit_code == 1
-    assert f"The {base.capitalize()} terminal is not available on Windows yet" in result.output
+    _assert_refused([argument.format(base) for argument in arguments], base)
     assert refused_launches == []
 
 
-@pytest.mark.parametrize("base", sorted(gate.PSMUX_UNVERIFIED_LOAD_BUFFER_HARNESSES))
+@pytest.mark.parametrize("harness", ["pi", "qwen", "opencode"])
+def test_run_says_why_for_a_harness_without_a_terminal(
+    refused_launches: list[str], harness: str
+) -> None:
+    _assert_refused(["run", "--harness", harness], harness)
+    assert refused_launches == []
+
+
+def _assert_refused(arguments: list[str], base: str) -> None:
+    from omnigent.cli import cli
+
+    result = CliRunner().invoke(cli, arguments)
+
+    assert result.exit_code == 1
+    reason = gate.harness_unavailable_reason(f"{base}-native", windows=True)
+    assert reason is not None and reason in result.output
+
+
+@pytest.mark.parametrize("base", sorted(gate.WINDOWS_REFUSED_TERMINALS))
 def test_resume_says_why_before_a_session(refused_launches: list[str], base: str) -> None:
     from omnigent import resume_dispatch
 
     launch: Any = resume_dispatch._dispatch_wrapper
-    with pytest.raises(click.ClickException, match="terminal is not available on Windows yet"):
+    with pytest.raises(click.ClickException, match="is not available on Windows yet"):
         launch(wrapper=f"{base}-native-ui", server="http://localhost:0", session_id="conv_1")
     assert refused_launches == []

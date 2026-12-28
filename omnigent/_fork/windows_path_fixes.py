@@ -193,13 +193,6 @@ _PATCHES = [
         "keep ':' out of log file names, where it opens an NTFS data stream",
     ),
     (
-        "omnigent.harnesses.qwen_native.bridge",
-        "build_mcp_server_entry",
-        _bridge_tmpdir,
-        "f48b43d2160538e0",
-        "default the MCP relay TMPDIR to the Windows temp dir, not /tmp",
-    ),
-    (
         "omnigent.harnesses.copilot_native.bridge",
         "build_mcp_server_entry",
         _bridge_tmpdir,

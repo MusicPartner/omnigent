@@ -235,7 +235,7 @@ def _harness_availability_core(harness: str) -> HarnessAvailability:
         ``False`` or a reason string otherwise.
     """
     canonical = _canonical_harness(harness)
-    if canonical in NATIVE_HARNESSES and not native_harness_terminal_supported(canonical):
+    if not native_harness_terminal_supported(canonical):
         # Windows native harnesses need psmux before binary/auth probes can apply.
         return False
     if canonical == "acp":
@@ -945,14 +945,12 @@ def native_terminal_supported() -> bool:
 
 
 def native_harness_terminal_supported(canonical: str) -> bool:
-    """Report whether *canonical* can run natively here (psmux plus per-harness gate)."""
+    """Report whether *canonical* can run here: its own gate, and psmux for a terminal."""
     from omnigent.native import windows_harness_gate
 
-    return (
-        native_terminal_supported()
-        and windows_harness_gate.native_harness_unavailable_reason(canonical, windows=IS_WINDOWS)
-        is None
-    )
+    if windows_harness_gate.harness_unavailable_reason(canonical, windows=IS_WINDOWS):
+        return False
+    return canonical not in NATIVE_HARNESSES or native_terminal_supported()
 
 
 def _installer_only_availability(install_key: str) -> HarnessAvailability:
@@ -1033,7 +1031,7 @@ def _cli_family_availability(canonical: str, install_key: str) -> HarnessAvailab
 
 def _harness_availability(canonical: str) -> HarnessAvailability:
     """Return picker-facing availability for one canonical harness spelling."""
-    if canonical in NATIVE_HARNESSES and not native_harness_terminal_supported(canonical):
+    if not native_harness_terminal_supported(canonical):
         return False
     if canonical == "genie":
         # Genie Code CLI signs in through its own onboarding (`genie`), which

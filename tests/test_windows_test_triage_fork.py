@@ -3,11 +3,9 @@
 from __future__ import annotations
 
 import subprocess
-import sys
 
 import pytest
 
-from omnigent.harnesses.pi_native import credentials
 from omnigent.server.auth import workspace_sharing_blocked
 from tests import _fork_platform_markers as markers
 
@@ -32,27 +30,6 @@ def test_workspace_sharing_blocked_uses_posix_path_shape(
 ) -> None:
     """A runner's home is recognised by its POSIX path on every server host."""
     assert workspace_sharing_blocked(workspace) is blocked
-
-
-def test_run_auth_command_returns_none_for_undecodable_output(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Output that is not UTF-8 is a failed token mint, not an AttributeError."""
-    code = "import sys; sys.stdout.buffer.write(b'\\xff\\xfe')"
-    monkeypatch.setattr(
-        credentials, "default_shell_argv", lambda _command: [sys.executable, "-c", code]
-    )
-
-    assert credentials._run_auth_command("ignored") is None
-
-
-def test_run_auth_command_returns_the_stripped_token(monkeypatch: pytest.MonkeyPatch) -> None:
-    code = "print('  token-value  ')"
-    monkeypatch.setattr(
-        credentials, "default_shell_argv", lambda _command: [sys.executable, "-c", code]
-    )
-
-    assert credentials._run_auth_command("ignored") == "token-value"
 
 
 def test_ambient_runner_env_is_scrubbed(monkeypatch: pytest.MonkeyPatch) -> None:

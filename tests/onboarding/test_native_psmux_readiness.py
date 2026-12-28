@@ -43,7 +43,7 @@ def test_psmux_present_native_harness_uses_normal_probes(harness, monkeypatch):
 
     canonical = readiness._canonical_harness(harness)
     # Load-buffer bridges stay unavailable on Windows until a live check passes.
-    expected = gate.native_harness_unavailable_reason(canonical, windows=True) is None
+    expected = gate.harness_unavailable_reason(canonical, windows=True) is None
     assert readiness.harness_is_configured(harness) is expected
     assert readiness._harness_availability(canonical) is expected
 

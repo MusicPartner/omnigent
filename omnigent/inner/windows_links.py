@@ -94,33 +94,6 @@ def link_codex_home_dirs(module: Any, target_dir: Path, source_dir: Path, **kwar
             link_entry(Path(target_dir) / relative, source)
 
 
-def link_pi_agent_resources(module: Any, managed_dir: Path, global_agent_dir: Path) -> None:
-    """Share Pi agent resources; a junction left from a previous root is replaced."""
-    for name in module._PI_AGENT_RESOURCES:
-        source, target = Path(global_agent_dir) / name, Path(managed_dir) / name
-        try:
-            if target.is_junction() and not links_to(target, source):
-                remove_link(target)
-        except OSError as exc:
-            logger.warning("Could not replace stale Pi resource link %s: %s", target, exc)
-            continue
-        link_entry(target, source)
-
-
-def wrap_restore_user_link(original: Callable[..., None]) -> Callable[..., None]:
-    """Link the user's Pi MCP file with a hard link when Windows refuses the symlink."""
-
-    @functools.wraps(original)
-    def restore(target: Path, source: Path, digest: Path) -> None:
-        try:
-            original(target, source, digest)
-        except OSError:
-            if not IS_WINDOWS or not link_entry(Path(target), Path(source)):
-                raise
-
-    return restore
-
-
 class _PrivilegeFreeLinkPath(Path):
     """A path whose links need no symlink rights; paths derived from it link the same way.
 

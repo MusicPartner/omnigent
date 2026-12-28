@@ -45,6 +45,7 @@ import os
 import pathlib
 import re
 import secrets
+import shlex
 import shutil
 import tempfile
 import time
@@ -1250,13 +1251,6 @@ def _databricks_model_wire_catalog(
     return catalog
 
 
-def _pi_spawn_argv(pi_path: str, env: Mapping[str, str]) -> list[str]:
-    """Windows Pi shim facade, preserving this module's test injection points."""
-    from omnigent.inner import windows_pi
-
-    return windows_pi.pi_spawn_argv(pi_path, env, globals())
-
-
 async def _create_subprocess_exec(*args: Any, **kwargs: Any) -> asyncio.subprocess.Process:  # type: ignore[explicit-any]
     """
     Indirection point for ``asyncio.create_subprocess_exec``.
@@ -1367,7 +1361,7 @@ class _PiRpcSession:
         :param extra_args: Extra CLI tokens (``--extension``,
             ``--tools``, ...). ``None`` appends nothing.
         """
-        args = [*_pi_spawn_argv(pi_path, env), "--mode", "rpc", "--no-session"]
+        args = [pi_path, "--mode", "rpc", "--no-session"]
         if model:
             pi_coding_agent_dir = env.get("PI_CODING_AGENT_DIR")
             args.extend(
@@ -2835,9 +2829,7 @@ class PiExecutor(Executor):
             assert models_json is not None
             auth_client = _write_gateway_auth_client(tmp_dir, tool_server_port, tool_server_token)
             for provider in models_json["providers"].values():
-                from omnigent.inner import windows_pi
-
-                provider["apiKey"] = windows_pi.gateway_api_key(auth_client)
+                provider["apiKey"] = f"!node {shlex.quote(str(auth_client))}"
             models_path = os.path.join(tmp_dir, "models.json")
             with open(models_path, "w") as f:
                 json.dump(models_json, f)

@@ -24,7 +24,6 @@ _ATOMIC_WRITERS = (
     ("omnigent.harnesses.claude_native.status", "_write_record_atomic"),
     ("omnigent.harnesses.codex_native.state", "write_launch_state"),
     ("omnigent.harnesses.copilot_native.bridge", "write_tmux_target"),
-    ("omnigent.harnesses.opencode_native.state", "write_launch_state"),
     ("omnigent.native.policy_allow_cache", "_write_state"),
     ("omnigent.native._native_post_delivery", "_rewrite_dead_letter_entries"),
     ("omnigent.config", "save_global_config"),
@@ -37,7 +36,6 @@ _FINGERPRINTS = {
     ("omnigent.harnesses.claude_native.status", "_write_record_atomic"): "63aa4e4fb0bf8ee1",
     ("omnigent.harnesses.codex_native.state", "write_launch_state"): "0e04e1a7ed817e6f",
     ("omnigent.harnesses.copilot_native.bridge", "write_tmux_target"): "a29af074e0e56f26",
-    ("omnigent.harnesses.opencode_native.state", "write_launch_state"): "662a6efd097840a8",
     ("omnigent.native.policy_allow_cache", "_write_state"): "c0503d1216077084",
     (
         "omnigent.native._native_post_delivery",

@@ -5,6 +5,12 @@ from __future__ import annotations
 from typing import Any
 
 from omnigent._fork.patches import Patch, register
+from omnigent.runtime.launch_contributions import (
+    LaunchContributor,
+    LaunchRequest,
+    LaunchStage,
+    register_launch_contributor,
+)
 
 _PLATFORM = "omnigent._platform"
 _INSTALL = "omnigent.onboarding.harness_install"
@@ -40,6 +46,21 @@ def _setup_hint(original: Any, module: Any) -> Any:  # noqa: ARG001
     return windows_harness_gate.wrap_harness_setup_hint(original)
 
 
+def _missing_cli(original: Any, module: Any) -> Any:
+    from omnigent.native import windows_harness_gate
+
+    return windows_harness_gate.wrap_missing_harness_cli(original, module)
+
+
+def _refuse_worker(request: LaunchRequest) -> None:
+    from omnigent.harness_aliases import NATIVE_HARNESSES
+    from omnigent.native import windows_harness_gate
+
+    # A native harness gives the reason where its terminal starts.
+    if request.harness not in NATIVE_HARNESSES:
+        windows_harness_gate.ensure_harness_available(request.harness)
+
+
 def _launch_arguments(original: Any, module: Any) -> Any:  # noqa: ARG001
     from omnigent.native import windows_harness_gate
 
@@ -58,7 +79,7 @@ for _module, _attr, _factory, _fingerprint, _why in (
         "harness_setup_hint",
         _setup_hint,
         "6196f7ce55ffbb31",
-        "say why Windows cannot run a native harness instead of suggesting an install",
+        "say why Windows cannot run a harness instead of suggesting an install",
     ),
     (
         "omnigent.native.native_terminal",
@@ -104,3 +125,22 @@ for _module, _attr, _factory, _fingerprint, _why in (
     ),
 ):
     register(Patch(_module, _attr, _factory, _fingerprint, _why))
+
+# Outermost, above acp_readiness (0) and claude_skill_shell (1): a refused harness is never probed.
+register(
+    Patch(
+        _INSTALL,
+        "missing_harness_cli",
+        _missing_cli,
+        "4d407fade7066381",
+        "refuse a sub-agent, and a launch with an inference binding, that Windows cannot run",
+        layer=2,
+    )
+)
+
+# Without a terminal, the worker's start is the one step every launch passes.
+register_launch_contributor(
+    LaunchContributor(
+        "windows-refused-harness", 0, frozenset({LaunchStage.WORKER_START}), _refuse_worker
+    )
+)

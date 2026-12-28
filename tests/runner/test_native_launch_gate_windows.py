@@ -1,4 +1,4 @@
-"""The runner starts no terminal for a harness the Windows gate rejects."""
+"""The runner starts neither a terminal nor a worker for a harness Windows refuses."""
 
 from __future__ import annotations
 
@@ -11,8 +11,13 @@ from unittest.mock import AsyncMock
 import pytest
 
 from omnigent.native import windows_harness_gate as gate
+from omnigent.onboarding import harness_install
 from omnigent.runner import native
 from omnigent.runner.native import orchestration
+from omnigent.runtime.launch_contributions import worker_start_env
+from tests.runner.conftest import _build_app_for_spec, _runner_client
+from tests.runner.native_helpers import _harness_spec
+from tests.runner.test_subagent_spawn_constraints import _parent_spec, _send_new_child
 
 
 def test_launch_native_terminal_fails_start_with_gate_reason(
@@ -56,7 +61,7 @@ def _ensure(terminal_name: str) -> Any:
     return asyncio.run(orchestration._ensure_native_terminal(terminal_name, ctx, ensure_locks={}))
 
 
-@pytest.mark.parametrize("base", sorted(gate.PSMUX_UNVERIFIED_LOAD_BUFFER_HARNESSES))
+@pytest.mark.parametrize("base", sorted(gate.WINDOWS_REFUSED_TERMINALS))
 def test_a_reattach_answers_with_the_gate_reason(
     monkeypatch: pytest.MonkeyPatch, base: str
 ) -> None:
@@ -66,7 +71,7 @@ def test_a_reattach_answers_with_the_gate_reason(
     response = _ensure(base)
     assert response.status_code == 412
     message = json.loads(response.body)["error"]["message"]
-    assert f"{base.title()} terminal is not available on Windows" in message
+    assert message.startswith(str(gate.harness_unavailable_reason(f"{base}-native")))
     adapter.assert_not_awaited()
 
 
@@ -79,3 +84,52 @@ def test_a_reattach_starts_a_terminal_the_gate_allows(
     monkeypatch.setattr(gate, "IS_WINDOWS", windows)
     assert _ensure(terminal_name).status_code == 500
     adapter.assert_awaited_once()
+
+
+@pytest.mark.parametrize("harness", ["pi", "qwen"])
+def test_a_refused_worker_does_not_start_in_a_running_session(
+    monkeypatch: pytest.MonkeyPatch, harness: str
+) -> None:
+    async def start_session() -> tuple[Any, Any]:
+        app, manager = await _build_app_for_spec(_harness_spec(harness))
+        async with _runner_client(app) as client:
+            body = {"session_id": "conv_1", "agent_id": "880b5afda28ad55ff74cbeb9b5fc67fb"}
+            return await client.post("/v1/sessions", json=body), manager
+
+    monkeypatch.setattr(gate, "IS_WINDOWS", True)
+    response, manager = asyncio.run(start_session())
+
+    assert response.status_code == 412
+    assert response.json()["error"]["message"] == gate.harness_unavailable_reason(harness)
+    assert manager.get_client_calls == []
+
+
+@pytest.mark.parametrize(("harness", "windows"), [("pi", False), ("qwen", False), ("goose", True)])
+def test_a_worker_the_gate_allows_starts_with_an_unchanged_environment(
+    monkeypatch: pytest.MonkeyPatch, harness: str, windows: bool
+) -> None:
+    monkeypatch.setattr(gate, "IS_WINDOWS", windows)
+
+    assert worker_start_env("conv_1", harness, {"PATH": "/bin"}, {}) == {"PATH": "/bin"}
+
+
+@pytest.mark.parametrize("harness", ["pi", "pi-native", "qwen", "opencode-native"])
+def test_a_parent_agent_reads_why_its_sub_agent_cannot_start(
+    monkeypatch: pytest.MonkeyPatch, harness: str
+) -> None:
+    """The CLI can be installed: the reason comes before the probe."""
+    monkeypatch.setattr(harness_install, "harness_cli_installed", lambda *_a, **_k: True)
+    monkeypatch.setattr(gate, "IS_WINDOWS", True)
+    writes: list[Any] = []
+
+    output = asyncio.run(
+        _send_new_child(
+            spec=_parent_spec(harness),
+            args={"agent": "worker", "title": "review", "args": {"input": "review the diff"}},
+            writes=writes,
+        )
+    )
+
+    assert output.startswith("Error:")
+    assert str(gate.harness_unavailable_reason(harness)) in output
+    assert writes == []
