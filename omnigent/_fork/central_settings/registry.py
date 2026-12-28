@@ -59,6 +59,8 @@ class CentralSetting:
     :ivar env_var: Runner environment variable that carries the enforced value.
     :ivar pin_config: ``(section, key)`` of a legacy server config key that also pins the setting.
     :ivar pin_env_var: Environment variable that pins the setting and wins over its config key.
+    :ivar refusal: Says why a well-formed value is not used, or ``None`` when it is. Such a
+        value cannot be saved; one that is already set stays visible with this reason.
     :ivar resolve: ``resolve(central, local) -> effective``.
     :ivar order: Position in the Admin list and host capability list, lowest first.
     """
@@ -80,6 +82,7 @@ class CentralSetting:
     host_delivered: bool = False
     pin_config: tuple[str, str] | None = None
     pin_env_var: str | None = None
+    refusal: Callable[[Any], str | None] | None = None
 
     def normalize(self, value: object) -> Any:
         """Return *value* in its stored form, or raise ``ValueError`` when it is not allowed."""
@@ -88,6 +91,10 @@ class CentralSetting:
     def parse(self, text: str) -> Any:
         """The value of a pin environment variable, or raise ``ValueError``."""
         return self._checked(self.value_type.parse, text)
+
+    def refused(self, mode: str, value: Any) -> str | None:
+        """Why the *value* set in *mode* is not used, or ``None``."""
+        return self.refusal(value) if self.refusal is not None and mode == ENFORCED else None
 
     def _checked(self, convert: Callable[[Any], Any], value: object) -> Any:
         try:

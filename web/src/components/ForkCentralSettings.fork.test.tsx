@@ -248,6 +248,17 @@ describe("ForkCentralSettings", () => {
     expect(row("example_number").queryByText(/200,000/)).toBeNull();
   });
 
+  it.each([true, false])("says why an enforced name is refused (pinned: %s)", (pinned) => {
+    const refusal = "The name 'claude-example' is refused, because it belongs to someone else.";
+    mockSettings([
+      { ...textSetting, value: "claude-example", mode: "enforced", pinned, refusal },
+      { ...choiceSetting, refusal: null },
+    ] as CentralSetting[]);
+    render(<ForkCentralSettings />, { wrapper: MemoryRouter });
+    expect(row("example_text").getByRole("alert")).toHaveTextContent(refusal);
+    expect(row("example_choice").queryByRole("alert")).toBeNull();
+  });
+
   it("shows a pinned setting read-only with the reason", () => {
     mockSettings([
       boolSetting({

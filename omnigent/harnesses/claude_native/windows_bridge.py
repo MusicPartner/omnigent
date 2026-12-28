@@ -7,6 +7,7 @@ free of Windows mechanics.
 from __future__ import annotations
 
 import functools
+import secrets
 import subprocess
 from collections.abc import Callable
 from http.server import ThreadingHTTPServer
@@ -15,18 +16,62 @@ from typing import Any
 
 from omnigent.harnesses.claude_native.windows_hooks import windows_hook_settings
 from omnigent.host.windows_sockets import set_listener_reuse_option
+from omnigent.inner import windows_private_path
+from omnigent.inner.claude_sdk_key_file import _WindowsOwnerAcl
 from omnigent.native import mux as native_mux
 from omnigent.windows_paths import long_path
+from omnigent.windows_reparse import is_link_or_reparse
 
 __all__ = [
     "BridgeHTTPServer",
     "hook_settings",
     "is_subagent_transcript_path",
+    "keep_directory_private",
     "load_buffer_args",
     "long_path",
     "run_mux",
     "wrap_claude_pane_state",
 ]
+
+
+def keep_directory_private(path: Path) -> None:
+    """Make the existing directory *path* owner-only, whoever made it.
+
+    An own folder keeps its content: running sessions live in it. A folder of another
+    account, or of this user's account before a move to another domain, is moved aside
+    and replaced by an empty one.
+
+    :param path: Existing directory, e.g. ``omnigent-<id>`` in the temp folder.
+    :raises OSError: When *path* is a link or junction, or cannot be made private.
+    :raises RuntimeError: When nothing on its drive can be made private.
+    """
+    if is_link_or_reparse(path):
+        raise OSError(f"{path} is a link or junction")
+    acl = _WindowsOwnerAcl()
+    try:
+        acl.verify(path, directory=True)
+        return
+    except OSError:
+        if windows_private_path.owned_by_this_user(path):
+            windows_private_path.protect_private_path(path, directory=True)
+            return
+    # Proven private before the other folder moves: a volume without ACLs fails here.
+    fresh = path.with_name(f"{path.name}.new-{secrets.token_hex(4)}")
+    acl.create_directory(fresh)
+    try:
+        acl.verify(fresh, directory=True)
+    except OSError as exc:
+        fresh.rmdir()
+        raise RuntimeError(
+            f"refusing to use {path}: its drive keeps no access rights ({exc}), so other "
+            "accounts could read your sessions. Set TEMP to a folder on an NTFS drive."
+        ) from exc
+    try:
+        path.rename(path.with_name(f"{path.name}.old-{secrets.token_hex(4)}"))
+        fresh.rename(path)
+    except OSError:
+        fresh.rmdir()
+        raise
 
 
 class BridgeHTTPServer(ThreadingHTTPServer):

@@ -86,8 +86,11 @@ async def run_host_with_windows_shutdown(host: Any) -> None:
 
 async def run_host(host: Any) -> None:
     """Run *host* with its runner pool, honouring the Windows shutdown endpoint on Windows."""
-    from omnigent.host import windows_runner_pool
+    from omnigent.host import local_server, windows_local_server, windows_runner_pool
 
+    # Only a host that runs its own local server has this check.
+    if IS_WINDOWS and getattr(host, "_server_still_ours", True) is None:
+        windows_local_server.forget_dead_server(local_server, host._server_url)
     with windows_runner_pool.attached(host):
         if IS_WINDOWS:
             await run_host_with_windows_shutdown(host)

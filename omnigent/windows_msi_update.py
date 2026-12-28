@@ -306,6 +306,75 @@ def wrap_upgrade_callback(module: Any, original: Callable[..., Any]) -> Callable
     return upgrade
 
 
+def _live_hosts(module: Any) -> list[Any]:
+    return [
+        record
+        for record in module._list_daemon_records()
+        if module._pid_is_recorded_daemon(record)
+    ]
+
+
+def _host_command(module: Any, record: Any) -> str:
+    target = f" --server {record.server_url}" if record.server_url else ""
+    return f"{module.cli_invocation()} host{target}"
+
+
+def refuse_inside_a_host(module: Any) -> None:
+    """Stop before anything else does: a program cannot stop the host it runs in."""
+    import psutil
+
+    above = {process.pid for process in psutil.Process().parents()}
+    for record in _live_hosts(module):
+        if record.pid in above:
+            raise module.click.ClickException(
+                f"This terminal belongs to the host for {module._host_display_url(record.target)},"
+                " which the update has to stop. Run the upgrade from a terminal of your own."
+            )
+
+
+def wait_for_turns(module: Any, record: Any) -> None:
+    """Let the running turns of the host in *record* finish."""
+    module._wait_for_running_sessions(
+        lambda: module._count_running_daemon_sessions(record),
+        force_hint="re-run with --force to stop them now",
+    )
+
+
+def stop_hosts(module: Any, *, force: bool) -> None:
+    """Stop the hosts of other servers too: they run from the folder the MSI replaces.
+
+    :raises click.ClickException: When a host does not exit; the installer is not started.
+    """
+    for record in _live_hosts(module):
+        if not force:
+            wait_for_turns(module, record)
+        module._record_daemon_stop_requested(record, reason="upgrade", force=force)
+        module._terminate_daemon(record, force=force)
+        module.click.echo(
+            f"Stopped the host for {module._host_display_url(record.target)}. Start it again "
+            f"after the update: {_host_command(module, record)}"
+        )
+
+
+def start_hosts_again(module: Any, hosts: list[Any]) -> None:
+    """Start those of *hosts* that were stopped for an update that did not start."""
+    for record in hosts:
+        if module._pid_is_recorded_daemon(record):
+            continue
+        name = module._host_display_url(record.target)
+        try:
+            module._ensure_host_daemon(record.server_url)
+            started = module._find_daemon_record(record.target)
+        except (module.click.ClickException, OSError):
+            started = None
+        if started is not None and module._pid_is_recorded_daemon(started):
+            module.click.echo(f"Started the host for {name} again.")
+        else:
+            module.click.echo(
+                f"The host for {name} is stopped. Start it: {_host_command(module, record)}"
+            )
+
+
 def run_msi_upgrade(module: Any, *, check_only: bool, force: bool, dry_run: bool) -> None:
     """Check ``latest.json``; unless only checking, download, verify and start the MSI."""
     click = module.click
@@ -324,6 +393,7 @@ def run_msi_upgrade(module: Any, *, check_only: bool, force: bool, dry_run: bool
     if dry_run:
         click.echo(f"Would download and verify {base}{manifest.msi_path}, then run msiexec.")
         return
+    refuse_inside_a_host(module)
     try:
         path = download_msi(base, manifest, download_folder(manifest.version))
         verify_signer(path, os.environ.get(UPDATE_SIGNER_ENV))
@@ -333,8 +403,22 @@ def run_msi_upgrade(module: Any, *, check_only: bool, force: bool, dry_run: bool
         click.echo(
             "Warning: the installer is not signature-checked; its SHA-256 matched latest.json."
         )
-    module._drain_and_stop_local_server(force=force)
-    launch_installer(path)
+    hosts = _live_hosts(module)
+    if not force:
+        # Before the first one stops, so that a Ctrl-C while waiting leaves all of them running.
+        for record in hosts:
+            wait_for_turns(module, record)
+    try:
+        module._drain_and_stop_local_server(force=force)
+        stop_hosts(module, force=force)
+        launch_installer(path)
+    except BaseException as exc:
+        start_hosts_again(module, hosts)
+        if isinstance(exc, OSError):
+            raise click.ClickException(
+                f"The update did not start: {exc}. Omnigent {current} is still installed."
+            ) from exc
+        raise
     click.echo(
         f"Started the Omnigent {manifest.version} installer. Finish it to complete the upgrade; "
         "it closes the desktop app and replaces the CLI."

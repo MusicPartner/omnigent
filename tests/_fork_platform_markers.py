@@ -7239,14 +7239,6 @@ MARKER_ENTRIES = (
         "test_cancelling_the_project_plane_closes_its_peer_off_the_loop",
     ),
     *_posix_only(
-        "tests/",
-        "names the Claude project with backslashes; Claude Code writes / on Windows too, and "
-        "the product looks there (tests/harnesses/claude_native/test_bridge_patches_windows.py)",
-        "runner/test_live_mcp_routes.py::test_claude_native_rejects_oversized_saved_inventory",
-        "server/integration/test_session_mcp_authorization.py::"
-        "test_live_mcp_forwards_persisted_inventory_overflow",
-    ),
-    *_posix_only(
         "tests/server/test_accounts.py::",
         "waits for a file path that ends in /<space>/space.json; Windows paths have backslashes",
         "test_an_account_ended_while_its_socket_is_admitted_gets_no_snapshot",
@@ -7739,3 +7731,117 @@ MARKER_ENTRIES = (
         "needs a POSIX pid liveness probe",
     ),
 )
+
+
+# Upstream's fakes of ``gh`` are shell scripts that a bare ``bash`` runs.
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    *_posix_only(
+        "tests/benchmarks/test_ui_workflow.py::",
+        _HM_BARE_BASH,
+        "test_detect_ui_benchmark_changes",
+        "test_detect_without_complete_file_list",
+    ),
+)
+
+
+# These tests of the size limit name the Claude project with backslashes. Claude Code writes
+# / on Windows too, and the product looks there (test_bridge_patches_windows.py).
+_BACKSLASH_PROJECT_TESTS = frozenset(
+    {
+        "tests/runner/test_live_mcp_routes.py"
+        "::test_claude_native_rejects_oversized_saved_inventory",
+        "tests/server/integration/test_session_mcp_authorization.py"
+        "::test_live_mcp_forwards_persisted_inventory_overflow",
+    }
+)
+
+
+@pytest.fixture(autouse=True)
+def _projects_named_with_backslashes(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if sys.platform == "win32" and _base_nodeid(request) in _BACKSLASH_PROJECT_TESTS:
+        from omnigent.harnesses.claude_native import mcp_controls
+
+        named = mcp_controls.claude_project_config_key.__fork_original__
+        monkeypatch.setattr(mcp_controls, "claude_project_config_key", named)
+
+
+@pytest.fixture(autouse=True)
+def _time_for_a_refused_connection(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Windows tries a closed loopback port for 2 s, all that this hang guard allows."""
+    if sys.platform == "win32" and _base_nodeid(request) == (
+        "tests/server/integration/test_codex_model_change_after_idle_reap.py"
+        "::test_codex_dead_backend_recovery_startup_timeout_keeps_settings"
+    ):
+        budget = request.module.budget
+        monkeypatch.setattr(request.module, "budget", lambda seconds: budget(seconds) + 8)
+
+
+def _keep_the_real_claude_file_out_of_tests() -> None:
+    """Write to a scratch file what a launch under test adds to the developer's ``.claude.json``.
+
+    Upstream isolates the home with ``HOME`` or not at all, and every trusted test folder
+    stayed in the real file.
+    """
+    from omnigent import windows_file_locks
+
+    write = windows_file_locks.write_json_with_retry
+
+    @functools.wraps(write)
+    def write_json_with_retry(path: Path, payload: object) -> None:
+        if Path(path) in (_REAL_HOME / ".claude.json", _REAL_HOME / ".claude" / ".config.json"):
+            path = _SCRATCH_CONFIG.with_name("claude.json")
+            path.parent.mkdir(parents=True, exist_ok=True)
+        write(path, payload)
+
+    windows_file_locks.write_json_with_retry = write_json_with_retry
+
+
+if os.name == "nt":
+    _keep_the_real_claude_file_out_of_tests()
+
+
+_STARTED = time.time()
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_sessionfinish(session: pytest.Session) -> None:
+    """Stop what the tests' own servers and runners left running on Windows.
+
+    A server or runner that a test ends there dies at once, without stopping its children.
+    """
+    folder = getattr(getattr(session.config, "_tmp_path_factory", None), "_basetemp", None)
+    if os.name == "nt" and folder is not None:
+        from tests._helpers.windows_orphans import stop_processes_of
+
+        for name in stop_processes_of(folder, since=_STARTED):
+            print(f"\nstopped a process a test left running: {name}", file=sys.stderr)
+
+
+# These fake what Linux or macOS says about port 6767, where nothing listens. On Windows a free
+# port is refused before that answer counts (tests/host/test_windows_local_server_listener.py).
+_FAKED_LISTENER_TESTS = frozenset(
+    f"tests/host/test_local_server_reuse_owner.py::test_{name}"
+    for name in (
+        "our_ipv4_listener_ignores_a_foreign_dual_stack_wildcard",
+        "unrelated_rows_are_ignored",
+        "without_proc_the_recorded_pid_must_hold_the_listener",
+        "windows_keeps_probe_only_reuse",
+    )
+)
+
+
+@pytest.fixture(autouse=True)
+def _own_listener_for_faked_ports(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if sys.platform == "win32" and _base_nodeid(request) in _FAKED_LISTENER_TESTS:
+        from omnigent.host import windows_local_server
+
+        monkeypatch.setattr(
+            windows_local_server, "_loopback_listeners", lambda *_args: {os.getpid()}
+        )

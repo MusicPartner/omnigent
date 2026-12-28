@@ -241,6 +241,11 @@ function CentralSettingRow({
             )}
           </p>
         )}
+        {setting.refusal && (
+          <p role="alert" className="text-sm text-destructive">
+            {setting.refusal}
+          </p>
+        )}
       </div>
       {!setting.pinned && (
         <div className="flex flex-col gap-3">

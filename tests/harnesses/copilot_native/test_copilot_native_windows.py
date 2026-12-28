@@ -95,24 +95,24 @@ def test_a_shared_folder_that_stays_shared_is_refused(
     root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Another account owns the folder: it is not taken over, and nothing is written there."""
-    from omnigent._fork import copilot_native_windows
+    from omnigent.inner import windows_private_path
 
     session = root / "session"
     bridge._ensure_dir(root)
     session.mkdir()
     _grant_everyone(session)
-    monkeypatch.setattr(copilot_native_windows, "_is_ours", lambda path: path != session)
+    monkeypatch.setattr(windows_private_path, "owned_by_this_user", lambda path: path != session)
     with pytest.raises(RuntimeError, match="not owner-only"):
         bridge.write_mcp_bridge_config(session)
     assert list(session.iterdir()) == []
 
 
 def test_ownership_is_read_from_the_folder(tmp_path: Path) -> None:
-    from omnigent._fork import copilot_native_windows
+    from omnigent.inner.windows_private_path import owned_by_this_user
 
-    assert copilot_native_windows._is_ours(tmp_path)
+    assert owned_by_this_user(tmp_path)
     # Owned by the system's installer account on every Windows host.
-    assert not copilot_native_windows._is_ours(Path(os.environ["SYSTEMROOT"]) / "System32")
+    assert not owned_by_this_user(Path(os.environ["SYSTEMROOT"]) / "System32")
 
 
 @pytest.mark.parametrize("linked", ["root", "session"])
