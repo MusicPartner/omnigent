@@ -110,8 +110,8 @@ def _run_hook(
     [
         (CLAUDE, "sys_ping", OWN, False),
         (CLAUDE, "team-a__read", COMPANY, False),
-        # A Claude Code that does not name the server.
-        (CLAUDE, "sys_ping", None, False),
+        # A Claude Code that is too old to name the server.
+        (CLAUDE, "sys_ping", None, True),
         # The full name of an Omnigent tool; Claude Code calls the other server's then.
         (CLAUDE, "github__list", {"name": "omnigent__github", "source": "project"}, True),
         # A sub-agent's file brings a server with Omnigent's name.
@@ -159,11 +159,18 @@ async def test_a_name_added_to_the_relay_file_is_judged(
 
 
 async def _ask_relay(
-    session: SimpleNamespace, harness: str, tool: str, *, result: bool = False
+    session: SimpleNamespace,
+    harness: str,
+    tool: str,
+    *,
+    result: bool = False,
+    server: dict[str, str] | None = None,
 ) -> str:
     """Send the request that a hook process sends; return the relay's answer."""
     call = {"name": f"mcp__omnigent__{tool}", "arguments": {}}
     event = {"type": "PHASE_TOOL_CALL", "data": call, "context": {"harness": harness}}
+    if server:
+        event["context"]["mcp_server"] = server
     if result:
         event |= {"type": "PHASE_TOOL_RESULT", "data": {"result": ""}, "request_data": call}
     request = urllib.request.Request(
@@ -197,8 +204,19 @@ async def _ask_relay(
 async def test_the_relay_knows_omnigents_tools_in_the_programs_spelling(
     harness: str, tool: str, answer: str, session: SimpleNamespace
 ) -> None:
-    assert await _ask_relay(session, harness, tool) == answer
+    server = OWN if harness == "claude-native" else None
+    assert await _ask_relay(session, harness, tool, server=server) == answer
     assert await _ask_relay(session, harness, tool, result=True) == answer
+
+
+async def test_a_result_is_judged_when_its_call_did_not_name_the_server(
+    session: SimpleNamespace,
+) -> None:
+    """Whether every Claude Code names the server of a result too is not known."""
+    assert await _ask_relay(session, "claude-native", "sys_ping", result=True) == "ALLOW"
+    assert await _ask_relay(session, "claude-native", "sys_ping") == "DENY"
+    assert await _ask_relay(session, "claude-native", "sys_ping", result=True) == "DENY"
+    assert await _ask_relay(session, "claude-native", "notes_ping", result=True) == "ALLOW"
 
 
 def _no_server(_session: SimpleNamespace) -> None:

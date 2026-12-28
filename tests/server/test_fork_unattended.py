@@ -623,7 +623,7 @@ def test_a_failing_flag_provider_reads_as_off(monkeypatch: pytest.MonkeyPatch) -
         raise RuntimeError("provider down")
 
     monkeypatch.setattr("omnigent.server.feature_flags._serving_feature_flags", broken)
-    assert unattended._modes_off() is True
+    assert unattended._serving_flag() is False
 
 
 def test_outside_a_server_the_modes_are_kept(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1057,7 +1057,7 @@ async def test_only_a_viewer_who_may_resolve_the_card_counts_as_watching(
 def test_a_card_is_bounded_by_the_gate_that_guards_the_session(
     monkeypatch: pytest.MonkeyPatch, labels: dict[str, str], enabled: bool, bound: float | None
 ) -> None:
-    monkeypatch.setattr(unattended, "_modes_off", lambda: not enabled)
+    monkeypatch.setattr(unattended, "_serving_flag", lambda: enabled)
     assert unattended.gate_wait(labels) == bound
 
 
@@ -1074,7 +1074,7 @@ async def test_a_card_the_gate_guards_is_held_only_until_the_gate_gives_up(
 ) -> None:
     from omnigent.inner import acp_copilot_policy_hook
 
-    monkeypatch.setattr(unattended, "_modes_off", lambda: False)
+    monkeypatch.setattr(unattended, "_serving_flag", lambda: True)
     # The bound is the gate's limit less a minute: 0.05 s here.
     monkeypatch.setattr(acp_copilot_policy_hook, "GATE_REVIEW_SECONDS", 60.05)
 
@@ -1103,7 +1103,7 @@ async def test_a_card_the_gate_guards_is_held_only_until_the_gate_gives_up(
 async def test_a_timeout_of_the_hold_itself_is_not_taken_for_the_bound(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(unattended, "_modes_off", lambda: False)
+    monkeypatch.setattr(unattended, "_serving_flag", lambda: True)
 
     async def broken(request: object, **kwargs: object) -> bool:
         raise TimeoutError
@@ -1743,7 +1743,7 @@ def _gated_ask(monkeypatch: pytest.MonkeyPatch, bound: float) -> tuple[Mock, Moc
     """A Copilot session with a policy gate whose card is bound for *bound* seconds."""
     from omnigent.inner import acp_copilot_policy_hook
 
-    monkeypatch.setattr(unattended, "_modes_off", lambda: False)
+    monkeypatch.setattr(unattended, "_serving_flag", lambda: True)
     monkeypatch.setattr(acp_copilot_policy_hook, "GATE_REVIEW_SECONDS", 60 + bound)
     # It would open the database of whichever test last built a server.
     monkeypatch.setattr(orchestration, "_spawn_native_approval_popup_forward", Mock())
