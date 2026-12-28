@@ -117,9 +117,12 @@ def _run_hook(
     *options: str,
     who: str,
     event: dict[str, object] | None = None,
+    check: str | None = None,
 ) -> str:
     """Run a hook until it ends or refuses the listener; return what it wrote to stderr."""
     env = {k: v for k, v in os.environ.items() if k != local_server._REUSE_OWNER_CHECK_ENV_VAR}
+    if check is not None:
+        env[local_server._REUSE_OWNER_CHECK_ENV_VAR] = check
     arguments = [*([command] if command else []), "--bridge-dir", str(bridges.folder[module])]
     process = subprocess.Popen(
         [
@@ -200,13 +203,15 @@ def test_the_login_goes_to_the_own_server(
 
 @pytest.mark.parametrize("module", [CLAUDE, CODEX])
 @pytest.mark.parametrize(
-    ("who", "recorded", "sent"),
+    ("who", "recorded", "check", "sent"),
     [
-        ("me", False, True),
-        ("other", True, False),
+        ("me", False, None, True),
+        ("other", True, None, False),
         # Without its domain an account may not read its own name: the recorded runner counts.
-        ("nobody", True, True),
-        ("nobody", False, False),
+        ("nobody", True, None, True),
+        ("nobody", False, None, False),
+        # The user's way out when Windows does not say who listens.
+        ("nobody", False, "0", True),
     ],
 )
 def test_the_port_of_a_crashed_runner_gets_no_call(
@@ -215,13 +220,14 @@ def test_the_port_of_a_crashed_runner_gets_no_call(
     module: str,
     who: str,
     recorded: bool,
+    check: str | None,
     sent: bool,
 ) -> None:
     pid = os.getpid() if recorded else 1
     relay = {"url": listener.url, "token": "relay", "session_id": SESSION, "pid": pid}
     (bridges.folder[module] / "tool_relay.json").write_text(json.dumps(relay), encoding="utf-8")
 
-    written = _run_hook(bridges, module, "evaluate-policy", who=who)
+    written = _run_hook(bridges, module, "evaluate-policy", who=who, check=check)
 
     assert (REFUSED in written) is not sent, written
     expected = [("/policies/evaluate", "Bearer relay")] if sent else []

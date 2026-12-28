@@ -20,6 +20,7 @@ from __future__ import annotations
 import functools
 import inspect
 import json
+import os
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -105,6 +106,9 @@ def _is_own_process(url: Any, bridge_dir: Path | None) -> bool:
 
 
 def _refusal(url: Any) -> str | None:
+    # The user's way out, as in `local_server`, which is slow to import for a call to the relay.
+    if os.environ.get("OMNIGENT_LOCAL_SERVER_REUSE_OWNER_CHECK", "1").strip() == "0":
+        return None
     is_own = _is_own_server if _SERVER_PATH in url.path else _is_own_process
     if is_own(url, _bridge_dir()):
         return None
