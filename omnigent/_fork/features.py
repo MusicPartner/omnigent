@@ -282,6 +282,7 @@ FEATURES: tuple[ForkFeature, ...] = (
             "omnigent/_fork/acp_config_lock.py",
             "omnigent/_fork/acp_identity.py",
             "omnigent/_fork/acp_launch_settings.py",
+            "omnigent/_fork/acp_names.py",
             "omnigent/_fork/acp_readiness.py",
             "omnigent/_fork/host_inventory.py",
             "omnigent/_fork/picker_agents.py",

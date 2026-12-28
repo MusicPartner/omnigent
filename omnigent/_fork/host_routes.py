@@ -353,6 +353,10 @@ def register_harness_routes(
                 detail=result.get("error") or "the host could not change its ACP agents",
             )
         body = {"object": "acp_agents", "host_id": host.host_id, "agents": result.get("agents")}
+        from omnigent._fork import acp_names
+
+        # Before the reply, so that the harness names the web reads next include them.
+        acp_names.record(host.host_id, body["agents"])
         if action != "list":
             configured, _ = await apply_harness_snapshot(host.host_id, conn, result)
             body["configured_harnesses"] = configured
