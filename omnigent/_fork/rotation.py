@@ -6,16 +6,44 @@ from typing import Any
 from omnigent._fork.patches import Patch, register
 
 
+async def _retire_runner(module: Any, conv: Any, app_state: Any, conversation_store: Any) -> bool:
+    """End the superseded runner of *conv*; ``False`` while a turn runs in it."""
+    import asyncio
+
+    from omnigent.server.connection_session_sweep import (
+        STALE_RUNNER_LABEL,
+        _end_runner,
+        runner_rests,
+    )
+
+    if not await runner_rests(conv, conversation_store):
+        module._logger.info(
+            "session %s keeps its runner on a superseded connection: a turn runs in it",
+            conv.id,
+        )
+        return False
+    # Unpin first so even a reconnecting tunnel cannot take the next turn.
+    try:
+        await asyncio.to_thread(conversation_store.clear_runner_id, conv.id, expected_binding=conv)
+    except ValueError:
+        return True  # Another dispatch replaced the binding. Reload it.
+    await _end_runner(conv, app_state.host_registry)
+    await asyncio.to_thread(
+        conversation_store.replace_label_if,
+        conv.id,
+        STALE_RUNNER_LABEL,
+        expected=conv.runner_id,
+        value=None,
+    )
+    return True
+
+
 def _rotate_before_dispatch(original: Any, module: Any) -> Any:
     @wraps(original)
     async def wake(*, session_id, conv, app_state, conversation_store, **kwargs):
         import asyncio
 
-        from omnigent.server.connection_session_sweep import (
-            STALE_RUNNER_LABEL,
-            _end_runner,
-            runner_rests,
-        )
+        from omnigent.server.connection_session_sweep import STALE_RUNNER_LABEL
 
         if await original(
             session_id=session_id,
@@ -29,20 +57,7 @@ def _rotate_before_dispatch(original: Any, module: Any) -> Any:
         if not stale:
             return False
         if stale == conv.runner_id:
-            if not await runner_rests(conv, conversation_store):
-                module._logger.info(
-                    "session %s keeps its runner on a superseded connection: a turn runs in it",
-                    session_id,
-                )
-                return False
-            # Unpin first so even a reconnecting tunnel cannot take the next turn.
-            try:
-                await asyncio.to_thread(
-                    conversation_store.clear_runner_id, session_id, expected_binding=conv
-                )
-            except ValueError:
-                return True  # Another dispatch replaced the binding. Reload it.
-            await _end_runner(conv, app_state.host_registry)
+            return await _retire_runner(module, conv, app_state, conversation_store)
         await asyncio.to_thread(
             conversation_store.replace_label_if,
             session_id,
@@ -50,17 +65,99 @@ def _rotate_before_dispatch(original: Any, module: Any) -> Any:
             expected=stale,
             value=None,
         )
-        return stale == conv.runner_id
+        return False
 
     return wake
 
 
+async def _rotate_root(
+    module: Any, conv: Any, app_state: Any, conversation_store: Any, runner_router: Any
+) -> None:
+    """Move the sub-agent *conv* to a new runner of its root when theirs is superseded.
+
+    The mark is on the root, whose own next message would replace the runner.
+    """
+    import asyncio
+
+    from omnigent.server.connection_session_sweep import STALE_RUNNER_LABEL
+
+    root = await asyncio.to_thread(conversation_store.get_conversation, conv.root_conversation_id)
+    if root is None or not root.runner_id or root.labels.get(STALE_RUNNER_LABEL) != root.runner_id:
+        return
+    if (
+        conv.runner_id != root.runner_id
+        and await module._get_runner_client(conv.id, runner_router, conversation=conv) is not None
+    ):
+        return  # It has a runner of its own.
+    if not await _retire_runner(module, root, app_state, conversation_store):
+        return
+    root = await asyncio.to_thread(conversation_store.get_conversation, root.id)
+    await module.ensure_runner_connected(
+        session_id=root.id,
+        conv=root,
+        app_state=app_state,
+        conversation_store=conversation_store,
+        runner_router=runner_router,
+    )
+    await module._heal_subagent_runner_binding_via_parent(
+        conv, runner_router, getattr(app_state, "tunnel_registry", None), conversation_store
+    )
+    # The caller sends the message with the row it has.
+    conv.runner_id = (
+        await asyncio.to_thread(conversation_store.get_conversation, conv.id)
+    ).runner_id
+
+
+def _rotate_for_sub_agent(original: Any, module: Any) -> Any:
+    """Run after the policies let a message through, the one step that only messages take."""
+
+    @wraps(original)
+    async def evaluate(
+        request, session_id, conv, body, conversation_store, agent_store, runner_router, **kwargs
+    ):
+        verdict = await original(
+            request,
+            session_id,
+            conv,
+            body,
+            conversation_store,
+            agent_store,
+            runner_router,
+            **kwargs,
+        )
+        if verdict is None and request is not None and conv.kind == "sub_agent":
+            try:
+                await _rotate_root(
+                    module, conv, request.app.state, conversation_store, runner_router
+                )
+            except Exception:
+                # The caller would call it a refusal by a policy. Without a runner it says so.
+                module._logger.warning(
+                    "Could not replace the runner of the root of session %s",
+                    session_id,
+                    exc_info=True,
+                )
+        return verdict
+
+    return evaluate
+
+
+_ROUTES = "omnigent.server.routes.sessions.routes_events"
 register(
     Patch(
-        "omnigent.server.routes.sessions.routes_events",
+        _ROUTES,
         "_maybe_wake_stale_resumable_managed_sandbox",
         _rotate_before_dispatch,
         "186df9d2ab1b89c3",
         "Relaunch idle sessions that finished a turn on an old managed key.",
+    )
+)
+register(
+    Patch(
+        _ROUTES,
+        "_evaluate_input_policy",
+        _rotate_for_sub_agent,
+        "53ed2f4bdc9bf817",
+        "Relaunch the root's idle runner on an old managed key for a sub-agent's message.",
     )
 )

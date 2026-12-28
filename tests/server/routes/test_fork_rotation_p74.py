@@ -2,7 +2,10 @@
 
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
+from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 from fastapi import FastAPI
 
@@ -12,7 +15,10 @@ from omnigent.project_connections import (
     MANAGED_CONNECTION_LABEL_KEY,
     PROJECT_CONNECTION_LABEL_KEY,
 )
+from omnigent.runner.routing import RunnerRouter
+from omnigent.stores.host_store import HostStore
 from omnigent.stores.permission_store.sqlalchemy_store import SqlAlchemyPermissionStore
+from tests.server.helpers import create_test_agent
 from tests.server.routes.test_fork_connection_session_sweep import (
     _bound_project,
     _session,
@@ -155,6 +161,101 @@ async def test_a_runner_is_kept_while_a_sub_agent_in_it_works(
     store.set_session_live_status(child, "idle")
     assert await next_message_to_the_root()
     assert ended_runners == [root]
+
+
+@pytest.mark.parametrize("has_host", [False, True])
+@pytest.mark.parametrize("root_status", ["idle", "running"])
+async def test_a_message_to_a_sub_agent_does_not_use_the_roots_old_key(
+    app_and_service: tuple[FastAPI, ManagedConnections],  # noqa: F811
+    ended_runners: list[str],  # noqa: F811
+    db_uri: str,
+    monkeypatch: pytest.MonkeyPatch,
+    has_host: bool,
+    root_status: str,
+) -> None:
+    """The sub-agent works in its root's runner, and the root has had no turn since."""
+    from omnigent._fork import patches, rotation  # noqa: F401
+    from omnigent.server.connection_session_sweep import STALE_RUNNER_LABEL
+    from omnigent.server.routes import sessions as sessions_facade
+    from omnigent.server.routes._sessions import orchestration
+    from omnigent.server.routes._sessions.common import _session_status_cache
+    from omnigent.server.routes.sessions import routes_events
+
+    app, service = app_and_service
+    store = service.session_store
+    assert store is not None
+    app.state.host_registry = SimpleNamespace(get=lambda _host: object())
+    app.state.tunnel_registry = None
+    patches.apply_to(routes_events)
+    async with _as(app, "root") as http:
+        agent = await create_test_agent(http)
+    HostStore(db_uri).upsert_on_connect(HOST, "host", "root")
+    root = store.create_conversation(
+        agent_id=agent["id"], host_id=HOST, workspace="/work", runner_id="runner-1"
+    ).id
+    SqlAlchemyPermissionStore(db_uri).grant("root", root, 4)
+    child = store.create_conversation(
+        agent_id=agent["id"],
+        kind="sub_agent",
+        parent_conversation_id=root,
+        runner_id="runner-1",
+        **({"host_id": HOST, "workspace": "/work"} if has_host else {}),
+    ).id
+    store.set_labels(root, {STALE_RUNNER_LABEL: "runner-1"})
+    store.set_session_live_status(root, root_status)
+    store.set_session_live_status(child, "idle")
+    _session_status_cache.pop(root, None)
+    received: list[tuple[str, str]] = []
+
+    def client(runner_id: str | None) -> httpx.AsyncClient | None:
+        if runner_id is None or (runner_id == "runner-1" and ended_runners):
+            return None
+
+        def receive(request: httpx.Request) -> httpx.Response:
+            if request.url.path.endswith("/events") and request.method == "POST":
+                received.append((runner_id, request.url.path.split("/")[-2]))
+            return httpx.Response(204)
+
+        return httpx.AsyncClient(
+            transport=httpx.MockTransport(receive), base_url="http://runner.example"
+        )
+
+    async def runner_client(
+        session_id: str, _router: object, *, conversation: Any = None, **_options: object
+    ) -> httpx.AsyncClient | None:
+        return client((conversation or store.get_conversation(session_id)).runner_id)
+
+    async def launch(conv: Any, *_args: object, **_options: object) -> Any:
+        store.set_runner_id(conv.id, "runner-2")
+        return SimpleNamespace(
+            runner_id="runner-2", error=None, error_code=None, acknowledged=True
+        )
+
+    async def connected(session_id: str, *_args: object, **_options: object) -> Any:
+        return await runner_client(session_id, None)
+
+    monkeypatch.setattr(RunnerRouter, "runner_owner", lambda *_args: "root")
+    monkeypatch.setattr(sessions_facade, "_get_runner_client", runner_client)
+    monkeypatch.setattr(sessions_facade, "_launch_runner_on_host", launch)
+    monkeypatch.setattr(sessions_facade, "_ensure_runner_relay_ready", AsyncMock())
+    for module in (orchestration, routes_events):
+        monkeypatch.setattr(module, "_wait_for_host_bound_runner_client", connected)
+    monkeypatch.setattr(sessions_facade, "_wait_for_runner_client", connected)
+    message = {
+        "type": "message",
+        "data": {"role": "user", "content": [{"type": "input_text", "text": "hello"}]},
+    }
+    async with _as(app, "root") as http:
+        answer = await http.post(f"/v1/sessions/{child}/events", json=message)
+
+    assert answer.status_code == 202, answer.text
+    rotated = root_status == "idle"
+    runner = "runner-2" if rotated else "runner-1"
+    assert received == [(runner, child)]
+    assert ended_runners == ([root] if rotated else [])
+    assert {store.get_conversation(each).runner_id for each in (root, child)} == {runner}
+    # A busy root keeps the mark for the next message.
+    assert (STALE_RUNNER_LABEL in store.get_conversation(root).labels) is not rotated
 
 
 _SETTINGS = "web/src/components/connections/ProjectConnectionsSection.tsx"
