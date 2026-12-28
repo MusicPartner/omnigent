@@ -90,9 +90,19 @@ def _async(tool: str, args: object) -> tuple[str, dict[str, object]]:
         ("sys_terminal_send", {"terminal": "bash", "session": "s1", "text": "ls"}, "text='ls'"),
         (*_async("sys_os_shell", '{"command": "echo hello"}'), "sys_os_shell('echo hello')"),
         (*_async("sys_os_shell", "not json"), "sys_os_shell('')"),
+        # The new session has no mode, so its own shell would not ask.
+        (
+            "sys_session_create",
+            {"agent_id": "ag_1", "placement": "same_host"},
+            "sys_session_create('ag_1')",
+        ),
+        ("sys_session_create", {"config_path": "a.yaml"}, "sys_session_create('a.yaml')"),
+        ("sys_agent_download", {"dest_filename": "a.tar.gz"}, "sys_agent_download('a.tar.gz')"),
         # Upstream's review of scheduled work asks before this one, so ours stays silent.
         ("sys_watch_set", {"command": "gh pr checks"}, None),
         ("sys_os_read", {"path": "a.txt"}, None),
+        # Gives the agent the text and writes no file.
+        ("sys_files_download", {"file_id": "file_1"}, None),
         ("sys_terminal_read", {"terminal": "bash", "session": "s1"}, None),
         (*_async("web_search", '{"query": "x"}'), None),
     ],
@@ -254,5 +264,10 @@ def test_every_guarded_tool_exists() -> None:
     """A renamed tool would run without its card."""
     from omnigent.runner import tool_dispatch
 
-    known = tool_dispatch._OS_ENV_TOOLS | tool_dispatch._TERMINAL_TOOLS
+    known = (
+        tool_dispatch._OS_ENV_TOOLS
+        | tool_dispatch._TERMINAL_TOOLS
+        | tool_dispatch._SESSION_CREATE_TOOLS
+        | tool_dispatch._AGENT_TOOLS
+    )
     assert known >= ASK_TOOLS

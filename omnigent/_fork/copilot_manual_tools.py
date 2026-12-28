@@ -1,4 +1,4 @@
-"""In the Manual mode a person decides before Copilot runs Omnigent's shell and write tools.
+"""In Manual a person decides before Copilot runs Omnigent's shell, write and session tools.
 
 Copilot without a terminal shows no card for them: the SDK gets them as approved, and the
 server asks only where a policy does. So the server's engine gets one more guard, where upstream
@@ -25,7 +25,16 @@ if TYPE_CHECKING:
 POLICY = "__ask_before_own_tools_in_manual"
 _TERMINAL = frozenset({"sys_terminal_launch", "sys_terminal_send"})
 # ``sys_watch_set`` also runs a command; upstream's review of scheduled work asks before it.
-ASK_TOOLS = _TERMINAL | {"sys_os_shell", "sys_os_write", "sys_os_edit"}
+# A new session doesn't take the Manual mode, so its own shell may not ask.
+ASK_TOOLS = _TERMINAL | {
+    "sys_os_shell",
+    "sys_os_write",
+    "sys_os_edit",
+    "sys_agent_download",
+    "sys_session_create",
+}
+# The argument that a card quotes: the first of these that the call has.
+_QUOTED = ("command", "path", "agent_id", "config_path", "dest_filename")
 _ASYNC = "sys_call_async"
 
 
@@ -47,7 +56,7 @@ def ask_before_own_tools(event: PolicyEvent) -> PolicyResponse:
     if tool in _TERMINAL:
         preview = _terminal_call_preview(tool, args)
     else:
-        preview = _ask_preview_text(args.get("command") or args.get("path") or "")
+        preview = _ask_preview_text(next(filter(None, map(args.get, _QUOTED)), ""))
     # An unwatched run gives the agent this text as the refusal, so it is no question.
     return {
         "result": "ASK",
@@ -111,6 +120,6 @@ register(
         "_required_approval_specs",
         _with_guard,
         "9b0d2b44d11fa4f8",
-        "in Manual, Copilot without a terminal asks before Omnigent's shell and write tools",
+        "in Manual, Copilot without a terminal asks before our shell, write and session tools",
     )
 )
