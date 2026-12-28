@@ -88,5 +88,20 @@
         "auth_type": "from an environment variable, used by sessions"
       }
     ]
+  },
+  {
+    "name": "a token from omnigent's settings that GitHub refused",
+    "storeLogins": [],
+    "environ": { "EXAMPLE_TOKEN": "example-token" },
+    "settings": { "github_token_ref": "env:EXAMPLE_TOKEN" },
+    "refusedToken": "example-token",
+    "withoutTerminal": true,
+    "rows": [
+      {
+        "id": "github:setup-token",
+        "label": "GitHub token stored by omnigent setup",
+        "auth_type": "from an environment variable, used by sessions, refused by GitHub"
+      }
+    ]
   }
 ]

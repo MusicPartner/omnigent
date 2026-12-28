@@ -300,6 +300,7 @@ def reap_stale_runner_temp() -> int:
     from omnigent.inner.codex_windows_mcp_login import prune_shared_mcp_logins
     from omnigent.inner.terminal import _process_alive
     from omnigent.native import owner_claim
+    from omnigent.native.windows_bridge_cleanup import former_copilot_root
     from omnigent.terminals.psmux import PSMUX_OWNER_FILENAME
 
     def terminal_owner_is_live(directory: Path) -> bool:
@@ -319,6 +320,14 @@ def reap_stale_runner_temp() -> int:
         processes=read_live_processes,
         is_candidate=_is_copilot_leftover,
     )
+    if former := former_copilot_root():
+        # An older version kept them here, with logins. A Copilot that still runs names its own;
+        # a stopped session goes on in a new folder, behind what its recording holds.
+        removed += sweep_stale_temp_dirs(
+            former,
+            processes=read_live_processes,
+            is_candidate=lambda entry: not entry.name.startswith("."),
+        )
     homes = sweep_stale_temp_dirs(
         codex_staging._staging_root_path(),
         processes=read_live_processes,

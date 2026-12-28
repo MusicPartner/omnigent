@@ -358,6 +358,41 @@ async def test_windows_psmux_honors_env_unset_after_pane_creation(
 
 @pytest.mark.skipif(sys.platform != "win32", reason="native Windows psmux test")
 @pytest.mark.skipif(shutil.which("psmux") is None, reason="psmux not installed")
+async def test_psmux_does_not_show_the_sign_in_its_program_got(tmp_path: Path) -> None:
+    """``show-environment -g`` printed the token to every program that reaches the socket."""
+    output_path = tmp_path / "token.txt"
+    program = (
+        "import os, sys, time\n"
+        "open(sys.argv[1], 'w').write(os.environ.get('COPILOT_GITHUB_TOKEN', 'none'))\n"
+        "time.sleep(60)\n"
+    )
+    reg = TerminalRegistry(backend=PsmuxTerminalMuxBackend())
+    spec = TerminalEnvSpec(
+        command=sys.executable,
+        args=["-c", program, str(output_path)],
+        env={"COPILOT_GITHUB_TOKEN": "example-token", "EXAMPLE_NAME": "kept"},
+        os_env=OSEnvSpec(
+            type="caller_process",
+            cwd=str(tmp_path),
+            sandbox=OSEnvSandboxSpec(type="none"),
+        ),
+    )
+    try:
+        instance = await reg.launch("conv_psmux_sign_in", "shell", "s1", spec)
+        shown = await instance._tmux_output("show-environment", "-g")
+        for _ in range(_PANE_OUTPUT_POLLS):
+            if output_path.exists() and output_path.read_text():
+                break
+            await asyncio.sleep(0.1)
+        assert output_path.read_text() == "example-token"
+        assert "EXAMPLE_NAME=kept" in shown
+        assert "example-token" not in shown
+    finally:
+        await reg.shutdown()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="native Windows psmux test")
+@pytest.mark.skipif(shutil.which("psmux") is None, reason="psmux not installed")
 async def test_control_bridge_streams_a_psmux_pane(tmp_path: Path) -> None:
     """The browser attach uses upstream's control-mode bridge for psmux panes too."""
     from omnigent.terminals.control_bridge import bridge_tmux_control_to_websocket

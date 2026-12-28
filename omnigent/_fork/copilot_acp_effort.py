@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import functools
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from types import ModuleType
 from typing import TYPE_CHECKING, Any
@@ -12,6 +13,8 @@ from omnigent._fork.patches import Patch, register
 from omnigent.acp_builtin_agents import COPILOT_CLI, builtin_acp_harness
 
 if TYPE_CHECKING:
+    import asyncio
+
     from omnigent.inner.acp_executor import AcpExecutor
     from omnigent.inner.executor import ExecutorConfig, ExecutorError
 
@@ -155,12 +158,19 @@ def _reset(original: Callable, _module: ModuleType):
     return reset
 
 
+def _on_connection(executor: Any) -> bool:
+    from omnigent._fork.copilot_routes import _routed_provider
+
+    return _routed_provider(executor) is not None
+
+
 def _note_options(original: Callable, _module: ModuleType):
     def note(self: Any, options: object) -> str | None:
         if self._copilot_effort is not None and isinstance(options, list):
             from omnigent.inner.copilot_cli_modes import note_mode
 
-            self._copilot_effort.option = _effort_option(options)
+            # On a connection Copilot takes a level and never sends it to the gateway.
+            self._copilot_effort.option = {} if _on_connection(self) else _effort_option(options)
             note_mode(self, options)
         return original(self, options)
 
@@ -232,6 +242,70 @@ async def apply_effort(
         raise ValueError(f"Requested reasoning effort {target!r}, but GitHub Copilot {detail}.")
 
 
+_NOT_USED = (
+    "The reasoning effort set for this session is not used: Copilot ACP does not pass one on to "
+    "the project's model connection."
+)
+_told: set[str] = set()
+_posting: set[asyncio.Task[None]] = set()
+
+
+def _tell_about_effort(original: Callable[..., Awaitable[Any]], _module: ModuleType | None):
+    """Say once per session that a stored effort has no effect on a connection.
+
+    The agent's process has no login on the server, so the runner says it, after the turn:
+    a note before the answer would look like the turn's outcome.
+    """
+
+    @functools.wraps(original)
+    async def ready(
+        session_id: str, harness: str | None, server_client: Any, turn: Mapping[str, Any]
+    ) -> Any:
+        import asyncio
+
+        from omnigent._fork import launch_notes
+
+        state = await original(session_id, harness, server_client, turn)
+        route = state.route if state is not None else None
+        reasoning = turn.get("reasoning")
+        if (
+            harness == "acp"
+            and route is not None
+            and route.family == "copilot"
+            and isinstance(reasoning, dict)
+            and reasoning.get("effort")
+            and session_id not in _told
+            and (this_turn := asyncio.current_task()) is not None
+        ):
+            _told.add(session_id)
+
+            def tell(_turn: object) -> None:
+                task = asyncio.get_running_loop().create_task(
+                    launch_notes.post_note(
+                        server_client,
+                        session_id,
+                        code="copilot_acp_effort_not_used",
+                        note=_NOT_USED,
+                    )
+                )
+                _posting.add(task)
+                task.add_done_callback(_posting.discard)
+
+            this_turn.add_done_callback(tell)
+        return state
+
+    return ready
+
+
+register(
+    Patch(
+        "omnigent.runner.app",
+        "session_route_ready",
+        _tell_about_effort,
+        "0009a3724e225637",
+        "tell the person that a connection does not use the session's effort",
+    )
+)
 register(
     Patch(
         "omnigent.util.reasoning_effort",

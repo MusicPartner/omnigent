@@ -15,6 +15,7 @@ import tracemalloc
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -163,7 +164,7 @@ class _Mirror:
         await poll_until_async((self.bridge_dir / forwarder._STATE_FILE).exists, interval_s=0.002)
         for content in contents:
             self._write(b"".join(content))
-            await poll_until_async(self._has_read_all, interval_s=0.002)
+            await poll_until_async(self._has_read_all, timeout_s=60.0, interval_s=0.002)
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task
@@ -616,7 +617,8 @@ async def test_a_turn_without_a_terminal_keeps_a_summary_that_is_its_only_answer
         for event in turn:
             yield event
 
-    shown = [event async for event in copilot_modes.wrap_run_turn(run)(None, [])]
+    executor: Any = SimpleNamespace(_github_token=None, _managed_provider=None)
+    shown = [event async for event in copilot_modes.wrap_run_turn(run)(executor, [])]
 
     assert shown == (
         [*turn[:-1], TextChunk(text=added), TurnComplete(response=added)] if added else turn

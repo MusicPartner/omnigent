@@ -3,6 +3,7 @@
 Covers ``omnigent._fork.copilot_acp_effort``.
 """
 
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -265,3 +266,102 @@ def test_a_copilot_entry_with_other_arguments_is_a_copilot_session(
     assert session_harness_name(harness) == session
     copilot = efforts_for_harness("acp:copilot-cli")
     assert (efforts_for_harness(harness) == copilot) is (session == "acp:copilot-cli")
+
+
+_EFFORT_OPTIONS = [
+    {
+        "id": "reasoning_effort",
+        "type": "select",
+        "currentValue": "low",
+        "options": [{"value": "low"}, {"value": "high"}],
+    }
+]
+
+
+def _on_a_connection(monkeypatch: pytest.MonkeyPatch) -> None:
+    from omnigent.inner.copilot_provider import copilot_route, provider_handoff_env
+
+    route = copilot_route("https://gateway.example.com/v1", "key", ({"id": "model-a"},))
+    for name, value in provider_handoff_env(route).items():
+        monkeypatch.setenv(name, value)
+
+
+def _executor(command: str = "copilot --acp") -> AcpExecutor:
+    executor = AcpExecutor(AcpAgentConfig(command=command, omnigent_mcp=False))
+    executor._advertised_models = [("model-a", "Model A")]
+    executor._active_model = "model-a"
+    executor._note_config_options(_EFFORT_OPTIONS)
+    return executor
+
+
+@pytest.mark.parametrize("routed", [False, True])
+def test_a_connection_offers_no_effort(monkeypatch: pytest.MonkeyPatch, routed: bool) -> None:
+    if routed:
+        _on_a_connection(monkeypatch)
+    [row] = _executor()._model_options()
+    levels = [level["reasoningEffort"] for level in row["supportedReasoningEfforts"]]
+    assert levels == ([] if routed else ["low", "high"])
+
+
+@pytest.mark.asyncio
+async def test_a_stored_effort_stops_no_turn_on_a_connection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _on_a_connection(monkeypatch)
+    executor = _executor()
+    rpc = AsyncMock()
+    monkeypatch.setattr(executor, "_rpc", rpc)
+
+    configure = executor._turn_options(ExecutorConfig(extra={"reasoning_effort": "high"}))
+    assert await configure("session") is None
+    rpc.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("harness", "family", "turn", "told"),
+    [
+        ("acp", "copilot", {"reasoning": {"effort": "high"}}, True),
+        ("acp", "copilot", {}, False),
+        ("acp", None, {"reasoning": {"effort": "high"}}, False),
+        ("copilot", "copilot", {"reasoning": {"effort": "high"}}, False),
+    ],
+)
+async def test_the_person_is_told_once_after_the_turn(
+    monkeypatch: pytest.MonkeyPatch, harness: str, family: str | None, turn: dict, told: bool
+) -> None:
+    from omnigent._fork import copilot_acp_effort, launch_notes
+    from omnigent.model_routes import PreparedRoute
+
+    order: list[str] = []
+    notes: list[tuple] = []
+
+    async def post(client: object, session_id: str, *, code: str, note: str) -> None:
+        order.append("note")
+        notes.append((client, session_id, code, "effort" in note))
+
+    monkeypatch.setattr(launch_notes, "post_note", post)
+    monkeypatch.setattr(copilot_acp_effort, "_told", set())
+    route = PreparedRoute("test", family) if family else None
+    state = SimpleNamespace(route=route)
+    ready = copilot_acp_effort._tell_about_effort(AsyncMock(return_value=state), None)
+
+    async def run_turn() -> None:
+        assert await ready("session", harness, "client", turn) is state
+        await asyncio.sleep(0)
+        order.append("turn ended")
+
+    for _ in range(2):
+        await asyncio.create_task(run_turn())
+        for _ in range(3):
+            await asyncio.sleep(0)
+
+    expected = [("client", "session", "copilot_acp_effort_not_used", True)]
+    assert notes == (expected if told else [])
+    assert order[0] == "turn ended"
+
+
+def test_the_runner_asks_at_every_turn() -> None:
+    from omnigent.runner import app
+
+    assert app.session_route_ready.__wrapped__ is not None

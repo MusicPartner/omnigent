@@ -60,6 +60,23 @@ register(
         "use a `copilot login` session before the `gh` CLI token, in the Copilot CLI's order",
     )
 )
+
+
+def _refused_token_in_a_terminal(original: Any, module: Any) -> Any:
+    from omnigent._fork.copilot_routes import explain_terminal_refusal
+
+    return explain_terminal_refusal(original, module)
+
+
+register(
+    Patch(
+        "omnigent.harnesses.copilot_native.forwarder",
+        "_post_external_session_status",
+        _refused_token_in_a_terminal,
+        "5259ef1ad2cbd98f",
+        "tell how to replace a stored GitHub token that GitHub refuses in the terminal",
+    )
+)
 register(
     Patch(
         "omnigent.host.connect",

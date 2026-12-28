@@ -46,7 +46,8 @@ _TRUST_TITLE = "Confirm folder trust"
 _YES_ROW = re.compile(r"❯ 1\. Yes[ \t│┃]*$", re.MULTILINE)
 _STOP_CONFIRM_S = 2.0
 _TURN_OPENS_S = 5.0
-_SETTLE_SLICE_S = 5.0
+# What Copilot shows while it starts; text typed then is lost.
+_LOADING = "loading"
 _COMPOSER_MAX_LINES = 10
 # What the composer shows of a longer paste.
 _COLLAPSED = re.compile(r"\[Paste\s+#\d+\s+-\s+\d+\s+lines\]")
@@ -615,18 +616,30 @@ def _type_only_into_the_composer(original: Callable[..., Any], module: Any) -> A
     return run_tmux
 
 
+def _takes_text(pane: str) -> bool:
+    """Whether the composer is there and Copilot has loaded what it starts with."""
+    composer = _composer(pane)
+    return composer is not None and composer.has_the_keys and _LOADING not in pane.lower()
+
+
+@replaces_upstream
 def _settle_unless_busy(original: Callable[..., Any], module: Any) -> Any:
     @functools.wraps(original)
     def settle_pane(socket_path: str, tmux_target: str, *, timeout_s: float) -> None:
-        # Sliced, so a turn that opens during the wait ends it too: its spinner never settles.
+        # Upstream waits until nothing on the screen moves, which a start takes ten seconds
+        # longer for. A chat that speaks of loading still has to stand still.
         deadline = time.monotonic() + timeout_s
-        while (started := time.monotonic()) < deadline:
-            if _turn_open(module._capture_pane(socket_path, tmux_target)):
+        previous, still, ready = "", 0, 0
+        while time.monotonic() < deadline:
+            pane = module._capture_pane(socket_path, tmux_target)
+            if _turn_open(pane):
                 return
-            slice_s = min(_SETTLE_SLICE_S, deadline - started)
-            original(socket_path, tmux_target, timeout_s=slice_s)
-            if time.monotonic() - started < slice_s:
+            still = still + 1 if pane and pane == previous else 0
+            ready = ready + 1 if _takes_text(pane) else 0
+            if module._SETTLE_STABLE_POLLS in (still, ready):
                 return
+            previous = pane
+            time.sleep(module._POLL_INTERVAL_S)
 
     return settle_pane
 
@@ -670,7 +683,8 @@ register(
         "_settle_pane",
         _settle_unless_busy,
         "35c4303f72069488",
-        "deliver a message during a turn at once; the spinner keeps the pane moving",
+        "deliver a message during a turn at once, and at a start once the composer takes text; "
+        "the screen keeps moving then",
     )
 )
 register(

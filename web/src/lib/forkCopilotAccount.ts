@@ -27,6 +27,8 @@ const USED_BY_SESSIONS = "used by sessions";
 const SETUP_TOKEN_ID = "github:setup-token";
 // The host's note on a marked row that sessions without a terminal don't take.
 const NOT_WITHOUT_TERMINAL = "not without a terminal";
+// The host's note on a marked token that GitHub lately refused.
+const REFUSED = "refused by GitHub";
 const AUTH_TYPE_TEXT: Readonly<Record<string, string>> = {
   no_key: "does not require an API key",
   api_key: "API key set",
@@ -51,6 +53,8 @@ export interface CopilotAccount {
   used: boolean;
   /** Passthrough's sign-in file holds it, so a connection that passes the login through sends it. */
   signInFile: boolean;
+  /** GitHub refused this token, so no session of the machine can use its own account. */
+  refused?: boolean;
   /** A connection sends another sign-in than this used one. */
   usedWithoutConnectionOnly?: boolean;
 }
@@ -80,6 +84,10 @@ function isUsed(provider: HarnessAccountProvider): boolean {
   return provider.auth_type.split(", ").includes(USED_BY_SESSIONS);
 }
 
+function isRefused(provider: HarnessAccountProvider): boolean {
+  return provider.auth_type.split(", ").includes(REFUSED);
+}
+
 /**
  * The rows as sessions of *harness* see them. The harness without a terminal may not take the
  * sign-in the host marked. An older host leaves a token from omnigent's settings unmarked: there
@@ -96,7 +104,8 @@ function rowsFor(
   const rows = listed.map((provider) => {
     const parts = provider.auth_type.split(", ");
     if (!older && !parts.includes(NOT_WITHOUT_TERMINAL)) return provider;
-    return { ...provider, auth_type: parts.filter((part) => part !== USED_BY_SESSIONS).join(", ") };
+    const kept = parts.filter((part) => part !== USED_BY_SESSIONS && part !== REFUSED);
+    return { ...provider, auth_type: kept.join(", ") };
   });
   if (!older) return rows;
   return [{ ...setup, auth_type: `${setup.auth_type}, ${USED_BY_SESSIONS}` }, ...rows];
@@ -139,6 +148,7 @@ function signInOf(provider: HarnessAccountProvider) {
   const signIn = {
     login: loginOf(provider.label),
     used: isUsed(provider),
+    refused: isRefused(provider),
     token: null as CopilotAccount["token"],
     title: undefined as string | undefined,
     signInFile: false,
@@ -161,11 +171,11 @@ export function copilotAccounts(providers: readonly HarnessAccountProvider[]): C
   // GitHub logins ignore case. Sign-ins without one that read the same are one row.
   const keyOf = ({ login, token }: Pick<CopilotAccount, "login" | "token">) =>
     login?.toLowerCase() ?? ` ${token}`;
-  for (const { login, used, token, title, signInFile } of signIns) {
+  for (const { login, used, refused, token, title, signInFile } of signIns) {
     const key = keyOf({ login, token });
     const known = accounts.find((account) => keyOf(account) === key);
     if (known) known.signInFile ||= signInFile;
-    else accounts.push({ login, token, title, used, signInFile });
+    else accounts.push({ login, token, title, used, signInFile, ...(refused && { refused }) });
   }
   // With a connection that passes the login through, sessions get the sign-in file's token.
   if (accounts.some((account) => account.signInFile)) {
@@ -184,9 +194,10 @@ export function copilotAccountText(account: CopilotAccount): string {
   const unnamed = fromEnvironment ? "GitHub token from the environment" : "GitHub account";
   const name = account.login ?? account.title ?? unnamed;
   if (!account.used) return name;
+  const refused = account.refused ? " · refused by GitHub" : "";
   return account.usedWithoutConnectionOnly
-    ? `${name} · in use without a model connection`
-    : `${name} · in use`;
+    ? `${name} · in use without a model connection${refused}`
+    : `${name} · in use${refused}`;
 }
 
 // The grid card's status line is one short label; a long login is cut to keep the title on one line.
@@ -241,6 +252,7 @@ function accountSignInStatus(
 ): SignInStatus | null {
   const providers = copilotProviders(account, harness);
   if (providers === null) return { text: "Sign-in not reported", tone: "neutral" };
+  if (providers.some(isRefused)) return { text: "GitHub refused the token", tone: "warning" };
   return providers.some((provider) => provider.id.startsWith(GITHUB_PREFIX))
     ? null
     : { text: "Not signed in to GitHub", tone: "neutral" };
@@ -261,6 +273,27 @@ function signInSentence(accounts: readonly CopilotAccount[]): string {
   if (login) return `Signed in to GitHub as ${login}.`;
   if (token === "environment") return "Signed in to GitHub with a token from the environment.";
   return token ? "Signed in to GitHub with a token." : "Signed in to GitHub.";
+}
+
+// The page puts the command behind the sentence, then "on" and the machine.
+function signInCopy(
+  accounts: readonly CopilotAccount[],
+): Pick<CredentialCopy, "description" | "command"> {
+  if (accounts.length === 0) {
+    return {
+      description:
+        "Sign-in is only needed for Copilot's GitHub models and connections that use your own sign-in. To sign in, run",
+      command: COPILOT_LOGIN_COMMAND,
+    };
+  }
+  if (accounts.some((account) => account.refused)) {
+    return {
+      description:
+        "GitHub refused the token stored in Omnigent's settings, which goes before Copilot's own login. To replace or remove it, open GitHub Copilot in",
+      command: "omnigent setup",
+    };
+  }
+  return { description: signInSentence(accounts) };
 }
 
 /**
@@ -285,15 +318,11 @@ export function copilotCredentialCopy(
     };
   }
   const accounts = copilotAccounts(providers);
-  const signedIn = accounts.length > 0;
   const others = accounts.length > 1 ? accounts.map(copilotAccountText) : [];
   const ownModels = copilotOwnModels(providers);
   return {
     label,
-    description: signedIn
-      ? signInSentence(accounts)
-      : "Sign-in is only needed for Copilot's GitHub models and connections that use your own sign-in. To sign in, run",
-    ...(signedIn ? {} : { command: COPILOT_LOGIN_COMMAND }),
+    ...signInCopy(accounts),
     details: ownModels === null ? others : [...others, ownModels],
     status,
   };

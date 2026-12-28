@@ -207,6 +207,7 @@ FEATURES: tuple[ForkFeature, ...] = (
             "omnigent/inner/copilot_provider.py",
             "omnigent/inner/copilot_sdk_session.py",
             "omnigent/onboarding/copilot_cli_login.py",
+            "omnigent/onboarding/copilot_refused_token.py",
             "omnigent/onboarding/copilot_sdk_distribution.py",
             "omnigent/onboarding/copilot_sign_in.py",
             "omnigent/onboarding/fork_copilot_install.py",

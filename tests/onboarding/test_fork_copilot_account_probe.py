@@ -843,7 +843,15 @@ _SHARED_CASES: list[dict[str, Any]] = json.loads(
 
 
 @pytest.mark.parametrize("case", _SHARED_CASES, ids=lambda case: case["name"])
-def test_the_host_sends_the_rows_the_web_reads(tmp_path: Path, case: dict[str, Any]) -> None:
+def test_the_host_sends_the_rows_the_web_reads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: dict[str, Any]
+) -> None:
+    from omnigent.onboarding import copilot_refused_token
+
+    monkeypatch.setenv("OMNIGENT_DATA_DIR", str(tmp_path / "data"))
+    if mark := copilot_refused_token.token_mark(case.get("refusedToken")):
+        monkeypatch.setenv("EXAMPLE_TOKEN", case["refusedToken"])
+        copilot_refused_token.note_refusal(mark)
     xdg = tmp_path / "xdg"
     if sign_in := case.get("signInFile"):
         _write_json(
