@@ -61,7 +61,8 @@ _VERSION_CACHE: dict[tuple[str, tuple[int, int, int, int]], tuple[int, int, int]
 # Where Codex's configuration errors repeat the file: the line itself, or the refused value.
 _QUOTED_LINES = re.compile(r"\n(?: *\d* *\|.*\n)+")
 _QUOTED_VALUE = re.compile(
-    r"""(invalid (?:type|value): [a-z ]+|unknown variant) (?:".*"|`.*`)(?=, expected)"""
+    r"""(invalid (?:type|value): [a-z ]+|unknown variant) (?:".*"|`.*`)(?=, expected)""",
+    re.DOTALL,
 )
 
 
@@ -84,6 +85,16 @@ class LetRun:
         with self._lock:
             self._calls.append(call)
 
+    def _warn_once(self, what: str, which: object) -> None:
+        if not self._warned:
+            self._warned = True
+            logger.warning(
+                "Codex %s (%s). Codex will not be ended when a program ends the hook before it "
+                "has an answer.",
+                what,
+                which,
+            )
+
     def ended_unanswered(
         self, message: dict[str, Any], ours: Callable[[dict[str, Any]], bool]
     ) -> bool:
@@ -91,6 +102,14 @@ class LetRun:
 
         :param ours: Tells from the ``run`` of a report whether it is about our hook.
         """
+        if message.get("method") == "item/completed":
+            # Codex reports the hook of a call before the call itself.
+            item = message["params"]["item"].get("id")
+            with self._lock:
+                missed = item in self._calls
+            if missed:
+                self._warn_once("reported no end of the policy hook for a tool call", item)
+            return False
         if message.get("method") != "hook/completed":
             return False
         params = message["params"]
@@ -99,13 +118,7 @@ class LetRun:
             return False
         call = str(run.get("id")).partition(f"{run.get('sourcePath')}:")[2]
         if not call:
-            if not self._warned:
-                self._warned = True
-                logger.warning(
-                    "Codex's report of a policy hook names no tool call (%s). Codex will not be "
-                    "ended when a program ends the hook before it has an answer.",
-                    run.get("id"),
-                )
+            self._warn_once("reported a policy hook but names no tool call", run.get("id"))
             return False
         times = (run.get(name) for name in ("startedAt", "completedAt", "durationMs"))
         report = (params.get("threadId"), params.get("turnId"), run["id"], *times)
