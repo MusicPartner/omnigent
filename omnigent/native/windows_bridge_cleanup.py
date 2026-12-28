@@ -13,12 +13,13 @@ import logging
 import os
 import shutil
 import stat
+import tempfile
 import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
-from omnigent._platform import IS_WINDOWS
+from omnigent._platform import IS_WINDOWS, stable_user_id
 
 _logger = logging.getLogger(__name__)
 
@@ -106,6 +107,19 @@ def _remove_if_still_served(target: Path, session_id: str) -> None:
             shutil.rmtree(cache_dir)
 
 
+def former_copilot_root() -> Path | None:
+    """Where Copilot's bridge folders were before; ``None`` where they still are."""
+    if not IS_WINDOWS:
+        return None
+    return Path(tempfile.gettempdir()) / f"omnigent-{stable_user_id()}" / "copilot-native"
+
+
+def former_copilot_folder(bridge_dir: Path) -> Path | None:
+    """The folder that an older version gave the session of *bridge_dir*."""
+    root = former_copilot_root()
+    return root / bridge_dir.name if root else None
+
+
 def _remove_copilot_bridge_dir(target: Path) -> None:
     """Remove a deleted session's *target* with its attachment cache; a link is only unlinked."""
     from omnigent.harnesses.copilot_native.forwarder import _STATE_FILE
@@ -144,13 +158,12 @@ def wrap_delete_native_bridge_dirs(
 
     @functools.wraps(original)
     async def delete(*, server_client: Any, session_id: str) -> None:
-        from omnigent._fork.copilot_native_windows import former_folder
         from omnigent.harnesses.copilot_native.bridge import bridge_dir_for_session_id
         from omnigent.inner.native_attachments import attachment_cache_dir
 
         folder = bridge_dir_for_session_id(session_id)
         folders = [folder]
-        if former := former_folder(folder):
+        if former := former_copilot_folder(folder):
             folders.append(former)
             # Its attachments outlive it: the chat of a session that goes on names them.
             await asyncio.to_thread(

@@ -6,7 +6,6 @@ import contextlib
 import functools
 import shutil
 import sys
-import tempfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -16,21 +15,6 @@ from omnigent._fork.patches import Patch, passthrough, register, replaces_upstre
 _BRIDGE = "omnigent.harnesses.copilot_native.bridge"
 
 
-def former_root() -> Path | None:
-    """Where the bridge folders were before, in the temp folder; ``None`` where they still are."""
-    from omnigent._platform import stable_user_id
-
-    if sys.platform != "win32":
-        return None
-    return Path(tempfile.gettempdir()) / f"omnigent-{stable_user_id()}" / "copilot-native"
-
-
-def former_folder(bridge_dir: Path) -> Path | None:
-    """The folder that an older version gave the session of *bridge_dir*."""
-    root = former_root()
-    return root / bridge_dir.name if root else None
-
-
 def leave_former_folder(bridge_dir: Path) -> None:
     """Take the mirror's position out of the session's former folder and remove that folder.
 
@@ -38,9 +22,9 @@ def leave_former_folder(bridge_dir: Path) -> None:
     """
     from omnigent.harnesses.copilot_native import bridge
     from omnigent.harnesses.copilot_native.forwarder import _STATE_FILE
-    from omnigent.native.windows_bridge_cleanup import remove_tree
+    from omnigent.native.windows_bridge_cleanup import former_copilot_folder, remove_tree
 
-    former = former_folder(bridge_dir)
+    former = former_copilot_folder(bridge_dir)
     # A folder that others could write to is not read, and not ours to remove here.
     if former is None or not owner_only(former):
         return

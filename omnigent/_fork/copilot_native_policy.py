@@ -80,16 +80,13 @@ async def _end_terminal(
 
 def _end_orphan(session_id: str, bridge_dir: Path, resource_registry: Any) -> None:
     """End the terminal a runner left behind; its relay is gone, so its calls are blocked."""
-    from omnigent._fork.copilot_native_windows import (
-        former_folder,
-        leave_former_folder,
-        owner_only,
-    )
+    from omnigent._fork.copilot_native_windows import leave_former_folder, owner_only
     from omnigent.harnesses.copilot_native import bridge
+    from omnigent.native.windows_bridge_cleanup import former_copilot_folder
 
     if _running_terminal(resource_registry, session_id) is not None:
         return
-    former = former_folder(bridge_dir)
+    former = former_copilot_folder(bridge_dir)
     # Others can write to the temp folder, and the file names the terminal to end.
     folders = [bridge_dir, *([former] if former and owner_only(former) else [])]
     for folder in folders:

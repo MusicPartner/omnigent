@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import dataclasses
 import functools
 import logging
@@ -126,6 +125,8 @@ def wrap_run_turn(
     async def run_turn(
         self: CopilotExecutor, messages: list, *args: Any, **kwargs: Any
     ) -> AsyncGenerator[ExecutorEvent, None]:
+        import asyncio
+
         from omnigent.inner.copilot_executor import _latest_user_text
         from omnigent.inner.copilot_hook_switch import HOOK_NOT_RUN
         from omnigent.inner.executor import ExecutorError

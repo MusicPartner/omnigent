@@ -20,6 +20,7 @@ from omnigent._fork import copilot_native_windows as windows
 from omnigent._fork.copilot_native_policy import _end_orphan
 from omnigent.harnesses.copilot_native import bridge, forwarder
 from omnigent.inner.native_attachments import attachment_cache_dir
+from omnigent.native.windows_bridge_cleanup import former_copilot_folder
 
 pytestmark = pytest.mark.windows_only
 
@@ -46,7 +47,7 @@ def killed(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
 
 def _former(session: str = _SESSION) -> Path:
     """A folder as an older version left it, with a terminal and a read position."""
-    folder = windows.former_folder(bridge.bridge_dir_for_session_id(session))
+    folder = former_copilot_folder(bridge.bridge_dir_for_session_id(session))
     assert folder is not None
     for path in (folder.parent.parent, folder.parent, folder):
         windows._make_private(path)
