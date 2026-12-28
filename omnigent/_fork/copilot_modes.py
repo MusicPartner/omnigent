@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import functools
 import logging
@@ -128,6 +129,7 @@ def wrap_run_turn(
         from omnigent.inner.copilot_executor import _latest_user_text
         from omnigent.inner.copilot_hook_switch import HOOK_NOT_RUN
         from omnigent.inner.executor import ExecutorError
+        from omnigent.onboarding.copilot_refused_token import explain_token_refusal
 
         # The system prompt travels apart from the prompt, so the latest user text starts it.
         if enrolled() and starts_with_mode_command(_latest_user_text(messages)):
@@ -139,6 +141,11 @@ def wrap_run_turn(
                 if isinstance(event, ExecutorError) and self._sdk.hooks_missing:
                     # Its own words, and not tried again: the same hooks would be missing.
                     event = ExecutorError(message=HOOK_NOT_RUN)
+                elif isinstance(event, ExecutorError) and self._github_token:
+                    message = await asyncio.to_thread(
+                        explain_token_refusal, event.message, self._github_token
+                    )
+                    event = dataclasses.replace(event, message=message)
                 yield event
         finally:
             await turn.aclose()

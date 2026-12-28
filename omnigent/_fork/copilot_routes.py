@@ -50,6 +50,10 @@ _CLI_PROVIDERS_CONFIG = "COPILOT_PROVIDERS_CONFIG"
 # Executor attributes: the model the next spawn should run, and the one the live agent runs.
 _WANTED_MODEL_ATTR = "_copilot_wanted_model"
 _SPAWNED_MODEL_ATTR = "_copilot_spawned_model"
+# The mark of the stored token that an ACP agent was started with, and by session that of a
+# terminal: a refusal of another sign-in is not about it.
+STORED_TOKEN_ATTR = "_copilot_stored_token"
+_terminal_tokens: dict[str, str] = {}
 
 
 def route_model(route: PreparedRoute, requested: str | None) -> str | None:
@@ -196,9 +200,11 @@ def _sign_in_env(executor: Any, env: Mapping[str, str]) -> dict[str, str]:
     from omnigent.inner.copilot_cli_agent import drives_copilot_cli
     from omnigent.onboarding.copilot_auth import COPILOT_TOKEN_ENV_VARS
     from omnigent.onboarding.copilot_cli_login import copilot_program_sign_in
+    from omnigent.onboarding.copilot_refused_token import token_mark
 
     if not drives_copilot_cli(executor):
         return {}
+    setattr(executor, STORED_TOKEN_ATTR, None)
     program = executor._argv[0]
     # A program looked up in the workspace would hand a file there the token.
     if os.path.dirname(program) and not os.path.isabs(program):
@@ -207,7 +213,9 @@ def _sign_in_env(executor: Any, env: Mapping[str, str]) -> dict[str, str]:
     if any(env.get(name) for name in COPILOT_TOKEN_ENV_VARS):
         # The agent's own ``env_passthrough`` names one.
         sign_in.pop(COPILOT_TOKEN_ENV_VARS[0], None)
-    elif COPILOT_TOKEN_ENV_VARS[0] not in sign_in:
+    elif stored := sign_in.get(COPILOT_TOKEN_ENV_VARS[0]):
+        setattr(executor, STORED_TOKEN_ATTR, token_mark(stored))
+    else:
         inherited = {name: os.environ.get(name) for name in COPILOT_TOKEN_ENV_VARS}
         sign_in |= {name: value for name, value in inherited.items() if value}
     return sign_in
@@ -283,6 +291,34 @@ def native_launch_model(
     return requested, route_model(route, requested)
 
 
+def _terminal_sign_in(session_id: str | None) -> dict[str, str]:
+    """The sign-in variables of a terminal on the person's own account."""
+    from omnigent.onboarding.copilot_auth import COPILOT_TOKEN_ENV_VARS
+    from omnigent.onboarding.copilot_cli_login import copilot_program_sign_in
+    from omnigent.onboarding.copilot_refused_token import token_mark
+
+    sign_in = copilot_program_sign_in()
+    _terminal_tokens.pop(session_id or "", None)
+    if session_id and (mark := token_mark(sign_in.get(COPILOT_TOKEN_ENV_VARS[0]))):
+        _terminal_tokens[session_id] = mark
+    return sign_in
+
+
+def explain_terminal_refusal(original: Callable[..., Any], _module: Any) -> Callable[..., Any]:
+    """Say in the chat what to do when GitHub refused the stored token of a terminal."""
+
+    @functools.wraps(original)
+    async def post(client: Any, *, session_id: str, terminal: Any) -> None:
+        from omnigent.onboarding.copilot_refused_token import explain_refusal
+
+        if terminal.status == "failed" and terminal.output:
+            output = explain_refusal(terminal.output, _terminal_tokens.get(session_id))
+            terminal = dataclasses.replace(terminal, output=output)
+        await original(client, session_id=session_id, terminal=terminal)
+
+    return post
+
+
 def native_launch_contribution(request: LaunchRequest) -> LaunchContribution | None:
     """Point a native Copilot terminal at the session's route, else sign it in.
 
@@ -292,9 +328,8 @@ def native_launch_contribution(request: LaunchRequest) -> LaunchContribution | N
         return None
     route = provider_from_env(request.env or {})
     if route is None:
-        from omnigent.onboarding.copilot_cli_login import copilot_program_sign_in
-
-        return LaunchContribution(env=copilot_program_sign_in())
+        return LaunchContribution(env=_terminal_sign_in(request.session_id))
+    _terminal_tokens.pop(request.session_id or "", None)
     requested, model = native_launch_model(route, request.args)
     if refusal := auto_refusal(route, model) or _no_model_refusal(model, "GitHub Copilot"):
         from omnigent._fork.copilot_native_launch import _not_supported

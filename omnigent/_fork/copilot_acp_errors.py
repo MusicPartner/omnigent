@@ -7,6 +7,7 @@ capabilities also gets that event, before the prompt's response.
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from types import ModuleType
@@ -76,6 +77,9 @@ def _run_turn(
 
     @functools.wraps(original)
     async def run_turn(self: Any, *args: Any, **kwargs: Any) -> AsyncGenerator[Any, None]:
+        from omnigent._fork.copilot_routes import STORED_TOKEN_ATTR
+        from omnigent.onboarding.copilot_refused_token import explain_refusal
+
         copilot = drives_copilot_cli(self)
         if copilot:
             self._queue.error = None
@@ -89,6 +93,11 @@ def _run_turn(
                         retryable=True,
                         usage=event.usage,
                         preserve_session=True,
+                    )
+                if copilot and isinstance(event, module.ExecutorError):
+                    mark = getattr(self, STORED_TOKEN_ATTR, None)
+                    event = dataclasses.replace(
+                        event, message=explain_refusal(event.message, mark)
                     )
                 yield event
         finally:

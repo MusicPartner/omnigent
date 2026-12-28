@@ -53,6 +53,8 @@ _USED_BY_SESSIONS = "used by sessions"
 _SETUP_TOKEN_ID = "github:setup-token"
 # Added beside the mark on a row that sessions without a terminal don't take.
 _NOT_WITHOUT_TERMINAL = "not without a terminal"
+# Added beside the mark on a stored token that a session or the model list could not use.
+_REFUSED = "refused by GitHub"
 _STORE_ID = "github:credential-store:"
 _HAND_WRITTEN = "in the config file"
 # Longest name, type or login shown in a label; a providers.json name can be arbitrarily long.
@@ -282,6 +284,14 @@ def _setup_row(session_env: Mapping[str, str], variable: str | None) -> dict[str
     return {"id": _SETUP_TOKEN_ID, "label": label, "auth_type": source}
 
 
+def _setup_token_was_refused(session_env: Mapping[str, str]) -> bool:
+    """Whether GitHub lately refused the token of omnigent's settings, which goes first."""
+    from omnigent.onboarding.copilot_refused_token import stored_token_mark, was_refused
+
+    # It also says that the credential store can be read.
+    return _setup_token(session_env) is not None and was_refused(stored_token_mark())
+
+
 def _on_github_com(session_env: Mapping[str, str]) -> bool:
     """Whether sessions sign in to github.com, not to an enterprise host."""
     from omnigent.onboarding.copilot_auth import COPILOT_HOST_ENV_VAR, copilot_github_host
@@ -374,6 +384,8 @@ def copilot_account(
         rows.append(used)
     if used is not None:
         used["auth_type"] += f", {_USED_BY_SESSIONS}"
+        if _setup_token_was_refused(session_env):
+            used["auth_type"] += f", {_REFUSED}"
         if without_terminal and not _signs_in_without_a_terminal():
             used["auth_type"] += f", {_NOT_WITHOUT_TERMINAL}"
 

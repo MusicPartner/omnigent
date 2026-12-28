@@ -229,6 +229,11 @@ _MAX_DETAIL = 200
 _logger = logging.getLogger(__name__)
 
 
+def is_auth_failure(text: str) -> bool:
+    """Whether *text* is an explicit refusal of a sign-in."""
+    return _AUTH_FAILURE.search(text) is not None
+
+
 def redact_token_text(text: object) -> str:
     """Shorten an error for the UI and drop anything shaped like a GitHub token."""
     return _TOKEN_LIKE.sub("[redacted]", str(text))[:_MAX_DETAIL]

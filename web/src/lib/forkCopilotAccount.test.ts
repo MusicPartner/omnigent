@@ -458,7 +458,26 @@ describe("the host's account rows", () => {
       account(null, true, { token: "setup", title: "GitHub token stored by omnigent setup" }),
       account("store-user", false),
     ],
+    "a token from omnigent's settings that GitHub refused": [
+      account(null, true, { token: "setup", refused: true }),
+    ],
   };
+
+  it("says how to replace a stored token that GitHub refused", () => {
+    const { rows } = HOST_CASES.find(({ name }) => name.endsWith("that GitHub refused"))!;
+    for (const harness of ["copilot", "copilot-native", "acp:copilot-cli"]) {
+      const card = copilotCredentialCopy(providers(...rows), "Laptop", harness);
+
+      expect(card.status).toEqual({ text: "GitHub refused the token", tone: "warning" });
+      expect(card.description).toMatch(/goes before Copilot's own login.* To replace or remove it/);
+      expect(card.command).toBe("omnigent setup");
+      expect(copilotSignInStatus(harness, providers(...rows))).toEqual(card.status);
+    }
+    const [refused] = copilotAccounts(copilotProviders(providers(...rows))!);
+    expect(copilotAccountText(refused)).toBe(
+      "GitHub token stored by omnigent setup · in use · refused by GitHub",
+    );
+  });
 
   it("has a reading for every case in the list", () => {
     expect(HOST_CASES.map(({ name }) => name)).toEqual(Object.keys(EXPECTED));

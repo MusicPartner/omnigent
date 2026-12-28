@@ -148,6 +148,7 @@ _HTTP_BODY = re.compile(r'"body"\s*:\s*"([^"\\]*)')
 def _rejection(kind: str, exc: BaseException) -> str | None:
     """Return a user-facing reason when Copilot refused the credential (HTTP 401/403)."""
     from omnigent.onboarding.copilot_cli_login import COPILOT_LOGIN_HINT, redact_token_text
+    from omnigent.onboarding.copilot_refused_token import STORED_TOKEN_HINT
 
     text = str(exc)
     status = _HTTP_STATUS.search(text)
@@ -159,7 +160,8 @@ def _rejection(kind: str, exc: BaseException) -> str | None:
     detail = f"HTTP {status.group(1)}" + (f": {message}" if message else "")
 
     label = _CREDENTIAL_LABELS.get(kind, "the GitHub credential")
-    return f"GitHub Copilot rejected {label} ({detail}). {COPILOT_LOGIN_HINT}"
+    hint = STORED_TOKEN_HINT if kind == "config-token" else COPILOT_LOGIN_HINT
+    return f"GitHub Copilot rejected {label} ({detail}). {hint}"
 
 
 async def copilot_model_listing() -> tuple[list[dict[str, object]] | None, str | None]:
@@ -168,11 +170,16 @@ async def copilot_model_listing() -> tuple[list[dict[str, object]] | None, str |
     Other failures return ``(None, None)`` so the caller keeps the default answer.
     """
     from omnigent.models import model_catalog_store
+    from omnigent.onboarding.copilot_refused_token import (
+        forget_refusal,
+        note_refusal,
+        token_mark,
+    )
 
     # Without the optional SDK the harness itself is unavailable; answer as before, quietly.
     if not _sdk_installed():
         return None, None
-    kind = "unknown"
+    kind, token = "unknown", None
     fingerprint: str | None = None
     try:
         # Credential resolution can run the gh CLI; keep it off the host's event loop.
@@ -188,6 +195,8 @@ async def copilot_model_listing() -> tuple[list[dict[str, object]] | None, str |
             rows = await asyncio.wait_for(
                 _list_with_client(token, host), timeout=LIST_MODELS_TIMEOUT_S
             )
+            if rows and kind == "config-token":
+                forget_refusal()
             return list(rows) if rows else None
 
         rows = await model_catalog_store.ensure_catalog(COPILOT_HARNESS, fingerprint, resolve)
@@ -195,6 +204,8 @@ async def copilot_model_listing() -> tuple[list[dict[str, object]] | None, str |
         reason = _rejection(kind, exc)
         if reason is not None:
             _logger.warning("Copilot model list unavailable: %s", reason)
+            if kind == "config-token" and (mark := token_mark(token)):
+                note_refusal(mark)
         else:
             _logger.warning("Copilot model list unavailable", exc_info=True)
         if fingerprint is not None:
@@ -223,6 +234,7 @@ async def _cli_model_listing() -> tuple[list[dict[str, object]] | None, str | No
         copilot_cli_login_user,
         copilot_program_sign_in,
     )
+    from omnigent.onboarding.copilot_refused_token import STORED_TOKEN_HINT
 
     try:
         executable = resolve_copilot_executable()
@@ -251,9 +263,11 @@ async def _cli_model_listing() -> tuple[list[dict[str, object]] | None, str | No
     )
     if rows:
         return rows, None
+    stored = COPILOT_TOKEN_ENV_VARS[0] in sign_in
+    hint = STORED_TOKEN_HINT if stored else "Run `copilot login` on this host."
     return None, (
         "GitHub Copilot gave no model list. It may not be signed in, or it did not start "
-        "or answer in time; the host log has the details. Run `copilot login` on this host."
+        f"or answer in time; the host log has the details. {hint}"
     )
 
 
