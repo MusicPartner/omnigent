@@ -10,6 +10,7 @@ import asyncio
 import contextlib
 import functools
 import importlib
+import importlib.abc
 import json
 import os
 import re
@@ -2061,7 +2062,26 @@ def _list_every_agent_in_e2e() -> None:
 
 _list_every_agent_in_e2e()
 
+# Upstream helpers that import pexpect or pty at module level.
+_POSIX_HELPER_MODULES = frozenset(
+    {
+        "tests.e2e._native_resume_helpers",
+        "tests.e2e.omnigent._pexpect_harness",
+        "tests.e2e.omnigent._repl_test_helpers",
+    }
+)
+
+
+class _SkipPosixHelpers(importlib.abc.MetaPathFinder):
+    """Skip a test module at its import of a helper that needs a PTY and tmux."""
+
+    def find_spec(self, fullname: str, path: object, target: object = None) -> None:
+        if fullname in _POSIX_HELPER_MODULES:
+            pytest.skip("POSIX-only test; requires PTY/tmux/pexpect", allow_module_level=True)
+
+
 if os.name == "nt":
+    sys.meta_path.insert(0, _SkipPosixHelpers())
     _isolate_windows_profile()
     _harness_tmp_in_temp_dir()
     _refuse_drive_root_tmp()
