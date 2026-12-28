@@ -1067,7 +1067,9 @@ class _UnattendedDisposition:
         unread = "Could not check this shell command" in reason
         kind = "unanalysable" if unread else "policy"
         if unread:
-            reason = f"{reason} Please rewrite the command in a checkable form."
+            reason = f"{reason} Write the command in a simpler form, so that it can be checked."
+        # An ask without a tool carries its phase as the name.
+        what = "This" if ask.tool == ask.phase else ask.tool
         session_stream.publish(
             session.id,
             {
@@ -1077,7 +1079,7 @@ class _UnattendedDisposition:
                 "tool": ask.tool,
                 "kind": kind,
                 "mode": mode,
-                "reason": f"{ask.tool} ({kind}, {mode}): {reason}",
+                "reason": f"{what} did not run, because nobody is watching this session. {reason}",
             },
         )
         # An ACP agent learns the reason only with this mark; the other harnesses ignore it. A
@@ -1110,7 +1112,7 @@ def _publish_refused_question(session_id: str, params: Mapping[str, Any], mode: 
             "tool": tool,
             "kind": "question",
             "mode": mode,
-            "reason": f"{tool} (question, {mode}): {_NOBODY_WATCHES}",
+            "reason": _NOBODY_WATCHES,
         },
     )
 
