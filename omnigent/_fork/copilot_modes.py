@@ -127,9 +127,10 @@ def wrap_run_turn(
     ) -> AsyncGenerator[ExecutorEvent, None]:
         import asyncio
 
+        from omnigent._fork.copilot_commands import NOTHING_TO_COMPACT, nothing_to_compact
         from omnigent.inner.copilot_executor import _latest_user_text
         from omnigent.inner.copilot_hook_switch import HOOK_NOT_RUN
-        from omnigent.inner.executor import ExecutorError, TurnComplete
+        from omnigent.inner.executor import ExecutorError, TextChunk, TurnComplete
         from omnigent.onboarding.copilot_refused_token import (
             explain_token_refusal,
             note_accepted,
@@ -141,6 +142,10 @@ def wrap_run_turn(
         # The system prompt travels apart from the prompt, so the latest user text starts it.
         if enrolled() and starts_with_mode_command(_latest_user_text(messages)):
             yield ExecutorError(message=MODE_REFUSAL)
+            return
+        if nothing_to_compact(self, messages):
+            yield TextChunk(text=NOTHING_TO_COMPACT)
+            yield TurnComplete(response=NOTHING_TO_COMPACT)
             return
         turn = _summary_as_answer(original(self, messages, *args, **kwargs))
         try:

@@ -19,6 +19,17 @@ from omnigent._fork.copilot_modes import (
     MODE,
     PERMISSION_MODES,
 )
+from omnigent._fork.copilot_started_modes import (
+    FREEDOM,
+    MODES,
+    NO_SPEC_MODE,
+    copilot_form,
+    mode_labels,
+    requested_labels,
+)
+from omnigent._fork.copilot_started_modes import (  # the session routes call it here
+    started_modes as started_modes,
+)
 from omnigent._fork.patches import Patch, register
 from omnigent.acp_builtin_agents import builtin_acp_harness
 from omnigent.harness_entries import harness_entry
@@ -42,8 +53,9 @@ if TYPE_CHECKING:
     from fastapi import Request
     from starlette.requests import HTTPConnection
 
-    from omnigent.entities import Conversation
+    from omnigent.entities import Agent, Conversation
     from omnigent.runner.routing import RunnerRouter
+    from omnigent.runtime.agent_cache import AgentCache
     from omnigent.server.schemas import SessionCreateInput
     from omnigent.spec.types import AgentSpec
     from omnigent.stores.agent_store import AgentStore
@@ -66,10 +78,6 @@ REVIEW_MODES = ("manual", "assisted")
 # The harnesses whose autopilot turns this permission mode on, whatever a person chose: the
 # read-back would stop every turn of another mode.
 _AUTOPILOT_PERMISSION = {"acp:copilot-cli": "allow-all"}
-# How much a Copilot mode runs without a person; any other spec value asks, like manual.
-_FREEDOM = {"assisted": 1, "allow-all": 2, "bypassPermissions": 2}
-# Spec values that choose no mode: unset, YAML ``null`` (parsed to text), the ACP default.
-_NO_SPEC_MODE = (None, "", "None", "auto")
 
 
 def _has_review_picker(harness: str) -> bool:
@@ -233,11 +241,11 @@ def _keep_spec_mode(spec: AgentSpec, labels: Mapping[str, str]) -> None:
     entry = harness_entry(harness)
     if labels.get(LABEL) not in COPILOT or entry is None or entry.program != "copilot":
         return
-    if own in _NO_SPEC_MODE:
+    if own in NO_SPEC_MODE:
         return
-    freedom = _FREEDOM.get(str(own), 0)
-    if _FREEDOM.get(labels[MODE], 0) > freedom:
-        allowed = [name for mode, name in _MODE_LABELS.items() if _FREEDOM.get(mode, 0) <= freedom]
+    freedom = FREEDOM.get(str(own), 0)
+    if FREEDOM.get(labels[MODE], 0) > freedom:
+        allowed = [name for mode, name in _MODE_LABELS.items() if FREEDOM.get(mode, 0) <= freedom]
         raise OmnigentError(
             f"This agent doesn't allow the permission mode {_MODE_LABELS[labels[MODE]]}. Choose "
             f"{' or '.join(allowed)}.",
@@ -253,7 +261,8 @@ def create_labels(
     spec: AgentSpec | None,
     started_for_another: bool,
 ) -> dict[str, str]:
-    """The review labels of a new session; only a top-level session a person starts gets any."""
+    """The review labels of a new session: what a person chooses for a top-level session, or the
+    mode an agent or Factory names for a Copilot session."""
     from omnigent.errors import ErrorCode, OmnigentError
     from omnigent.native.bridge_labels import (
         CLAUDE_NATIVE_BRIDGE_ID_LABEL_KEY,
@@ -262,6 +271,7 @@ def create_labels(
     from omnigent.server.routes.scheduled_task_permissions import request_from_agent
 
     labels: dict[str, str] = {}
+    declared = harness_override or (spec.executor.config.get("harness") if spec else None)
     from_agent = request_from_agent(request)
     replacement = (
         CLAUDE_NATIVE_BRIDGE_ID_LABEL_KEY in body.labels
@@ -279,7 +289,7 @@ def create_labels(
     ):
         labels = review_labels(
             harness,
-            harness_override or (spec.executor.config.get("harness") if spec else None),
+            declared,
             body.permission_mode,
             body.terminal_launch_args,
             body.labels,
@@ -294,6 +304,11 @@ def create_labels(
         raise OmnigentError(
             "execution_mode is not available for this session", code=ErrorCode.INVALID_INPUT
         )
+    if not labels and not replacement:
+        # An agent or Factory names a mode as for Claude Code: none that skips approval.
+        labels = requested_labels(copilot_form(harness, declared), body)
+        if labels and spec is not None:
+            _keep_spec_mode(spec, labels)
     return labels
 
 
@@ -359,6 +374,53 @@ def fork_dropped_label_keys(
     if agent_changed:
         return frozenset(REVIEW_LABEL_KEYS)
     return _dropped_without_a_person(source_labels) if request_from_agent(request) else frozenset()
+
+
+async def fork_mode_labels(
+    request: Request,
+    mode: str | None,
+    agent: Agent,
+    agent_cache: AgentCache | None,
+    harness_override: str | None,
+    *,
+    role: bool,
+) -> dict[str, str]:
+    """The review labels of the Copilot mode a person picks for a fork; none without a pick.
+
+    :param agent: The agent the fork runs, whose own mode the pick does not loosen.
+    :param harness_override: The harness the fork runs it on, when not the agent's own.
+    :param role: Whether the fork is of a Factory role, which always asks for approval.
+    """
+    import asyncio
+
+    from omnigent.errors import ErrorCode, OmnigentError
+    from omnigent.harness_aliases import canonicalize_harness
+    from omnigent.runtime import get_agent_cache
+    from omnigent.server.routes.scheduled_task_permissions import request_from_agent
+
+    if mode is None:
+        return {}
+    spec = await asyncio.to_thread(
+        (agent_cache or get_agent_cache()).load_spec,
+        agent.id,
+        agent.bundle_location,
+        expand_env=agent.operator_authored,
+    )
+    declared = harness_override or spec.executor.config.get("harness")
+    form = copilot_form(canonicalize_harness(declared), declared)
+    if form is None or mode not in MODES:
+        raise OmnigentError(
+            f"permission_mode of a fork must be one of {list(MODES)}, on a GitHub Copilot agent",
+            code=ErrorCode.INVALID_INPUT,
+        )
+    if request_from_agent(request) or (role and mode == "allow-all"):
+        raise OmnigentError(
+            "This permission mode is for a person to choose, and not for a Factory role",
+            code=ErrorCode.INVALID_INPUT,
+        )
+    labels = mode_labels(form, mode)
+    _keep_spec_mode(spec, labels)
+    return labels
 
 
 def wrap_fork_connection(original: Callable[..., Any], _module: object) -> Callable[..., Any]:
@@ -947,10 +1009,14 @@ def _automatic_mode(session: Conversation) -> str | None:
 
     A sub-agent has no review labels of its own: it runs in the mode of its root session.
     """
+    from omnigent.factory.role_launch import role_requires_approval
     from omnigent.native.permission_modes import AUTOMATIC_REVIEW_PERMISSION_MODES
     from omnigent.runtime import get_conversation_store
     from omnigent.server.scheduled.harness_settings import session_permission_mode
-    from omnigent.stores.conversation_store import SCHEDULED_TASK_RUN_LABEL_KEY
+    from omnigent.stores.conversation_store import (
+        CREATED_BY_SESSION_LABEL_KEY,
+        SCHEDULED_TASK_RUN_LABEL_KEY,
+    )
 
     is_run = SCHEDULED_TASK_RUN_LABEL_KEY in session.labels
     if session.root_conversation_id != session.id:
@@ -959,7 +1025,13 @@ def _automatic_mode(session: Conversation) -> str | None:
     if is_run or SCHEDULED_TASK_RUN_LABEL_KEY in session.labels:
         return _SCHEDULED_RUN
     harness = session.labels.get(LABEL)
-    if not harness:
+    # A Copilot session that an agent or Factory started has these labels too, but nobody chose
+    # to leave it alone: its questions wait, as those of Claude Code do.
+    if (
+        not harness
+        or CREATED_BY_SESSION_LABEL_KEY in session.labels
+        or role_requires_approval(session.labels)
+    ):
         return None
     if _has_review_picker(harness):
         permission_mode, automatic = session.labels.get(MODE), REVIEW_MODES[1]

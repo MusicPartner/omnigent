@@ -191,6 +191,8 @@ import {
   type MentionState,
   recallFileMentions,
 } from "@/lib/composerMentions";
+import { clearsIntoNewSession, readsTheChat, takesLoopTimers } from "@/lib/forkCopilotCommands";
+import { COMPACTS_WITHOUT_TEXT, copilotCompactRoute } from "@/lib/forkCopilotCommandsCompact";
 import { useChildSessions } from "@/hooks/useChildSessions";
 import { useMentionListings } from "@/hooks/useMentionListings";
 import { useMentionBrowser } from "@/hooks/useMentionBrowser";
@@ -2476,7 +2478,8 @@ function buildSkillCommandMap(
  */
 export function composerOffersClear(harness: string | null, info: ServerInfo | "loading"): boolean {
   if (info === "loading") return false;
-  if (harness === "claude-sdk") return info.session_claude_sdk_clear === true;
+  if (harness === "claude-sdk" || clearsIntoNewSession(harness))
+    return info.session_claude_sdk_clear === true;
   return (
     (harness === "claude-native" || harness === "codex-native") &&
     !!info.session_event_types?.includes("clear")
@@ -2489,7 +2492,10 @@ export function composerOffersRewind(
   info: ServerInfo | "loading",
 ): boolean {
   if (info === "loading") return false;
-  return (harness === "claude-native" || harness === "claude-sdk") && info.session_rewind === true;
+  return (
+    (harness === "claude-native" || harness === "claude-sdk" || readsTheChat(harness)) &&
+    info.session_rewind === true
+  );
 }
 
 /** Harnesses whose sessions the composer offers ``/loop`` on. */
@@ -2509,7 +2515,7 @@ export function composerOffersLoop(
 ): boolean {
   if (info === "loading") return false;
   if (info.session_loops !== true) return false;
-  if (harness === null || !LOOP_HARNESSES.has(harness)) return false;
+  if (harness === null || !(LOOP_HARNESSES.has(harness) || takesLoopTimers(harness))) return false;
   return sessionTakesSavedTimers(session);
 }
 
@@ -3424,7 +3430,8 @@ function ComposerImpl(
   // codex-native), which inject the slash command into the terminal, and
   // for claude-sdk, whose runner sends /compact to the live SDK client to
   // trigger native compaction. Other SDK harnesses don't support it yet.
-  const showCompact = isNativeWrapper || sessionHarness === "claude-sdk";
+  const copilotCompact = copilotCompactRoute(sessionHarness, sessionAgent?.harness);
+  const showCompact = isNativeWrapper || sessionHarness === "claude-sdk" || copilotCompact !== null;
   const composerServerInfo = useServerInfo();
   const workflowsEnabled = isFeatureEnabled(composerServerInfo, "workflows");
   const skills = useMemo(
@@ -3934,17 +3941,13 @@ function ComposerImpl(
           setCommandError("/compact is not supported for this agent type");
           return true;
         }
-        if (
-          (sessionHarness === "codex-native" ||
-            sessionHarness === "claude-sdk" ||
-            sessionHarness === "pi-native") &&
-          arg
-        ) {
-          const harnessName = {
-            "codex-native": "Codex",
-            "pi-native": "Pi",
-            "claude-sdk": "Claude SDK",
-          }[sessionHarness];
+        const harnessName = {
+          "codex-native": "Codex",
+          "pi-native": "Pi",
+          "claude-sdk": "Claude SDK",
+          ...COMPACTS_WITHOUT_TEXT,
+        }[sessionHarness ?? ""];
+        if (harnessName && arg) {
           setCommandError(`/compact does not accept arguments for ${harnessName}`);
           return true;
         }
@@ -3970,7 +3973,8 @@ function ComposerImpl(
           sessionHarness === "claude-native" ||
           sessionHarness === "claude-sdk" ||
           sessionHarness === "codex-native" ||
-          sessionHarness === "pi-native"
+          sessionHarness === "pi-native" ||
+          copilotCompact !== null
         ) {
           // Use the message queue; the store dispatches SDK, Codex and Pi as controls.
           const command = arg ? `/compact ${arg}` : "/compact";

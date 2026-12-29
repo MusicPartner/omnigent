@@ -1,8 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { isCopilotAccountHarness } from "@/lib/forkCopilotAccount";
+import { copilotModeName } from "@/lib/forkCopilotModes";
 import { builtinHarness } from "@/lib/harnessRows";
 import { authenticatedFetch } from "@/lib/identity";
+import type { HarnessOptions } from "@/lib/modePreferences";
 
 interface Option {
   value: string;
@@ -48,7 +50,22 @@ interface Selection {
   execution?: Option;
 }
 
-export function useCopilotPermission(harness: string | null) {
+/** What a person last picked for the harness, and how to keep a new pick. */
+interface PickMemory {
+  options: HarnessOptions;
+  remember: (options: HarnessOptions) => void;
+}
+
+const NO_MEMORY: PickMemory = { options: {}, remember: () => undefined };
+/** Where the picks are kept: the mode under the same name as for Claude Code and Codex. */
+const MEMORY_KEYS = { permission: "mode", execution: "execution" } as const;
+// These work on without asking, so a person picks them again for each session.
+const NOT_REMEMBERED = new Set(["allow-all", "autopilot"]);
+
+export function useCopilotPermission(
+  harness: string | null,
+  { options: remembered, remember }: PickMemory = NO_MEMORY,
+) {
   const [selection, setSelection] = useState<Selection | null>(null);
   const copilot = harness !== null && isCopilotAccountHarness(harness);
   const { data: declaredModes } = useQuery({
@@ -76,19 +93,49 @@ export function useCopilotPermission(harness: string | null) {
     modes ? choices.filter((choice) => modes.includes(choice.value)) : choices;
   const options = copilot ? offered(COPILOT_OPTIONS, declared?.permission_modes) : REVIEW_OPTIONS;
   const current = selection?.harness === harness ? selection : null;
-  const permission = current?.permission ?? options[0];
+  const kept = (choices: readonly Option[], key: keyof typeof MEMORY_KEYS) => {
+    const value = copilot ? remembered[MEMORY_KEYS[key]] : undefined;
+    return choices.find((item) => item.value === value && !NOT_REMEMBERED.has(item.value));
+  };
+  const permission = current?.permission ?? kept(options, "permission") ?? options[0];
   const needed = declared?.autopilot_permission_mode;
   const autopilot = !needed || permission.value === needed;
   const executions = offered(EXECUTION_OPTIONS, declared?.execution_modes).filter(
     (choice) => autopilot || choice.value !== "autopilot",
   );
   const execution =
-    executions.find((choice) => choice === current?.execution) ?? EXECUTION_OPTIONS[0];
-  const select = (value: string, choices: readonly Option[], key: "permission" | "execution") => {
-    const next = choices.find((item) => item.value === value);
-    if (next) setSelection({ ...current, harness, [key]: next });
+    executions.find((choice) => choice === (current?.execution ?? kept(executions, "execution"))) ??
+    EXECUTION_OPTIONS[0];
+  const select = (picks: { permission?: string; execution?: string }, keep = true) => {
+    const next = {
+      permission: options.find((item) => item.value === picks.permission) ?? permission,
+      execution: executions.find((item) => item.value === picks.execution) ?? execution,
+    };
+    setSelection({ harness, ...next });
+    if (!copilot || !keep) return;
+    const changed = (["permission", "execution"] as const).filter(
+      (key) => picks[key] === next[key].value && !NOT_REMEMBERED.has(next[key].value),
+    );
+    if (changed.length > 0)
+      remember(Object.fromEntries(changed.map((key) => [MEMORY_KEYS[key], next[key].value])));
   };
+  const planned = execution.value === "plan";
   return {
+    /** The one name of the mode, as a schedule or a project stores it. */
+    mode: copilotModeName(permission.value, execution.value),
+    /** Pick a mode by that name; `keep` false changes only this composer. */
+    selectMode: (mode: string, keep = true) =>
+      select(
+        mode === "plan"
+          ? { permission: "manual", execution: "plan" }
+          : { permission: mode, execution: "agent" },
+        keep,
+      ),
+    planned,
+    togglePlan:
+      copilot && executions.some((choice) => choice.value === "plan")
+        ? () => select({ execution: planned ? "agent" : "plan" })
+        : undefined,
     createFields: {
       ...(permission.value === "manual" && !copilot ? {} : { permission_mode: permission.value }),
       ...(copilot && execution.value !== "agent" ? { execution_mode: execution.value } : {}),
@@ -99,7 +146,7 @@ export function useCopilotPermission(harness: string | null) {
       value: permission.label,
       selectedValue: permission.value,
       options,
-      onSelect: (value: string) => select(value, options, "permission"),
+      onSelect: (value: string) => select({ permission: value }),
     },
     executionPicker: copilot
       ? {
@@ -108,7 +155,7 @@ export function useCopilotPermission(harness: string | null) {
           value: execution.label,
           selectedValue: execution.value,
           options: executions,
-          onSelect: (value: string) => select(value, executions, "execution"),
+          onSelect: (value: string) => select({ execution: value }),
         }
       : null,
   };

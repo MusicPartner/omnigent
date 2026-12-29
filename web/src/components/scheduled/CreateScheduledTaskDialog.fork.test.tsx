@@ -1,6 +1,6 @@
 // Fork: an automation filed in a project pinned to a managed connection lists its models.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { isValidElement, type ReactNode } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -107,7 +107,11 @@ function renderInProject() {
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
     >
       <CapabilitiesProvider
-        info={{ ...SERVER_INFO_OFFLINE_FALLBACK, scheduled_task_projects: true }}
+        info={{
+          ...SERVER_INFO_OFFLINE_FALLBACK,
+          scheduled_task_projects: true,
+          scheduled_task_harness_settings: true,
+        }}
       >
         <MemoryRouter>
           <CreateScheduledTaskDialog
@@ -120,6 +124,27 @@ function renderInProject() {
     </QueryClientProvider>,
   );
 }
+
+describe("CreateScheduledTaskDialog for GitHub Copilot", () => {
+  it.each([
+    ["copilot-native-ui", "copilot-native"],
+    ["Copilot SDK", "copilot"],
+    ["copilot-cli", "acp:copilot-cli"],
+    ["copilot-cli--review", "acp:copilot-cli--review"],
+  ])("starts a new automation of %s in a mode that nobody has to watch", async (name, harness) => {
+    mocks.agents.data = [testAgent("ag_copilot", name, { harness })] as never[];
+    renderInProject();
+
+    const permission = await screen.findByTestId("task-permission-trigger");
+    expect(permission).toHaveTextContent("Assisted");
+    fireEvent.keyDown(permission, { key: "Enter" });
+    // This server does not take a mode that skips approval.
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(
+      expect.arrayContaining(["Manual", "Assisted", "Plan"]),
+    );
+    expect(screen.queryByRole("option", { name: "Allow all" })).toBeNull();
+  });
+});
 
 describe("CreateScheduledTaskDialog project connection", () => {
   it("lists the connection's models, not the host's", async () => {

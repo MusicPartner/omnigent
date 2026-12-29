@@ -108,7 +108,10 @@ prepare_launch(_refuse_what_would_be_ignored)
 
 # The ``permissionRequest`` hook of the approval plugin shows Copilot's questions as web cards,
 # and upstream's bridge answers the folder-trust question with yes.
-replace_capabilities(elicitation=Elicitation.HOOK, workspace_trust_preanswered=True)
+# The mode of a Factory role is set as every other mode of the terminal.
+replace_capabilities(
+    elicitation=Elicitation.HOOK, workspace_trust_preanswered=True, factory_role_mode="manual"
+)
 
 
 def _contribution(request: LaunchRequest) -> LaunchContribution | None:

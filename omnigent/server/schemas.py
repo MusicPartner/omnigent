@@ -3218,6 +3218,10 @@ class SessionForkRequest(_SandboxProfileSelection):
         stamps ``omnigent.codex_native.bypass_sandbox`` on the fork; ``False``
         / omitted leaves the fork in Codex's normal approval/sandbox stance.
         Only meaningful for a codex-native target; ignored otherwise.
+    :param permission_mode: Permission mode of a fork that runs GitHub Copilot:
+        ``"manual"``, ``"assisted"``, ``"plan"`` or ``"allow-all"``. **Omitting**
+        the field keeps the source's mode on a same-agent fork. Refused for
+        another harness, whose mode rides ``terminal_launch_args``.
     :param host_type: How the fork's host is obtained — ``"external"``
         (the default: the caller binds one afterwards, via
         ``POST /v1/hosts/{host_id}/runners`` from the web dialog or
@@ -3256,6 +3260,7 @@ class SessionForkRequest(_SandboxProfileSelection):
     reasoning_effort: str | None = None
     terminal_launch_args: list[str] | None = None
     codex_bypass_sandbox: bool = False
+    permission_mode: str | None = None
     host_type: Literal["external", "managed"] = "external"
     sandbox_provider: str | None = None
     host_id: str | None = None

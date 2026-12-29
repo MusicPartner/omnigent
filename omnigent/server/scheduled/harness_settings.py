@@ -152,7 +152,7 @@ def factory_scheduled_launch_args(
     """Keep a safe, supported spec mode or apply the Factory default for this run."""
     from omnigent.factory.role_launch import factory_default_launch_args
 
-    if executor is None or harness not in ("claude-native", "codex-native"):
+    if executor is None or harness not in ("claude-native", "codex-native", "copilot-native"):
         return None
     mode = next(
         (executor.config[key] for key in SPEC_PERMISSION_MODE_KEYS if key in executor.config),
@@ -235,8 +235,11 @@ def launch_args_contain(args: Sequence[str], needle: Sequence[str]) -> bool:
 
 
 # Harnesses whose launch settings are read with the CLI's own parsing, so a session
-# they start can take their creator's mode.
-_INHERITED_MODE_HARNESSES = frozenset({"claude-native", "codex-native"})
+# they start can take their creator's mode. Copilot keeps its mode as labels, and no other
+# ACP agent has one.
+_INHERITED_MODE_HARNESSES = frozenset(
+    {"claude-native", "codex-native", "copilot-native", "copilot", "acp"}
+)
 
 
 # Codex's built-in permission profiles, as the sandbox each one selects.

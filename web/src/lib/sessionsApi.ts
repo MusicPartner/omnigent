@@ -1283,6 +1283,7 @@ export async function forkSession(
       reasoningEffort?: string | null;
       terminalLaunchArgs?: string[];
       codexBypassSandbox?: boolean;
+      permissionMode?: string;
     };
     sandbox?: {
       provider?: string | null;
@@ -1306,6 +1307,7 @@ export async function forkSession(
     reasoning_effort?: string | null;
     terminal_launch_args?: string[];
     codex_bypass_sandbox?: boolean;
+    permission_mode?: string;
     host_type?: "managed";
     sandbox_provider?: string;
     sandbox_profile_id?: string;
@@ -1340,6 +1342,10 @@ export async function forkSession(
   // otherwise keeps the request minimal and the server default (no bypass).
   if (config?.codexBypassSandbox) {
     body.codex_bypass_sandbox = true;
+  }
+  // GitHub Copilot's mode, which is not a launch argument.
+  if (config?.permissionMode !== undefined) {
+    body.permission_mode = config.permissionMode;
   }
   if (sandbox !== undefined) {
     body.host_type = "managed";

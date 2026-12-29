@@ -110,9 +110,16 @@ async def launch_with_policies(
     """*launch* the finished *spec*, or raise when its tool calls would skip the policies."""
     import asyncio
 
-    from omnigent._fork.copilot_native_modes import chosen_modes
+    from omnigent._fork.copilot_native_modes import Modes, chosen_modes
+    from omnigent._fork.copilot_started_modes import MODES, split_mode_args
 
     modes = chosen_modes(labels)
+    # The runner gives a Factory role's session its default as arguments. Without labels no
+    # argument can choose more than manual review.
+    args, mode = split_mode_args(spec.args)
+    if modes is not None or mode in ("manual", "plan"):
+        spec = dataclasses.replace(spec, args=args)
+        modes = modes or Modes(*MODES[mode or "manual"])
     spec = await asyncio.to_thread(_with_working_hooks, session_id, spec, modes)
     running = _running_terminal(registry, session_id)
     if running is None:

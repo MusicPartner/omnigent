@@ -8,7 +8,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { FALLBACK_SERVER_INFO } from "@/lib/capabilities";
 import { CapabilitiesProvider } from "@/lib/CapabilitiesContext";
+import { checkHostDirectory } from "@/hooks/useHostFilesystem";
 import { getProject } from "@/lib/projectsApi";
+import { forkSession } from "@/lib/sessionsApi";
 import { testAgent } from "@/test/agentFixtures";
 import { ForkSessionDialog } from "./ForkSessionDialog";
 
@@ -19,6 +21,10 @@ vi.mock("@/lib/projectsApi", async (importActual) => ({
     name: "Work",
     config: { connections: { copilot: { source: "managed", connection_id: "c1", enforce: true } } },
   })),
+}));
+vi.mock("@/lib/sessionsApi", async (importActual) => ({
+  ...(await importActual<Record<string, unknown>>()),
+  forkSession: vi.fn(),
 }));
 vi.mock("@/lib/connectionsApi", async (importActual) => ({
   ...(await importActual<Record<string, unknown>>()),
@@ -118,6 +124,46 @@ describe("ForkSessionDialog", () => {
       expect(screen.queryByTestId("fork-session-mismatch-warning")).not.toBeInTheDocument();
       expect(screen.getByTestId("fork-session-reuse-dir-hint")).toBeInTheDocument();
     });
+  });
+});
+
+describe("ForkSessionDialog permission mode of GitHub Copilot", () => {
+  const native = mocks.sourceAgent.data;
+  const session = mocks.session.session;
+  afterEach(() => {
+    mocks.sourceAgent.data = native;
+    mocks.session.session = session;
+  });
+
+  it.each(
+    ["copilot-native", "copilot", "acp:copilot-cli"].flatMap((harness) => [
+      [harness, "the source's mode unsent", undefined],
+      [harness, "another pick sent", "plan"],
+    ]),
+  )("clones %s with %s", async (harness, _case, pick) => {
+    vi.mocked(checkHostDirectory).mockResolvedValue(null);
+    // An unfinished clone would keep the next case's button busy.
+    vi.mocked(forkSession).mockRejectedValue(new Error("stop here"));
+    mocks.sourceAgent.data = { id: "ag_copilot", name: `agent-${harness}`, harness };
+    mocks.session.session = {
+      ...session,
+      harness: harness.startsWith("acp:") ? "acp" : harness,
+      labels: {
+        "omnigent.copilot_permission_mode": "assisted",
+        "omnigent.copilot_execution_mode": "agent",
+      },
+    };
+    renderDialog("/home/me/repo");
+    const picker = await screen.findByTestId("fork-session-config-copilot-mode");
+    expect(picker).toHaveTextContent("Assisted");
+
+    if (pick) {
+      fireEvent.click(picker);
+      fireEvent.click(await screen.findByRole("option", { name: /^Plan/ }));
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Clone & start" }));
+    await waitFor(() => expect(forkSession).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(forkSession).mock.calls[0][1]?.config?.permissionMode).toBe(pick);
   });
 });
 

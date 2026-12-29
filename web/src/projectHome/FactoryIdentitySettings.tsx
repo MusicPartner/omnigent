@@ -18,6 +18,7 @@ import { useAvailableAgents } from "@/hooks/useAvailableAgents";
 import type { ProjectIdentity } from "@/lib/factoryApi";
 import { selectableSessionAgents } from "@/lib/agentGrouping";
 import { CLAUDE_NATIVE_PERMISSION_MODES } from "@/lib/claudePermissionMode";
+import { COPILOT_PERMISSION_MODES } from "@/lib/forkCopilotModes";
 import {
   AGY_NATIVE_SKIP_MODES,
   APPROVAL_SKIPPING_PERMISSION_MODES,
@@ -80,6 +81,10 @@ const OFFERED_MODES: Record<
   "cursor-native": {
     modes: CURSOR_NATIVE_EXEC_MODES,
     offer: ["ask", "plan", "auto-review"],
+  },
+  "copilot-native": {
+    modes: COPILOT_PERMISSION_MODES,
+    offer: ["manual", "plan", "assisted"],
   },
   "devin-native": {
     modes: DEVIN_NATIVE_PERMISSION_MODES,

@@ -80,6 +80,12 @@ import {
 } from "@/lib/claudePermissionMode";
 import { claudeModeOptions, useClaudeArgs } from "@/lib/forkClaudeLaunchArgs";
 import {
+  COPILOT_DEFAULT_PERMISSION_MODE,
+  COPILOT_PERMISSION_MODES,
+  copilotModeFromSession,
+  forCopilot,
+} from "@/lib/forkCopilotModes";
+import {
   AGY_NATIVE_DEFAULT_SKIP_MODE,
   AGY_NATIVE_SKIP_MODES,
   AGY_NATIVE_SKIP_VALUE,
@@ -272,6 +278,8 @@ export interface ForkRunConfigValue {
    * always dropped, so a fork is never silently armed.
    */
   codexBypassSandbox?: boolean;
+  /** The mode of a GitHub Copilot target, which is not a launch argument. */
+  permissionMode?: string;
 }
 
 export interface ForkRunConfigProps {
@@ -326,6 +334,8 @@ export function useForkRunConfig({
   const hasApproval = nativeAgentHasCapability(targetAgent, "approvalMode");
   const hasCursor = nativeAgentHasCapability(targetAgent, "cursorMode");
   const hasAgySkip = nativeAgentHasCapability(targetAgent, "skipPermissions");
+  // Only a fork sends this mode: a form with remembered settings starts a new session.
+  const hasCopilot = !reportAll && forCopilot(targetHarness ?? targetAgent.harness, true, false);
   const hasModelPicker = nativeAgentHasCapability(targetAgent, "modelPicker");
   // Codex resolves its own catalog, so it gets a model row even though it lacks
   // the modelPicker capability (mirrors the new-session dialog).
@@ -422,6 +432,11 @@ export function useForkRunConfig({
     return CLAUDE_NATIVE_DEFAULT_PERMISSION_MODE;
   }, [remembered, sameAgentAsSource, sourceSession]);
   const seededModeValue = useMemo(() => {
+    if (hasCopilot)
+      return (
+        (sameAgentAsSource && copilotModeFromSession(sourceSession)) ||
+        COPILOT_DEFAULT_PERMISSION_MODE
+      );
     // Same as permission: launch args carry over only on a same-agent fork, so
     // seed the mode from the source only then; otherwise the harness's default.
     const source = remembered
@@ -458,7 +473,16 @@ export function useForkRunConfig({
       .sort((a, b) => b.args.length - a.args.length)
       .find((m) => m.args.length > 0 && m.args.every((arg) => source.includes(arg)));
     return match?.value ?? dflt;
-  }, [remembered, isCodex, sameAgentAsSource, sourceSession, hasApproval, hasCursor, hasAgySkip]);
+  }, [
+    remembered,
+    isCodex,
+    sameAgentAsSource,
+    sourceSession,
+    hasApproval,
+    hasCursor,
+    hasAgySkip,
+    hasCopilot,
+  ]);
 
   const [effort, setEffort] = useState(seededEffort);
   const selectedEffort = effortOptions.some((option) => option.value === effort)
@@ -637,6 +661,8 @@ export function useForkRunConfig({
       value.terminalLaunchArgs = CURSOR_NATIVE_EXEC_MODES.find((m) => m.value === mode)?.args ?? [];
     } else if (hasAgySkip && (touched.mode || reportAll)) {
       value.terminalLaunchArgs = AGY_NATIVE_SKIP_MODES.find((m) => m.value === mode)?.args ?? [];
+    } else if (hasCopilot && touched.mode) {
+      value.permissionMode = mode;
     }
     onChange(value);
   }, [
@@ -646,6 +672,7 @@ export function useForkRunConfig({
     hasApproval,
     hasCursor,
     hasAgySkip,
+    hasCopilot,
     isCodex,
     model,
     reseededToDefault,
@@ -660,13 +687,14 @@ export function useForkRunConfig({
 
   return {
     /** Whether the target has any of these settings. */
-    shown: showModel || hasPermission || hasApproval || hasCursor || hasAgySkip,
+    shown: showModel || hasPermission || hasApproval || hasCursor || hasAgySkip || hasCopilot,
     showModel,
     showEffort,
     hasPermission,
     hasApproval,
     hasCursor,
     hasAgySkip,
+    hasCopilot,
     isCodex,
     model,
     changeModel,
@@ -741,6 +769,7 @@ export function ForkRunConfig(props: ForkRunConfigProps) {
     hasApproval,
     hasCursor,
     hasAgySkip,
+    hasCopilot,
     isCodex,
     model,
     changeModel,
@@ -757,7 +786,7 @@ export function ForkRunConfig(props: ForkRunConfigProps) {
     approvalOptions,
   } = useForkRunConfig(props);
 
-  if (targetHarness === null || !shown) return null;
+  if ((targetHarness === null && !hasCopilot) || !shown) return null;
 
   return (
     <div className="flex flex-col gap-4" data-testid="fork-session-run-config">
@@ -861,6 +890,21 @@ export function ForkRunConfig(props: ForkRunConfigProps) {
             </div>
           )}
         </>
+      )}
+
+      {hasCopilot && (
+        <ForkConfigRow label="Permissions">
+          <DescribedSelect
+            value={mode}
+            onValueChange={changeMode}
+            options={COPILOT_PERMISSION_MODES}
+            testId="fork-session-config-copilot-mode"
+            ariaLabel="Permissions"
+            triggerClassName="text-sm"
+            contentClassName={FORK_SELECT_ITEM_SM}
+            componentId="fork_session.config.permission"
+          />
+        </ForkConfigRow>
       )}
 
       {hasCursor && (
