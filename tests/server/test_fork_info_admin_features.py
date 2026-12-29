@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import httpx
 import pytest
 from fastapi import FastAPI
+from sqlalchemy.exc import OperationalError
 
 from omnigent._fork import server_app
 from omnigent._fork.central_settings import state
@@ -58,3 +60,19 @@ def test_a_server_that_just_started_offers_azure_devops_while_it_names_a_server_
     features: dict[str, bool] = {}
     server.add_frontend_features(features, server.feature_flags)
     assert features["azure_devops_server"] is offered
+
+
+def test_a_server_starts_while_its_settings_cannot_be_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(state, "_server", None)
+    accounts: Any = SimpleNamespace(storage_location=f"sqlite:///{tmp_path / 'chat.db'}")
+
+    def unreadable(_store: CentralSettingsStore) -> dict[str, Any]:
+        raise OperationalError("SELECT", {}, Exception("no such table: preferences"))
+
+    monkeypatch.setattr(CentralSettingsStore, "_load", unreadable)
+    server = server_app.prepare({}, resolve_feature_flags({}), accounts, {})
+    features: dict[str, bool] = {}
+    server.add_frontend_features(features, server.feature_flags)
+    assert features["azure_devops_server"] is False

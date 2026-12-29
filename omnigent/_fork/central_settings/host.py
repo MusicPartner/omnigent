@@ -79,6 +79,8 @@ def push_to_online_hosts(central: state.CentralSettings, host_registry: Any) -> 
 def _build_settings(
     config: Any, feature_flags: Any, permission_store: Any | None, schema_kwargs: Any
 ) -> state.CentralSettings:
+    from sqlalchemy.exc import SQLAlchemyError
+
     from omnigent.stores.central_settings_store import CentralSettingsStore
 
     store = (
@@ -88,7 +90,10 @@ def _build_settings(
     )
     if store is not None:
         # /v1/info answers from the rows in memory, so a server that just started has them.
-        store.read_all()
+        try:
+            store.read_all()
+        except SQLAlchemyError:  # The next read that needs them asks the database again.
+            _logger.warning("could not read the central settings at start", exc_info=True)
     return state.build_central_settings(
         config=config, environ=os.environ, store=store, feature_enabled=feature_flags.enabled
     )
