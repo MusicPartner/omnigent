@@ -792,8 +792,7 @@ POLICY_REGISTRY: list[dict[str, Any]] = [  # type: ignore[explicit-any]
             "Controls Azure DevOps access (Services and configured Server hosts) across "
             "Azure DevOps MCP tools, git remote commands and az repos commands. Agents may read "
             "everything unless you turn that off, and write only to the repositories and branches "
-            "you list. MCP writes ask first by default. Works only after your administrator turns "
-            "on Azure DevOps Server support."
+            "you list. MCP writes ask first by default."
         ),
         "params_schema": {
             "type": "object",
