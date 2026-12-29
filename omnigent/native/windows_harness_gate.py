@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import dataclasses
 import functools
+import re
 from collections.abc import Callable
 from typing import Any, LiteralString, cast
 
@@ -72,6 +73,42 @@ def harness_unavailable_reason(harness: str, *, windows: bool | None = None) -> 
     if base not in _REFUSED_WITHOUT_TERMINAL:
         subject = f"The {subject} terminal"
     return f"{subject} is not available on Windows yet. Choose another agent."
+
+
+def no_form_runs(harness: str) -> bool:
+    """Whether Windows refuses every form of *harness*, with and without a terminal.
+
+    :param harness: A name without ``-native``, e.g. ``"kiro"``, which only has a terminal.
+    """
+    from omnigent.harness_plugins import harness_modules
+
+    forms = {harness, f"{harness}-native"} & harness_modules().keys()
+    return bool(forms) and all(map(harness_unavailable_reason, forms))
+
+
+# Install commands that need a Unix shell or Homebrew.
+_POSIX_INSTALL = re.compile(r"\| (?:ba)?sh$|^brew ")
+
+
+def windows_install_hint(key: str, shown: str | None = None) -> str | None:
+    """Return how to install *key*'s program on Windows, where its own command cannot run.
+
+    :param key: An install key, e.g. ``"goose"``.
+    :param shown: The text to replace, which may name another step than the install.
+    :returns: ``None`` off Windows, and for a command that also works there.
+    """
+    from omnigent.onboarding.fork_harness_cli import windows_installer_argv
+    from omnigent.onboarding.harness_install import harness_install_spec
+
+    spec = harness_install_spec(key) if IS_WINDOWS else None
+    command = spec.install_hint or "" if spec else ""
+    if spec is None or not _POSIX_INSTALL.search(command):
+        return None
+    if shown is not None and command not in shown:
+        return None
+    if argv := windows_installer_argv(spec.binary):
+        return f"Install with `{argv[-1]}`"
+    return f"Omnigent knows no Windows install command. Install `{spec.binary}` yourself."
 
 
 def wrap_harness_setup_hint(
@@ -177,7 +214,8 @@ def wrap_setup_step(original: Callable[..., Any], harness: str) -> Callable[...,
         from omnigent.onboarding.interactive import console
 
         key = family[0] if family else harness
-        reason = harness_unavailable_reason(key)
+        # A family's page also holds its credentials, which need no program.
+        reason = harness_unavailable_reason(key) or (None if family else windows_install_hint(key))
         if reason is None or harness_cli_installed(key):
             original(*family)
         else:

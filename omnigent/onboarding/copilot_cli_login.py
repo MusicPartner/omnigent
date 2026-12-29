@@ -199,19 +199,27 @@ def _short(state: HarnessAvailability) -> str | None:
 def named_setup_rows(rows: list[SetupRow]) -> list[SetupRow]:
     """The setup overview with the common names, states and sentences of the harnesses.
 
-    The harnesses that Windows cannot run are left out there.
+    On Windows, a harness that cannot run there in any form is left out, and no row names an
+    install command that needs another system.
     """
     from rich.markup import escape
 
-    from omnigent.native.windows_harness_gate import harness_unavailable_reason
+    from omnigent.native.windows_harness_gate import (
+        harness_unavailable_reason,
+        no_form_runs,
+        windows_install_hint,
+    )
     from omnigent.onboarding.fork_acp_readiness import acp_start
     from omnigent.onboarding.fork_harness_state import COPILOT_CLI_KEY, key_state
-    from omnigent.onboarding.harness_install import COPILOT_KEY
+    from omnigent.onboarding.harness_install import COPILOT_KEY, CURSOR_KEY
 
     listed = {key.removeprefix(_ACP_ROW) for key, *_ in rows if key.startswith(_ACP_ROW)}
     shown: list[SetupRow] = []
     for key, name, status, kind, hint in rows:
-        if harness_unavailable_reason(key.removeprefix("\x00")):
+        if no_form_runs(key.removeprefix("\x00")):
+            continue
+        if key == CURSOR_KEY and harness_unavailable_reason("cursor-native"):
+            shown.append((key, name, *_cursor_sdk_state()))
             continue
         if key == COPILOT_KEY:
             row, title, login, ready, sentence = _terminal_row()
@@ -235,8 +243,30 @@ def named_setup_rows(rows: list[SetupRow]) -> list[SetupRow]:
                 status = _short(state) or status
                 # The row of the SDK already names the command, which is no program's.
                 hint = hint if key == COPILOT_KEY else escape(_in_setup(key, state, reason))
+        install_key = key.removeprefix("\x00").removeprefix("acp-cli:")
+        if own := windows_install_hint(install_key, hint):
+            hint = escape(own)
         shown.append((key, name, status, kind, hint))
     return shown
+
+
+def _cursor_sdk_state() -> tuple[str, str, str]:
+    """Status, kind and hint of Cursor without a terminal, where its terminal cannot run."""
+    from rich.markup import escape
+
+    from omnigent.onboarding.cursor_auth import (
+        CURSOR_EXTRA,
+        cursor_api_key_configured,
+        cursor_sdk_installed,
+    )
+    from omnigent.onboarding.extra_install import extra_install_display
+
+    if not cursor_sdk_installed():
+        command = extra_install_display(CURSOR_EXTRA)
+        return "Not installed", "missing", escape(f"Install with `{command}`")
+    if cursor_api_key_configured() or os.environ.get("CURSOR_API_KEY"):
+        return "SDK ready", "ready", ""
+    return "Not configured", "warn", "Open to add an API key."
 
 
 def _names_leftover_sdk(key: str) -> bool:

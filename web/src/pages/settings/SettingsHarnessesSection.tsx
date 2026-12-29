@@ -48,7 +48,7 @@ import {
 import { NATIVE_CODING_AGENTS } from "@/lib/nativeCodingAgents";
 import { harnessAccountKey } from "@/lib/nativeHarnessModes";
 import { BackButton, HarnessCatalog } from "./HarnessCatalog";
-import { HarnessFixDialog } from "./HarnessFixDialog";
+import { ForkHarnessFixDialog as HarnessFixDialog } from "./ForkHarnessFixDialog";
 import {
   applyHarnessFixResult,
   harnessFixMode,
@@ -865,10 +865,7 @@ function HarnessDetail({
         action={
           details.canSwitch ||
           (status.ready && canFix && canSwitchHarnessAccount(host, entry.harness))
-            ? {
-                ...credentialAction("switch"),
-                onClick: () => onFix(details.canSwitch ? mode : "switch", "credentialAction"),
-              }
+            ? { ...credentialAction("switch"), onClick: () => onFix("switch", "credentialAction") }
             : status.reason === "needs-auth" && account?.expired && canFix
               ? {
                   ...credentialAction("signInAgain"),

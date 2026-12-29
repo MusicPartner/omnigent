@@ -226,6 +226,9 @@ for _attr, _harness, _fingerprint in (
     ("_manage_opencode_harness", "opencode", "c7243738d41e9bb4"),
     ("_manage_qwen_harness", "qwen", "81da44285f47b478"),
     ("_manage_harness_providers", "pi", "73949834e5c6e10b"),
+    ("_manage_cursor_native_harness", "cursor-native", "e486fc491e8faf72"),
+    ("_manage_goose_harness", "goose", "367292aaff51e7db"),
+    ("_manage_kimi_harness", "kimi", "c092dbdba9930dbb"),
 ):
     _why = "say why Windows cannot run a harness instead of offering its install"
     _step = functools.partial(_setup_step, harness=_harness)
