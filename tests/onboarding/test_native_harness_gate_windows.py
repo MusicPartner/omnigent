@@ -146,17 +146,17 @@ def _assert_refused(arguments: list[str], base: str) -> None:
     assert reason is not None and reason in result.output
 
 
-@pytest.mark.parametrize("previous_version", [None, "1.0.0"], ids=["install", "update"])
+@pytest.mark.parametrize("arguments", [{}, {"update": True}], ids=["install", "update"])
 @pytest.mark.parametrize("key", ["devin", "opencode", "pi", "qwen"])
 def test_a_refused_harness_is_not_installed(
-    monkeypatch: pytest.MonkeyPatch, key: str, previous_version: str | None
+    monkeypatch: pytest.MonkeyPatch, key: str, arguments: dict[str, bool]
 ) -> None:
     """OpenCode's installer would run ``bash -c``, which on Windows can open WSL."""
     ran: list[Any] = []
     monkeypatch.setattr(harness_install, "_run_installer", lambda *a, **_k: ran.append(a))
     monkeypatch.setattr(gate, "IS_WINDOWS", True)
 
-    result = harness_install.try_install_harness_cli(key, previous_version=previous_version)
+    result = harness_install.try_install_harness_cli(key, **arguments)
 
     assert result == (False, gate.harness_unavailable_reason(key))
     assert ran == []

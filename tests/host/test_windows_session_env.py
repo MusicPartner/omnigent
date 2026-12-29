@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import time
 from pathlib import Path
@@ -45,6 +46,16 @@ def test_values_are_handed_over_once_through_a_private_folder(folder: Path, exis
         assert consume_session_env_handoff("conv_a", handoff_id) == _VALUES
         assert consume_session_env_handoff("conv_a", handoff_id) == {}
     assert list(folder.iterdir()) == []
+
+
+def test_an_id_that_looks_like_a_path_reads_nothing(folder: Path, tmp_path: Path) -> None:
+    outside = tmp_path / "outside.json"
+    outside.write_text(json.dumps(_VALUES), encoding="utf-8")
+    assert consume_session_env_handoff("conv_a", "no-folder-yet") == {}
+    with session_env_handoff("conv_a", _VALUES):
+        for handoff_id in ("..\\outside", str(outside)):
+            assert consume_session_env_handoff("conv_a", handoff_id) == {}
+    assert outside.exists()
 
 
 def test_an_open_folder_or_an_old_file_is_not_read(

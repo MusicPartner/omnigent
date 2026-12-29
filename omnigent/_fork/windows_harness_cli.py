@@ -28,6 +28,12 @@ def _try_install(original: Any, module: Any) -> Any:
     return fork_harness_cli.wrap_try_install_harness_cli(original, module)
 
 
+def _run_installer(original: Any, module: Any) -> Any:  # noqa: ARG001
+    from omnigent.onboarding import fork_harness_cli
+
+    return fork_harness_cli.wrap_run_installer(original)
+
+
 def _fallback_dirs(original: Any, module: Any) -> Any:
     from omnigent.onboarding import fork_harness_cli
 
@@ -132,8 +138,15 @@ for _module, _attr, _factory, _fingerprint, _why in (
         _INSTALL,
         "try_install_harness_cli",
         _try_install,
-        "93e1ce5c44d34cdc",
+        "063f84189605e048",
         "skip the installer for a CLI that already works on Windows (not on an update)",
+    ),
+    (
+        _INSTALL,
+        "_run_installer",
+        _run_installer,
+        "5eae8f85f04bd718",
+        "say why the installer of an update failed while the old CLI still works",
     ),
     (
         _PLATFORM,

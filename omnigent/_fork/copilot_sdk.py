@@ -1,4 +1,4 @@
-"""Copilot SDK 2 registrations: launch settings and child accounting.
+"""Copilot SDK 2 registrations: launch settings, session start, permissions and child accounting.
 
 The session itself lives in :mod:`omnigent.inner.copilot_sdk_session`.
 """
@@ -10,7 +10,7 @@ import logging
 from collections.abc import Callable
 from typing import Any
 
-from omnigent._fork.patches import Patch, register
+from omnigent._fork.patches import Patch, register, replaces_upstream
 from omnigent.runtime.launch_contributions import (
     LaunchContribution,
     LaunchContributor,
@@ -130,6 +130,54 @@ register(
         _translate_child,
         "96a4c9a517b4b612",
         "carry SDK child accounting on the runner-only completion frame",
+    )
+)
+
+
+@replaces_upstream
+def _open_sdk2_session(original: Callable, _module: Any) -> Callable:
+    @functools.wraps(original)
+    async def ensure_session(
+        self, state, model, tools, system_prompt, reasoning_effort=None
+    ) -> None:
+        if state.session is None:
+            await self._sdk.open_session(state, model, tools, system_prompt, reasoning_effort)
+
+    return ensure_session
+
+
+@replaces_upstream
+def _decide_sdk2_permission(original: Callable, module: Any) -> Callable:
+    @functools.wraps(original)
+    async def on_permission_request(self, request, invocation):
+        from copilot.rpc import PermissionDecisionReject
+
+        try:
+            name, args = module._permission_policy_input(request, cwd=self._cwd)
+        except module._PermissionPolicyInputError as exc:
+            return PermissionDecisionReject(feedback=f"Denied by Omnigent policy: {exc}")
+        return await self._sdk.decide_permission(request, invocation, name, args)
+
+    return on_permission_request
+
+
+# The sign-in hint in ``copilot_login.py`` wraps this one, so it sees a failed start.
+register(
+    Patch(
+        "omnigent.inner.copilot_executor",
+        "CopilotExecutor._ensure_session",
+        _open_sdk2_session,
+        "df0bb67abcd3a8b5",
+        "start the session with Copilot SDK 2",
+    )
+)
+register(
+    Patch(
+        "omnigent.inner.copilot_executor",
+        "CopilotExecutor._on_permission_request",
+        _decide_sdk2_permission,
+        "53ff739f6e0fbab1",
+        "decide a native tool call by policy, permission mode and approval card",
     )
 )
 

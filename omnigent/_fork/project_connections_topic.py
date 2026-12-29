@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import functools
+import json
 from collections.abc import Iterable
 from contextvars import ContextVar
 from typing import Any
@@ -115,6 +116,52 @@ def _scheduled_launch_options(original: Any, module: Any) -> Any:
     from omnigent._fork import project_connection_create
 
     return project_connection_create.wrap_scheduled_launch_options(original, module)
+
+
+def _agents_automation(original: Any, _module: Any) -> Any:
+    @functools.wraps(original)
+    async def execute(
+        tool_name: str,
+        arguments: str,
+        *,
+        server_client: Any,
+        conversation_id: str | None = None,
+        **options: Any,
+    ) -> str:
+        writes = tool_name in ("sys_scheduled_task_create", "sys_scheduled_task_update")
+        if writes and server_client and conversation_id:
+            from omnigent._fork.project_connection_enforce import refused_automation
+
+            refusal = await refused_automation(
+                tool_name,
+                arguments,
+                conversation_id,
+                server_client,
+                guarded=bool(options.get("guarded_task_change")),
+            )
+            if refusal is not None:
+                return json.dumps({"error": f"{tool_name}: {refusal}"})
+        return await original(
+            tool_name,
+            arguments,
+            server_client=server_client,
+            conversation_id=conversation_id,
+            **options,
+        )
+
+    return execute
+
+
+register(
+    Patch(
+        "omnigent.runner.tool_dispatch",
+        "_execute_scheduled_task_tool",
+        _agents_automation,
+        "97e09b01a27f96ff",
+        "an agent's automation does not leave the connection its project requires",
+        layer=1,
+    )
+)
 
 
 def _run_copy_dropped_label_keys(original: Any, module: Any) -> Any:

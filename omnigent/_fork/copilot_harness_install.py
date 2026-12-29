@@ -1,4 +1,4 @@
-"""Make the Copilot SDK 2 and Copilot CLI installable from the web and terminal setup.
+"""Make GitHub Copilot installable from the web and terminal setup, in all three forms.
 
 The install route, host frame and web dialogs already serve ``harness_install``
 for npm and key-auth CLIs. These wrappers add the two Copilot harnesses to the
@@ -10,10 +10,15 @@ fall back to the built-in entry.
 
 Upstream's SDK check and install accept any ``copilot`` package; the last wrappers make
 them, and the terminal prompt, tell SDK 2 from a leftover SDK 1.x.
+
+Upstream gives ``copilot-native`` no install key, so a host without the program reads as ready.
+It shares the key of the Copilot CLI agent, and reports a missing or too old program; that
+behaviour lives in ``omnigent/onboarding/fork_copilot_native.py``.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 from typing import Any
 
@@ -28,15 +33,24 @@ def _leaf() -> Any:
     return fork_copilot_install
 
 
+def _native_harnesses() -> frozenset[str]:
+    from omnigent.onboarding.fork_copilot_native import COPILOT_NATIVE_HARNESSES
+
+    return COPILOT_NATIVE_HARNESSES
+
+
 def _installable_harnesses(original: Any, _module: Any) -> Any:
     def ui_installable_harnesses() -> frozenset[str]:
-        return original() | _leaf().fork_installable_harnesses()
+        return original() | _leaf().fork_installable_harnesses() | _native_harnesses()
 
     return ui_installable_harnesses
 
 
 def _install_key(original: Any, _module: Any) -> Any:
     def ui_install_key(harness: str) -> str | None:
+        # Also on a Linux server: it runs one install per key for the Windows host.
+        if harness in _native_harnesses():
+            return _leaf().COPILOT_CLI_KEY
         return original(harness) or _leaf().fork_install_key(harness)
 
     return ui_install_key
@@ -51,7 +65,8 @@ def _all_install_specs(original: Any, _module: Any) -> Any:
 
 def _all_name_to_key(original: Any, _module: Any) -> Any:
     def _all_harness_name_to_key() -> dict[str, str]:
-        return {**original(), **_leaf().fork_name_to_key()}
+        native = {harness: _leaf().COPILOT_CLI_KEY for harness in _native_harnesses()}
+        return {**original(), **_leaf().fork_name_to_key(), **native}
 
     return _all_harness_name_to_key
 
@@ -153,6 +168,76 @@ def _file_mentions(original: Any, _module: Any) -> Any:
     return acp_file_mentions_map
 
 
+def _availability(original: Any, module: Any) -> Any:
+    @functools.wraps(original)
+    def _harness_availability_core(harness: str) -> Any:
+        from omnigent.onboarding import fork_copilot_native as leaf
+
+        canonical = module._canonical_harness(harness)
+        # Without psmux upstream's own answer stands, whether the CLI is there or not.
+        if canonical != leaf.COPILOT_NATIVE_HARNESS or (
+            not module.native_harness_terminal_supported(canonical)
+        ):
+            return original(harness)
+        return leaf.copilot_native_availability()
+
+    return _harness_availability_core
+
+
+def _setup_hint(original: Any, _module: Any) -> Any:
+    @functools.wraps(original)
+    def harness_setup_hint(harness: str | None) -> str:
+        from omnigent.onboarding import fork_copilot_native as leaf
+        from omnigent.onboarding.harness_readiness import native_harness_terminal_supported
+
+        # Without psmux that comes first, and upstream's hint names it.
+        if (
+            harness in leaf.COPILOT_NATIVE_HARNESSES
+            and native_harness_terminal_supported(leaf.COPILOT_NATIVE_HARNESS)
+            and (advice := leaf.installed_update_advice())
+        ):
+            return advice
+        return original(harness)
+
+    return harness_setup_hint
+
+
+def _report_row(original: Any, _module: Any) -> Any:
+    @functools.wraps(original)
+    def _probe_harness(key: str, spec: Any) -> Any:
+        from omnigent.onboarding import fork_copilot_native as leaf
+        from omnigent.onboarding.fork_copilot_install import COPILOT_CLI_KEY
+
+        row = original(key, spec)
+        if key != COPILOT_CLI_KEY or (terminal := leaf.installed_terminal()) is None:
+            return row
+        version, advice = terminal
+        shown = (version, f"{advice}." if advice else None)
+        # The row is the ACP agent's, which runs the newest download. The terminal does not.
+        if shown == (row.installed_version, row.cannot_start):
+            return row
+        return dataclasses.replace(row, terminal=shown)
+
+    return _probe_harness
+
+
+def _install_request(original: Any, module: Any) -> Any:
+    @functools.wraps(original)
+    def _handle_install_harness(self: Any, frame: Any) -> Any:
+        from omnigent.onboarding import fork_copilot_native as leaf
+
+        # Upstream answers that an installed program is done, whatever its version.
+        if frame.harness in leaf.COPILOT_NATIVE_HARNESSES and (
+            advice := leaf.installed_update_advice()
+        ):
+            return module.HostInstallHarnessResultFrame(
+                request_id=frame.request_id, status="failed", error=f"{advice}."
+            )
+        return original(self, frame)
+
+    return _handle_install_harness
+
+
 def _sdk_installed(original: Any, _module: Any) -> Any:
     from omnigent.onboarding.copilot_sdk_distribution import copilot_sdk2_is_the_only_sdk
 
@@ -188,13 +273,13 @@ for _attr, _factory, _fingerprint, _why in (
         "ui_installable_harnesses",
         _installable_harnesses,
         "0eaaf5248341d891",
-        "allow the web to install the Copilot SDK (and the Copilot CLI on Windows)",
+        "allow the web to install the Copilot SDK, and the CLI of the other two forms",
     ),
     (
         "ui_install_key",
         _install_key,
         "2522d91cf4ce7406",
-        "resolve the Copilot harness ids to their install keys",
+        "resolve the Copilot harness ids to their install keys, one for both forms of the CLI",
     ),
     (
         "_all_harness_install",
@@ -206,7 +291,7 @@ for _attr, _factory, _fingerprint, _why in (
         "_all_harness_name_to_key",
         _all_name_to_key,
         "0695b65fb5d05b8f",
-        "gate the Copilot CLI readiness on its binary on PATH",
+        "gate the readiness of both forms of the Copilot CLI on its binary on PATH",
     ),
     (
         "harness_cli_binary",
@@ -240,7 +325,7 @@ register(
         _INSTALL,
         "try_install_harness_cli",
         _try_install,
-        "93e1ce5c44d34cdc",
+        "063f84189605e048",
         "install the Copilot SDK extra and its runtime instead of a binary",
         layer=1,
     )
@@ -304,3 +389,42 @@ for _module_name, _attr, _factory, _fingerprint, _why in (
     ),
 ):
     register(Patch(_module_name, _attr, _factory, _fingerprint, _why))
+
+register(
+    Patch(
+        "omnigent.onboarding.harness_readiness",
+        "_harness_availability_core",
+        _availability,
+        "aa61a008f06ce63b",
+        "report native Copilot as binary-missing or version-too-low when it cannot start",
+    )
+)
+register(
+    Patch(
+        _INSTALL,
+        "harness_setup_hint",
+        _setup_hint,
+        "6196f7ce55ffbb31",
+        "give the update advice where the host refuses a too old native Copilot",
+        # Above the hints of windows_harness_cli and acp_readiness.
+        layer=2,
+    )
+)
+register(
+    Patch(
+        "omnigent.onboarding.harness_report",
+        "_probe_harness",
+        _report_row,
+        None,
+        "give the native Copilot card the version its terminal runs, and why it cannot",
+    )
+)
+register(
+    Patch(
+        "omnigent.host.connect",
+        "HostProcess._handle_install_harness",
+        _install_request,
+        "5654fa4d89199225",
+        "answer Settings' update button of native Copilot with the advice, not with done",
+    )
+)
