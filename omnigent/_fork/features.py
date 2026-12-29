@@ -104,6 +104,7 @@ _TOPIC_OWNERS = {
     "host_frames": "harness_versions",
     "acp_names": "harness_versions",
     "copilot_inventory": "copilot",
+    "copilot_assets": "copilot",
     "copilot_account_probe": "copilot",
     "copilot_native_state": "copilot",
     "copilot_native_status": "copilot",

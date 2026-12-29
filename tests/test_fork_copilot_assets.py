@@ -1,0 +1,375 @@
+"""Copilot in Settings: skill contents, the MCP switches in all three forms, and tool lists."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+from pathlib import Path
+from typing import Any
+from unittest.mock import AsyncMock
+
+import pytest
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+
+from omnigent._fork import copilot_assets, copilot_inventory
+from omnigent.errors import OmnigentError
+from omnigent.host import mcp_tools
+from omnigent.host.frames import (
+    CAP_MCP_SERVER_ENABLED,
+    CAP_MCP_TOOLS,
+    CAP_SKILL_CONTENT,
+)
+from omnigent.inner import acp_executor
+from omnigent.mcp_disabled_servers import ServerKey, read_disabled_servers, set_disabled
+from omnigent.server.feature_flags import Feature, FeatureFlags, active_harnesses
+from omnigent.server.host_registry import HostRegistry
+from omnigent.server.routes.mcp_servers import create_mcp_servers_router
+from omnigent.stores.host_store import HostStore
+
+# Imported here, not in the test: the SDK 2 surface for this fake is added at test setup.
+from tests.inner.test_copilot_executor import _ev, _install_fake_copilot, _user
+from tests.server.helpers import sent_to_host
+from tests.server.routes import test_mcp_tools as tools_route
+from tests.server.routes import test_skill_content as content_route
+from tests.server.routes.test_mcp_tools import tools_app  # noqa: F401
+from tests.server.routes.test_skill_content import content_app  # noqa: F401
+from tests.test_fork_copilot_inventory import EXECUTABLE, _listed, _write, cli  # noqa: F401
+
+_ACTIVE_ENV = "OMNIGENT_RUNNER_MCP_DISABLED_SERVERS_ACTIVE_HARNESSES"
+_SERVERS = {
+    "mcpServers": {
+        "tickets": {
+            "type": "http",
+            "url": "https://mcp.example.test/mcp",
+            "headers": {"Authorization": "Bearer example-header-secret"},
+            "source": "user",
+        },
+        "bundled": {
+            "command": "tool",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/server.js"],
+            "env": {"CLAUDE_PLUGIN_ROOT": "plugin-folder", "KEY": "example-env-secret"},
+            "source": "plugin",
+            "sourcePlugin": "toolkit",
+        },
+    }
+}
+
+
+@pytest.fixture(autouse=True)
+def copilot_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    home = tmp_path / "copilot-home"
+    monkeypatch.setenv("COPILOT_HOME", str(home))
+    monkeypatch.setenv("OMNIGENT_CONFIG_HOME", str(tmp_path / "omnigent-config"))
+    monkeypatch.delenv(_ACTIVE_ENV, raising=False)
+    for module in (copilot_inventory, copilot_assets):
+        monkeypatch.setattr(module, "copilot_cli_executable", lambda: EXECUTABLE)
+    return home
+
+
+def _skill_text(name: str, body: str) -> str:
+    return f"---\nname: {name}\ndescription: What it does\n---\n{body}\n"
+
+
+def _listings(tmp_path: Path, copilot_home: Path) -> dict[tuple[str, ...], Any]:
+    """Skills and a plugin on disk, with the listings the CLI gives for them."""
+    own = tmp_path / "skills" / "own-folder"
+    _write(own / "SKILL.md", _skill_text("own-label", "Personal body."))
+    named = tmp_path / "skills" / "by-file"
+    _write(named / "SKILL.md", _skill_text("by-file", "Listed by its file."))
+    commands = tmp_path / "plugin-commands"
+    _write(commands / "greet.md", "Say hello.\n")
+    plugin = copilot_home / "installed-plugins" / "market" / "kit"
+    _write(plugin / "skills" / "review" / "SKILL.md", _skill_text("review", "Plugin body."))
+    skills = [
+        {"name": name, "source": source, "path": str(path), "enabled": enabled}
+        for name, source, path, enabled in (
+            ("own-label", "personal-copilot", own, True),
+            ("by-file", "personal-agents", named / "SKILL.md", True),
+            ("greet", "plugin", commands, True),
+            ("off", "personal-copilot", own, False),
+        )
+    ]
+    return {
+        ("skill", "list"): (0, json.dumps(skills)),
+        ("plugin", "list"): (0, json.dumps([_listed("kit", "market")])),
+    }
+
+
+def _plugin_skill_id() -> str:
+    [row] = copilot_inventory.copilot_plugin_rows(EXECUTABLE)
+    entries: Any = row["skill_entries"]
+    return entries[0]["id"]
+
+
+@pytest.mark.parametrize(
+    ("harness", "name", "from_plugin", "content"),
+    [
+        ("copilot-native", "own-label", False, "Personal body."),
+        ("acp:copilot-cli", "by-file", False, "Listed by its file."),
+        ("copilot", "greet", False, "Say hello."),
+        ("copilot-native", "kit:review", True, "Plugin body."),
+        # Only a listed, enabled skill opens, and nothing in the request is read as a path.
+        ("copilot-native", "off", False, None),
+        ("copilot-native", "unlisted", False, None),
+        ("copilot-native", "../own-folder", False, None),
+    ],
+    ids=["folder", "file-path", "command", "plugin", "disabled", "unlisted", "path"],
+)
+async def test_a_listed_copilot_skill_opens(
+    content_app,  # noqa: F811
+    cli,  # noqa: F811
+    tmp_path: Path,
+    copilot_home: Path,
+    harness: str,
+    name: str,
+    from_plugin: bool,
+    content: str | None,
+) -> None:
+    from tests.host.test_connect import _make_host_process
+
+    cli(_listings(tmp_path, copilot_home))
+    source_id = _plugin_skill_id() if from_plugin else None
+    host = _make_host_process()
+    app, registry, _ = content_app
+    conn = content_route._register(registry, CAP_SKILL_CONTENT, copilot_assets.CAP_COPILOT_ASSETS)
+    url = (
+        f"/v1/hosts/{content_route._HOST_ID}/harnesses/{harness}/skills/{name.replace('/', '%2F')}"
+    )
+
+    async with content_route._client(app) as client:
+        task = asyncio.create_task(
+            client.get(
+                url,
+                params={"source_id": source_id} if source_id else None,
+                headers={"x-test-user": "owner"},
+            )
+        )
+        frame = await sent_to_host(conn, task)
+        conn.pending_skill_content[frame.request_id].set_result(host._handle_skill_content(frame))
+        response = await task
+
+    if content is None:
+        assert response.status_code == 502
+        return
+    assert response.status_code == 200, response.text
+    assert (response.json()["name"], response.json()["content"].strip()) == (name, content)
+
+
+@pytest.mark.parametrize("linked", ["SKILL.md", "command"])
+def test_a_copilot_skill_that_links_out_of_its_folder_is_not_read(
+    tmp_path: Path, linked: str
+) -> None:
+    outside = tmp_path / "outside.md"
+    _write(outside, _skill_text("skill", "Not a skill's text."))
+    folder = tmp_path / "skill"
+    folder.mkdir()
+    link = folder / ("SKILL.md" if linked == "SKILL.md" else "skill.md")
+    try:
+        os.symlink(outside, link)
+    except OSError:
+        pytest.skip("this account cannot create a symbolic link")
+
+    assert copilot_assets._skill_in(folder, "skill") is None
+
+
+@pytest.mark.parametrize(
+    ("app_fixture", "route", "capability", "detail"),
+    [
+        ("content_app", "skill", CAP_SKILL_CONTENT, "update the host to see skill contents"),
+        ("tools_app", "tools", CAP_MCP_TOOLS, "update the host to list MCP tools"),
+    ],
+)
+async def test_a_host_without_copilot_contents_is_asked_to_update(
+    request: pytest.FixtureRequest,
+    app_fixture: str,
+    route: str,
+    capability: str,
+    detail: str,
+) -> None:
+    app, registry, _ = request.getfixturevalue(app_fixture)
+    conn = content_route._register(registry, capability)
+    host_url = f"/v1/hosts/{content_route._HOST_ID}"
+    headers = {"x-test-user": "owner"}
+
+    async with content_route._client(app) as client:
+        if route == "skill":
+            url = f"{host_url}/harnesses/copilot-native/skills/review"
+            response = await client.get(url, headers=headers)
+        else:
+            body = {"harness": "copilot", "server": "tickets"}
+            response = await client.post(tools_route._URL, json=body, headers=headers)
+
+    assert (response.status_code, response.json()["detail"]) == (501, detail)
+    assert conn.outbound_queue.empty()
+
+
+@pytest.mark.parametrize(
+    ("server", "plugin"),
+    [("tickets", None), ("bundled", "toolkit")],
+    ids=["own", "from-a-plugin"],
+)
+async def test_the_copilot_switch_is_stored_and_shown(
+    db_uri: str,
+    cli,  # noqa: F811
+    server: str,
+    plugin: str | None,
+) -> None:
+    from tests.host.test_connect import _make_host_process
+
+    cli({("mcp", "list"): (0, json.dumps(_SERVERS))})
+    host = _make_host_process()
+    registry = HostRegistry()
+    hosts = HostStore(db_uri)
+    hosts.upsert_on_connect(content_route._HOST_ID, "laptop", "owner")
+    app = FastAPI()
+    app.include_router(
+        create_mcp_servers_router(
+            registry,
+            hosts,
+            auth_provider=content_route._Auth(),
+            mcp_disabled_servers=True,
+            feature_flags=FeatureFlags(frozenset({Feature.MCP_DISABLED_SERVERS})),
+        ),
+        prefix="/v1",
+    )
+
+    @app.exception_handler(OmnigentError)
+    async def handle_error(request: Request, exc: OmnigentError) -> JSONResponse:
+        return JSONResponse(status_code=exc.http_status, content={"detail": exc.message})
+
+    conn = content_route._register(registry, CAP_MCP_SERVER_ENABLED)
+    body = {"harness": "copilot", "server": server, "plugin": plugin, "enabled": False}
+    url = f"/v1/hosts/{content_route._HOST_ID}/mcp-servers/enabled"
+
+    async with content_route._client(app) as client:
+        task = asyncio.create_task(client.put(url, json=body, headers={"x-test-user": "owner"}))
+        frame = await sent_to_host(conn, task)
+        result = await asyncio.to_thread(host._handle_set_mcp_server_enabled, frame)
+        conn.pending_mcp_server_enabled[frame.request_id].set_result(result)
+        response = await task
+
+    assert response.status_code == 200, response.text
+    assert response.json()["server"]["enabled"] is False
+    assert read_disabled_servers() == {ServerKey("copilot", server, plugin)}
+    rows = host._mcp_inventory.discover("copilot")
+    shown = {row["name"]: row.get("enabled") for row in rows if row["harness"] == "copilot"}
+    assert shown == {name: str(name != server).lower() for name in ("tickets", "bundled")}
+
+
+@pytest.mark.parametrize(
+    ("server", "plugin", "sent"),
+    [
+        ("tickets", None, "Bearer example-header-secret"),
+        ("bundled", "toolkit", "plugin-folder/server.js"),
+    ],
+    ids=["http-with-header", "plugin-stdio"],
+)
+async def test_a_copilot_server_is_probed_like_the_others(
+    tools_app,  # noqa: F811
+    cli,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    server: str,
+    plugin: str | None,
+    sent: str,
+) -> None:
+    from tests.host.test_connect import _make_host_process
+
+    cli({("mcp", "list"): (0, json.dumps(_SERVERS))})
+    payloads: list[str] = []
+
+    async def probe_worker(payload: str) -> dict[str, object]:
+        payloads.append(payload)
+        tools = [{"name": "search", "description": None}]
+        return {"tools": tools, "connection": "connected", "truncated": False}
+
+    monkeypatch.setattr(mcp_tools, "_probe_worker", probe_worker)
+    host = _make_host_process()
+    app, registry, _ = tools_app
+    conn = tools_route._register(registry, CAP_MCP_TOOLS, copilot_assets.CAP_COPILOT_ASSETS)
+    body = {"harness": "copilot", "server": server, "plugin": plugin, "source_id": "a" * 64}
+
+    async with tools_route._client(app) as client:
+        task = asyncio.create_task(
+            client.post(tools_route._URL, json=body, headers={"x-test-user": "owner"})
+        )
+        frame = await sent_to_host(conn, task)
+        conn.pending_mcp_tools[frame.request_id].set_result(await host._handle_mcp_tools(frame))
+        response = await task
+
+    assert response.status_code == 200, response.text
+    assert [tool["name"] for tool in response.json()["tools"]] == ["search"]
+    # The secret goes to the probe on the host and never to the server.
+    assert sent in payloads[0].replace("\\\\", "/")
+    assert "example-" not in response.text
+
+
+async def _terminal_session_args(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    from omnigent.runtime import launch_contributions
+    from omnigent.runtime.launch_contributions import LaunchRequest, LaunchStage
+
+    request = LaunchRequest(
+        LaunchStage.NATIVE_SESSION, "copilot-native", "copilot-native", None, {}, args=()
+    )
+    return list(launch_contributions.compose_native(request).args)
+
+
+async def _acp_session_args(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    started = AsyncMock(side_effect=OSError("not started in a test"))
+    monkeypatch.setattr(acp_executor.asyncio, "create_subprocess_exec", started)
+    monkeypatch.setattr(copilot_assets, "drives_copilot_cli", lambda _executor: True)
+    executor = acp_executor.AcpExecutor(
+        acp_executor.AcpAgentConfig(command="agent-program --acp", name="Copilot")
+    )
+    # A restarted process gets the same arguments, not a second set.
+    for _start in range(2):
+        with pytest.raises(OSError, match="not started"):
+            await executor._start_process()
+    return list(started.call_args.args[1:])
+
+
+async def _sdk_session_args(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    from omnigent.inner.copilot_executor import CopilotExecutor
+
+    state = _install_fake_copilot(monkeypatch, [[_ev("ASSISTANT_MESSAGE", content="ok")]])
+    executor = CopilotExecutor(github_token="fixture-token")
+    _ = [event async for event in executor.run_turn([_user("hi")], [], "")]
+    await executor.close()
+    disabled = state["create_kwargs"][0].get("mcp", {}).get("disabled_servers", [])
+    # The SDK takes names, not arguments; show them as the other forms do.
+    return [arg for name in disabled for arg in ("--disable-mcp-server", name)]
+
+
+@pytest.mark.parametrize(
+    "session_args",
+    [_terminal_session_args, _acp_session_args, _sdk_session_args],
+    ids=["terminal", "acp", "sdk"],
+)
+@pytest.mark.parametrize("active", [True, False], ids=["switches-on", "switches-off"])
+async def test_a_server_turned_off_does_not_reach_a_copilot_session(
+    monkeypatch: pytest.MonkeyPatch, session_args: Any, active: bool
+) -> None:
+    set_disabled(ServerKey("copilot", "tickets"), True)
+    set_disabled(ServerKey("copilot", "bundled", "toolkit"), True)
+    set_disabled(ServerKey("claude", "other"), True)
+    monkeypatch.setenv(_ACTIVE_ENV, json.dumps(["claude", "copilot"] if active else ["claude"]))
+
+    args = await session_args(monkeypatch)
+
+    expected = ["--disable-mcp-server", "bundled", "--disable-mcp-server", "tickets"]
+    assert [arg for arg in args if arg != "--acp"] == (expected if active else [])
+
+
+@pytest.mark.parametrize(
+    ("enabled", "flags", "harnesses"),
+    [
+        (True, {Feature.MCP_DISABLED_SERVERS}, ["copilot"]),
+        (True, {Feature.MCP_DISABLED_SERVERS_CLAUDE}, ["claude"]),
+        (False, {Feature.MCP_DISABLED_SERVERS}, []),
+    ],
+)
+def test_the_copilot_switch_is_released_with_the_mcp_switches(
+    enabled: bool, flags: set[Feature], harnesses: list[str]
+) -> None:
+    assert active_harnesses(enabled, FeatureFlags(frozenset(flags))) == harnesses

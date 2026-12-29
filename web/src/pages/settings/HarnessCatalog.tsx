@@ -185,7 +185,8 @@ export function HarnessCatalog({
         (server) =>
           server.plugin === plugin.name &&
           server.name === name &&
-          (sourceId === undefined || server.sourceId === sourceId),
+          // Copilot's rows carry no source id: its server names are unique.
+          (sourceId === undefined || family === "copilot" || server.sourceId === sourceId),
       );
       const match = matches.length === 1 ? matches[0] : undefined;
       return { enabled: match?.enabled, locked: match?.locked };
@@ -539,9 +540,11 @@ function PluginPage({
             unavailableReason={
               plugin.enabled === false && plugin.harness === "claude"
                 ? "This plugin is disabled. Enable it in Claude Code to inspect MCP tools."
-                : plugin.marketplace !== undefined && !plugin.mcp_entries
-                  ? `Update ${host.name} to inspect installed plugin MCP tools.`
-                  : undefined
+                : plugin.enabled === false && plugin.harness === "copilot"
+                  ? "This plugin is disabled. Enable it in GitHub Copilot to inspect MCP tools."
+                  : plugin.marketplace !== undefined && !plugin.mcp_entries
+                    ? `Update ${host.name} to inspect installed plugin MCP tools.`
+                    : undefined
             }
           />
         </TabsContent>
@@ -698,7 +701,11 @@ function McpSwitch({
   mutation: ReturnType<typeof useSetMcpServerEnabled>;
 }) {
   const harness = server.harness;
-  if ((harness !== "claude" && harness !== "codex") || enabled === null || enabled === undefined)
+  if (
+    (harness !== "claude" && harness !== "codex" && harness !== "copilot") ||
+    enabled === null ||
+    enabled === undefined
+  )
     return null;
   return (
     <Tooltip>

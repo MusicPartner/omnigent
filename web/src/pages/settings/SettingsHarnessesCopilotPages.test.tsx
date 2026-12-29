@@ -1,5 +1,5 @@
 // Settings → Harnesses for the two Copilot harnesses: their MCP servers, Skills and Plugins tabs
-// come from the host inventory, read-only. The host, its inventory and the composer are stubbed.
+// come from the host inventory. The host, its inventory and the composer are stubbed.
 
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { useQuery } from "@tanstack/react-query";
@@ -14,6 +14,21 @@ vi.mock("@/hooks/useMcpServerTools", () => ({
   useMcpServerTools: (...args: unknown[]) => {
     mcpToolsProbe(...args);
     return { isPending: true };
+  },
+}));
+
+const setEnabled = vi.hoisted(() => vi.fn(async () => ({})));
+vi.mock("@/lib/mcpServerEnabledApi", () => ({ setMcpServerEnabled: setEnabled }));
+
+const skillContent = vi.hoisted(() => vi.fn());
+vi.mock("@/hooks/useSkillContent", () => ({
+  useSkillContent: (...args: unknown[]) => {
+    skillContent(...args);
+    return {
+      isPending: false,
+      error: null,
+      data: { description: "Sort", content: "Triage body.", truncated: false },
+    };
   },
 }));
 
@@ -208,7 +223,7 @@ it.each([
 });
 
 describe("GitHub Copilot page", () => {
-  it("lists its MCP servers, skills and plugins, read-only, from the Copilot configuration", () => {
+  it("lists its MCP servers, skills and plugins from the Copilot configuration", () => {
     hosts = [TERMINAL_ONLY];
     renderAt("/settings/harnesses/copilot-native");
 
@@ -221,24 +236,55 @@ describe("GitHub Copilot page", () => {
     expect(screen.getByRole("tab", { name: "Plugins · 1" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "From your Copilot configuration" })).toBeTruthy();
     expect(screen.getByTestId("catalog-row-docs")).toBeTruthy();
-    // Copilot rows have no switch and no tool probe.
+    // A host that reports no on/off state, as an older server does, gets no switch.
     expect(screen.queryByRole("switch")).toBeNull();
-    expect(mcpToolsProbe).not.toHaveBeenCalled();
   });
 
-  it("opens no skill content page, since Copilot's skill contents aren't served", () => {
-    hosts = [TERMINAL_ONLY];
-    renderAt("/settings/harnesses/copilot-native");
+  it.each([
+    ["copilot-native", TERMINAL_ONLY],
+    ["acp:copilot-cli", CLI_ONLY],
+  ] as const)("switches a server off and asks for its tools on %s", async (harness, host) => {
+    hosts = [host];
+    const [docs] = COPILOT_INVENTORY.context.mcps;
+    inventory = {
+      ...COPILOT_INVENTORY,
+      context: { ...COPILOT_INVENTORY.context, mcps: [{ ...docs, enabled: true }] },
+    };
+    renderAt(`/settings/harnesses/${harness}`);
+
+    fireEvent.click(screen.getByTestId("catalog-row-docs"));
+    expect(mcpToolsProbe).toHaveBeenLastCalledWith("h1", "copilot", "docs", undefined, {
+      enabled: true,
+      sourceId: undefined,
+    });
+    fireEvent.click(screen.getByRole("switch"));
+    await vi.waitFor(() =>
+      expect(setEnabled).toHaveBeenCalledWith(
+        "h1",
+        expect.objectContaining({ harness: "copilot", server: "docs", enabled: false }),
+      ),
+    );
+  });
+
+  it.each([
+    ["copilot-native", TERMINAL_ONLY],
+    ["acp:copilot-cli", CLI_ONLY],
+  ] as const)("opens a skill's contents on %s", (harness, host) => {
+    hosts = [host];
+    renderAt(`/settings/harnesses/${harness}`);
 
     selectTab("Skills · 1");
-    const row = screen.getByTestId("catalog-row-triage");
-    expect(row.tagName).toBe("DIV");
-    fireEvent.click(row);
-    expect(screen.queryByText("Loading skill contents…")).toBeNull();
-    expect(screen.queryByRole("heading", { name: "triage" })).toBeNull();
+    fireEvent.click(screen.getByTestId("catalog-row-triage"));
+
+    expect(screen.getByRole("heading", { name: "triage" })).toBeTruthy();
+    expect(screen.getByText("Triage body.")).toBeTruthy();
+    expect(skillContent).toHaveBeenLastCalledWith("h1", harness, "triage", {
+      enabled: true,
+      sourceId: undefined,
+    });
   });
 
-  it("opens a plugin to its own MCP servers, read-only", () => {
+  it("opens a plugin to its own MCP servers", () => {
     hosts = [TERMINAL_ONLY];
     renderAt("/settings/harnesses/copilot-native");
 

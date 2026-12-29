@@ -23,7 +23,7 @@ import subprocess
 import tempfile
 import threading
 import time
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
 
@@ -173,8 +173,13 @@ def copilot_mcp_servers(executable: str) -> list[ConfiguredMcpServer]:
         summary = _summary(
             name, config, COPILOT_FAMILY, plugin if isinstance(plugin, str) and plugin else None
         )
+        # A plugin's server names its folder through the variables that Copilot sets for it.
+        env = config.get("env")
+        root = env.get("CLAUDE_PLUGIN_ROOT") if isinstance(env, Mapping) else None
         if summary is not None:
-            out.append(ConfiguredMcpServer(summary, config))
+            out.append(
+                ConfiguredMcpServer(summary, config, Path(root) if isinstance(root, str) else None)
+            )
     return out
 
 
@@ -197,27 +202,36 @@ def session_mcp_servers(
 
 def copilot_skill_specs(executable: str, skills_filter: str | list[str]) -> list[SkillSpec]:
     """Enabled user-level skills from ``copilot skill list --json``, filtered as the spec asks."""
-    from omnigent.host.plugins import MAX_PLUGIN_DESCRIPTION, MAX_PLUGIN_NAME, _text
+    from omnigent.host.plugins import MAX_PLUGIN_DESCRIPTION, _text
     from omnigent.spec.types import SkillSpec
 
     if skills_filter == "none" or skills_filter == []:
         return []
+    wanted = set(skills_filter) if isinstance(skills_filter, list) else None
+    out: list[SkillSpec] = []
+    for name, entry in user_skills(executable):
+        if wanted is not None and name not in wanted:
+            continue
+        description = _text(entry.get("description"), MAX_PLUGIN_DESCRIPTION) or ""
+        out.append(SkillSpec(name=name, description=description, content=""))
+    return out
+
+
+def user_skills(executable: str) -> Iterator[tuple[str, dict[str, Any]]]:
+    """The enabled user-level skills of ``copilot skill list --json``, by the name shown."""
+    from omnigent.host.plugins import MAX_PLUGIN_NAME, _text
+
     data = _run_listing(executable, "skill", "list")
     if not isinstance(data, list):
         raise CopilotListingError("`copilot skill list` returned unreadable output")
-    wanted = set(skills_filter) if isinstance(skills_filter, list) else None
-    out: list[SkillSpec] = []
     for entry in data:
         if not isinstance(entry, dict) or entry.get("enabled") is not True:
             continue
         if not _is_user_level(entry):
             continue
         name = _text(entry.get("name"), MAX_PLUGIN_NAME)
-        if not name or (wanted is not None and name not in wanted):
-            continue
-        description = _text(entry.get("description"), MAX_PLUGIN_DESCRIPTION) or ""
-        out.append(SkillSpec(name=name, description=description, content=""))
-    return out
+        if name:
+            yield name, entry
 
 
 def _is_agent_plugin(manifest: Mapping[str, object]) -> bool:
@@ -261,6 +275,24 @@ def _plugin_directory(entry: Mapping[str, object], name: str, marketplace: str) 
     return next((folder for folder in candidates if folder.is_dir()), None)
 
 
+def user_plugins(executable: str) -> Iterator[tuple[dict[str, Any], str, str, Path | None]]:
+    """The user's plugins as ``copilot plugin list --json`` names them, each with its folder.
+
+    A plugin whose folder is not found stays in the list, with ``None`` for it.
+    """
+    data = _run_listing(executable, "plugin", "list")
+    if not isinstance(data, list):
+        raise CopilotListingError("`copilot plugin list` returned unreadable output")
+    for entry in data:
+        if not isinstance(entry, dict) or not _is_user_level(entry):
+            continue
+        name, marketplace = entry.get("name"), entry.get("marketplace")
+        if not isinstance(name, str) or not name:
+            continue
+        marketplace = marketplace if isinstance(marketplace, str) else ""
+        yield entry, name, marketplace, _plugin_directory(entry, name, marketplace)
+
+
 def copilot_plugin_rows(executable: str) -> list[dict[str, object]]:
     """The user's Copilot plugins, with the fields and limits of upstream's plugin list."""
     from omnigent.host.mcp_inventory import _servers_in, _summary
@@ -274,19 +306,8 @@ def copilot_plugin_rows(executable: str) -> list[dict[str, object]]:
     )
     from omnigent.spec.skill_sources import _plugin_asset_id, _read_json
 
-    data = _run_listing(executable, "plugin", "list")
-    if not isinstance(data, list):
-        raise CopilotListingError("`copilot plugin list` returned unreadable output")
     rows: list[dict[str, object]] = []
-    for entry in data:
-        if not isinstance(entry, dict) or not _is_user_level(entry):
-            continue
-        name, marketplace = entry.get("name"), entry.get("marketplace")
-        if not isinstance(name, str) or not name:
-            continue
-        marketplace = marketplace if isinstance(marketplace, str) else ""
-        # A plugin whose folder is not found stays listed, without details.
-        directory = _plugin_directory(entry, name, marketplace)
+    for entry, name, marketplace, directory in user_plugins(executable):
         key = f"{name}@{marketplace}"
         manifest = _plugin_manifest(directory) if directory else {}
         mcp_files, hook_paths, commands = (

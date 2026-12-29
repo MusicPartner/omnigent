@@ -70,7 +70,7 @@ def create_skill_content_router(
             host_store=host_store,
         )
         harness = canonicalize_harness(harness) or harness
-        if harness not in {"claude-native", "codex-native", "cursor-native"}:
+        if harness not in {"claude-native", "codex-native", "cursor-native", "copilot"}:
             raise HTTPException(
                 status_code=404, detail="skill contents unavailable for this harness"
             )
