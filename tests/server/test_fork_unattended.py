@@ -18,7 +18,11 @@ from omnigent._fork.copilot_modes import EXECUTION_ENV
 from omnigent._fork.unattended import COPILOT, EXECUTION, LABEL, MODE, review_env
 from omnigent.entities import Conversation
 from omnigent.entities.session_resources import terminal_resource_id
-from omnigent.native.bridge_labels import CLAUDE_NATIVE_BRIDGE_ID_LABEL_KEY
+from omnigent.native._native_supersession import clear_replacement_create_body
+from omnigent.native.bridge_labels import (
+    CLAUDE_NATIVE_BRIDGE_ID_LABEL_KEY,
+    CODEX_NATIVE_BRIDGE_ID_LABEL_KEY,
+)
 from omnigent.policies.types import PolicyAction, PolicyResult
 from omnigent.runner.identity import ORCHESTRATION_SOURCE_HEADER, RUNNER_TUNNEL_TOKEN_HEADER
 from omnigent.runner.native.orchestration import (
@@ -354,6 +358,21 @@ async def test_refuse_unrestricted_modes(policy_client: httpx.AsyncClient, harne
         ),
         ("codex-native", {"labels": {CODEX_NATIVE_BYPASS_SANDBOX_LABEL_KEY: "1"}}),
         ("cursor-native", {"terminal_launch_args": ["--yolo"]}),
+        # The labels of a /clear, which sends no arguments.
+        (
+            "claude-native",
+            {
+                "terminal_launch_args": ["--permission-mode", "bypassPermissions"],
+                "labels": {CLAUDE_NATIVE_BRIDGE_ID_LABEL_KEY: "bridge-1"},
+            },
+        ),
+        (
+            "codex-native",
+            {
+                "terminal_launch_args": ["--dangerously-bypass-approvals-and-sandbox"],
+                "labels": {CODEX_NATIVE_BRIDGE_ID_LABEL_KEY: "bridge-1"},
+            },
+        ),
     ],
 )
 async def test_a_person_may_choose_a_mode_without_approvals_and_an_agent_may_not(
@@ -374,24 +393,40 @@ async def test_a_person_may_choose_a_mode_without_approvals_and_an_agent_may_not
     assert "cannot skip permission checks" in refused.text
 
 
+@pytest.mark.parametrize(
+    "harness,choice,bridge_label",
+    [
+        (
+            "claude-native",
+            {"terminal_launch_args": ["--permission-mode", "bypassPermissions"]},
+            CLAUDE_NATIVE_BRIDGE_ID_LABEL_KEY,
+        ),
+        (
+            "codex-native",
+            {"labels": {CODEX_NATIVE_BYPASS_SANDBOX_LABEL_KEY: "1"}},
+            CODEX_NATIVE_BRIDGE_ID_LABEL_KEY,
+        ),
+    ],
+)
 async def test_a_cleared_terminal_goes_on_in_its_persons_mode(
-    policy_client: httpx.AsyncClient,
+    policy_client: httpx.AsyncClient, harness: str, choice: dict[str, object], bridge_label: str
 ) -> None:
-    """The runner creates the session that replaces it."""
+    """The runner creates the session that replaces it, with the labels of the old one."""
     agent = await create_test_agent(
-        policy_client, executor={"type": "omnigent", "config": {"harness": "claude-native"}}
+        policy_client, executor={"type": "omnigent", "config": {"harness": harness}}
     )
-    args = ["--permission-mode", "bypassPermissions"]
+    created = await policy_client.post("/v1/sessions", json={"agent_id": agent["id"], **choice})
+    old = created.raise_for_status().json()
     replacement = await policy_client.post(
         "/v1/sessions",
-        json={
-            "agent_id": agent["id"],
-            "labels": {CLAUDE_NATIVE_BRIDGE_ID_LABEL_KEY: "bridge-1"},
-            "terminal_launch_args": args,
-        },
+        json=clear_replacement_create_body(
+            old, agent_id=agent["id"], labels={**old["labels"], bridge_label: old["id"]}
+        ),
         headers={RUNNER_TUNNEL_TOKEN_HEADER: "runner-token"},
     )
-    assert replacement.raise_for_status().json()["terminal_launch_args"] == args
+    assert (
+        choice.get("labels", {}).items() <= replacement.raise_for_status().json()["labels"].items()
+    )
 
 
 @pytest.mark.parametrize("harness", list(COPILOT))

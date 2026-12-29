@@ -263,13 +263,14 @@ def create_labels(
 
     labels: dict[str, str] = {}
     from_agent = request_from_agent(request)
-    # A terminal's own replacement (/clear) goes on in the mode its person chose.
     replacement = (
         CLAUDE_NATIVE_BRIDGE_ID_LABEL_KEY in body.labels
         or CODEX_NATIVE_BRIDGE_ID_LABEL_KEY in body.labels
     )
-    if from_agent and not replacement:
-        _refuse_without_approvals(harness, body.terminal_launch_args, body.labels)
+    if from_agent:
+        # A terminal's own replacement (/clear) copies the label its person chose, no arguments.
+        chosen = {} if replacement else body.labels
+        _refuse_without_approvals(harness, body.terminal_launch_args, chosen)
     if (
         not started_for_another
         and body.parent_session_id is None
