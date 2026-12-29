@@ -335,11 +335,8 @@ class PolicyEngine:
         conversation_store: ConversationStore,
         root_conversation_id: str | None = None,
         llm_client: Any = None,
-        project: dict[str, str] | None = None,
     ) -> None:
         self.policies = policies
-        # The session's project ({"id", "name"}) for ``event["context"]["project"]``.
-        self._project = project
         self.label_defs = label_defs
         self.ask_timeout = ask_timeout
         self._conversation_id = conversation_id
@@ -664,7 +661,6 @@ class PolicyEngine:
         """
         accumulated: dict[str, str] = {}
         accumulated_state: list[StateUpdate] = []
-        unanalysable = False
         ask_reasons: list[str] = []
         seen_ask_reasons: set[str] = set()
         deciding_ask_policies: list[str] = []
@@ -684,7 +680,6 @@ class PolicyEngine:
         ctx = self._inject_user_daily_cost(ctx)
         ctx = self._inject_model(ctx)
         ctx = self._inject_labels(ctx)
-        ctx = replace(ctx, project=dict(self._project) if self._project is not None else None)
         # A per-path pass runs no LLM classifier; the call's own pass does, once.
         if with_llm_client:
             ctx = self._inject_llm_client(ctx)
@@ -719,7 +714,6 @@ class PolicyEngine:
                 # in the chain sees this policy's output, not the original.
                 ctx = replace(ctx, content=composed_data)
             if result.action == PolicyAction.ASK:
-                unanalysable |= result.ask_kind == "unanalysable"
                 ask_reason = result.reason or "approval required"
                 # Policies wrapped by one shared check give the same reason; show it once.
                 shown = "(same reason)" if ask_reason in seen_ask_reasons else ask_reason
@@ -738,7 +732,6 @@ class PolicyEngine:
             return PolicyResult(
                 action=PolicyAction.ASK,
                 reason="; ".join(ask_reasons),
-                ask_kind="unanalysable" if unanalysable else "policy",
                 set_labels=dict(accumulated) if accumulated else None,
                 state_updates=list(accumulated_state) if accumulated_state else None,
                 deciding_policies=deciding_ask_policies,

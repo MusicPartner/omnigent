@@ -50,4 +50,4 @@ def test_assisted_policy_feedback(tmp_path: Path, harness: str) -> None:
             verdict = client.post(f"{path}/evaluate", json=payload).raise_for_status().json()
             assert verdict["result"] == f"POLICY_ACTION_{action}"
             if action == "DENY":
-                assert "rewrite the command in a checkable form" in verdict["reason"]
+                assert "Write the command in a simpler form" in verdict["reason"]

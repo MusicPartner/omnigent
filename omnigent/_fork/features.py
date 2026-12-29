@@ -114,7 +114,7 @@ _TOPIC_OWNERS = {
     "azure_devops_cli_login": "azure_devops",
     "loop_guard_polling": "policy_rules",
     "subagent_shell_text": "policy_rules",
-    "policy_project": "policy_rules",
+    "shell_reserved_words": "policy_rules",
     "tool_allowlist_prefix": "policy_rules",
     "claude_resume_transcript": "upstream_fixes",
     "claude_children": "upstream_fixes",
@@ -451,8 +451,8 @@ FEATURES: tuple[ForkFeature, ...] = (
         paths=(
             "omnigent/_fork/loop_guard_polling.py",
             "omnigent/_fork/pii_categories.py",
-            "omnigent/_fork/policy_project.py",
             "omnigent/_fork/push_target.py",
+            "omnigent/_fork/shell_reserved_words.py",
             "omnigent/_fork/subagent_shell_text.py",
             "omnigent/_fork/tool_allowlist_prefix.py",
             "omnigent/policies/session_workspace.py",
