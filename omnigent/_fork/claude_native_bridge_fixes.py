@@ -1,4 +1,4 @@
-"""Fixes to Claude native on every platform: turn marks, turn status, panel diagnostics."""
+"""Fixes to Claude native on every platform: turn marks, panel diagnostics."""
 
 from __future__ import annotations
 
@@ -14,12 +14,6 @@ def _turn_mark(original: Callable[..., Any], module: Any) -> Any:
     from omnigent._fork import claude_native_turn_end
 
     return claude_native_turn_end.wrap_paste_and_submit(original, module)
-
-
-def _program_status(original: Callable[..., Any], module: Any) -> Any:
-    from omnigent._fork import claude_native_turn_end
-
-    return claude_native_turn_end.wrap_program_status_poller(original, module)
 
 
 def _wait_for_prompt_ready(original: Callable[..., Any], module: Any) -> Any:
@@ -44,14 +38,5 @@ register(
         _wait_for_prompt_ready,
         "771fa71d41abbdcc",
         "log the screen when a panel keeps covering the input box",
-    )
-)
-register(
-    Patch(
-        "omnigent.harnesses.claude_native.program_status",
-        "ClaudeProgramStatusPoller.__init__",
-        _program_status,
-        "0b8f665167145be0",
-        "read working as done while Claude's status file says only a background shell runs",
     )
 )

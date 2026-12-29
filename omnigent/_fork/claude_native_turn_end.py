@@ -10,11 +10,6 @@ settles after a few seconds without transcript writes. A command that asks the
 model nothing (``/context``, a ``!`` command with its reply switched off) leaves
 the turn as it was. :class:`ClaudeIdleHold` applies this to one terminal's status
 reports.
-
-The opposite also happens: from about Claude Code 2.1.337, the turn that starts a background
-command keeps reporting ``working`` over OSC 7501 until the command ends. Claude's status file
-reads ``shell`` then, its own word for "no turn runs, a shell does", so
-:func:`wrap_program_status_poller` reads that ``working`` as ``done``.
 """
 
 from __future__ import annotations
@@ -28,7 +23,7 @@ import os
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -402,44 +397,6 @@ def _read_again(poller: Any) -> None:
         if source is not None:
             with source._resync_lock:
                 source._resync_requested = True
-
-
-class _ShellAwareReader:
-    """A terminal's OSC reports, reading ``working`` as ``done`` while only a shell runs."""
-
-    def __init__(
-        self, reader: Any, fallback: Any, background_agents: Callable[[], bool] | None
-    ) -> None:
-        self._reader = reader
-        self._fallback = fallback
-        self._background_agents = background_agents
-
-    @property
-    def status(self) -> Any:
-        report = self._reader.status
-        file = self._fallback._last_status
-        if (
-            report is None
-            or report.state != "working"
-            or file is None
-            or file.raw_status != "shell"
-            # A background agent that outlives the turn still reads as waiting.
-            or (self._background_agents is not None and self._background_agents())
-        ):
-            return report
-        # Without the message, so a new turn republishes nothing until the file reads busy.
-        return replace(report, state="done", id=None, kind=None, message=None)
-
-
-def wrap_program_status_poller(original: Callable[..., None], _module: Any) -> Callable[..., None]:
-    """Give ``ClaudeProgramStatusPoller`` a reader that knows a shell from a turn."""
-
-    @functools.wraps(original)
-    def __init__(self: Any, reader: Any, fallback: Any, *args: Any, **kwargs: Any) -> None:
-        original(self, reader, fallback, *args, **kwargs)
-        self._reader = _ShellAwareReader(reader, fallback, self._background_agents_after_turn)
-
-    return __init__
 
 
 class ClaudeIdleHold:
