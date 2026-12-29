@@ -2,8 +2,6 @@
 import type { Host } from "@/hooks/useHosts";
 import { nativeCodingAgentForHarness } from "@/lib/nativeCodingAgents";
 
-export const NOT_SUPPORTED_TEXT = "Not supported on Windows";
-
 /** Whether *host* says that its system can't run *harness* (omnigent/native/windows_harness_gate.py). */
 export function unavailableOnHost(
   harness: string | null | undefined,

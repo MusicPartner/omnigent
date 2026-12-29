@@ -8,7 +8,7 @@ import { isCopilotAccountHarness } from "@/lib/forkCopilotAccount";
 import { isExplained, refusalOf, reportRowFor } from "@/lib/harnessReport";
 import { forkTextName } from "@/lib/forkHarnessNames";
 import { harnessStatus } from "@/lib/harnessFix";
-import { NOT_SUPPORTED_TEXT, notSupportedSentence } from "@/lib/forkUnavailableHarnesses";
+import { notSupportedSentence } from "@/lib/forkUnavailableHarnesses";
 import { nativeCodingAgentForAvailableAgent } from "@/lib/nativeCodingAgents";
 import { harnessAccountKey } from "@/lib/nativeHarnessModes";
 
@@ -70,7 +70,7 @@ export function withHarnessSentence(usual: UsualMessage) {
     harness: string | null | undefined,
   ): ReactNode => {
     const login = reason === "needs-auth" && harness ? signInOf(harness) : null;
-    const sentence = (
+    return (
       <HarnessSentence harness={harness} host={host}>
         {login ? (
           <>
@@ -81,12 +81,6 @@ export function withHarnessSentence(usual: UsualMessage) {
           usual(agentName, host?.name, reason, harness)
         )}
       </HarnessSentence>
-    );
-    if (reason !== "not-supported") return sentence;
-    return (
-      <>
-        {NOT_SUPPORTED_TEXT}. {sentence}
-      </>
     );
   };
 }

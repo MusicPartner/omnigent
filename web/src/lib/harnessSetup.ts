@@ -11,7 +11,7 @@
 import { isAutoHarness, type SetupStepWire } from "@/lib/agentLabels";
 import type { Host } from "@/hooks/useHosts";
 import { isFeatureEnabled, type ServerInfo } from "@/lib/capabilities";
-import { NOT_SUPPORTED_TEXT, unavailableOnHost } from "@/lib/forkUnavailableHarnesses";
+import { unavailableOnHost } from "@/lib/forkUnavailableHarnesses";
 import { canonicalNativeHarness } from "@/lib/nativeHarnessModes";
 
 /** Whether a step is satisfied, still needed, or not locally determinable. */
@@ -140,10 +140,7 @@ export function harnessReadinessOnHost(
   }
 
   if (unavailableOnHost(harness, host)) {
-    return harnessReadinessResult("unavailable", "not-supported", true, {
-      label: NOT_SUPPORTED_TEXT,
-      description: "The selected host runs Windows, which can't run this harness yet.",
-    });
+    return harnessReadinessResult("unavailable", "not-supported", true, null);
   }
   const availability = configured[harness];
   if (availability === true) {

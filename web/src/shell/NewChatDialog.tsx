@@ -5082,6 +5082,8 @@ function NewChatLandingContent({
                       </span>
                     ),
                     checked: id === activeSdk,
+                    disabled:
+                      harnessUnavailableReasonOnHost(id, harnessWarningHost) === "not-supported",
                     onSelect: () =>
                       handleSetPickedHarness(
                         id === selectedAgent.harness ? null : id,

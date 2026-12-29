@@ -15,6 +15,7 @@ import { FALLBACK_SERVER_INFO } from "@/lib/capabilities";
 import { CapabilitiesProvider } from "@/lib/CapabilitiesContext";
 import { refusalOf, reportIdForHarness, type HarnessReportRow } from "@/lib/harnessReport";
 import type { ManagedConnection } from "@/lib/connectionsApi";
+import { writeLastHarness } from "@/lib/harnessPreferences";
 import { authenticatedFetch } from "@/lib/identity";
 import { testAgent } from "@/test/agentFixtures";
 import { harnessReportRow } from "@/test/forkSettingFixtures";
@@ -32,6 +33,7 @@ const HARNESSES = {
 const SPARE = "goose-native";
 const AGENTS = [
   testAgent(SPARE, "goose-native-ui", { display_name: "Goose", harness: SPARE }),
+  testAgent("polly", "polly", { display_name: "Polly", harness: "claude-sdk" }),
   testAgent("pi-native", "pi-native-ui", { display_name: "Pi", harness: "pi-native" }),
   ...Object.entries(HARNESSES).map(([harness, display_name]) =>
     testAgent(harness, `${harness}-ui`, { display_name, harness }),
@@ -118,7 +120,7 @@ vi.mock("@/hooks/useConnections", async (importOriginal) => ({
 vi.mock("@/lib/agentLabels", async (importOriginal) => ({
   ...(await importOriginal<typeof AgentLabelsModule>()),
   useWorkspaceTrustPreAnsweredHarnesses: () => new Set<string>(),
-  useBrainHarnessLabels: () => ({}),
+  useBrainHarnessLabels: () => ({ "claude-sdk": "Claude SDK", pi: "Pi" }),
   useHarnessSetupSteps: () => ({}),
 }));
 
@@ -370,7 +372,7 @@ it.each([
   [
     "not supported on Windows",
     { "unavailable:pi": true, "unavailable:pi-native": true },
-    `Not supported on Windows. On laptop: ${REFUSED}`,
+    `On laptop: ${REFUSED}`,
   ],
 ])("lists a harness that can't start as %s", async (label, extra, tooltip) => {
   reportFor("pi-native", { cannot_start: null });
@@ -400,4 +402,23 @@ it("offers no setup for a picked harness that the host's system can't run", asyn
 
   await waitFor(() => expect(warning()).toHaveTextContent(REFUSED));
   expect(screen.queryByTestId("new-chat-landing-harness-setup")).toBeNull();
+});
+
+it("lets a person leave an agent's SDK that the host's system can't run", () => {
+  setHost({ ...READY, "claude-sdk": true, pi: false, "unavailable:pi": true });
+  writeLastHarness("polly", "pi");
+  open("polly");
+  openPicker();
+  fireEvent.click(screen.getByTestId("new-chat-landing-agent-config-polly"));
+
+  const choice = (sdk: string) => screen.getByTestId(`new-chat-landing-harness-${sdk}`);
+  expect(choice("pi")).toHaveTextContent("not supported on Windows");
+  expect(choice("pi")).toHaveAttribute("aria-checked", "true");
+  expect(choice("claude-sdk")).not.toHaveAttribute("aria-disabled");
+  fireEvent.click(choice("claude-sdk"));
+  expect(choice("claude-sdk")).toHaveAttribute("aria-checked", "true");
+
+  expect(choice("pi")).toHaveAttribute("aria-disabled", "true");
+  fireEvent.click(choice("pi"));
+  expect(choice("pi")).toHaveAttribute("aria-checked", "false");
 });

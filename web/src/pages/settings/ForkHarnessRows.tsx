@@ -24,7 +24,6 @@ import {
   isCopilotAccountHarness,
   type SignInStatus,
 } from "@/lib/forkCopilotAccount";
-import { NOT_SUPPORTED_TEXT } from "@/lib/forkUnavailableHarnesses";
 import { HarnessSentence, sentenceText, useHarnessRefusal } from "@/shell/ForkHarnessNotice";
 
 // The Harnesses page takes it from here with the rest of its rows.
@@ -64,7 +63,7 @@ export function forkStatusText(
     return (
       <span className="flex w-fit items-center gap-1 text-xs text-amber-600 dark:text-amber-500">
         <TriangleAlertIcon className="size-3.5" aria-hidden />
-        {NOT_SUPPORTED_TEXT}
+        Not supported on Windows
       </span>
     );
   }
