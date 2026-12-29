@@ -65,7 +65,12 @@ def permission_event(
         arguments=arguments,
         cwd=None,
         source="permission_request",
-        permission_mode=executor._config.permission_mode,
+        # An agent's adapter may settle one request itself, as Kimi's does for its own reads.
+        permission_mode=(
+            "bypassPermissions"
+            if executor._bypass_permissions
+            else executor._config.permission_mode
+        ),
     )
 
 
