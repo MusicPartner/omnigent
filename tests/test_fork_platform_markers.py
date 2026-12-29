@@ -126,6 +126,7 @@ def test_a_test_may_end_while_its_host_still_imports_the_pr_panel(tmp_path: Path
         | registry._CODEX_SESSION_HOME_TESTS
         | registry._CODEX_SYMLINK_TESTS
         | registry._DATABRICKS_SDK_TESTS
+        | registry._FULL_HISTORY_TESTS
         | registry._OFFLINE_PREWARM_TESTS
     ),
 )
@@ -362,6 +363,14 @@ def test_short_tmp_parent_replacement_is_created_and_removed() -> None:
     with pytest.raises(StopIteration):
         next(fixture)
     assert not parent.exists()
+
+
+@pytest.mark.parametrize("target", sorted(registry._TOLD_ABOUT_THE_FORK))
+def test_every_test_told_about_the_fork_still_has_what_is_adapted(target: str) -> None:
+    path, _, name = target.partition("::")
+    assert not name or name in _defined_names(REPO_ROOT / path), f"test is gone: {target}"
+    source = (REPO_ROOT / path).read_text(encoding="utf-8")
+    assert registry._TOLD_ABOUT_THE_FORK[target][1] in source
 
 
 @pytest.mark.parametrize("target", sorted(registry._OLD_CLAUDE_STAND_INS))

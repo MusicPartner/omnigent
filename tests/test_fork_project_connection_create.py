@@ -180,16 +180,27 @@ async def test_scheduled_run_without_a_required_project_fails_the_fire() -> None
     assert raised.value.error_code == "project_connection_refused"
 
 
-async def test_scheduled_run_fails_when_the_feature_cannot_be_read() -> None:
+@pytest.mark.parametrize(
+    ("project_id", "project_required", "starts"),
+    [("p", False, False), (None, True, False), (None, False, True)],
+    ids=["project", "project-required", "nothing-can-enforce"],
+)
+async def test_scheduled_run_fails_when_it_cannot_be_told_whether_it_needs_a_connection(
+    project_id: str | None, project_required: bool, starts: bool
+) -> None:
     """The run would otherwise start without the connection its project may enforce."""
     launch_options = project_connection_create.wrap_scheduled_launch_options(
         _no_permission_mode, fire
     )
     task = SimpleNamespace(
-        id="t", agent_id="ag", user_id="owner", project_id="p", permission_mode=None
+        id="t", agent_id="ag", user_id="owner", project_id=project_id, permission_mode=None
     )
-    deps = _fire_deps("project_connections")
+    deps = _fire_deps("project_connections", project_required=project_required)
     deps.app_state.feature_flags = SimpleNamespace(enabled=lambda _feature: 1 / 0)
+    if starts:
+        options = await launch_options(deps, task, **_fire_agent())
+        assert options == (None, {"omnigent.permission": "kept"})
+        return
     with pytest.raises(fire._CannotLaunchScheduledFire, match="Run the task again") as raised:
         await launch_options(deps, task, **_fire_agent())
     assert raised.value.error_code == "project_connection_refused"

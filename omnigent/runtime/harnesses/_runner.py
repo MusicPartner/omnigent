@@ -485,7 +485,7 @@ def main(argv: list[str] | None = None) -> None:
 
     arm_gc_freeze_after_first_turn()
     server = _HardExitServer(config)
-    install_ctrl_break_handler(server.handle_exit)
+    install_ctrl_break_handler(server)
     server.run()
 
 

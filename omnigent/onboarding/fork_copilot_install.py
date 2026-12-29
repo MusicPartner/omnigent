@@ -86,8 +86,8 @@ def cache_copilot_runtime() -> None:
 def copilot_sdk_install_spec() -> HarnessInstallSpec:
     """Return the install spec for the Copilot SDK extra.
 
-    :returns: A spec whose ``install_command`` is the extra install argv. The
-        ``binary`` is a distribution name, not a PATH command, so presence comes
+    :returns: A spec without a command: :func:`install_copilot_sdk_for_host` installs it.
+        The ``binary`` is a distribution name, not a PATH command, so presence comes
         from :func:`copilot_sdk_is_installed`.
     """
     return HarnessInstallSpec(
@@ -95,7 +95,6 @@ def copilot_sdk_install_spec() -> HarnessInstallSpec:
         # A distribution name; the spec's binary is never resolved on PATH.
         COPILOT_SDK_DISTRIBUTION,
         package=None,
-        install_command=tuple(copilot_install_command()),
     )
 
 

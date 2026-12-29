@@ -78,8 +78,6 @@ def make_read_impl(module: ModuleType) -> Callable[..., Any]:
             return {"error": "limit must be >= 1"}
         if max_bytes is not None and max_bytes < 1:
             return {"error": "max_bytes must be >= 1"}
-        if not IS_WINDOWS:
-            return read(path, offset, limit, max_bytes)
         try:
             fd = open_resolved(path, GENERIC_READ)
         except LinkComponentError as exc:
@@ -89,7 +87,7 @@ def make_read_impl(module: ModuleType) -> Callable[..., Any]:
         finally:
             os.close(fd)
 
-    def read(path: Path | _HeldRead, offset: int, limit: Any, max_bytes: int | None) -> Any:
+    def read(path: _HeldRead, offset: int, limit: Any, max_bytes: int | None) -> Any:
         if module._is_binary_file(path):
             return module._read_binary_impl(path, max_bytes)
 
@@ -136,14 +134,8 @@ def make_write_impl(module: ModuleType) -> Callable[..., Any]:
     del module
 
     def _write_impl(path: Path, content: str) -> Any:
-        if not IS_WINDOWS:
-            path.parent.mkdir(parents=True, exist_ok=True)
         try:
-            source = (
-                os.fdopen(open_resolved(path, GENERIC_READ), "rb")
-                if IS_WINDOWS
-                else path.open("rb")
-            )
+            source = os.fdopen(open_resolved(path, GENERIC_READ), "rb")
         except LinkComponentError as exc:
             return {"error": str(exc)}
         except FileNotFoundError:
@@ -157,16 +149,13 @@ def make_write_impl(module: ModuleType) -> Callable[..., Any]:
             data = encode_text(content, style) if style is not None else encode_new_text(content)
         except ValueError as exc:
             return {"error": str(exc)}
-        if IS_WINDOWS:
-            try:
-                fd = open_resolved(path, write=True)
-            except LinkComponentError as exc:
-                return {"error": str(exc)}
-            with os.fdopen(fd, "wb") as target:
-                target.truncate(0)
-                target.write(data)
-        else:
-            path.write_bytes(data)
+        try:
+            fd = open_resolved(path, write=True)
+        except LinkComponentError as exc:
+            return {"error": str(exc)}
+        with os.fdopen(fd, "wb") as target:
+            target.truncate(0)
+            target.write(data)
         return {"path": str(path), "bytes_written": len(data), "created": not existed}
 
     return _write_impl
@@ -176,8 +165,6 @@ def make_edit_impl(module: ModuleType) -> Callable[..., Any]:
     """Return ``_edit_impl`` that edits text without changing the file's encoding."""
 
     def _edit_impl(path: Path, old_text: Any, new_text: Any, edits: Any) -> Any:
-        if not IS_WINDOWS:
-            return edit(path, old_text, new_text, edits)
         try:
             fd = open_resolved(path, GENERIC_READ | GENERIC_WRITE)
         except LinkComponentError as exc:
@@ -185,10 +172,8 @@ def make_edit_impl(module: ModuleType) -> Callable[..., Any]:
         with os.fdopen(fd, "r+b") as target:
             return edit(path, old_text, new_text, edits, target)
 
-    def edit(
-        path: Path, old_text: Any, new_text: Any, edits: Any, target: BinaryIO | None = None
-    ) -> Any:
-        decoded = decode_text(path.read_bytes() if target is None else target.read())
+    def edit(path: Path, old_text: Any, new_text: Any, edits: Any, target: BinaryIO) -> Any:
+        decoded = decode_text(target.read())
         if decoded is None:
             return {"error": f"Cannot edit '{path}': it is not a text file"}
         try:
@@ -218,12 +203,9 @@ def make_edit_impl(module: ModuleType) -> Callable[..., Any]:
             data = encode_text(updated, decoded)
         except ValueError as exc:
             return {"error": str(exc)}
-        if target is None:
-            path.write_bytes(data)
-        else:
-            target.seek(0)
-            target.write(data)
-            target.truncate()
+        target.seek(0)
+        target.write(data)
+        target.truncate()
         return {"path": str(path), "replacements": len(replacements), "bytes_written": len(data)}
 
     return _edit_impl
@@ -298,6 +280,7 @@ def wrap_run_isolated(original: Callable[..., Any]) -> Callable[..., Any]:
     """
     decoding = _wrap_decoding(original)
 
+    @functools.wraps(original)
     def run_isolated(*args: Any, **kwargs: Any) -> Any:
         if args:
             args = (cmd_command_line(args[0]), *args[1:])
@@ -325,6 +308,7 @@ def cmd_command_line(argv: Any) -> Any:
 
 
 def _wrap_decoding(original: Callable[..., Any]) -> Callable[..., Any]:
+    @functools.wraps(original)
     def run_isolated(*args: Any, **kwargs: Any) -> Any:
         if not kwargs.get("text") or any(
             kwargs.get(name) for name in ("encoding", "errors", "universal_newlines")

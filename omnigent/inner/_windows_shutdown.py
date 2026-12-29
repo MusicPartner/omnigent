@@ -13,8 +13,10 @@ import signal
 import weakref
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
-from types import FrameType
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from uvicorn import Server
 
 # Only exists on Windows; None elsewhere so this module still imports on POSIX.
 CTRL_BREAK_EVENT = getattr(signal, "CTRL_BREAK_EVENT", None)
@@ -70,10 +72,10 @@ def send_ctrl_break(pid: int) -> bool:
     return True
 
 
-def install_ctrl_break_handler(handler: Callable[[int, FrameType | None], object]) -> None:
-    """Route Windows SIGBREAK (CTRL_BREAK_EVENT) to the same handler as SIGTERM.
+def install_ctrl_break_handler(server: Server) -> None:
+    """Route Windows SIGBREAK (CTRL_BREAK_EVENT) to the *server*'s handler of SIGTERM.
 
     No-op off Windows, where ``SIGBREAK`` does not exist.
     """
     if SIGBREAK is not None:
-        signal.signal(SIGBREAK, handler)
+        signal.signal(SIGBREAK, server.handle_exit)
