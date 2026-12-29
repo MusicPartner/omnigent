@@ -1010,6 +1010,7 @@ function DiskNotice({ host }: { host: Host }) {
               {(v.total_bytes / 1024 ** 3).toFixed(0)} GiB on {v.path}
             </div>
           ))}
+        <p>Free space to keep git writes and sessions working.</p>
       </AlertDescription>
     </Alert>
   );

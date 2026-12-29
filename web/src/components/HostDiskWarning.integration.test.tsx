@@ -131,7 +131,7 @@ it("shows one notice outside the Machine box, with a line for each full volume",
   const settings = within(screen.getByRole("region", { name: "Machine settings" }));
   const notice = await settings.findByRole("status");
   expect(notice).toHaveTextContent(
-    "Disk almost full1.0 GiB free of 100 GiB on /work5.0 GiB free of 100 GiB on /data",
+    /^Disk almost full1.0 GiB free of 100 GiB on \/work5.0 GiB free of 100 GiB on \/dataFree space to keep git writes and sessions working.$/,
   );
   expect(settings.getByText("Example machine")).not.toContainElement(notice);
   client.clear();
