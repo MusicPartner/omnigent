@@ -156,7 +156,8 @@ def test_a_missing_keyring_falls_through_to_the_existing_sources(
 def test_a_failing_backend_falls_through_and_the_value_stays_out_of_logs(
     store: FakeKeyring, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    caplog.set_level(logging.DEBUG)
+    # A server that an earlier test started leaves this logger at INFO.
+    caplog.set_level(logging.DEBUG, logger="omnigent")
     monkeypatch.setenv("AZURE_DEVOPS_EXT_PAT", "env")
     store.error = KeyringError("backend said stored-secret-value")
     assert provider._token(SERVICES_REPO) == AzureToken("env", "pat")

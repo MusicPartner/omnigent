@@ -589,7 +589,8 @@ def test_a_credential_store_error_keeps_every_other_sign_in(
 
     monkeypatch.setattr(secrets, "load_secret", failing)
     _copilot_setting(tmp_path, github_token_ref="keychain:copilot")
-    caplog.set_level("DEBUG")
+    # A server that an earlier test started leaves this logger at INFO.
+    caplog.set_level("DEBUG", logger="omnigent")
 
     providers = probe.copilot_account(
         environ={}, home=tmp_path, list_targets=_two_logins, without_terminal=True

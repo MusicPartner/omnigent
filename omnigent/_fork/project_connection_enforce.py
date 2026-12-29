@@ -242,7 +242,9 @@ async def refused_automation(
         may leave out what a person would review.
     """
     args = _automation_arguments(tool_name, arguments, guarded)
-    if args is None or not await server_may_have_connections(server_client):
+    if args is None or _gives_no_work(args, {}):
+        return None
+    if not await server_may_have_connections(server_client):
         return None
     try:
         try:
@@ -256,7 +258,7 @@ async def refused_automation(
                 task = await _read(server_client, "scheduled-tasks", task_id)
         except _NotFound:
             return None
-        if task and _only_pauses_or_renames(args, task):
+        if task and _gives_no_work(args, task):
             return None
         harness = await _agent_harness(server_client, args.get("agent_id") or task.get("agent_id"))
         # An agent whose connection cannot be told here needs all of them.
@@ -282,9 +284,12 @@ async def refused_automation(
     return None
 
 
-def _only_pauses_or_renames(args: Mapping[str, Any], task: Mapping[str, Any]) -> bool:
-    """Whether an update gives *task* no work; a reviewed one repeats its prompt and mode."""
-    repeated = args.keys() - {"scheduled_task_id", "name", "state"}
+def _gives_no_work(args: Mapping[str, Any], task: Mapping[str, Any]) -> bool:
+    """Whether an update only pauses or renames *task*, or sets its reasoning effort.
+
+    A reviewed one repeats the task's prompt and mode.
+    """
+    repeated = args.keys() - {"scheduled_task_id", "name", "state", "reasoning_effort"}
     return (
         args.get("state", "paused") == "paused"
         and repeated <= {"prompt", "permission_mode"}

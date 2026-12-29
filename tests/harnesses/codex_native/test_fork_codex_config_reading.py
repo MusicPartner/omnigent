@@ -165,6 +165,7 @@ def test_a_minimal_copy_keeps_letters_without_utf8_mode(person: Path, tmp_path: 
         "Path(sys.argv[1]), Path(sys.argv[2]), minimal_config=True)"
     )
     private = tmp_path / "private"
+    private.mkdir()
 
     subprocess.run(
         [sys.executable, "-X", "utf8=0", "-c", copy_it, str(private), str(person)],
