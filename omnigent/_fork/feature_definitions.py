@@ -67,10 +67,4 @@ def fork_feature_definitions() -> tuple[FeatureDefinition, ...]:
             # The web reads it from app.py's fork flag list; upstream pins the frontend dict.
             frontend_visible=False,
         ),
-        FeatureDefinition(
-            feature=Feature.UNATTENDED_SESSIONS,
-            description="Offer GitHub Copilot modes and reject policy ASK in automatic review",
-            owner="server",
-            review_by_release="0.33.0",
-        ),
     )

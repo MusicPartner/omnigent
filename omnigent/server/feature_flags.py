@@ -51,7 +51,6 @@ class Feature(StrEnum):
     RUNNER_POOL = "runner_pool"
     AZURE_DEVOPS_SERVER = "azure_devops_server"
     OUTBOUND_PRIVACY = "outbound_privacy"
-    UNATTENDED_SESSIONS = "unattended_sessions"
     HARNESS_INSTALL = "harness_install"
     MCP_DISABLED_SERVERS = "mcp_disabled_servers"
     MCP_DISABLED_SERVERS_CLAUDE = "mcp_disabled_servers_claude"

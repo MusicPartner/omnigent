@@ -24,7 +24,6 @@ if TYPE_CHECKING:
     from omnigent.entities import Conversation
     from omnigent.policies.types import PolicyResult
     from omnigent.runtime.harnesses._executor_adapter import ExecutorAdapter
-    from omnigent.server.feature_flags import FeatureFlags
 
 logger = logging.getLogger(__name__)
 
@@ -158,7 +157,6 @@ class PolicyAsk:
     """An ASK verdict awaiting its card, as the server's ASK gates see it."""
 
     session: Conversation
-    flags: FeatureFlags
     tool: str
     phase: str
     reason: str | None
@@ -185,7 +183,7 @@ class AskDispositionProvider(Protocol):
     id: str
 
     def disposition(self, ask: PolicyAsk) -> AskDisposition | None:
-        """Reject the ASK, or ``None`` to leave it to the next provider; reads its own flag."""
+        """Reject the ASK, or ``None`` to leave it to the next provider."""
         ...
 
 
@@ -244,7 +242,6 @@ def apply_dialects(event: ToolCallEvent, call: PolicyToolCall) -> PolicyToolCall
 
 
 def ask_disposition(
-    flags: FeatureFlags,
     session: Conversation,
     tool: str | None,
     result: PolicyResult,
@@ -256,7 +253,7 @@ def ask_disposition(
     An ask without a *tool*, such as one about a model request, goes by its phase.
     """
     name = tool or phase
-    ask = PolicyAsk(session, flags, name, phase, result.reason, elicitation_id)
+    ask = PolicyAsk(session, name, phase, result.reason, elicitation_id)
     return next((d for p in _ask_dispositions.items() if (d := p.disposition(ask))), None)
 
 

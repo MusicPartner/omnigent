@@ -23,6 +23,8 @@ async def test_info_reports_the_fork_web_flags_off_by_default(client: httpx.Asyn
     features = resp.json()["features"]
     for feature in _FORK_WEB_FEATURES:
         assert features[feature.value] is False
+    # Always on: a client of an earlier build still asks.
+    assert features["unattended_sessions"] is True
 
 
 @pytest.mark.asyncio

@@ -380,7 +380,7 @@ register(
         "omnigent.server.routes._sessions.orchestration",
         "_handle_mcp_tools_call",
         _remember_marked_request,
-        "a6d58890739c2ca4",
+        "50101796fee40bca",
         "hand the runner's mark to the policy evaluation of the call",
     )
 )

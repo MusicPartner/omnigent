@@ -20,7 +20,7 @@ def test_assisted_policy_feedback(tmp_path: Path, harness: str) -> None:
         "executor": {"type": "omnigent", "config": {"harness": harness}},
     }
     with (
-        isolated_local_server(tmp_path, env={"OMNIGENT_FEATURES": "unattended_sessions"}) as url,
+        isolated_local_server(tmp_path) as url,
         httpx.Client(base_url=url, trust_env=False, timeout=30) as client,
     ):
         bundle = bundle_files({"config.yaml": yaml.safe_dump(spec).encode()})

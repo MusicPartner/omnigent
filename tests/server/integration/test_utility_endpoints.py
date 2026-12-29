@@ -92,10 +92,6 @@ async def test_info_returns_expected_fields(client: httpx.AsyncClient) -> None:
         "usage_page": False,
         # Fork release flags; off by default.
         "project_connections": False,
-        "acp_policy_all_tools": False,
-        "azure_devops_server": False,
-        "central_settings": True,
-        "outbound_privacy": False,
         "harness_install": False,
         "canvas": False,
         "import_review": False,

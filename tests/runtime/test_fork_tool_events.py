@@ -114,7 +114,7 @@ def test_the_first_disposition_that_rejects_wins() -> None:
     tool_events.register_ask_disposition(Provider("leaves", None))
     tool_events.register_ask_disposition(Provider("first", AskDisposition("no")))
     tool_events.register_ask_disposition(Provider("second", AskDisposition("never")))
-    assert ask_disposition(None, None, "tool", result, "tool_call") == AskDisposition("no")  # type: ignore[arg-type]
+    assert ask_disposition(None, "tool", result, "tool_call") == AskDisposition("no")  # type: ignore[arg-type]
 
 
 def test_an_ask_without_a_tool_goes_by_its_phase() -> None:
@@ -126,13 +126,13 @@ def test_an_ask_without_a_tool_goes_by_its_phase() -> None:
 
     result = SimpleNamespace(reason="r")
     tool_events.register_ask_disposition(Provider())
-    settled = ask_disposition(None, None, None, result, "llm_request")  # type: ignore[arg-type]
+    settled = ask_disposition(None, None, result, "llm_request")  # type: ignore[arg-type]
     assert settled == AskDisposition("llm_request")
 
 
 def test_an_ask_without_a_disposition_shows_its_card() -> None:
     result = SimpleNamespace(reason="r")
-    assert ask_disposition(None, None, "tool", result, "tool_call") is None  # type: ignore[arg-type]
+    assert ask_disposition(None, "tool", result, "tool_call") is None  # type: ignore[arg-type]
 
 
 def test_a_disposition_body_is_the_native_deny_envelope() -> None:

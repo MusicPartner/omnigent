@@ -32,7 +32,6 @@ _WEB_FEATURES = (
     Feature.ACP_POLICY_ALL_TOOLS,
     Feature.AZURE_DEVOPS_SERVER,
     Feature.OUTBOUND_PRIVACY,
-    Feature.UNATTENDED_SESSIONS,
 )
 
 
@@ -127,6 +126,8 @@ class ForkServer:
         """
         for feature in _WEB_FEATURES:
             features[feature.value] = flags.enabled(feature)
+        # Always on; a web client of an earlier build shows the modes only when told so.
+        features["unattended_sessions"] = True
         for part in _ordered_parts():
             if part.add_frontend_features is not None:
                 part.add_frontend_features(self, features)

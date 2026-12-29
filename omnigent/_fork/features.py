@@ -397,7 +397,6 @@ FEATURES: tuple[ForkFeature, ...] = (
         id="unattended",
         title="Unattended sessions",
         upstream_pr=True,
-        flags=("unattended_sessions",),
         paths=("omnigent/_fork/unattended.py",),
         depends=("policy_parity", "copilot"),
     ),
