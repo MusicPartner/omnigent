@@ -1,15 +1,13 @@
 // Settings → Harnesses for the two Copilot harnesses: their MCP servers, Skills and Plugins tabs
 // come from the host inventory, read-only. The host, its inventory and the composer are stubbed.
 
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
-import { MemoryRouter } from "react-router-dom";
-import { TooltipProvider } from "@/components/ui/tooltip";
+import { cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { useQuery } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { HarnessInventory } from "@/hooks/useHarnessInventory";
 import type { HarnessStartup, Host } from "@/hooks/useHosts";
-import { SettingsHarnessesSection } from "./SettingsHarnessesSection";
+import { renderAt } from "@/test/forkHarnessPage";
 
 const mcpToolsProbe = vi.hoisted(() => vi.fn());
 vi.mock("@/hooks/useMcpServerTools", () => ({
@@ -108,19 +106,6 @@ afterEach(() => {
   mcpToolsProbe.mockReset();
 });
 
-function renderAt(path: string) {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
-    <QueryClientProvider client={queryClient}>
-      <TooltipProvider>
-        <MemoryRouter initialEntries={[path]}>
-          <SettingsHarnessesSection />
-        </MemoryRouter>
-      </TooltipProvider>
-    </QueryClientProvider>,
-  );
-}
-
 // Radix Tabs activate on focus; jsdom's synthetic click doesn't move focus.
 function selectTab(name: string) {
   const tab = screen.getByRole("tab", { name });
@@ -197,6 +182,16 @@ it.each([
     expect(screen.getByTestId("harness-card-acp:copilot-cli")).toHaveTextContent(name),
   );
   vi.unstubAllGlobals();
+});
+
+it("claims nothing about Copilot plugins when no row names one", () => {
+  hosts = [SDK_ONLY];
+  inventory = { ...COPILOT_INVENTORY, context: { ...COPILOT_INVENTORY.context, plugins: [] } };
+  renderAt("/settings/harnesses/copilot");
+
+  expect(screen.getByRole("tab", { name: "Skills · 1" })).toBeTruthy();
+  expect(screen.queryByRole("tab", { name: /Plugins/ })).toBeNull();
+  expect(screen.queryByText(/No plugins found/)).toBeNull();
 });
 
 describe("Copilot SDK page", () => {
@@ -288,7 +283,5 @@ describe("Copilot CLI page", () => {
     renderAt("/settings/harnesses/acp:copilot-cli");
 
     expect(screen.getAllByText("Couldn't load MCP servers from my-laptop.")).toHaveLength(1);
-    // A list that did not load has no count.
-    expect(screen.getByRole("tab", { name: "MCP servers" })).toBeTruthy();
   });
 });

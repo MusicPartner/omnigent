@@ -1,3 +1,4 @@
+import { isAbsoluteHostLocation } from "@/lib/windowsPathLinks";
 import { useCallback, useMemo } from "react";
 import {
   findAgentTerminal,
@@ -11,7 +12,6 @@ import {
   useWorkspaceEnvironment,
 } from "@/hooks/useWorkspaceChangedFiles";
 import { isEditorLevel } from "@/lib/permissionsApi";
-import { isAbsoluteHostLocation } from "@/lib/windowsPathLinks";
 
 const NO_CHANGED_FILES: readonly WorkspaceChangedFile[] = [];
 

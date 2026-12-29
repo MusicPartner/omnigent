@@ -22,9 +22,11 @@ from omnigent.server.feature_flags import resolve_feature_flags
 from omnigent.stores.agent_store.sqlalchemy_store import SqlAlchemyAgentStore
 from omnigent.stores.artifact_store.local import LocalArtifactStore
 from omnigent.stores.conversation_store.sqlalchemy_store import SqlAlchemyConversationStore
-from omnigent.stores.credential_store.local_cipher import LocalSecretCipher
+from omnigent.stores.credential_store.local_cipher import (
+    CREDENTIAL_LOCAL_KEY_ENV_VAR,
+    generate_local_key,
+)
 from omnigent.stores.credential_store.secret_cipher import KmsSecretCipher
-from omnigent.stores.credential_store.sqlalchemy_store import CredentialStore
 from omnigent.stores.file_store.sqlalchemy_store import SqlAlchemyFileStore
 from omnigent.stores.host_store import HostStore
 from omnigent.stores.permission_store.sqlalchemy_store import SqlAlchemyPermissionStore
@@ -49,7 +51,7 @@ async def app_and_service(
     permissions.ensure_user("root", is_admin=True)
     permissions.ensure_user("alice")
     permissions.ensure_user("bob")
-    service = ManagedConnections(CredentialStore(db_uri, LocalSecretCipher(b"k" * 32)))
+    monkeypatch.setenv(CREDENTIAL_LOCAL_KEY_ENV_VAR, generate_local_key())
     app = create_app(
         agent_store=SqlAlchemyAgentStore(db_uri),
         file_store=SqlAlchemyFileStore(db_uri),
@@ -59,15 +61,15 @@ async def app_and_service(
         project_store=SqlAlchemyProjectStore(db_uri),
         permission_store=permissions,
         auth_provider=_HeaderAuth(),
-        managed_connections=service,
         feature_flags=resolve_feature_flags({"OMNIGENT_FEATURES": "project_connections"}),
     )
-    yield app, service
+    yield app, app.state.managed_connections_store
 
 
 async def test_routes_are_absent_while_the_release_flag_is_off(
-    runtime_init: None, db_uri: str, tmp_path: Path
+    runtime_init: None, db_uri: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setenv(CREDENTIAL_LOCAL_KEY_ENV_VAR, generate_local_key())
     artifact_store = LocalArtifactStore(str(tmp_path / "artifacts"))
     app = create_app(
         agent_store=SqlAlchemyAgentStore(db_uri),
@@ -76,9 +78,6 @@ async def test_routes_are_absent_while_the_release_flag_is_off(
         artifact_store=artifact_store,
         agent_cache=AgentCache(artifact_store=artifact_store, cache_dir=tmp_path / "cache"),
         project_store=SqlAlchemyProjectStore(db_uri),
-        managed_connections=ManagedConnections(
-            CredentialStore(db_uri, LocalSecretCipher(b"k" * 32))
-        ),
         feature_flags=resolve_feature_flags({}),
     )
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:

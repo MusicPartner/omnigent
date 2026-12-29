@@ -32,7 +32,6 @@ from fastapi.responses import Response
 from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
-from omnigent._fork import unattended
 from omnigent.chrome_browser_desktop_binding import SERVER_OWNED_LABEL_PREFIX
 from omnigent.cli_invocation import cli_invocation
 from omnigent.db.db_models import current_workspace_id
@@ -592,6 +591,7 @@ if TYPE_CHECKING:
     from omnigent.factory.session_ids import SessionIdCodec
     from omnigent.server.host_session_recovery import HostSessionRecoverer
     from omnigent.session_recovery import SessionRecovery
+from omnigent._fork import unattended  # apart from upstream's imports, which often change
 
 
 def _harness_elicitation_request_fingerprint(params: ElicitationRequestParams) -> str:
@@ -15911,7 +15911,6 @@ async def _create_session_from_existing_agent(
     # Server-set after the reserved-label check: the HTTP resolution's and a role's launch window.
     initial_labels.update(project_resolution.launch_labels)
     initial_labels.update(getattr(request.state, "role_launch_labels", None) or {})
-    initial_labels.update(review_labels)
     if role_session is not None and role_session.started_by is not None:
         from omnigent.stores.conversation_store import FACTORY_STARTED_BY_LABEL_KEY
 
@@ -15981,6 +15980,7 @@ async def _create_session_from_existing_agent(
     initial_labels.update(creator_permission_labels)
     initial_labels.update(inherited_mcp_labels)
     initial_labels.update(project_connection_labels)
+    initial_labels.update(review_labels)
     if created_worktree_path is not None:
         from omnigent.server.routes._host_worktree import (
             WORKTREE_ROOT_LABEL_KEY,

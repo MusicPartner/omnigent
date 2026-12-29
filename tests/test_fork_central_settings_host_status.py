@@ -24,7 +24,7 @@ from omnigent._fork.central_settings.host_status import (
 )
 
 _HOST_DELIVERED = registry.setting_named("azure_devops_server")
-_LOCAL_ONLY = registry.setting_named("credentials_fail_closed")
+_LOCAL_ONLY = registry.setting_named("acp_policy_all_tools")
 _LATER = registry.setting_named("claude_client_label")
 assert _HOST_DELIVERED is not None and _HOST_DELIVERED.host_delivered
 assert _LOCAL_ONLY is not None and not _LOCAL_ONLY.host_delivered

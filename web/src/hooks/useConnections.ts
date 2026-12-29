@@ -2,7 +2,12 @@
 // release flag). The flag hook gates every surface; the rest are plain react-query hooks.
 
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { withoutConnections } from "@/components/connections/useProjectSettingsConnections";
 import { useServerInfo } from "@/lib/CapabilitiesContext";
+import {
+  readProjectLaunchDefaults,
+  writeProjectLaunchDefaults,
+} from "@/lib/projectLaunchPreferences";
 import { isFeatureEnabled, isSingleUserMode } from "@/lib/capabilities";
 import {
   type ConnectionFamily,
@@ -96,7 +101,15 @@ export function useTestModel() {
 function useSeedProject() {
   const queryClient = useQueryClient();
   return (project: Project) => {
-    queryClient.setQueryData<ProjectConfig>(["project-config", project.id], project.config ?? {});
+    const key = ["project-config", project.id];
+    const before = queryClient.getQueryData<ProjectConfig>(key);
+    const after = project.config ?? {};
+    // New Chat forgets the last start once the settings change; a connection is not one.
+    if (before && withoutConnections(before) === withoutConnections(after)) {
+      const launch = readProjectLaunchDefaults(project.id, before);
+      if (launch) writeProjectLaunchDefaults(project.id, launch, after);
+    }
+    queryClient.setQueryData<ProjectConfig>(key, after);
   };
 }
 

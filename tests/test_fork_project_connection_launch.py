@@ -80,5 +80,5 @@ def test_the_server_seam_records_the_feature_state(server_state: None) -> None:
         app = FastAPI()
         app.state.mcp_registry_auth = app.state.host_store = None
         app.state.host_registry = SimpleNamespace()
-        fork_server.install(app, None, SimpleNamespace(), None)  # type: ignore[arg-type]
+        fork_server.install(app, None, SimpleNamespace(storage_location=""))  # type: ignore[arg-type]
         assert project_connection_launch.server_enabled() is expected

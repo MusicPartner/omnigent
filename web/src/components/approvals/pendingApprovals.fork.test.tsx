@@ -1,4 +1,4 @@
-// Fork cases for the pending-approvals list when a session is deleted after the list call.
+// Fork cases for the pending-approvals list: a changed question count and a deleted session.
 
 import { renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -71,5 +71,19 @@ describe("usePendingApprovalItems — a session deleted after the list call", ()
       ),
     });
     await waitFor(() => expect(result.current.snapshotQueries[0]?.isError).toBe(true));
+  });
+});
+
+describe("usePendingApprovalItems — a changed number of questions", () => {
+  it("reads the session again, with nothing else about the row changed", async () => {
+    vi.mocked(sessionsApi.getSession).mockResolvedValue({ pendingElicitations: [] } as never);
+    const row = conversation("sess_1");
+    const { rerender } = renderHook(({ rows }) => usePendingApprovalItems(rows), {
+      wrapper,
+      initialProps: { rows: [row] },
+    });
+    await waitFor(() => expect(sessionsApi.getSession).toHaveBeenCalledTimes(1));
+    rerender({ rows: [{ ...row, pending_elicitations_count: 2 }] });
+    await waitFor(() => expect(sessionsApi.getSession).toHaveBeenCalledTimes(2));
   });
 });

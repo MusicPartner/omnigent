@@ -3,8 +3,13 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
+import {
+  readProjectLaunchDefaults,
+  writeProjectLaunchDefaults,
+} from "@/lib/projectLaunchPreferences";
 import { getProject, updateProjectConfig } from "@/lib/projectsApi";
 import { testAgent } from "@/test/agentFixtures";
+import { toast } from "sonner";
 import { ProjectSettingsDialog } from "./ProjectSettingsDialog";
 
 vi.mock("@/lib/projectsApi", () => ({
@@ -105,6 +110,8 @@ async function expectModelOptions(listed: string, unlisted: string[]) {
 }
 
 beforeEach(() => {
+  vi.clearAllMocks();
+  window.localStorage.clear();
   order.length = 0;
   catalog.agents.data = [];
   catalog.hosts.data = [];
@@ -147,7 +154,7 @@ describe("ProjectSettingsDialog connections", () => {
     expect(screen.queryByText(/Quick/)).toBeNull();
   });
 
-  it("has one Save that writes the config, then the edited connection, then closes", async () => {
+  const claudeTeam = () => {
     api.listManagedConnections.mockResolvedValue([
       {
         id: "team",
@@ -158,21 +165,203 @@ describe("ProjectSettingsDialog connections", () => {
         models: [],
       },
     ]);
-    const onOpenChange = renderDialog();
-    await waitFor(() => expect(screen.getByTestId("project-settings-save")).not.toBeDisabled());
-    expect(screen.queryByRole("button", { name: /^Save (Claude|Codex)$/ })).toBeNull();
+    const bound = {
+      base_branch: "old",
+      connections: { claude: { source: "managed", connection_id: "team" } },
+    };
+    vi.mocked(getProject).mockResolvedValue({
+      id: "p_1",
+      name: "Work",
+      config: { base_branch: "old", use_worktree: true },
+    });
+    api.setProjectConnection.mockImplementation(async () => {
+      order.push("connection");
+      return { id: "p_1", name: "Work", config: { ...bound, use_worktree: true } };
+    });
+  };
 
+  const pickClaudeConnection = async () => {
     const claude = await screen.findByTestId("project-connection-claude");
     fireEvent.click(claude.querySelector("[role=combobox]") as HTMLElement);
     fireEvent.click(await screen.findByRole("option", { name: "Model connection" }));
     fireEvent.click(screen.getByRole("combobox", { name: "Claude model connection" }));
     fireEvent.click(await screen.findByRole("option", { name: /Team/ }));
+  };
+
+  const saveConnections = () =>
+    fireEvent.click(screen.getByRole("button", { name: "Save connections" }));
+  const saveDialog = () => fireEvent.click(screen.getByTestId("project-settings-save"));
+  const sentConfig = () => vi.mocked(updateProjectConfig).mock.calls[0][1];
+
+  it("keeps a connection saved first out of the dialog's Save, and the edits in it", async () => {
+    claudeTeam();
+    const onOpenChange = renderDialog();
+    const branch = await screen.findByDisplayValue("old");
+    fireEvent.change(branch, { target: { value: "new" } });
+    await pickClaudeConnection();
+    saveConnections();
+    await waitFor(() => expect(order).toEqual(["connection"]));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Save connections" })).toBeDisabled(),
+    );
+    expect(branch).toHaveValue("new");
+
+    saveDialog();
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(sentConfig()).toMatchObject({ base_branch: "new" });
+    expect(sentConfig()).not.toHaveProperty("connections");
+  });
+
+  it("asks before the dialog's Save drops an unsaved connection, which saves after", async () => {
+    claudeTeam();
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const onOpenChange = renderDialog();
+    await screen.findByDisplayValue("old");
+    await pickClaudeConnection();
     expect(api.setProjectConnection).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByTestId("project-settings-save"));
-    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
-    expect(order).toEqual(["config", "connection"]);
-    expect(api.setProjectConnection).toHaveBeenCalledTimes(1);
+    saveDialog();
+    await waitFor(() => expect(confirm).toHaveBeenCalled());
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(sentConfig()).not.toHaveProperty("connections");
+
+    saveConnections();
+    await waitFor(() => expect(order).toEqual(["config", "connection"]));
+    confirm.mockRestore();
+  });
+
+  it.each([
+    [false, 0],
+    [true, 1],
+  ])("closes over an unsaved connection only when confirmed (%s)", async (answer, closed) => {
+    claudeTeam();
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(answer);
+    const onOpenChange = renderDialog();
+    await pickClaudeConnection();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(onOpenChange).toHaveBeenCalledTimes(closed);
+    expect(api.setProjectConnection).not.toHaveBeenCalled();
+    confirm.mockRestore();
+  });
+
+  it("offers no connection save over a project that was not read", async () => {
+    claudeTeam();
+    vi.mocked(getProject).mockRejectedValue(new Error("503"));
+    renderDialog();
+    await screen.findByTestId("project-settings-load-error");
+    await waitFor(() => expect(api.listManagedConnections).toHaveBeenCalled());
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 0);
+    });
+    expect(screen.queryByTestId("project-connection-claude")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save connections" })).toBeNull();
+  });
+
+  const pickConnection = async (family: string, label: string) => {
+    const block = await screen.findByTestId(`project-connection-${family}`);
+    fireEvent.click(block.querySelector("[role=combobox]") as HTMLElement);
+    fireEvent.click(await screen.findByRole("option", { name: "Model connection" }));
+    fireEvent.click(screen.getByRole("combobox", { name: `${label} model connection` }));
+    fireEvent.click(await screen.findByRole("option", { name: /Team/ }));
+  };
+
+  it("keeps the choice of the harness whose save failed", async () => {
+    claudeTeam();
+    api.listManagedConnections.mockResolvedValue([
+      { ...teamConnection("team", "Team"), harnesses: ["claude", "codex"] },
+    ]);
+    api.setProjectConnection.mockImplementation(async (_project: string, family: string) => {
+      if (family === "codex") throw new Error("nope");
+      const claude = { source: "managed", connection_id: "team", enforce: true };
+      return { id: "p_1", name: "Work", config: { connections: { claude } } };
+    });
+    renderDialog();
+    await pickConnection("claude", "Claude");
+    await pickConnection("codex", "Codex");
+    saveConnections();
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("nope"));
+    expect(screen.getByRole("combobox", { name: "Codex model connection" })).toHaveTextContent(
+      "Team",
+    );
+    expect(screen.getByRole("button", { name: "Save connections" })).toBeEnabled();
+  });
+
+  it("holds the dialog's Save while connections save", async () => {
+    claudeTeam();
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    let finish = () => {};
+    api.setProjectConnection.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ id: "p_1", name: "Work", config: {} });
+        }),
+    );
+    renderDialog();
+    await screen.findByDisplayValue("old");
+    await pickClaudeConnection();
+    const connections = screen.getByRole("button", { name: "Save connections" });
+    fireEvent.click(connections);
+    expect(screen.getByTestId("project-settings-save")).toBeDisabled();
+    saveDialog();
+    fireEvent.click(connections);
+    await waitFor(() => expect(api.setProjectConnection).toHaveBeenCalledTimes(1));
+    expect(updateProjectConfig).not.toHaveBeenCalled();
+    expect(confirm).not.toHaveBeenCalled();
+    finish();
+    await waitFor(() => expect(screen.getByTestId("project-settings-save")).toBeEnabled());
+    confirm.mockRestore();
+  });
+
+  it("holds the connections' Save while the dialog saves", async () => {
+    claudeTeam();
+    vi.mocked(updateProjectConfig).mockImplementation(() => new Promise(() => {}));
+    renderDialog();
+    await screen.findByDisplayValue("old");
+    await pickClaudeConnection();
+    saveDialog();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Save connections" })).toBeDisabled(),
+    );
+  });
+
+  const lastStart = { hostId: "host_1", workspace: "/work/repo" };
+
+  it.each([
+    ["keeps", "old", lastStart],
+    ["drops", "changed elsewhere", null],
+  ])("%s the last start when a connection is saved (%s)", async (_verb, branch, kept) => {
+    claudeTeam();
+    writeProjectLaunchDefaults("p_1", lastStart, { base_branch: "old", use_worktree: true });
+    const saved = {
+      base_branch: branch,
+      use_worktree: true,
+      connections: { claude: { source: "managed", connection_id: "team", enforce: true } },
+    };
+    api.setProjectConnection.mockResolvedValue({ id: "p_1", name: "Work", config: saved });
+    renderDialog();
+    await pickClaudeConnection();
+    saveConnections();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Save connections" })).toBeDisabled(),
+    );
+    await waitFor(() => expect(api.setProjectConnection).toHaveBeenCalled());
+    expect(readProjectLaunchDefaults("p_1", saved)).toEqual(kept);
+  });
+
+  it("counts None chosen again as nothing to save", async () => {
+    claudeTeam();
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const onOpenChange = renderDialog();
+    await pickClaudeConnection();
+    const claude = screen.getByTestId("project-connection-claude");
+    fireEvent.click(claude.querySelector("[role=combobox]") as HTMLElement);
+    fireEvent.click(await screen.findByRole("option", { name: "None" }));
+    expect(screen.getByRole("button", { name: "Save connections" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(confirm).not.toHaveBeenCalled();
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    confirm.mockRestore();
   });
 
   it("lists the pinned connection's models as default models, not the host's", async () => {
@@ -181,23 +370,24 @@ describe("ProjectSettingsDialog connections", () => {
     await expectModelOptions("Team Model", ["auto"]);
   });
 
-  it("lists the newly picked connection's models before Save", async () => {
+  it("lists a newly picked connection's models once it is saved", async () => {
     pinCopilotProject();
+    api.setProjectConnection.mockResolvedValue({
+      id: "p_1",
+      name: "Work",
+      config: {
+        agent_id: "ag_copilot",
+        connections: { copilot: { source: "managed", connection_id: "c2", enforce: true } },
+      },
+    });
     renderDialog();
     const copilot = await screen.findByTestId("project-connection-copilot");
     fireEvent.click(
       await within(copilot).findByRole("combobox", { name: "Copilot model connection" }),
     );
     fireEvent.click(await screen.findByRole("option", { name: /Other/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Save connections" }));
+    await waitFor(() => expect(api.setProjectConnection).toHaveBeenCalled());
     await expectModelOptions("Other Model", ["auto", "Team Model"]);
-  });
-
-  it("disables Save while an edited connection is incomplete", async () => {
-    renderDialog();
-    await waitFor(() => expect(screen.getByTestId("project-settings-save")).not.toBeDisabled());
-    const claude = await screen.findByTestId("project-connection-claude");
-    fireEvent.click(claude.querySelector("[role=combobox]") as HTMLElement);
-    fireEvent.click(await screen.findByRole("option", { name: "Model connection" }));
-    expect(screen.getByTestId("project-settings-save")).toBeDisabled();
   });
 });

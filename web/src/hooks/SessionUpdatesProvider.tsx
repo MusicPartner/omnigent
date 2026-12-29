@@ -1,5 +1,4 @@
 import { SidebarDataContext } from "./useSidebarData";
-import { useForkPendingElicitations } from "./forkPendingElicitations";
 import {
   ARCHIVED_PROJECT_NAMES_KEY,
   type Conversation,
@@ -418,7 +417,6 @@ export function SessionUpdatesProvider({ children }: { children: ReactNode }) {
   // when the WS connects slowly). The map survives reconnects so the next
   // snapshot catches changes missed while disconnected.
   const commentsFingerprintsRef = useRef(new Map<string, string>());
-  useForkPendingElicitations();
 
   // Last streamed row (as JSON) per sub-agent and when it was recorded; snapshots
   // refetch a parent's child list only for new, changed or expired rows.

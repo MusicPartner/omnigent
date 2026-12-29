@@ -30,6 +30,7 @@ import {
   PullRequestListStatsGapMark,
   pullRequestListEntryStatsCell,
 } from "@/shell/PullRequestListStatsGap";
+import { githubAvatarUrl } from "@/lib/githubAvatar";
 import type { OpenGesture } from "@/shell/pullRequestOpenIntent";
 import {
   compactAge,
@@ -45,7 +46,6 @@ import {
 } from "./pullRequestListPageModel";
 import { type ListStackRowView, StackRowNotes, StackTreeLead } from "./PullRequestListStackParts";
 import { alsoInNote } from "./subAgentPullRequests";
-import { useAuthorAvatarSource } from "@/lib/outboundPrivacy";
 
 const SHOWN_REVIEWERS = 3;
 
@@ -434,7 +434,7 @@ export function ListAvatar({
   /** The tooltip and accessible name; the login when absent. */
   label?: string;
 }) {
-  const source = useAuthorAvatarSource(login, host);
+  const source = githubAvatarUrl(login, host);
   const description = label ?? login;
   return (
     <Tooltip>

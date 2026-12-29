@@ -110,11 +110,9 @@ def _family(db_uri: str, *, enforce: bool = True) -> tuple[World, str, str, list
 async def test_a_child_without_a_host_gets_its_ancestors_connection(
     runtime_init: None, db_uri: str, depth: int
 ) -> None:
-    world, cid, project, sessions = _family(db_uri)
-    world.service.attribution_headers_enabled = True
+    world, cid, _project, sessions = _family(db_uri)
     payload = await world.ask("owner", cid, sessions[depth])
-    assert payload is not None
-    assert payload["headers"]["x-litellm-tags"] == f"omnigent-project:{project}"
+    assert payload is not None and payload["connection"] == cid
     # Only on the host that runs the parent.
     assert await world.ask("owner", cid, sessions[depth], host_id=H2) is None
 

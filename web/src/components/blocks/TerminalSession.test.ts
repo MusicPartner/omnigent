@@ -1059,26 +1059,6 @@ describe("TerminalSession", () => {
     session.dispose();
   });
 
-  it("forwards Escape from xterm as one raw terminal byte", () => {
-    const { socket, session, container } = makeSession();
-    socket.open();
-    const helper = container.querySelector<HTMLTextAreaElement>(".xterm-helper-textarea");
-    expect(helper).not.toBeNull();
-
-    helper?.dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: "Escape",
-        code: "Escape",
-        keyCode: 27,
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
-
-    expect(socket.sent).toContainEqual(new Uint8Array([27]));
-    session.dispose();
-  });
-
   it.each([false, true])(
     "updates cached Codex input and scrollback in both theme directions (starts dark: %s)",
     async (startsDark) => {

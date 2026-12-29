@@ -15,7 +15,6 @@ import {
   settingsSearchPath,
   type SettingsSearchTarget,
 } from "@/pages/settings/search/settingsSearchIndex";
-import { forkSearchResults } from "@/pages/settings/search/forkSearchResults";
 
 import { useSettingsSearchFocusTarget } from "./settingsSearchFocus";
 import { useSettingsSearchTargets } from "./useSettingsSearchTargets";
@@ -57,7 +56,7 @@ export function SettingsSearch({ query, onQueryChange, onNavigate }: SettingsSea
         sourceId: "settings-search",
         // Settings ranks its own results, so a chord can outrank text, and each row shows once.
         ranking: "provider",
-        items: forkSearchResults(searchSettings(query, targets, matchers))
+        items: searchSettings(query, targets, matchers)
           .slice(0, SETTINGS_SEARCH_RESULT_LIMIT)
           .map(({ target, labelRanges, placeRanges }): QuickPickItem<SettingsSearchTarget> => {
             const Icon = sections.get(target.entry.section)?.icon;

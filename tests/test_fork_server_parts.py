@@ -58,7 +58,7 @@ async def test_each_step_runs_the_parts_that_take_part_in_it(
             host_store="hosts",
         )
     )
-    server.install(app, "projects", "sessions", "connections")  # type: ignore[arg-type]
+    server.install(app, "projects", "sessions")  # type: ignore[arg-type]
     await server.seed_host_agents(None)
     server.host_connected(None)
     server.host_connected("host")
@@ -73,7 +73,6 @@ async def test_each_step_runs_the_parts_that_take_part_in_it(
                 auth_provider="auth",  # type: ignore[arg-type]
                 host_registry="registry",  # type: ignore[arg-type]
                 host_store="hosts",  # type: ignore[arg-type]
-                managed_connections="connections",
             ),
         ),
         ("seed", None),

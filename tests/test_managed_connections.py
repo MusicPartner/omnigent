@@ -227,6 +227,34 @@ def test_update_keeps_omitted_keys_and_clears_budget_key(service: ManagedConnect
         service.update(created.id, {"shared": True}, user_id="a", is_admin=True)
 
 
+def test_litellm_takes_no_new_reporting_key_and_keeps_a_stored_one(
+    service: ManagedConnections,
+) -> None:
+    with pytest.raises(ManagedConnectionError, match="no reporting API key"):
+        service.create(
+            {**BODY, "backend": "litellm", "budget_key": "bk-0987654321fedcba"},
+            user_id="a",
+            allow_shared=False,
+        )
+    service._store.upsert(
+        "a",
+        STORE_PROVIDER,
+        account_id="stored",
+        secret={"api_key": KEY, "budget_key": "bk-0987654321fedcba"},
+        metadata={"gateway_url": "https://gateway.example.com", "backend": "litellm"},
+    )
+
+    def edit(patch: dict[str, object]) -> str | None:
+        updated = service.update("stored", patch, user_id="a", is_admin=False)
+        assert updated is not None
+        return updated.budget_key_masked
+
+    assert edit({"name": "Renamed"}) == "****dcba"
+    with pytest.raises(ManagedConnectionError, match="no reporting API key"):
+        edit({"budget_key": "bk-new-0000000000"})
+    assert edit({"budget_key": None}) is None
+
+
 def test_moving_to_another_gateway_needs_its_key(service: ManagedConnections) -> None:
     created = service.create(
         {**BODY, "budget_key": "bk-0987654321fedcba"}, user_id="a", allow_shared=False

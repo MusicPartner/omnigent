@@ -1628,7 +1628,8 @@ describe("trigger header", () => {
         { ...CTX, workflowIdSupported: true },
       );
     const prompts: Record<string, string> = {};
-    for (const source of TRIGGER_SOURCES) {
+    // The server fixture holds the upstream sources only.
+    for (const source of TRIGGER_SOURCES.filter((id) => id !== "azure_devops")) {
       prompts[`${source}_task_session`] = layout(save(source, true));
       prompts[`${source}_per_match`] = layout(save(source, false));
     }

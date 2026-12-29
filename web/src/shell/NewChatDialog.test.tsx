@@ -6435,24 +6435,6 @@ describe("NewChatLandingScreen", () => {
     expect(submit.disabled).toBe(false);
   });
 
-  it("enables Codex submit with a Windows workspace", async () => {
-    localStorage.setItem(
-      RECENT_KEY,
-      JSON.stringify({ host_1: ["C:\\Users\\corey\\projects\\repo"] }),
-    );
-    renderLanding();
-    selectAgent("a2");
-    await waitFor(() =>
-      expect(screen.getByTestId("new-chat-landing-workspace-chip")).toHaveTextContent("repo"),
-    );
-
-    fireEvent.change(screen.getByTestId("new-chat-landing-input"), {
-      target: { value: "inspect the Windows repo" },
-    });
-
-    await waitFor(() => expect(screen.getByTestId("new-chat-landing-submit")).toBeEnabled());
-  });
-
   it("starts the session while the host's worktree discovery is still pending", async () => {
     authenticatedFetchMock.mockResolvedValue({
       ok: true,

@@ -13,30 +13,14 @@ from omnigent.onboarding.provider_config import resolve_secret
 from omnigent.runtime import strict_secrets
 from omnigent.runtime.strict_secrets import empty_references, require_secret_value
 from omnigent.runtime.workflow import (
-    _build_antigravity_spawn_env,
     _build_copilot_spawn_env,
-    _build_cursor_spawn_env,
     _build_openai_agents_sdk_spawn_env,
     _load_global_auth,
 )
 from omnigent.spec.parser import expand_env_vars
 from omnigent.spec.types import AgentSpec, ApiKeyAuth, ExecutorSpec, LLMConfig
 
-_AMBIENT = {
-    "cursor": "CURSOR_API_KEY",
-    "copilot": "GH_TOKEN",
-    "antigravity": "GEMINI_API_KEY",
-}
-_STORED_BLOCK = {
-    "cursor": {"cursor": {"api_key_ref": "env:STORED_KEY_SOURCE"}},
-    "copilot": {"copilot": {"github_token_ref": "env:STORED_KEY_SOURCE"}},
-    "antigravity": {"antigravity": {"api_key_ref": "env:STORED_KEY_SOURCE"}},
-}
-_BUILDERS = {
-    "cursor": (_build_cursor_spawn_env, "HARNESS_CURSOR_API_KEY"),
-    "copilot": (_build_copilot_spawn_env, "HARNESS_COPILOT_GITHUB_TOKEN"),
-    "antigravity": (_build_antigravity_spawn_env, "HARNESS_ANTIGRAVITY_API_KEY"),
-}
+_TOKEN = "HARNESS_COPILOT_GITHUB_TOKEN"
 
 
 @pytest.fixture(autouse=True)
@@ -45,16 +29,16 @@ def _isolate(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("OMNIGENT_DISABLE_KEYRING", "1")
     monkeypatch.delenv("OMNIGENT_FEATURES", raising=False)
     monkeypatch.delenv("STORED_KEY_SOURCE", raising=False)
-    for name in (
-        *_AMBIENT.values(),
-        "COPILOT_GITHUB_TOKEN",
-        "GITHUB_TOKEN",
-        "ANTIGRAVITY_API_KEY",
-    ):
+    for name in ("GH_TOKEN", "COPILOT_GITHUB_TOKEN", "GITHUB_TOKEN"):
         monkeypatch.delenv(name, raising=False)
 
 
-def _spec(harness: str, auth: ApiKeyAuth | None = None) -> AgentSpec:
+def _store_ref(tmp_path: Path, ref: str) -> None:
+    """Store *ref* as the Copilot key, as ``omnigent setup`` does."""
+    (tmp_path / "config.yaml").write_text(yaml.safe_dump({"copilot": {"github_token_ref": ref}}))
+
+
+def _spec(harness: str = "copilot", auth: ApiKeyAuth | None = None) -> AgentSpec:
     return AgentSpec(
         spec_version=1,
         name="test-agent",
@@ -114,108 +98,69 @@ def test_a_global_api_key_expanding_to_empty_is_refused(
         _build_openai_agents_sdk_spawn_env(_spec("openai-agents-sdk"))
 
 
-@pytest.mark.parametrize("harness", sorted(_BUILDERS))
-def test_an_empty_spec_api_key_is_refused(harness: str) -> None:
-    build, _ = _BUILDERS[harness]
+def test_an_empty_spec_api_key_is_refused() -> None:
     with pytest.raises(OmnigentError, match=r"executor\.auth\.api_key"):
-        build(_spec(harness, ApiKeyAuth(api_key=" ")))
-
-
-def test_an_empty_openai_agents_spec_api_key_is_refused() -> None:
-    with pytest.raises(OmnigentError, match=r"executor\.auth\.api_key"):
-        _build_openai_agents_sdk_spawn_env(_spec("openai-agents-sdk", ApiKeyAuth(api_key=" ")))
+        _build_copilot_spawn_env(_spec(auth=ApiKeyAuth(api_key=" ")))
 
 
 @pytest.mark.parametrize("contents", [None, "invalid-secret-data", "[]", '{"stored-key": 42}'])
-@pytest.mark.parametrize(
-    ("harness", "ref_field"), [("cursor", "api_key_ref"), ("copilot", "github_token_ref")]
-)
 def test_unreadable_setup_file_blocks_inherited_key(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    contents: str | None,
-    harness: str,
-    ref_field: str,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, contents: str | None
 ) -> None:
-    (tmp_path / "config.yaml").write_text(
-        yaml.safe_dump({harness: {ref_field: "keychain:stored-key"}})
-    )
+    _store_ref(tmp_path, "keychain:stored-key")
     if contents is not None:
         (tmp_path / "secrets.json").write_text(contents)
-    monkeypatch.setenv(_AMBIENT[harness], "inherited-key")
-    build, _ = _BUILDERS[harness]
+    monkeypatch.setenv("GH_TOKEN", "inherited-key")
     with pytest.raises(OmnigentError, match=r"Check the OS keyring or secrets\.json") as caught:
-        build(_spec(harness))
+        _build_copilot_spawn_env(_spec())
     assert "invalid-secret-data" not in caught.value.message
 
 
-@pytest.mark.parametrize("harness", sorted(_BUILDERS))
 @pytest.mark.parametrize("stored_value", [None, ""])
 def test_an_unreadable_stored_key_blocks_instead_of_using_the_inherited_one(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, harness: str, stored_value: str | None
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, stored_value: str | None
 ) -> None:
-    build, variable = _BUILDERS[harness]
-    (tmp_path / "config.yaml").write_text(yaml.safe_dump(_STORED_BLOCK[harness]))
+    _store_ref(tmp_path, "env:STORED_KEY_SOURCE")
     if stored_value is not None:
         monkeypatch.setenv("STORED_KEY_SOURCE", stored_value)
-    monkeypatch.setenv(_AMBIENT[harness], "inherited-key")
-
-    # Off, the spawn keeps upstream's fallback to the inherited key.
-    assert build(_spec(harness))[variable] == "inherited-key"
-
-    monkeypatch.setenv("OMNIGENT_FEATURES", "credentials_fail_closed")
-    with pytest.raises(OmnigentError, match=f"The {harness} key stored in config.yaml"):
-        build(_spec(harness))
+    monkeypatch.setenv("GH_TOKEN", "inherited-key")
+    with pytest.raises(OmnigentError, match=r"The copilot key stored in config\.yaml"):
+        _build_copilot_spawn_env(_spec())
 
 
-@pytest.mark.parametrize("harness", sorted(_BUILDERS))
 def test_a_readable_stored_key_or_none_at_all_still_spawns(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, harness: str
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    build, variable = _BUILDERS[harness]
-    monkeypatch.setenv("OMNIGENT_FEATURES", "credentials_fail_closed")
-    monkeypatch.setenv(_AMBIENT[harness], "inherited-key")
+    monkeypatch.setenv("GH_TOKEN", "inherited-key")
     # Nothing stored: the inherited key is the user's choice.
-    assert build(_spec(harness))[variable] == "inherited-key"
+    assert _build_copilot_spawn_env(_spec())[_TOKEN] == "inherited-key"
 
-    (tmp_path / "config.yaml").write_text(yaml.safe_dump(_STORED_BLOCK[harness]))
+    _store_ref(tmp_path, "env:STORED_KEY_SOURCE")
     monkeypatch.setenv("STORED_KEY_SOURCE", "stored-key")
-    assert build(_spec(harness))[variable] == "stored-key"
+    assert _build_copilot_spawn_env(_spec())[_TOKEN] == "stored-key"
 
 
-@pytest.mark.parametrize(
-    ("harness", "model"),
-    [
-        ("antigravity", "model-a"),
-        ("copilot", "model-a"),
-        # Without a stored token this model would move the session to the Databricks gateway.
-        ("copilot", "databricks-test-model"),
-        ("cursor", "model-a"),
-    ],
-)
+# Without a stored token the second model would move the session to the Databricks gateway.
+@pytest.mark.parametrize("model", ["model-a", "databricks-test-model"])
 def test_a_stored_key_deleted_after_the_check_is_still_the_one_used(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, harness: str, model: str
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, model: str
 ) -> None:
-    build, variable = _BUILDERS[harness]
-    ((ref_field, _),) = _STORED_BLOCK[harness][harness].items()
-    (tmp_path / "config.yaml").write_text(
-        yaml.safe_dump({harness: {ref_field: "keychain:stored-key"}})
-    )
-    monkeypatch.setenv(_AMBIENT[harness], "inherited-key")
+    _store_ref(tmp_path, "keychain:stored-key")
+    monkeypatch.setenv("GH_TOKEN", "inherited-key")
     secrets_file = tmp_path / "secrets.json"
     secrets_file.write_text('{"stored-key": "checked-key"}')
-    check = strict_secrets.require_harness_key
+    check = strict_secrets.require_copilot_key
 
     def check_then_delete(*args: Any) -> Any:
         checked = check(*args)
         secrets_file.unlink()
         return checked
 
-    monkeypatch.setattr(strict_secrets, "require_harness_key", check_then_delete)
-    spec = _spec(harness)
+    monkeypatch.setattr(strict_secrets, "require_copilot_key", check_then_delete)
+    spec = _spec()
     spec.executor.model = spec.llm.model = model
-    env = build(spec)
-    assert env[variable] == "checked-key"
+    env = _build_copilot_spawn_env(spec)
+    assert env[_TOKEN] == "checked-key"
     assert not env.get("HARNESS_COPILOT_GATEWAY")
     # The key stays out of the spec, which later spawns share.
     assert spec.executor.auth is None
@@ -269,7 +214,7 @@ _ENDPOINT = {"base_url": "https://gateway.example.com", "api_key": "made-up-key"
         (
             {"backend": "provider", "provider": "team"},
             {"kind": "key", "openai": {"api_key": "made-up-key"}},
-            ["'team'", "base_url is required"],
+            ["'team'", "'providers:' in config.yaml is not valid"],
         ),
     ],
 )
@@ -294,8 +239,8 @@ def test_unreadable_inline_stored_key_is_not_echoed(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     literal = "private-value$STORED_KEY_SOURCE"
-    (tmp_path / "config.yaml").write_text(yaml.safe_dump({"cursor": {"api_key_ref": literal}}))
-    monkeypatch.setenv("OMNIGENT_FEATURES", "credentials_fail_closed")
-    with pytest.raises(OmnigentError, match=r"Check the OS keyring or secrets\.json") as caught:
-        _build_cursor_spawn_env(_spec("cursor"))
-    assert literal not in caught.value.message
+    _store_ref(tmp_path, literal)
+    with pytest.raises(OmnigentError, match=r"cannot be resolved") as caught:
+        _build_copilot_spawn_env(_spec())
+    assert "private-value" not in caught.value.message
+    assert "STORED_KEY_SOURCE" not in caught.value.message

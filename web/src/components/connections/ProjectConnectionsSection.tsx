@@ -1,7 +1,8 @@
 // Project settings Model connections: one block per harness family (Claude, Codex, Copilot) to change
-// or clear the project's managed connection. Drafts live in `useProjectConnectionDrafts`; the
-// dialog's Save writes them.
+// or clear the project's managed connection, saved by the section's own button.
 
+import { useEffect } from "react";
+import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import {
   Select,
@@ -14,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { ForkLoadFailed } from "@/components/ForkLoadFailed";
 import { useConnectionsEnabled, useManagedConnections } from "@/hooks/useConnections";
+import { useProjectConfig } from "@/hooks/useConversations";
 import {
   CONNECTION_FAMILIES,
   COPILOT_CONNECTION_NOTE,
@@ -27,7 +29,7 @@ import {
   readProjectConnection,
 } from "@/lib/connectionsForm";
 import { ToggleRow } from "./ToggleRow";
-import type { ProjectConnectionDrafts } from "./useProjectConnectionDrafts";
+import { useProjectConnectionDrafts } from "./useProjectConnectionDrafts";
 
 /** What sessions use of the chosen connection, and the way to it. */
 function ConnectionUseNote({
@@ -187,17 +189,31 @@ function FamilyConnection({
 /** Project settings Model connections section. Renders nothing when the flag is off or no project. */
 export function ProjectConnectionsSection({
   projectId,
-  config,
-  state,
+  disabled,
+  onUnsavedChange,
+  onSavingChange,
 }: {
   projectId: string | null;
-  config: object | undefined;
-  /** The drafts from `useProjectConnectionDrafts`; the dialog's Save writes them. */
-  state: ProjectConnectionDrafts;
+  /** Holds the save while something else writes the project's settings. */
+  disabled?: boolean;
+  /** Told whether a connection is picked and not yet saved. */
+  onUnsavedChange?: (unsaved: boolean) => void;
+  onSavingChange?: (saving: boolean) => void;
 }) {
   const enabled = useConnectionsEnabled();
   const query = useManagedConnections(enabled && projectId !== null);
   const managed = query.data;
+  const config = useProjectConfig(enabled ? projectId : null).data;
+  const state = useProjectConnectionDrafts(projectId, config);
+  const { edited, saving } = state;
+  useEffect(() => {
+    onUnsavedChange?.(edited);
+    return () => onUnsavedChange?.(false);
+  }, [edited, onUnsavedChange]);
+  useEffect(() => {
+    onSavingChange?.(saving);
+    return () => onSavingChange?.(false);
+  }, [saving, onSavingChange]);
   if (!enabled || projectId === null) return null;
   return (
     <section className="flex flex-col gap-3" data-testid="project-connections">
@@ -207,18 +223,40 @@ export function ProjectConnectionsSection({
           Where this project's sessions get their model access, per harness.
         </span>
       </div>
-      {managed !== undefined ? (
-        CONNECTION_FAMILIES.map((family) => (
-          <FamilyConnection
-            key={family}
-            family={family}
-            config={config}
-            managed={managed}
-            draft={state.drafts[family]}
-            problem={state.problems[family]}
-            set={(patch) => state.setDraft(family, patch)}
-          />
-        ))
+      {/* Unread settings look like "no connection", which a save would then overwrite. */}
+      {managed !== undefined && config !== undefined ? (
+        <>
+          {CONNECTION_FAMILIES.map((family) => (
+            <FamilyConnection
+              key={family}
+              family={family}
+              config={config}
+              managed={managed}
+              draft={state.drafts[family]}
+              problem={state.problems[family]}
+              set={(patch) => state.setDraft(family, patch)}
+            />
+          ))}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="self-end"
+            loading={state.saving}
+            disabled={disabled || !edited || state.problem !== null}
+            onClick={() =>
+              void state
+                .saveAll()
+                .catch((error: unknown) =>
+                  toast.error(
+                    error instanceof Error ? error.message : "Couldn't save connections.",
+                  ),
+                )
+            }
+          >
+            Save connections
+          </Button>
+        </>
       ) : query.isError ? (
         <ForkLoadFailed what="model connections">
           <Button type="button" variant="outline" size="sm" onClick={() => void query.refetch()}>
