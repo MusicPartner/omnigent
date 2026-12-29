@@ -1,6 +1,7 @@
 """Managed connection key changes at the runner boundary."""
 
 import asyncio
+import json
 from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,6 +19,7 @@ from omnigent.project_connections import (
     PROJECT_CONNECTION_LABEL_KEY,
 )
 from omnigent.runner.routing import RunnerRouter
+from omnigent.runner.session_init_protocol import SESSION_INIT_PAYLOAD_KEY
 from omnigent.stores.host_store import HostStore
 from omnigent.stores.permission_store.sqlalchemy_store import SqlAlchemyPermissionStore
 from tests.server.helpers import create_test_agent
@@ -165,7 +167,9 @@ async def test_a_runner_is_kept_while_a_sub_agent_in_it_works(
     assert ended_runners == [root]
 
 
-@pytest.mark.parametrize("kind", ["own host", "no host", "codex", "side chat"])
+@pytest.mark.parametrize(
+    "kind", ["own host", "no host", "codex", "side chat", "claude terminals", "set-up fails"]
+)
 @pytest.mark.parametrize("root_status", ["idle", "running"])
 async def test_a_message_to_a_sub_agent_does_not_use_the_roots_old_key(
     app_and_service: tuple[FastAPI, ManagedConnections],  # noqa: F811
@@ -215,19 +219,33 @@ async def test_a_message_to_a_sub_agent_does_not_use_the_roots_old_key(
         start = {"thread_id": "thread", "agent_nickname": nickname}
         event = SessionEventInput(type="external_codex_subagent_start", data=start)
         store.set_labels(child, _codex_subagent_labels_from_body("thread", event))
+    if kind == "claude terminals":
+        for each in (root, child):
+            store.set_labels(each, {WRAPPER_LABEL_KEY: CLAUDE_NATIVE_WRAPPER_VALUE})
     store.set_labels(root, {STALE_RUNNER_LABEL: "runner-1"})
     store.set_session_live_status(root, root_status)
     store.set_session_live_status(child, "idle")
     _session_status_cache.pop(root, None)
-    received: list[tuple[str, str]] = []
+    received: list[tuple[str, str, str]] = []  # runner, what it got, for which session
+    recovery_turn_suppressed: list[bool] = []  # by each set-up of the root
 
     def client(runner_id: str | None) -> httpx.AsyncClient | None:
         if runner_id is None or (runner_id == "runner-1" and ended_runners):
             return None
 
         def receive(request: httpx.Request) -> httpx.Response:
-            if request.url.path.endswith("/events") and request.method == "POST":
-                received.append((runner_id, request.url.path.split("/")[-2]))
+            path = request.url.path
+            if request.method == "POST" and path == "/v1/sessions":
+                body = json.loads(request.content)
+                received.append((runner_id, "set-up", body["session_id"]))
+                if body["session_id"] == root:
+                    envelope = body[SESSION_INIT_PAYLOAD_KEY]
+                    recovery_turn_suppressed.append(envelope["suppress_recovery_turn"])
+                    if kind == "set-up fails":
+                        return httpx.Response(500)
+                return httpx.Response(201, json={"session_id": body["session_id"]})
+            if request.method == "POST" and path.endswith("/events"):
+                received.append((runner_id, "message", path.split("/")[-2]))
             return httpx.Response(204)
 
         return httpx.AsyncClient(
@@ -267,7 +285,19 @@ async def test_a_message_to_a_sub_agent_does_not_use_the_roots_old_key(
     assert [answer.status_code for answer in answers] == [202, 202], answers[1].text
     rotated = root_status == "idle" and not in_the_roots_codex
     runner = "runner-2" if rotated else "runner-1"
-    assert received == [(runner, root if in_the_roots_codex else child)] * 2
+    messaged = (runner, "message", root if in_the_roots_codex else child)
+    assert [each for each in received if each[1] == "message"] == [messaged] * 2
+    # Only a set-up session has an inbox, and the sub-agent's result needs its parent's.
+    root_set_up = (runner, "set-up", root)
+    root_set_ups = [each for each in received if each[1:] == ("set-up", root)]
+    assert root_set_ups == ([root_set_up] if rotated else [])
+    assert recovery_turn_suppressed == [True] * len(root_set_ups)
+    if rotated:
+        assert received[0] == root_set_up
+        if kind == "claude terminals":
+            # A terminal sub-agent is set up too: after its root, before its message.
+            first_of_each = list(dict.fromkeys(received))
+            assert first_of_each == [root_set_up, (runner, "set-up", child), messaged]
     assert ended_runners == ([root] if rotated else [])
     assert {store.get_conversation(each).runner_id for each in (root, child)} == {runner}
     # A root that keeps its runner keeps the mark for its next message.
