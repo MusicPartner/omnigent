@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from omnigent._fork.patches import Patch, register
-from omnigent.inner.copilot_cli_agent import drives_copilot_cli
+from omnigent.inner.copilot_cli_agent import disable_server_args, drives_copilot_cli
 from omnigent.runtime.launch_contributions import (
     LaunchContribution,
     LaunchContributor,
@@ -43,7 +43,7 @@ def _disabled_mcp_args(program: str) -> list[str]:
     except CopilotListingError as exc:
         _logger.warning("The model look-up starts the MCP servers: %s", exc)
         return []
-    return [arg for server in servers for arg in ("--disable-mcp-server", server.summary["name"])]
+    return disable_server_args(server.summary["name"] for server in servers)
 
 
 async def _remove_session_folder(session_id: str) -> None:

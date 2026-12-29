@@ -2149,6 +2149,13 @@ def _forget_the_last_servers_stores(monkeypatch: pytest.MonkeyPatch) -> None:
     if picker is not None:
         monkeypatch.setattr(picker, "_context", None)
         monkeypatch.setattr(picker, "_app", None)
+    # Not the value that is there now: the app of a module's own fixture is built before this.
+    enforce = sys.modules.get("omnigent._fork.project_connection_enforce")
+    if enforce is not None:
+        monkeypatch.setattr(enforce, "_stores", None)
+    refusal = sys.modules.get("omnigent._fork.project_connection_refusal")
+    if refusal is not None:
+        monkeypatch.setattr(refusal, "_connections", None)
 
 
 @pytest.fixture(autouse=True)
@@ -8457,6 +8464,32 @@ def _expect_file_mentions_of_the_built_in_copilot(
     monkeypatch.setattr(httpx.Response, "json", without_the_built_in_agent)
 
 
+def _expect_the_mcp_switches_of_claude_and_codex(
+    _module: types.ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The fork releases Copilot's switches with theirs: always there, next to upstream's two."""
+    from omnigent.server.host_registry import HostRegistry
+
+    read = HostRegistry.mcp_disabled_servers_active_harnesses
+
+    def without_copilot(self: HostRegistry) -> list[str] | None:
+        active = read(self)
+        if active is not None:
+            active.remove("copilot")
+        return active
+
+    monkeypatch.setattr(HostRegistry, "mcp_disabled_servers_active_harnesses", without_copilot)
+
+
+def _count_the_launch_hooks_of_claude_and_codex(
+    module: types.ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Copilot's forms have hooks of their own, which tests/test_fork_copilot_assets.py starts."""
+    upstream = dict(module.HARNESS_EXECUTORS)
+    assert upstream.pop("copilot")
+    monkeypatch.setattr(module, "HARNESS_EXECUTORS", upstream)
+
+
 # Upstream tests that pin what the fork changes on purpose on every platform: a file or one of
 # its tests, with the change it is told about and a text that the change relies on.
 _TOLD_ABOUT_THE_FORK: dict[
@@ -8511,6 +8544,20 @@ _TOLD_ABOUT_THE_FORK: dict[
         _expect_file_mentions_of_the_built_in_copilot,
         'assert list_row["workspace_file_mentions"] == expected_initial',
     ),
+    "tests/server/test_host_registry.py::"
+    "test_mcp_launch_activation_defaults_closed_and_reads_gate_per_launch": (
+        _expect_the_mcp_switches_of_claude_and_codex,
+        'registry.mcp_disabled_servers_active_harnesses() == ["claude", "codex"]',
+    ),
+    "tests/server/test_app.py::test_mcp_launch_gate_and_hidden_info": (
+        _expect_the_mcp_switches_of_claude_and_codex,
+        'enabled = ["claude", "codex"]',
+    ),
+    "tests/test_mcp_disabled_servers_coverage.py::"
+    "test_every_supported_executor_has_exactly_one_launch_hook": (
+        _count_the_launch_hooks_of_claude_and_codex,
+        "assert calls == Counter(dict.fromkeys(listed, 1))",
+    ),
 }
 
 
@@ -8522,11 +8569,3 @@ def _tell_upstream_tests_about_the_fork(
     told = _TOLD_ABOUT_THE_FORK.get(nodeid) or _TOLD_ABOUT_THE_FORK.get(nodeid.split("::")[0])
     if told is not None:
         told[0](request.module, monkeypatch)
-
-
-@pytest.fixture(autouse=True)
-def _project_connection_stores_end_with_the_test(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Undo the stores an app gave the fork: a later test would read another test's database."""
-    from omnigent._fork import project_connection_enforce
-
-    monkeypatch.setattr(project_connection_enforce, "_stores", project_connection_enforce._stores)

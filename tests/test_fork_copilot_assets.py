@@ -15,20 +15,30 @@ from fastapi.responses import JSONResponse
 
 from omnigent._fork import copilot_assets, copilot_inventory
 from omnigent.errors import OmnigentError
+from omnigent.harness_plugins import valid_harnesses
 from omnigent.host import mcp_tools
 from omnigent.host.frames import (
     CAP_MCP_SERVER_ENABLED,
     CAP_MCP_TOOLS,
     CAP_SKILL_CONTENT,
+    HostSetMcpServerEnabledFrame,
 )
 from omnigent.inner import acp_executor
-from omnigent.mcp_disabled_servers import ServerKey, read_disabled_servers, set_disabled
+from omnigent.mcp_disabled_servers import (
+    FILENAME,
+    HARNESS_EXECUTORS,
+    ServerKey,
+    read_disabled_servers,
+    set_disabled,
+)
 from omnigent.server.feature_flags import Feature, FeatureFlags, active_harnesses
 from omnigent.server.host_registry import HostRegistry
+from omnigent.server.routes import mcp_tools as tools_routes_module
 from omnigent.server.routes.mcp_servers import create_mcp_servers_router
 from omnigent.stores.host_store import HostStore
 
 # Imported here, not in the test: the SDK 2 surface for this fake is added at test setup.
+from tests._helpers.windows_reparse_points import link_directory
 from tests.inner.test_copilot_executor import _ev, _install_fake_copilot, _user
 from tests.server.helpers import sent_to_host
 from tests.server.routes import test_mcp_tools as tools_route
@@ -50,9 +60,13 @@ _SERVERS = {
             "command": "tool",
             "args": ["${CLAUDE_PLUGIN_ROOT}/server.js"],
             "env": {"CLAUDE_PLUGIN_ROOT": "plugin-folder", "KEY": "example-env-secret"},
+            "cwd": "${CLAUDE_PLUGIN_ROOT}/run",
             "source": "plugin",
             "sourcePlugin": "toolkit",
         },
+        "notes": {"type": "local", "command": "tool", "cwd": "work", "source": "user"},
+        "company": {"command": "tool", "source": "managed"},
+        "Omnigent": {"command": "tool", "source": "user"},
     }
 }
 
@@ -174,6 +188,23 @@ def test_a_copilot_skill_that_links_out_of_its_folder_is_not_read(
     assert copilot_assets._skill_in(folder, "skill") is None
 
 
+def test_a_junction_out_of_a_copilot_skills_folder_is_not_read(tmp_path: Path) -> None:
+    outside = tmp_path / "outside"
+    _write(outside / "SKILL.md", _skill_text("skill", "Not a skill's text."))
+    folder = tmp_path / "skill"
+    folder.mkdir()
+    links = [folder / "linked", folder / "skill.md"]
+    for link in links:
+        link_directory(link, outside)
+    try:
+        assert copilot_assets._skill_in(folder, "skill") is None
+        assert not copilot_assets._inside(folder / "linked" / "SKILL.md", folder)
+    finally:
+        for link in links:
+            link.rmdir() if os.name == "nt" else link.unlink()
+    assert (outside / "SKILL.md").is_file()
+
+
 @pytest.mark.parametrize(
     ("app_fixture", "route", "capability", "detail"),
     [
@@ -240,7 +271,10 @@ async def test_the_copilot_switch_is_stored_and_shown(
         return JSONResponse(status_code=exc.http_status, content={"detail": exc.message})
 
     conn = content_route._register(registry, CAP_MCP_SERVER_ENABLED)
+    # The browser also sends the id of a plugin's server, which the listing does not have.
+    source_id = "a" * 64 if plugin else None
     body = {"harness": "copilot", "server": server, "plugin": plugin, "enabled": False}
+    body["source_id"] = source_id
     url = f"/v1/hosts/{content_route._HOST_ID}/mcp-servers/enabled"
 
     async with content_route._client(app) as client:
@@ -252,19 +286,100 @@ async def test_the_copilot_switch_is_stored_and_shown(
 
     assert response.status_code == 200, response.text
     assert response.json()["server"]["enabled"] is False
-    assert read_disabled_servers() == {ServerKey("copilot", server, plugin)}
+    assert [(key.server, key.plugin) for key in read_disabled_servers()] == [(server, None)]
+    assert _shown(host) == {
+        name: (str(name != server).lower(), str(name == "company").lower())
+        for name in ("tickets", "bundled", "notes", "company")
+    }
+
+
+def _shown(host: Any) -> dict[str, tuple[str | None, str | None]]:
+    """Copilot's rows in Settings: whether each switch is on, and whether it is locked."""
     rows = host._mcp_inventory.discover("copilot")
-    shown = {row["name"]: row.get("enabled") for row in rows if row["harness"] == "copilot"}
-    assert shown == {name: str(name != server).lower() for name in ("tickets", "bundled")}
+    return {
+        row["name"]: (row.get("enabled"), row.get("locked"))
+        for row in rows
+        if row["harness"] == "copilot"
+    }
 
 
 @pytest.mark.parametrize(
-    ("server", "plugin", "sent"),
+    ("server", "error"),
     [
-        ("tickets", None, "Bearer example-header-secret"),
-        ("bundled", "toolkit", "plugin-folder/server.js"),
+        ("company", "Managed MCP servers cannot be toggled"),
+        # The CLI compares names without case, so this would turn Omnigent's own server off.
+        ("Omnigent", "MCP server no longer exists or its source changed; refresh inventory"),
     ],
-    ids=["http-with-header", "plugin-stdio"],
+)
+def test_the_host_refuses_a_copilot_switch(
+    cli,  # noqa: F811
+    server: str,
+    error: str,
+) -> None:
+    from tests.host.test_connect import _make_host_process
+
+    cli({("mcp", "list"): (0, json.dumps(_SERVERS))})
+    frame = HostSetMcpServerEnabledFrame(
+        request_id="switch", harness="copilot", server=server, enabled=False
+    )
+
+    result = _make_host_process()._handle_set_mcp_server_enabled(frame)
+
+    assert (result.status, result.error, result.error_code) == ("failed", error, "invalid_server")
+    assert not read_disabled_servers()
+
+
+def test_a_copilot_switch_answers_when_the_servers_cannot_be_listed(cli) -> None:  # noqa: F811
+    from tests.host.test_connect import _make_host_process
+
+    cli({("mcp", "list"): (1, "")})
+    frame = HostSetMcpServerEnabledFrame(
+        request_id="switch", harness="copilot", server="tickets", enabled=False
+    )
+
+    result = _make_host_process()._handle_set_mcp_server_enabled(frame)
+
+    assert (result.status, result.error_code) == ("failed", "io")
+    assert result.error == "`copilot mcp list` exited 1"
+
+
+def test_a_copilot_switch_shows_what_a_launch_does_after_a_plugin_is_gone(
+    cli,  # noqa: F811
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The person's own server has the name of one that a removed plugin brought."""
+    from tests.host.test_connect import _make_host_process
+
+    cli({("mcp", "list"): (0, json.dumps(_SERVERS))})
+    monkeypatch.setenv(_ACTIVE_ENV, '["copilot"]')
+    left = [
+        {"harness": "copilot", "server": "tickets", "plugin": "removed"},
+        {"harness": "copilot", "server": "OMNIGENT"},
+    ]
+    _write(tmp_path / "omnigent-config" / FILENAME, {"version": 1, "disabled": left})
+    host = _make_host_process()
+
+    assert copilot_assets.disabled_copilot_servers() == ["tickets"]
+    assert _shown(host)["tickets"] == ("false", "false")
+
+    frame = HostSetMcpServerEnabledFrame(
+        request_id="switch", harness="copilot", server="tickets", enabled=True
+    )
+    assert host._handle_set_mcp_server_enabled(frame).status == "ok"
+    assert copilot_assets.disabled_copilot_servers() == []
+    assert _shown(host)["tickets"] == ("true", "false")
+
+
+@pytest.mark.parametrize(
+    ("server", "plugin", "sent", "folder"),
+    [
+        ("tickets", None, "Bearer example-header-secret", ""),
+        ("bundled", "toolkit", "plugin-folder/server.js", "plugin-folder/run"),
+        ("notes", None, '"transport": "stdio"', "work"),
+        ("company", None, '"transport": "stdio"', ""),
+    ],
+    ids=["http-with-header", "plugin-stdio", "local-type", "managed"],
 )
 async def test_a_copilot_server_is_probed_like_the_others(
     tools_app,  # noqa: F811
@@ -273,6 +388,7 @@ async def test_a_copilot_server_is_probed_like_the_others(
     server: str,
     plugin: str | None,
     sent: str,
+    folder: str,
 ) -> None:
     from tests.host.test_connect import _make_host_process
 
@@ -302,7 +418,36 @@ async def test_a_copilot_server_is_probed_like_the_others(
     assert [tool["name"] for tool in response.json()["tools"]] == ["search"]
     # The secret goes to the probe on the host and never to the server.
     assert sent in payloads[0].replace("\\\\", "/")
+    assert Path(json.loads(payloads[0])["cwd"]) == Path.home() / folder
     assert "example-" not in response.text
+
+
+async def test_copilot_probes_share_a_listing_and_end_before_the_server_stops_waiting(
+    cli,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def probe_worker(_payload: str) -> dict[str, object]:
+        return {"tools": [], "connection": "connected", "truncated": False}
+
+    monkeypatch.setattr(mcp_tools, "_probe_worker", probe_worker)
+    fake = cli({("mcp", "list"): (0, json.dumps(_SERVERS))})
+    tools = mcp_tools.HostMcpTools()
+    for name in ("tickets", "notes"):
+        assert (await tools.probe("copilot", name))["connection"] == "connected"
+    assert len(fake.calls) == 1
+    # A name the last list does not have can be new.
+    with pytest.raises(LookupError):
+        await tools.probe("copilot", "new")
+    assert len(fake.calls) == 2
+
+    async def slow_worker(_payload: str) -> dict[str, object]:
+        await asyncio.sleep(30)
+        raise AssertionError("not stopped")
+
+    monkeypatch.setattr(mcp_tools, "_probe_worker", slow_worker)
+    assert copilot_assets.PROBE_WITH_LISTING_S + 1 < tools_routes_module._MCP_TOOLS_TIMEOUT_S
+    monkeypatch.setattr(copilot_assets, "PROBE_WITH_LISTING_S", 0.05)
+    assert (await tools.probe("copilot", "company"))["connection"] == "timeout"
 
 
 async def _terminal_session_args(monkeypatch: pytest.MonkeyPatch) -> list[str]:
@@ -339,6 +484,11 @@ async def _sdk_session_args(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     disabled = state["create_kwargs"][0].get("mcp", {}).get("disabled_servers", [])
     # The SDK takes names, not arguments; show them as the other forms do.
     return [arg for name in disabled for arg in ("--disable-mcp-server", name)]
+
+
+def test_every_copilot_form_has_its_switches() -> None:
+    forms = {harness for harness in valid_harnesses() if copilot_assets._is_copilot(harness)}
+    assert set(HARNESS_EXECUTORS["copilot"]) == {*forms, "acp:copilot-cli"}
 
 
 @pytest.mark.parametrize(
