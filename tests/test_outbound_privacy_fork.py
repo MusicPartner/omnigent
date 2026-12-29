@@ -21,34 +21,38 @@ from omnigent.runtime.launch_contributions import (
     wrap_codex_provider_config,
     wrap_codex_sdk_spawn,
 )
-from omnigent.server.feature_flags import FEATURES_ENV_VAR, Feature, resolve_feature_flags
 
 patches.install()
 
 _PRIVACY_ENV_NAMES = set(outbound_privacy.CLAUDE_CODE_PRIVACY_ENV)
+_SERVER_VALUE = "OMNIGENT_SERVER_OUTBOUND_PRIVACY"
 
 
 def _set_flag(monkeypatch: pytest.MonkeyPatch, *, enabled: bool) -> None:
     if enabled:
-        monkeypatch.setenv(FEATURES_ENV_VAR, Feature.OUTBOUND_PRIVACY.value)
+        monkeypatch.setenv(_SERVER_VALUE, "1")
     else:
-        monkeypatch.delenv(FEATURES_ENV_VAR, raising=False)
+        monkeypatch.delenv(_SERVER_VALUE, raising=False)
 
 
 def _codex_overrides(argv: list[str]) -> list[str]:
     return [argv[index + 1] for index, arg in enumerate(argv[:-1]) if arg == "-c"]
 
 
-def test_flag_is_off_by_default_and_read_on_each_call(monkeypatch: pytest.MonkeyPatch) -> None:
-    _set_flag(monkeypatch, enabled=False)
-    assert not resolve_feature_flags().enabled(Feature.OUTBOUND_PRIVACY)
-    assert not outbound_privacy.outbound_privacy_enabled()
+def test_it_is_off_by_default_and_read_on_each_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    for enabled in (False, True, False):
+        _set_flag(monkeypatch, enabled=enabled)
+        assert outbound_privacy.outbound_privacy_enabled() is enabled
 
-    monkeypatch.setenv(FEATURES_ENV_VAR, Feature.OUTBOUND_PRIVACY.value)
-    assert outbound_privacy.outbound_privacy_enabled()
 
-    monkeypatch.delenv(FEATURES_ENV_VAR)
-    assert not outbound_privacy.outbound_privacy_enabled()
+def test_telemetry_counts_as_opted_out_while_the_setting_cannot_be_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def unreadable() -> bool:
+        raise RuntimeError("database is unreachable")
+
+    monkeypatch.setattr(outbound_privacy, "outbound_privacy_enabled", unreadable)
+    assert outbound_privacy.wrap_is_disabled(lambda: False)() is True
 
 
 @dataclass

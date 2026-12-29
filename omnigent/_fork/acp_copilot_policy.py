@@ -199,7 +199,6 @@ registry.register(
         capability=acp_policy_server_setting.CAP_HOST_SETTING,
         env_var=acp_policy_server_setting.STAMP_ENV_VAR,
         pin_config=("acp_policy", "all_tools"),
-        resolve=registry.resolve_enforced_or_local,
         order=20,
     )
 )

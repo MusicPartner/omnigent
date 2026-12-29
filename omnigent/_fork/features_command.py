@@ -15,6 +15,7 @@ RETIRED_FLAGS = frozenset(
         "azure_devops_server",
         "connection_attribution_headers",
         "credentials_fail_closed",
+        "outbound_privacy",
         "project_connections",
         "request_secret",
         "unattended_sessions",

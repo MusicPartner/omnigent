@@ -345,7 +345,6 @@ FEATURES: tuple[ForkFeature, ...] = (
         id="outbound_privacy",
         title="Outbound privacy",
         upstream_pr=True,
-        flags=("outbound_privacy",),
         paths=(
             "omnigent/_fork/outbound_privacy.py",
             "web/src/components/ai-elements/message.fork.test.tsx",

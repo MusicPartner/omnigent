@@ -38,11 +38,6 @@ class _ServerHosts(StringList):
         return split_entries(raw.get("hosts"))
 
 
-def _resolve_union(central: Any, local: Any) -> Any:
-    """The enforced host list joins the host's own list."""
-    return tuple(dict.fromkeys((*local, *central))) if central is not None else local
-
-
 register(
     CentralSetting(
         name="azure_devops_server",
@@ -55,14 +50,12 @@ register(
         modes=MODES,
         default_value=(),
         allowed_values=None,
-        stricter_locally=False,
         applies=APPLIES_NEW_SESSIONS,
         capability=CAP_AZURE_DEVOPS_SERVER,
         host_delivered=True,
         env_var="OMNIGENT_SERVER_AZURE_DEVOPS_SERVER",
         pin_config=("azure_devops", "server_hosts"),
         pin_env_var="OMNIGENT_GIT_PROVIDER_AZURE_DEVOPS_HOSTS",
-        resolve=_resolve_union,
         order=30,
     )
 )

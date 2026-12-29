@@ -28,7 +28,6 @@ const setting = {
   pinned_source: null,
   pinned_key: null,
   applies: "now",
-  stricter_locally: true,
   host_summary: {
     total: 100,
     applies: 98,

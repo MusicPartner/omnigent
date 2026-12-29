@@ -13,13 +13,12 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from omnigent.server.feature_flags import Feature, FeatureFlags
-
 if TYPE_CHECKING:
     from fastapi import FastAPI
 
     from omnigent.db.utils import SchemaOptions
     from omnigent.server.auth import AuthProvider
+    from omnigent.server.feature_flags import FeatureFlags
     from omnigent.server.host_registry import HostRegistry
     from omnigent.stores.conversation_store import ConversationStore
     from omnigent.stores.host_store import HostStore
@@ -110,14 +109,11 @@ class ForkServer:
             if part.install is not None:
                 part.install(self, app, stores)
 
-    def add_frontend_features(self, features: dict[str, bool], flags: FeatureFlags) -> None:
+    def add_frontend_features(self, features: dict[str, bool]) -> None:
         """Add what the web reads about the fork's features to *features*.
 
         :param features: The response's feature map, e.g. ``{"spaces": False}``; changed in place.
-        :param flags: The app's flags at the time of the request.
         """
-        # Stops the web's GitHub image requests.
-        features[Feature.OUTBOUND_PRIVACY.value] = flags.enabled(Feature.OUTBOUND_PRIVACY)
         # Always on; a runner or web client of an earlier build acts on them only when told so.
         features.update(project_connections=True, unattended_sessions=True)
         for part in _ordered_parts():

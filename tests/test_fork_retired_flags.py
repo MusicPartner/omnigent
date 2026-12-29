@@ -43,7 +43,7 @@ def test_a_server_starts_with_the_whole_line_of_an_earlier_release(prefix: str, 
         "runner_pool",
     )
     flags = resolve_feature_flags({FEATURES_ENV_VAR: ",".join(prefix + name for name in names)})
-    assert flags.enabled(Feature.OUTBOUND_PRIVACY) is flags.enabled(Feature.RUNNER_POOL) is on
+    assert flags.enabled(Feature.RUNNER_POOL) is on
 
 
 def test_a_misspelled_flag_still_stops_the_start() -> None:

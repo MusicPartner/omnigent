@@ -127,7 +127,6 @@ function listSetting(
     pinned_source: null,
     pinned_key: null,
     applies: "new_sessions",
-    stricter_locally: false,
     host_summary: NO_HOSTS,
     ...overrides,
   } as CentralSetting;
@@ -140,7 +139,6 @@ function onlySetting(overrides: Partial<Extract<CentralSetting, { value_type: "b
     title: "Check all tool calls",
     description: "Policies check every tool call.",
     allowed_values: [true],
-    stricter_locally: false,
     ...overrides,
   });
 }

@@ -73,7 +73,6 @@ def setting_payload(
         "pinned_source": pin.source if pin is not None else None,
         "pinned_key": pin.key if pin is not None else None,
         "applies": setting.applies,
-        "stricter_locally": setting.stricter_locally,
         "allowed_values": list(setting.allowed_values)
         if setting.allowed_values is not None
         else None,

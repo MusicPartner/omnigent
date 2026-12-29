@@ -8,7 +8,6 @@ from typing import Any
 
 import httpx
 import pytest
-from fastapi import FastAPI
 from sqlalchemy.exc import OperationalError
 
 from omnigent._fork import server_app
@@ -31,15 +30,18 @@ async def test_info_reports_the_fork_web_flags_off_by_default(client: httpx.Asyn
 
 
 @pytest.mark.asyncio
-async def test_info_reports_outbound_privacy_on_live(
-    client: httpx.AsyncClient, app: FastAPI
+async def test_info_reports_outbound_privacy_while_the_server_enforces_it(
+    client: httpx.AsyncClient, db_uri: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    app.state.feature_flags = resolve_feature_flags({"OMNIGENT_FEATURES": "outbound_privacy"})
-
-    features = (await client.get("/v1/info")).json()["features"]
-
-    assert features["outbound_privacy"] is True
-    assert features["azure_devops_server"] is False
+    central = state.server_view()
+    assert central is not None
+    monkeypatch.setattr(central, "_store", CentralSettingsStore(db_uri))
+    for mode, reported in (("enforced", True), ("host_decides", False)):
+        central.set_value(
+            "outbound_privacy", mode=mode, value=True, actor=None, require_admin=False
+        )
+        features = (await client.get("/v1/info")).json()["features"]
+        assert features["outbound_privacy"] is reported
 
 
 @pytest.mark.parametrize(
@@ -58,8 +60,14 @@ def test_a_server_that_just_started_offers_azure_devops_while_it_names_a_server_
     accounts: Any = SimpleNamespace(storage_location=db_uri)
     server = server_app.prepare({}, resolve_feature_flags({}), accounts, {})
     features: dict[str, bool] = {}
-    server.add_frontend_features(features, server.feature_flags)
+    server.add_frontend_features(features)
     assert features["azure_devops_server"] is offered
+    assert features["outbound_privacy"] is False
+    server.central_settings.set_value(
+        "outbound_privacy", mode="enforced", value=True, actor=None, require_admin=False
+    )
+    server.add_frontend_features(features)
+    assert features["outbound_privacy"] is True
 
 
 def test_a_server_starts_while_its_settings_cannot_be_read(
@@ -74,5 +82,11 @@ def test_a_server_starts_while_its_settings_cannot_be_read(
     monkeypatch.setattr(CentralSettingsStore, "_load", unreadable)
     server = server_app.prepare({}, resolve_feature_flags({}), accounts, {})
     features: dict[str, bool] = {}
-    server.add_frontend_features(features, server.feature_flags)
+    server.add_frontend_features(features)
     assert features["azure_devops_server"] is False
+    # Not known counts as on: the web asks GitHub for no picture until the settings are read.
+    assert features["outbound_privacy"] is True
+    monkeypatch.setattr(CentralSettingsStore, "_load", lambda _store: {})
+    server.central_settings.enforced_value("outbound_privacy")
+    server.add_frontend_features(features)
+    assert features["outbound_privacy"] is False

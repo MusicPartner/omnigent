@@ -5492,7 +5492,7 @@ def create_app(
         # The flag alone doesn't mount the space routes; the web reads this to show spaces.
         frontend_features[Feature.SPACES.value] = app.state.spaces_available()
         # Fork seam: the fork's flags the web reads, resolved per request.
-        fork_server.add_frontend_features(frontend_features, app.state.feature_flags)
+        fork_server.add_frontend_features(frontend_features)
         frontend_features[Feature.MAIN_SESSION.value] = app.state.main_session_available()
         # installable_harnesses: the exact harness ids the install route accepts
         # (bare ids + native spellings resolving to an npm-installable family),

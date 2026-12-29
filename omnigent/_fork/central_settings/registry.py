@@ -1,9 +1,8 @@
-"""The central settings framework: what a setting declares and its one precedence rule.
+"""The central settings framework: what a setting declares.
 
 A feature registers its settings with :func:`register` while its topic module imports. The
 first lookup freezes the registry, so a later ``register`` raises. A setting that names a
-release feature is live only while that feature is on. ``resolve(central, local)`` returns the
-effective value: ``central`` is the enforced value, or ``None`` under ``host_decides``.
+release feature is live only while that feature is on.
 Values are not secret: admins, hosts and runners read them. Never register a secret.
 Standard library and the feature-flag module only, so runners and hosts import it cheaply.
 """
@@ -27,18 +26,6 @@ APPLIES_NOW = "now"
 # its own capability when a host stamps it into the runners it launches.
 CAP_CENTRAL_SETTINGS = "central_settings"
 
-Resolver = Callable[[Any, Any], Any]
-
-
-def resolve_enforced_or_local(central: Any, local: Any) -> Any:
-    """The enforced value replaces the local one."""
-    return local if central is None else central
-
-
-def resolve_stricter_or_local(central: Any, local: Any) -> Any:
-    """True is the stricter value: the host may tighten an enforced setting, never loosen it."""
-    return local if central is None else bool(central or local)
-
 
 @dataclass(frozen=True)
 class CentralSetting:
@@ -52,7 +39,6 @@ class CentralSetting:
     :ivar default_value: The value shown while nothing is enforced; must itself be allowed.
     :ivar allowed_values: The values an operator may enforce, or ``None`` for any value. On a
         text setting the Admin page offers them as a choice.
-    :ivar stricter_locally: Whether a host may keep a stricter local value than the enforced one.
     :ivar applies: ``"now"`` when hosts apply the change at once, else ``"new_sessions"``.
     :ivar capability: Host capability a host advertises when it applies the setting.
     :ivar host_delivered: Whether the server also sends the value to hosts (host frame).
@@ -61,7 +47,6 @@ class CentralSetting:
     :ivar pin_env_var: Environment variable that pins the setting and wins over its config key.
     :ivar refusal: Says why a well-formed value is not used, or ``None`` when it is. Such a
         value cannot be saved; one that is already set stays visible with this reason.
-    :ivar resolve: ``resolve(central, local) -> effective``.
     :ivar order: Position in the Admin list and host capability list, lowest first.
     """
 
@@ -71,13 +56,11 @@ class CentralSetting:
     default_value: Any
     applies: str
     env_var: str
-    resolve: Resolver
     order: int
     feature: Feature | None = None
     value_type: ValueType = BOOL
     allowed_values: tuple[Any, ...] | None = None
     modes: tuple[str, ...] = MODES
-    stricter_locally: bool = False
     capability: str = CAP_CENTRAL_SETTINGS
     host_delivered: bool = False
     pin_config: tuple[str, str] | None = None
@@ -131,9 +114,3 @@ def setting_named(name: str) -> CentralSetting | None:
     """The setting called *name*, or ``None``."""
     settings()
     return _by_name.get(name)
-
-
-def effective_value(name: str, local: Any, central: Any) -> Any:
-    """The effective value of setting *name*, given its enforced *central* value or ``None``."""
-    settings()
-    return _by_name[name].resolve(central, local)

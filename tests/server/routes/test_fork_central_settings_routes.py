@@ -142,16 +142,18 @@ def _client(
 
 
 @pytest.mark.parametrize(
-    ("features", "flagged"), [(set(), []), ({Feature.OUTBOUND_PRIVACY}, ["outbound_privacy"])]
+    ("features", "flagged"), [(set(), []), ({Feature.RUNNER_POOL}, ["flagged"])]
 )
 def test_list_hides_a_setting_whose_feature_is_off(
-    features: set[Feature], flagged: list[str]
+    features: set[Feature], flagged: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    register_only(monkeypatch, *registry._registered, *flagged_settings())
     client, _ = _client(features=features)
     response = client.get("/v1/central-settings", headers={"X-User": ADMIN})
     assert response.status_code == 200
     assert [row["name"] for row in response.json()["settings"]] == [
         *flagged,
+        "outbound_privacy",
         "acp_policy_all_tools",
         "azure_devops_server",
     ]
@@ -180,7 +182,7 @@ def test_an_older_page_that_names_no_types_gets_only_the_types_it_knows(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     register_only(monkeypatch, *registry._registered, NUMBER, TEXT, LIST)
-    client, _ = _client(features={Feature.OUTBOUND_PRIVACY})
+    client, _ = _client(features=set())
     rows = client.get("/v1/central-settings", headers={"X-User": ADMIN}).json()["settings"]
     assert [row["name"] for row in rows] == [
         "example_list",
@@ -249,7 +251,7 @@ def test_the_claude_settings_need_no_flag_and_refuse_a_value_claude_code_would_n
 
 
 def test_list_is_admin_only() -> None:
-    client, _ = _client(features={Feature.OUTBOUND_PRIVACY})
+    client, _ = _client(features=set())
     assert client.get("/v1/central-settings", headers={"X-User": MEMBER}).status_code == 403
     assert client.get("/v1/central-settings").status_code == 401
 
@@ -264,7 +266,7 @@ def test_a_row_reports_its_pin_reason_and_each_hosts_support() -> None:
         connections=connections,
         config={"acp_policy": {"all_tools": True}},
     )
-    row = client.get("/v1/central-settings", headers={"X-User": ADMIN}).json()["settings"][0]
+    row = client.get("/v1/central-settings", headers={"X-User": ADMIN}).json()["settings"][1]
     assert row["name"] == "acp_policy_all_tools"
     assert row["pinned"] is True
     assert row["pinned_source"] == "Set by the server configuration"
@@ -283,7 +285,7 @@ def test_put_stores_the_value_returns_the_row_and_pushes_to_capable_hosts() -> N
     older = _Connection("Beta", [])
     store = _Store()
     client, _ = _client(
-        features={Feature.OUTBOUND_PRIVACY},
+        features=set(),
         connections={"host-new": capable, "host-old": older},
         store=store,
     )
@@ -332,14 +334,14 @@ def test_a_host_list_change_reaches_the_host_process_as_a_list() -> None:
         (
             "/v1/central-settings/runner_pool",
             {"mode": "enforced", "value": True},
-            {Feature.OUTBOUND_PRIVACY},
+            set(),
             {},
             True,
             404,
         ),
         (
-            "/v1/central-settings/outbound_privacy",
-            {"mode": "enforced", "value": True},
+            "/v1/central-settings/flagged",
+            {"mode": "enforced", "value": ["a"]},
             set(),
             {},
             True,
@@ -356,7 +358,7 @@ def test_a_host_list_change_reaches_the_host_process_as_a_list() -> None:
         (
             "/v1/central-settings/outbound_privacy",
             {"mode": "maybe", "value": True},
-            {Feature.OUTBOUND_PRIVACY},
+            set(),
             {},
             True,
             422,
@@ -364,7 +366,7 @@ def test_a_host_list_change_reaches_the_host_process_as_a_list() -> None:
         (
             "/v1/central-settings/outbound_privacy",
             {"mode": "enforced", "value": False},
-            {Feature.OUTBOUND_PRIVACY},
+            set(),
             {},
             True,
             422,
@@ -380,7 +382,7 @@ def test_a_host_list_change_reaches_the_host_process_as_a_list() -> None:
         (
             "/v1/central-settings/outbound_privacy",
             {"mode": "enforced", "value": True},
-            {Feature.OUTBOUND_PRIVACY},
+            set(),
             {},
             False,
             503,
@@ -403,7 +405,9 @@ def test_put_reports_each_refusal_with_its_status(
     config: dict[str, object],
     store: bool,
     status: int,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    register_only(monkeypatch, *registry._registered, *flagged_settings())
     client, _ = _client(
         features=features,
         config=config,
@@ -444,7 +448,7 @@ class _LoopRecordingStore(_Store):
 
 def test_the_list_and_put_reach_the_database_off_the_event_loop() -> None:
     store = _LoopRecordingStore()
-    client, _ = _client(features={Feature.OUTBOUND_PRIVACY}, store=store)
+    client, _ = _client(features=set(), store=store)
     client.get("/v1/central-settings", headers={"X-User": ADMIN})
     assert set(store.on_loop) == {("read_all", False)}
     store.on_loop.clear()
@@ -459,7 +463,7 @@ def test_the_list_and_put_reach_the_database_off_the_event_loop() -> None:
 
 def test_put_by_a_member_is_forbidden_and_stores_nothing() -> None:
     store = _Store()
-    client, _ = _client(features={Feature.OUTBOUND_PRIVACY}, store=store)
+    client, _ = _client(features=set(), store=store)
     response = client.put(
         "/v1/central-settings/outbound_privacy",
         json={"mode": "enforced", "value": True},
@@ -496,7 +500,7 @@ def test_summary_counts_every_host_at_any_size(
     total: int, expected_applies: int, expected_unsupported: int
 ) -> None:
     client, _ = _client(
-        features={Feature.OUTBOUND_PRIVACY},
+        features=set(),
         connections=_many_hosts(total, unsupported_every=17),
     )
     summary = _summary(client, "outbound_privacy")
@@ -508,7 +512,7 @@ def test_summary_counts_every_host_at_any_size(
 
 def test_summary_caps_the_exceptions_and_counts_the_rest() -> None:
     client, _ = _client(
-        features={Feature.OUTBOUND_PRIVACY},
+        features=set(),
         connections=_many_hosts(120, unsupported_every=17),
     )
     summary = _summary(client, "outbound_privacy")
@@ -529,7 +533,7 @@ def test_an_exception_names_the_version_a_host_needs_for_a_host_delivered_settin
         connections={"host-old": _Connection("Older", [CAP_AZURE_DEVOPS_SERVER], "0.24.0")},
         store=_Store(),
     )
-    row = client.get("/v1/central-settings", headers={"X-User": ADMIN}).json()["settings"][1]
+    row = client.get("/v1/central-settings", headers={"X-User": ADMIN}).json()["settings"][2]
     assert row["name"] == "azure_devops_server"
     [exception] = row["host_summary"]["exceptions"]
     assert exception["reason"] == "Runs Omnigent 0.24.0; needs 0.25 or newer"
@@ -541,7 +545,7 @@ def test_an_exception_for_a_host_with_an_unknown_version_says_an_older_omnigent(
         connections={"host-old": _Connection("Older", [])},
         store=_Store(),
     )
-    row = client.get("/v1/central-settings", headers={"X-User": ADMIN}).json()["settings"][1]
+    row = client.get("/v1/central-settings", headers={"X-User": ADMIN}).json()["settings"][2]
     assert row["name"] == "azure_devops_server"
     [exception] = row["host_summary"]["exceptions"]
     assert exception["reason"] == "Runs an older Omnigent; needs 0.25 or newer"
@@ -549,7 +553,7 @@ def test_an_exception_for_a_host_with_an_unknown_version_says_an_older_omnigent(
 
 def test_hosts_page_lists_hosts_that_cannot_apply_first_with_the_total() -> None:
     client, _ = _client(
-        features={Feature.OUTBOUND_PRIVACY},
+        features=set(),
         connections=_many_hosts(120, unsupported_every=17),
     )
     response = client.get(
@@ -570,9 +574,7 @@ def test_hosts_page_lists_hosts_that_cannot_apply_first_with_the_total() -> None
 
 
 def test_hosts_page_defaults_to_fifty_rows() -> None:
-    client, _ = _client(
-        features={Feature.OUTBOUND_PRIVACY}, connections=_many_hosts(120, unsupported_every=17)
-    )
+    client, _ = _client(features=set(), connections=_many_hosts(120, unsupported_every=17))
     body = client.get(
         "/v1/central-settings/outbound_privacy/hosts", headers={"X-User": ADMIN}
     ).json()
@@ -581,7 +583,7 @@ def test_hosts_page_defaults_to_fifty_rows() -> None:
 
 def test_hosts_page_filters_by_status_and_by_name() -> None:
     client, _ = _client(
-        features={Feature.OUTBOUND_PRIVACY},
+        features=set(),
         connections=_many_hosts(120, unsupported_every=17),
     )
     path = "/v1/central-settings/outbound_privacy/hosts"
@@ -601,9 +603,7 @@ def test_hosts_page_filters_by_status_and_by_name() -> None:
 
 
 def test_hosts_page_is_empty_when_no_host_matches() -> None:
-    client, _ = _client(
-        features={Feature.OUTBOUND_PRIVACY}, connections=_many_hosts(1, unsupported_every=17)
-    )
+    client, _ = _client(features=set(), connections=_many_hosts(1, unsupported_every=17))
     body = client.get(
         "/v1/central-settings/outbound_privacy/hosts",
         params={"q": "nobody"},
@@ -618,7 +618,7 @@ def test_hosts_page_is_empty_when_no_host_matches() -> None:
     ids=["limit-too-small", "limit-too-large", "negative-offset", "unknown-status", "query-long"],
 )
 def test_hosts_page_rejects_bad_paging_and_filters(params: dict[str, object]) -> None:
-    client, _ = _client(features={Feature.OUTBOUND_PRIVACY})
+    client, _ = _client(features=set())
     response = client.get(
         "/v1/central-settings/outbound_privacy/hosts", params=params, headers={"X-User": ADMIN}
     )
@@ -626,9 +626,7 @@ def test_hosts_page_rejects_bad_paging_and_filters(params: dict[str, object]) ->
 
 
 def test_hosts_page_accepts_the_largest_page() -> None:
-    client, _ = _client(
-        features={Feature.OUTBOUND_PRIVACY}, connections=_many_hosts(120, unsupported_every=17)
-    )
+    client, _ = _client(features=set(), connections=_many_hosts(120, unsupported_every=17))
     body = client.get(
         "/v1/central-settings/outbound_privacy/hosts",
         params={"limit": 100},
@@ -637,19 +635,20 @@ def test_hosts_page_accepts_the_largest_page() -> None:
     assert len(body["hosts"]) == 100
 
 
-def test_hosts_page_refuses_unknown_and_disabled_settings_and_members() -> None:
+def test_hosts_page_refuses_unknown_and_disabled_settings_and_members(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    register_only(monkeypatch, *registry._registered, *flagged_settings())
     client, _ = _client(features=set())
     assert (
         client.get("/v1/central-settings/runner_pool/hosts", headers={"X-User": ADMIN}).status_code
         == 404
     )
     assert (
-        client.get(
-            "/v1/central-settings/outbound_privacy/hosts", headers={"X-User": ADMIN}
-        ).status_code
+        client.get("/v1/central-settings/flagged/hosts", headers={"X-User": ADMIN}).status_code
         == 404
     )
-    client, _ = _client(features={Feature.OUTBOUND_PRIVACY})
+    client, _ = _client(features=set())
     assert (
         client.get(
             "/v1/central-settings/outbound_privacy/hosts", headers={"X-User": MEMBER}

@@ -20,7 +20,6 @@ export function boolSetting(
     pinned_source: null,
     pinned_key: null,
     applies: "now",
-    stricter_locally: true,
     host_summary: { total: 0, applies: 0, unsupported: 0, exceptions: [], exceptions_total: 0 },
     ...overrides,
   } as CentralSetting;

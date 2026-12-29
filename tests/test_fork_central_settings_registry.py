@@ -82,9 +82,9 @@ def test_launch_snapshot_closes_registration() -> None:
     "lookup",
     [
         lambda: registry.setting_named("acp_policy_all_tools"),
-        lambda: registry.effective_value("acp_policy_all_tools", True, None),
+        registry.settings,
     ],
-    ids=["setting_named", "effective_value"],
+    ids=["setting_named", "settings"],
 )
 def test_a_lookup_closes_registration(open_registry: list[Any], lookup: Any) -> None:
     lookup()
@@ -122,45 +122,6 @@ def clean_state(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> Iterator[None
     yield
     state.configure_server(None)
     state._applied = None
-
-
-# resolve: one precedence rule per setting, checked on its own.
-
-
-@pytest.mark.parametrize(
-    ("name", "central", "local", "expected"),
-    [
-        # Privacy is stricter-locally: a host may keep privacy on, never turn it off.
-        ("outbound_privacy", None, False, False),
-        ("outbound_privacy", None, True, True),
-        ("outbound_privacy", True, False, True),
-        ("outbound_privacy", False, True, True),
-        ("outbound_privacy", False, False, False),
-        # The Copilot policy takes the enforced value outright.
-        ("acp_policy_all_tools", True, False, True),
-        ("acp_policy_all_tools", False, True, False),
-        ("acp_policy_all_tools", None, True, True),
-    ],
-)
-def test_resolve_bool_settings(
-    name: str, central: bool | None, local: bool, expected: bool
-) -> None:
-    assert registry.effective_value(name, local, central) is expected
-
-
-@pytest.mark.parametrize(
-    ("central", "local", "expected"),
-    [
-        (None, ("a.example.com",), ("a.example.com",)),
-        (("b.example.com",), ("a.example.com",), ("a.example.com", "b.example.com")),
-        (("a.example.com",), ("a.example.com",), ("a.example.com",)),
-        ((), ("a.example.com",), ("a.example.com",)),
-    ],
-)
-def test_resolve_host_list_is_a_union_when_enforced(
-    central: tuple[str, ...] | None, local: tuple[str, ...], expected: tuple[str, ...]
-) -> None:
-    assert registry.effective_value("azure_devops_server", local, central) == expected
 
 
 def test_setting_names_are_the_known_settings() -> None:
@@ -410,9 +371,9 @@ def test_a_pin_beats_the_stored_value() -> None:
 
 def test_nothing_is_enforced_while_the_feature_is_off(monkeypatch: pytest.MonkeyPatch) -> None:
     register_only(monkeypatch, *flagged_settings())
-    store = _FakeStore({"outbound_privacy": _FakeRow(ENFORCED, True)})
+    store = _FakeStore({"flagged": _FakeRow(ENFORCED, ["a"])})
     central = _view(store=store, flags=lambda feature: False)
-    assert central.enforced_value("outbound_privacy") is None
+    assert central.enforced_value("flagged") is None
     assert central.any_enabled() is False
     assert central.host_values() == {}
 
@@ -519,10 +480,13 @@ def test_set_value_without_a_database_says_so() -> None:
         )
 
 
-def test_a_pin_with_the_feature_off_is_warned_about(caplog: pytest.LogCaptureFixture) -> None:
+def test_a_pin_with_the_feature_off_is_warned_about(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    register_only(monkeypatch, *flagged_settings())
     with caplog.at_level(logging.WARNING, logger="omnigent._fork.central_settings.state"):
-        _view(flags=lambda feature: False, config={"central_settings": {"outbound_privacy": True}})
-    assert "pinned but its feature outbound_privacy is off" in caplog.text
+        _view(flags=lambda feature: False, config={"central_settings": {"flagged": ["a"]}})
+    assert "pinned but its feature runner_pool is off" in caplog.text
 
 
 # what a process applies
