@@ -7,6 +7,7 @@ Only the server's HTTP answers and the terminal behind the registry are fake.
 from __future__ import annotations
 
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -121,9 +122,9 @@ async def test_both_launches_deliver_the_agents_text_and_sandbox() -> None:
 
 
 async def test_copilot_keeps_the_runners_folders_when_a_sandbox_filters_its_environment(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    folders = {"COPILOT_HOME": "/srv/copilot", "TEMP": "/srv/temp", "TMP": "/srv/tmp"}
+    folders = {name: str(tmp_path / name.lower()) for name in ("COPILOT_HOME", "TEMP", "TMP")}
     for name, value in folders.items():
         monkeypatch.setenv(name, value)
     launched, _ = await _launch_twice(_agent(_os_env("windows_jobobject")))
