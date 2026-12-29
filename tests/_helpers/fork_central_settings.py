@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from dataclasses import dataclass
 from typing import Any
 
@@ -11,6 +12,7 @@ from omnigent._fork import server_runner_settings
 from omnigent._fork.central_settings import registry
 from omnigent._fork.central_settings.registry import CentralSetting
 from omnigent._fork.central_settings.value_types import Number, StringList, Text, ValueType
+from omnigent.server.feature_flags import Feature
 
 
 def _starts_with_a_letter(text: str) -> None:
@@ -110,8 +112,8 @@ VALUE_CASES = [
 
 
 def flagged_settings() -> tuple[CentralSetting, ...]:
-    """The fork's settings that a release feature unlocks."""
-    return tuple(setting for setting in registry.settings() if setting.feature is not None)
+    """A setting that a release feature unlocks."""
+    return (dataclasses.replace(LIST, name="flagged", order=0, feature=Feature.RUNNER_POOL),)
 
 
 def register_only(monkeypatch: pytest.MonkeyPatch, *settings: CentralSetting) -> None:

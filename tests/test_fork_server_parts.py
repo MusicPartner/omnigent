@@ -16,6 +16,7 @@ def test_registered_parts_mount_in_the_order_the_app_relies_on() -> None:
         "connection state",
         "central settings",
         "azure devops server",
+        "outbound privacy",
         "project connections",
         "host agents",
         "acp agent names",
@@ -80,7 +81,7 @@ async def test_each_step_runs_the_parts_that_take_part_in_it(
         ("connected", "host"),
     ]
     features: dict[str, bool] = {}
-    server.add_frontend_features(features, flags)  # type: ignore[arg-type]
+    server.add_frontend_features(features)
     assert features["early"] is True
 
 

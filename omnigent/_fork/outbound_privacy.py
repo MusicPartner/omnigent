@@ -1,8 +1,8 @@
 """Block out-of-scope traffic and minimize harness telemetry (all platforms).
 
-Gated by the ``outbound_privacy`` release feature, read on each call so it turns on and
-off live. Off, every wrapper calls the upstream function unchanged. The Omnigent server,
-configured LLM gateways, user MCP servers and git hosts are not affected.
+On while the server enforces the ``outbound_privacy`` setting, read on each call so it turns
+on and off live. Off, every wrapper calls the upstream function unchanged. The Omnigent
+server, configured LLM gateways, user MCP servers and git hosts are not affected.
 
 Wrappers that need a registry key of their own are registered below. What the harness
 launches receive (Claude Code and Copilot CLI telemetry switches, the Codex analytics
@@ -22,6 +22,7 @@ from typing import Any
 
 from omnigent._fork.central_settings import registry
 from omnigent._fork.patches import Patch, register
+from omnigent._fork.server_app import ForkServer, ServerPart, register_server_part
 from omnigent.runtime.launch_contributions import (
     LaunchContribution,
     LaunchContributor,
@@ -29,7 +30,6 @@ from omnigent.runtime.launch_contributions import (
     LaunchStage,
     register_launch_contributor,
 )
-from omnigent.server.feature_flags import Feature
 
 CLAUDE_CODE_PRIVACY_ENV: dict[str, str] = {
     "DISABLE_TELEMETRY": "1",
@@ -55,19 +55,10 @@ _COPILOT_LAUNCHES = {
 
 
 def outbound_privacy_enabled() -> bool:
-    """Whether outbound privacy applies in this process: the central value, else the local flag.
-
-    The local ``outbound_privacy`` flag is read now; an enforced central value overrides it.
-    """
+    """Whether the server enforces outbound privacy, or did when this host last heard from it."""
     from omnigent._fork.central_settings import state
-    from omnigent.server.feature_flags import resolve_feature_flags
 
-    local = resolve_feature_flags().enabled(Feature.OUTBOUND_PRIVACY)
-    return bool(
-        registry.effective_value(
-            "outbound_privacy", local, state.central_value("outbound_privacy")
-        )
-    )
+    return state.central_value("outbound_privacy") is True
 
 
 def _is_windows() -> bool:
@@ -256,7 +247,6 @@ registry.register(
             "Turns off usage reporting by Omnigent, Claude Code, Codex and GitHub Copilot, and "
             "Omnigent's own update checks."
         ),
-        feature=Feature.OUTBOUND_PRIVACY,
         default_value=True,
         allowed_values=(True,),
         stricter_locally=True,
@@ -266,4 +256,15 @@ registry.register(
         resolve=registry.resolve_stricter_or_local,
         order=10,
     )
+)
+
+
+def _add_frontend_features(server: ForkServer, features: dict[str, bool]) -> None:
+    # Stops the web's GitHub image requests.
+    value = server.central_settings.enforced_value("outbound_privacy", cached=True)
+    features["outbound_privacy"] = value is True
+
+
+register_server_part(
+    ServerPart("outbound privacy", 36, add_frontend_features=_add_frontend_features)
 )

@@ -25,15 +25,4 @@ def fork_feature_definitions() -> tuple[FeatureDefinition, ...]:
             review_by_release="0.28.0",
             frontend_visible=False,
         ),
-        FeatureDefinition(
-            feature=Feature.OUTBOUND_PRIVACY,
-            description=(
-                "Stop usage telemetry, CLI update checks, the Databricks SDK auth fallback, and "
-                "Claude Code, Codex and GitHub Copilot telemetry"
-            ),
-            owner="server",
-            review_by_release="0.28.0",
-            # The web reads it from ForkServer; upstream pins the frontend dict.
-            frontend_visible=False,
-        ),
     )

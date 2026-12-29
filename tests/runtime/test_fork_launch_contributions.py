@@ -45,7 +45,6 @@ from omnigent.runtime.launch_contributions import (
     worker_start_env,
     wrap_build_spawn_env,
 )
-from omnigent.server.feature_flags import FEATURES_ENV_VAR
 from omnigent.windows_exec import NO_CWD_SEARCH, is_batch_file
 from tests._helpers.managed_route import (
     forget_sessions,
@@ -357,7 +356,7 @@ PROVIDER_MODELS = ({"id": "gateway-model", "default": True},)
 
 
 def _flags(monkeypatch: pytest.MonkeyPatch, *names: str) -> None:
-    monkeypatch.setenv(FEATURES_ENV_VAR, ",".join(names))
+    monkeypatch.setenv("OMNIGENT_SERVER_OUTBOUND_PRIVACY", "1" if names else "0")
 
 
 def _upstream(function: Any) -> Any:

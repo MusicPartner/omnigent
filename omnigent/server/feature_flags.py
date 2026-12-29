@@ -47,7 +47,6 @@ class Feature(StrEnum):
     CODEX_PLAN_AT_LAUNCH = "codex_plan_at_launch"
     USAGE_PAGE = "usage_page"
     RUNNER_POOL = "runner_pool"
-    OUTBOUND_PRIVACY = "outbound_privacy"
     HARNESS_INSTALL = "harness_install"
     MCP_DISABLED_SERVERS = "mcp_disabled_servers"
     MCP_DISABLED_SERVERS_CLAUDE = "mcp_disabled_servers_claude"

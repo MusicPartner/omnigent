@@ -410,9 +410,9 @@ def test_a_pin_beats_the_stored_value() -> None:
 
 def test_nothing_is_enforced_while_the_feature_is_off(monkeypatch: pytest.MonkeyPatch) -> None:
     register_only(monkeypatch, *flagged_settings())
-    store = _FakeStore({"outbound_privacy": _FakeRow(ENFORCED, True)})
+    store = _FakeStore({"flagged": _FakeRow(ENFORCED, ["a"])})
     central = _view(store=store, flags=lambda feature: False)
-    assert central.enforced_value("outbound_privacy") is None
+    assert central.enforced_value("flagged") is None
     assert central.any_enabled() is False
     assert central.host_values() == {}
 
@@ -519,10 +519,13 @@ def test_set_value_without_a_database_says_so() -> None:
         )
 
 
-def test_a_pin_with_the_feature_off_is_warned_about(caplog: pytest.LogCaptureFixture) -> None:
+def test_a_pin_with_the_feature_off_is_warned_about(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    register_only(monkeypatch, *flagged_settings())
     with caplog.at_level(logging.WARNING, logger="omnigent._fork.central_settings.state"):
-        _view(flags=lambda feature: False, config={"central_settings": {"outbound_privacy": True}})
-    assert "pinned but its feature outbound_privacy is off" in caplog.text
+        _view(flags=lambda feature: False, config={"central_settings": {"flagged": ["a"]}})
+    assert "pinned but its feature runner_pool is off" in caplog.text
 
 
 # what a process applies

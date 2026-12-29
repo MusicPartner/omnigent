@@ -109,7 +109,7 @@ def test_a_launch_frame_carries_nothing_while_every_feature_is_off(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     register_only(monkeypatch, *flagged_settings())
-    store = _Store({"outbound_privacy": _row(ENFORCED, True)})
+    store = _Store({"flagged": _row(ENFORCED, ["a"])})
     state.build_central_settings(
         config={},
         environ={},
@@ -130,7 +130,6 @@ def test_a_launch_frame_carries_each_enforced_value_in_its_wire_form() -> None:
             "azure_devops_server": _row(ENFORCED, ["devops.example.com/tfs"]),
             "claude_client_label": _row(HOST_DECIDES, "cli"),
         },
-        features=frozenset({Feature.OUTBOUND_PRIVACY}),
     )
     payload = _launch_payload()
     runner_settings.add_to_launch_payload(payload)
@@ -141,9 +140,7 @@ def test_a_launch_frame_carries_each_enforced_value_in_its_wire_form() -> None:
 
 
 def test_a_launch_frame_keeps_keys_the_payload_already_has() -> None:
-    _serve(
-        {"outbound_privacy": _row(ENFORCED, True)}, features=frozenset({Feature.OUTBOUND_PRIVACY})
-    )
+    _serve({"outbound_privacy": _row(ENFORCED, True)})
     payload = {**_launch_payload(), "outbound_privacy": False}
     runner_settings.add_to_launch_payload(payload)
     assert payload["outbound_privacy"] is False
@@ -485,7 +482,6 @@ async def test_the_host_receive_loop_forgets_at_hello_and_applies_the_servers_fr
 def test_a_host_is_pushed_the_values_only_when_it_advertises_the_capability() -> None:
     central = _serve(
         {"outbound_privacy": _row(ENFORCED, True)},
-        features=frozenset({Feature.OUTBOUND_PRIVACY}),
     )
     capable = SimpleNamespace(
         hello=SimpleNamespace(capabilities=[registry.CAP_CENTRAL_SETTINGS]),
@@ -514,25 +510,21 @@ def test_outbound_privacy_follows_an_enforced_central_value_on_every_process() -
     assert outbound_privacy_enabled() is False
 
 
-def test_a_runner_follows_its_stamped_privacy_value_even_with_its_own_flag_off(
+def test_a_runner_follows_its_stamped_privacy_value(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from omnigent._fork.outbound_privacy import outbound_privacy_enabled
 
     monkeypatch.setenv(PRIVACY_ENV, "1")
     assert outbound_privacy_enabled() is True
-    # Privacy is stricter locally: an enforced "off" cannot turn off a host whose flag is on.
     monkeypatch.setenv(PRIVACY_ENV, "0")
-    monkeypatch.setenv("OMNIGENT_FEATURES", "outbound_privacy")
-    assert outbound_privacy_enabled() is True
+    assert outbound_privacy_enabled() is False
 
 
-def test_the_server_applies_its_own_privacy_value_with_its_feature_on() -> None:
+def test_the_server_applies_its_own_privacy_value() -> None:
     from omnigent._fork.outbound_privacy import outbound_privacy_enabled
 
-    _serve(
-        {"outbound_privacy": _row(ENFORCED, True)}, features=frozenset({Feature.OUTBOUND_PRIVACY})
-    )
+    _serve({"outbound_privacy": _row(ENFORCED, True)})
     assert outbound_privacy_enabled() is True
 
 
