@@ -36,6 +36,15 @@ COMMAND_KEYWORDS = frozenset(
     {"if", "then", "elif", "else", "while", "until", "do", "!", "time", "coproc"}
 )
 _KEYWORDS = COMMAND_KEYWORDS | {"for", "fi", "done"}
+# Reserved words that a command follows: ``do git push`` runs ``git push``. ``time`` is a
+# wrapper to the splitter, except in ``time ! git push``.
+_RESERVED_WORDS = re.compile(
+    r"\A(?:(?:do|then|else|elif|if|while|until|coproc|!|time(?=\s+!))\s+)+"
+)
+# ``bash -n FILE`` and a ``find`` without an action run nothing, but the policies ask about them.
+RUNS_NOTHING = re.compile(
+    r"(?:ba|z|da|k)?sh\s+-n\s+[^-+\s]|find\s(?!.*-(?:exec|ok|delete|f))", re.S
+)
 _ASSIGNING_COMMANDS = frozenset({"export", "local", "readonly"})
 # Commands and forms that set a variable without an assignment this module reads.
 OTHER_WRITER = re.compile(
@@ -185,6 +194,17 @@ def _with_operators(command: str, segments: list[str]) -> Iterator[tuple[str, st
     yield command[position:], "", ""
 
 
+def with_reserved_word_commands(segments: list[str]) -> list[str]:
+    """Add what runs behind ``do``, ``then`` or ``!`` after its own segment."""
+    found: list[str] = []
+    for segment in segments:
+        found.append(segment)
+        command = _RESERVED_WORDS.sub("", segment)
+        if command != segment and not RUNS_NOTHING.match(command):
+            found.append(command)
+    return found
+
+
 def variable_arguments(command: str) -> tuple[list[str], list[str]]:
     """Judge the variables in the arguments of ``git``, ``gh`` and ``rg``.
 
@@ -204,7 +224,7 @@ def variable_arguments(command: str) -> tuple[list[str], list[str]]:
     segments = [
         segment
         for before, segment in zip(["", *segments], segments, strict=False)
-        if before == segment or _shell._RESERVED_WORDS.sub("", before) != segment
+        if before == segment or _RESERVED_WORDS.sub("", before) != segment
     ]
     if sum(map(len, segments)) > _LONGEST_COMMAND:
         return _read_segments(command, segments, None)

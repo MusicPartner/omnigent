@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import datetime as _datetime
+import functools as _functools
 import re as _re
 from collections.abc import Callable
+from contextvars import ContextVar
 from types import ModuleType
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from omnigent._fork.patches import Patch, register
 
 if TYPE_CHECKING:
-    from omnigent.policies.builtins.safety import _PiiCategory
+    from omnigent.policies.schema import PolicyCallable, PolicyEvent, _PolicyCallableReturn
 
 
 _PII_CATEGORY_PATTERNS: dict[str, _re.Pattern[str]] = {
@@ -45,6 +47,8 @@ _SWEDISH_LABELS = {
 }
 
 _PII_ALLOWED_EMAIL_DOMAINS = ("users.noreply.github.com",)
+# The ``allowed_email_domains`` of the policy that is judging: all policies share the patterns.
+_extra_email_domains: ContextVar[tuple[str, ...]] = ContextVar("pii_email_domains", default=())
 
 
 def _digits_pass_luhn(digits: str) -> bool:
@@ -110,19 +114,13 @@ def _normalize_email_domains(domains: object) -> tuple[str, ...]:
     return tuple(domain.strip().lower().removeprefix("*.").lstrip("@") for domain in domains)
 
 
-def _make_personal_email_validator(
-    extra_domains: tuple[str, ...],
-) -> Callable[[_re.Match[str]], bool]:
-    """Return a filter that accepts an address unless its domain is allow-listed."""
-    allowed_domains = (*_PII_ALLOWED_EMAIL_DOMAINS, *extra_domains)
-
-    def is_personal_email(match: _re.Match[str]) -> bool:
-        domain = match.group().rsplit("@", 1)[-1].lower()
-        return not any(
-            domain == allowed or domain.endswith("." + allowed) for allowed in allowed_domains
-        )
-
-    return is_personal_email
+def _is_personal_email(match: _re.Match[str]) -> bool:
+    """Whether the domain of the address is not allow-listed."""
+    domain = match.group().rsplit("@", 1)[-1].lower()
+    return not any(
+        domain == allowed or domain.endswith("." + allowed)
+        for allowed in (*_PII_ALLOWED_EMAIL_DOMAINS, *_extra_email_domains.get())
+    )
 
 
 def _is_personnummer(match: _re.Match[str]) -> bool:
@@ -162,38 +160,67 @@ def _is_se_phone(match: _re.Match[str]) -> bool:
 # Per-category match filters: a regex hit counts as PII only when this returns True.
 _PII_MATCH_VALIDATORS: dict[str, Callable[[_re.Match[str]], bool]] = {
     "credit_card": _is_card_number,
+    "email": _is_personal_email,
     "se_personnummer": _is_personnummer,
     "se_orgnr": _is_orgnr,
     "se_phone": _is_se_phone,
 }
 
 
-def _extend_categories(
-    original: Callable[[list[str] | None], dict[str, _PiiCategory]],
-    _module: ModuleType,
-) -> Callable[[list[str] | None], dict[str, _PiiCategory]]:
-    def categories(allowed_email_domains: list[str] | None) -> dict[str, _PiiCategory]:
-        validators = {
-            **_PII_MATCH_VALIDATORS,
-            "email": _make_personal_email_validator(
-                _normalize_email_domains(allowed_email_domains)
-            ),
-        }
-        base = original(allowed_email_domains)
-        labels = {key: category[0] for key, category in base.items()} | _SWEDISH_LABELS
-        return {"ssn": base["ssn"]} | {
-            key: (labels[key], regex, validators.get(key))
-            for key, regex in _PII_CATEGORY_PATTERNS.items()
-        }
+class _CheckedPattern:
+    """Stands in for a compiled pattern: ``search`` skips the matches that fail the check."""
 
-    return categories
+    def __init__(
+        self, pattern: _re.Pattern[str], check: Callable[[_re.Match[str]], bool] | None
+    ) -> None:
+        self._pattern = pattern
+        self._check = check  # without one, every match counts
+
+    def search(self, text: str) -> _re.Match[str] | None:
+        return next(filter(self._check, self._pattern.finditer(text)), None)
+
+
+def _extend_patterns(original: dict[str, Any], _module: ModuleType) -> dict[str, Any]:
+    checked = {
+        key: _CheckedPattern(pattern, _PII_MATCH_VALIDATORS.get(key))
+        for key, pattern in _PII_CATEGORY_PATTERNS.items()
+    }
+    # The first category that matches names the reason, so the order counts.
+    others = {key: pattern for key, pattern in original.items() if key not in checked}
+    return {"ssn": original["ssn"]} | checked | others
+
+
+def _extend_labels(original: dict[str, str], _module: ModuleType) -> dict[str, str]:
+    return original | _SWEDISH_LABELS
+
+
+def _allow_email_domains(
+    original: Callable[..., PolicyCallable], _module: ModuleType
+) -> Callable[..., PolicyCallable]:
+    @_functools.wraps(original)
+    def factory(
+        *args: Any, allowed_email_domains: list[str] | None = None, **kwargs: Any
+    ) -> PolicyCallable:
+        domains = _normalize_email_domains(allowed_email_domains)
+        judge = original(*args, **kwargs)
+
+        def evaluate(event: PolicyEvent) -> _PolicyCallableReturn:
+            token = _extra_email_domains.set(domains)
+            try:
+                return judge(event)
+            finally:
+                _extra_email_domains.reset(token)
+
+        return evaluate
+
+    return factory
 
 
 _MODULE = "omnigent.policies.builtins.safety"
 
 
 def _extend_registry(
-    registry: list[dict[str, object]], _module: ModuleType
+    registry: list[dict[str, object]], module: ModuleType
 ) -> list[dict[str, object]]:
     entry = next(
         item for item in registry if item["handler"] == f"{_MODULE}.deny_pii_in_llm_request"
@@ -206,7 +233,7 @@ def _extend_registry(
     schema = entry["params_schema"]
     assert isinstance(schema, dict)
     properties = schema["properties"]
-    categories = ["ssn", *_PII_CATEGORY_PATTERNS]
+    categories = list(module._PII_CATEGORY_PATTERNS)  # extended by the patch before this one
     properties["pii_types"]["items"]["enum"] = categories
     properties["pii_types"]["default"] = categories.copy()
     schema["properties"] = {
@@ -227,10 +254,22 @@ def _extend_registry(
 register(
     Patch(
         _MODULE,
-        "_pii_categories",
-        _extend_categories,
-        "9cfa995c89da12ca",
-        "validate PII matches, add Swedish categories and allow configured email domains",
+        "_PII_CATEGORY_PATTERNS",
+        _extend_patterns,
+        None,
+        "validate PII matches and add Swedish categories",
+    )
+)
+register(
+    Patch(_MODULE, "_PII_CATEGORY_LABELS", _extend_labels, None, "name the Swedish categories")
+)
+register(
+    Patch(
+        _MODULE,
+        "deny_pii_in_llm_request",
+        _allow_email_domains,
+        "aa283380e6b65d0d",
+        "allow configured email domains",
     )
 )
 register(

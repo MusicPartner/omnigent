@@ -135,11 +135,14 @@ async def test_unattended_review(
         if kind:
             event = stream.publish.call_args.args[1]
             assert (event["tool"], event["kind"], event["mode"]) == ("PowerShell", kind, mode)
-            assert verdict["reason"] in event["reason"]
+            assert event["reason"] == (
+                "PowerShell did not run, because nobody is watching this session. "
+                + verdict["reason"]
+            )
             assert verdict.get("data") == (
                 {"unattended_rejection": True} if harness == "acp:example" else None
             )
-            assert ("rewrite the command in a checkable form" in verdict["reason"]) == (
+            assert ("Write the command in a simpler form" in verdict["reason"]) == (
                 kind == "unanalysable"
             )
         else:
@@ -156,7 +159,7 @@ async def test_unattended_review(
         },
     )
     error = mcp.raise_for_status().json()["error"]
-    assert "rewrite the command" in error["message"]
+    assert "Write the command in a simpler form" in error["message"]
     assert stream.publish.call_args.args[1]["type"] == "response.policy_denied"
     assert error["message"] in stream.publish.call_args.args[1]["reason"]
     # A rejected ASK leaves nothing behind that a later answer could apply.
@@ -838,7 +841,7 @@ async def test_an_agents_own_question_is_answered_no_in_an_unwatched_run(
     assert refused
     denied = stream.publish.call_args.args[1]
     assert denied["type"] == "response.policy_denied"
-    assert denied["reason"] == f"git status (question, scheduled run): {_NOBODY}"
+    assert denied["reason"] == _NOBODY
     assert resolve.await_args.args[:2] == (
         "conv_1",
         {
@@ -989,7 +992,7 @@ def _refused(session: Conversation) -> bool:
     from omnigent.runtime.tool_events import PolicyAsk
 
     flags = resolve_feature_flags({"OMNIGENT_FEATURES": "unattended_sessions"})
-    ask = PolicyAsk(session, flags, "PowerShell", "tool_call", None, None)
+    ask = PolicyAsk(session, flags, "PowerShell", "tool_call", None)
     return unattended._UnattendedDisposition().disposition(ask) is not None
 
 
@@ -1642,9 +1645,7 @@ async def test_a_terminals_own_question_does_not_wait_for_nobody(
         assert any(e.get("reason") == "unanswered" for e in published)
     if refused:
         assert answer == refusal
-        assert [(event["tool"], event["reason"]) for event in denied] == [
-            (tool, f"{tool} (question, scheduled run): {_NOBODY}")
-        ]
+        assert [(event["tool"], event["reason"]) for event in denied] == [(tool, _NOBODY)]
     else:
         # A person's own answer stays theirs: no reason of the server's, no banner.
         assert denied == []
@@ -2101,7 +2102,7 @@ _ACP = {"unattended_rejection": True}
 
 
 @pytest.mark.parametrize(
-    "labels,enabled,watched,ask_kind,expected",
+    "labels,enabled,watched,reason,expected",
     [
         ({LABEL: "copilot", MODE: "assisted"}, True, False, None, ("Approval required", None)),
         ({LABEL: "copilot", MODE: "assisted"}, True, True, None, None),
@@ -2115,9 +2116,10 @@ _ACP = {"unattended_rejection": True}
             {LABEL: "acp:example", MODE: "assisted"},
             True,
             False,
-            "unanalysable",
+            "guard: Could not check this shell command: x. Approve to run it?",
             (
-                "Approval required Please rewrite the command in a checkable form.",
+                "guard: Could not check this shell command: x. Approve to run it?"
+                " Write the command in a simpler form, so that it can be checked.",
                 _ACP,
             ),
         ),
@@ -2128,7 +2130,7 @@ def test_the_unattended_disposition_rejects_an_unwatched_ask(
     labels: dict[str, str],
     enabled: bool,
     watched: bool,
-    ask_kind: str | None,
+    reason: str | None,
     expected: tuple[str, dict[str, bool] | None] | None,
 ) -> None:
     from types import SimpleNamespace
@@ -2143,7 +2145,7 @@ def test_the_unattended_disposition_rejects_an_unwatched_ask(
     monkeypatch.setattr(unattended, "_person_streams", {"conv_1": [PERSON]} if watched else {})
     flags = resolve_feature_flags({"OMNIGENT_FEATURES": "unattended_sessions"} if enabled else {})
     session = SimpleNamespace(id="conv_1", labels=labels, root_conversation_id="conv_1")
-    ask = PolicyAsk(session, flags, "PowerShell", "tool_call", None, ask_kind)  # type: ignore[arg-type]
+    ask = PolicyAsk(session, flags, "PowerShell", "tool_call", reason)  # type: ignore[arg-type]
 
     context = contextvars.copy_context()
     # An earlier question in the same task got a card.
@@ -2153,6 +2155,30 @@ def test_the_unattended_disposition_rejects_an_unwatched_ask(
     assert result == (AskDisposition(*expected) if expected else None)
     assert stream.publish.called is bool(expected)
     assert context[unattended._shown_to_watcher] is watched
+
+
+def test_the_banner_of_an_ask_without_a_tool_names_no_phase(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    from omnigent.runtime.tool_events import PolicyAsk
+
+    stream = Mock()
+    monkeypatch.setattr(helpers, "session_stream", stream)
+    store = Mock(get_conversation=Mock(return_value=None))
+    monkeypatch.setattr("omnigent.runtime.get_conversation_store", lambda: store)
+    monkeypatch.setattr(unattended, "_person_streams", {})
+    flags = resolve_feature_flags({"OMNIGENT_FEATURES": "unattended_sessions"})
+    labels = {LABEL: "copilot", MODE: "assisted"}
+    session = SimpleNamespace(id="conv_1", labels=labels, root_conversation_id="conv_1")
+    ask = PolicyAsk(session, flags, "llm_request", "llm_request", "Over budget.")  # type: ignore[arg-type]
+
+    contextvars.copy_context().run(unattended._UnattendedDisposition().disposition, ask)
+
+    assert stream.publish.call_args.args[1]["reason"] == (
+        "This did not run, because nobody is watching this session. Over budget."
+    )
 
 
 @pytest.mark.parametrize("opened", ["parent", "root"])

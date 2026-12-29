@@ -4391,9 +4391,7 @@ class ClaudeSDKExecutor(Executor):
             if not isinstance(payload, dict) or not isinstance(payload.get("tool_input"), dict):
                 return fail_closed_hook_output("PreToolUse", "Invalid Bash tool input")
             try:
-                result = await self._evaluate_tool_call_policy(
-                    "Bash", payload["tool_input"], hook_cwd=payload.get("cwd")
-                )
+                result = await self._evaluate_tool_call_policy("Bash", payload["tool_input"])
             except Exception:
                 logger.exception("Bash policy hook failed; denying the call")
                 return fail_closed_hook_output("PreToolUse")
@@ -4486,8 +4484,6 @@ class ClaudeSDKExecutor(Executor):
         self,
         tool_name: str,
         tool_input: ToolArgs,
-        *,
-        hook_cwd: object = None,
     ) -> object | None:
         """
         Run a pre-execution TOOL_CALL policy evaluation for one tool call.
@@ -4543,10 +4539,10 @@ class ClaudeSDKExecutor(Executor):
         # the dispatch bridge / ProxyMcpManager — don't evaluate them twice.
         if tool_name.startswith(_OMNIGENT_MCP_PREFIX):
             return None
-        data: ToolArgs = {"name": tool_name, "arguments": tool_input}
-        if hook_cwd:
-            data["_hook_cwd"] = hook_cwd
-        _verdict = await _policy_eval("PHASE_TOOL_CALL", data)
+        _verdict = await _policy_eval(
+            "PHASE_TOOL_CALL",
+            {"name": tool_name, "arguments": tool_input},
+        )
         _action = getattr(_verdict, "action", None)
         if _action in ("POLICY_ACTION_ALLOW", "POLICY_ACTION_UNSPECIFIED"):
             # ALLOW / no-match — fall through (caller decides whether to also

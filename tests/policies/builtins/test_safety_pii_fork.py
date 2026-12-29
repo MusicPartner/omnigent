@@ -149,6 +149,18 @@ def test_allowed_email_domains_extends_allow_list(
     assert _email_verdict(address, allowed) == expected
 
 
+def test_allowed_email_domains_stay_with_their_policy() -> None:
+    """All policies share one pattern object; one policy's domains must not open another."""
+    event = llm_request_event(last_user_message="identity dev@example.com")
+    lenient = deny_pii_in_llm_request(allowed_email_domains=["example.com"])
+    strict = deny_pii_in_llm_request()
+    assert [judge(event)["result"] for judge in (lenient, strict, lenient)] == [
+        "ALLOW",
+        "DENY",
+        "ALLOW",
+    ]
+
+
 @pytest.mark.parametrize("bad", ["example.com", [1], [""], {"a": 1}])
 def test_allowed_email_domains_rejects_invalid_values(bad: object) -> None:
     with pytest.raises(ValueError, match="allowed_email_domains"):
