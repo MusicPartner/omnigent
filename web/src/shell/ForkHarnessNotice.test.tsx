@@ -18,6 +18,7 @@ import type { ManagedConnection } from "@/lib/connectionsApi";
 import { authenticatedFetch } from "@/lib/identity";
 import { testAgent } from "@/test/agentFixtures";
 import { harnessReportRow } from "@/test/forkSettingFixtures";
+import { setupAgent } from "./ForkHarnessNotice";
 import { NewChatLandingScreen, resetLandingDraft } from "./NewChatDialog";
 
 /** The primary harnesses that New Chat lists -> their names there. */
@@ -262,7 +263,12 @@ describe.each(["claude", "codex", "copilot"] as const)("a signed-out %s", (progr
   });
 });
 
-it.each(["copilot-native", COPILOT_ACP])("says how to sign in to %s", async (harness) => {
+it.each([
+  ["claude-native", "Claude authentication on laptop — run claude auth login"],
+  ["codex-native", "Codex authentication on laptop — run codex login"],
+  ["copilot-native", "GitHub Copilot authentication on laptop — run copilot login"],
+  [COPILOT_ACP, "GitHub Copilot authentication on laptop — run copilot login"],
+])("says how to sign in to %s", async (harness, words) => {
   report(200, { harnesses: [] });
   setHost({ ...READY, [harness]: "needs-auth" } as Host["configured_harnesses"]);
   open(SPARE);
@@ -270,10 +276,30 @@ it.each(["copilot-native", COPILOT_ACP])("says how to sign in to %s", async (har
 
   fireEvent.focus(screen.getByTestId(`new-chat-landing-agent-warning-${harness}`));
   await waitFor(() =>
-    expect(screen.getByRole("tooltip")).toHaveTextContent(
-      "needs GitHub Copilot authentication on laptop — run copilot login on that machine.",
-    ),
+    expect(screen.getByRole("tooltip")).toHaveTextContent(`needs ${words} on that machine.`),
   );
+});
+
+it("opens the sign-in dialog of the Copilot terminal for every Copilot", () => {
+  const agent = (harness: string) => testAgent("a", "a", { display_name: "Mine", harness });
+  expect(setupAgent(agent("copilot-native"))).toMatchObject({ harness: "copilot-native" });
+  expect(setupAgent(agent("copilot"))).toEqual({
+    harness: "copilot",
+    displayName: "GitHub Copilot (SDK)",
+  });
+  expect(setupAgent(agent(COPILOT_ACP))?.displayName).toBe("Copilot ACP");
+  expect(setupAgent(agent("codex"))).toBeFalsy();
+});
+
+it("lists GitHub Copilot in the main group with Claude Code and Codex", () => {
+  setHost(READY);
+  open("claude-native");
+  fireEvent.pointerDown(screen.getByTestId("new-chat-landing-agent-select"), { button: 0 });
+
+  for (const harness of ["claude-native", "codex-native", "copilot-native"]) {
+    expect(screen.getByTestId(`new-chat-landing-agent-${harness}`)).toBeTruthy();
+  }
+  expect(screen.queryByTestId(`new-chat-landing-agent-${COPILOT_ACP}`)).toBeNull();
 });
 
 it.each([

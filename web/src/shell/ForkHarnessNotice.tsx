@@ -2,10 +2,14 @@
 import type { ReactNode } from "react";
 
 import { useHarnessReport } from "@/hooks/useHarnessReport";
+import type { AvailableAgent } from "@/hooks/useAvailableAgents";
 import type { Host } from "@/hooks/useHosts";
 import { isCopilotAccountHarness } from "@/lib/forkCopilotAccount";
 import { isExplained, refusalOf, reportRowFor } from "@/lib/harnessReport";
+import { forkTextName } from "@/lib/forkHarnessNames";
 import { harnessStatus } from "@/lib/harnessFix";
+import { nativeCodingAgentForAvailableAgent } from "@/lib/nativeCodingAgents";
+import { harnessAccountKey } from "@/lib/nativeHarnessModes";
 
 /** *sentence* of the host, with what it puts in backquotes shown as code. */
 export function sentenceText(sentence: string): ReactNode {
@@ -54,7 +58,7 @@ type UsualMessage = (
 
 /**
  * Upstream's *usual* message of New Chat, with the host's own sentence in its place. A missing
- * sign-in of GitHub Copilot reads as that of Codex.
+ * sign-in of Claude Code and GitHub Copilot reads as that of Codex.
  */
 export function withHarnessSentence(usual: UsualMessage) {
   return (
@@ -62,16 +66,36 @@ export function withHarnessSentence(usual: UsualMessage) {
     host: Host | null | undefined,
     reason: string | null,
     harness: string | null | undefined,
-  ): ReactNode => (
-    <HarnessSentence harness={harness} host={host}>
-      {reason === "needs-auth" && harness && isCopilotAccountHarness(harness) ? (
-        <>
-          {agentName} needs GitHub Copilot authentication on {host?.name} — run{" "}
-          <code>copilot login</code> on that machine.
-        </>
-      ) : (
-        usual(agentName, host?.name, reason, harness)
-      )}
-    </HarnessSentence>
-  );
+  ): ReactNode => {
+    const login = reason === "needs-auth" && harness ? signInOf(harness) : null;
+    return (
+      <HarnessSentence harness={harness} host={host}>
+        {login ? (
+          <>
+            {agentName} needs {login.name} authentication on {host?.name} — run{" "}
+            <code>{login.command}</code> on that machine.
+          </>
+        ) : (
+          usual(agentName, host?.name, reason, harness)
+        )}
+      </HarnessSentence>
+    );
+  };
+}
+
+function signInOf(harness: string) {
+  if (isCopilotAccountHarness(harness)) return { name: "GitHub Copilot", command: "copilot login" };
+  const claude = harness === "claude-sdk" || harnessAccountKey(harness) === "claude";
+  return claude ? { name: "Claude", command: "claude auth login" } : null;
+}
+
+/** The agent whose sign-in dialog New Chat opens; every Copilot shares that of its terminal. */
+export function setupAgent(
+  agent: AvailableAgent | undefined,
+): { harness: string; displayName: string } | null | undefined {
+  const harness = agent?.harness;
+  if (!harness || harness === "copilot-native" || !isCopilotAccountHarness(harness)) {
+    return nativeCodingAgentForAvailableAgent(agent);
+  }
+  return { harness, displayName: forkTextName(harness) ?? agent.display_name };
 }

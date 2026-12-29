@@ -168,11 +168,22 @@ def _install_specs(
 def _prompt_install(original: Callable[..., bool], _module: ModuleType) -> Callable[..., bool]:
     @functools.wraps(original)
     def _prompt_install_harness(family: str, **options: Any) -> bool:
+        from rich.markup import escape
+
         from omnigent.onboarding import harness_install as install
-        from omnigent.onboarding.fork_harness_state import outdated_sentence
+        from omnigent.onboarding.fork_harness_state import (
+            key_state,
+            named_command,
+            outdated_sentence,
+        )
         from omnigent.onboarding.interactive import console, select
 
         binary = install.harness_cli_binary(family)
+        if named_command(family) and (sentence := key_state(family)[1]):
+            # The installer and its command reach another program than the named one.
+            console.print(f"  {escape(sentence)}")
+            # The Claude SDK needs the credentials, but not this program.
+            return family == install.ANTHROPIC_FAMILY and binary is not None
         found = install.harness_cli_version(family)[0]
         spec = install.harness_install_spec(family)
         if family != install.ANTHROPIC_FAMILY or not (spec and binary and found):

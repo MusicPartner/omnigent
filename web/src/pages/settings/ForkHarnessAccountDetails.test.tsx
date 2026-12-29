@@ -170,17 +170,15 @@ function host(overrides: Partial<Host>): Host {
   };
 }
 
-describe("Copilot SDK page", () => {
+describe("GitHub Copilot page", () => {
   it("says who is signed in, and ignores the models an older host reports", () => {
     hosts = [
       host({
-        configured_harnesses: { copilot: true },
-        harness_accounts: {
-          copilot: providersAccount(APPS_SIGN_IN, LOCAL_MODEL),
-        },
+        configured_harnesses: { "copilot-native": true },
+        harness_accounts: { copilot: providersAccount(APPS_SIGN_IN, LOCAL_MODEL) },
       }),
     ];
-    renderAt("/settings/harnesses/copilot");
+    renderAt("/settings/harnesses/copilot-native");
     openSettingsTab();
 
     expect(screen.getByText(APPS_SENTENCE)).toBeTruthy();
@@ -190,11 +188,11 @@ describe("Copilot SDK page", () => {
   it("reports a credential-store sign-in without a connection warning", () => {
     hosts = [
       host({
-        configured_harnesses: { copilot: true },
+        configured_harnesses: { "copilot-native": true },
         harness_accounts: { copilot: providersAccount(STORE_SIGN_IN) },
       }),
     ];
-    renderAt("/settings/harnesses/copilot");
+    renderAt("/settings/harnesses/copilot-native");
     openSettingsTab();
 
     expect(screen.getByText("Signed in to GitHub as example-user.")).toBeTruthy();
@@ -204,11 +202,11 @@ describe("Copilot SDK page", () => {
   it("says a machine with only an environment token is signed in through the environment", () => {
     hosts = [
       host({
-        configured_harnesses: { copilot: true },
+        configured_harnesses: { "copilot-native": true },
         harness_accounts: { copilot: providersAccount(ENV_SIGN_IN) },
       }),
     ];
-    renderAt("/settings/harnesses/copilot");
+    renderAt("/settings/harnesses/copilot-native");
     openSettingsTab();
 
     expect(screen.getByText("Signed in to GitHub with a token from the environment.")).toBeTruthy();
@@ -217,11 +215,11 @@ describe("Copilot SDK page", () => {
   it("explains when a GitHub sign-in is needed on a host that calls it ready", () => {
     hosts = [
       host({
-        configured_harnesses: { copilot: true },
+        configured_harnesses: { "copilot-native": true },
         harness_accounts: { copilot: providersAccount() },
       }),
     ];
-    renderAt("/settings/harnesses/copilot");
+    renderAt("/settings/harnesses/copilot-native");
     openSettingsTab();
 
     const [status] = screen.getAllByText("Configured");
@@ -233,8 +231,8 @@ describe("Copilot SDK page", () => {
   });
 
   it("shows a neutral sign-in status when the machine reports no Copilot account", () => {
-    hosts = [host({ configured_harnesses: { copilot: true } })];
-    renderAt("/settings/harnesses/copilot");
+    hosts = [host({ configured_harnesses: { "copilot-native": true } })];
+    renderAt("/settings/harnesses/copilot-native");
     openSettingsTab();
 
     expect(
@@ -249,11 +247,11 @@ describe("Copilot SDK page", () => {
   it("keeps Configured, with the account, when a sign-in exists", () => {
     hosts = [
       host({
-        configured_harnesses: { copilot: true },
+        configured_harnesses: { "copilot-native": true },
         harness_accounts: { copilot: providersAccount(APPS_SIGN_IN, LOCAL_MODEL) },
       }),
     ];
-    renderAt("/settings/harnesses/copilot");
+    renderAt("/settings/harnesses/copilot-native");
 
     const configured = screen.getByText("Configured");
     expect(configured.parentElement).toHaveTextContent("Configured · GitHub account example-user");
@@ -262,11 +260,11 @@ describe("Copilot SDK page", () => {
   it("names an environment sign-in by its kind in the header, never by its variable", () => {
     hosts = [
       host({
-        configured_harnesses: { copilot: true },
+        configured_harnesses: { "copilot-native": true },
         harness_accounts: { copilot: providersAccount(ENV_SIGN_IN) },
       }),
     ];
-    renderAt("/settings/harnesses/copilot");
+    renderAt("/settings/harnesses/copilot-native");
 
     expect(screen.getByText("GitHub token from the environment")).toBeTruthy();
     expect(screen.queryByText(/GH_TOKEN/)).toBeNull();
@@ -292,7 +290,6 @@ describe("Copilot CLI page", () => {
 // The terminal reads the SDK's account; the ACP agent's is reported under its own id, also for
 // a person's entry that starts the same program with other arguments.
 describe.each([
-  ["copilot", "copilot"],
   ["copilot-native", "copilot"],
   ["acp:copilot-cli", "acp:copilot-cli"],
   ["acp:copilot-cli--review", "acp:copilot-cli"],
@@ -396,9 +393,7 @@ describe.each([
     renderAt("/settings/harnesses");
 
     expect(within(card()).getByText("Configured").parentElement).toHaveTextContent(
-      harness === "copilot"
-        ? "Configured · GitHub token stored by omnigent setup +1 more"
-        : "Configured · GitHub account second-login",
+      "Configured · GitHub account second-login",
     );
   });
 
@@ -478,7 +473,9 @@ describe("ACP agents", () => {
       renderAt("/settings/harnesses/acp:my-agent?tab=settings");
 
       expect(screen.queryByText("Configured")).toBeNull();
-      expect(screen.getByText("Executable not found.").className).toContain("amber");
+      expect(screen.getByText("Executable not found.").className).toContain(
+        "text-muted-foreground",
+      );
       if (readiness === "needs-auth") {
         expect(screen.getAllByText("Not signed in")).toHaveLength(1);
         expect(screen.getByRole("button", { name: /^Reconfigure/ })).toBeTruthy();
@@ -679,7 +676,6 @@ describe.each([
   ["claude-native", "Claude Code"],
   ["codex-native", "Codex"],
   ["copilot-native", "GitHub Copilot"],
-  ["copilot", "GitHub Copilot"],
   ["acp:copilot-cli", "Copilot ACP"],
 ])("the card and the page of %s", (harness, name) => {
   const cell = () =>
@@ -713,6 +709,14 @@ describe.each([
     openSettingsTab();
     expect(document.body).toHaveTextContent(`On my-laptop: ${shownAs(TOO_OLD)}`);
     expect(screen.queryByText("Configured")).toBeNull();
+    const label = {
+      missing: "Not installed",
+      "too-old": "Needs reconfiguration",
+      unknown: "Not checked",
+    }[status];
+    expect(screen.getAllByText(label, { exact: false }).length).toBeGreaterThan(0);
+    const card = screen.getByRole("heading", { name: "Credential" }).parentElement;
+    expect(card).toHaveTextContent(new RegExp(`${label}$`));
   });
 
   it("say it, without a button, on a server that doesn't install or update", () => {

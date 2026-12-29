@@ -6,7 +6,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useSearchParams } from "@/lib/routing";
 import { useHarnessStartup, type HarnessStartup, type Host } from "@/hooks/useHosts";
 import type { InventoryHarness } from "@/hooks/useHarnessInventory";
-import { startupMissingExecutableText, startupSourceText } from "@/lib/harnessStartupSource";
+import { startupSourceText } from "@/lib/harnessStartupSource";
 import { ApiError } from "@/lib/sessionsApi";
 import { harnessRowEntries } from "./search/catalog/forkHarnessPages";
 import { INVENTORY_COUNT_SEPARATOR, INVENTORY_KIND_LABELS } from "./search/catalog/harnesses";
@@ -16,7 +16,7 @@ import { useHarnessSetupSteps } from "@/lib/agentLabels";
 import { forkCredentialCopy, isCopilotAccountHarness } from "@/lib/forkCopilotAccount";
 import { harnessAccountKey } from "@/lib/nativeHarnessModes";
 import type { HarnessRow } from "@/lib/harnessRows";
-import { harnessFixMode, harnessStatus } from "@/lib/harnessFix";
+import { harnessFixMode, type harnessStatus } from "@/lib/harnessFix";
 
 // Where a family's rows come from, shown above each of its lists.
 const SOURCE_NOTES: Partial<Record<InventoryHarness, string>> = {
@@ -235,11 +235,9 @@ export function CredentialPanel({
       forkCopy.description
     );
   const ready = harnessReady && !missingExecutable;
-  // Beside a sign-in, "Configured" would read as if the terminal could start.
-  const outdated = harnessStatus(entry.harness, host).reason === "version-too-low";
   // The page's status line or this card's title already says what is wrong with a sign-in.
   const unsaid = !credentialProblem && !(harnessReady && forkCopy?.status);
-  const showStatus = statusOffered && !missingExecutable && !outdated && unsaid;
+  const showStatus = statusOffered && unsaid && !(harnessReady && missingExecutable);
   const warning = credentialProblem;
   const body = (
     <>
@@ -323,24 +321,18 @@ export function CredentialPanel({
   );
 }
 
-/** The launch settings' wording for one harness; its host's report fills in the last two. */
+/** The launch settings' wording for one harness; its host's report fills in the source. */
 export function startupText(
   harness: string,
   machine: string,
   acp: boolean | undefined,
   data: HarnessStartup | undefined,
 ) {
-  const update = acp ? `Update Omnigent on ${machine}` : `Update ${machine}`;
   return {
-    update,
-    missingClass: acp
-      ? "text-xs text-amber-700 dark:text-amber-300"
-      : "text-xs text-muted-foreground",
     hiddenArgs:
       acp && data?.session_mcp_servers != null
         ? " (values not shown)"
-        : `. ${update} to view values.`,
+        : `. Update ${machine} to view values.`,
     source: data && startupSourceText(harness, machine, data),
-    missing: data && startupMissingExecutableText(harness, data),
   };
 }

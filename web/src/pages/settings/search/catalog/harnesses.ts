@@ -271,7 +271,6 @@ export const INVENTORY_PAGE_HARNESSES = [
   "codex-native",
   "cursor-native",
   "pi-native",
-  "copilot",
   "acp:copilot-cli",
   "copilot-native",
 ] as const satisfies readonly NativeHarnessId[];

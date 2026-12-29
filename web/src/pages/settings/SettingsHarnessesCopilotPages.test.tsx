@@ -113,12 +113,12 @@ function selectTab(name: string) {
   fireEvent.click(tab);
 }
 
-const SDK_ONLY: Host = {
+const TERMINAL_ONLY: Host = {
   host_id: "h1",
   name: "my-laptop",
   owner: "me",
   status: "online",
-  configured_harnesses: { copilot: true },
+  configured_harnesses: { "copilot-native": true },
 };
 
 const CLI_ONLY: Host = {
@@ -129,31 +129,25 @@ const CLI_ONLY: Host = {
   configured_harnesses: { "acp:copilot-cli": true },
 };
 
-it("shows three Copilots, and a fourth only for an entry with other arguments", () => {
+it("shows two Copilots, and a third only for an entry with other arguments", () => {
   const configured = { "copilot-native": true, copilot: true, "acp:copilot-cli": true };
   hosts = [{ ...CLI_ONLY, configured_harnesses: configured }];
   renderAt("/settings/harnesses");
   const cards = () =>
     screen.getAllByTestId(/^harness-card-.*copilot/).map((card) => card.dataset.testid);
-  const three = [
-    "harness-card-copilot-native",
-    "harness-card-copilot",
-    "harness-card-acp:copilot-cli",
-  ];
-  expect(cards()).toEqual(three);
+  const two = ["harness-card-copilot-native", "harness-card-acp:copilot-cli"];
+  expect(cards()).toEqual(two);
   const search = (value: string) =>
     fireEvent.change(screen.getByTestId("harness-search"), { target: { value } });
   search("Copilot CLI");
-  expect(cards()).toEqual(three);
-  search("SDK");
-  expect(cards()).toEqual(["harness-card-copilot"]);
+  expect(cards()).toEqual(two);
 
   cleanup();
   hosts = [
     { ...CLI_ONLY, configured_harnesses: { ...configured, "acp:copilot-cli--review": true } },
   ];
   renderAt("/settings/harnesses");
-  expect(cards()).toEqual([...three, "harness-card-acp:copilot-cli--review"]);
+  expect(cards()).toEqual([...two, "harness-card-acp:copilot-cli--review"]);
 });
 
 it("says what policies check for a Copilot entry with other arguments", () => {
@@ -185,27 +179,25 @@ it.each([
 });
 
 it("claims nothing about Copilot plugins when no row names one", () => {
-  hosts = [SDK_ONLY];
+  hosts = [TERMINAL_ONLY];
   inventory = { ...COPILOT_INVENTORY, context: { ...COPILOT_INVENTORY.context, plugins: [] } };
-  renderAt("/settings/harnesses/copilot");
+  renderAt("/settings/harnesses/copilot-native");
 
   expect(screen.getByRole("tab", { name: "Skills · 1" })).toBeTruthy();
   expect(screen.queryByRole("tab", { name: /Plugins/ })).toBeNull();
   expect(screen.queryByText(/No plugins found/)).toBeNull();
 });
 
-describe("Copilot SDK page", () => {
+describe("GitHub Copilot page", () => {
   it("lists its MCP servers, skills and plugins, read-only, from the Copilot configuration", () => {
-    hosts = [SDK_ONLY];
-    renderAt("/settings/harnesses/copilot");
+    hosts = [TERMINAL_ONLY];
+    renderAt("/settings/harnesses/copilot-native");
 
     expect(screen.getByRole("tab", { name: "MCP servers · 1" })).toBeTruthy();
     expect(screen.getByRole("tablist").getAttribute("aria-label")).toBe(
-      "MCP servers, skills and plugins of GitHub Copilot (SDK)",
+      "MCP servers, skills and plugins of GitHub Copilot",
     );
-    // The mark on the icon shows the kind, so only a screen reader gets it beside the name.
-    const heading = screen.getByRole("heading", { name: "GitHub Copilot (SDK)" });
-    expect(heading.querySelector(".sr-only")).toHaveTextContent("(SDK)");
+    expect(screen.getByRole("heading", { name: "GitHub Copilot" })).toBeTruthy();
     expect(screen.getByRole("tab", { name: "Skills · 1" })).toBeTruthy();
     expect(screen.getByRole("tab", { name: "Plugins · 1" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "From your Copilot configuration" })).toBeTruthy();
@@ -216,8 +208,8 @@ describe("Copilot SDK page", () => {
   });
 
   it("opens no skill content page, since Copilot's skill contents aren't served", () => {
-    hosts = [SDK_ONLY];
-    renderAt("/settings/harnesses/copilot");
+    hosts = [TERMINAL_ONLY];
+    renderAt("/settings/harnesses/copilot-native");
 
     selectTab("Skills · 1");
     const row = screen.getByTestId("catalog-row-triage");
@@ -228,8 +220,8 @@ describe("Copilot SDK page", () => {
   });
 
   it("opens a plugin to its own MCP servers, read-only", () => {
-    hosts = [SDK_ONLY];
-    renderAt("/settings/harnesses/copilot");
+    hosts = [TERMINAL_ONLY];
+    renderAt("/settings/harnesses/copilot-native");
 
     selectTab("Plugins · 1");
     fireEvent.click(screen.getByTestId("catalog-row-review-kit"));
@@ -240,9 +232,9 @@ describe("Copilot SDK page", () => {
   });
 
   it("shows the empty state, without an error, for a host that reports no Copilot rows", () => {
-    hosts = [SDK_ONLY];
+    hosts = [TERMINAL_ONLY];
     inventory = EMPTY_INVENTORY;
-    renderAt("/settings/harnesses/copilot");
+    renderAt("/settings/harnesses/copilot-native");
 
     expect(screen.getByText("No MCP servers found on my-laptop.")).toBeTruthy();
     expect(screen.queryByText(/Couldn't load/)).toBeNull();
@@ -251,7 +243,7 @@ describe("Copilot SDK page", () => {
 
 it.each([
   ["acp:copilot-cli", CLI_ONLY, "1 configured argument (values not shown)"],
-  ["copilot", SDK_ONLY, "1 configured argument. Update my-laptop to view values."],
+  ["copilot-native", TERMINAL_ONLY, "1 configured argument. Update my-laptop to view values."],
 ] as const)("scopes withheld argument copy to ACP (%s)", (harness, host, message) => {
   hosts = [host];
   renderAt(`/settings/harnesses/${harness}`);

@@ -20,20 +20,22 @@ from pathlib import Path
 from typing import Any
 
 from omnigent._platform import IS_WINDOWS
-from omnigent.acp_builtin_agents import builtin_acp_harness
+from omnigent.acp_builtin_agents import COPILOT_CLI, builtin_acp_harness
 from omnigent.harness_availability import (
     HARNESS_BINARY_MISSING,
     HARNESS_CLI_UNRESPONSIVE,
     HARNESS_VERSION_TOO_LOW,
     HarnessAvailability,
 )
-from omnigent.onboarding.fork_copilot_names import COPILOT_NAME, COPILOT_SDK_NAME
+from omnigent.onboarding.fork_copilot_names import COPILOT_ACP_NAME, COPILOT_NAME, COPILOT_SDK_NAME
 
 # One row of the overview: key, name, status, kind, description.
 SetupRow = tuple[str, str, str, str, str]
 # The keys that ``omnigent/cli_config.py`` opens a page by.
 _ACP_ROW = "\x00acp-agent:"
 _TERMINAL_ROW = "\x00acp-cli:copilot-native"
+# Copilot ACP while the config has no entry for it, which would have a page of its own.
+_BUILTIN_ACP_ROW = "\x00acp-cli:acp:copilot-cli"
 
 COPILOT_LOGIN_HINT = (
     "Run `copilot login` on this host, or set a GitHub token "
@@ -163,12 +165,23 @@ def _terminal_row() -> SetupRow:
 
     state, sentence = key_state(COPILOT_CLI_KEY)
     if status := _short(state):
-        return (_TERMINAL_ROW, COPILOT_NAME, status, "missing", sentence or "")
+        hint = _in_setup(COPILOT_CLI_KEY, state, sentence)
+        return (_TERMINAL_ROW, COPILOT_NAME, status, "missing", hint)
     login = copilot_program_login()
     if login is None:
         hint = "Run `copilot login` on this machine."
         return (_TERMINAL_ROW, COPILOT_NAME, "Not signed in", "warn", hint)
     return (_TERMINAL_ROW, COPILOT_NAME, login, "ready", "")
+
+
+def _in_setup(key: str, state: HarnessAvailability, sentence: str | None) -> str:
+    """*sentence* for a person who is in ``omni setup``: a missing program's install command."""
+    from omnigent.onboarding.fork_harness_state import named_command
+    from omnigent.onboarding.harness_install import harness_install_display
+
+    if state != HARNESS_BINARY_MISSING or named_command(key):
+        return sentence or ""
+    return f"Install with `{harness_install_display(key)}`"
 
 
 def _short(state: HarnessAvailability) -> str | None:
@@ -192,9 +205,10 @@ def named_setup_rows(rows: list[SetupRow]) -> list[SetupRow]:
 
     from omnigent.native.windows_harness_gate import harness_unavailable_reason
     from omnigent.onboarding.fork_acp_readiness import acp_start
-    from omnigent.onboarding.fork_harness_state import key_state
+    from omnigent.onboarding.fork_harness_state import COPILOT_CLI_KEY, key_state
     from omnigent.onboarding.harness_install import COPILOT_KEY
 
+    listed = {key.removeprefix(_ACP_ROW) for key, *_ in rows if key.startswith(_ACP_ROW)}
     shown: list[SetupRow] = []
     for key, name, status, kind, hint in rows:
         if harness_unavailable_reason(key.removeprefix("\x00")):
@@ -202,16 +216,25 @@ def named_setup_rows(rows: list[SetupRow]) -> list[SetupRow]:
         if key == COPILOT_KEY:
             row, title, login, ready, sentence = _terminal_row()
             shown.append((row, title, login, ready, escape(sentence)))
+            if COPILOT_CLI.slug not in listed:
+                # It runs the program of the terminal, with the same sign-in.
+                acp = (_BUILTIN_ACP_ROW, COPILOT_ACP_NAME, login, ready, escape(sentence))
+                shown.append(acp)
             name = COPILOT_SDK_NAME
         agent = f"acp:{key.removeprefix(_ACP_ROW)}" if key.startswith(_ACP_ROW) else None
         if builtin_acp_harness(agent):
             start = acp_start(str(agent))
             if short := _short(start.state):
-                status, kind, hint = short, "missing", f"{escape(start.reason or '')} {hint}"
+                reason = start.reason or ""
+                if reason == key_state(COPILOT_CLI_KEY)[1]:
+                    reason = _in_setup(COPILOT_CLI_KEY, start.state, reason)
+                status, kind, hint = short, "missing", f"{escape(reason)} {hint}"
         elif kind == "missing" and not _names_leftover_sdk(key):
             state, reason = key_state(key)
             if reason:
-                status, hint = _short(state) or status, escape(reason)
+                status = _short(state) or status
+                # The row of the SDK already names the command, which is no program's.
+                hint = hint if key == COPILOT_KEY else escape(_in_setup(key, state, reason))
         shown.append((key, name, status, kind, hint))
     return shown
 
@@ -224,18 +247,19 @@ def _names_leftover_sdk(key: str) -> bool:
     return key == COPILOT_KEY and copilot_legacy_sdk_installed()
 
 
-def show_terminal_harness() -> None:
-    """Print the page of GitHub Copilot's own terminal in ``omni setup``."""
+def show_copilot_program(terminal: bool) -> None:
+    """Print the page of GitHub Copilot in ``omni setup``: its own *terminal*, or over ACP."""
     from rich.markup import escape
 
     from omnigent.onboarding.interactive import console
 
     _, name, status, kind, sentence = _terminal_row()
+    name = name if terminal else COPILOT_ACP_NAME
     console.print(f"\n  [bold]{name}[/bold]")
     console.print(f"    {'✓' if kind == 'ready' else '✗'} {escape(status)}")
     if sentence:
         console.print(f"    {escape(sentence)}")
-    console.print("    Launch with: [bold]omnigent copilot[/bold]\n")
+    console.print("    Launch with: [bold]omnigent copilot[/bold]\n" if terminal else "")
 
 
 def named_setup_texts(header: str, status: str | None) -> tuple[str, str | None]:

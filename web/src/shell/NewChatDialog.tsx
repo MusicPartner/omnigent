@@ -198,8 +198,8 @@ import {
   skillInvocationPrefix,
   supportsNativeShellInput,
 } from "@/lib/harnessSetup";
-import { unavailableOnHost, withReplacements } from "@/lib/forkUnavailableHarnesses";
-import { HarnessSentence, withHarnessSentence } from "./ForkHarnessNotice";
+import { unavailableOnHost, useReplacements } from "@/lib/forkUnavailableHarnesses";
+import { HarnessSentence, setupAgent, withHarnessSentence } from "./ForkHarnessNotice";
 
 // Re-exported for tests that import the readiness helpers from this module.
 export { harnessUnavailableReasonOnHost, harnessUnconfiguredOnHost, harnessWarningBadgeText };
@@ -1284,11 +1284,11 @@ type ModelCatalogAvailability = "available" | "unavailable" | "unknown";
 // Harness icon kinds preferred for the picker's inline list, in display order.
 // A deployment that seeds none of these (OMNIGENT_SEEDED_AGENTS) backfills the
 // list from whatever is launchable rather than showing an empty group.
-const PRIMARY_HARNESS_ORDER: readonly string[] = ["claude", "cursor", "codex"];
+const PRIMARY_HARNESS_ORDER: readonly string[] = ["claude", "cursor", "codex", "copilot"];
 // Preferred order within the "Other..." submenu.
 const SECONDARY_HARNESS_ORDER: readonly string[] = ["opencode", "pi", "genie"];
 // How many rows the backfill promotes — matches the inline list's usual size.
-const INLINE_HARNESS_FALLBACK = PRIMARY_HARNESS_ORDER.length;
+const INLINE_HARNESS_FALLBACK = 3;
 
 // The key a harness row is ordered by. The built-in Genie isn't a native coding agent.
 function harnessOrderKey(agent: AvailableAgent): string {
@@ -3455,7 +3455,7 @@ function NewChatLandingContent({
   // row; null when closed. One dialog serves every entry point.
   const [setupTarget, setSetupTarget] = useState<{
     agentName: string | undefined;
-    nativeAgent: ReturnType<typeof nativeCodingAgentForAvailableAgent>;
+    nativeAgent: ReturnType<typeof setupAgent>;
     harness: string | null;
     host: Host | undefined | null;
   } | null>(null);
@@ -3468,7 +3468,7 @@ function NewChatLandingContent({
     setupTarget?.host &&
     !setupTarget.host.sandbox_provider &&
     setupTarget.nativeAgent &&
-    fixStatus?.needsSetup
+    (fixStatus?.needsSetup || fixStatus?.reason === "needs-auth")
       ? {
           host: setupTarget.host,
           harness: setupTarget.nativeAgent.harness,
@@ -4027,19 +4027,19 @@ function NewChatLandingContent({
     storedProjectConfig,
   );
   const rememberedNativeAgent = harnessEntries.find((agent) => agent.id === pickedAgentId);
+  const preferred = rememberedNativeAgent?.harness;
+  const replacements = useReplacements(harnessEntries, preferred, harnessWarningHost);
   const rememberedHarnessResolution = useMemo(
     () =>
       resolveHarnessPreference(
-        withReplacements(harnessEntries, rememberedNativeAgent?.harness, harnessWarningHost).map(
-          (agent) => ({
-            harness: nativeCodingAgentForAvailableAgent(agent)?.harness ?? agent.harness ?? "",
-            readiness: harnessReadinessOnHost(agent.harness, harnessWarningHost),
-            value: agent,
-          }),
-        ),
+        replacements.map((agent) => ({
+          harness: nativeCodingAgentForAvailableAgent(agent)?.harness ?? agent.harness ?? "",
+          readiness: harnessReadinessOnHost(agent.harness, harnessWarningHost),
+          value: agent,
+        })),
         rememberedNativeAgent?.harness,
       ),
-    [harnessEntries, harnessWarningHost, rememberedNativeAgent?.harness],
+    [replacements, harnessWarningHost, rememberedNativeAgent?.harness],
   );
   const automaticHarnessFallback =
     projectParam === "" &&
@@ -9436,7 +9436,7 @@ function NewChatLandingContent({
                 onSetup={() =>
                   setSetupTarget({
                     agentName: selectedAgent?.display_name,
-                    nativeAgent: nativeCodingAgentForAvailableAgent(selectedAgent),
+                    nativeAgent: setupAgent(selectedAgent),
                     harness: selectedAgent?.harness ?? null,
                     host: harnessWarningHost,
                   })

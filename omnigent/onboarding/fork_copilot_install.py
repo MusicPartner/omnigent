@@ -26,7 +26,6 @@ from omnigent._platform import resolve_cli_binary
 from omnigent.acp_builtin_agents import (
     COPILOT_CLI,
     NO_CONFIGURED_AGENT_KEY,
-    builtin_acp_harness,
 )
 from omnigent.harness_availability import (
     HARNESS_BINARY_MISSING,
@@ -207,14 +206,13 @@ def fork_readiness(harnesses: dict[str, Any]) -> dict[str, Any]:
         # An agent that names no ACP agent starts the first one in the config, if any. The
         # host's quick check would take a False for a program that may have come.
         harnesses[NO_CONFIGURED_AGENT_KEY] = True
-    # As for the other terminals, a missing sign-in is said before a missing tmux.
+    # As for the other terminals, a missing sign-in is said before a missing tmux. An entry
+    # with its own arguments or settings may bring its own model provider, so it is left out.
     runs = [
         harness
         for harness, state in harnesses.items()
         if state in (True, HARNESS_TMUX_UNAVAILABLE)
-        and (
-            harness in COPILOT_NATIVE_HARNESSES or builtin_acp_harness(harness) == COPILOT_CLI_KEY
-        )
+        and (harness in COPILOT_NATIVE_HARNESSES or harness == COPILOT_CLI_KEY)
     ]
     if runs and copilot_program_login() is None:
         harnesses |= dict.fromkeys(runs, HARNESS_NEEDS_AUTH)

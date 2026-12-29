@@ -163,6 +163,9 @@ def harness_sentence(harness: str | None) -> str | None:
     from omnigent.onboarding.fork_acp_readiness import acp_start
     from omnigent.onboarding.harness_readiness import native_harness_terminal_supported
 
+    # The older spellings of two terminals, which the common registry does not list.
+    former = {"native-claude": "claude-native", "native-codex": "codex-native"}
+    harness = former.get(harness or "", harness)
     entry = harness_entry(harness)
     if harness is None or entry is None:
         return None

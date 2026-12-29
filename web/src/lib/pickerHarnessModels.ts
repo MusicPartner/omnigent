@@ -151,19 +151,50 @@ const connectionFamilies: Record<string, ConnectionFamily> = {
   copilot: "copilot",
 };
 
+// The schedule form is also rendered without a query client; nothing is read then.
+const unused = new QueryClient();
+
+/** The config of *project*, which is its id or the config itself; an id is read when *wanted*. */
+function useConfigOf(
+  project: string | object | null | undefined,
+  wanted: boolean,
+  client: QueryClient,
+) {
+  const projectId = typeof project === "string" ? project : null;
+  const read = useQuery(
+    {
+      // The key and data of `useProjectConfig`.
+      queryKey: ["project-config", projectId],
+      queryFn: async () => (await getProject(projectId as string)).config ?? {},
+      enabled: wanted && projectId !== null && client !== unused,
+      staleTime: 30_000,
+    },
+    client,
+  );
+  return { read, config: typeof project === "string" ? read.data : (project ?? undefined) };
+}
+
 /**
- * *host* as sessions of a project find it: a harness that the project's connection serves needs
+ * *host* as sessions of *project*, its id or config, find it: a harness that the project's connection serves needs
  * no sign-in on the machine. One whose own login the connection passes through still does.
  */
-export function useConnectedHost(host: Host | undefined, config: object | undefined) {
+export function useConnectedHost(
+  host: Host | undefined,
+  project: string | object | null | undefined,
+) {
   const client = useContext(QueryClientContext) ?? unused;
   const signedOut = Object.keys(host?.configured_harnesses ?? {}).filter(
     (harness) =>
       host?.configured_harnesses?.[harness] === "needs-auth" &&
+      connectionFamilies[builtinHarness(harness)],
+  );
+  const { config } = useConfigOf(project, signedOut.length > 0, client);
+  const pinned = signedOut.filter(
+    (harness) =>
       readProjectConnection(config, connectionFamilies[builtinHarness(harness)])?.connectionId,
   );
-  const { data } = useManagedConnections(signedOut.length > 0, client);
-  const served = signedOut
+  const { data } = useManagedConnections(pinned.length > 0, client);
+  const served = pinned
     .filter((harness) => {
       const family = connectionFamilies[builtinHarness(harness)];
       const id = readProjectConnection(config, family)?.connectionId;
@@ -185,9 +216,6 @@ export function hostListsModels(host: Host | undefined, harness: string | null):
   return unavailableReason === null || unavailableReason === "cli-unresponsive";
 }
 
-// The schedule form is also rendered without a query client; nothing is read then.
-const unused = new QueryClient();
-
 /**
  * The models of a project's pinned connection for *agent*: `models` replaces the host's list,
  * and is undefined to keep it. *project* is the project's id, or its config as a form holds it.
@@ -199,19 +227,8 @@ export function useProjectHarnessModels(
 ) {
   const client = useContext(QueryClientContext) ?? unused;
   const family = agent?.mine ? undefined : projectFamilies[builtinHarness(agent?.harness ?? "")];
-  const projectId = typeof project === "string" ? project : null;
-  const read = useQuery(
-    {
-      // The key and data of `useProjectConfig`.
-      queryKey: ["project-config", projectId],
-      queryFn: async () => (await getProject(projectId as string)).config ?? {},
-      // Without a family no project connection applies, and nothing is read or waited for.
-      enabled: family !== undefined && projectId !== null && client !== unused,
-      staleTime: 30_000,
-    },
-    client,
-  );
-  const config = typeof project === "string" ? read.data : (project ?? undefined);
+  // Without a family no project connection applies, and nothing is read or waited for.
+  const { read, config } = useConfigOf(project, family !== undefined, client);
   const managed = useManagedConnections(
     Boolean(family && readProjectConnection(config, family)?.connectionId),
     client,

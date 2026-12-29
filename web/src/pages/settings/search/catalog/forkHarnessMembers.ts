@@ -2,21 +2,19 @@
 // search finds them and their pages look their entries up as a native harness's do.
 
 import { harnessInventoryFamily } from "@/hooks/forkHarnessInventory";
-import { COPILOT_SDK_ROW, FORK_ACP_DISPLAY_NAMES } from "@/lib/forkHarnessRows";
+import { FORK_ACP_DISPLAY_NAMES } from "@/lib/forkHarnessRows";
 import { NATIVE_CODING_AGENTS } from "@/lib/nativeCodingAgents";
 
 import { type SettingsEntry, settingsEntryFamily } from "./types";
 
-/** The harnesses the catalog builds entries for: the native registry, then the Copilot rows. */
+/** The harnesses the catalog builds entries for: the native registry, then Copilot ACP. */
 export const CATALOG_HARNESSES = [
   ...NATIVE_CODING_AGENTS,
-  { harness: "copilot", displayName: COPILOT_SDK_ROW.name },
   { harness: "acp:copilot-cli", displayName: FORK_ACP_DISPLAY_NAMES["acp:copilot-cli"] },
 ] as const;
 
-/** What each Copilot harness's card and search result say. */
+/** What Copilot ACP's card and search result say. */
 export const FORK_HARNESS_DESCRIPTIONS = {
-  copilot: COPILOT_SDK_ROW.description,
   "acp:copilot-cli": "GitHub’s coding agent over ACP. You can change the model during a session.",
 } as const;
 

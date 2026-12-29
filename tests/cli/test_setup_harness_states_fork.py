@@ -36,8 +36,14 @@ WORDS = {
 }
 
 
-@pytest.fixture(autouse=True)
-def _an_entry_for_copilot_acp(host: Host, tmp_path: Path) -> None:  # noqa: F811
+@pytest.fixture(autouse=True, params=[True, False], ids=["acp-entry", "no-acp-entry"])
+def _an_entry_for_copilot_acp(
+    request: pytest.FixtureRequest,
+    host: Host,  # noqa: F811
+    tmp_path: Path,
+) -> None:
+    if not request.param:
+        return
     folder = tmp_path / "config"
     folder.mkdir()
     agents = [{"name": "Copilot ACP", "command": "copilot --acp"}]
@@ -85,7 +91,12 @@ def test_the_rows_show_the_state_and_the_sentence_of_the_web(
             continue
         reported, _refusal = _sentences(harness)
         assert status == WORDS[state], row
-        assert reported is not None and reported in description, row
+        assert reported is not None
+        if state == "missing":
+            # The person is in `omni setup` already.
+            assert "Install with `" in description and "omni setup" not in description, row
+        else:
+            assert reported in description, row
 
 
 @pytest.mark.parametrize(
@@ -130,8 +141,41 @@ def test_the_page_of_the_terminal_shows_the_full_sentence(
 
     host.install("copilot", _answer("copilot", "1.0.118"))
 
-    cli_config._show_acp_cli_harness("copilot-native")
+    for harness, name in (
+        ("copilot-native", "GitHub Copilot"),
+        ("acp:copilot-cli", "Copilot ACP"),
+    ):
+        cli_config._show_acp_cli_harness(harness)
 
-    shown = " ".join(capsys.readouterr().out.split())
-    assert "✗ Needs upgrade" in shown
-    assert "1.0.119 or newer is needed. Run `copilot update`." in shown
+        shown = " ".join(capsys.readouterr().out.split())
+        assert shown.startswith(f"{name} ✗ Needs upgrade")
+        assert "1.0.119 or newer is needed. Run `copilot update`." in shown
+
+
+@pytest.mark.parametrize(
+    ("program", "family", "goes_on"), [("claude", "anthropic", True), ("codex", "openai", False)]
+)
+def test_setup_offers_no_installer_for_a_program_that_a_variable_names(
+    host: Host,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    program: str,
+    family: str,
+    goes_on: bool,
+) -> None:
+    from omnigent import cli_config
+    from omnigent.onboarding import interactive
+
+    below = PROGRAMS[program][2]
+    named = host.install(program, _answer(program, below), folder=tmp_path / "own")
+    variable = f"OMNIGENT_{program.upper()}_PATH"
+    monkeypatch.setenv(variable, str(named))
+    monkeypatch.setattr(interactive, "select", lambda *_a, **_kw: pytest.fail("no offer"))
+
+    # The Claude SDK needs only the credentials that come next.
+    assert cli_config._prompt_install_harness(family) is goes_on
+
+    shown = "".join(capsys.readouterr().out.split())
+    assert f"which{variable}names" in shown and below in shown
+    assert "npminstall" not in shown and "manually" not in shown

@@ -216,6 +216,16 @@ def test_every_harness_says_what_is_wrong_in_the_same_words(
     assert refusal == reported.removesuffix(".")
 
 
+@pytest.mark.parametrize("program", ["claude", "codex"])
+def test_the_former_id_of_a_terminal_gets_the_same_sentence(host: Host, program: str) -> None:
+    host.install(program, _answer(program, PROGRAMS[program][2]))
+
+    hint = harness_install.harness_setup_hint(f"native-{program}")
+
+    assert "is too old" in hint
+    assert hint == harness_install.harness_setup_hint(f"{program}-native")
+
+
 @pytest.mark.parametrize("harness", HARNESSES)
 def test_a_missing_sign_in_is_not_said_to_be_a_missing_program(
     host: Host, monkeypatch: pytest.MonkeyPatch, harness: str
@@ -235,6 +245,19 @@ def test_a_missing_sign_in_is_not_said_to_be_a_missing_program(
     # A start asks only for the program: a project's connection may stand for the sign-in.
     if HARNESSES[harness][1]:
         assert harness_readiness.harness_is_configured(harness) is True
+
+
+def test_a_copilot_entry_with_its_own_provider_is_not_called_signed_out(
+    host: Host, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    host.install("copilot", _answer("copilot", PROGRAMS["copilot"][1]))
+    _sign_in(monkeypatch, False)
+    agents = [{"name": "Local", "command": "copilot --acp", "env_passthrough": ["PROVIDER_URL"]}]
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config" / "config.yaml").write_text(yaml.safe_dump({"acp": {"agents": agents}}))
+
+    assert _state("acp:copilot-cli--local") is True
+    assert _state("acp:copilot-cli") == "needs-auth"
 
 
 @pytest.mark.parametrize("harness", WITH_PROGRAM)

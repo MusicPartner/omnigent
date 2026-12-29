@@ -668,7 +668,7 @@ function HarnessCard({
         <div className="flex min-w-0 items-center gap-3">
           <HarnessIcon entry={entry} />
           <div className="flex min-w-0 flex-col">
-            <span className="truncate text-ui font-medium text-foreground">{Rows.name(entry)}</span>
+            <span className="truncate text-ui font-medium text-foreground">{entry.name}</span>
             <div id={statusId}>
               <HarnessStatusText
                 row={{ entry, host }}
@@ -816,7 +816,7 @@ function HarnessDetail({
         <div className="flex min-w-0 items-center gap-3">
           <HarnessIcon entry={entry} />
           <div className="flex min-w-0 flex-col">
-            <h1 className="break-words text-2xl font-medium">{Rows.name(entry)}</h1>
+            <h1 className="break-words text-2xl font-medium">{entry.name}</h1>
             <HarnessStatusText
               row={{ entry, host, signIn: details.signIn }}
               status={status}
@@ -1094,14 +1094,14 @@ function ReadyNotice({
 
 function StartupSettings({ host, harness, acp }: { host: Host; harness: string; acp?: boolean }) {
   const { data, error, isPending } = useHarnessStartup(host.host_id, harness);
-  const { source, ...text } = Details.startupText(harness, host.name, acp, data);
+  const { source, hiddenArgs } = Details.startupText(harness, host.name, acp, data);
   if (error instanceof ApiError && error.status === 404) return null;
   if (isPending) return <p className="text-ui text-muted-foreground">Loading launch settings…</p>;
   if (error || !data) {
     return (
       <p className="text-ui text-muted-foreground">
         {error instanceof ApiError && error.status === 501
-          ? `${text.update} to see launch settings.`
+          ? `Update ${host.name} to see launch settings.`
           : `Couldn't load launch settings from ${host.name}.`}
       </p>
     );
@@ -1122,7 +1122,9 @@ function StartupSettings({ host, harness, acp }: { host: Host; harness: string; 
         <code className="rounded-xl border border-border p-3 text-ui break-all">
           {data.resolved_path ?? data.command}
         </code>
-        {!data.resolved_path && <p className={text.missingClass}>{text.missing}</p>}
+        {!data.resolved_path && (
+          <p className="text-xs text-muted-foreground">Executable not found.</p>
+        )}
       </div>
       <div className="flex flex-col gap-2">
         <h3 className="text-ui font-medium">Environment</h3>
@@ -1156,7 +1158,7 @@ function StartupSettings({ host, harness, acp }: { host: Host; harness: string; 
         ) : (
           <p className="text-ui text-muted-foreground">
             {data.configured_args == null
-              ? `${text.update} to see environment settings.`
+              ? `Update ${host.name} to see environment settings.`
               : "Cannot separate environment values for this env wrapper. Command and arguments are shown unchanged."}
           </p>
         )}
@@ -1167,7 +1169,7 @@ function StartupSettings({ host, harness, acp }: { host: Host; harness: string; 
           <p className="rounded-xl border border-border p-3 text-ui">
             {data.arg_count === 0
               ? "None configured"
-              : `${data.arg_count} configured argument${data.arg_count === 1 ? "" : "s"}${text.hiddenArgs}`}
+              : `${data.arg_count} configured argument${data.arg_count === 1 ? "" : "s"}${hiddenArgs}`}
           </p>
         ) : (
           <StartupArguments args={data.args} />

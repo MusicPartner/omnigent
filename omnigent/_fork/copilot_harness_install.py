@@ -189,10 +189,11 @@ def _availability(original: Any, module: Any) -> Any:
 def _show_harness(original: Any, _module: Any) -> Any:
     @functools.wraps(original)
     def _show_acp_cli_harness(name: str) -> None:
-        from omnigent.onboarding.copilot_cli_login import show_terminal_harness
+        from omnigent.onboarding.copilot_cli_login import show_copilot_program
 
-        if name == _leaf().COPILOT_NATIVE_HARNESS:
-            show_terminal_harness()
+        terminal = name == _leaf().COPILOT_NATIVE_HARNESS
+        if terminal or name == _leaf().COPILOT_CLI_KEY:
+            show_copilot_program(terminal)
         else:
             original(name)
 
