@@ -27,6 +27,15 @@ describe("startupSourceText", () => {
     );
   });
 
+  it("does not announce a download once the SDK has its runtime", () => {
+    const text = startupSourceText(
+      "copilot",
+      HOST,
+      startup({ command: "copilot", resolved_path: "/opt/cache/copilot-runtime" }),
+    );
+    expect(text).toBe(`Default command on ${HOST}.`);
+  });
+
   it("reports a missing SDK by its package name", () => {
     const text = startupSourceText("copilot", HOST, startup({ command: "microsoft-copilot-sdk" }));
     expect(text).toBe(`GitHub Copilot (SDK) is not installed on ${HOST}.`);
@@ -60,6 +69,16 @@ describe("startupSourceText", () => {
       "Executable not found.",
     );
   });
+
+  it.each(["copilot-native", "acp:copilot-cli"])(
+    "names the variable of the program that %s runs",
+    (harness) => {
+      expect(startupSourceText(harness, HOST, startup({ command_source: "env" }))).toBe(
+        `From OMNIGENT_COPILOT_PATH on ${HOST}.`,
+      );
+      expect(startupSourceText(harness, HOST, startup({}))).toBe(`Default command on ${HOST}.`);
+    },
+  );
 
   it("keeps the native CLI wording for Claude and Codex", () => {
     expect(startupSourceText("claude-native", HOST, startup({ command_source: "env" }))).toBe(

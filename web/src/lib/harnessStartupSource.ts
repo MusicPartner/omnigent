@@ -7,7 +7,7 @@ const COPILOT_CLI_ACP = "acp:copilot-cli";
  * The sentence that says where a host's launch command came from.
  *
  * The Copilot harnesses have their own sources: the SDK runtime comes from
- * `COPILOT_CLI_PATH` or the SDK's download, and the Copilot CLI comes from its
+ * `COPILOT_CLI_PATH` or the SDK's download, and the ACP agent can come from its
  * `acp.agents` entry. Other harnesses keep the native CLI wording.
  */
 export function startupSourceText(
@@ -19,9 +19,10 @@ export function startupSourceText(
   if (harness.startsWith("acp:") && startup.command_source === "config") {
     return `From the config file on ${hostName}.`;
   }
-  if (harness === COPILOT_CLI_ACP) return `Default command on ${hostName}.`;
+  // The terminal and the ACP agent of GitHub Copilot run the same program.
+  const program = harness === COPILOT_CLI_ACP ? "copilot" : harness.replace(/-native$/, "");
   return {
-    env: `From OMNIGENT_${harness.replace(/-native$/, "").toUpperCase()}_PATH on ${hostName}.`,
+    env: `From OMNIGENT_${program.toUpperCase()}_PATH on ${hostName}.`,
     config: `From harness.${harness} in ~/.omnigent/config.yaml on ${hostName}.`,
     default: `Default command on ${hostName}.`,
   }[startup.command_source];
@@ -42,5 +43,6 @@ function copilotSdkSourceText(hostName: string, startup: HarnessStartup): string
   if (startup.command_source === "env") return `From COPILOT_CLI_PATH on ${hostName}.`;
   if (startup.command === COPILOT_SDK_PACKAGE)
     return `GitHub Copilot (SDK) is not installed on ${hostName}.`;
+  if (startup.resolved_path) return `Default command on ${hostName}.`;
   return `Default command on ${hostName}; GitHub Copilot (SDK) downloads what it needs on first use.`;
 }
