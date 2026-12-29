@@ -7,6 +7,7 @@ import {
   browseLocationBase,
   joinBrowseLocation,
   looksLikeWorkspaceFilePath,
+  relativizeToWorkspace,
   resolveChatFilePath,
 } from "@/hooks/useWorkspaceChangedFiles";
 import {
@@ -147,6 +148,21 @@ describe("joinBrowseLocation with Windows locations", () => {
     expect(joinBrowseLocation("C:\\", "repo")).toBe("C:\\repo");
     expect(joinBrowseLocation("C:/repo", "src")).toBe("C:/repo/src");
     expect(joinBrowseLocation("/", "etc")).toBe("/etc");
+  });
+});
+
+describe("relativizeToWorkspace with Windows workspaces", () => {
+  it.each([
+    ["D:\\src", "D:\\", "src"],
+    ["D:/src/app", "D:\\", "src/app"],
+    ["D:/", "D:\\", ""],
+    ["d:\\Repo\\src\\app", "D:\\Repo", "src/app"],
+    ["\\\\server\\share\\repo\\src", "\\\\server\\share\\repo", "src"],
+    ["D:\\Repo-old", "D:\\Repo", "D:\\Repo-old"],
+    ["C:\\src", "D:\\", "C:\\src"],
+    ["src/app.ts", "D:\\", "src/app.ts"],
+  ])("%s under %s -> %s", (browsed, root, expected) => {
+    expect(relativizeToWorkspace(browsed, root)).toBe(expected);
   });
 });
 
