@@ -10,7 +10,6 @@ import omnigent.runner.github_resource  # noqa: F401
 from omnigent._fork import patches
 from omnigent.host.connect import HostProcess
 from omnigent.host.identity import HostIdentity
-from omnigent.onboarding import fork_copilot_install
 
 patches.install()
 
@@ -22,7 +21,6 @@ def test_the_built_in_agent_keeps_file_mentions(
     monkeypatch: pytest.MonkeyPatch, config: dict[str, object]
 ) -> None:
     monkeypatch.setattr("omnigent.onboarding.provider_config.load_config", lambda: config)
-    monkeypatch.setattr(fork_copilot_install, "offers_copilot_cli", lambda: True)
 
     host = HostProcess(
         identity=HostIdentity(host_id="host_test", name="test-laptop"),

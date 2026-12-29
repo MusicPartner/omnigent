@@ -81,7 +81,6 @@ import { type SettingsControlProps, settingsControlProps } from "./search/settin
 import * as Details from "./ForkHarnessDetails";
 import * as Rows from "./ForkHarnessRows";
 import { copilotCardLabel, isCopilotAccountHarness } from "@/lib/forkCopilotAccount";
-import { byHandLine } from "@/lib/forkCopilotByHand";
 import type { HarnessRow as HarnessEntry } from "@/lib/harnessRows";
 
 // The harness catalog, derived from the shared native-agent registry so this
@@ -669,7 +668,7 @@ function HarnessCard({
         <div className="flex min-w-0 items-center gap-3">
           <HarnessIcon entry={entry} />
           <div className="flex min-w-0 flex-col">
-            <span className="truncate text-ui font-medium text-foreground">{Rows.name(entry)}</span>
+            <span className="truncate text-ui font-medium text-foreground">{entry.name}</span>
             <div id={statusId}>
               <HarnessStatusText
                 row={{ entry, host }}
@@ -702,13 +701,14 @@ function HarnessCard({
           </Button>
         )}
         {/* The fix dialog falls back to manual setup steps when one-click install isn't available. */}
-        {status.needsSetup && canFix && mode === "install" && !byHandLine(entry.harness, host) && (
+        {status.needsSetup && canFix && mode === "install" && (
           <SetupButton entry={entry} onSetup={() => onFix("install")} />
         )}
       </div>
       <p id={descriptionId} className="line-clamp-2 text-sm text-muted-foreground">
-        {Rows.cardDescription(entry, host, opensDetail)}
+        {entry.description}
       </p>
+      <Rows.CardSentence entry={entry} host={host} />
     </>
   );
   if (version || entry.kind === "acp") {
@@ -816,7 +816,7 @@ function HarnessDetail({
         <div className="flex min-w-0 items-center gap-3">
           <HarnessIcon entry={entry} />
           <div className="flex min-w-0 flex-col">
-            <h1 className="break-words text-2xl font-medium">{Rows.name(entry)}</h1>
+            <h1 className="break-words text-2xl font-medium">{entry.name}</h1>
             <HarnessStatusText
               row={{ entry, host, signIn: details.signIn }}
               status={status}
@@ -958,7 +958,9 @@ function HarnessDetail({
           </>
         ) : (
           <p className="text-ui text-muted-foreground">
-            Set up {entry.name} on {host.name} to manage its MCP servers, skills, and plugins.
+            <Rows.HarnessSentence harness={entry.harness} host={host}>
+              Set up {entry.name} on {host.name} to manage its MCP servers, skills, and plugins.
+            </Rows.HarnessSentence>
           </p>
         )}
       </div>
@@ -1014,8 +1016,6 @@ function HarnessWarning({
   installable: boolean;
   onFix: (mode: HarnessFixMode) => void;
 }) {
-  // The page's status line already says what to do there.
-  if (byHandLine(entry.harness, host)) return null;
   const copy =
     reason === "cli-unresponsive"
       ? `${entry.name}’s CLI on ${host.name} didn’t respond to a version check. New sessions still try to start it; run it on that machine and finish any setup prompt it shows.`
@@ -1027,7 +1027,6 @@ function HarnessWarning({
             ? `${entry.name} is out of date on ${host.name}. Update it so new sessions can use ${entry.name}.`
             : `${entry.name} isn’t set up on ${host.name}, so new sessions can’t use ${entry.name}.`;
   const { detail } = harnessRowEntries(entry);
-  const byCommand = Rows.terminalUpdate(entry.harness, host);
   const fixKey = fixActionKey(mode, installable);
   const actionLabel =
     fixKey === undefined ? detail.parts.fixAction : detail.nameAlternatives.fixAction[fixKey];
@@ -1035,9 +1034,13 @@ function HarnessWarning({
     <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-ui">
       <div className="flex min-w-0 flex-1 items-start gap-3">
         <TriangleAlertIcon className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-500" />
-        <p>{byCommand ?? copy}</p>
+        <p>
+          <Rows.HarnessSentence harness={entry.harness} host={host}>
+            {copy}
+          </Rows.HarnessSentence>
+        </p>
       </div>
-      {!host.sandbox_provider && reason !== "cli-unresponsive" && !byCommand && (
+      {!host.sandbox_provider && reason !== "cli-unresponsive" && (
         <Button
           size="sm"
           {...settingsControlProps(
@@ -1091,14 +1094,14 @@ function ReadyNotice({
 
 function StartupSettings({ host, harness, acp }: { host: Host; harness: string; acp?: boolean }) {
   const { data, error, isPending } = useHarnessStartup(host.host_id, harness);
-  const { source, ...text } = Details.startupText(harness, host.name, acp, data);
+  const { source, hiddenArgs } = Details.startupText(harness, host.name, acp, data);
   if (error instanceof ApiError && error.status === 404) return null;
   if (isPending) return <p className="text-ui text-muted-foreground">Loading launch settings…</p>;
   if (error || !data) {
     return (
       <p className="text-ui text-muted-foreground">
         {error instanceof ApiError && error.status === 501
-          ? `${text.update} to see launch settings.`
+          ? `Update ${host.name} to see launch settings.`
           : `Couldn't load launch settings from ${host.name}.`}
       </p>
     );
@@ -1119,7 +1122,9 @@ function StartupSettings({ host, harness, acp }: { host: Host; harness: string; 
         <code className="rounded-xl border border-border p-3 text-ui break-all">
           {data.resolved_path ?? data.command}
         </code>
-        {!data.resolved_path && <p className={text.missingClass}>{text.missing}</p>}
+        {!data.resolved_path && (
+          <p className="text-xs text-muted-foreground">Executable not found.</p>
+        )}
       </div>
       <div className="flex flex-col gap-2">
         <h3 className="text-ui font-medium">Environment</h3>
@@ -1153,7 +1158,7 @@ function StartupSettings({ host, harness, acp }: { host: Host; harness: string; 
         ) : (
           <p className="text-ui text-muted-foreground">
             {data.configured_args == null
-              ? `${text.update} to see environment settings.`
+              ? `Update ${host.name} to see environment settings.`
               : "Cannot separate environment values for this env wrapper. Command and arguments are shown unchanged."}
           </p>
         )}
@@ -1164,7 +1169,7 @@ function StartupSettings({ host, harness, acp }: { host: Host; harness: string; 
           <p className="rounded-xl border border-border p-3 text-ui">
             {data.arg_count === 0
               ? "None configured"
-              : `${data.arg_count} configured argument${data.arg_count === 1 ? "" : "s"}${text.hiddenArgs}`}
+              : `${data.arg_count} configured argument${data.arg_count === 1 ? "" : "s"}${hiddenArgs}`}
           </p>
         ) : (
           <StartupArguments args={data.args} />

@@ -275,7 +275,7 @@ async def test_without_the_sdk_the_cli_lists_the_models_of_copilot_native_only(
         HostModelOptionsFrame(request_id="r2", harness="copilot")
     )
     assert headless.status == "failed"
-    assert asked == ["copilot.exe --acp --no-auto-update"]
+    assert asked == ["copilot.exe --acp"]
     assert users == ["someone"]
     _cleanup_host(host)
 

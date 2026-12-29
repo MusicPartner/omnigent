@@ -31,12 +31,16 @@ def _configured_map(original: Any, _module: Any) -> Any:
 def _is_configured(original: Any, _module: Any) -> Any:
     @functools.wraps(original)
     def harness_is_configured(harness: str) -> bool:
-        from omnigent.onboarding.fork_acp_readiness import ACP_PREFIX, acp_availability
+        from omnigent.onboarding.fork_acp_readiness import (
+            ACP_PREFIX,
+            acp_availability,
+            can_start,
+        )
 
         # Must agree with the map: a True against its "binary-missing" makes the host
         # repeat the full probe every few seconds.
         if harness.startswith(ACP_PREFIX):
-            return acp_availability(harness) is True
+            return can_start(acp_availability(harness))
         return original(harness)
 
     return harness_is_configured

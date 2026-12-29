@@ -37,7 +37,6 @@ if TYPE_CHECKING:
 _logger = logging.getLogger(__name__)
 _FIRST_VERSION = "2.1.332"
 _INSTALL = "omnigent.onboarding.harness_install"
-_TERMINAL_HARNESSES = ("claude-native", "native-claude")
 # What Claude Code writes in a skill in place of the output of a command.
 _LEFT_OUT = "[shell command execution disabled by policy]"
 _NOTE = (
@@ -166,67 +165,25 @@ def _install_specs(
     return _all_harness_install
 
 
-def _update_hint(install: ModuleType, harness: str | None) -> str | None:
-    """Return how to update a Claude Code that is too old for the terminal, else ``None``."""
-    from omnigent.onboarding.harness_readiness import native_harness_terminal_supported
-
-    # Without tmux or psmux that comes first, and upstream's hint names it.
-    if harness not in _TERMINAL_HARNESSES or not native_harness_terminal_supported(
-        "claude-native"
-    ):
-        return None
-    # A missing program, and one that does not answer, are not old ones.
-    if not install.harness_cli_binary(install.ANTHROPIC_FAMILY) or not install.missing_harness_cli(
-        "claude-native", install.READINESS_CLI_PROBE_TIMEOUT_S
-    ):
-        return None
-    found = install.harness_cli_version(install.ANTHROPIC_FAMILY)[0]
-    return (
-        f"run `claude update` on that host: Claude Code {_FIRST_VERSION} or newer is needed, "
-        f"and it has {found or 'one whose version cannot be read'}"
-    )
-
-
-def _missing_cli(
-    original: Callable[..., HarnessInstallSpec | None], module: ModuleType
-) -> Callable[..., HarnessInstallSpec | None]:
-    @functools.wraps(original)
-    def missing_harness_cli(
-        harness: str, timeout: float | None = None
-    ) -> HarnessInstallSpec | None:
-        spec = original(harness, timeout)
-        if spec is None or harness not in _TERMINAL_HARNESSES:
-            return spec
-        if not module.harness_cli_binary(module.ANTHROPIC_FAMILY):
-            return spec
-        # A sub-agent's refusal quotes how to install the program; this one is there, but old.
-        found = module.harness_cli_version(module.ANTHROPIC_FAMILY)[0]
-        hint = (
-            f"`claude update`. Found Claude Code {found or 'of an unreadable version'}, "
-            f"needed is {_FIRST_VERSION} or newer"
-        )
-        return replace(spec, package=None, install_hint=hint)
-
-    return missing_harness_cli
-
-
-def _setup_hint(
-    original: Callable[[str | None], str], module: ModuleType
-) -> Callable[[str | None], str]:
-    @functools.wraps(original)
-    def harness_setup_hint(harness: str | None) -> str:
-        return _update_hint(module, harness) or original(harness)
-
-    return harness_setup_hint
-
-
 def _prompt_install(original: Callable[..., bool], _module: ModuleType) -> Callable[..., bool]:
     @functools.wraps(original)
     def _prompt_install_harness(family: str, **options: Any) -> bool:
+        from rich.markup import escape
+
         from omnigent.onboarding import harness_install as install
+        from omnigent.onboarding.fork_harness_state import (
+            key_state,
+            named_command,
+            outdated_sentence,
+        )
         from omnigent.onboarding.interactive import console, select
 
         binary = install.harness_cli_binary(family)
+        if named_command(family) and (sentence := key_state(family)[1]):
+            # The installer and its command reach another program than the named one.
+            console.print(f"  {escape(sentence)}")
+            # The Claude SDK needs the credentials, but not this program.
+            return family == install.ANTHROPIC_FAMILY and binary is not None
         found = install.harness_cli_version(family)[0]
         spec = install.harness_install_spec(family)
         if family != install.ANTHROPIC_FAMILY or not (spec and binary and found):
@@ -234,8 +191,8 @@ def _prompt_install(original: Callable[..., bool], _module: ModuleType) -> Calla
         if install._harness_cli_version_satisfies(spec, binary):
             return original(family, **options)
         choice = select(
-            f"Claude Code {found} is too old for terminal sessions, which need {_FIRST_VERSION} "
-            "or newer. The Claude SDK works with it. Update it now?",
+            f"{outdated_sentence(family, binary, found)} Only terminal sessions need it, not the "
+            "Claude SDK. Update it now?",
             ["Yes — update it", "No — continue to the credentials"],
             descriptions=[
                 "Runs Claude Code's installer, then continues to the credentials.",
@@ -392,32 +349,10 @@ register(
 )
 register(
     Patch(
-        _INSTALL,
-        "missing_harness_cli",
-        _missing_cli,
-        "4d407fade7066381",
-        "tell an agent whose sub-agent needs a newer Claude Code how to update it",
-        # Above the check of acp_readiness.
-        layer=1,
-    )
-)
-register(
-    Patch(
         "omnigent.cli_config",
         "_prompt_install_harness",
         _prompt_install,
         "a5532fd9f2ad7604",
         "let people who use only the Claude SDK decline the update of Claude Code",
-    )
-)
-register(
-    Patch(
-        _INSTALL,
-        "harness_setup_hint",
-        _setup_hint,
-        "6196f7ce55ffbb31",
-        "say how to update where the host refuses a too old Claude Code",
-        # Above the hints of windows_harness_cli, acp_readiness and copilot_harness_install.
-        layer=3,
     )
 )

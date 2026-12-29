@@ -40,6 +40,11 @@ from omnigent.onboarding.fork_acp_readiness import (
     read_acp_agents,
     starts_another_program,
 )
+from omnigent.onboarding.fork_harness_state import (
+    is_usual_program,
+    key_state,
+    named_command,
+)
 from omnigent.onboarding.harness_install import (
     _UI_INSTALLABLE_HARNESS_TO_KEY,
     _all_harness_install,
@@ -67,9 +72,7 @@ class HarnessReportRow:
         lookup ran or is cached.
     :param status: One of the statuses in :mod:`omnigent.harness_versions`.
     :param can_update: Whether the update action is offered for this row.
-    :param cannot_start: Why an ACP agent's command is refused, in words for the card.
-    :param terminal: The ``installed_version``, ``status`` and ``cannot_start`` that the card
-        of the program's terminal harness shows instead, when they differ.
+    :param cannot_start: Why it cannot start here, in words for every screen that shows it.
     """
 
     harness: str
@@ -83,7 +86,6 @@ class HarnessReportRow:
     status: str
     can_update: bool
     cannot_start: str | None = None
-    terminal: dict[str, str | None] | None = None
 
     def as_dict(self) -> dict[str, Any]:
         """Return the JSON-serializable row for the host reply and the REST route."""
@@ -102,8 +104,6 @@ class _ProbedHarness:
     latest_source: LatestVersionSource | None
     updatable: bool
     cannot_start: str | None = None
-    #: The version a terminal harness of this program runs, and why it cannot.
-    terminal: tuple[str | None, str | None] | None = None
 
 
 def harness_install_key_for(harness: str) -> str | None:
@@ -138,6 +138,9 @@ def harness_cli_version_probe(key: str) -> tuple[bool, str | None]:
     :returns: ``(binary_present, version)``; ``version`` is ``None`` when the
         probe timed out or the output did not parse.
     """
+    if key == harness_install.COPILOT_KEY:  # a package, not a program
+        installed = harness_install.harness_cli_installed(key)
+        return installed, harness_install.harness_cli_version(key)[0] if installed else None
     spec = harness_install.harness_install_spec(key)
     if spec is None:
         return False, None
@@ -167,16 +170,23 @@ def _report_id_for_install_key(install_key: str) -> str:
 
 def _probe_harness(key: str, spec: HarnessInstallSpec) -> _ProbedHarness:
     """Read one harness's installed version; an ACP agent's command names its program."""
-    cannot_start = None
+    program_key = builtin_acp_harness(key)
+    # The installer cannot reach a Claude Code or Codex that a variable names.
+    reached = not named_command(key)
     if not key.startswith(ACP_PREFIX):
+        _, cannot_start = key_state(key)
         binary_present, installed = harness_cli_version_probe(key)
     else:
         start = acp_start(key)
-        cannot_start = start.reason if start.state is False else None
+        cannot_start = start.reason if start.state is False or program_key else None
         if start.program is not None and starts_another_program(start.program):
             binary_present, installed = True, None
         else:
             binary_present, installed = _program_version(spec, start.program)
+        # Nor another Copilot than the usual one, which an entry's own path can name.
+        reached = bool(
+            program_key and start.program and is_usual_program(program_key, start.program)
+        )
     return _ProbedHarness(
         harness=_report_id_for_install_key(key),
         display=spec.display,
@@ -184,7 +194,7 @@ def _probe_harness(key: str, spec: HarnessInstallSpec) -> _ProbedHarness:
         installed_version=installed,
         minimum_version=spec.min_version,
         latest_source=latest_source(spec),
-        updatable=(builtin_acp_harness(key) or key) in updatable_install_keys(),
+        updatable=reached and (program_key or key) in updatable_install_keys(),
         cannot_start=cannot_start,
     )
 
@@ -254,19 +264,6 @@ def build_harness_report(
             minimum=harness.minimum_version,
             latest=latest_version,
         )
-        terminal = None
-        if harness.terminal is not None:
-            version, refusal = harness.terminal
-            terminal = {
-                "installed_version": version,
-                "status": classify_harness_version(
-                    binary_present=True,
-                    installed=version,
-                    minimum=harness.minimum_version,
-                    latest=latest_version,
-                ),
-                "cannot_start": refusal,
-            }
         report.append(
             HarnessReportRow(
                 harness=harness.harness,
@@ -287,7 +284,6 @@ def build_harness_report(
                 can_update=harness.updatable
                 and status in (STATUS_TOO_OLD, STATUS_UPDATE_AVAILABLE),
                 cannot_start=harness.cannot_start,
-                terminal=terminal,
             )
         )
     return sorted(report, key=lambda row: row.display.casefold())

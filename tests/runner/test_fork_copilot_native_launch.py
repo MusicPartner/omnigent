@@ -168,7 +168,7 @@ async def test_a_contributors_env_unset_names_and_args_reach_the_terminal(
     assert seen[0].args == tuple(spec.args[: len(seen[0].args)])
     assert spec.args[:2] == ["--model", "gpt-5-mini"]
     files = attachment_cache_dir(bridge.bridge_dir_for_session_id(SESSION))
-    added = ["--no-auto-update", "--add-dir", str(files), "--first", "value"]
+    added = ["--add-dir", str(files), "--first", "value"]
     # The arguments name no folder, so the policy hook starts Copilot in the workspace.
     assert spec.args[len(seen[0].args) :] == [*added, "-C", str(tmp_path.resolve())]
     assert (spec.env["ADDED"], spec.env["COPILOT_ALLOW_ALL"]) == ("1", "false")
@@ -248,11 +248,6 @@ async def test_every_launch_clears_blanket_approvals_and_privacy_adds_the_teleme
     assert spec.env_unset == CLEARED
     added = {name: spec.env[name] for name in COPILOT_PRIVACY_ENV if name in spec.env}
     assert added == (COPILOT_PRIVACY_ENV if privacy else {})
-
-
-async def test_the_persons_own_no_auto_update_is_not_repeated(start: Callable[..., Any]) -> None:
-    spec = await start(launch_args=["--no-auto-update"])
-    assert spec.args.count("--no-auto-update") == 1
 
 
 def _chosen(permission: str, execution: str) -> dict[str, str]:

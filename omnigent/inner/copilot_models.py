@@ -243,8 +243,7 @@ async def _cli_model_listing() -> tuple[list[dict[str, object]] | None, str | No
         executable = resolve_copilot_executable()
     except click.ClickException:
         return None, "No model list: the GitHub Copilot program was not found on this host."
-    # An update started here would replace the CLI under running sessions.
-    command = shell_join([executable, "--acp", "--no-auto-update"])
+    command = shell_join([executable, "--acp"])
     if not is_copilot_command(command):
         # Under another name the probe would run without the privacy switch.
         _logger.warning("No model list: OMNIGENT_COPILOT_PATH names %s, not 'copilot'", executable)

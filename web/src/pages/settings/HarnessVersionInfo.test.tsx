@@ -111,24 +111,6 @@ describe("HarnessVersionFooter, one case per footer state", () => {
     },
   );
 
-  it("names the command that updates GitHub Copilot", () => {
-    renderWithTooltips(
-      <HarnessVersionFooter
-        entry={ENTRY}
-        version={view({
-          row: row({
-            harness: "acp:copilot-cli",
-            status: "update-available",
-            latest_version: "1.0.131",
-            latest_checked_at: CHECKED_AT,
-            can_update: false,
-          }),
-        })}
-      />,
-    );
-    expect(screen.getByText('Run "copilot update" on this host')).toBeTruthy();
-  });
-
   it("breaks a long path in a failed update instead of widening the card", () => {
     renderWithTooltips(
       <HarnessVersionFooter entry={ENTRY} version={view({ failure: "C:\\very\\long\\path" })} />,

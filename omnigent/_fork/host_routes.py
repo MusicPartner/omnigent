@@ -181,17 +181,18 @@ def register_harness_routes(
 
         Installed versions are read locally on the host. Latest versions are looked
         up only when ``check_latest`` is set, so opening the page sends no registry
-        traffic. Gated behind ``harness_install`` (checked per request, so the route
-        is dark while the flag is off).
+        traffic. Every deployment may read why a harness can't start; the look-up of newer
+        versions belongs to the updates, behind ``harness_install`` (checked per request).
 
         :param check_latest: Also look up each harness's newest published version.
         :returns: ``{"object": "harness_report", "host_id": ..., "harnesses": [...]}``,
             one row per harness with ``status`` and ``can_update``.
-        :raises HTTPException: 404 when disabled or the host is unknown, 403 for a
-            foreign host, 502 on a host failure. A host that predates the report
+        :raises HTTPException: 404 when the look-up is disabled or the host is unknown, 403
+            for a foreign host, 502 on a host failure. A host that predates the report
             answers 409 with code ``harness_report_unsupported``.
         """
-        require_harness_install()
+        if check_latest:
+            require_harness_install()
         host, conn = await _connected_owned_host(
             request=request,
             host_id=host_id,

@@ -220,9 +220,7 @@ describe("a token stored by omnigent setup, from an older host that doesn't mark
 
   it("counts as signed in only where sessions take it", () => {
     expect(copilotSignInStatus("copilot", providers(SETUP))).toBeNull();
-    expect(copilotSignInStatus("copilot-native", providers(SETUP))?.text).toBe(
-      "Not signed in to GitHub",
-    );
+    expect(copilotCardLabel([SETUP], "copilot-native")).toBeUndefined();
   });
 });
 
@@ -281,12 +279,9 @@ describe("copilotSignInStatus", () => {
   });
 
   it.each([providers(), providers(LOCAL_MODEL)])(
-    "reports no GitHub sign-in without warning",
+    "leaves a missing sign-in to the state of the harness",
     (account) => {
-      expect(copilotSignInStatus("copilot", account)).toEqual({
-        text: "Not signed in to GitHub",
-        tone: "neutral",
-      });
+      expect(copilotSignInStatus("copilot", account)).toBeNull();
     },
   );
 

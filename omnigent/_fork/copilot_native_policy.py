@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import functools
+import os
 import re
 import subprocess
 from collections.abc import Awaitable, Callable, Mapping
@@ -27,6 +28,7 @@ _FOLDER_OPTION = re.compile(rf"{_JOINED}C=?(.*)", re.DOTALL)
 _WORKTREE_OPTION = re.compile(rf"--worktree(=.*)?|{_JOINED}w.*", re.DOTALL)
 _PROBE_TIMEOUT_S = 10.0
 _VERSION_TIMEOUT_S = 30.0
+_OTHER_VERSION = ("--prefer-version", "--no-auto-update")
 _CHECKED_QUERY = "copilot_checked_call"
 
 # The request whose tool call the hook of native Copilot may have checked already.
@@ -208,17 +210,20 @@ def _with_working_hooks(
 
 def _require_http_hooks(spec: TerminalEnvSpec) -> str:
     """Return the version of Copilot; raise when it cannot send its tool calls to the relay."""
-    from omnigent.onboarding.fork_copilot_native import terminal_version, update_advice
+    from omnigent.harness_versions import STATUS_OK, classify_harness_version
+    from omnigent.onboarding.fork_copilot_install import copilot_cli_install_spec
+    from omnigent.onboarding.fork_harness_state import COPILOT_CLI_KEY, outdated_sentence
 
-    if any(argument.partition("=")[0] == "--prefer-version" for argument in spec.args):
-        raise _refusal(
-            "GitHub Copilot's argument --prefer-version starts a version that Omnigent cannot "
-            "check for support of its policies. Remove it from the session's arguments, then "
-            "start the session again."
-        )
+    for argument in _OTHER_VERSION:
+        if any(given.partition("=")[0] == argument for given in spec.args):
+            raise _refusal(
+                f"GitHub Copilot's argument {argument} can start another version than the one "
+                "that Omnigent checks for support of its policies. Remove it from the session's "
+                "arguments, then start the session again."
+            )
     assert spec.command
     try:
-        version = terminal_version(spec.command, _VERSION_TIMEOUT_S, reuse=False)
+        version = _reported_version(spec)
     except subprocess.TimeoutExpired:
         # A slow program is not an old one, so this does not ask for an update.
         raise _refusal(
@@ -227,10 +232,43 @@ def _require_http_hooks(spec: TerminalEnvSpec) -> str:
             "would apply. Start the session again; if this repeats, run 'copilot --version' on "
             "the host and see what holds it up."
         ) from None
-    if advice := update_advice(spec.command, version):
-        raise _refusal(f"{advice}, then start the session again.")
-    assert version
+    minimum = copilot_cli_install_spec().min_version
+    status = classify_harness_version(
+        binary_present=True, installed=version, minimum=minimum, latest=None
+    )
+    if version is None or status != STATUS_OK:
+        raise _refusal(outdated_sentence(COPILOT_CLI_KEY, spec.command, version))
     return version
+
+
+def _reported_version(spec: TerminalEnvSpec) -> str | None:
+    """Ask the program for its version as the terminal will start it, ``None`` when unreadable.
+
+    Never a kept answer: a newer version downloads beside an unchanged program. That can only
+    raise the version between this check and the start.
+    """
+    from omnigent.inner._proc import run_isolated
+    from omnigent.inner.secret_env import remove_env_names
+    from omnigent.onboarding.harness_install import _cli_probe_cwd, _parse_harness_cli_version
+
+    assert spec.command
+    env = {**os.environ, **spec.env}
+    remove_env_names(env, spec.env_unset)
+    try:
+        answer = run_isolated(
+            [spec.command, "--version"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=_VERSION_TIMEOUT_S,
+            cwd=_cli_probe_cwd(),
+            env=env,
+        )
+    except OSError:
+        return None
+    if answer.returncode != 0:
+        return None
+    return _parse_harness_cli_version(f"{answer.stdout or ''}\n{answer.stderr or ''}")
 
 
 def _relay_answers(relay: Any) -> bool:

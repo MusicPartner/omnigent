@@ -17,7 +17,7 @@ type Row = Parameters<typeof harnessRowEntries>[0];
 const GROK: Row = { harness: "acp:grok", name: "Grok", description: "" };
 
 describe("harnessRowEntries", () => {
-  it.each(["claude-native", "copilot", "acp:copilot-cli"] as const)(
+  it.each(["claude-native", "acp:copilot-cli"] as const)(
     "gives the %s row the entries that search lists",
     (harness) => {
       const entries = harnessRowEntries({ harness, name: "Row name", description: "" });
@@ -44,7 +44,7 @@ describe("harnessRowEntries", () => {
       id: "harness-acp-grok-credential",
       label: "Credential",
       description: "How Grok signs in on a machine, and changing it.",
-      parts: { credentialAction: "Show sign-in steps" },
+      parts: { credentialAction: "Reconfigure" },
     });
     // Nothing of the entry it was renamed from is left, and search doesn't list it.
     expect(JSON.stringify([card, detail, credential])).not.toMatch(/copilot/i);
@@ -59,12 +59,11 @@ describe("harnessRowEntries", () => {
 
 describe("Copilot harness entries", () => {
   it.each([
-    { harness: "copilot", key: "copilot", name: "GitHub Copilot (SDK)", action: "Reconfigure" },
     {
       harness: "acp:copilot-cli",
       key: "acp-copilot-cli",
       name: "Copilot ACP",
-      action: "Show sign-in steps",
+      action: "Reconfigure",
     },
     {
       harness: "copilot-native",
@@ -106,7 +105,7 @@ describe("Copilot harness entries", () => {
 
 describe("Plugin search results", () => {
   // What tests/e2e_ui/appearance/test_settings_search.py counts in the browser. The terminal
-  // Copilot loads the plugins of the same COPILOT_HOME as the other two.
+  // Copilot loads the plugins of the same COPILOT_HOME as Copilot ACP.
   it("has one Plugin row for each harness with plugins, on that harness's page", () => {
     const rows = SETTINGS_ENTRIES.filter(
       (entry) => entry.section === "harnesses" && entry.label === "Plugin",
@@ -117,7 +116,6 @@ describe("Plugin search results", () => {
       ["GitHub Copilot", "copilot-native"],
       ["Cursor", "cursor-native"],
       ["Pi", "pi-native"],
-      ["GitHub Copilot (SDK)", "/settings/harnesses/copilot"],
       ["Copilot ACP", "/settings/harnesses/acp%3Acopilot-cli"],
     ]);
   });
