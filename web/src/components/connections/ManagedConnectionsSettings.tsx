@@ -28,7 +28,6 @@ import { ForkLoadFailed } from "@/components/ForkLoadFailed";
 import { SettingsGroup } from "@/components/SettingsGroup";
 import {
   useCanManageShared,
-  useConnectionsEnabled,
   useCreateManagedConnection,
   useDeleteManagedConnection,
   useManagedConnections,
@@ -674,20 +673,16 @@ function ConnectionRow({
   );
 }
 
-/** The Model connections settings page. Renders nothing while the release flag is off. */
+/** The Model connections settings page. */
 export function ManagedConnectionsSettings() {
-  const enabled = useConnectionsEnabled();
   const canShare = useCanManageShared();
-  const query = useManagedConnections(enabled);
+  const query = useManagedConnections();
   const { data } = query;
   const [editing, setEditing] = useState<ManagedConnection | "new" | null>(null);
   const { data: hosts } = useHosts({
     enabled:
-      enabled &&
-      editing === null &&
-      !!data?.some((row) => row.passthrough_families.includes("copilot")),
+      editing === null && !!data?.some((row) => row.passthrough_families.includes("copilot")),
   });
-  if (!enabled) return null;
 
   let body: React.ReactNode;
   if (data === undefined && query.isError) {

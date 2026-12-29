@@ -1,11 +1,10 @@
-// The Settings › Model connections page (`/settings/connections`) for the `project_connections`
-// release flag. It sits outside `SettingsSectionId` on purpose: upstream's search and audit
-// enumerate every id in that union. The page's rows are searchable through the fork catalog.
+// The Settings › Model connections page (`/settings/connections`). It sits outside
+// `SettingsSectionId` on purpose: upstream's search and audit enumerate every id in that union.
+// The page's rows are searchable through the fork catalog.
 
 import { PlugZapIcon } from "lucide-react";
 import { Fragment, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
-import { useConnectionsEnabled } from "@/hooks/useConnections";
 import { Link, useLocation } from "@/lib/routing";
 import { cn } from "@/lib/utils";
 import { SIDEBAR_ROW } from "./sidebarStyles";
@@ -17,12 +16,11 @@ interface NavGroupLike {
   items: readonly { id: string }[];
 }
 
-/** Whether the URL is the Model connections page and the release flag is on. */
+/** Whether the URL is the Model connections page. */
 export function useIsConnectionsRoute(): boolean {
-  const enabled = useConnectionsEnabled();
   const segments = useLocation().pathname.split("/").filter(Boolean);
   const idx = segments.lastIndexOf("settings");
-  return enabled && idx !== -1 && segments[idx + 1] === "connections";
+  return idx !== -1 && segments[idx + 1] === "connections";
 }
 
 /** A nav row, followed by the Model connections row where it belongs. */
@@ -54,15 +52,13 @@ export function ConnectionsNavSlot({
   return follows ? <ConnectionsNavLink onNavClick={onNavClick} /> : null;
 }
 
-/** The sidebar row for the Model connections page; nothing while the release flag is off. */
+/** The sidebar row for the Model connections page. */
 export function ConnectionsNavLink({
   onNavClick,
 }: {
   onNavClick: (e: React.MouseEvent<HTMLAnchorElement>) => void;
 }) {
-  const enabled = useConnectionsEnabled();
   const selected = useIsConnectionsRoute();
-  if (!enabled) return null;
   return (
     <Button
       asChild

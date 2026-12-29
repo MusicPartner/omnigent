@@ -63,7 +63,7 @@ vi.mock("@/hooks/forkCentralSettings", () => ({
 }));
 vi.mock("@/lib/CapabilitiesContext", () => ({
   useServerInfo: () => ({
-    features: { project_connections: true, harness_install: true },
+    features: { harness_install: true },
     single_user: false,
   }),
 }));

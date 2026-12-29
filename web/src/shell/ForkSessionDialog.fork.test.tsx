@@ -78,9 +78,7 @@ function renderDialog(sourceWorkspace: string) {
     <QueryClientProvider
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
     >
-      <CapabilitiesProvider
-        info={{ ...FALLBACK_SERVER_INFO, features: { project_connections: true } }}
-      >
+      <CapabilitiesProvider info={FALLBACK_SERVER_INFO}>
         <TooltipProvider>
           <MemoryRouter>
             <ForkSessionDialog

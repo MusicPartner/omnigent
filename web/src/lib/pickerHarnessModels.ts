@@ -6,7 +6,7 @@ import { QueryClient, QueryClientContext, useQuery } from "@tanstack/react-query
 
 import { useContext, useMemo } from "react";
 import { getProject } from "@/lib/projectsApi";
-import { useConnectionsEnabled, useManagedConnections } from "@/hooks/useConnections";
+import { useManagedConnections } from "@/hooks/useConnections";
 import { readProjectConnection } from "@/lib/connectionsForm";
 import type { ConnectionFamily, ManagedConnection } from "@/lib/connectionsApi";
 import type { Host } from "@/hooks/useHosts";
@@ -163,9 +163,7 @@ export function useProjectHarnessModels(
   project: string | object | null | undefined,
 ) {
   const client = useContext(QueryClientContext) ?? unused;
-  const connected = useConnectionsEnabled();
-  const family =
-    connected && !agent?.mine ? projectFamilies[builtinHarness(agent?.harness ?? "")] : undefined;
+  const family = agent?.mine ? undefined : projectFamilies[builtinHarness(agent?.harness ?? "")];
   const projectId = typeof project === "string" ? project : null;
   const read = useQuery(
     {
@@ -218,11 +216,9 @@ export function useForkProjectHarnessModels(
   session: Pick<Session, "projectId" | "permissionLevel"> | null | undefined,
   harness: string | null,
 ) {
-  const connected = useConnectionsEnabled();
   // Not in another person's session, whose agent may carry the name of one of yours.
   const askList =
     agent.id === undefined &&
-    connected &&
     projectFamilies[builtinHarness(harness ?? "")] !== undefined &&
     session?.projectId != null &&
     isOwnerLevel(session.permissionLevel);

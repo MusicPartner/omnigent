@@ -4,6 +4,7 @@ import type * as VmModule from "node:vm";
 import type * as UserEventModule from "@testing-library/user-event";
 import { beforeEach, expect, vi } from "vitest";
 
+import type * as ConnectionsApiModule from "@/lib/connectionsApi";
 import type * as ForkClaudeLaunchArgsModule from "@/lib/forkClaudeLaunchArgs";
 import type * as SettingsCatalogModule from "@/pages/settings/search/catalog";
 
@@ -93,6 +94,17 @@ if (expect.getState().testPath?.includes("settingsPageAudit")) {
       SETTINGS_ENTRIES: catalog.SETTINGS_ENTRIES.filter((entry) => !forkIds.has(entry.id)),
     };
   });
+}
+
+// The fake servers of these upstream tests don't know the project's Model connections, so they
+// answer as a server that has none. `ProjectSettingsDialog.connections.test.tsx` covers them.
+if (
+  /(ProjectSettingsDialog|FactorySmokeJourneys)\.test\.tsx$/.test(expect.getState().testPath ?? "")
+) {
+  vi.doMock("@/lib/connectionsApi", async (importOriginal) => ({
+    ...(await importOriginal<typeof ConnectionsApiModule>()),
+    listManagedConnections: async () => null,
+  }));
 }
 
 // The fork names Claude Code's Manual mode where upstream sends no flag, which

@@ -6597,6 +6597,7 @@ _TESTS_WITHOUT_CONNECTIONS = frozenset(
         f"{_IDENTITY_SESSIONS}test_launch_window_statement_budget",
         f"{_IDENTITY_SESSIONS}"
         "test_role_sessions_stay_in_their_project_on_single_family_and_bulk_moves",
+        "tests/server/test_factory_turn_actor.py::test_sdk_notification_keeps_the_opening_sender",
     }
 )
 

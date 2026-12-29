@@ -26,7 +26,7 @@ import type { NativeModelOption } from "@/lib/types";
 
 const fetchMock = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/identity", () => ({ authenticatedFetch: fetchMock }));
-const project = vi.hoisted(() => ({ connections: true, read: vi.fn() }));
+const project = vi.hoisted(() => ({ read: vi.fn() }));
 vi.mock("@/lib/projectsApi", () => ({ getProject: project.read }));
 const list = vi.hoisted(() => {
   const state = { rows: [] as object[], useAvailableAgents: vi.fn() };
@@ -35,7 +35,6 @@ const list = vi.hoisted(() => {
 });
 vi.mock("@/hooks/useAvailableAgents", () => ({ useAvailableAgents: list.useAvailableAgents }));
 vi.mock("@/hooks/useConnections", () => ({
-  useConnectionsEnabled: () => project.connections,
   useManagedConnections: () => ({
     data: [{ id: "team", effective_models: { copilot: [{ id: "openai:gpt-5", default: true }] } }],
     isLoading: false,
@@ -179,7 +178,6 @@ describe("a project's Copilot connection", () => {
 
 describe("reading a project for its connection", () => {
   afterEach(() => {
-    project.connections = true;
     project.read.mockReset();
   });
   const read = (harness: string) =>
@@ -188,13 +186,8 @@ describe("reading a project for its connection", () => {
         createElement(QueryClientProvider, { client: new QueryClient() }, children),
     });
 
-  it.each([
-    { connections: false, harness: "claude-native" },
-    { connections: false, harness: "cursor-native" },
-    { connections: true, harness: "cursor-native" },
-  ])("reads and waits for nothing: flag $connections, $harness", ({ connections, harness }) => {
-    project.connections = connections;
-    const { result } = read(harness);
+  it("reads and waits for nothing for a harness that takes no connection", () => {
+    const { result } = read("cursor-native");
 
     expect(project.read).not.toHaveBeenCalled();
     expect(result.current.loading).toBeUndefined();

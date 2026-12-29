@@ -3,7 +3,6 @@
 
 import { useMemo } from "react";
 
-import { useConnectionsEnabled } from "@/hooks/useConnections";
 import { useCentralSettingsOn } from "@/hooks/forkCentralSettings";
 import { useServerInfo } from "@/lib/CapabilitiesContext";
 import { isFeatureEnabled } from "@/lib/capabilities";
@@ -11,18 +10,12 @@ import { isFeatureEnabled } from "@/lib/capabilities";
 export interface ForkSettingsFeatures {
   /** The Admin page lists the central settings. */
   centralSettings: boolean;
-  /** Settings has the Model connections page. */
-  modelConnections: boolean;
   /** Harness cards show the installed version, and Harnesses checks for newer ones. */
   harnessVersions: boolean;
 }
 
 export function useForkSettingsFeatures(): ForkSettingsFeatures {
   const centralSettings = useCentralSettingsOn();
-  const modelConnections = useConnectionsEnabled();
   const harnessVersions = isFeatureEnabled(useServerInfo(), "harness_install");
-  return useMemo(
-    () => ({ centralSettings, modelConnections, harnessVersions }),
-    [centralSettings, modelConnections, harnessVersions],
-  );
+  return useMemo(() => ({ centralSettings, harnessVersions }), [centralSettings, harnessVersions]);
 }

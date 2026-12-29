@@ -34,7 +34,6 @@ vi.mock("@/lib/CapabilitiesContext", () => ({
   useServerInfo: () => ({
     managed_sandboxes_enabled: false,
     sandbox_provider: null,
-    features: { project_connections: true },
   }),
 }));
 const api = vi.hoisted(() => ({

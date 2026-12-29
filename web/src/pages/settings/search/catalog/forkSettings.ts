@@ -398,7 +398,6 @@ export const MODEL_CONNECTIONS_ENTRY = settingsEntry({
     },
   },
   focus: "new",
-  available: whileOn("modelConnections"),
 });
 
 const ACP_FORM = { overlay: "manage", states: ["adding or changing"] } as const;
