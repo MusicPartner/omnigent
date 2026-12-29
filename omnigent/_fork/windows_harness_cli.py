@@ -59,6 +59,12 @@ def _missing_cli(original: Any, module: Any) -> Any:
     return windows_harness_gate.wrap_missing_harness_cli(original, module)
 
 
+def _configured_map(original: Any, module: Any) -> Any:  # noqa: ARG001
+    from omnigent.native import windows_harness_gate
+
+    return windows_harness_gate.wrap_configured_map(original)
+
+
 def _refuse_worker(request: LaunchRequest) -> None:
     from omnigent.harness_aliases import NATIVE_HARNESSES
     from omnigent.native import windows_harness_gate
@@ -174,6 +180,18 @@ register(
         _missing_cli,
         "4d407fade7066381",
         "refuse a sub-agent, and a launch with an inference binding, that Windows cannot run",
+        layer=2,
+    )
+)
+
+register(
+    Patch(
+        "omnigent.onboarding.harness_readiness",
+        "configured_harness_map",
+        _configured_map,
+        "f65ba8eda3db5e8b",
+        "name the harnesses that Windows cannot run, so no screen offers them",
+        # Above acp_readiness (0) and copilot_harness_install (1).
         layer=2,
     )
 )

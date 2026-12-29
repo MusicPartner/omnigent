@@ -151,6 +151,20 @@ def wrap_create_check(original: Callable[..., Any]) -> Callable[..., Any]:
     return validate_create_harness_readiness
 
 
+def wrap_configured_map(original: Callable[[], dict[str, Any]]) -> Callable[[], dict[str, Any]]:
+    """Name each harness Windows cannot run, for ``web/src/lib/forkUnavailableHarnesses.ts``."""
+
+    @functools.wraps(original)
+    def configured_harness_map() -> dict[str, Any]:
+        harnesses = original()
+        refused = filter(harness_unavailable_reason, harnesses)
+        # Not False: the host probes everything again as soon as a False entry reads as ready,
+        # which an unknown name always does.
+        return {**harnesses, **{f"unavailable:{name}": True for name in refused}}
+
+    return configured_harness_map
+
+
 def wrap_setup_step(original: Callable[..., Any], harness: str) -> Callable[..., Any]:
     """In ``omni setup``, give the reason instead of offering an install that is refused.
 

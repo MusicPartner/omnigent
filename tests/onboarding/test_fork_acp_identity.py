@@ -313,6 +313,10 @@ def host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
             f"omnigent.onboarding.{module}.resolve_cli_binary", lambda *_a, **_k: str(program)
         )
     monkeypatch.setattr(fork_copilot_install, "offers_copilot_cli", lambda: True)
+    monkeypatch.setattr(
+        "omnigent.onboarding.harness_install._harness_cli_version_string",
+        lambda *_a, **_kw: "1.0.129",
+    )
     return program
 
 

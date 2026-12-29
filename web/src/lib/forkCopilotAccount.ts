@@ -271,7 +271,7 @@ function signInCopy(
   if (accounts.some((account) => account.refused)) {
     return {
       description:
-        "GitHub refused the token stored in Omnigent's settings, which goes before Copilot's own login. To replace or remove it, open GitHub Copilot in",
+        "GitHub refused the token stored in Omnigent's settings, which goes before Copilot's own login. To replace or remove it, open GitHub Copilot (SDK) in",
       command: "omnigent setup",
     };
   }

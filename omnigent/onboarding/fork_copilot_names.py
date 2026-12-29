@@ -1,8 +1,8 @@
 """The names the GitHub Copilot entries are shown by (fork feature).
 
-The host's own texts call the terminal and the version without one "GitHub Copilot"; the
-ACP agent is "Copilot ACP". The web names the terminal "GitHub Copilot in the terminal"
-(``web/src/lib/forkHarnessNames.ts``).
+Its own terminal is "GitHub Copilot", like Claude Code and Codex. The one without a terminal
+has that name with a mark on its icon, and "GitHub Copilot (SDK)" where there is only text.
+The ACP agent is "Copilot ACP". The web's names are in ``web/src/lib/forkHarnessNames.ts``.
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from omnigent.onboarding.acp_auth import AcpAgentEntry
 
 COPILOT_NAME = "GitHub Copilot"
+COPILOT_SDK_NAME = f"{COPILOT_NAME} (SDK)"
 COPILOT_ACP_NAME = "Copilot ACP"
 
 # The built-in agent's name as earlier setups and people wrote it, e.g. "CoPilot-ACP".

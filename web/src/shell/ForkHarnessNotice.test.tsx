@@ -1,0 +1,280 @@
+// What New Chat says about a harness the chosen host reports as outdated or missing.
+
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { TooltipProvider } from "@/components/ui/tooltip";
+import type * as ConversationsModule from "@/hooks/useConversations";
+import type { Host } from "@/hooks/useHosts";
+import type * as HostWorktreesModule from "@/hooks/useHostWorktrees";
+import type * as SandboxModelOptionsModule from "@/hooks/useSandboxModelOptions";
+import type * as AgentLabelsModule from "@/lib/agentLabels";
+import { FALLBACK_SERVER_INFO } from "@/lib/capabilities";
+import { CapabilitiesProvider } from "@/lib/CapabilitiesContext";
+import { refusalOf, reportIdForHarness, type HarnessReportRow } from "@/lib/harnessReport";
+import { authenticatedFetch } from "@/lib/identity";
+import { testAgent } from "@/test/agentFixtures";
+import { harnessReportRow } from "@/test/forkSettingFixtures";
+import { NewChatLandingScreen, resetLandingDraft } from "./NewChatDialog";
+
+/** The primary harnesses that New Chat lists -> their names there. */
+const HARNESSES = {
+  "claude-native": "Claude Code",
+  "codex-native": "Codex",
+  "copilot-native": "GitHub Copilot",
+  "acp:copilot-cli": "Copilot ACP",
+};
+// Always ready, so New Chat has something to use instead.
+const SPARE = "goose-native";
+const AGENTS = [
+  testAgent(SPARE, "goose-native-ui", { display_name: "Goose", harness: SPARE }),
+  testAgent("pi-native", "pi-native-ui", { display_name: "Pi", harness: "pi-native" }),
+  ...Object.entries(HARNESSES).map(([harness, display_name]) =>
+    testAgent(harness, `${harness}-ui`, { display_name, harness }),
+  ),
+];
+/** What the host says; the sentences themselves are pinned in test_fork_harness_state.py. */
+const SENTENCE = "Program 1.0.81 is too old; 1.0.119 or newer is needed. Run `program update`.";
+const SHOWN = `On laptop: ${SENTENCE.replaceAll("`", "")}`;
+const READY = {
+  [SPARE]: true,
+  ...Object.fromEntries(Object.keys(HARNESSES).map((harness) => [harness, true])),
+};
+
+let hosts: Host[] = [];
+
+vi.mock("@/hooks/useSandboxModelOptions", async (importOriginal) => ({
+  ...(await importOriginal<typeof SandboxModelOptionsModule>()),
+  useSandboxModelOptions: () => ({ data: undefined, isLoading: false, error: null }),
+}));
+vi.mock("@/hooks/useSidebarData", async () => ({
+  useLoadedConversations: () => ({ data: undefined }),
+  useOptionalLoadedConversations: () => undefined,
+  ...(await import("@/test/loadedRowsMock")).loadedRowsSelectorMocks(() => undefined),
+}));
+vi.mock("@/hooks/useSkills", () => ({
+  useSkills: () => ({ skills: [], skillsStatus: "ready", refetch: vi.fn() }),
+}));
+vi.mock("@/lib/routing", () => ({
+  useLocation: () => ({ hash: "", state: null }),
+  useReplaceSearchParams: () => vi.fn(),
+  useNavigate: () => vi.fn(),
+  useSearchParams: () => [new URLSearchParams(), vi.fn()],
+}));
+vi.mock("@/store/chatStore", () => ({
+  beginLocalConversation: () => null,
+  hasPendingLocalMessage: () => true,
+  hydrateLocalConversation: vi.fn(),
+  removeLocalConversation: () => false,
+  setPendingInitialPrompt: vi.fn(),
+}));
+vi.mock("@/lib/sessionUpdatesSocket", () => ({
+  nextPushedSession: () => new Promise(() => {}),
+  sessionUpdatesSocket: { subscribeStatus: () => () => {}, isConnected: () => true },
+}));
+vi.mock("@/lib/identity", () => ({
+  authenticatedFetch: vi.fn(),
+  getCurrentUserId: () => null,
+  resolveIdentity: async () => null,
+}));
+vi.mock("@/hooks/useHosts", () => ({
+  useHostFileMentions: () => null,
+  useHosts: () => ({ data: hosts }),
+  useHostModelOptions: () => ({ data: [], isLoading: false }),
+  useInstallHarness: () => ({ mutate: vi.fn(), isPending: false }),
+  useInstallingHarnesses: () => new Set<string>(),
+}));
+vi.mock("@/hooks/useAvailableAgents", () => ({
+  useAvailableAgents: () => ({ data: AGENTS }),
+  prefetchAvailableAgentDetails: vi.fn(),
+}));
+vi.mock("@/hooks/useHostFilesystem", () => ({
+  useHostFilesystem: () => ({ data: undefined }),
+  useCreateHostDirectory: () => ({ mutateAsync: vi.fn(), isPending: false }),
+}));
+vi.mock("@/hooks/useHostWorktrees", async (importOriginal) => ({
+  ...(await importOriginal<typeof HostWorktreesModule>()),
+  useHostWorktrees: () => ({ data: [], isPlaceholderData: false }),
+}));
+vi.mock("@/hooks/useDirectorySessions", () => ({ useDirectorySessions: () => ({ data: [] }) }));
+vi.mock("@/hooks/RunnerHealthProvider", () => ({ useRunnerHealthRegistration: () => new Map() }));
+vi.mock("@/hooks/useConversations", async (importOriginal) => ({
+  ...(await importOriginal<typeof ConversationsModule>()),
+  useProjects: () => ({ data: [] }),
+  useProjectConfig: () => ({ data: null, isLoading: false }),
+  useConversations: () => ({ data: undefined }),
+}));
+vi.mock("@/lib/agentLabels", async (importOriginal) => ({
+  ...(await importOriginal<typeof AgentLabelsModule>()),
+  useWorkspaceTrustPreAnsweredHarnesses: () => new Set<string>(),
+  useBrainHarnessLabels: () => ({}),
+  useHarnessSetupSteps: () => ({}),
+}));
+
+function report(status: number, body: object) {
+  vi.mocked(authenticatedFetch).mockImplementation(
+    async () => new Response(JSON.stringify(body), { status }),
+  );
+}
+
+/** A host's report whose row for *harness* has the sentence. */
+function reportFor(harness: string, row: Partial<HarnessReportRow> = {}) {
+  const reported = harnessReportRow({
+    harness: reportIdForHarness(harness),
+    cannot_start: SENTENCE,
+    ...row,
+  });
+  report(200, { object: "harness_report", host_id: "host_1", harnesses: [reported] });
+}
+
+function setHost(configured_harnesses: Host["configured_harnesses"]) {
+  hosts = [
+    { host_id: "host_1", name: "laptop", owner: "me", status: "online", configured_harnesses },
+  ] as Host[];
+}
+
+function newChat(repair: boolean) {
+  const info = {
+    ...FALLBACK_SERVER_INFO,
+    harness_install_enabled: repair,
+    features: { ...FALLBACK_SERVER_INFO.features, harness_install: repair },
+  };
+  return (
+    <CapabilitiesProvider info={info}>
+      <TooltipProvider>
+        <NewChatLandingScreen />
+      </TooltipProvider>
+    </CapabilitiesProvider>
+  );
+}
+
+/** Open New Chat with `remembered` as the last pick. */
+function open(remembered: string, repair = true) {
+  localStorage.setItem("omnigent:last-agent-id", remembered);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(newChat(repair), {
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    ),
+  });
+}
+
+const fallback = () => screen.getByTestId("new-chat-landing-harness-fallback");
+
+beforeEach(() => {
+  vi.mocked(authenticatedFetch).mockReset();
+  resetLandingDraft();
+  localStorage.clear();
+  sessionStorage.clear();
+});
+
+afterEach(cleanup);
+
+/** Open the picker with its "Other..." list. */
+function openPicker() {
+  fireEvent.pointerDown(screen.getByTestId("new-chat-landing-agent-select"), { button: 0 });
+  const more = screen.queryByTestId("new-chat-landing-harness-more");
+  if (more) fireEvent.click(more);
+}
+
+describe.each(Object.entries(HARNESSES))("New Chat about %s", (harness, name) => {
+  it.each(["binary-missing", "version-too-low"])(
+    "says the host's sentence for %s",
+    async (state) => {
+      reportFor(harness);
+      setHost({ ...READY, [harness]: state } as Host["configured_harnesses"]);
+      open(harness);
+
+      await waitFor(() => expect(fallback()).toHaveTextContent(SHOWN));
+    },
+  );
+
+  it("shows it in the picker under its own name", async () => {
+    reportFor(harness);
+    setHost({ ...READY, [harness]: "version-too-low" } as Host["configured_harnesses"]);
+    open(SPARE);
+    openPicker();
+
+    const row = screen.getByTestId(`new-chat-landing-agent-${harness}`);
+    expect(row).toHaveTextContent(name);
+    const badge = within(row).getByTestId(`new-chat-landing-agent-warning-${harness}`);
+    fireEvent.focus(badge);
+    await waitFor(() => expect(screen.getByRole("tooltip")).toHaveTextContent(SHOWN));
+  });
+});
+
+it.each([
+  ["claude-native", null],
+  ["claude-sdk", "never"],
+  ["codex-native", null],
+  ["codex", null],
+  ["copilot-native", null],
+  ["copilot", null],
+  ["acp:copilot-cli", null],
+])("takes the sentence of %s from the state that it explains", (harness, never) => {
+  const row = harnessReportRow({ cannot_start: SENTENCE });
+  const said = (reason: string | null) => refusalOf(harness, reason, row);
+
+  for (const reason of ["binary-missing", "version-too-low", "cli-unresponsive"]) {
+    // The Claude SDK brings its own program, so the row of Claude Code is not about it.
+    expect(said(reason)).toBe(never ? null : SENTENCE);
+  }
+  // Not set up: a missing sign-in or psmux, except for an ACP agent's command.
+  expect(said("unconfigured")).toBe(harness.startsWith("acp:") ? SENTENCE : null);
+  for (const reason of ["needs-auth", "tmux-unavailable", null]) expect(said(reason)).toBeNull();
+});
+
+it("reads the terminal's own row of an older host", async () => {
+  const ran = { installed_version: "1.0.81", status: "too-old" as const, cannot_start: SENTENCE };
+  reportFor("copilot-native", { cannot_start: null, terminal: ran });
+  setHost({ ...READY, "copilot-native": "version-too-low" });
+  open("copilot-native");
+
+  await waitFor(() => expect(fallback()).toHaveTextContent(SHOWN));
+});
+
+it.each([
+  ["a host that predates the report", true, 409],
+  ["a server without the report", false, 404],
+])("keeps the usual words on %s", async (_name, repair, status) => {
+  report(status, { code: "harness_report_unsupported" });
+  setHost({ ...READY, "copilot-native": "version-too-low" });
+  open(SPARE, repair);
+  openPicker();
+
+  fireEvent.focus(screen.getByTestId("new-chat-landing-agent-warning-copilot-native"));
+  await waitFor(() =>
+    expect(screen.getByRole("tooltip")).toHaveTextContent(
+      "GitHub Copilot has an outdated CLI on laptop",
+    ),
+  );
+});
+
+it("says it beside Set up when a picked harness stops working", async () => {
+  reportFor("copilot-native");
+  setHost(READY);
+  const { rerender } = open(SPARE);
+  openPicker();
+  fireEvent.click(screen.getByTestId("new-chat-landing-agent-copilot-native"));
+
+  setHost({ ...READY, "copilot-native": "version-too-low" });
+  rerender(newChat(true));
+
+  await waitFor(() =>
+    expect(screen.getByTestId("new-chat-landing-harness-warning")).toHaveTextContent(SHOWN),
+  );
+  expect(screen.getByTestId("new-chat-landing-harness-setup")).toBeInTheDocument();
+});
+
+it.each([
+  ["lists", {}, true],
+  ["leaves out", { "unavailable:pi-native": true }, false],
+])("%s a harness in the picker by what the host can run", (_name, extra, listed) => {
+  reportFor("pi-native", { cannot_start: null });
+  setHost({ ...READY, "pi-native": false, ...extra } as Host["configured_harnesses"]);
+  open(SPARE);
+  openPicker();
+
+  expect(screen.queryByTestId("new-chat-landing-agent-pi-native") !== null).toBe(listed);
+});

@@ -166,9 +166,6 @@ def _utf8_pane(original: Any, module: Any) -> Any:  # noqa: ARG001
 
 
 def _installed_cli(original: Callable[..., Any], module: Any) -> Any:
-    if sys.platform != "win32":
-        return passthrough(original)
-
     def which(command: str) -> str | None:
         from omnigent.onboarding.fork_copilot_install import copilot_cli_path
 

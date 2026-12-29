@@ -12,6 +12,7 @@ import errno
 import functools
 import importlib
 import importlib.abc
+import inspect
 import itertools
 import json
 import os
@@ -25,7 +26,7 @@ import time
 import types
 from collections.abc import Callable, Generator, Iterator
 from pathlib import Path, PurePosixPath
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 import httpx
 import pytest
@@ -6501,14 +6502,19 @@ def _copilot_readiness_follows_stubbed_cli(
     """
     if request.node.nodeid.split("::")[0] != "tests/onboarding/test_harness_readiness.py":
         return
-    from omnigent.onboarding import copilot_auth, fork_copilot_install, fork_copilot_native
+    from omnigent.onboarding import copilot_auth, fork_copilot_install, harness_install
 
     def cli_installed() -> bool:
         return shutil.which("copilot") is not None
 
     monkeypatch.setattr(fork_copilot_install, "copilot_sdk_is_installed", cli_installed)
     monkeypatch.setattr(copilot_auth, "copilot_sdk_installed", cli_installed)
-    monkeypatch.setattr(fork_copilot_native, "terminal_version", lambda *_args: "1.0.129")
+    probe = harness_install._harness_cli_version_string
+
+    def version(spec: Any, binary: str, *args: Any, **options: Any) -> str | None:
+        return "1.0.129" if spec.binary == "copilot" else probe(spec, binary, *args, **options)
+
+    monkeypatch.setattr(harness_install, "_harness_cli_version_string", version)
 
 
 MARKER_ENTRIES = (
@@ -7634,6 +7640,53 @@ def _host_without_npx(request: pytest.FixtureRequest, monkeypatch: pytest.Monkey
         from omnigent.onboarding import fork_acp_readiness
 
         monkeypatch.setattr(fork_acp_readiness, "resolve_cli_binary", lambda name, **_kw: None)
+
+
+@pytest.fixture(autouse=True)
+def _upstream_s_rows_of_omni_setup(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Upstream picks rows by number and compares their names, so its module gets upstream's rows
+    # (the fork's: tests/cli/test_setup_harness_states_fork.py).
+    if _base_nodeid(request).split("::")[0] == "tests/cli/test_configure_models.py":
+        from omnigent.onboarding import copilot_cli_login
+
+        def renamed(rows: list[Any]) -> list[Any]:
+            return [
+                (row[0], row[1].replace("Copilot", "GitHub Copilot"), *row[2:])
+                if row[0] == "copilot"
+                else row
+                for row in rows
+            ]
+
+        monkeypatch.setattr(copilot_cli_login, "named_setup_rows", renamed)
+
+
+@pytest.fixture(autouse=True)
+def _map_without_the_names_windows_refuses(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Upstream compares the whole map (the names: tests/onboarding/test_fork_harness_state.py).
+    if _base_nodeid(request).endswith("::test_configured_harness_map_covers_all_spellings"):
+        listed = request.module.configured_harness_map
+        monkeypatch.setattr(
+            request.module, "configured_harness_map", getattr(listed, "__wrapped__", listed)
+        )
+
+
+@pytest.fixture(autouse=True)
+def _upstream_s_own_missing_cli(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Upstream compares the spec of an unreadable Codex as declared; the fork's says what was
+    # found (covered by tests/onboarding/test_fork_harness_state.py).
+    if _base_nodeid(request).endswith(
+        "::test_failed_version_probe_does_not_admit_or_cache_a_broken_cli"
+    ):
+        from omnigent.onboarding import harness_install
+
+        missing = harness_install.missing_harness_cli
+        monkeypatch.setattr(harness_install, "missing_harness_cli", inspect.unwrap(missing))
 
 
 # Upstream pins the ``ask`` that Codex does not honour. The fork's answer is covered by

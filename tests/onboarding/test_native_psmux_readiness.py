@@ -4,7 +4,7 @@ import pytest
 
 from omnigent.harness_aliases import NATIVE_HARNESSES
 from omnigent.harness_availability import CODEX_CANONICAL_HARNESSES
-from omnigent.onboarding import fork_copilot_native
+from omnigent.onboarding import fork_harness_state
 from omnigent.onboarding import harness_readiness as readiness
 from omnigent.terminals import psmux
 
@@ -38,7 +38,6 @@ def test_psmux_present_native_harness_uses_normal_probes(harness, monkeypatch):
     )
     monkeypatch.setattr(codex, "_codex_auth_unavailable_reason", lambda: None)
     monkeypatch.setattr(copilot, "resolve_copilot_executable", lambda: "copilot")
-    monkeypatch.setattr(fork_copilot_native, "terminal_version", lambda *_: "1.0.129")
     from omnigent.native import windows_harness_gate as gate
 
     canonical = readiness._canonical_harness(harness)
@@ -105,6 +104,7 @@ def test_the_refusal_text_names_why_windows_cannot_run_a_native_harness(
     monkeypatch.setattr(gate, "IS_WINDOWS", windows)
     monkeypatch.setattr(psmux, "native_terminal_supported", lambda: present)
     # The hint must not depend on the version of a Claude Code installed here.
+    monkeypatch.setattr(fork_harness_state, "key_state", lambda _key: (True, None))
     monkeypatch.setattr(harness_install, "missing_harness_cli", lambda *_: None)
     hinted = harness_install.harness_setup_hint
     upstream = getattr(hinted, "__wrapped__", hinted)

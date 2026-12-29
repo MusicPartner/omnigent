@@ -707,7 +707,7 @@ function HarnessCard({
         )}
       </div>
       <p id={descriptionId} className="line-clamp-2 text-sm text-muted-foreground">
-        {Rows.cardDescription(entry, host, opensDetail)}
+        {entry.description}
       </p>
     </>
   );
@@ -1027,7 +1027,6 @@ function HarnessWarning({
             ? `${entry.name} is out of date on ${host.name}. Update it so new sessions can use ${entry.name}.`
             : `${entry.name} isn’t set up on ${host.name}, so new sessions can’t use ${entry.name}.`;
   const { detail } = harnessRowEntries(entry);
-  const byCommand = Rows.terminalUpdate(entry.harness, host);
   const fixKey = fixActionKey(mode, installable);
   const actionLabel =
     fixKey === undefined ? detail.parts.fixAction : detail.nameAlternatives.fixAction[fixKey];
@@ -1035,9 +1034,13 @@ function HarnessWarning({
     <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-ui">
       <div className="flex min-w-0 flex-1 items-start gap-3">
         <TriangleAlertIcon className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-500" />
-        <p>{byCommand ?? copy}</p>
+        <p>
+          <Rows.HarnessSentence harness={entry.harness} host={host}>
+            {copy}
+          </Rows.HarnessSentence>
+        </p>
       </div>
-      {!host.sandbox_provider && reason !== "cli-unresponsive" && !byCommand && (
+      {!host.sandbox_provider && reason !== "cli-unresponsive" && (
         <Button
           size="sm"
           {...settingsControlProps(

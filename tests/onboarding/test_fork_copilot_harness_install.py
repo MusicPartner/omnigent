@@ -77,7 +77,11 @@ def test_install_key_resolves_only_the_copilot_ids_it_may_install(
     monkeypatch: pytest.MonkeyPatch, harness: str, is_windows: bool, expected: str | None
 ) -> None:
     monkeypatch.setattr(_platform, "IS_WINDOWS", is_windows)
+    monkeypatch.setattr(leaf, "copilot_cli_path", lambda: None)
     assert leaf.fork_install_key(harness) == expected
+    # An installed CLI can update itself on every system.
+    monkeypatch.setattr(leaf, "copilot_cli_path", lambda: "/opt/copilot")
+    assert leaf.fork_install_key("acp:copilot-cli") == "acp:copilot-cli"
 
 
 def test_upstream_ids_keep_their_install_keys() -> None:
@@ -156,6 +160,7 @@ def _config(monkeypatch: pytest.MonkeyPatch, *agents: dict[str, object]) -> None
 
 
 def _cli(monkeypatch: pytest.MonkeyPatch, path: str | None) -> None:
+    monkeypatch.setattr(install, "_harness_cli_version_string", lambda *_a, **_kw: "1.0.129")
     monkeypatch.setattr(leaf, "copilot_cli_path", lambda: path)
 
 
@@ -195,12 +200,11 @@ def test_another_host_reports_the_cli_only_when_it_has_it(
     assert leaf.fork_readiness({"claude": True}) == {"claude": True}
     assert acp_auth.acp_file_mentions_map({}) == {}
     _cli(monkeypatch, _installed_cli(tmp_path))
-    # The web offers no install or update here: this host cannot run one.
-    assert leaf.fork_readiness({"claude": True}) == {
-        "claude": True,
-        "acp:copilot-cli": True,
-        "install-by-hand:copilot-cli": False,
-    }
+    assert leaf.fork_readiness({"claude": True}) == {"claude": True, "acp:copilot-cli": True}
+    # An entry whose program is gone: the web offers no install, which this host cannot run.
+    _cli(monkeypatch, None)
+    listed = {"acp:copilot-cli": "binary-missing"}
+    assert leaf.fork_readiness(listed) == {**listed, "install-by-hand:copilot-cli": False}
 
 
 def test_the_built_in_agent_starts_the_installed_cli(

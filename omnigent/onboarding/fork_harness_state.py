@@ -1,0 +1,169 @@
+"""Which program a primary harness runs, whether it can start, and the sentence that says why not.
+
+One rule for Claude Code, Codex and GitHub Copilot, with and without a terminal:
+
+- the program is the one its variable names, else the one on ``PATH`` or in an install folder;
+- its version is what it answers to ``--version``; the oldest allowed one is in its install spec;
+- every screen shows the same sentence: the host's refusal, the report behind New Chat and
+  Settings, and ``omni setup``.
+
+Registered through ``omnigent/_fork/harness_state.py``.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+from typing import NamedTuple
+
+from omnigent.acp_builtin_agents import COPILOT_CLI, builtin_acp_harness
+from omnigent.harness_availability import (
+    HARNESS_BINARY_MISSING,
+    HARNESS_CLI_UNRESPONSIVE,
+    HARNESS_VERSION_TOO_LOW,
+    HarnessAvailability,
+)
+from omnigent.harness_startup_config import resolve_harness_path
+from omnigent.onboarding import harness_install
+from omnigent.onboarding.fork_copilot_names import COPILOT_NAME, COPILOT_SDK_NAME
+from omnigent.onboarding.provider_config import ANTHROPIC_FAMILY, OPENAI_FAMILY
+
+COPILOT_CLI_KEY = f"acp:{COPILOT_CLI.slug}"
+
+
+class _Program(NamedTuple):
+    """A program's name for people, the harness whose variable names it, and its update."""
+
+    name: str
+    harness: str
+    update: str
+
+    @property
+    def variable(self) -> str:
+        return f"OMNIGENT_{self.harness.upper()}_PATH"
+
+
+PROGRAMS = {
+    ANTHROPIC_FAMILY: _Program("Claude Code", "claude", "claude update"),
+    OPENAI_FAMILY: _Program("Codex", "codex", "npm install -g @openai/codex"),
+    COPILOT_CLI_KEY: _Program(COPILOT_NAME, "copilot", "copilot update"),
+}
+
+
+def named_command(key: str) -> str | None:
+    """Return the program that the variable for *key* names, or ``None`` when it is not set."""
+    return resolve_harness_path(PROGRAMS[key].harness) if key in PROGRAMS else None
+
+
+def update_step(key: str, program: str) -> str:
+    """Return how to get a newer *program*, as a sentence without its full stop."""
+    # The usual command updates the program on PATH, which can be another one.
+    # An ACP agent's command spells the same path with other slashes on Windows.
+    program = os.path.normpath(program)
+    usual = os.path.normpath(harness_install.harness_cli_binary(key) or "")
+    if os.path.normcase(program) != os.path.normcase(usual):
+        return f"Update {program}"
+    if named_command(key):
+        variable = PROGRAMS[key].variable
+        return (
+            f"Update {program}, which {variable} names, or remove the variable and restart "
+            "Omnigent"
+        )
+    return f"Run `{PROGRAMS[key].update}`"
+
+
+def outdated_sentence(key: str, program: str, version: str | None) -> str:
+    """Return what to say of *program*, whose *version* is too old or could not be read."""
+    spec = harness_install.harness_install_spec(key)
+    assert spec is not None
+    found = f"{version} is too old" if version else "did not report its version"
+    return (
+        f"{PROGRAMS[key].name} {found}; {spec.min_version} or newer is needed. "
+        f"{update_step(key, program)}."
+    )
+
+
+def _missing_sentence(key: str) -> str:
+    name, variable = PROGRAMS[key].name, PROGRAMS[key].variable
+    if named := named_command(key):
+        return (
+            f"{name} was not found: {variable} names {named}. Correct or remove the variable "
+            "and restart Omnigent."
+        )
+    spec = harness_install.harness_install_spec(key)
+    assert spec is not None
+    if key != COPILOT_CLI_KEY:
+        step = f"Run `{_setup()}` on that machine to install it"
+    elif spec.install_command:
+        step = f"Run `{spec.install_hint}`"
+    else:
+        step = str(spec.install_hint).replace("install", "Install", 1)
+    return f"{name} is not installed. {step}."
+
+
+def _setup() -> str:
+    from omnigent.cli_invocation import cli_invocation
+
+    return f"{cli_invocation(name='omni')} setup"
+
+
+def program_state(key: str, program: str | None) -> tuple[HarnessAvailability, str | None]:
+    """Return whether *program*, found for the install key *key*, can start, and why not."""
+    if program is None:
+        return HARNESS_BINARY_MISSING, _missing_sentence(key)
+    spec = harness_install.harness_install_spec(key)
+    assert spec is not None
+    timeout = harness_install.READINESS_CLI_PROBE_TIMEOUT_S
+    try:
+        if harness_install._harness_cli_version_satisfies(
+            spec, program, timeout, raise_on_timeout=True
+        ):
+            return True, None
+        version = harness_install._harness_cli_version_string(
+            spec, program, timeout, raise_on_timeout=True
+        )
+    except subprocess.TimeoutExpired:
+        # A slow program is not an old one, so this does not ask for an update.
+        return HARNESS_CLI_UNRESPONSIVE, (
+            f"{PROGRAMS[key].name} did not report its version within {timeout:.0f} seconds. Run "
+            f"`{os.path.normpath(program)} --version` on that machine to see what holds it up."
+        )
+    return HARNESS_VERSION_TOO_LOW, outdated_sentence(key, program, version)
+
+
+def key_state(key: str) -> tuple[HarnessAvailability, str | None]:
+    """Return the state and sentence of an install key; ``(True, None)`` outside the rule."""
+    if key in PROGRAMS:
+        return program_state(key, harness_install.harness_cli_binary(key))
+    if key == harness_install.COPILOT_KEY and not harness_install.harness_cli_installed(key):
+        # It runs the program that comes with it, so an installed one is never too old for it.
+        return HARNESS_BINARY_MISSING, (
+            f"{COPILOT_SDK_NAME} is not installed; it brings its own program. Run `{_setup()}` "
+            "on that machine to install it."
+        )
+    return True, None
+
+
+def harness_sentence(harness: str | None) -> str | None:
+    """Return why this host cannot start *harness*, or ``None``.
+
+    ``None`` also stands for a harness outside the common rule. The Claude SDK never gets a
+    sentence: without a program of the host it runs the one that comes with it.
+    """
+    from omnigent.harness_aliases import canonicalize_harness
+    from omnigent.onboarding.fork_acp_readiness import acp_start
+    from omnigent.onboarding.harness_readiness import native_harness_terminal_supported
+
+    if not harness:
+        return None
+    if builtin_acp_harness(harness):
+        return acp_start(harness).reason
+    canonical = canonicalize_harness(harness) or harness
+    # Without tmux or psmux that comes first, and upstream's hint names it.
+    if canonical == "claude-sdk" or not native_harness_terminal_supported(canonical):
+        return None
+    # The table of install keys lacks these spellings of the readiness map.
+    others = {"codex": OPENAI_FAMILY, "native-codex": OPENAI_FAMILY}
+    others["native-claude"] = ANTHROPIC_FAMILY
+    keys = {**others, **harness_install._all_harness_name_to_key()}
+    return key_state(keys.get(canonical, canonical))[1]

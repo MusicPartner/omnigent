@@ -71,9 +71,8 @@ vi.mock("@/hooks/useHarnessReport", () => ({
     checkForUpdates: () => {},
     forHarness: (harness: string) => versions[reportIdForHarness(harness)] ?? null,
   }),
-  useCopilotTerminalRow: () => ({
-    row: versions[reportIdForHarness("copilot-native")]?.row,
-    loading: false,
+  useHarnessReport: () => ({
+    data: { harnesses: Object.values(versions).map((version) => version.row) },
   }),
 }));
 
@@ -667,92 +666,110 @@ describe("Claude page", () => {
   });
 });
 
-// The terminal needs a newer GitHub Copilot than Copilot ACP does, and both report one program.
-describe("a GitHub Copilot the terminal can't use", () => {
-  const ADVICE =
-    "GitHub Copilot 1.0.90 is too old for the terminal; 1.0.119 or newer is needed. " +
-    "Run 'copilot --no-auto-update update', or remove OMNIGENT_COPILOT_PATH.";
+/** What the host says; the sentences themselves are pinned in test_fork_harness_state.py. */
+const TOO_OLD =
+  "GitHub Copilot 1.0.90 is too old; 1.0.119 or newer is needed. Run `copilot update`.";
+const shownAs = (sentence: string) => sentence.replaceAll("`", "");
 
-  // The host lists an unread version as too old as well.
-  function outdated(row: Partial<HarnessReportRow> | null) {
-    hosts = [
-      host({
-        configured_harnesses: { "copilot-native": "version-too-low", "acp:copilot-cli": true },
-        harness_accounts: {
-          copilot: providersAccount(APPS_SIGN_IN),
-          "acp:copilot-cli": providersAccount(APPS_SIGN_IN),
-        },
-      }),
-    ];
-    versions = row
-      ? { "acp:copilot-cli": versionView("acp:copilot-cli", "GitHub Copilot", row) }
-      : {};
-  }
-  const cell = (harness: string) =>
+// The Claude SDK and the Codex SDK have no card of their own.
+describe.each([
+  ["claude-native", "Claude Code"],
+  ["codex-native", "Codex"],
+  ["copilot-native", "GitHub Copilot"],
+  ["copilot", "GitHub Copilot"],
+  ["acp:copilot-cli", "Copilot ACP"],
+])("the card and the page of %s", (harness, name) => {
+  const cell = () =>
     within(screen.getByTestId(`harness-card-${harness}`).parentElement as HTMLElement);
-  function openTerminalPage() {
-    renderAt("/settings/harnesses/copilot-native");
+
+  it.each([
+    ["binary-missing", "missing", /^Not installed$/],
+    ["version-too-low", "too-old", /^Update needed$/],
+    ["cli-unresponsive", "unknown", null],
+  ] as const)("say the host's sentence for %s", (state, status, word) => {
+    const id = reportIdForHarness(harness);
+    hosts = [host({ configured_harnesses: { "acp:copilot-cli": true, [harness]: state } })];
+    versions = {
+      [id]: versionView(id, name, {
+        installed_version: status === "too-old" ? "1.0.90" : null,
+        status,
+        cannot_start: TOO_OLD,
+      }),
+    };
+    renderAt("/settings/harnesses");
+
+    const line = cell().getByText(/^Can’t start:/);
+    expect(line).toHaveTextContent(`Can’t start: ${shownAs(TOO_OLD)}`);
+    if (word) expect(cell().getByText(word).className).toContain("amber");
+    expect(cell().queryByText("Configured")).toBeNull();
+    cleanup();
+
+    renderAt(`/settings/harnesses/${harness}`);
     openSettingsTab();
-  }
+    expect(document.body).toHaveTextContent(`On my-laptop: ${shownAs(TOO_OLD)}`);
+    expect(screen.queryByText("Configured")).toBeNull();
+  });
 
-  it("marks the terminal's card for an update and leaves Copilot ACP's alone", () => {
-    outdated({ installed_version: "1.0.90", cannot_start: ADVICE });
+  it("keep the usual words for a host that sends no sentence", () => {
+    hosts = [
+      host({ configured_harnesses: { "acp:copilot-cli": true, [harness]: "version-too-low" } }),
+    ];
     renderAt("/settings/harnesses");
 
-    const terminal = cell("copilot-native");
-    expect(terminal.getByText("Update needed").className).toContain("amber");
-    expect(terminal.queryByText("Supported")).toBeNull();
-    expect(terminal.getByText("Installed 1.0.90")).toBeTruthy();
-    expect(
-      terminal.getByText("Too old to start sessions. Open for the update command."),
-    ).toBeTruthy();
-    const acp = cell("acp:copilot-cli");
-    expect(acp.getByText("Configured")).toBeTruthy();
-    expect(acp.queryByText(/too old/)).toBeNull();
-    expect(screen.queryByText(/Can’t start/)).toBeNull();
+    expect(cell().getByText("Update needed")).toBeTruthy();
+    expect(cell().queryByText(/Can’t start/)).toBeNull();
   });
+});
 
-  it("does not call an unread version old", () => {
-    outdated({ installed_version: null, status: "unknown", cannot_start: "Not reported." });
-    renderAt("/settings/harnesses");
+describe("the button that updates a harness", () => {
+  it.each(["claude-native", "codex-native", "copilot-native"])(
+    "is on the page of %s",
+    (harness) => {
+      hosts = [
+        host({ configured_harnesses: { "acp:copilot-cli": true, [harness]: "version-too-low" } }),
+      ];
+      renderAt(`/settings/harnesses/${harness}`);
+      openSettingsTab();
 
-    // Said once, in the status line: the footer adds no line of its own.
-    expect(cell("copilot-native").getByText("Version unknown")).toBeTruthy();
-    expect(cell("copilot-native").getAllByText(/version unknown/i)).toHaveLength(1);
-    expect(cell("copilot-native").getByText("Open for the update command.")).toBeTruthy();
-    expect(screen.queryByText("Update needed")).toBeNull();
-  });
+      // The server of this test lists no installer, which makes it the plain label.
+      expect(screen.getByRole("button", { name: "Set up" })).toBeTruthy();
+    },
+  );
+});
 
-  it("names no update command on a card that cannot be opened", () => {
-    outdated({ installed_version: "1.0.90", cannot_start: ADVICE });
-    hosts = hosts.map((listed) => ({ ...listed, sandbox_provider: "modal" }));
-    renderAt("/settings/harnesses");
+it("shows no version on the terminal's card when an older host sends Copilot ACP's", () => {
+  hosts = [
+    host({
+      configured_harnesses: { "copilot-native": "version-too-low", "acp:copilot-cli": true },
+    }),
+  ];
+  versions = {
+    "acp:copilot-cli": versionView("acp:copilot-cli", "GitHub Copilot", {
+      installed_version: "1.0.129",
+    }),
+  };
+  renderAt("/settings/harnesses");
 
-    expect(cell("copilot-native").queryByRole("link")).toBeNull();
-    expect(cell("copilot-native").getByText("Too old to start sessions.")).toBeTruthy();
-    expect(screen.queryByText(/update command/)).toBeNull();
-  });
+  const card = (harness: string) =>
+    within(screen.getByTestId(`harness-card-${harness}`).parentElement as HTMLElement);
+  expect(card("copilot-native").getByText("Update needed")).toBeTruthy();
+  expect(card("copilot-native").queryByText(/1\.0\.129/)).toBeNull();
+  expect(card("acp:copilot-cli").getByText("Installed 1.0.129")).toBeTruthy();
+});
 
-  it("gives the host's own advice on the terminal's page, with no button that would fail", () => {
-    outdated({ installed_version: "1.0.90", cannot_start: ADVICE });
-    openTerminalPage();
+it("leaves out the harnesses that a host says it can't run", () => {
+  const listed = { "claude-native": true, pi: false, "pi-native": false };
+  hosts = [host({ configured_harnesses: listed })];
+  renderAt("/settings/harnesses");
+  const pi = () => screen.queryByTestId(/^harness-card-pi/);
+  expect(pi()).not.toBeNull();
+  cleanup();
 
-    expect(screen.getByText(`On my-laptop: ${ADVICE}`)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Update" })).toBeNull();
-    // The sign-in is fine.
-    expect(screen.getByText("Configured")).toBeTruthy();
-    expect(screen.queryByText("Needs reconfiguration")).toBeNull();
-  });
-
-  it("still says how to update when the host sent no advice", () => {
-    outdated(null);
-    openTerminalPage();
-
-    const command = screen.getByText("copilot --no-auto-update update", { selector: "code" });
-    expect(command.parentElement).toHaveTextContent("on my-laptop");
-    expect(command.parentElement).toHaveTextContent("OMNIGENT_COPILOT_PATH");
-    expect(command.parentElement).not.toHaveTextContent("too old");
-  });
+  const refused = { "unavailable:pi": true, "unavailable:pi-native": true };
+  hosts = [host({ configured_harnesses: { ...listed, ...refused } })];
+  renderAt("/settings/harnesses");
+  expect(pi()).toBeNull();
+  expect(screen.getByTestId("harness-card-claude-native")).toBeTruthy();
 });
 
 describe("a Copilot harness that needs a sign-in", () => {

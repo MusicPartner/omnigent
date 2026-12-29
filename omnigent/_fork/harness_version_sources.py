@@ -19,7 +19,9 @@ class LatestVersionSource:
     name: str
 
 
-_UPDATABLE_CLI_KEYS = frozenset({"anthropic", "openai", "pi", "opencode", "qwen"})
+_UPDATABLE_CLI_KEYS = frozenset(
+    {"anthropic", "openai", "pi", "opencode", "qwen", "acp:copilot-cli"}
+)
 
 
 def updatable_install_keys() -> frozenset[str]:

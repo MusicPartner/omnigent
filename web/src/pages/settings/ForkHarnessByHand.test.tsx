@@ -47,6 +47,7 @@ vi.mock("@/hooks/useHosts", async (importActual) => ({
 }));
 
 vi.mock("@/hooks/useHarnessReport", () => ({
+  useHarnessReport: () => ({ data: undefined }),
   useHarnessVersions: () => ({
     enabled: true,
     hidden: false,

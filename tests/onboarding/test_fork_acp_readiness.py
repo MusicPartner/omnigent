@@ -141,7 +141,7 @@ def test_the_map_reports_the_built_in_agent_beside_a_configured_one(
 
 
 @pytest.mark.parametrize("installed", [False, True], ids=["missing", "installed"])
-def test_the_periodic_check_starts_no_full_probe_and_no_program(
+def test_the_periodic_check_starts_no_full_probe_and_no_agent(
     tmp_path: Path, bin_dir: Path, monkeypatch: pytest.MonkeyPatch, installed: bool
 ) -> None:
     for name in ("example-agent", "copilot") if installed else ():
@@ -149,6 +149,10 @@ def test_the_periodic_check_starts_no_full_probe_and_no_program(
     monkeypatch.setattr(fork_copilot_install, "offers_copilot_cli", lambda: True)
     _configure(tmp_path, "example-agent --acp")
     started: list[object] = []
+    # Only the version of Copilot is asked for, as of every program with an oldest version.
+    monkeypatch.setattr(
+        harness_install, "_harness_cli_version_string", lambda *_a, **_kw: "1.0.129"
+    )
     monkeypatch.setattr(harness_install, "run_isolated", lambda args, **_kw: started.append(args))
     published = _acp_map()
     assert set(published.values()) == {installed or "binary-missing"}

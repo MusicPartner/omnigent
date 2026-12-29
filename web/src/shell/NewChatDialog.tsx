@@ -198,6 +198,8 @@ import {
   skillInvocationPrefix,
   supportsNativeShellInput,
 } from "@/lib/harnessSetup";
+import { unavailableOnHost } from "@/lib/forkUnavailableHarnesses";
+import { HarnessSentence, withHarnessSentence } from "./ForkHarnessNotice";
 
 // Re-exported for tests that import the readiness helpers from this module.
 export { harnessUnavailableReasonOnHost, harnessUnconfiguredOnHost, harnessWarningBadgeText };
@@ -990,7 +992,7 @@ export async function describeCreateError(res: Response): Promise<string> {
  * message — matching the pre-feature behavior, where only Codex ever produced
  * these reasons and everything else showed the generic text.
  */
-function harnessWarningMessage(
+function usualHarnessWarning(
   agentName: string | undefined,
   hostName: string | undefined,
   reason: string | null,
@@ -1059,6 +1061,7 @@ function harnessWarningMessage(
     </>
   );
 }
+const harnessWarningMessage = withHarnessSentence(usualHarnessWarning);
 
 /**
  * Amber "harness not ready on this host" notice under the composer, for the
@@ -1072,14 +1075,14 @@ function harnessWarningMessage(
  */
 function HarnessSetupNotice({
   agentName,
-  hostName,
+  host,
   harness,
   reason,
   featureEnabled,
   onSetup,
 }: {
   agentName: string | undefined;
-  hostName: string | undefined;
+  host: Host | undefined;
   harness: string | null | undefined;
   reason: string | null;
   featureEnabled: boolean;
@@ -1097,7 +1100,9 @@ function HarnessSetupNotice({
       {featureEnabled && reason !== "cli-unresponsive" ? (
         <>
           <span>
-            {agentName} isn&apos;t ready on {hostName}.
+            <HarnessSentence harness={harness} host={host}>
+              {agentName} isn&apos;t ready on {host?.name}.
+            </HarnessSentence>
           </span>
           {/* Compact bordered chip — small enough to sit on the sentence's line
               (h-5, text-sm), so it reads as part of the notice. */}
@@ -1114,7 +1119,7 @@ function HarnessSetupNotice({
           </button>
         </>
       ) : (
-        <span>{harnessWarningMessage(agentName, hostName, reason, harness)}</span>
+        <span>{harnessWarningMessage(agentName, host, reason, harness)}</span>
       )}
     </p>
   );
@@ -1507,7 +1512,7 @@ export function AgentHarnessPicker({
   const selectedWarningMessage = selectedUnavailable
     ? harnessWarningMessage(
         selectedEntry.display_name,
-        host?.name,
+        host,
         selectedReadiness.reason,
         selectedEntry.harness,
       )
@@ -1649,7 +1654,7 @@ export function AgentHarnessPicker({
         : harnessWarningBadgeText(readiness.reason, collapsedBadge);
     const warningMessage =
       blockedReason ??
-      harnessWarningMessage(agent.display_name, host?.name, readiness.reason, agent.harness);
+      harnessWarningMessage(agent.display_name, host, readiness.reason, agent.harness);
     return (
       <HarnessPickerEntry
         key={agent.id}
@@ -1721,6 +1726,7 @@ export function AgentHarnessPicker({
       const readiness = harnessReadinessOnHost(agent.harness, host);
       const unavailable = !readiness.selectable && readiness.fallbackRelevant;
       if (!selected && hideUnconfigured && unavailable) continue;
+      if (!selected && unavailableOnHost(agent.harness, host)) continue;
       // Readiness runs first, so this records only hides that removed an offered row.
       if (isHiddenEntry(agent)) {
         hidOffered = true;
@@ -1767,6 +1773,7 @@ export function AgentHarnessPicker({
     const harnessIds = new Set(harnessEntries.map((agent) => agent.id));
     return curatedEntries.filter((agent) => {
       if (isHiddenEntry(agent)) return false;
+      if (agent.id !== effectiveAgentId && unavailableOnHost(agent.harness, host)) return false;
       if (agent.id === effectiveAgentId || !hideUnconfigured || !harnessIds.has(agent.id)) {
         return true;
       }
@@ -5660,7 +5667,7 @@ function NewChatLandingContent({
     !harnessReadinessOnHost(selectedAgent?.harness, harnessWarningHost).selectable
       ? harnessWarningMessage(
           selectedAgent?.display_name,
-          harnessWarningHost.name,
+          harnessWarningHost,
           harnessUnavailableReasonOnHost(selectedAgent?.harness, harnessWarningHost),
           selectedAgent?.harness,
         )
@@ -9413,7 +9420,7 @@ function NewChatLandingContent({
             {selectedAgentUnconfigured && (
               <HarnessSetupNotice
                 agentName={selectedAgent?.display_name}
-                hostName={harnessWarningHost?.name}
+                host={harnessWarningHost}
                 harness={selectedAgent?.harness ?? null}
                 reason={harnessUnavailableReasonOnHost(selectedAgent?.harness, harnessWarningHost)}
                 featureEnabled={harnessInstallEnabled}
@@ -9458,7 +9465,11 @@ function NewChatLandingContent({
                   {automaticHarnessFallback.rejectedPreference.readiness.explanation?.label ??
                     "Preferred harness unavailable"}
                   . Using {automaticHarnessFallback.candidate.value.display_name} instead. You can
-                  choose another harness from the picker.
+                  choose another harness from the picker.{" "}
+                  <HarnessSentence
+                    harness={automaticHarnessFallback.rejectedPreference.value.harness}
+                    host={harnessWarningHost}
+                  />
                 </span>
               </p>
             )}

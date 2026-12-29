@@ -270,7 +270,8 @@ register(
         _harness_cli_binary,
         "f9b7bfa4124de7d2",
         "do not report a Codex or Claude as installed that is only a batch file",
-        layer=1,
+        # Above harness_state, which looks up the program that a variable names.
+        layer=2,
     )
 )
 register(

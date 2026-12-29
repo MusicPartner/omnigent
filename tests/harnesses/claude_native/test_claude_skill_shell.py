@@ -370,13 +370,12 @@ def test_the_host_starts_no_claude_code_older_than_the_minimum(
         if supported:
             assert "claude update" not in hint
         else:
-            assert "run `claude update` on that host" in hint
-            assert "2.1.332 or newer" in hint
-            assert (version or "version cannot be read") in hint
+            assert hint.endswith("2.1.332 or newer is needed. Run `claude update`")
+            assert (version or "did not report its version") in hint
 
 
 @pytest.mark.parametrize(
-    ("version", "found"), [("2.1.300", "2.1.300"), (None, "of an unreadable version")]
+    ("version", "found"), [("2.1.300", "2.1.300 is too old"), (None, "did not report its version")]
 )
 @pytest.mark.usefixtures("claude_on_the_host")
 def test_a_sub_agents_refusal_names_both_versions_and_the_update(
@@ -388,7 +387,7 @@ def test_a_sub_agents_refusal_names_both_versions_and_the_update(
     # ``sys_session_send`` quotes the hint only when there is no npm package.
     assert spec.package is None
     assert spec.install_hint == (
-        f"`claude update`. Found Claude Code {found}, needed is 2.1.332 or newer"
+        f"Claude Code {found}; 2.1.332 or newer is needed. Run `claude update`"
     )
 
 

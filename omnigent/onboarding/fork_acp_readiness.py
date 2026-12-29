@@ -7,6 +7,7 @@ report looks the program up here too, so "ready" means "can start".
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import os
 import re
@@ -16,7 +17,12 @@ from typing import NamedTuple
 
 from omnigent import _platform
 from omnigent._platform import resolve_cli_binary
-from omnigent.harness_availability import HARNESS_BINARY_MISSING, HarnessAvailability
+from omnigent.acp_builtin_agents import COPILOT_CLI, builtin_acp_harness
+from omnigent.harness_availability import (
+    HARNESS_BINARY_MISSING,
+    HARNESS_CLI_UNRESPONSIVE,
+    HarnessAvailability,
+)
 from omnigent.harness_install_spec import HarnessInstallSpec
 from omnigent.native.shell import split_command
 from omnigent.onboarding import acp_auth, harness_install, provider_config
@@ -87,7 +93,11 @@ def resolve_acp_command(command: str) -> tuple[list[str], str | None]:
         # The host and the session look it up in different folders, and the session's is the
         # workspace.
         raise ValueError("its program is a relative path; use a full path or a name on PATH")
-    program = resolve_cli_binary(argv[0], which=which_program) if argv else None
+    if argv and argv[0] == COPILOT_CLI.program:
+        # The one that the terminal starts, which a variable can name.
+        program = harness_install.harness_cli_binary(f"{ACP_PREFIX}{COPILOT_CLI.slug}")
+    else:
+        program = resolve_cli_binary(argv[0], which=which_program) if argv else None
     # PATHEXT can also list scripts (``.JS``, ``.PY``), which only a shell can start.
     if program is None or (
         _platform.IS_WINDOWS and Path(program).suffix.lower() not in _STARTED_BY_WINDOWS
@@ -124,8 +134,11 @@ def acp_start(harness: str) -> AcpStart:
     """Check the agent behind ``acp:<slug>``, configured or built in.
 
     The state is ``True``, ``"binary-missing"``, or ``False`` when the agent is not configured
-    or its command cannot be started as written.
+    or its command cannot be started as written. The Copilot CLI can also be too old, or not
+    report its version in time, like a terminal's program.
     """
+    from omnigent.onboarding.fork_harness_state import program_state
+
     agents = read_acp_agents()
     if agents is None:
         return AcpStart(False, reason="the ACP agents in that host's config cannot be read")
@@ -142,6 +155,10 @@ def acp_start(harness: str) -> AcpStart:
             f"and earlier chats on {harness} ran it. Rename the entry to use {harness}, or "
             "pick the entry itself in a new chat",
         )
+    program_key = builtin_acp_harness(harness)
+    if agent is None and program_key:
+        state, reason = program_state(program_key, None)
+        return AcpStart(state, reason=reason)
     if agent is None:
         return AcpStart(HARNESS_BINARY_MISSING if built_in else False)
     try:
@@ -149,6 +166,9 @@ def acp_start(harness: str) -> AcpStart:
     except ValueError as exc:
         _log_once(f"The ACP agent {agent.name!r} cannot start: {exc}")
         return AcpStart(False, reason=str(exc))
+    if program_key and not (program and starts_another_program(program)):
+        state, reason = program_state(program_key, program)
+        return AcpStart(state, program, reason)
     if program is None:
         missing = None if built_in else "its program is not installed on that host"
         return AcpStart(HARNESS_BINARY_MISSING, reason=missing)
@@ -160,6 +180,11 @@ def acp_availability(harness: str) -> HarnessAvailability:
     return acp_start(harness).state
 
 
+def can_start(state: HarnessAvailability) -> bool:
+    """Whether a start is tried in *state*; a slow program may be fine, as for a terminal."""
+    return state is True or state == HARNESS_CLI_UNRESPONSIVE
+
+
 def missing_acp_program(harness: str) -> HarnessInstallSpec | None:
     """Return what to install before ``acp:<slug>`` can start, or ``None`` when it can.
 
@@ -167,10 +192,14 @@ def missing_acp_program(harness: str) -> HarnessInstallSpec | None:
     command, and this check sees only the id.
     """
     start = acp_start(harness)
-    if start.state is True:
+    if can_start(start.state):
         return None
     if built_in := harness_install.harness_install_spec(harness):
-        return built_in
+        if start.program is None:
+            return built_in
+        # Installed, but too old: the refusal says that, not how to install it.
+        reason = (start.reason or "").removesuffix(".")
+        return dataclasses.replace(built_in, install_hint=reason)
     if start.reason is None:
         return None
     return HarnessInstallSpec(harness, harness, None, install_hint=start.reason)

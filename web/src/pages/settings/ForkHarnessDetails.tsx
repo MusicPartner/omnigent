@@ -16,8 +16,7 @@ import { useHarnessSetupSteps } from "@/lib/agentLabels";
 import { forkCredentialCopy } from "@/lib/forkCopilotAccount";
 import { harnessAccountKey } from "@/lib/nativeHarnessModes";
 import type { HarnessRow } from "@/lib/harnessRows";
-import { terminalOutdated } from "@/lib/forkHarnessRows";
-import { harnessFixMode, type harnessStatus } from "@/lib/harnessFix";
+import { harnessFixMode, harnessStatus } from "@/lib/harnessFix";
 
 // Where a family's rows come from, shown above each of its lists.
 const SOURCE_NOTES: Partial<Record<InventoryHarness, string>> = {
@@ -235,12 +234,12 @@ export function CredentialPanel({
     ) : (
       forkCopy.description
     );
-  // A terminal that is too old is still signed in.
-  const signedIn = harnessReady || terminalOutdated(entry.harness, host);
-  const ready = signedIn && !missingExecutable;
+  const ready = harnessReady && !missingExecutable;
+  // Beside a sign-in, "Configured" would read as if the terminal could start.
+  const outdated = harnessStatus(entry.harness, host).reason === "version-too-low";
   // The page's status line or this card's title already says what is wrong with a sign-in.
-  const unsaid = !credentialProblem && !(signedIn && forkCopy?.status);
-  const showStatus = statusOffered && !missingExecutable && unsaid;
+  const unsaid = !credentialProblem && !(harnessReady && forkCopy?.status);
+  const showStatus = statusOffered && !missingExecutable && !outdated && unsaid;
   const warning = credentialProblem;
   const body = (
     <>

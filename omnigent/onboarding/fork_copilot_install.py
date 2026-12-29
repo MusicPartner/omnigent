@@ -18,6 +18,7 @@ import importlib
 import subprocess
 import sys
 import threading
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from omnigent import _platform
@@ -25,6 +26,7 @@ from omnigent._platform import resolve_cli_binary
 from omnigent.acp_builtin_agents import COPILOT_CLI, NO_CONFIGURED_AGENT_KEY
 from omnigent.harness_availability import HARNESS_BINARY_MISSING
 from omnigent.harness_install_spec import HarnessInstallSpec
+from omnigent.harness_startup_config import resolve_harness_path
 from omnigent.onboarding.copilot_auth import copilot_install_command, copilot_sdk_installed
 from omnigent.onboarding.copilot_sdk_distribution import (
     COPILOT_LEGACY_DISTRIBUTION,
@@ -33,6 +35,7 @@ from omnigent.onboarding.copilot_sdk_distribution import (
     dist_version,
 )
 from omnigent.onboarding.fork_acp_readiness import acp_availability, which_program
+from omnigent.onboarding.fork_copilot_names import COPILOT_ACP_NAME, COPILOT_NAME, COPILOT_SDK_NAME
 
 if TYPE_CHECKING:
     from omnigent.onboarding.acp_auth import AcpAgentEntry
@@ -42,10 +45,18 @@ if TYPE_CHECKING:
 COPILOT_SDK_KEY = "copilot"
 COPILOT_CLI_SLUG = COPILOT_CLI.slug
 COPILOT_CLI_KEY = f"acp:{COPILOT_CLI_SLUG}"
+# Copilot's own terminal, in every spelling of the readiness map. It runs the same program as
+# the ACP agent, so both share one install key.
+COPILOT_NATIVE_HARNESS = "copilot-native"
+COPILOT_NATIVE_HARNESSES = frozenset(
+    {COPILOT_NATIVE_HARNESS, "native-copilot", "github-copilot-native"}
+)
 # Not a harness id: web/src/lib/forkCopilotByHand.ts reads it from the readiness map.
 _INSTALL_BY_HAND_KEY = f"install-by-hand:{COPILOT_CLI_SLUG}"
 
 _COPILOT_CLI_BINARY = COPILOT_CLI.program
+# The first version that runs a plugin's hooks in a folder that is not trusted.
+_COPILOT_CLI_MIN_VERSION = "1.0.119"
 _COPILOT_CLI_WINGET_ID = "GitHub.Copilot"
 _COPILOT_CLI_MANUAL_HINT = "install GitHub Copilot from https://github.com/github/copilot-cli"
 # Both subprocesses must finish inside the server's 420 s reply window.
@@ -91,7 +102,7 @@ def copilot_sdk_install_spec() -> HarnessInstallSpec:
         from :func:`copilot_sdk_is_installed`.
     """
     return HarnessInstallSpec(
-        "GitHub Copilot (SDK)",
+        COPILOT_SDK_NAME,
         # A distribution name; the spec's binary is never resolved on PATH.
         COPILOT_SDK_DISTRIBUTION,
         package=None,
@@ -108,16 +119,18 @@ def copilot_cli_install_spec() -> HarnessInstallSpec:
         from omnigent.windows_prerequisites import winget_argv
 
         return HarnessInstallSpec(
-            "GitHub Copilot",
+            COPILOT_NAME,
             _COPILOT_CLI_BINARY,
             package=None,
+            min_version=_COPILOT_CLI_MIN_VERSION,
             install_command=tuple(winget_argv("install", _COPILOT_CLI_WINGET_ID)),
             install_hint=f"winget install {_COPILOT_CLI_WINGET_ID}",
         )
     return HarnessInstallSpec(
-        "GitHub Copilot",
+        COPILOT_NAME,
         _COPILOT_CLI_BINARY,
         package=None,
+        min_version=_COPILOT_CLI_MIN_VERSION,
         install_hint=_COPILOT_CLI_MANUAL_HINT,
     )
 
@@ -136,11 +149,16 @@ def fork_name_to_key() -> dict[str, str]:
 
 
 def copilot_cli_path(path: str | None = None) -> str | None:
-    """Return the installed Copilot CLI, or ``None``; VS Code's launcher is not one.
+    """Return the Copilot CLI that a start runs, or ``None``; VS Code's launcher is not one.
+
+    ``OMNIGENT_COPILOT_PATH`` names it, else it is the installed one.
 
     :param path: Search path to use instead of this process's ``PATH``.
     """
-    return resolve_cli_binary(_COPILOT_CLI_BINARY, which=lambda name: which_program(name, path))
+    named = resolve_harness_path(COPILOT_SDK_KEY)
+    return resolve_cli_binary(
+        named or _COPILOT_CLI_BINARY, which=lambda name: which_program(name, path)
+    )
 
 
 def default_copilot_cli_agent() -> AcpAgentEntry | None:
@@ -155,9 +173,13 @@ def default_copilot_cli_agent() -> AcpAgentEntry | None:
     path = copilot_cli_path()
     if path is None:
         return None
+    # The policy hook and the privacy switch know the agent by the name of its program. The
+    # start finds the one that the variable names behind the plain name.
+    if Path(path).stem.lower() != _COPILOT_CLI_BINARY:
+        path = _COPILOT_CLI_BINARY
     return AcpAgentEntry(
         slug=COPILOT_CLI_SLUG,
-        name="Copilot ACP",
+        name=COPILOT_ACP_NAME,
         command=shell_join([path, *COPILOT_CLI.args]),
         workspace_file_mentions=True,
     )
@@ -185,8 +207,9 @@ def fork_readiness(harnesses: dict[str, Any]) -> dict[str, Any]:
             # An agent that names no ACP agent starts the first one in the config, if any.
             harnesses[NO_CONFIGURED_AGENT_KEY] = False
     # The web reads this as: no install or update button here. A host that omits the
-    # agent says the same, so only one that reports it needs to say so.
-    if not _platform.IS_WINDOWS and COPILOT_CLI_KEY in harnesses:
+    # agent says the same, so only one that reports it needs to say so. An installed
+    # program updates itself.
+    if not _platform.IS_WINDOWS and COPILOT_CLI_KEY in harnesses and copilot_cli_path() is None:
         harnesses = {**harnesses, _INSTALL_BY_HAND_KEY: False}
     if harnesses.get(COPILOT_SDK_KEY) is True and not copilot_sdk_is_installed():
         harnesses = {**harnesses, COPILOT_SDK_KEY: HARNESS_BINARY_MISSING}
@@ -206,7 +229,8 @@ def fork_install_key(harness: str) -> str | None:
     """Return the host install key for a Copilot harness id it can install, else ``None``."""
     if harness == COPILOT_SDK_KEY:
         return COPILOT_SDK_KEY
-    if harness == COPILOT_CLI_KEY and _platform.IS_WINDOWS:
+    # Elsewhere only a program that is there can be brought up to date.
+    if harness == COPILOT_CLI_KEY and (_platform.IS_WINDOWS or copilot_cli_path()):
         return COPILOT_CLI_KEY
     return None
 
@@ -228,6 +252,30 @@ def copilot_sdk_version() -> tuple[str | None, None]:
     if not copilot_sdk_installed():
         return None, None
     return dist_version(COPILOT_SDK_DISTRIBUTION), None
+
+
+def update_copilot_cli(program: str) -> HarnessInstallResult:
+    """Let *program* update itself, and return whether it can start now."""
+    from omnigent.onboarding import harness_install as install
+    from omnigent.onboarding.fork_harness_state import program_state
+
+    try:
+        returncode, stderr = install._run_installer(
+            [program, "update"], timeout=_WEB_INSTALL_TIMEOUT_S
+        )
+    except subprocess.TimeoutExpired:
+        return install.HarnessInstallResult(
+            False, f"the update timed out after {_WEB_INSTALL_TIMEOUT_S:.0f}s"
+        )
+    except OSError as exc:
+        return install.HarnessInstallResult(False, f"the update could not run: {exc}")
+    install.invalidate_harness_probe_caches()
+    if returncode:
+        return install.HarnessInstallResult(
+            False, install._installer_failure_reason(returncode, stderr)
+        )
+    state, sentence = program_state(COPILOT_CLI_KEY, program)
+    return install.HarnessInstallResult(state is True, sentence)
 
 
 def _install_sdk_extra() -> bool:
