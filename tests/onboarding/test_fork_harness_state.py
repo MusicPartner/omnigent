@@ -10,18 +10,23 @@ import os
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
+import click
 import pytest
+import yaml
 
 from omnigent import _platform
 from omnigent._fork import copilot_native_policy, patches
 from omnigent.errors import OmnigentError
 from omnigent.host import connect
+from omnigent.host.frames import HostLaunchRunnerFrame
+from omnigent.host.identity import HostIdentity
 from omnigent.inner.datamodel import TerminalEnvSpec
 from omnigent.onboarding import (
     copilot_auth,
     copilot_cli_login,
+    copilot_sign_in,
     fork_copilot_install,
     harness_install,
     harness_readiness,
@@ -58,6 +63,8 @@ class Host:
         self.folder = folder
         #: Program name -> what it prints for its version; ``None`` never answers.
         self.answers: dict[str, str | None] = {}
+        #: What every program ends with.
+        self.exit_code = 0
 
     def install(self, name: str, output: str | None, folder: Path | None = None) -> Path:
         program = (folder or self.folder) / f"{name}{_SUFFIX}"
@@ -76,7 +83,7 @@ class Host:
         output = known[program]
         if output is None:
             raise subprocess.TimeoutExpired(argv, options["timeout"])
-        return subprocess.CompletedProcess(argv, 0, output, "")
+        return subprocess.CompletedProcess(argv, self.exit_code, output, "")
 
 
 def _answer(program: str, version: str) -> str:
@@ -102,7 +109,6 @@ def host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Host:
         harness_readiness, "native_harness_terminal_supported", lambda _harness: True
     )
     monkeypatch.setattr(harness_readiness, "tmux_unavailable_reason", lambda: None)
-    monkeypatch.setattr(fork_copilot_install, "offers_copilot_cli", lambda: True)
     monkeypatch.setattr(fork_copilot_install, "copilot_sdk_is_installed", lambda: False)
     monkeypatch.setattr(copilot_auth, "copilot_sdk_installed", lambda: False)
     _sign_in(monkeypatch, True)
@@ -111,7 +117,10 @@ def host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Host:
 
 
 def _sign_in(monkeypatch: pytest.MonkeyPatch, signed_in: bool) -> None:
-    """Let every place that can hold a sign-in for Claude and Codex say *signed_in*."""
+    """Let every place that can hold a sign-in for the programs say *signed_in*."""
+    for module in (copilot_cli_login, copilot_sign_in):
+        monkeypatch.setattr(module, "copilot_cli_login_present", lambda *_a: signed_in)
+    monkeypatch.delenv("COPILOT_GITHUB_TOKEN", raising=False)
     for name in (
         "_family_provider_configured",
         "_family_fallback_provider_configured",
@@ -217,15 +226,15 @@ def test_a_missing_sign_in_is_not_said_to_be_a_missing_program(
     monkeypatch.setattr(copilot_auth, "copilot_sdk_installed", lambda: True)
     for name in ("copilot_github_token_configured", "gh_cli_github_token"):
         monkeypatch.setattr(copilot_auth, name, lambda *_a, **_kw: None)
-    monkeypatch.setattr(copilot_cli_login, "copilot_cli_login_present", lambda *_a: False)
     _sign_in(monkeypatch, False)
 
     found, (reported, _refusal) = _state(harness), _sentences(harness)
 
-    # The account of GitHub Copilot is reported beside the list, not in it.
-    expected = {"copilot-native": True, "acp:copilot-cli": True, "copilot": False}
-    assert found == expected.get(harness, "needs-auth")
+    assert found == "needs-auth"
     assert reported is None
+    # A start asks only for the program: a project's connection may stand for the sign-in.
+    if HARNESSES[harness][1]:
+        assert harness_readiness.harness_is_configured(harness) is True
 
 
 @pytest.mark.parametrize("harness", WITH_PROGRAM)
@@ -250,12 +259,117 @@ def test_the_program_a_variable_names_is_the_one_that_counts(
     monkeypatch.setenv(variable, str(gone))
     harness_install.invalidate_harness_probe_caches()
 
+    if program == "codex":
+        # A start of Codex passes over it and runs the one on PATH.
+        assert (_state(harness), _sentences(harness)[0]) == (True, None)
+        return
     assert _state(harness) == "binary-missing"
     reported, _refusal = _sentences(harness)
     assert reported == (
         f"{name} was not found: {variable} names {gone}. Correct or remove the variable and "
         "restart Omnigent."
     )
+
+
+def _started(harness: str) -> str | None:
+    """The program that a start of *harness* looks up, by the start's own code."""
+    from omnigent.harness_startup_config import resolve_harness_command
+    from omnigent.harnesses.copilot_native.main import resolve_copilot_executable
+    from omnigent.inner import codex_executor, codex_harness
+    from omnigent.onboarding.fork_acp_readiness import acp_start
+
+    if harness == "claude-native":
+        return _platform.resolve_cli_binary(resolve_harness_command(harness, default="claude"))
+    if harness == "codex-native":
+        return codex_executor._find_codex_cli()
+    if harness == "codex":
+        return codex_harness.resolve_harness_path("codex") or codex_executor._find_codex_cli()
+    if harness == "acp:copilot-cli":
+        return acp_start(harness).program
+    try:
+        return resolve_copilot_executable()
+    except click.ClickException:
+        return None
+
+
+@pytest.mark.parametrize("harness", WITH_PROGRAM)
+@pytest.mark.parametrize("named", ["unset", "there", "gone"])
+def test_the_list_judges_the_program_that_a_start_runs(
+    host: Host, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, harness: str, named: str
+) -> None:
+    key, program = HARNESSES[harness]
+    assert program is not None
+    answer = _answer(program, PROGRAMS[program][1])
+    host.install(program, answer)
+    other = tmp_path / "other" / f"{program}{_SUFFIX}"
+    if named == "there":
+        host.install(program, answer, other.parent)
+    if named != "unset":
+        monkeypatch.setenv(f"OMNIGENT_{program.upper()}_PATH", str(other))
+
+    started = _started(harness)
+
+    found = harness_install.harness_cli_binary(key)
+    assert (found and Path(found)) == (started and Path(started))
+    assert (_state(harness) is True) is (started is not None)
+    if named == "there":
+        assert started and Path(started) == other
+
+
+def test_the_former_variable_of_codex_does_not_count_for_its_terminal(
+    host: Host, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host.install("codex", _answer("codex", "0.137.0"))
+    old = host.install("codex", _answer("codex", "0.136.9"), tmp_path / "old")
+    monkeypatch.setenv("HARNESS_CODEX_PATH", str(old))
+
+    assert _started("codex-native") != str(old)
+    assert (_state("codex-native"), _sentences("codex-native")[0]) == (True, None)
+
+
+@pytest.mark.parametrize("update", [False, True], ids=["set-up", "update"])
+@pytest.mark.parametrize("program", ["claude", "codex"])
+def test_no_installer_runs_for_a_program_that_a_variable_names(
+    host: Host, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, program: str, update: bool
+) -> None:
+    host.install(program, _answer(program, PROGRAMS[program][1]))
+    old = host.install(program, _answer(program, PROGRAMS[program][2]), tmp_path / "old")
+    monkeypatch.setenv(f"OMNIGENT_{program.upper()}_PATH", str(old))
+    monkeypatch.setattr(harness_install, "_run_installer", lambda *_a, **_kw: 1 / 0)
+    harness = f"{program}-native"
+
+    result = harness_install.try_install_harness_cli(HARNESSES[harness][0], update=update)
+
+    assert result == harness_install.HarnessInstallResult(False, _sentences(harness)[0])
+
+
+@pytest.mark.parametrize("own", ["usual", "another", "gone"])
+def test_an_acp_entry_with_its_own_path_is_judged_and_updated_by_that_path(
+    host: Host, tmp_path: Path, own: str
+) -> None:
+    below = _answer("copilot", "1.0.118")
+    usual = host.install("copilot", below)
+    path = tmp_path / own / f"copilot{_SUFFIX}"
+    if own == "usual":
+        path = usual
+    elif own == "another":
+        host.install("copilot", below, path.parent)
+    agent = {"name": "Mine", "command": f'"{path.as_posix()}" --acp'}
+    (tmp_path / "config").mkdir()
+    config = yaml.safe_dump({"acp": {"agents": [agent]}})
+    (tmp_path / "config" / "config.yaml").write_text(config)
+
+    rows = {row.harness: row for row in harness_report.build_harness_report()}
+    row = rows["acp:copilot-cli"]
+
+    assert row.can_update is (own == "usual")
+    if own == "gone":
+        assert row.cannot_start == (
+            f"Mine was not found: its entry in that host's config names {path.as_posix()}. "
+            "Correct the command of the entry."
+        )
+    else:
+        assert "1.0.118 is too old" in (row.cannot_start or "")
 
 
 @pytest.mark.parametrize(
@@ -266,9 +380,20 @@ def test_the_program_a_variable_names_is_the_one_that_counts(
         (_answer("copilot", "1.0.119-4"), None),
         (_answer("copilot", "1.0.129-5"), None),
         (_answer("copilot", "1.0.129-beta.1"), None),
+        ("Update 1.0.200 available\n" + _answer("copilot", "1.0.81"), "1.0.81 is too old"),
+        ("Update for 1.0.81\n" + _answer("copilot", "1.0.129"), None),
         ("", "did not report its version"),
     ],
-    ids=["one-below", "minimum", "preview-of-the-minimum", "preview", "named-preview", "silent"],
+    ids=[
+        "one-below",
+        "minimum",
+        "preview-of-the-minimum",
+        "preview",
+        "named-preview",
+        "newer-in-a-notice-before-it",
+        "older-in-a-notice-before-it",
+        "silent",
+    ],
 )
 def test_the_start_of_a_copilot_terminal_gives_the_verdict_of_the_list(
     host: Host, output: str, too_old: str | None
@@ -290,6 +415,26 @@ def test_the_start_of_a_copilot_terminal_gives_the_verdict_of_the_list(
     assert too_old in reported and reported.removesuffix(".") in refusal
 
 
+def test_a_program_that_fails_has_no_version_whatever_it_prints(host: Host) -> None:
+    program = host.install("copilot", _answer("copilot", "1.0.129"))
+    host.exit_code = 1
+
+    with pytest.raises(OmnigentError, match=r"did not report its version; 1\.0\.119 or newer"):
+        copilot_native_policy._require_http_hooks(TerminalEnvSpec(command=str(program)))
+    assert _state("copilot-native") == "version-too-low"
+
+
+def test_a_slow_start_does_not_ask_for_an_update(host: Host) -> None:
+    program = host.install("copilot", None)
+
+    with pytest.raises(OmnigentError) as refused:
+        copilot_native_policy._require_http_hooks(TerminalEnvSpec(command=str(program)))
+
+    assert "did not report its version within 30 seconds" in str(refused.value)
+    assert "update" not in str(refused.value).lower()
+    assert "update" not in (_sentences("copilot-native")[0] or "").lower()
+
+
 def test_a_start_reads_the_version_again_behind_an_unchanged_program(host: Host) -> None:
     """The list may keep an answer for a while; the check that guards the policies may not."""
     program = host.install("copilot", _answer("copilot", "1.0.129"))
@@ -298,6 +443,74 @@ def test_a_start_reads_the_version_again_behind_an_unchanged_program(host: Host)
 
     with pytest.raises(OmnigentError, match=r"1\.0\.81 is too old"):
         copilot_native_policy._require_http_hooks(TerminalEnvSpec(command=str(program)))
+
+
+class _Started(Exception):
+    """The launch passed its checks."""
+
+
+@pytest.mark.parametrize("bound", [True, False], ids=["connection", "no-connection"])
+@pytest.mark.parametrize("output", [None, "no number"], ids=["hangs", "no-version"])
+@pytest.mark.parametrize("harness", WITH_PROGRAM)
+async def test_a_launch_asks_a_program_for_its_version_once(
+    host: Host,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    harness: str,
+    output: str | None,
+    bound: bool,
+) -> None:
+    """A launch is answered within the server's wait, with the reason when it is refused.
+
+    A program that hangs is not refused, as upstream has it: it may only be slow, so its start
+    is tried, and that too has to happen while the server waits.
+    """
+    from omnigent.server.routes._sessions.common import _HOST_LAUNCH_RESULT_TIMEOUT_S
+
+    program = host.install(str(HARNESSES[harness][1]), output)
+    limits: list[float] = []
+
+    def run(argv: list[str], **options: Any) -> Any:
+        limits.append(options["timeout"])
+        return host.run(argv, **options)
+
+    def start(_token: str) -> str:
+        raise _Started
+
+    async def launch() -> str | None:
+        """The host's refusal, or ``None`` when it goes on to start the runner."""
+        frame = HostLaunchRunnerFrame(
+            request_id="r",
+            binding_token="",
+            workspace=str(tmp_path),
+            harness=harness,
+            inference_config=cast(Any, object()) if bound else None,
+        )
+        try:
+            return (await process._handle_launch(frame)).error
+        except _Started:
+            return None
+
+    monkeypatch.setattr(harness_install, "run_isolated", run)
+    monkeypatch.setattr("omnigent.inference_config.binding_for_harness", lambda *_a: object())
+    monkeypatch.setattr(connect, "token_bound_runner_id", start)
+    process = connect.HostProcess(
+        identity=HostIdentity(host_id="host_test", name="test-laptop"),
+        server_url="http://localhost:8000",
+    )
+    refusal = await launch()
+
+    # With a connection, upstream leaves the check of the Codex SDK to its start.
+    asked = 0 if bound and harness == "codex" else 1
+    assert len(limits) == asked and sum(limits) <= _HOST_LAUNCH_RESULT_TIMEOUT_S / 2
+    if output is None or not asked:
+        assert refusal is None
+    else:
+        assert refusal is not None and "did not report its version" in refusal
+    # Only for that launch: the next one asks again.
+    host.answers[str(program)] = _answer(program.stem, "99.0.0")
+    assert await launch() is None
+    assert len(limits) == 2 * asked
 
 
 @pytest.mark.parametrize("harness", ["claude-native", "codex-native", "copilot-native"])
@@ -357,6 +570,34 @@ def test_the_host_names_the_harnesses_windows_cannot_run(
     assert connect._unavailable_harness_became_ready(extra) is False
     monkeypatch.setattr(gate, "IS_WINDOWS", False)
     assert named() == set()
+
+
+@pytest.mark.parametrize("windows", [True, False], ids=["windows", "elsewhere"])
+def test_the_sentence_of_a_missing_copilot_names_the_install_of_its_system(
+    host: Host, monkeypatch: pytest.MonkeyPatch, windows: bool
+) -> None:
+    monkeypatch.setattr(_platform, "IS_WINDOWS", windows)
+    install = "winget install GitHub.Copilot" if windows else "npm install -g @github/copilot"
+
+    for harness in ("copilot-native", "acp:copilot-cli"):
+        assert _sentences(harness)[0] == (
+            f"GitHub Copilot is not installed. Run `{install}` on that machine to install it."
+        )
+
+
+def test_the_report_shows_the_version_of_the_sdk(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert harness_report.harness_cli_version_probe("copilot") == (False, None)
+    monkeypatch.setattr(fork_copilot_install, "copilot_sdk_is_installed", lambda: True)
+    monkeypatch.setattr(fork_copilot_install, "copilot_sdk_installed", lambda: True)
+    monkeypatch.setattr(fork_copilot_install, "dist_version", lambda _name: "2.1.0")
+
+    spec = harness_install.harness_install_spec("copilot")
+    assert spec is not None
+    row = harness_report._probe_harness("copilot", spec)
+
+    assert (row.installed_version, row.cannot_start) == ("2.1.0", None)
 
 
 def test_the_periodic_check_agrees_with_the_list(host: Host) -> None:

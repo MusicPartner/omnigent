@@ -43,11 +43,15 @@ def describe_copilot_startup(harness: str) -> HarnessStartup:
     if harness == COPILOT_SDK_HARNESS:
         return _sdk_startup(env, path)
     from omnigent.onboarding.fork_copilot_install import copilot_cli_path
+    from omnigent.onboarding.fork_harness_state import named_command
 
     startup = describe_acp_startup(
         list(_DEFAULT_ACP_ARGV), path=path, source="default", passthrough=(), omnigent_mcp=True
     )
-    return startup.model_copy(update={"resolved_path": copilot_cli_path(path)})
+    found: dict[str, str | None] = {"resolved_path": copilot_cli_path(path)}
+    if named := named_command(COPILOT_ACP_HARNESS):
+        found |= {"command": named, "command_source": "env"}
+    return startup.model_copy(update=found)
 
 
 def _sdk_startup(env: Mapping[str, str], path: str) -> HarnessStartup:

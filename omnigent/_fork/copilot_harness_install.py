@@ -45,7 +45,6 @@ def _installable_harnesses(original: Any, _module: Any) -> Any:
 
 def _install_key(original: Any, _module: Any) -> Any:
     def ui_install_key(harness: str) -> str | None:
-        # Also on a Linux server: it runs one install per key for the Windows host.
         if harness in _native_harnesses():
             return _leaf().COPILOT_CLI_KEY
         return original(harness) or _leaf().fork_install_key(harness)
@@ -77,11 +76,21 @@ def _configured_map(original: Any, _module: Any) -> Any:
 
 def _try_install(original: Any, module: Any) -> Any:
     def try_install_harness_cli(key: str, *, update: bool = False) -> Any:
+        from omnigent.onboarding.fork_harness_state import (
+            key_state,
+            named_command,
+            update_step,
+        )
+
         if key == _leaf().COPILOT_SDK_KEY:
             return _leaf().install_copilot_sdk_for_host()
         if key == _leaf().COPILOT_CLI_KEY and (program := module.harness_cli_binary(key)):
             if update or not module.harness_cli_installed(key):
                 return _leaf().update_copilot_cli(program)
+        elif (named := named_command(key)) and (update or not module.harness_cli_installed(key)):
+            # The installer would change another program than the one that is started.
+            reason = key_state(key)[1] or f"{update_step(key, named)}."
+            return module.HarnessInstallResult(False, reason)
         return original(key, update=update)
 
     return try_install_harness_cli
@@ -117,21 +126,19 @@ def _cli_version(original: Any, _module: Any) -> Any:
 def _setup_steps(original: Any, module: Any) -> Any:
     @functools.wraps(original)
     def ui_setup_steps(harness: str) -> list[Any]:
-        leaf = _leaf()
-        if harness != leaf.COPILOT_CLI_KEY:
-            return original(harness)
-        # The server's platform says nothing about the host, which refuses off Windows.
-        display = leaf.copilot_cli_install_spec().display
-        return [
-            module.SetupStep(
-                kind="install",
-                title=f"Install {display}",
-                detail=f"We'll install {display} on the host for you.",
-                action="install",
-                command=None,
-                status_key="installed",
+        steps = list(original(harness))
+        if module.ui_install_key(harness) in _leaf().fork_installable_harnesses():
+            steps.append(
+                module.SetupStep(
+                    kind="auth",
+                    title="Sign in to GitHub Copilot",
+                    detail="Sign in with your GitHub account on the host.",
+                    action="command",
+                    command="copilot login",
+                    status_key="authed",
+                )
             )
-        ]
+        return steps
 
     return ui_setup_steps
 
@@ -160,10 +167,7 @@ def _resolve_acp_agent(original: Any, _module: Any) -> Any:
 def _file_mentions(original: Any, _module: Any) -> Any:
     @functools.wraps(original)
     def acp_file_mentions_map(config: dict[str, object]) -> dict[str, bool]:
-        mentions = original(config)
-        if _leaf().offers_copilot_cli():
-            mentions.setdefault(_leaf().COPILOT_CLI_KEY, True)
-        return mentions
+        return {_leaf().COPILOT_CLI_KEY: True, **original(config)}
 
     return acp_file_mentions_map
 
@@ -272,7 +276,7 @@ for _attr, _factory, _fingerprint, _why in (
         "ui_setup_steps",
         _setup_steps,
         "fac1e86b4d51f7f1",
-        "offer the Copilot CLI install from a server on another platform than the host",
+        "add the sign-in of GitHub Copilot to its setup steps",
     ),
 ):
     register(Patch(_INSTALL, _attr, _factory, _fingerprint, _why))

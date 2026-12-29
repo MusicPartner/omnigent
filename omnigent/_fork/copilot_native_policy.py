@@ -28,11 +28,6 @@ _FOLDER_OPTION = re.compile(rf"{_JOINED}C=?(.*)", re.DOTALL)
 _WORKTREE_OPTION = re.compile(rf"--worktree(=.*)?|{_JOINED}w.*", re.DOTALL)
 _PROBE_TIMEOUT_S = 10.0
 _VERSION_TIMEOUT_S = 30.0
-# Read after the name: a notice in the output can hold another number. A preview has a suffix.
-_VERSION_LINE = re.compile(
-    r"^GitHub Copilot CLI (\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?)\.?\s*$",
-    re.MULTILINE,
-)
 _OTHER_VERSION = ("--prefer-version", "--no-auto-update")
 _CHECKED_QUERY = "copilot_checked_call"
 
@@ -254,7 +249,7 @@ def _reported_version(spec: TerminalEnvSpec) -> str | None:
     """
     from omnigent.inner._proc import run_isolated
     from omnigent.inner.secret_env import remove_env_names
-    from omnigent.onboarding.harness_install import _cli_probe_cwd
+    from omnigent.onboarding.harness_install import _cli_probe_cwd, _parse_harness_cli_version
 
     assert spec.command
     env = {**os.environ, **spec.env}
@@ -271,8 +266,9 @@ def _reported_version(spec: TerminalEnvSpec) -> str | None:
         )
     except OSError:
         return None
-    line = _VERSION_LINE.search(answer.stdout or "") if answer.returncode == 0 else None
-    return line[1] if line else None
+    if answer.returncode != 0:
+        return None
+    return _parse_harness_cli_version(f"{answer.stdout or ''}\n{answer.stderr or ''}")
 
 
 def _relay_answers(relay: Any) -> bool:

@@ -7,9 +7,9 @@ Registered through ``omnigent/_fork/copilot_harness_install.py``. Two harnesses:
   the web install and the terminal setup refuse with the same uninstall
   instruction.
 - ``acp:copilot-cli``: the Copilot CLI behind the ACP agent. On Windows it is
-  installed with winget (the same argv as the prerequisite check); elsewhere it
-  stays a manual install. The agent needs no ``acp:`` config block: a host without
-  one uses :func:`default_copilot_cli_agent`, and an entry in the config wins.
+  installed with winget (the same argv as the prerequisite check), elsewhere with
+  npm like Codex. The agent needs no ``acp:`` config block: a host without one uses
+  :func:`default_copilot_cli_agent`, and an entry in the config wins.
 """
 
 from __future__ import annotations
@@ -23,8 +23,16 @@ from typing import TYPE_CHECKING, Any
 
 from omnigent import _platform
 from omnigent._platform import resolve_cli_binary
-from omnigent.acp_builtin_agents import COPILOT_CLI, NO_CONFIGURED_AGENT_KEY
-from omnigent.harness_availability import HARNESS_BINARY_MISSING
+from omnigent.acp_builtin_agents import (
+    COPILOT_CLI,
+    NO_CONFIGURED_AGENT_KEY,
+    builtin_acp_harness,
+)
+from omnigent.harness_availability import (
+    HARNESS_BINARY_MISSING,
+    HARNESS_NEEDS_AUTH,
+    HARNESS_TMUX_UNAVAILABLE,
+)
 from omnigent.harness_install_spec import HarnessInstallSpec
 from omnigent.harness_startup_config import resolve_harness_path
 from omnigent.onboarding.copilot_auth import copilot_install_command, copilot_sdk_installed
@@ -51,14 +59,12 @@ COPILOT_NATIVE_HARNESS = "copilot-native"
 COPILOT_NATIVE_HARNESSES = frozenset(
     {COPILOT_NATIVE_HARNESS, "native-copilot", "github-copilot-native"}
 )
-# Not a harness id: web/src/lib/forkCopilotByHand.ts reads it from the readiness map.
-_INSTALL_BY_HAND_KEY = f"install-by-hand:{COPILOT_CLI_SLUG}"
 
 _COPILOT_CLI_BINARY = COPILOT_CLI.program
 # The first version that runs a plugin's hooks in a folder that is not trusted.
 _COPILOT_CLI_MIN_VERSION = "1.0.119"
 _COPILOT_CLI_WINGET_ID = "GitHub.Copilot"
-_COPILOT_CLI_MANUAL_HINT = "install GitHub Copilot from https://github.com/github/copilot-cli"
+_COPILOT_CLI_NPM_PACKAGE = "@github/copilot"
 # Both subprocesses must finish inside the server's 420 s reply window.
 _WEB_INSTALL_TIMEOUT_S = 300.0
 _WEB_RUNTIME_TIMEOUT_S = 100.0
@@ -112,8 +118,7 @@ def copilot_sdk_install_spec() -> HarnessInstallSpec:
 def copilot_cli_install_spec() -> HarnessInstallSpec:
     """Return the install spec for the Copilot CLI behind ``acp:copilot-cli``.
 
-    :returns: On Windows, a winget install command; elsewhere, a spec with only a
-        manual install hint, so the web never offers an install it cannot run.
+    :returns: On Windows, a winget install command; elsewhere, its npm package.
     """
     if _platform.IS_WINDOWS:
         from omnigent.windows_prerequisites import winget_argv
@@ -129,9 +134,8 @@ def copilot_cli_install_spec() -> HarnessInstallSpec:
     return HarnessInstallSpec(
         COPILOT_NAME,
         _COPILOT_CLI_BINARY,
-        package=None,
+        package=_COPILOT_CLI_NPM_PACKAGE,
         min_version=_COPILOT_CLI_MIN_VERSION,
-        install_hint=_COPILOT_CLI_MANUAL_HINT,
     )
 
 
@@ -192,47 +196,43 @@ def configured_copilot_cli_agent() -> AcpAgentEntry | None:
     return next((agent for agent in acp_agents() if agent.slug == COPILOT_CLI_SLUG), None)
 
 
-def offers_copilot_cli() -> bool:
-    """Whether a host without a config entry reports the agent: it has or can install the CLI."""
-    return _platform.IS_WINDOWS or copilot_cli_path() is not None
-
-
 def fork_readiness(harnesses: dict[str, Any]) -> dict[str, Any]:
-    """Report the Copilot CLI agent on every host that can have it, and missing runtimes."""
-    if offers_copilot_cli():
-        ready = acp_availability(COPILOT_CLI_KEY)
-        harnesses = {**harnesses, COPILOT_CLI_KEY: ready}
-        if ready is True and harnesses.get("acp", True) is not True:
-            harnesses["acp"] = True
-            # An agent that names no ACP agent starts the first one in the config, if any.
-            harnesses[NO_CONFIGURED_AGENT_KEY] = False
-    # The web reads this as: no install or update button here. A host that omits the
-    # agent says the same, so only one that reports it needs to say so. An installed
-    # program updates itself.
-    if not _platform.IS_WINDOWS and COPILOT_CLI_KEY in harnesses and copilot_cli_path() is None:
-        harnesses = {**harnesses, _INSTALL_BY_HAND_KEY: False}
-    if harnesses.get(COPILOT_SDK_KEY) is True and not copilot_sdk_is_installed():
-        harnesses = {**harnesses, COPILOT_SDK_KEY: HARNESS_BINARY_MISSING}
+    """Report the Copilot CLI agent, a missing sign-in of the CLI, and missing runtimes."""
+    from omnigent.onboarding.copilot_cli_login import copilot_program_login
+
+    ready = acp_availability(COPILOT_CLI_KEY)
+    harnesses = {**harnesses, COPILOT_CLI_KEY: ready}
+    if ready is True and harnesses.get("acp", True) is not True:
+        harnesses["acp"] = True
+        # An agent that names no ACP agent starts the first one in the config, if any. The
+        # host's quick check would take a False for a program that may have come.
+        harnesses[NO_CONFIGURED_AGENT_KEY] = True
+    # As for the other terminals, a missing sign-in is said before a missing tmux.
+    runs = [
+        harness
+        for harness, state in harnesses.items()
+        if state in (True, HARNESS_TMUX_UNAVAILABLE)
+        and (
+            harness in COPILOT_NATIVE_HARNESSES or builtin_acp_harness(harness) == COPILOT_CLI_KEY
+        )
+    ]
+    if runs and copilot_program_login() is None:
+        harnesses |= dict.fromkeys(runs, HARNESS_NEEDS_AUTH)
+    if COPILOT_SDK_KEY in harnesses and not copilot_sdk_is_installed():
+        harnesses[COPILOT_SDK_KEY] = HARNESS_BINARY_MISSING
+    elif harnesses.get(COPILOT_SDK_KEY) is False:
+        harnesses[COPILOT_SDK_KEY] = HARNESS_NEEDS_AUTH
     return harnesses
 
 
 def fork_installable_harnesses() -> frozenset[str]:
-    """Return the Copilot harness ids the server allowlist accepts.
-
-    The server may run on another platform than the host, so the CLI is always
-    listed; the host's :func:`fork_install_key` refuses it off Windows.
-    """
+    """Return the Copilot harness ids the server allowlist accepts."""
     return frozenset({COPILOT_SDK_KEY, COPILOT_CLI_KEY})
 
 
 def fork_install_key(harness: str) -> str | None:
     """Return the host install key for a Copilot harness id it can install, else ``None``."""
-    if harness == COPILOT_SDK_KEY:
-        return COPILOT_SDK_KEY
-    # Elsewhere only a program that is there can be brought up to date.
-    if harness == COPILOT_CLI_KEY and (_platform.IS_WINDOWS or copilot_cli_path()):
-        return COPILOT_CLI_KEY
-    return None
+    return harness if harness in fork_installable_harnesses() else None
 
 
 def copilot_sdk_is_installed() -> bool:

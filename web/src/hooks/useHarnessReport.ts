@@ -16,9 +16,9 @@ export function harnessReportQueryKey(hostId: string): readonly unknown[] {
 }
 
 /**
- * The host's harness version report. Fetched on demand only: `enabled` is false
- * while the `harness_install` feature is off, so no request is sent then. Latest
- * versions are requested only when `checkLatest` is set.
+ * The host's harness version report. Fetched on demand only, while `enabled`. Latest
+ * versions are requested only when `checkLatest` is set, which the server allows only
+ * with the `harness_install` feature.
  */
 export function useHarnessReport(hostId: string | null, enabled: boolean, checkLatest: boolean) {
   return useQuery({

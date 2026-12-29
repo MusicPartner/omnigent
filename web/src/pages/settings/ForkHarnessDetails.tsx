@@ -13,7 +13,7 @@ import { INVENTORY_COUNT_SEPARATOR, INVENTORY_KIND_LABELS } from "./search/catal
 import { settingsControlProps } from "./search/settingsControl";
 import { SettingsItem } from "./search/SettingsItem";
 import { useHarnessSetupSteps } from "@/lib/agentLabels";
-import { forkCredentialCopy } from "@/lib/forkCopilotAccount";
+import { forkCredentialCopy, isCopilotAccountHarness } from "@/lib/forkCopilotAccount";
 import { harnessAccountKey } from "@/lib/nativeHarnessModes";
 import type { HarnessRow } from "@/lib/harnessRows";
 import { harnessFixMode, harnessStatus } from "@/lib/harnessFix";
@@ -225,7 +225,7 @@ export function CredentialPanel({
   const { credential } = harnessRowEntries(entry);
   const expired = credentialProblem && account?.expired === true;
   const description =
-    expired || !forkCopy ? (
+    expired || !forkCopy || (credentialProblem && isCopilotAccountHarness(entry.harness)) ? (
       nativeDescription
     ) : forkCopy.command && host ? (
       <>

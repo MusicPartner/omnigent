@@ -21,10 +21,12 @@ vi.mock("@/hooks/useCuratedOutHarnesses", () => ({
   useCuratedOutHarnesses: () => new Set<string>(),
 }));
 
+// Whether the server offers the buttons that install and update.
+let repair = true;
 vi.mock("@/lib/CapabilitiesContext", () => ({
   useServerInfo: () => ({
     databricks_features: true,
-    features: { harness_install: true },
+    features: { harness_install: repair },
     installable_harnesses: [],
   }),
 }));
@@ -69,7 +71,8 @@ vi.mock("@/hooks/useHarnessReport", () => ({
     checkedAt: null,
     checkWarning: null,
     checkForUpdates: () => {},
-    forHarness: (harness: string) => versions[reportIdForHarness(harness)] ?? null,
+    forHarness: (harness: string) =>
+      repair ? (versions[reportIdForHarness(harness)] ?? null) : null,
   }),
   useHarnessReport: () => ({
     data: { harnesses: Object.values(versions).map((version) => version.row) },
@@ -115,6 +118,7 @@ afterEach(() => {
   setupSteps = {};
   startup = STARTUP;
   versions = {};
+  repair = true;
 });
 
 // Radix Tabs activate on focus; jsdom's synthetic click doesn't move focus. A page without
@@ -210,7 +214,7 @@ describe("Copilot SDK page", () => {
     expect(screen.getByText("Signed in to GitHub with a token from the environment.")).toBeTruthy();
   });
 
-  it("reports no GitHub sign-in neutrally and explains when one is needed", () => {
+  it("explains when a GitHub sign-in is needed on a host that calls it ready", () => {
     hosts = [
       host({
         configured_harnesses: { copilot: true },
@@ -220,10 +224,8 @@ describe("Copilot SDK page", () => {
     renderAt("/settings/harnesses/copilot");
     openSettingsTab();
 
-    // Said once, by the page's status line; the card says only when a sign-in is needed.
-    const status = screen.getByText("Not signed in to GitHub");
-    expect(status.className).not.toContain("amber");
-    expect(screen.queryByText("Configured")).toBeNull();
+    const [status] = screen.getAllByText("Configured");
+    expect(status?.parentElement?.textContent).toBe("Configured");
     const command = screen.getByText("copilot login", { selector: "code" });
     expect(command.parentElement?.textContent).toBe(
       "Sign-in is only needed for Copilot's GitHub models and connections that use your own sign-in. To sign in, run copilot login on my-laptop.",
@@ -423,11 +425,11 @@ describe.each([
     expect(screen.queryByRole("button", { name: /more/ })).toBeNull();
   });
 
-  it("says on the card that nobody is signed in to GitHub", () => {
+  it("names no account on the card when nobody is signed in to GitHub", () => {
     withRows(LOCAL_MODEL);
     renderAt("/settings/harnesses");
 
-    expect(within(card()).getByText("Not signed in to GitHub")).toBeTruthy();
+    expect(within(card()).getByText("Configured").parentElement?.textContent).toBe("Configured");
   });
 });
 
@@ -478,8 +480,8 @@ describe("ACP agents", () => {
       expect(screen.queryByText("Configured")).toBeNull();
       expect(screen.getByText("Executable not found.").className).toContain("amber");
       if (readiness === "needs-auth") {
-        expect(screen.getAllByText("Not signed in")).toHaveLength(2);
-        expect(screen.getByRole("button", { name: /Show sign-in steps/ })).toBeTruthy();
+        expect(screen.getAllByText("Not signed in")).toHaveLength(1);
+        expect(screen.getByRole("button", { name: /^Reconfigure/ })).toBeTruthy();
       } else {
         expect(screen.getByText("Executable not found").className).toContain("amber");
       }
@@ -584,7 +586,8 @@ describe("Harnesses grid", () => {
     expect(codex.getByText("Configured").nextElementSibling?.textContent).toBe(
       "· person@example.test · plus",
     );
-    expect(within(screen.getByTestId("harness-card-grok")).getByText("Not signed in")).toBeTruthy();
+    const grok = within(screen.getByTestId("harness-card-grok"));
+    expect(grok.getByText("Needs reconfiguration")).toBeTruthy();
   });
   it("lists Copilot over ACP as not reported on an older host, with no version footer", () => {
     hosts = [host({ configured_harnesses: { "claude-native": true } })];
@@ -684,7 +687,7 @@ describe.each([
 
   it.each([
     ["binary-missing", "missing", /^Not installed$/],
-    ["version-too-low", "too-old", /^Update needed$/],
+    ["version-too-low", "too-old", /^Needs reconfiguration$/],
     ["cli-unresponsive", "unknown", null],
   ] as const)("say the host's sentence for %s", (state, status, word) => {
     const id = reportIdForHarness(harness);
@@ -698,9 +701,11 @@ describe.each([
     };
     renderAt("/settings/harnesses");
 
-    const line = cell().getByText(/^Can’t start:/);
-    expect(line).toHaveTextContent(`Can’t start: ${shownAs(TOO_OLD)}`);
-    if (word) expect(cell().getByText(word).className).toContain("amber");
+    // A program that answers late is started all the same.
+    const refused = state === "cli-unresponsive" ? "" : "Can’t start: ";
+    const line = cell().getByText(/is too old/);
+    expect(line.textContent).toBe(`${refused}${shownAs(TOO_OLD)}`);
+    if (word) expect(cell().getByText(word)).toBeTruthy();
     expect(cell().queryByText("Configured")).toBeNull();
     cleanup();
 
@@ -710,13 +715,49 @@ describe.each([
     expect(screen.queryByText("Configured")).toBeNull();
   });
 
+  it("say it, without a button, on a server that doesn't install or update", () => {
+    repair = false;
+    const id = reportIdForHarness(harness);
+    hosts = [host({ configured_harnesses: { [harness]: "version-too-low" } })];
+    versions = { [id]: versionView(id, name, { cannot_start: TOO_OLD, can_update: true }) };
+    renderAt("/settings/harnesses");
+
+    expect(cell().getByText(/is too old/)).toHaveTextContent(shownAs(TOO_OLD));
+    expect(cell().getByText("Outdated")).toBeTruthy();
+    expect(cell().queryByRole("button", { name: /Update|Set up/ })).toBeNull();
+    cleanup();
+
+    renderAt(`/settings/harnesses/${harness}`);
+    openSettingsTab();
+    expect(document.body).toHaveTextContent(shownAs(TOO_OLD));
+  });
+
+  it.each([
+    [true, "Needs reconfiguration"],
+    [false, "Needs auth"],
+  ])("say in the same words that it needs a sign-in, with set-up %s", (enabled, words) => {
+    repair = enabled;
+    hosts = [host({ configured_harnesses: { [harness]: "needs-auth" } })];
+    renderAt("/settings/harnesses");
+
+    expect(cell().getByText(words)).toBeTruthy();
+    cleanup();
+    if (!enabled) return;
+
+    renderAt(`/settings/harnesses/${harness}`);
+    openSettingsTab();
+    expect(screen.getByText("Not signed in")).toBeTruthy();
+    expect(screen.getByText(/^No .* on my-laptop, so new sessions can’t use/)).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: /^Reconfigure/ }).length).toBeGreaterThan(0);
+  });
+
   it("keep the usual words for a host that sends no sentence", () => {
     hosts = [
       host({ configured_harnesses: { "acp:copilot-cli": true, [harness]: "version-too-low" } }),
     ];
     renderAt("/settings/harnesses");
 
-    expect(cell().getByText("Update needed")).toBeTruthy();
+    expect(cell().getByText("Needs reconfiguration")).toBeTruthy();
     expect(cell().queryByText(/Can’t start/)).toBeNull();
   });
 });
@@ -752,7 +793,7 @@ it("shows no version on the terminal's card when an older host sends Copilot ACP
 
   const card = (harness: string) =>
     within(screen.getByTestId(`harness-card-${harness}`).parentElement as HTMLElement);
-  expect(card("copilot-native").getByText("Update needed")).toBeTruthy();
+  expect(card("copilot-native").getByText("Needs reconfiguration")).toBeTruthy();
   expect(card("copilot-native").queryByText(/1\.0\.129/)).toBeNull();
   expect(card("acp:copilot-cli").getByText("Installed 1.0.129")).toBeTruthy();
 });
@@ -770,24 +811,4 @@ it("leaves out the harnesses that a host says it can't run", () => {
   renderAt("/settings/harnesses");
   expect(pi()).toBeNull();
   expect(screen.getByTestId("harness-card-claude-native")).toBeTruthy();
-});
-
-describe("a Copilot harness that needs a sign-in", () => {
-  it.each([
-    ["copilot", "copilot"],
-    ["copilot-native", "copilot"],
-    ["acp:copilot-cli", "acp:copilot-cli"],
-  ])("says so the same way on the %s card", (harness, accountKey) => {
-    hosts = [
-      host({
-        configured_harnesses: { [harness]: "needs-auth" },
-        harness_accounts: { [accountKey]: providersAccount() },
-      }),
-    ];
-    renderAt("/settings/harnesses");
-
-    const status = within(screen.getByTestId(`harness-card-${harness}`)).getByText("Not signed in");
-    expect(status.className).toContain("amber");
-    expect(status.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
-  });
 });

@@ -99,7 +99,7 @@ export function ForkHarnessReadyStatus({
   return (
     <span className="text-xs [overflow-wrap:anywhere]">
       <span className="text-green-600 dark:text-green-400">Configured</span>
-      {credential && (
+      {credential && (line || !providers) && (
         <>
           {" "}
           <span className="text-muted-foreground">

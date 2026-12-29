@@ -125,13 +125,17 @@ def _harness_cli_binary(original: Any, module: Any) -> Any:
 
 
 def _configured_codex(original: Any, module: Any) -> Any:
-    """Run the ``codex.exe`` behind a configured npm shim, and never the shim itself."""
+    """Run the ``codex.exe`` behind a configured npm shim, and never the shim itself.
+
+    A path without a program is passed over, as in the terminal and in the host's list.
+    """
 
     def resolve(canonical: str) -> str | None:
+        from omnigent._platform import resolve_cli_binary
         from omnigent.inner import codex_windows
 
         configured: str | None = original(canonical)
-        if configured is None:
+        if configured is None or resolve_cli_binary(configured) is None:
             return None
         if os.name != "nt":
             return configured
@@ -256,15 +260,6 @@ for _attr, _factory, _fp, _why in (
     register(Patch(_EXECUTOR, _attr, _factory, _fp, _why))
 register(
     Patch(
-        f"{_NATIVE}.main",
-        "_find_codex_cli",
-        _find_codex_cli,
-        "75a7f8b3f61f27a1",
-        "do not report a Codex as installed that is only a batch file",
-    )
-)
-register(
-    Patch(
         "omnigent.onboarding.harness_install",
         "harness_cli_binary",
         _harness_cli_binary,
@@ -280,7 +275,7 @@ register(
         "resolve_harness_path",
         _configured_codex,
         "b78bf27817e77839",
-        "run the codex.exe behind a configured npm shim, not the shim",
+        "run the codex.exe behind a configured npm shim, and pass over a path without a program",
     )
 )
 register(

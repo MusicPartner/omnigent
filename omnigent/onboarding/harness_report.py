@@ -40,7 +40,11 @@ from omnigent.onboarding.fork_acp_readiness import (
     read_acp_agents,
     starts_another_program,
 )
-from omnigent.onboarding.fork_harness_state import key_state, named_command
+from omnigent.onboarding.fork_harness_state import (
+    is_usual_program,
+    key_state,
+    named_command,
+)
 from omnigent.onboarding.harness_install import (
     _UI_INSTALLABLE_HARNESS_TO_KEY,
     _all_harness_install,
@@ -134,6 +138,9 @@ def harness_cli_version_probe(key: str) -> tuple[bool, str | None]:
     :returns: ``(binary_present, version)``; ``version`` is ``None`` when the
         probe timed out or the output did not parse.
     """
+    if key == harness_install.COPILOT_KEY:  # a package, not a program
+        installed = harness_install.harness_cli_installed(key)
+        return installed, harness_install.harness_cli_version(key)[0] if installed else None
     spec = harness_install.harness_install_spec(key)
     if spec is None:
         return False, None
@@ -164,6 +171,8 @@ def _report_id_for_install_key(install_key: str) -> str:
 def _probe_harness(key: str, spec: HarnessInstallSpec) -> _ProbedHarness:
     """Read one harness's installed version; an ACP agent's command names its program."""
     program_key = builtin_acp_harness(key)
+    # The installer cannot reach a Claude Code or Codex that a variable names.
+    reached = not named_command(key)
     if not key.startswith(ACP_PREFIX):
         _, cannot_start = key_state(key)
         binary_present, installed = harness_cli_version_probe(key)
@@ -174,6 +183,10 @@ def _probe_harness(key: str, spec: HarnessInstallSpec) -> _ProbedHarness:
             binary_present, installed = True, None
         else:
             binary_present, installed = _program_version(spec, start.program)
+        # Nor another Copilot than the usual one, which an entry's own path can name.
+        reached = bool(
+            program_key and start.program and is_usual_program(program_key, start.program)
+        )
     return _ProbedHarness(
         harness=_report_id_for_install_key(key),
         display=spec.display,
@@ -181,9 +194,7 @@ def _probe_harness(key: str, spec: HarnessInstallSpec) -> _ProbedHarness:
         installed_version=installed,
         minimum_version=spec.min_version,
         latest_source=latest_source(spec),
-        # The installer cannot reach a Claude Code or Codex that a variable names.
-        updatable=(program_key or key) in updatable_install_keys()
-        and (program_key is not None or not named_command(key)),
+        updatable=reached and (program_key or key) in updatable_install_keys(),
         cannot_start=cannot_start,
     )
 

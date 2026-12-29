@@ -75,17 +75,21 @@ export function reportRowFor(
 /** The readiness states a sentence of the host explains; a missing sign-in has its own text. */
 const REFUSED = new Set(["unconfigured", "binary-missing", "version-too-low", "cli-unresponsive"]);
 
+/** Whether the report can say more on *harness* in the state *reason*. */
+export function isExplained(harness: string, reason: string | null): boolean {
+  // Without a program of the host the Claude SDK runs its own, so the row is not about it.
+  if (harness === "claude-sdk" || !reason || !REFUSED.has(reason)) return false;
+  // Elsewhere this is a missing psmux or sign-in, which the row says nothing about.
+  return reason !== "unconfigured" || harness.startsWith("acp:");
+}
+
 /** Why the host can't start *harness*, when its state there says that it can't. */
 export function refusalOf(
   harness: string,
   reason: string | null,
   row: HarnessReportRow | undefined,
 ): string | null {
-  // Without a program of the host the Claude SDK runs its own, so the row is not about it.
-  if (harness === "claude-sdk" || !reason || !REFUSED.has(reason)) return null;
-  // Elsewhere this is a missing psmux or sign-in, which the row says nothing about.
-  if (reason === "unconfigured" && !harness.startsWith("acp:")) return null;
-  return row?.cannot_start ?? null;
+  return isExplained(harness, reason) ? (row?.cannot_start ?? null) : null;
 }
 
 /** The footer state of one installed harness; `missing` harnesses have no footer. */

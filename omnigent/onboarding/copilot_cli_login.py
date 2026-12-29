@@ -120,6 +120,18 @@ def copilot_login_credential(host: str | None = None) -> str | None:
     return None
 
 
+def copilot_program_login() -> str | None:
+    """Name what signs the Copilot program in, for the terminal and ACP, or ``None``."""
+    from omnigent.onboarding.copilot_auth import COPILOT_TOKEN_ENV_VARS, copilot_github_host
+
+    if COPILOT_TOKEN_ENV_VARS[0] in copilot_program_sign_in():
+        return "GitHub token"
+    host = copilot_github_host()
+    if copilot_cli_login_present(host):
+        return "GitHub Copilot login"
+    return copilot_login_credential(host)
+
+
 def copilot_setup_row(config: dict[str, object]) -> tuple[str, str, str, str, str] | None:
     """The setup overview row for a leftover SDK 1.x or a CLI login; ``None`` for any other state.
 
@@ -147,19 +159,12 @@ def copilot_setup_row(config: dict[str, object]) -> tuple[str, str, str, str, st
 
 def _terminal_row() -> SetupRow:
     """Return the overview's row of GitHub Copilot's own terminal."""
-    from omnigent.onboarding.copilot_auth import COPILOT_TOKEN_ENV_VARS, copilot_github_host
     from omnigent.onboarding.fork_harness_state import COPILOT_CLI_KEY, key_state
 
     state, sentence = key_state(COPILOT_CLI_KEY)
     if status := _short(state):
         return (_TERMINAL_ROW, COPILOT_NAME, status, "missing", sentence or "")
-    host = copilot_github_host()
-    if COPILOT_TOKEN_ENV_VARS[0] in copilot_program_sign_in():
-        login: str | None = "GitHub token"
-    elif copilot_cli_login_present(host):
-        login = "GitHub Copilot login"
-    else:
-        login = copilot_login_credential(host)
+    login = copilot_program_login()
     if login is None:
         hint = "Run `copilot login` on this machine."
         return (_TERMINAL_ROW, COPILOT_NAME, "Not signed in", "warn", hint)

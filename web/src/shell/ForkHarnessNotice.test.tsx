@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
+import type * as ConnectionsModule from "@/hooks/useConnections";
 import type * as ConversationsModule from "@/hooks/useConversations";
 import type { Host } from "@/hooks/useHosts";
 import type * as HostWorktreesModule from "@/hooks/useHostWorktrees";
@@ -13,6 +14,7 @@ import type * as AgentLabelsModule from "@/lib/agentLabels";
 import { FALLBACK_SERVER_INFO } from "@/lib/capabilities";
 import { CapabilitiesProvider } from "@/lib/CapabilitiesContext";
 import { refusalOf, reportIdForHarness, type HarnessReportRow } from "@/lib/harnessReport";
+import type { ManagedConnection } from "@/lib/connectionsApi";
 import { authenticatedFetch } from "@/lib/identity";
 import { testAgent } from "@/test/agentFixtures";
 import { harnessReportRow } from "@/test/forkSettingFixtures";
@@ -43,6 +45,9 @@ const READY = {
 };
 
 let hosts: Host[] = [];
+/** The project that New Chat is opened in, with its connection for each program. */
+let projectConfig: object | null = null;
+let connections: Partial<ManagedConnection>[] = [];
 
 vi.mock("@/hooks/useSandboxModelOptions", async (importOriginal) => ({
   ...(await importOriginal<typeof SandboxModelOptionsModule>()),
@@ -60,7 +65,7 @@ vi.mock("@/lib/routing", () => ({
   useLocation: () => ({ hash: "", state: null }),
   useReplaceSearchParams: () => vi.fn(),
   useNavigate: () => vi.fn(),
-  useSearchParams: () => [new URLSearchParams(), vi.fn()],
+  useSearchParams: () => [new URLSearchParams(projectConfig ? "project=Demo" : ""), vi.fn()],
 }));
 vi.mock("@/store/chatStore", () => ({
   beginLocalConversation: () => null,
@@ -101,9 +106,13 @@ vi.mock("@/hooks/useDirectorySessions", () => ({ useDirectorySessions: () => ({ 
 vi.mock("@/hooks/RunnerHealthProvider", () => ({ useRunnerHealthRegistration: () => new Map() }));
 vi.mock("@/hooks/useConversations", async (importOriginal) => ({
   ...(await importOriginal<typeof ConversationsModule>()),
-  useProjects: () => ({ data: [] }),
-  useProjectConfig: () => ({ data: null, isLoading: false }),
+  useProjects: () => ({ data: projectConfig ? [{ id: "p1", name: "Demo" }] : [] }),
+  useProjectConfig: () => ({ data: projectConfig, isLoading: false }),
   useConversations: () => ({ data: undefined }),
+}));
+vi.mock("@/hooks/useConnections", async (importOriginal) => ({
+  ...(await importOriginal<typeof ConnectionsModule>()),
+  useManagedConnections: (enabled: boolean) => ({ data: enabled ? connections : undefined }),
 }));
 vi.mock("@/lib/agentLabels", async (importOriginal) => ({
   ...(await importOriginal<typeof AgentLabelsModule>()),
@@ -161,9 +170,12 @@ function open(remembered: string, repair = true) {
 }
 
 const fallback = () => screen.getByTestId("new-chat-landing-harness-fallback");
+const warning = () => screen.getByTestId("new-chat-landing-harness-warning");
 
 beforeEach(() => {
   vi.mocked(authenticatedFetch).mockReset();
+  projectConfig = null;
+  connections = [];
   resetLandingDraft();
   localStorage.clear();
   sessionStorage.clear();
@@ -179,16 +191,21 @@ function openPicker() {
 }
 
 describe.each(Object.entries(HARNESSES))("New Chat about %s", (harness, name) => {
-  it.each(["binary-missing", "version-too-low"])(
-    "says the host's sentence for %s",
-    async (state) => {
-      reportFor(harness);
-      setHost({ ...READY, [harness]: state } as Host["configured_harnesses"]);
-      open(harness);
+  it.each([
+    ["binary-missing", true],
+    ["version-too-low", true],
+    // The reason needs no server that installs or updates.
+    ["binary-missing", false],
+    ["version-too-low", false],
+  ])("says the host's sentence for %s, with set-up %s", async (state, repair) => {
+    reportFor(harness);
+    setHost({ ...READY, [harness]: state } as Host["configured_harnesses"]);
+    open(harness, repair);
 
-      await waitFor(() => expect(fallback()).toHaveTextContent(SHOWN));
-    },
-  );
+    // Only another ACP agent could stand in for an ACP agent, and there is none.
+    const said = harness.startsWith("acp:") ? warning : fallback;
+    await waitFor(() => expect(said()).toHaveTextContent(SHOWN));
+  });
 
   it("shows it in the picker under its own name", async () => {
     reportFor(harness);
@@ -202,6 +219,61 @@ describe.each(Object.entries(HARNESSES))("New Chat about %s", (harness, name) =>
     fireEvent.focus(badge);
     await waitFor(() => expect(screen.getByRole("tooltip")).toHaveTextContent(SHOWN));
   });
+});
+
+const COPILOT_ACP = "acp:copilot-cli";
+
+it.each([
+  ["another terminal that is ready", { "codex-native": "needs-auth" }, "GitHub Copilot"],
+  ["none that the host doesn't report", { "codex-native": undefined }, "GitHub Copilot"],
+  ["upstream's next one", {}, "Codex"],
+  ["no ACP agent", { "codex-native": false, "copilot-native": false }, null],
+])("uses %s instead of a harness that can't start", async (_name, states, used) => {
+  reportFor("claude-native");
+  const others = { [SPARE]: false, "pi-native": false, [COPILOT_ACP]: true };
+  setHost({ ...READY, ...others, "claude-native": "version-too-low", ...states } as never);
+  open("claude-native");
+
+  await waitFor(() => expect(used ? fallback() : warning()).toHaveTextContent(SHOWN));
+  if (used) expect(fallback()).toHaveTextContent(`Using ${used} instead`);
+  else expect(screen.queryByTestId("new-chat-landing-harness-fallback")).toBeNull();
+});
+
+describe.each(["claude", "codex", "copilot"] as const)("a signed-out %s", (program) => {
+  const harness = `${program}-native`;
+
+  it.each([
+    ["no connection", null, false],
+    ["the project's connection", { passthrough_families: [] }, true],
+    ["one that passes the own login through", { passthrough_families: [program] }, false],
+  ])("can be picked with %s: see the last value", (_name, connection, usable) => {
+    report(200, { harnesses: [] });
+    const binding = { source: "managed", connection_id: "c1", enforce: true };
+    projectConfig = { connections: connection ? { [program]: binding } : {} };
+    connections = connection ? [{ id: "c1", ...connection }] : [];
+    setHost({ ...READY, [harness]: "needs-auth" } as Host["configured_harnesses"]);
+    open(SPARE);
+    openPicker();
+
+    const row = screen.getByTestId(`new-chat-landing-agent-${harness}`);
+    expect(row.getAttribute("aria-disabled") === "true").toBe(!usable);
+    const badge = within(row).queryByTestId(`new-chat-landing-agent-warning-${harness}`);
+    expect(badge === null).toBe(usable);
+  });
+});
+
+it.each(["copilot-native", COPILOT_ACP])("says how to sign in to %s", async (harness) => {
+  report(200, { harnesses: [] });
+  setHost({ ...READY, [harness]: "needs-auth" } as Host["configured_harnesses"]);
+  open(SPARE);
+  openPicker();
+
+  fireEvent.focus(screen.getByTestId(`new-chat-landing-agent-warning-${harness}`));
+  await waitFor(() =>
+    expect(screen.getByRole("tooltip")).toHaveTextContent(
+      "needs GitHub Copilot authentication on laptop — run copilot login on that machine.",
+    ),
+  );
 });
 
 it.each([
@@ -261,9 +333,7 @@ it("says it beside Set up when a picked harness stops working", async () => {
   setHost({ ...READY, "copilot-native": "version-too-low" });
   rerender(newChat(true));
 
-  await waitFor(() =>
-    expect(screen.getByTestId("new-chat-landing-harness-warning")).toHaveTextContent(SHOWN),
-  );
+  await waitFor(() => expect(warning()).toHaveTextContent(SHOWN));
   expect(screen.getByTestId("new-chat-landing-harness-setup")).toBeInTheDocument();
 });
 

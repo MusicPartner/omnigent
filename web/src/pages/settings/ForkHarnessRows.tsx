@@ -1,12 +1,11 @@
 import { createContext, type ReactNode, useContext, useMemo } from "react";
-import { TriangleAlertIcon } from "lucide-react";
 import { useAcpHarnessIds, useHarnessLabels } from "@/lib/agentLabels";
 import { Link } from "@/lib/routing";
 import { cn } from "@/lib/utils";
 import type { Host } from "@/hooks/useHosts";
 
 import { harnessAccountKey } from "@/lib/nativeHarnessModes";
-import type { harnessStatus } from "@/lib/harnessFix";
+import { harnessStatus } from "@/lib/harnessFix";
 import { FORK_HARNESS_DESCRIPTIONS, hiddenSearchWords } from "./search/catalog/forkHarnessMembers";
 import { harnessRowEntries } from "./search/catalog/forkHarnessPages";
 import { AcpAgentsSection } from "./ForkAcpAgentForm";
@@ -14,7 +13,7 @@ import { ForkHarnessReadyStatus } from "./ForkHarnessReadyStatus";
 import { SettingsItem } from "./search/SettingsItem";
 import { settingsControlProps } from "./search/settingsControl";
 import type { HarnessVersions } from "@/hooks/useHarnessReport";
-import { refusalOf, type HarnessVersionView } from "@/lib/harnessReport";
+import type { HarnessVersionView } from "@/lib/harnessReport";
 import { HarnessVersionFooter } from "./HarnessVersionInfo";
 import { buildAcpHarnessRows, rowUnreported, type HarnessRow } from "@/lib/harnessRows";
 import { FORK_HARNESS_NAMES } from "@/lib/forkHarnessNames";
@@ -30,9 +29,8 @@ import {
   isCopilotAccountHarness,
   type SignInStatus,
 } from "@/lib/forkCopilotAccount";
-import { byHandLine } from "@/lib/forkCopilotByHand";
 import { unavailableOnHost } from "@/lib/forkUnavailableHarnesses";
-import { HarnessSentence, sentenceText } from "@/shell/ForkHarnessNotice";
+import { HarnessSentence, sentenceText, useHarnessRefusal } from "@/shell/ForkHarnessNotice";
 
 // The Harnesses page takes it from here with the rest of its rows.
 export { HarnessSentence };
@@ -68,16 +66,6 @@ export function matchesFilter(
   );
 }
 
-/** An amber status with the warning sign upstream's cards give theirs. */
-function warning(text: string) {
-  return (
-    <span className="flex w-fit items-center gap-1 text-xs text-amber-600 dark:text-amber-500">
-      <TriangleAlertIcon className="size-3.5" aria-hidden />
-      {text}
-    </span>
-  );
-}
-
 /** What a fork row says instead of the native status text; null keeps the native text. */
 export function forkStatusText(
   { entry, host, signIn }: StatusRow,
@@ -85,19 +73,11 @@ export function forkStatusText(
   enhanced: boolean,
   credential?: string,
 ) {
-  const byHand = byHandLine(entry.harness, host);
-  if (byHand) {
-    return <span className="text-xs text-amber-600 dark:text-amber-500">{byHand}</span>;
-  }
   if (rowUnreported(entry, host)) {
     return <span className="text-xs text-muted-foreground">Not reported by this host</span>;
   }
   // The terminal Copilot is a native row with the same account line as the other two.
   const copilot = isCopilotAccountHarness(entry.harness);
-  if (status.reason === "needs-auth" && (copilot || entry.kind === "acp")) {
-    return warning("Not signed in");
-  }
-  if (enhanced && status.reason === "version-too-low") return warning("Update needed");
   if (status.ready && (entry.kind !== "native" || copilot)) {
     const account = host?.harness_accounts?.[harnessAccountKey(entry.harness)];
     const ownSignIn = enhanced ? copilotSignInStatus(entry.harness, account) : null;
@@ -175,6 +155,20 @@ export function HarnessGrid({
   );
 }
 
+/** Why the host can't start a card's harness, or what slows it down. */
+export function CardSentence({ entry, host }: Pick<StatusRow, "entry" | "host">) {
+  const refusal = useHarnessRefusal(entry.harness, host);
+  if (!host || !refusal) return null;
+  // A program that answers late is started all the same.
+  const slow = harnessStatus(entry.harness, host).reason === "cli-unresponsive";
+  return (
+    <p className="text-xs text-muted-foreground">
+      {!slow && "Can’t start: "}
+      {sentenceText(refusal)}
+    </p>
+  );
+}
+
 /**
  * The card of a row with a version footer, whose buttons can't sit inside the card's link, and
  * of an ACP row.
@@ -208,17 +202,6 @@ export function HarnessCardFrame({
     version && !unread && !another && !rowUnreported(entry, host) ? (
       <HarnessVersionFooter version={version} entry={versionEntry} />
     ) : null;
-  // The status line of a program to install by hand says it already.
-  const refusal =
-    !byHandLine(entry.harness, host) && refusalOf(entry.harness, status.reason, version?.row);
-  const body = (
-    <>
-      {children}
-      {refusal && (
-        <p className="text-xs text-muted-foreground">Can’t start: {sentenceText(refusal)}</p>
-      )}
-    </>
-  );
   const className =
     "flex flex-col gap-2 rounded-xl border border-border bg-card p-4 transition-colors";
   // The grid cell wraps the card so search can reveal it; the card still fills the cell's height.
@@ -244,13 +227,13 @@ export function HarnessCardFrame({
             data-testid={`harness-card-${entry.harness}`}
             componentId="settings.harnesses.open"
           >
-            {body}
+            {children}
           </Link>
           {footer && <div className="px-4 pb-4">{footer}</div>}
         </div>
       ) : (
         <div className={className} data-testid={`harness-card-${entry.harness}`}>
-          {body}
+          {children}
           {footer}
         </div>
       )}

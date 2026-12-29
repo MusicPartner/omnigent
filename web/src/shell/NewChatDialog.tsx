@@ -198,7 +198,7 @@ import {
   skillInvocationPrefix,
   supportsNativeShellInput,
 } from "@/lib/harnessSetup";
-import { unavailableOnHost } from "@/lib/forkUnavailableHarnesses";
+import { unavailableOnHost, withReplacements } from "@/lib/forkUnavailableHarnesses";
 import { HarnessSentence, withHarnessSentence } from "./ForkHarnessNotice";
 
 // Re-exported for tests that import the readiness helpers from this module.
@@ -499,7 +499,11 @@ import {
   newSessionLocation,
   peekNewSessionHandoff,
 } from "@/lib/newSessionHandoff";
-import { nativeCatalogDefaultModel, usePickerHarnessModels } from "@/lib/pickerHarnessModels";
+import {
+  nativeCatalogDefaultModel,
+  useConnectedHost,
+  usePickerHarnessModels,
+} from "@/lib/pickerHarnessModels";
 import { pathBasename, windowsDriveWorkspaceKey } from "@/lib/windowsPathLinks";
 
 // Short picker-row blurbs — the spec descriptions are long paragraphs that
@@ -4018,16 +4022,21 @@ function NewChatLandingContent({
   const selectedHost = allHosts.find((host) => host.host_id === selectedHostId);
   // Readiness is meaningful only for a connected host; managed sandboxes
   // provision their own tooling and should not drive fallback warnings.
-  const harnessWarningHost = !sandboxSelected ? selectedHost : undefined;
+  const harnessWarningHost = useConnectedHost(
+    !sandboxSelected ? selectedHost : undefined,
+    storedProjectConfig,
+  );
   const rememberedNativeAgent = harnessEntries.find((agent) => agent.id === pickedAgentId);
   const rememberedHarnessResolution = useMemo(
     () =>
       resolveHarnessPreference(
-        harnessEntries.map((agent) => ({
-          harness: nativeCodingAgentForAvailableAgent(agent)?.harness ?? agent.harness ?? "",
-          readiness: harnessReadinessOnHost(agent.harness, harnessWarningHost),
-          value: agent,
-        })),
+        withReplacements(harnessEntries, rememberedNativeAgent?.harness, harnessWarningHost).map(
+          (agent) => ({
+            harness: nativeCodingAgentForAvailableAgent(agent)?.harness ?? agent.harness ?? "",
+            readiness: harnessReadinessOnHost(agent.harness, harnessWarningHost),
+            value: agent,
+          }),
+        ),
         rememberedNativeAgent?.harness,
       ),
     [harnessEntries, harnessWarningHost, rememberedNativeAgent?.harness],

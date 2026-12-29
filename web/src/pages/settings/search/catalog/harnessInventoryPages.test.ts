@@ -44,7 +44,7 @@ describe("harnessRowEntries", () => {
       id: "harness-acp-grok-credential",
       label: "Credential",
       description: "How Grok signs in on a machine, and changing it.",
-      parts: { credentialAction: "Show sign-in steps" },
+      parts: { credentialAction: "Reconfigure" },
     });
     // Nothing of the entry it was renamed from is left, and search doesn't list it.
     expect(JSON.stringify([card, detail, credential])).not.toMatch(/copilot/i);
@@ -64,7 +64,7 @@ describe("Copilot harness entries", () => {
       harness: "acp:copilot-cli",
       key: "acp-copilot-cli",
       name: "Copilot ACP",
-      action: "Show sign-in steps",
+      action: "Reconfigure",
     },
     {
       harness: "copilot-native",

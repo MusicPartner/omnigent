@@ -41,9 +41,6 @@ export function harnessPagePath(harness: string) {
   return { harness: undefined, path: `/settings/harnesses/${encodeURIComponent(harness)}` };
 }
 
-/** An ACP row's Credential button: its host has no sign-in flow, so it shows the steps. */
-export const ACP_CREDENTIAL_ACTION = "Show sign-in steps";
-
 /**
  * A Copilot page's tab list, named for screen readers by what its tabs show, and its card's
  * gear. The harness's name comes last, so that search ranks these below its pages.
@@ -73,15 +70,11 @@ export function harnessEntryFamily<const Member extends string, const Entry exte
         keywords: [...(built.keywords ?? []), ...hiddenSearchWords(member)],
       };
       if (NATIVE_CODING_AGENTS.some((agent) => agent.harness === member)) return entry;
-      const { harness, id, parts, revealedBy } = entry;
+      const { harness, id, revealedBy } = entry;
       return {
         ...entry,
         id: harnessEntryKey(id),
         ...(harness !== undefined && harnessPagePath(harness)),
-        ...(member.startsWith("acp:") &&
-          parts?.credentialAction !== undefined && {
-            parts: { ...parts, credentialAction: ACP_CREDENTIAL_ACTION },
-          }),
         ...(revealedBy !== undefined && {
           revealedBy:
             typeof revealedBy === "string"

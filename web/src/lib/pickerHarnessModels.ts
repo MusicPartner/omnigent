@@ -143,6 +143,41 @@ export function projectPickerModels(
   }));
 }
 
+// The harnesses without a terminal use a project's connection too, but keep their own models.
+const connectionFamilies: Record<string, ConnectionFamily> = {
+  ...projectFamilies,
+  "claude-sdk": "claude",
+  codex: "codex",
+  copilot: "copilot",
+};
+
+/**
+ * *host* as sessions of a project find it: a harness that the project's connection serves needs
+ * no sign-in on the machine. One whose own login the connection passes through still does.
+ */
+export function useConnectedHost(host: Host | undefined, config: object | undefined) {
+  const client = useContext(QueryClientContext) ?? unused;
+  const signedOut = Object.keys(host?.configured_harnesses ?? {}).filter(
+    (harness) =>
+      host?.configured_harnesses?.[harness] === "needs-auth" &&
+      readProjectConnection(config, connectionFamilies[builtinHarness(harness)])?.connectionId,
+  );
+  const { data } = useManagedConnections(signedOut.length > 0, client);
+  const served = signedOut
+    .filter((harness) => {
+      const family = connectionFamilies[builtinHarness(harness)];
+      const id = readProjectConnection(config, family)?.connectionId;
+      const connection = data?.find((candidate) => candidate.id === id);
+      return connection && !connection.passthrough_families?.includes(family);
+    })
+    .join(" ");
+  return useMemo(() => {
+    if (!host || !served) return host;
+    const ready = Object.fromEntries(served.split(" ").map((harness) => [harness, true]));
+    return { ...host, configured_harnesses: { ...host.configured_harnesses, ...ready } };
+  }, [host, served]);
+}
+
 /** Whether a host can list a harness's models: it is online and nothing lasting blocks the CLI. */
 export function hostListsModels(host: Host | undefined, harness: string | null): boolean {
   if (host?.status !== "online") return false;

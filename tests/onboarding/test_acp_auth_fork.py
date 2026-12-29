@@ -47,7 +47,10 @@ def test_copilot_binary_paths_default_to_file_mentions(command: str) -> None:
 def test_other_agents_stay_opted_out_of_file_mentions(command: str) -> None:
     config = {"acp": {"agents": [{"name": "Other", "command": command}]}}
 
-    assert acp_auth.acp_file_mentions_map(config) == {"acp:other": False}
+    assert acp_auth.acp_file_mentions_map(config) == {
+        "acp:copilot-cli": True,  # the built-in agent
+        "acp:other": False,
+    }
 
 
 def test_explicit_config_value_overrides_the_copilot_default() -> None:
@@ -57,6 +60,7 @@ def test_explicit_config_value_overrides_the_copilot_default() -> None:
     ]
 
     assert acp_auth.acp_file_mentions_map({"acp": {"agents": agents}}) == {
+        "acp:copilot-cli": True,  # the built-in agent
         "acp:copilot-cli--copilot-off": False,
         "acp:copilot-off": False,  # its id before the program decided it
         "acp:coder": True,

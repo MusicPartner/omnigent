@@ -166,6 +166,13 @@ def acp_start(harness: str) -> AcpStart:
     except ValueError as exc:
         _log_once(f"The ACP agent {agent.name!r} cannot start: {exc}")
         return AcpStart(False, reason=str(exc))
+    own = split_command(agent.command, windows=_platform.IS_WINDOWS)[0]
+    if program is None and program_key and own != COPILOT_CLI.program:
+        return AcpStart(
+            HARNESS_BINARY_MISSING,
+            reason=f"{agent.name} was not found: its entry in that host's config names {own}. "
+            "Correct the command of the entry.",
+        )
     if program_key and not (program and starts_another_program(program)):
         state, reason = program_state(program_key, program)
         return AcpStart(state, program, reason)

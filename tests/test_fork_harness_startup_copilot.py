@@ -117,6 +117,16 @@ def test_acp_configured_with_an_empty_argv_is_refused_like_any_acp_agent(copilot
         startup.describe_harness_startup("acp:copilot-cli")
 
 
+def test_acp_unconfigured_reports_the_program_that_the_variable_names(copilot_env, monkeypatch):
+    exe = str(_write_executable(copilot_env.bin_dir / "other", "copilot"))
+    monkeypatch.setenv("OMNIGENT_COPILOT_PATH", exe)
+
+    result = startup.describe_harness_startup("acp:copilot-cli")
+
+    assert (result.command, result.command_source) == (exe, "env")
+    assert os.path.normcase(result.resolved_path or "") == os.path.normcase(exe)
+
+
 def test_acp_unconfigured_reports_the_default_command(copilot_env):
     result = startup.describe_harness_startup("acp:copilot-cli")
 

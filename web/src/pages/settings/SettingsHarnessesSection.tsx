@@ -81,7 +81,6 @@ import { type SettingsControlProps, settingsControlProps } from "./search/settin
 import * as Details from "./ForkHarnessDetails";
 import * as Rows from "./ForkHarnessRows";
 import { copilotCardLabel, isCopilotAccountHarness } from "@/lib/forkCopilotAccount";
-import { byHandLine } from "@/lib/forkCopilotByHand";
 import type { HarnessRow as HarnessEntry } from "@/lib/harnessRows";
 
 // The harness catalog, derived from the shared native-agent registry so this
@@ -702,13 +701,14 @@ function HarnessCard({
           </Button>
         )}
         {/* The fix dialog falls back to manual setup steps when one-click install isn't available. */}
-        {status.needsSetup && canFix && mode === "install" && !byHandLine(entry.harness, host) && (
+        {status.needsSetup && canFix && mode === "install" && (
           <SetupButton entry={entry} onSetup={() => onFix("install")} />
         )}
       </div>
       <p id={descriptionId} className="line-clamp-2 text-sm text-muted-foreground">
         {entry.description}
       </p>
+      <Rows.CardSentence entry={entry} host={host} />
     </>
   );
   if (version || entry.kind === "acp") {
@@ -958,7 +958,9 @@ function HarnessDetail({
           </>
         ) : (
           <p className="text-ui text-muted-foreground">
-            Set up {entry.name} on {host.name} to manage its MCP servers, skills, and plugins.
+            <Rows.HarnessSentence harness={entry.harness} host={host}>
+              Set up {entry.name} on {host.name} to manage its MCP servers, skills, and plugins.
+            </Rows.HarnessSentence>
           </p>
         )}
       </div>
@@ -1014,8 +1016,6 @@ function HarnessWarning({
   installable: boolean;
   onFix: (mode: HarnessFixMode) => void;
 }) {
-  // The page's status line already says what to do there.
-  if (byHandLine(entry.harness, host)) return null;
   const copy =
     reason === "cli-unresponsive"
       ? `${entry.name}’s CLI on ${host.name} didn’t respond to a version check. New sessions still try to start it; run it on that machine and finish any setup prompt it shows.`

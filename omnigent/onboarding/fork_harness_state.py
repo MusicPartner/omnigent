@@ -2,7 +2,8 @@
 
 One rule for Claude Code, Codex and GitHub Copilot, with and without a terminal:
 
-- the program is the one its variable names, else the one on ``PATH`` or in an install folder;
+- the program is the one its start runs: the one its variable names, else the one on ``PATH``
+  or in an install folder;
 - its version is what it answers to ``--version``; the oldest allowed one is in its install spec;
 - every screen shows the same sentence: the host's refusal, the report behind New Chat and
   Settings, and ``omni setup``.
@@ -13,10 +14,11 @@ Registered through ``omnigent/_fork/harness_state.py``.
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 from typing import NamedTuple
 
-from omnigent.acp_builtin_agents import COPILOT_CLI, builtin_acp_harness
+from omnigent.acp_builtin_agents import COPILOT_CLI
 from omnigent.harness_availability import (
     HARNESS_BINARY_MISSING,
     HARNESS_CLI_UNRESPONSIVE,
@@ -51,17 +53,29 @@ PROGRAMS = {
 
 
 def named_command(key: str) -> str | None:
-    """Return the program that the variable for *key* names, or ``None`` when it is not set."""
+    """Return the program that the variable for *key* names, or ``None`` for the usual one."""
+    if key == OPENAI_FAMILY:
+        # As its start does (``resolve_cli_binary`` with ``env_var``): a variable that names no
+        # program is passed over, and only this one counts.
+        named = os.environ.get(PROGRAMS[key].variable, "").strip()
+        is_file = os.path.isfile(named) and os.access(named, os.X_OK)
+        return named if is_file or (named and shutil.which(named)) else None
     return resolve_harness_path(PROGRAMS[key].harness) if key in PROGRAMS else None
+
+
+def is_usual_program(key: str, program: str) -> bool:
+    """Whether *program* is the one found for *key*, which the update command reaches."""
+    # An ACP agent's command spells the same path with other slashes on Windows.
+    usual = harness_install.harness_cli_binary(key) or ""
+    paths = (os.path.normcase(os.path.normpath(path)) for path in (program, usual))
+    return len(set(paths)) == 1
 
 
 def update_step(key: str, program: str) -> str:
     """Return how to get a newer *program*, as a sentence without its full stop."""
-    # The usual command updates the program on PATH, which can be another one.
-    # An ACP agent's command spells the same path with other slashes on Windows.
+    usual = is_usual_program(key, program)
     program = os.path.normpath(program)
-    usual = os.path.normpath(harness_install.harness_cli_binary(key) or "")
-    if os.path.normcase(program) != os.path.normcase(usual):
+    if not usual:
         return f"Update {program}"
     if named_command(key):
         variable = PROGRAMS[key].variable
@@ -90,15 +104,10 @@ def _missing_sentence(key: str) -> str:
             f"{name} was not found: {variable} names {named}. Correct or remove the variable "
             "and restart Omnigent."
         )
-    spec = harness_install.harness_install_spec(key)
-    assert spec is not None
-    if key != COPILOT_CLI_KEY:
-        step = f"Run `{_setup()}` on that machine to install it"
-    elif spec.install_command:
-        step = f"Run `{spec.install_hint}`"
-    else:
-        step = str(spec.install_hint).replace("install", "Install", 1)
-    return f"{name} is not installed. {step}."
+    # ``omni setup`` installs the other two.
+    install = harness_install.harness_install_display(key)
+    step = install if key == COPILOT_CLI_KEY else _setup()
+    return f"{name} is not installed. Run `{step}` on that machine to install it."
 
 
 def _setup() -> str:
@@ -122,11 +131,11 @@ def program_state(key: str, program: str | None) -> tuple[HarnessAvailability, s
         version = harness_install._harness_cli_version_string(
             spec, program, timeout, raise_on_timeout=True
         )
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as slow:
         # A slow program is not an old one, so this does not ask for an update.
         return HARNESS_CLI_UNRESPONSIVE, (
-            f"{PROGRAMS[key].name} did not report its version within {timeout:.0f} seconds. Run "
-            f"`{os.path.normpath(program)} --version` on that machine to see what holds it up."
+            f"{PROGRAMS[key].name} did not report its version within {slow.timeout:.0f} seconds. "
+            f"Run `{os.path.normpath(program)} --version` on that machine to see what holds it up."
         )
     return HARNESS_VERSION_TOO_LOW, outdated_sentence(key, program, version)
 
@@ -150,20 +159,19 @@ def harness_sentence(harness: str | None) -> str | None:
     ``None`` also stands for a harness outside the common rule. The Claude SDK never gets a
     sentence: without a program of the host it runs the one that comes with it.
     """
-    from omnigent.harness_aliases import canonicalize_harness
+    from omnigent.harness_entries import harness_entry
     from omnigent.onboarding.fork_acp_readiness import acp_start
     from omnigent.onboarding.harness_readiness import native_harness_terminal_supported
 
-    if not harness:
+    entry = harness_entry(harness)
+    if harness is None or entry is None:
         return None
-    if builtin_acp_harness(harness):
+    if entry.kind == "acp":
         return acp_start(harness).reason
-    canonical = canonicalize_harness(harness) or harness
+    if entry == ("copilot", "headless"):
+        return key_state(harness_install.COPILOT_KEY)[1]
     # Without tmux or psmux that comes first, and upstream's hint names it.
-    if canonical == "claude-sdk" or not native_harness_terminal_supported(canonical):
+    no_terminal = entry.kind == "terminal" and not native_harness_terminal_supported(harness)
+    if no_terminal or entry == ("claude", "headless"):
         return None
-    # The table of install keys lacks these spellings of the readiness map.
-    others = {"codex": OPENAI_FAMILY, "native-codex": OPENAI_FAMILY}
-    others["native-claude"] = ANTHROPIC_FAMILY
-    keys = {**others, **harness_install._all_harness_name_to_key()}
-    return key_state(keys.get(canonical, canonical))[1]
+    return key_state(next(k for k, p in PROGRAMS.items() if p.harness == entry.program))[1]
