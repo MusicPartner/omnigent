@@ -46,6 +46,8 @@ def test_a_configured_codex_shim_runs_only_the_exe_installed_beside_it(
 
     shim = tmp_path / "codex.cmd"
     shim.write_text("@echo off\n", encoding="utf-8")
+    # Linux passes over a configured path that is not a program.
+    shim.chmod(0o755)
     native = tmp_path / "node_modules/@openai/codex/vendor/x/codex.exe"
     if vendored:
         native.parent.mkdir(parents=True)
