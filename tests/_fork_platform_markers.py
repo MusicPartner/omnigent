@@ -2129,8 +2129,11 @@ _REAL_HOME_SKILL_DIRS = frozenset(
 
 
 @pytest.fixture(autouse=True)
-def _forget_the_last_servers_picker_agents(monkeypatch: pytest.MonkeyPatch) -> None:
+def _forget_the_last_servers_stores(monkeypatch: pytest.MonkeyPatch) -> None:
     """Start without the stores of a server that an earlier test of this process built."""
+    settings = sys.modules.get("omnigent._fork.central_settings.state")
+    if settings is not None:
+        monkeypatch.setattr(settings, "_server", None)
     picker = sys.modules.get("omnigent.server.fork_picker_agents")
     if picker is not None:
         monkeypatch.setattr(picker, "_context", None)
@@ -6530,12 +6533,37 @@ MARKER_ENTRIES = (
 
 MARKER_ENTRIES = (
     *MARKER_ENTRIES,
-    MarkerEntry(
-        "tests/server/integration/test_session_orchestration.py::"
-        "test_a_persons_own_session_can_start_in_a_mode_that_skips_approval",
-        "skip",
-        "the fork refuses a session that skips permission checks "
-        "(covered by tests/server/test_fork_unattended.py)",
+    *(
+        MarkerEntry(
+            f"tests/server/integration/{test}",
+            "skip",
+            "the fork refuses a session that skips permission checks "
+            "(covered by tests/server/test_fork_unattended.py)",
+        )
+        for test in (
+            "test_session_orchestration.py::"
+            "test_a_persons_own_session_can_start_in_a_mode_that_skips_approval",
+            "test_sessions_endpoints.py::test_create_session_sets_terminal_launch_args",
+            "test_sessions_endpoints.py::"
+            "test_post_external_permission_mode_change_rewrites_standalone_bypass_flag",
+            "test_sessions_endpoints.py::"
+            "test_session_snapshot_reports_its_permission_mode[antigravity]",
+            "test_sessions_endpoints.py::"
+            "test_create_applies_automatic_approval_on_request[codex-bypass]",
+            "test_sessions_endpoints.py::"
+            "test_patch_permission_mode_replaces_standalone_bypass_flag",
+            "test_sessions_fork.py::test_owner_fork_keeps_the_remembered_claude_launch_mode",
+        )
+    ),
+    *(
+        MarkerEntry(
+            "tests/server/integration/test_session_host_launch.py::"
+            f"test_inline_launch_stamps_terminal_view_label_for_custom_native_harness[{harness}]",
+            "skip",
+            "a new native session also carries the fork's review label "
+            "(covered by tests/server/test_fork_unattended.py)",
+        )
+        for harness in ("claude-native", "codex-native")
     ),
 )
 
