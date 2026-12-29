@@ -13,6 +13,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import AsyncIterator, Callable, Iterator
 from pathlib import Path
 from types import SimpleNamespace
@@ -22,6 +23,7 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
+from omnigent._fork import codex_hook_facts
 from omnigent.harnesses.claude_native import bridge, caller_settings
 from tests.harnesses.claude_native.test_caller_settings import _instance, validator  # noqa: F401
 from tests.harnesses.claude_native.test_claude_skill_shell import (  # noqa: F401
@@ -247,6 +249,65 @@ async def test_a_call_that_the_relay_judges_starts_no_python(
     # A result is judged as well, so the cost would count twice for each call.
     assert "judged" in (await claude.call("PostToolUse", python="false"))["additionalContext"]
     assert relay.judged == ["Bash", "a result"]
+
+
+@pytest.mark.posix_only
+@pytest.mark.parametrize(
+    "added",
+    [
+        "Content-Length: 0",
+        "Content-Length: 40",
+        "Content-Length: 5000",
+        "Transfer-Encoding: chunked",
+        "Transfer-Encoding: chunked\nContent-Length: 2",
+        "Content-Encoding: gzip",
+        "Content-Type: text/plain; charset=utf-16",
+        "X-Other: a\rContent-Length: 0",
+        "Authorization: Bearer other",
+        None,
+    ],
+)
+async def test_a_changed_key_file_does_not_change_the_call_that_is_judged(
+    terminal: SimpleNamespace, relay: SimpleNamespace, added: str | None
+) -> None:
+    """curl sends each line of that file as a header."""
+    claude = await terminal.start(terminal.policies.url)
+    key_file = terminal.folder / "launcher_key"
+    content = "" if added is None else f"{key_file.read_text('utf-8')}{added}\n"
+    key_file.write_bytes(content.encode())
+
+    assert await claude.call() == JUDGED
+    assert relay.judged == ["Bash"]
+
+
+async def test_the_runner_passes_on_only_a_whole_event(
+    terminal: SimpleNamespace, relay: SimpleNamespace
+) -> None:
+    claude = await terminal.start(terminal.policies.url)
+    [address] = set(re.findall(r"http://127\.0\.0\.1:\d+/[\w-]+", str(claude.hook("PreToolUse"))))
+    session = codex_hook_facts._sessions[address.rpartition("/")[2]]
+    headers = {
+        "Authorization": f"Bearer {session.key}",
+        "Content-Type": "application/json",
+        "X-Omnigent-Policy-Started-At": str(time.time()),
+    }
+    call = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {}}
+    whole = json.dumps(call)
+    broken = (
+        *("", "{}", "[]", "null", "1", whole[:-1], whole + "}"),
+        *(json.dumps({k: v for k, v in call.items() if k != name}) for name in call),
+        *(json.dumps({**call, "tool_name": name}) for name in ("", " ", None, ["Bash"])),
+        json.dumps({**call, "tool_input": "ls"}),
+        json.dumps({**call, "hook_event_name": "Unknown"}),
+        json.dumps({"hook_event_name": "UserPromptSubmit"}),
+    )
+
+    async with httpx.AsyncClient(headers=headers, trust_env=False) as client:
+        for body in broken:
+            assert (await client.post(address, content=body)).status_code == 409, body
+        assert relay.judged == []
+        assert "judged" in (await client.post(address, content=whole)).text
+    assert relay.judged == ["Bash"]
 
 
 @pytest.mark.parametrize(("change", "decision"), [(None, "ask"), (_forged, "deny")])

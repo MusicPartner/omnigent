@@ -18,10 +18,12 @@ that starts ends the terminals of the one before it.
 
 This covers the bridge folder and nothing else. The shell can still write a ``PreToolUse`` hook
 with ``updatedInput`` into the project's or the person's Claude settings: Claude Code loads it in
-the running session, and it changes a call after the policy allowed it. The shell can see the
-address, as other users of a Linux or macOS machine can, and with it the session and the server,
-but no key. It can end a hook with exit code 0, change the model that the policy is told, change
-program files, or start another Claude Code.
+the running session, and it changes a call after the policy allowed it. Where bash runs the hook
+on Linux or macOS, ``BASH_ENV`` in the ``env`` of those settings can end it as allowed. The shell
+can see the address, as other users of a Linux or macOS machine can, and with it the session and
+the server, but no key. It can end a hook with exit code 0, change the model that the policy is
+told, change program files, or start another Claude Code. Once the runner has ended, and until
+the host ends the terminal, another user of a Linux or macOS machine can take its port and answer.
 """
 
 from __future__ import annotations
@@ -54,6 +56,8 @@ _HOOKS = ("evaluate-policy", "permission-request", "elicitation")
 _STARTED = "X-Omnigent-Policy-Started-At"
 # The header that curl shows. Other users can read the address in the process list, not this file.
 _KEY_FILE = "launcher_key"
+_JSON = "application/json"
+_TOOL_EVENTS = ("PreToolUse", "PostToolUse", "PostToolUseFailure")
 
 
 @dataclass
@@ -81,12 +85,48 @@ class ClaudeTerminal(codex_hook_facts._Session):
         known = hmac.compare_digest(shown, f"Bearer {self.key}".encode())
         if not known or not info or info["session_id"] != self.trace.session_id:
             return 409, b""
-        event = body.read(int(headers["Content-Length"]))
+        event = _whole_event(headers, body)
+        if event is None:
+            return 409, b""
         sent = {"Authorization": f"Bearer {info['token']}", _STARTED: headers[_STARTED]}
         with contextlib.closing(http.client.HTTPConnection(urlsplit(info["url"]).netloc)) as relay:
             relay.request("POST", "/hook/claude/evaluate-policy", event, sent)
             answer = relay.getresponse()
             return answer.status, answer.read()
+
+
+def _whole_event(headers: Message, body: BufferedIOBase) -> bytes | None:
+    """Return the posted event, or ``None`` unless it is one that a policy can judge.
+
+    The agent's shell can add headers to the key's file, and so cut the event or change how it
+    is read. The relay has no objection to an event that it does not know.
+    """
+    length = headers.get("Content-Length", "")
+    if (
+        not (length.isascii() and length.isdigit())
+        or headers.get_all("Content-Type") != [_JSON]
+        or "Transfer-Encoding" in headers
+        or "Content-Encoding" in headers
+    ):
+        return None
+    event = body.read(int(length))
+    try:
+        payload = json.loads(event)
+    except (ValueError, RecursionError):
+        return None
+    if len(event) != int(length) or not isinstance(payload, dict):
+        return None
+    if payload.get("hook_event_name") == "UserPromptSubmit":
+        whole = isinstance(payload.get("prompt"), str)
+    else:
+        tool = payload.get("tool_name")
+        whole = (
+            payload.get("hook_event_name") in _TOOL_EVENTS
+            and isinstance(tool, str)
+            and tool.strip() != ""
+            and isinstance(payload.get("tool_input"), dict)
+        )
+    return event if whole else None
 
 
 def ask_the_launcher(bridge_dir: Path, instance: TerminalInstance) -> None:
@@ -139,6 +179,7 @@ def _command(name: str, bridge_dir: Path, address: str) -> dict[str, Any]:
     # counts, so the key's file cannot name another time.
     curl = (
         f"curl -q -sf --noproxy '*' --connect-timeout 2 --max-time {seconds} -H 'Expect:' "
+        f"-H 'Content-Type: {_JSON}' "
         f'-H "{_STARTED}: $started" -H @{shlex.quote(str(bridge_dir / _KEY_FILE))} '
         f"--data-binary @- {address}"
     )

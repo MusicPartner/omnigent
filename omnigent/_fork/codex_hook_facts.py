@@ -134,6 +134,9 @@ class _Session:
 
 
 class _Answer(BaseHTTPRequestHandler):
+    # For a request that announces more than it sends; not for the answer of a judge.
+    timeout = 10
+
     def do_GET(self) -> None:
         secret, _, call = self.path.strip("/").partition("/")
         session = _sessions.get(secret)
