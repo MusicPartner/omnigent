@@ -3,7 +3,7 @@ import { apiErrorFromResponse } from "@/lib/sessionsApi";
 import type { HostMcpServer } from "@/hooks/useHarnessInventory";
 
 export interface McpServerEnabledRequest {
-  harness: "claude" | "codex";
+  harness: "claude" | "codex" | "copilot";
   server: string;
   plugin?: string;
   source_id?: string;

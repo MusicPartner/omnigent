@@ -71,7 +71,7 @@ class McpServersResponse(BaseModel):
 
 
 class McpServerEnabledRequest(BaseModel):
-    harness: Literal["claude", "codex"]
+    harness: Literal["claude", "codex", "copilot"]
     server: str = Field(min_length=1, max_length=1024)
     plugin: str | None = Field(default=None, max_length=1024)
     source_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")

@@ -5649,7 +5649,8 @@
           "harness": {
             "enum": [
               "claude",
-              "codex"
+              "codex",
+              "copilot"
             ],
             "title": "Harness",
             "type": "string"
@@ -5910,7 +5911,8 @@
             "enum": [
               "claude",
               "codex",
-              "cursor"
+              "cursor",
+              "copilot"
             ],
             "title": "Harness",
             "type": "string"

@@ -246,6 +246,7 @@ export const SKILL_PAGE_FAMILIES = [
   "claude",
   "codex",
   "cursor",
+  "copilot",
 ] as const satisfies readonly InventoryHarness[];
 
 function hasSkillPage(family: InventoryHarness): boolean {
@@ -257,6 +258,8 @@ export const SKILL_PAGE_HARNESSES = [
   "claude-native",
   "codex-native",
   "cursor-native",
+  "acp:copilot-cli",
+  "copilot-native",
 ] as const satisfies readonly NativeHarnessId[];
 
 export type SkillPageHarnessId = (typeof SKILL_PAGE_HARNESSES)[number];
@@ -438,8 +441,8 @@ const MCP_SERVER_REGIONS = {
 } as const;
 
 /**
- * Each inventory harness's MCP list on its page. Claude Code's and Codex's turn each server on
- * or off for Omnigent sessions; the other harnesses' only list them.
+ * Each inventory harness's MCP list on its page. Claude Code's, Codex's and Copilot's turn each
+ * server on or off for Omnigent sessions; the other harnesses' only list them.
  */
 export const MCP_SERVER_LIST_ENTRIES = settingsEntryFamily({
   key: "mcp-server-lists",
@@ -461,7 +464,7 @@ export const MCP_SERVER_LIST_ENTRIES = settingsEntryFamily({
         choice: INVENTORY_KIND_LABELS.mcps,
       },
     };
-    if (harness === "claude-native" || harness === "codex-native") {
+    if (harness === "claude-native" || harness === "codex-native" || family === "copilot") {
       return {
         ...list,
         description: `Turn each MCP server on or off for Omnigent sessions in ${name}.`,

@@ -92,9 +92,8 @@ describe("Copilot harness entries", () => {
       },
       mcp: { id: `mcp-servers-${key}`, label: `MCP servers for ${name}` },
     });
-    expect(page?.skill).toBeUndefined();
-    // Copilot's MCP rows are read-only.
-    expect(Object.keys(page?.mcp.parts ?? {})).not.toContain("enabled");
+    expect(page?.skill?.id).toBe(`harness-${key}-skill`);
+    expect(Object.keys(page?.mcp.parts ?? {})).toContain("enabled");
   });
 
   it("has no inventory for a harness the families don't cover", () => {
