@@ -23,9 +23,6 @@ from omnigent._fork.claude_native_turn_end import (
     transcript_turn_state,
     wrap_paste_and_submit,
 )
-from omnigent.harnesses.claude_native.program_status import ClaudeProgramStatusPoller
-from omnigent.harnesses.claude_native.status_file import SessionStatusPoller
-from omnigent.terminals.program_status import ProgramStatusReader
 
 
 def _assistant(*blocks: dict[str, object], stop_reason: str | None = None) -> dict[str, object]:
@@ -428,61 +425,3 @@ def test_the_bridge_delivers_through_the_turn_mark() -> None:
     delivery = bridge._paste_and_submit
     assert Path(delivery.__code__.co_filename).name == "claude_native_turn_end.py"
     assert hasattr(delivery, patches._ORIGINAL_ATTR)
-
-
-def test_a_turn_that_left_a_shell_running_reads_idle(tmp_path: Path) -> None:
-    """Claude keeps reporting working for the shell; its status file says no turn runs."""
-    report_path = tmp_path / "program-status.json"
-    (tmp_path / "sessions").mkdir()
-    status_path = tmp_path / "sessions" / "4242.json"
-    published: list[str] = []
-    background: list[bool] = []
-    agent_after_turn = [False]
-    writes = [0]
-
-    def on_status(status: str, _reason: str | None) -> None:
-        published.append(status)
-
-    def write(file: str, state: str, **more: str) -> None:
-        status_path.write_text(
-            json.dumps({"pid": 4242, "sessionId": "s", "kind": "interactive", "status": file})
-        )
-        # Each write must stay visible on a filesystem with coarse modification times.
-        writes[0] += 1
-        os.utime(status_path, (writes[0], writes[0]))
-        report = {"state": state, "app": "claude-code", **more}
-        report_path.write_text(json.dumps({"relay_pid": os.getpid(), "status": report}))
-
-    poller = ClaudeProgramStatusPoller(
-        ProgramStatusReader(report_path),
-        SessionStatusPoller(
-            on_status=on_status,
-            pane_pid_getter=lambda: 4242,
-            session_id_getter=lambda: "s",
-            config_dir=tmp_path,
-            on_background=background.append,
-        ),
-        on_status,
-        background_agents_after_turn=lambda: agent_after_turn[0],
-    )
-
-    def step(file: str, state: str, **more: str) -> str:
-        write(file, state, **more)
-        # The second tick sees the file that the first one read.
-        poller.tick()
-        poller.tick()
-        return published[-1]
-
-    assert step("busy", "working") == "running"
-    assert step("shell", "working", message="1 shell still running") == "idle"
-    assert background == [True]
-    assert poller.reports_idle is True
-    # A new turn: the report turns working before the file reads busy.
-    before = len(published)
-    step("shell", "working")
-    assert len(published) == before
-    assert step("busy", "working") == "running"
-    # A permission question is never read as done.
-    assert step("shell", "blocked", kind="permission") == "running"
-    agent_after_turn[0] = True
-    assert step("shell", "working") == "waiting"

@@ -8309,6 +8309,15 @@ def _accept_the_claude_code_of_upstream(
     monkeypatch.setattr(claude_skill_shell, "_FIRST_VERSION", minimum)
 
 
+def _publish_claude_idle_without_the_hold(
+    _module: types.ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its transcript marks no reply as ended and never shows the prompts it announces."""
+    from omnigent._fork.claude_native_turn_end import ClaudeIdleHold
+
+    monkeypatch.setattr(ClaudeIdleHold, "holds", lambda *_args: False)
+
+
 # Upstream tests that pin what the fork changes on purpose on every platform: a file or one of
 # its tests, with the change it is told about and a text that the change relies on.
 _TOLD_ABOUT_THE_FORK: dict[
@@ -8334,6 +8343,11 @@ _TOLD_ABOUT_THE_FORK: dict[
     "test_missing_harness_cli_survives_deleted_daemon_cwd": (
         _accept_the_claude_code_of_upstream,
         'print("2.1.268 (Claude Code)")',
+    ),
+    "tests/runner/test_resource_registry.py::"
+    "test_stop_leaving_only_a_background_shell_settles_a_working_report": (
+        _publish_claude_idle_without_the_hold,
+        '\'{"type": "assistant", "message": {"content": []}}\\n\'',
     ),
 }
 

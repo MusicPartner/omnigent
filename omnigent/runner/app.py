@@ -2978,7 +2978,9 @@ def create_runner_app(
         :param diagnosis: The exit's :func:`classify_terminal_failure` result.
         """
         message = _format_required_terminal_exit_output(event, diagnosis)
-        error: dict[str, Any] = {"code": "required_terminal_exited", "message": message}
+        # A diagnosis with its own code (e.g. the host process limit) names the cause.
+        code = (diagnosis.error_code if diagnosis else None) or "required_terminal_exited"
+        error: dict[str, Any] = {"code": code, "message": message}
         if diagnosis is not None:
             error["title"] = diagnosis.title
             error["cause"] = diagnosis.cause
@@ -10321,6 +10323,7 @@ def create_runner_app(
                 return await _handle_claude_native_permission_mode_change(
                     conversation_id,
                     mode,
+                    body.get("extended_tui_timeout") is True,
                 )
             return Response(status_code=204)
 

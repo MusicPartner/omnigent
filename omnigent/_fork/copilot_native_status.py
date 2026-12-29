@@ -267,7 +267,7 @@ register(
         "omnigent.runner.resource_registry",
         "SessionResourceRegistry._claim_status_edge",
         _follow_the_log,
-        "c9bec6d93c5534b2",
+        "63b4ae3e5a681402",
         "a change on Copilot's screen neither clears a turn's error nor ends a turn",
     )
 )

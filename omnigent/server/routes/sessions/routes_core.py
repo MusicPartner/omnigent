@@ -265,6 +265,7 @@ from omnigent.server.routes._sessions.helpers import (
     _RunnerForwardResult,
     _same_provider_family,
     _scope_muted_label_seed,
+    _session_change_runner_resolvable,
     _session_status_cache,
     _session_status_from_cache,
     _set_read_state,
@@ -4121,14 +4122,9 @@ def register_core_routes(
             item.family = family_info.get(item.id)
             if item.family and item.family.pinned and item.family.representative_id == item.id:
                 item.labels[PINNED_LABEL_KEY] = item.family.pinned_at or "1"
-        # Apart from the bounded orphan-suspect probe above, the list does not
-        # compute per-item liveness
-        # (runner_online / host_online). No list consumer reads it: the
-        # sidebar no longer surfaces connection state, and the only live
-        # consumer — the open-session view — sources liveness from the
-        # single-session snapshot, the WS stream, and the /health poll, not
-        # from list rows. Skipping it here removes the session-connectivity
-        # and hosts-table queries from every GET /v1/sessions.
+        # Skip per-item liveness (runner_online / host_online) to keep connectivity
+        # and host queries off GET /v1/sessions; web clients get liveness from WS
+        # /v1/sessions/updates (preserved across HTTP refreshes) and /health.
         if agent_scope_enabled(request):
             # An agent lists only its own project's sessions, ones it started, and unfiled ones.
             listed = [conv for batch in reads.batches for conv in batch.conversations]
@@ -6233,21 +6229,34 @@ def register_core_routes(
                 _runner_result,
             )
         if requested_permission_mode is not None and live_forward:
-            _mode_result = await _forward_session_change_to_runner(
-                session_id,
-                runner_router,
-                {
+            if await _session_change_runner_resolvable(session_id, runner_router):
+                mode_event: dict[str, object] = {
                     "type": "permission_mode_change",
                     "permission_mode": requested_permission_mode,
-                },
-            )
-            # Raises unless the runner confirms the switch, so the label can
-            # never claim a mode Claude isn't in. Stores the mode it reached.
-            _confirmed_permission_mode = _require_permission_mode_forward(
-                session_id,
-                requested_permission_mode,
-                _mode_result,
-            )
+                }
+                mode_forward_options: dict[str, float] = {}
+                if (
+                    updated.labels.get(_CLAUDE_NATIVE_WRAPPER_LABEL_KEY)
+                    == _CLAUDE_NATIVE_WRAPPER_LABEL_VALUE
+                ):
+                    # Claude's paste hint can hide the mode for longer than the
+                    # default forward timeout. Tell the runner it has time to wait.
+                    mode_event["extended_tui_timeout"] = True
+                    mode_forward_options["timeout_s"] = _TUI_INJECT_FORWARD_TIMEOUT_S
+                _mode_result = await _forward_session_change_to_runner(
+                    session_id, runner_router, mode_event, **mode_forward_options
+                )
+                # Raises unless the runner confirms the switch, so the label can
+                # never claim a mode Claude isn't in. Stores the mode it reached.
+                _confirmed_permission_mode = _require_permission_mode_forward(
+                    session_id,
+                    requested_permission_mode,
+                    _mode_result,
+                )
+            else:
+                # No runner bound yet (sandbox still starting): no pane is
+                # running, and the spawn reads the mode pinned into launch args below.
+                _confirmed_permission_mode = requested_permission_mode
             labels_to_set[_CLAUDE_NATIVE_PERMISSION_MODE_LABEL_KEY] = _confirmed_permission_mode
             labels_to_set[_CLAUDE_NATIVE_PERMISSION_MODE_REVISION_LABEL_KEY] = secrets.token_hex(
                 16

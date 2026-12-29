@@ -327,6 +327,33 @@ async def test_a_new_turn_after_claude_reported_its_end_shows_running_at_once(
     assert registry.session_turn_is_active(_SESSION)
 
 
+async def test_the_shell_of_the_turn_before_does_not_end_a_new_message(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The status file still says shell when the message arrives and its prompt is written."""
+    claude, registry, osc = await _working_claude_with_osc(tmp_path, monkeypatch)
+    claude.stop(registry)
+    claude.report("shell")
+    await claude.tick()
+    await claude.tick()
+
+    registry.note_session_turn_started(_SESSION)
+    osc("working", message="next")
+    await claude.tick()
+    claude.record(_PROMPT)
+    await asyncio.sleep(0.6)  # custom-lint: disable=sleep-then-assert -- a held idle is read again
+    assert registry.session_turn_is_active(_SESSION)
+
+    claude.report("busy")
+    await claude.tick()
+    claude.record(_FINAL)
+    claude.report("shell")
+    await claude.tick()
+    registry.note_external_session_status(_SESSION, "idle")
+    await claude.tick()
+    assert not registry.session_turn_is_active(_SESSION)
+
+
 def _tool_still_runs(claude: _WorkingClaude, registry: SessionResourceRegistry) -> None:
     claude.record(_TOOL_RESULT)
 

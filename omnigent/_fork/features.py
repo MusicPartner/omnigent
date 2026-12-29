@@ -472,7 +472,6 @@ FEATURES: tuple[ForkFeature, ...] = (
             "omnigent/_fork/session_delete_runner_stop.py",
             "omnigent/harnesses/claude_native/panel_diagnostics.py",
             "omnigent/harnesses/claude_native/unverified_submit.py",
-            "omnigent/native/_native_resume_backup.py",
             "omnigent/runner/fork_*.py",
             "omnigent/server/fork_archived_runner_stop.py",
             "omnigent/server/fork_environment_instructions.py",
