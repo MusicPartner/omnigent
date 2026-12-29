@@ -29,6 +29,23 @@ def test_a_removed_flag_is_ignored_with_a_warning(
     assert all(f"{prefix}{name} has been retired" in caplog.text for name in RETIRED_FLAGS)
 
 
+@pytest.mark.parametrize(("prefix", "on"), [("", True), ("-", False)])
+def test_a_server_starts_with_the_whole_line_of_an_earlier_release(prefix: str, on: bool) -> None:
+    names = (
+        "connection_attribution_headers",
+        "credentials_fail_closed",
+        "request_secret",
+        "unattended_sessions",
+        "project_connections",
+        "acp_policy_all_tools",
+        "azure_devops_server",
+        "outbound_privacy",
+        "runner_pool",
+    )
+    flags = resolve_feature_flags({FEATURES_ENV_VAR: ",".join(prefix + name for name in names)})
+    assert flags.enabled(Feature.OUTBOUND_PRIVACY) is flags.enabled(Feature.RUNNER_POOL) is on
+
+
 def test_a_misspelled_flag_still_stops_the_start() -> None:
     with pytest.raises(ValueError, match="no_such_flag"):
         resolve_feature_flags({FEATURES_ENV_VAR: "no_such_flag"})

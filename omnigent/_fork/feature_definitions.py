@@ -33,7 +33,7 @@ def fork_feature_definitions() -> tuple[FeatureDefinition, ...]:
             ),
             owner="server",
             review_by_release="0.28.0",
-            # The web reads it from app.py's fork flag list; upstream pins the frontend dict.
+            # The web reads it from ForkServer; upstream pins the frontend dict.
             frontend_visible=False,
         ),
     )
