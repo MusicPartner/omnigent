@@ -37,11 +37,17 @@ function diskReport(level: HostDiskStatus["level"]): HostDiskStatus {
         total_bytes: 100 * 1024 ** 3,
         level,
       },
+      {
+        path: "/data",
+        free_bytes: (level === "critical" ? 5 : 30) * 1024 ** 3,
+        total_bytes: 100 * 1024 ** 3,
+        level: level === "critical" ? "low" : "normal",
+      },
     ],
   };
 }
 
-function mountWarnings(listWarns = false) {
+function mountWarnings(listWarns = false, path = "/settings/harnesses") {
   const state = {
     critical: true,
     listedHost: { ...host, disk_status: listWarns ? diskReport("critical") : null } as Host,
@@ -85,7 +91,7 @@ function mountWarnings(listWarns = false) {
     <QueryClientProvider client={client}>
       <CapabilitiesProvider info={FALLBACK_SERVER_INFO}>
         <TooltipProvider>
-          <MemoryRouter initialEntries={["/settings/harnesses"]}>
+          <MemoryRouter initialEntries={[path]}>
             <section aria-label="Host badge">
               <HostBadge sessionId="disk-session" appearance="header" />
             </section>
@@ -112,11 +118,22 @@ it("reads host-routed detail for the badge and selected Machine warning", async 
   await waitFor(() => expect(settings.getByText("Disk almost full")).toBeInTheDocument());
   const badge = openBadgeMenu();
   expect(badge.getByText("Disk almost full")).toBeInTheDocument();
-  expect(settings.getByText(/1.0 GiB free of/)).toBeInTheDocument();
+  expect(settings.getByText("1.0 GiB free of 100 GiB on /work")).toBeInTheDocument();
   state.critical = false;
   await act(() => client.invalidateQueries({ queryKey: ["hosts"] }));
   await waitFor(() => expect(badge.queryByText(/Disk almost full/)).toBeNull());
   expect(settings.queryByText("Disk almost full")).toBeNull();
+  client.clear();
+});
+
+it("shows one notice outside the Machine box, with a line for each full volume", async () => {
+  const { client } = mountWarnings(false, "/settings/harnesses/claude-native");
+  const settings = within(screen.getByRole("region", { name: "Machine settings" }));
+  const notice = await settings.findByRole("status");
+  expect(notice).toHaveTextContent(
+    "Disk almost full1.0 GiB free of 100 GiB on /work5.0 GiB free of 100 GiB on /data",
+  );
+  expect(settings.getByText("Example machine")).not.toContainElement(notice);
   client.clear();
 });
 

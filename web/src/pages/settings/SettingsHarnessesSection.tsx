@@ -12,6 +12,7 @@ import {
   TriangleAlertIcon,
 } from "lucide-react";
 import { Link, useNavigate, useSearchParams } from "@/lib/routing";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -285,7 +286,7 @@ export const SettingsHarnessesSection = () => {
             </div>
             <HarnessVersionWarning versions={harnessVersions} />
           </SettingsItem>
-          {selectedHost && hostDiskWarning(selectedHost) && <MachineField host={selectedHost} />}
+          {selectedHost && <DiskNotice host={selectedHost} />}
           {!selectedHost && <NoHostNotice loading={hostsLoading} />}
           {filtered.length === 0 && (
             <p className="text-ui text-muted-foreground">
@@ -832,6 +833,7 @@ function HarnessDetail({
         </div>
       </div>
       {host && (canSetup || hostDiskWarning(host)) && <MachineField host={host} />}
+      {host && <DiskNotice host={host} />}
     </>
   );
   const credentialCard = (
@@ -974,31 +976,42 @@ function isCredentialProblem(reason: string | null): boolean {
 }
 
 function MachineField({ host }: { host: Host }) {
-  const warning = hostDiskWarning(host);
   return (
     <div className="mt-6 grid max-w-xl grid-cols-[8rem_1fr] items-center gap-3">
       <span className="text-ui text-muted-foreground">Machine</span>
       <div className="rounded-lg border border-border bg-muted/30 px-3 py-2 text-ui">
         {host.name}
-        {warning && (
-          <div role="status" className="mt-2 text-amber-600 dark:text-amber-500">
-            <p className="flex items-center gap-1.5 font-medium">
-              <TriangleAlertIcon className="size-4" aria-hidden />
-              {warning}
-            </p>
-            {host.disk_status?.volumes
-              .filter((v) => v.level !== "normal")
-              .map((v) => (
-                <p key={v.path} className="mt-1 text-xs">
-                  {v.path}: {(v.free_bytes / 1024 ** 3).toFixed(1)} GiB free of{" "}
-                  {(v.total_bytes / 1024 ** 3).toFixed(0)} GiB.
-                </p>
-              ))}
-            <p className="mt-1 text-xs">Free space to keep git writes and sessions working.</p>
-          </div>
-        )}
       </div>
     </div>
+  );
+}
+
+function DiskNotice({ host }: { host: Host }) {
+  const title = hostDiskWarning(host);
+  if (!title) return null;
+  return (
+    <Alert
+      role="status"
+      className={cn(
+        "my-6",
+        host.disk_status?.level === "critical"
+          ? "border-destructive/50 bg-destructive/5 text-destructive"
+          : "border-amber-500/30 bg-amber-500/10 *:[svg]:text-amber-600 dark:*:[svg]:text-amber-500",
+      )}
+    >
+      <TriangleAlertIcon aria-hidden />
+      <AlertTitle>{title}</AlertTitle>
+      <AlertDescription className="text-foreground/80">
+        {host.disk_status?.volumes
+          .filter((v) => v.level !== "normal")
+          .map((v) => (
+            <div key={v.path}>
+              {(v.free_bytes / 1024 ** 3).toFixed(1)} GiB free of{" "}
+              {(v.total_bytes / 1024 ** 3).toFixed(0)} GiB on {v.path}
+            </div>
+          ))}
+      </AlertDescription>
+    </Alert>
   );
 }
 
