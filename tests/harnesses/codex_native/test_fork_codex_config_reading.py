@@ -85,6 +85,37 @@ async def test_a_terminal_starts_with_a_marked_configuration(
     assert {file: file.read_bytes() for file in person.iterdir()} == before
 
 
+def test_the_private_configuration_keeps_letters_at_every_start(
+    person: Path, tmp_path: Path
+) -> None:
+    """Meant for a run without UTF-8 mode, as the Windows lane of CI has."""
+    (person / "config.toml").write_text(
+        'model_reasoning_effort = "hög"\ndeveloper_instructions = "Håll dig kort."\n',
+        encoding="utf-8",
+    )
+    (person / "work.config.toml").write_text('model = "model-å"\n', encoding="utf-8")
+    private = tmp_path / "private"
+    source = codex_executor._codex_home_config_source_from_env()
+    codex_executor._populate_codex_home_config(private, source)
+
+    for profile in ("work", "work", None):
+        composed = app_server._materialize_codex_profile_for_start(
+            private,
+            source,
+            profile,
+            codex_version=(0, 180, 0),
+            agent_instructions="Svara på svenska.",
+        )
+        app_server._sync_codex_developer_instructions(
+            private, "Svara på svenska.", use_current_base=composed
+        )
+
+        assert bridge.read_codex_home_config_model(private) == (profile and "model-å")
+        assert bridge.read_codex_home_config_effort(private) == "hög"
+        told = bridge.read_codex_config_developer_instructions_state_from_home(private)
+        assert told.value == "Håll dig kort.\n\nSvara på svenska."
+
+
 def test_a_marked_copy_of_an_earlier_start_is_read_again(person: Path, tmp_path: Path) -> None:
     private = tmp_path / "private"
     private.mkdir()
