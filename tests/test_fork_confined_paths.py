@@ -344,15 +344,16 @@ def test_a_share_root_keeps_its_separator(monkeypatch: pytest.MonkeyPatch) -> No
     assert sandbox.contained_realpath("\\\\server\\share2\\", prefix) is None
 
 
-def test_a_link_to_the_drive_root_leads_to_the_root(workspace: Path, drive: Path) -> None:
-    import _winapi
+def test_a_link_to_the_drive_root_leads_to_the_root(
+    workspace: Path, drive: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No real link: whatever cleans up tmp_path later must never find one to a drive."""
+    link, grant = str(workspace / "root"), _tree(workspace.resolve())
+    monkeypatch.setattr(sandbox.os.path, "realpath", {link: str(drive)}.__getitem__)
 
-    link = workspace / "root"
-    _winapi.CreateJunction(str(drive), str(link))
-
-    assert str(resolve_browse_target(str(link), [], unconfined=True)) == str(drive)
+    assert str(resolve_browse_target(link, [], unconfined=True)) == str(drive)
     with pytest.raises(PathUnreachable):
-        resolve_browse_target(str(link), [_tree(workspace.resolve())], unconfined=False)
+        resolve_browse_target(link, [grant], unconfined=False)
 
 
 def test_a_workspace_that_is_a_drive_is_not_left(
@@ -385,6 +386,7 @@ def test_a_workspace_that_is_a_drive_is_not_left(
             served.append((path, drive_runner._resolve(path)))
         except (InvalidPath, PathUnreachable):
             continue
+    os.rmdir(workspace / "other")  # the link itself, so none to another drive stays behind
 
     assert served == []
     assert drive_runner._resolve("") == drive
@@ -404,6 +406,20 @@ def test_a_change_may_target_a_file_below_a_drive_root_but_not_the_root(
             drive_runner._write_route(root)
     assert drive_runner._write_route(f"{drive}file.txt") == (f"{drive}file.txt", None)
     assert drive_runner._write_route("file.txt") == ("file.txt", None)
+
+
+@pytest.mark.parametrize("name", ["...", " ", ". .", "::$INDEX_ALLOCATION"])
+def test_a_drive_root_under_another_name_is_no_target_for_a_change(
+    drive: Path, drive_runner: CallerProcessFilesystem, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """Windows resolves these to the root; a drive or share that does not answer cannot."""
+    with pytest.raises(InvalidPath, match="root of a drive"):
+        drive_runner._write_route(f"{drive}{name}")
+
+    monkeypatch.setattr(sandbox.os.path, "realpath", os.path.normpath)
+    with pytest.raises(InvalidPath, match="root of a drive"):
+        drive_runner._write_route(f"{drive}{name}")
+    assert drive_runner._write_route(f"{drive}.env") == (f"{drive}.env", None)
 
 
 def test_a_recursive_change_to_a_drive_workspace_looks_for_harness_files(

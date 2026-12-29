@@ -100,7 +100,8 @@ def wrap_write_route(
     def _write_route(self: Any, path: str) -> tuple[str, Path | None]:
         target, direct = original(self, path)
         drive, root, tail = ntpath.splitroot(target)
-        if drive and root and not tail:
+        # "...", " " and "::$INDEX_ALLOCATION" are other names for the root itself.
+        if drive and root and not tail.split(":")[0].strip(". "):
             raise InvalidPath("Cannot change or delete the root of a drive or share")
         return target, direct
 
