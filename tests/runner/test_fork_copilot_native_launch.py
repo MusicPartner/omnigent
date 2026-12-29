@@ -277,6 +277,20 @@ async def test_every_launch_starts_in_the_mode_the_server_has_now(
     assert "--mode" not in spec.args and hooks_of(folder).modes is None
 
 
+async def test_a_denial_of_copilots_own_is_refused_only_with_manual_approval(
+    start: Callable[..., Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Copilot keeps to it as long as no card of ours can answer for it."""
+    stub_copilot_version(monkeypatch).return_value = "1.0.129"
+    denial = ["--deny-tool", "shell"]
+    for permission in ("assisted", "allow-all"):
+        spec = await start(labels=_chosen(permission, "agent"), launch_args=denial)
+        assert spec.args[:2] == denial
+    # The last start is that of a session whose loose mode was switched off meanwhile.
+    with pytest.raises(OmnigentError, match="--deny-tool does not hold with manual approval"):
+        await start(labels=_chosen("manual", "agent"), launch_args=denial)
+
+
 async def test_a_mode_the_installed_copilot_does_not_know_is_refused(
     start: Callable[..., Any],
 ) -> None:

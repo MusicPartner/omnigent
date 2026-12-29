@@ -45,15 +45,16 @@ JUDGED = {"permissionDecision": "deny", "permissionDecisionReason": "judged"}
 
 
 @contextlib.contextmanager
-def _policies(answer: dict[str, object]) -> Iterator[SimpleNamespace]:
-    """A server that answers every evaluation alike and notes its path and tool."""
-    asked: list[tuple[str, str]] = []
+def _policies(answer: dict[str, object] | None) -> Iterator[SimpleNamespace]:
+    """A server that answers every question alike, or not, and notes its path and tool."""
+    asked: list[tuple[str, str | None]] = []
 
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self) -> None:
-            event = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["event"]
-            asked.append((self.path, (event.get("request_data") or event["data"])["name"]))
-            body = json.dumps(answer).encode()
+            request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            event = request.get("event", {"data": {"name": request.get("tool_name")}})
+            asked.append((self.path, (event.get("request_data") or event["data"]).get("name")))
+            body = json.dumps(answer).encode() if answer else b""
             self.send_response(200)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()

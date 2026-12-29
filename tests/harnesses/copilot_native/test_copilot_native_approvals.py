@@ -878,6 +878,27 @@ def test_a_call_is_left_to_copilot_only_in_a_mode_no_looser_than_the_chosen_one(
     assert copilot._leftovers.expect.called is (left and recorded == "assisted")
 
 
+@pytest.mark.parametrize("typed", [None, "manual"])
+def test_no_yes_of_ours_beats_a_denial_that_copilot_was_started_with(
+    server: _Server,
+    relay: Any,
+    plugin: dict[str, dict[str, Any]],
+    record: Callable[..., None],
+    tmp_path: Path,
+    typed: str | None,
+) -> None:
+    """Copilot asks here also about a call that --deny-tool forbids, and takes any answer."""
+    hooks_of(relay._bridge_dir).launched(tmp_path, Modes("assisted"), denies_tools=True)
+    record(permission=typed or "assisted")
+    server.answers["policies/evaluate"] = (200, _policy("ALLOW", approved=True))
+    server.answers["permission-request"] = (200, _card(behavior="allow"))
+    assert _hook(plugin, "preToolUse", _CALL) == {}
+    answer = _hook(plugin, "permissionRequest", _QUESTION)
+    # With manual approval the person's card would decide, so there is none.
+    assert answer == ({} if typed is None else {"behavior": "deny", "message": hooks._NO_CARD})
+    assert server.routes() == ["policies/evaluate"]
+
+
 _READ = {**_CALL, "toolName": "view", "toolArgs": {"path": "/elsewhere/a.txt"}}
 # As Copilot sends them: the hook before a sub-agent's call names no session but the agent.
 _OF_AGENT = {"sessionId": "agent-1", "agentId": "agent-1", "parentAgentId": "copilot-1"}
