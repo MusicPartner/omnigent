@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
@@ -146,10 +149,31 @@ async def test_a_broken_configuration_names_the_file_and_never_its_content(
 
     for message in said:
         assert message.startswith("Codex was not started, because it cannot read")
-        assert str(person / "config.toml") in message
+        assert str(Path("~/.codex/config.toml")) in message
+        assert str(person.parent) not in message  # it holds the account's name
         assert where in message
         assert _SECRET not in message
         assert "runner log" not in message
+
+
+def test_a_minimal_copy_keeps_letters_without_utf8_mode(person: Path, tmp_path: Path) -> None:
+    content = 'model_provider = "malmö"\n[model_providers."malmö"]\nname = "Malmö"\n'
+    (person / "config.toml").write_text(content, encoding="utf-8")
+    copy_it = (
+        "import sys; from pathlib import Path; from omnigent.inner import codex_executor; "
+        "codex_executor._populate_codex_home_config("
+        "Path(sys.argv[1]), Path(sys.argv[2]), minimal_config=True)"
+    )
+    private = tmp_path / "private"
+
+    subprocess.run(
+        [sys.executable, "-X", "utf8=0", "-c", copy_it, str(private), str(person)],
+        check=True,
+        env={**os.environ, "PYTHONUTF8": "0"},
+    )
+
+    copied = tomllib.loads((private / "config.toml").read_bytes().decode())
+    assert copied["model_providers"] == {"malmö": {"name": "Malmö"}}
 
 
 def test_a_start_without_the_persons_configuration_does_not_read_it(

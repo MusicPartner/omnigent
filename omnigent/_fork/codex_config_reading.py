@@ -8,6 +8,7 @@ of them now gives a path whose TOML text comes without the mark. The person's fi
 from __future__ import annotations
 
 import functools
+import os
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -25,9 +26,11 @@ class CodexConfigUnreadableError(OmnigentError, ValueError):
         """
         :param cause: The file and the place in it, never what stands there: it can be a secret.
         """
+        # Everybody in a shared session reads this, and the home folder holds the account's name.
+        shown = cause.replace(f"{Path.home()}{os.sep}", f"~{os.sep}")
         super().__init__(
             "Codex was not started, because it cannot read your configuration. Correct this, "
-            f"then start the session again: {cause}",
+            f"then start the session again: {shown}",
             code=ErrorCode.HARNESS_NOT_CONFIGURED,  # the chat shows the text of this code as it is
         )
 
@@ -43,6 +46,12 @@ class _CodexPath(Path):
     def read_bytes(self) -> bytes:
         content = super().read_bytes()
         return content.removeprefix(_MARK.encode()) if self.suffix == ".toml" else content
+
+    def write_text(self, data: str, encoding: str | None = None, *args: Any, **kwargs: Any) -> int:
+        # Upstream's minimal copy names no encoding, and TOML is always UTF-8.
+        return super().write_text(
+            data, "utf-8" if self.suffix == ".toml" else encoding, *args, **kwargs
+        )
 
 
 def _gives_a_path(original: Callable[..., Path], _module: Any) -> Callable[..., Path]:

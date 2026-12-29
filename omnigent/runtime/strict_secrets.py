@@ -34,7 +34,7 @@ class UnreadableKeyError(HarnessConfigurationError):
     def __init__(self, shown: str, *, diagnostic: str | None = None) -> None:
         """
         :param shown: What the person sees: names and remedies, never a value.
-        :param diagnostic: The full reason, for the runner's log only.
+        :param diagnostic: The text for the log. A session creation shows it too: no value in it.
         """
         super().__init__(cast(LiteralString, shown), diagnostic=diagnostic)
 
@@ -47,6 +47,17 @@ def _empty_error(what: str) -> UnreadableKeyError:
     return UnreadableKeyError(
         f"{what} is set but empty, so the session was not started on another credential. "
         "Set it to the credential's value."
+    )
+
+
+def _unresolved_error(what: str) -> UnreadableKeyError:
+    """The refusal without a name: what follows a ``$`` can be a part of a key.
+
+    A session creation shows the whole text of an error, so no diagnostic holds the rest.
+    """
+    return UnreadableKeyError(
+        f"{what} contains a '$' or 'env:' reference that cannot be resolved. "
+        "Set the variable or correct the value."
     )
 
 
@@ -123,7 +134,7 @@ def wrap_resolve_secret(original: Callable[[str], str]) -> Callable[[str], str]:
             value = original(ref)
         except OmnigentError as exc:
             if not _names_a_missing_key(ref):
-                raise
+                raise _unresolved_error("A key reference in config.yaml") from None
             raise UnreadableKeyError(exc.message) from exc
         return require_secret_value(ref, value)
 
@@ -131,16 +142,31 @@ def wrap_resolve_secret(original: Callable[[str], str]) -> Callable[[str], str]:
 
 
 def wrap_expand(original: Callable[[str, str], str]) -> Callable[[str, str], str]:
-    """Name the variable that a provider's inline ``api_key`` or ``base_url`` misses."""
+    """Name the variable that a provider's inline ``api_key`` or ``base_url`` misses.
+
+    An empty variable in an ``api_key`` is refused like an unset one.
+    """
 
     @functools.wraps(original)
     def expand(key: str, value: str) -> str:
         try:
-            return original(key, value)
+            expanded = original(key, value)
         except OmnigentError as exc:
             if not _names_a_missing_key(value):
-                raise
+                raise _unresolved_error(key) from None
             raise UnreadableKeyError(exc.message) from exc
+        if key.endswith(".api_key"):
+            # ``$$`` starts no reference in upstream's expansion.
+            for braced, bare in _REFERENCE.findall(value.replace("$$", "")):
+                found = getenv_with_omnigent_prefix(braced or bare)
+                if found is None or found[1].strip():
+                    continue
+                if _REFERENCE.fullmatch(value):
+                    raise _empty_error(
+                        f"Environment variable '${braced or bare}' referenced by {key!r}"
+                    )
+                raise _unresolved_error(key)
+        return expanded
 
     return expand
 
@@ -174,12 +200,21 @@ def wrap_resolve_native_codex_launch(original: Callable[..., Any]) -> Callable[.
 
 
 def wrap_load_global_auth(original: Callable[[], Any]) -> Callable[[], Any]:
-    """Refuse a global ``auth.api_key`` whose reference expands to an empty value."""
+    """Refuse a global ``auth.api_key`` that expands to an empty value, and name a missing one."""
     from omnigent.spec.types import ApiKeyAuth
 
     @functools.wraps(original)
     def load_global_auth() -> Any:
-        auth = original()
+        try:
+            auth = original()
+        except OmnigentError as exc:
+            from omnigent.onboarding.provider_config import load_config
+
+            configured = load_config().get("auth")
+            key = configured.get("api_key") if isinstance(configured, dict) else None
+            if not _names_a_missing_key(str(key)):
+                raise _unresolved_error("auth in config.yaml") from None
+            raise UnreadableKeyError(exc.message) from exc
         if isinstance(auth, ApiKeyAuth) and not auth.api_key.strip():
             raise _empty_error("The global auth.api_key in config.yaml")
         return auth
@@ -206,12 +241,9 @@ def _selected_copilot_provider_problem() -> UnreadableKeyError | None:
     refused = f"The provider {name!r} selected for Copilot cannot be used: "
     try:
         entry = load_providers(config).get(str(name))
-    except OmnigentError as exc:
+    except OmnigentError:
         # The parser's text can quote what stands in the entry.
-        return UnreadableKeyError(
-            f"{refused}'providers:' in config.yaml is not valid.",
-            diagnostic=refused + exc.message,
-        )
+        return UnreadableKeyError(f"{refused}'providers:' in config.yaml is not valid.")
     else:
         why = (
             "it is not configured under 'providers:'."
