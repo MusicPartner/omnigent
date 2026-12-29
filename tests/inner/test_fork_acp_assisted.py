@@ -62,7 +62,7 @@ async def test_assisted_forces_hook_before_review(
     monkeypatch.setenv("COPILOT_HOME", str(tmp_path))
     monkeypatch.setattr(hook, "opted_in", lambda _: False)
     ex = executor()
-    with pytest.raises(hook.HookUnavailableError, match="evaluator"):
+    with pytest.raises(hook.HookUnavailableError, match="policies can't be reached"):
         ex._build_spawn_env()
     evaluate = AsyncMock(return_value=SimpleNamespace(action="POLICY_ACTION_ALLOW"))
     ex._policy_evaluator = evaluate
@@ -177,7 +177,7 @@ async def test_rejected_command_stops() -> None:
 async def test_no_blanket_permissions(mode: str) -> None:
     ex = executor(mode)
     ex._argv.append("--allow-all-tools")
-    with pytest.raises(hook.HookUnavailableError, match="conflicts"):
+    with pytest.raises(hook.HookUnavailableError, match="already sets a permission mode"):
         await ex._start_process()
 
 
@@ -257,12 +257,15 @@ def test_hook_is_mandatory_in_every_mode_but_manual(
 @pytest.mark.parametrize(
     "action,approved,decision",
     [
+        # The person's yes counts, so neither Copilot's review nor a second card follows.
         ("POLICY_ACTION_ASK", True, "allow"),
         ("POLICY_ACTION_ASK", False, "deny"),
         ("POLICY_ACTION_DENY", True, "deny"),
+        # Nobody was asked, so Copilot's own review or card decides.
+        ("POLICY_ACTION_ALLOW", True, None),
     ],
 )
-@pytest.mark.parametrize("mode", ["assisted", "allow-all"])
+@pytest.mark.parametrize("mode", ["manual", "assisted", "allow-all"])
 async def test_gate_asks_a_card_for_a_policy_ask(
     mode: str, action: str, approved: bool, decision: str | None
 ) -> None:
@@ -566,7 +569,7 @@ async def test_a_slash_turn_that_changes_the_mode_stops_the_session(copilot) -> 
 async def test_residual_permission_never_grants_or_errors(once: bool, generic: bool) -> None:
     ex = AcpExecutor(AcpAgentConfig(command="example")) if generic else executor()
     ex._elicitation_handler = AsyncMock(return_value=True)
-    feedback = "Please rewrite the command in a checkable form."
+    feedback = "Write the command in a simpler form, so that it can be checked."
     ex._policy_evaluator = AsyncMock(
         return_value=SimpleNamespace(
             action="POLICY_ACTION_DENY", reason=feedback, data={"unattended_rejection": True}
@@ -819,7 +822,7 @@ async def test_a_spec_manual_session_keeps_its_old_checks(
     env = ex._build_spawn_env()
     assert "COPILOT_ALLOW_ALL" not in env and "COPILOT_ASSISTED_APPROVAL" not in env
     ex._argv.append("--yolo")
-    with pytest.raises(hook.HookUnavailableError, match="conflicts"):
+    with pytest.raises(hook.HookUnavailableError, match="already sets a permission mode"):
         await ex._start_process()
 
 

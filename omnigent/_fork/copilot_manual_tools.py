@@ -60,7 +60,8 @@ def ask_before_own_tools(event: PolicyEvent) -> PolicyResponse:
     # An unwatched run gives the agent this text as the refusal, so it is no question.
     return {
         "result": "ASK",
-        "reason": f"The Manual permission mode asks a person before {tool}({preview!r}) runs.",
+        "reason": f"GitHub Copilot wants to run {tool}({preview!r}). "
+        "Manual mode needs your approval.",
     }
 
 

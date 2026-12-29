@@ -11,9 +11,9 @@ from fastapi import APIRouter, FastAPI
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 
+from omnigent._fork import question_answers
 from omnigent.errors import OmnigentError
 from omnigent.runtime import pending_elicitations
-from omnigent.server import ask_user_question
 from omnigent.server.routes.sessions import routes_elicitations
 from omnigent.server.schemas import ElicitationRequestEvent, ElicitationRequestParams
 
@@ -137,11 +137,11 @@ def test_decline_and_cancel_need_no_answers(
 def test_unanswered_questions_only_refuses_empty_content(content: object, expected: bool) -> None:
     params = {"ask_user_question": {"questions": [{"question": "Q?", "multiSelect": False}]}}
 
-    missing = ask_user_question.unanswered_questions(params, "accept", content)
+    missing = question_answers.unanswered_questions(params, "accept", content)
 
     assert (missing == []) is expected
 
 
 def test_other_elicitations_are_not_checked() -> None:
-    assert ask_user_question.unanswered_questions({"phase": "x"}, "accept", None) == []
-    assert ask_user_question.unanswered_questions(None, "accept", None) == []
+    assert question_answers.unanswered_questions({"phase": "x"}, "accept", None) == []
+    assert question_answers.unanswered_questions(None, "accept", None) == []

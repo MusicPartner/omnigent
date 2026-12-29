@@ -2,7 +2,7 @@
 
 A harness reports pre-tool and permission activity as a :class:`ToolCallEvent`. Its
 :class:`ToolVocabulary` names the call for policies, a :class:`ToolNameDialect` renames it for
-the platform, and the :class:`ToolEventPort` evaluates it through the existing policy path and
+the platform, and the :class:`BridgePort` evaluates it through the existing policy path and
 forwards the harness's questions to the person. The runtime adapter calls
 :func:`prepare_executor` once per turn, which gives each executor its port. An
 :class:`AskDispositionProvider` settles an ASK without a card, for the server's native and
@@ -156,18 +156,6 @@ class ToolNameDialect(Protocol):
     def normalise(self, event: ToolCallEvent, call: PolicyToolCall) -> PolicyToolCall: ...
 
 
-class ToolEventPort(Protocol):
-    """What an executor calls. Fails closed with no active turn."""
-
-    async def pre_tool(self, event: ToolCallEvent) -> ToolDecision: ...
-    async def permission(
-        self, event: ToolCallEvent, reviewer: _Reviewer | None = None
-    ) -> PermissionDecision: ...
-    async def ask_question(
-        self, tool_input: Mapping[str, object]
-    ) -> Mapping[str, object] | str: ...
-
-
 @dataclass(frozen=True)
 class PolicyAsk:
     """An ASK verdict awaiting its card, as the server's ASK gates see it."""
@@ -177,7 +165,6 @@ class PolicyAsk:
     tool: str
     phase: str
     reason: str | None
-    ask_kind: str | None
     # The card's id when the hook that asks keeps it over its retries.
     elicitation_id: str | None = None
 
@@ -272,7 +259,7 @@ def ask_disposition(
     An ask without a *tool*, such as one about a model request, goes by its phase.
     """
     name = tool or phase
-    ask = PolicyAsk(session, flags, name, phase, result.reason, result.ask_kind, elicitation_id)
+    ask = PolicyAsk(session, flags, name, phase, result.reason, elicitation_id)
     return next((d for p in _ask_dispositions.items() if (d := p.disposition(ask))), None)
 
 

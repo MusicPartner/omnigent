@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import threading
 from collections.abc import Callable
 from pathlib import Path
@@ -119,8 +120,13 @@ async def test_a_comma_in_the_bridge_path_refuses_the_launch(
     tmp_path: Path,
 ) -> None:
     monkeypatch.setattr(bridge, "_BRIDGE_ROOT", tmp_path / "Last, First")
-    with pytest.raises(RuntimeError, match="the temp folder has a comma"):
+    with pytest.raises(RuntimeError) as raised:
         await start(agent_spec=_spec("Be brief."))
+    message = str(raised.value)
+    assert str(tmp_path / "Last, First") in message
+    # The setting that moves the folder on this platform.
+    setting = "OMNIGENT_DATA_DIR" if sys.platform == "win32" else "TMPDIR"
+    assert f"has a comma. Set {setting} to a folder without one" in message
 
 
 @pytest.mark.parametrize("opted_out", [False, True, None])

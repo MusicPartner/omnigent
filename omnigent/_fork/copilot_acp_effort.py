@@ -13,8 +13,6 @@ from omnigent._fork.patches import Patch, register
 from omnigent.acp_builtin_agents import COPILOT_CLI, builtin_acp_harness
 
 if TYPE_CHECKING:
-    import asyncio
-
     from omnigent.inner.acp_executor import AcpExecutor
     from omnigent.inner.executor import ExecutorConfig, ExecutorError
 
@@ -190,7 +188,7 @@ def _turn_options(original: Callable, module: ModuleType):
             except Exception as exc:  # noqa: BLE001
                 detail = module.describe_exception(exc)
                 return module.ExecutorError(
-                    message=f"Copilot ACP effort selection failed: {detail}",
+                    message=f"The reasoning effort could not be set: {detail}",
                     retryable=True,
                     preserve_session=True,
                 )
@@ -246,23 +244,20 @@ _NOT_USED = (
     "The reasoning effort set for this session is not used: Copilot ACP does not pass one on to "
     "the project's model connection."
 )
-_told: set[str] = set()
-_posting: set[asyncio.Task[None]] = set()
 
 
 def _tell_about_effort(original: Callable[..., Awaitable[Any]], _module: ModuleType | None):
     """Say once per session that a stored effort has no effect on a connection.
 
     The agent's process has no login on the server, so the runner says it, after the turn:
-    a note before the answer would look like the turn's outcome.
+    a note before the answer would look like the turn's outcome. Every turn sends it, and the
+    server keeps the first, so one that was lost is made up for.
     """
 
     @functools.wraps(original)
     async def ready(
         session_id: str, harness: str | None, server_client: Any, turn: Mapping[str, Any]
     ) -> Any:
-        import asyncio
-
         from omnigent._fork import launch_notes
 
         state = await original(session_id, harness, server_client, turn)
@@ -274,24 +269,16 @@ def _tell_about_effort(original: Callable[..., Awaitable[Any]], _module: ModuleT
             and route.family == "copilot"
             and isinstance(reasoning, dict)
             and reasoning.get("effort")
-            and session_id not in _told
-            and (this_turn := asyncio.current_task()) is not None
         ):
-            _told.add(session_id)
-
-            def tell(_turn: object) -> None:
-                task = asyncio.get_running_loop().create_task(
-                    launch_notes.post_note(
-                        server_client,
-                        session_id,
-                        code="copilot_acp_effort_not_used",
-                        note=_NOT_USED,
-                    )
+            launch_notes.after_this_turn(
+                functools.partial(
+                    launch_notes.post_note,
+                    server_client,
+                    session_id,
+                    code="copilot_acp_effort_not_used",
+                    note=_NOT_USED,
                 )
-                _posting.add(task)
-                task.add_done_callback(_posting.discard)
-
-            this_turn.add_done_callback(tell)
+            )
         return state
 
     return ready

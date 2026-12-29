@@ -66,9 +66,7 @@ async def _gate_tool(
         name, tool_input = payload["tool_name"], payload["tool_input"]
         if name in _HOOKED_UPSTREAM:
             return {}
-        result = await executor._evaluate_tool_call_policy(
-            name, tool_input, hook_cwd=payload.get("cwd")
-        )
+        result = await executor._evaluate_tool_call_policy(name, tool_input)
     except Exception:
         # A raised hook reaches Claude as "no opinion", which would let the call run.
         _logger.exception("Tool policy hook failed; denying the call")
@@ -193,7 +191,7 @@ register(
         _EXECUTOR,
         "ClaudeSDKExecutor._evaluate_tool_call_policy",
         _sparing_own_tools_only,
-        "164b77f0199331a3",
+        "84cc203144ce2c1c",
         "judge another server's tools that carry Omnigent's name prefix",
     )
 )

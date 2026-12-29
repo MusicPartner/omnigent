@@ -123,7 +123,7 @@ async def test_which_calls_ask(
             tool_name=tool,
         )
     )
-    ours = "The Manual permission mode asks a person before"
+    ours = "Manual mode needs your approval."
     if shown is None:
         assert ours not in (result.reason or "")
         assert (result.action is PolicyAction.ASK) is (tool == "sys_watch_set")
@@ -222,7 +222,7 @@ async def test_a_person_gets_one_card_and_the_answer_holds(
         policy.raise_for_status()
     output, cards, ran = await _call(policy_client, monkeypatch, session_id, call, accept)
     [card] = cards
-    assert "The Manual permission mode asks a person before sys_os_shell" in card
+    assert "GitHub Copilot wants to run sys_os_shell" in card
     assert ran == accept
     assert ("it ran" in output) is accept
     assert accept or "denied by user" in output
@@ -238,7 +238,7 @@ async def test_a_run_that_nobody_watches_is_refused_at_once(
     monkeypatch.setattr(unattended, "_person_streams", {})
     output, cards, ran = await _call(policy_client, monkeypatch, session_id, _SHELL, True)
     assert (cards, ran) == ([], 0)
-    assert "The Manual permission mode asks a person before sys_os_shell('echo hello')" in output
+    assert "GitHub Copilot wants to run sys_os_shell('echo hello'). Manual mode needs" in output
 
 
 async def test_copilot_over_acp_shows_the_card_itself(

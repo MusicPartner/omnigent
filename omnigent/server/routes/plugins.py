@@ -9,7 +9,6 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from omnigent._fork.host_inventory import PluginFamilies, PluginFamiliesQuery
 from omnigent.host.frames import (
     CAP_PLUGINS,
     HostPluginsFrame,
@@ -46,7 +45,7 @@ class PluginSummary(BaseModel):
     id: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     skill_entries: list[PluginAsset] | None = Field(default=None, max_length=MAX_PLUGIN_ITEMS)
     mcp_entries: list[PluginAsset] | None = Field(default=None, max_length=MAX_PLUGIN_ITEMS)
-    harness: Literal["claude", "copilot"]
+    harness: Literal["claude"]
     name: str = Field(min_length=1, max_length=MAX_PLUGIN_NAME)
     marketplace: str = Field(max_length=MAX_PLUGIN_NAME)
     version: str | None = Field(default=None, max_length=MAX_PLUGIN_NAME)
@@ -78,9 +77,7 @@ def create_plugins_router(
     router = APIRouter()
 
     @router.get("/hosts/{host_id}/plugins")
-    async def get_plugins(
-        request: Request, host_id: str, families: PluginFamiliesQuery = None
-    ) -> PluginsResponse:
+    async def get_plugins(request: Request, host_id: str) -> PluginsResponse:
         """List installed Claude plugins. The caller must own the host."""
         user_id = require_user(request, auth_provider)
         host = await asyncio.to_thread(
@@ -91,9 +88,7 @@ def create_plugins_router(
             raise host_absent_error(host)
         if CAP_PLUGINS not in conn.hello.capabilities:
             raise HTTPException(status_code=501, detail="update the host to see installed plugins")
-        result = await request_host_plugins(
-            host_registry=host_registry, host_conn=conn, families=families
-        )
+        result = await request_host_plugins(host_registry=host_registry, host_conn=conn)
         if result.status != "ok" or result.plugins is None:
             raise HTTPException(status_code=502, detail="host plugin inventory failed")
         try:
@@ -108,10 +103,7 @@ def create_plugins_router(
 
 
 async def request_host_plugins(
-    *,
-    host_registry: HostRegistry,
-    host_conn: HostConnection,
-    families: PluginFamilies | None = None,
+    *, host_registry: HostRegistry, host_conn: HostConnection
 ) -> HostPluginsResultFrame:
     """Request plugins over the host tunnel, with bounded waiting and cleanup."""
     request_id = secrets.token_hex(8)
@@ -120,7 +112,7 @@ async def request_host_plugins(
     try:
         host_registry.send_text(
             host_conn,
-            encode_host_frame(HostPluginsFrame(request_id=request_id, families=families)),
+            encode_host_frame(HostPluginsFrame(request_id=request_id)),
         )
         return await asyncio.wait_for(future, timeout=_PLUGINS_TIMEOUT_S)
     except ConnectionError as exc:
