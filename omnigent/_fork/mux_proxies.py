@@ -23,24 +23,22 @@ _ATTACH_CHECKS = {
     "claude": ("_can_attach_direct_tmux", "004fe02aa3eedd9d"),
     "codex": ("_direct_tmux_unavailable_reason", "94de5b580b5416a4"),
     "copilot": ("_direct_tmux_unavailable_reason", "83df2003ba398712"),
-    "pi": ("_direct_tmux_unavailable_reason", "ab6ea1cdcbe6fcf5"),
-    "qwen": ("_direct_tmux_unavailable_reason", "b049d985e862eaa7"),
 }
 
 MUX_PROXIED_MODULES: tuple[tuple[str, ProxiedLibrary], ...] = (
     *((f"{_HARNESSES}.{name}_native.main", "asyncio") for name in _ATTACH_CHECKS),
-    (f"{_HARNESSES}.qwen_native.bridge", "subprocess"),
     (f"{_HARNESSES}.copilot_native.bridge", "subprocess"),
     (f"{_HARNESSES}.codex_native.process_registry", "subprocess"),
     ("omnigent.repl._tmux_pane", "subprocess"),
     ("omnigent.inner.terminal", "subprocess"),
+    ("omnigent.terminals.ws_common", "asyncio"),
 )
 
 
 # Harness launch modules whose preflight gates on ``shutil.which("tmux")``; on Windows the
 # gate finds the host multiplexer (psmux) instead.
 MUX_SHUTIL_MODULES: tuple[str, ...] = tuple(
-    f"{_HARNESSES}.{name}_native.main" for name in ("opencode", *_ATTACH_CHECKS)
+    f"{_HARNESSES}.{name}_native.main" for name in _ATTACH_CHECKS
 )
 
 

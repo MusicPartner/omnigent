@@ -90,8 +90,9 @@ def keep_directory_private(path: Path, *, content: bool) -> None:
     except OSError as exc:
         fresh.rmdir()
         raise RuntimeError(
-            f"refusing to use {path}: its drive keeps no access rights ({exc}), so other "
-            "accounts could read your sessions. Set TEMP to a folder on an NTFS drive."
+            f"The session was not started: {path} is on a drive that keeps no access rights "
+            f"({exc}), so other accounts could read your sessions. Set TEMP to a folder on an "
+            "NTFS drive."
         ) from exc
     try:
         path.rename(path.with_name(f"{path.name}.old-{secrets.token_hex(4)}"))

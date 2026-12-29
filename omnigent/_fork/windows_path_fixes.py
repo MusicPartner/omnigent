@@ -90,6 +90,14 @@ def _agent_cache_path(original: Any, module: Any) -> Any:
     return windows_resolve.wrap_cache_path(original)
 
 
+def _artifact_key_path(original: Any, module: Any) -> Any:
+    if sys.platform != "win32":
+        return passthrough(original)
+    from omnigent import windows_resolve
+
+    return windows_resolve.wrap_artifact_key_path(original)
+
+
 def _agent_cache_extract(original: Any, module: Any) -> Any:
     if sys.platform != "win32":
         return passthrough(original)
@@ -193,13 +201,6 @@ _PATCHES = [
         "keep ':' out of log file names, where it opens an NTFS data stream",
     ),
     (
-        "omnigent.harnesses.qwen_native.bridge",
-        "build_mcp_server_entry",
-        _bridge_tmpdir,
-        "f48b43d2160538e0",
-        "default the MCP relay TMPDIR to the Windows temp dir, not /tmp",
-    ),
-    (
         "omnigent.harnesses.copilot_native.bridge",
         "build_mcp_server_entry",
         _bridge_tmpdir,
@@ -268,6 +269,13 @@ _PATCHES = [
         _skill_resource_paths,
         "9733eefd73e9a452",
         "list skill resources with '/' separators on Windows, as read_skill_file documents",
+    ),
+    (
+        "omnigent.stores.artifact_store.local",
+        "LocalArtifactStore._resolve",
+        _artifact_key_path,
+        "d1e658debceb984d",
+        "keep an artifact whose path another writer changes while it is resolved",
     ),
     (
         "omnigent.workspace_fs",

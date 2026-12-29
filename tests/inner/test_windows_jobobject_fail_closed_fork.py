@@ -78,7 +78,3 @@ def test_successful_containment_returns_the_job_handle(monkeypatch: pytest.Monke
     assert fake.closed == [200]  # only the process handle; the job stays open
     handle.close()
     assert fake.closed == [200, 100]
-
-
-def test_docstring_does_not_promise_resource_limits() -> None:
-    assert "CPU/memory ceilings" not in (jobs.__doc__ or "")

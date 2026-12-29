@@ -6,16 +6,14 @@ Registered through ``omnigent/_fork/windows_harness_cli.py``. Two concerns:
   instead of ``bash -c "curl ... | bash"``, skip a CLI that is already usable,
   and find CLIs in the folders vendor installers and npm write to (a running
   host cannot see PATH changes an installer makes).
-- Readiness probes on every platform: a per-CLI timeout override, offline mode
-  for version-manager shims, a limit on the output that is read, and Windows
-  "command not recognized" detection.
+- Readiness probes on every platform: offline mode for version-manager shims, a
+  limit on the output that is read, and Windows "command not recognized" detection.
 """
 
 from __future__ import annotations
 
 import logging
 import os
-import re
 import threading
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -28,8 +26,7 @@ _logger = logging.getLogger(__name__)
 
 # Vendor PowerShell installers by CLI binary name; CLIs without a verified Windows
 # installer (Cursor, Kiro, Devin, Kimi, Antigravity) are omitted. Sources: Claude Code
-# setup docs (code.claude.com/docs/en/setup) and the Hermes Agent README. OpenCode's
-# npm installer is built by ``_opencode_windows_install_script``.
+# setup docs (code.claude.com/docs/en/setup) and the Hermes Agent README.
 _WINDOWS_INSTALL_SCRIPTS: dict[str, str] = {
     "claude": "irm https://claude.ai/install.ps1 | iex",
     "hermes": "irm https://hermes-agent.nousresearch.com/install.ps1 | iex",
@@ -45,39 +42,9 @@ _POWERSHELL_PREFIX = (
 )
 
 
-def _opencode_windows_install_script() -> str:
-    """PowerShell form of the upstream OpenCode ``bash -c`` installer.
-
-    A bare ``bash`` on Windows resolves through the System32 search before
-    ``PATH``, so the upstream script ran under the WSL launcher: it hung, or
-    installed OpenCode inside the WSL distribution where the host cannot run it.
-    This keeps the same refusal when OpenCode 1.x (``opencode-ai``) owns the
-    global ``opencode`` binary, then installs the pinned package with the
-    Windows npm. Without npm, ``npm ls`` fails like "not installed" and the
-    install would then fail without a reason, so the script names it first.
-    """
-    from omnigent.onboarding import harness_install
-
-    prefix = harness_install._INSTALLER_REASON_PREFIX
-    refusal = (
-        f"{prefix}OpenCode 1.x (opencode-ai) is installed "
-        "and owns the global 'opencode' binary. Omnigent does not remove packages; run "
-        "'npm rm -g opencode-ai' yourself, then rerun setup."
-    )
-    return (
-        "if (-not (Get-Command npm -ErrorAction SilentlyContinue)) "
-        f'{{ [Console]::Error.WriteLine("{prefix}npm is not available"); exit 1 }}; '
-        "npm ls -g opencode-ai --depth=0 *> $null; "
-        f'if ($LASTEXITCODE -eq 0) {{ [Console]::Error.WriteLine("{refusal}"); exit 1 }}; '
-        f"npm install -g {harness_install._OPENCODE_PACKAGE}; exit $LASTEXITCODE"
-    )
-
-
 def windows_installer_argv(binary: str) -> list[str] | None:
     """Return the PowerShell installer argv for *binary*, or ``None`` if it has none."""
     script = _WINDOWS_INSTALL_SCRIPTS.get(binary)
-    if script is None and binary == "opencode":
-        script = _opencode_windows_install_script()
     if script is None:
         return None
     return [*_POWERSHELL_PREFIX, script]
@@ -98,9 +65,13 @@ def wrap_harness_install_command(original: Callable[[str], list[str]], module: A
 
 
 def wrap_try_install_harness_cli(original: Callable[..., Any], module: Any):
-    """On Windows, skip the installer when the CLI is already usable (not for an update)."""
+    """On Windows, install neither a refused harness nor (but for an update) a usable CLI."""
 
     def try_install_harness_cli(key: str, *, update: bool = False) -> Any:
+        from omnigent.native.windows_harness_gate import harness_unavailable_reason
+
+        if refusal := harness_unavailable_reason(key):
+            return module.HarnessInstallResult(False, refusal)
         if update:
             _installer_run.outcome = (0, "")
             result = original(key)
@@ -189,28 +160,6 @@ def is_command_not_recognized(returncode: int, output: str) -> bool:
     return returncode == _CMD_NOT_RECOGNIZED_EXIT or _NOT_RECOGNIZED_TEXT in output.lower()
 
 
-def probe_timeout_env_name(argv0: str) -> str:
-    """Return ``OMNIGENT_<CLI>_PROBE_TIMEOUT_S`` for a probe command, e.g. ``claude``."""
-    stem = re.sub(r"[^A-Za-z0-9]+", "_", Path(argv0).stem).strip("_").upper()
-    return f"OMNIGENT_{stem}_PROBE_TIMEOUT_S"
-
-
-def probe_timeout(argv0: str, default: float | None, environ: Mapping[str, str]) -> float | None:
-    """Return the env override for a CLI's probe timeout, else *default*."""
-    name = probe_timeout_env_name(argv0)
-    raw = environ.get(name, "").strip()
-    if not raw:
-        return default
-    try:
-        value = float(raw)
-    except ValueError:
-        value = 0.0
-    if value <= 0:
-        _logger.warning("%s=%r is not a positive number of seconds; ignoring it", name, raw)
-        return default
-    return value
-
-
 def _as_text(value: Any) -> str:
     if isinstance(value, bytes):
         return value.decode("utf-8", errors="replace")
@@ -258,7 +207,6 @@ def wrap_run_isolated(original: Callable[..., Any], module: Any):
 
     def run_isolated(args: Any, *, timeout: float | None = None, **kwargs: Any) -> Any:
         argv0 = str(args[0])
-        timeout = probe_timeout(argv0, timeout, os.environ)
         # A mise shim would otherwise download the tool during a background probe.
         env = dict(kwargs.get("env") or os.environ)
         env.setdefault("MISE_OFFLINE", "1")

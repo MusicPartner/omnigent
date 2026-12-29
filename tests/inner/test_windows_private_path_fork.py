@@ -7,9 +7,10 @@ from pathlib import Path
 
 import pytest
 
-from omnigent.inner import pi_mcp, windows_private_path
+from omnigent.inner import windows_private_path
 from omnigent.inner.claude_sdk_key_file import _WindowsOwnerAcl
 from omnigent.native import native_bridge_common
+from tests._helpers.windows_reparse_points import link_directory
 
 pytestmark = pytest.mark.skipif(os.name != "nt", reason="NTFS ACLs")
 
@@ -28,6 +29,28 @@ def test_inherited_acl_is_not_private_until_protected(tmp_path: Path) -> None:
     assert not _is_private(target, directory=True)
     windows_private_path.protect_private_path(target, directory=True)
     assert _is_private(target, directory=True)
+
+
+def test_open_directory_accepts_an_owner_only_directory(tmp_path: Path) -> None:
+    target = tmp_path / "bridge"
+    target.mkdir()
+    windows_private_path.protect_private_path(target, directory=True)
+    assert windows_private_path.open_directory(target) == target
+
+
+def test_open_directory_refuses_a_junction(tmp_path: Path) -> None:
+    target = tmp_path / "bridge"
+    target.mkdir()
+    windows_private_path.protect_private_path(target, directory=True)
+    link_directory(tmp_path / "linked", target)
+    with pytest.raises(OSError, match="reparse"):
+        windows_private_path.open_directory(tmp_path / "linked")
+
+
+def test_open_directory_refuses_a_regular_file(tmp_path: Path) -> None:
+    (tmp_path / "file").write_text("x")
+    with pytest.raises(OSError, match="not a directory"):
+        windows_private_path.open_directory(tmp_path / "file")
 
 
 @pytest.fixture
@@ -87,13 +110,6 @@ def _owner_only_grants(path: Path) -> bool:
     ).stdout.splitlines()
     grants = [line for line in out if "(" in line and ":" in line]
     return len(grants) == 1
-
-
-def test_pi_mcp_private_file_is_owner_only(tmp_path: Path) -> None:
-    target = tmp_path / "mcp.json"
-    pi_mcp._write_private_file(target, b"{}")
-    assert target.read_bytes() == b"{}"
-    assert _is_private(target, directory=False)
 
 
 def test_bridge_preparation_lock_protects_the_prepared_directory(tmp_path: Path) -> None:

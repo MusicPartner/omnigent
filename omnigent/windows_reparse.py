@@ -29,9 +29,7 @@ GENERIC_WRITE = 0x40000000
 DELETE = 0x00010000
 SHARE_READ_WRITE = 0x3
 SHARE_ALL = 0x7  # read | write | delete
-CREATE_NEW = 1
 OPEN_EXISTING = 3
-FILE_ATTRIBUTE_NORMAL = 0x80
 FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000
 FILE_FLAG_BACKUP_SEMANTICS = 0x02000000
 _INVALID_HANDLE = ctypes.c_void_p(-1).value
@@ -97,7 +95,7 @@ def create_file_fd(path: Path, access: int, share: int, disposition: int, flags:
     :param path: Entry to open or create.
     :param access: Desired access, e.g. ``DELETE | FILE_READ_ATTRIBUTES``.
     :param share: Share mode; leave out ``FILE_SHARE_DELETE`` to pin the entry's name.
-    :param disposition: ``OPEN_EXISTING`` or ``CREATE_NEW``.
+    :param disposition: e.g. ``OPEN_EXISTING``.
     :param flags: Attributes and flags, e.g. ``FILE_FLAG_OPEN_REPARSE_POINT``.
     :raises OSError: With the Windows error mapped to ``errno``.
     """

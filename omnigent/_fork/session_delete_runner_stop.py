@@ -20,11 +20,9 @@ async def stop_runner_left_without_sessions(
     """
     Stop a host runner once the delete removed the last session bound to it.
 
-    The runner-side delete only reaches a runner that is connected, and a
-    runner draining on its primary session misses a session it hosts for
-    others (a side chat or sub-agent), or one deleted while it was still
-    connecting. The host stop is best-effort; the runner's idle timeout
-    remains the backstop.
+    A runner also hosts sessions for others (a side chat or sub-agent), so it
+    stops with the last of them, not with its first. The host stop is
+    best-effort: when the host is offline, the runner's idle timeout ends it.
 
     :param runner_id: Runner the deleted session was bound to, or ``None``.
     :param host_id: Host that launched the runner, or ``None`` when unknown.
