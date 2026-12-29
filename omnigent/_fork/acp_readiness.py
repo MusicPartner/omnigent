@@ -149,7 +149,7 @@ register(
         _READINESS,
         "configured_harness_map",
         _configured_map,
-        "f594ecb92a435406",
+        "f65ba8eda3db5e8b",
         "report an ACP agent whose program is missing as binary-missing",
     )
 )

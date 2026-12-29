@@ -3,12 +3,10 @@
 from __future__ import annotations
 
 import os
-import stat
 import uuid
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from omnigent.stores.artifact_store import ArtifactStore
-from omnigent.windows_file_locks import replace_with_retry, wrap_retry_on_sharing_violation
 
 
 class LocalArtifactStore(ArtifactStore):
@@ -42,7 +40,6 @@ class LocalArtifactStore(ArtifactStore):
         super().__init__(storage_location)
         self._root = Path(storage_location)
         self._root.mkdir(parents=True, exist_ok=True)
-        self._resolved_root = self._root.resolve()
 
     def _resolve(self, key: str) -> Path:
         """
@@ -66,29 +63,11 @@ class LocalArtifactStore(ArtifactStore):
         ):
             raise ValueError(f"invalid artifact key: {key!r}")
 
-        # Check containment lexically and resolve only when a component is a link: on
-        # Windows, resolving a path while other writers replace files in it can fall back
-        # to an unexpanded (8.3) spelling and look like an escape.
-        path = Path(os.path.normpath(self._resolved_root / Path(*parts)))
-        contained = path.is_relative_to(self._resolved_root)
-        if contained and self._has_link(parts):
-            contained = path.resolve().is_relative_to(self._resolved_root)
-        if not contained:
+        # Join validated parts with OS-native separator
+        resolved = (self._root / Path(*parts)).resolve()
+        if not resolved.is_relative_to(self._root.resolve()):
             raise ValueError(f"artifact key escapes root directory: {key!r}")
-        return path
-
-    def _has_link(self, parts: tuple[str, ...]) -> bool:
-        """Whether any existing component below the root is a symlink or junction."""
-        current = self._resolved_root
-        for part in parts:
-            current = current / part
-            try:
-                info = os.lstat(current)
-            except OSError:
-                return False  # a missing component cannot redirect what follows
-            if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
-                return True  # 0x400: FILE_ATTRIBUTE_REPARSE_POINT (junctions on Windows)
-        return False
+        return resolved
 
     # ── ArtifactStore interface ──────────────────────────────
 
@@ -113,8 +92,7 @@ class LocalArtifactStore(ArtifactStore):
         tmp_path = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
         try:
             tmp_path.write_bytes(data)
-            # Windows refuses a replace while another writer or reader holds the target.
-            replace_with_retry(str(tmp_path), path)
+            os.replace(tmp_path, path)
         except BaseException:
             tmp_path.unlink(missing_ok=True)
             raise
@@ -132,8 +110,7 @@ class LocalArtifactStore(ArtifactStore):
         if not path.exists():
             raise KeyError(key)
         try:
-            # A read racing a Windows replace gets PermissionError; wait it out.
-            return wrap_retry_on_sharing_violation(path.read_bytes)()
+            return path.read_bytes()
         except FileNotFoundError as exc:
             raise KeyError(key) from exc
 

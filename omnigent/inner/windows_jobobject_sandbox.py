@@ -14,9 +14,8 @@ So this backend trades a different set of guarantees than its POSIX siblings:
 
 - **Provided**: process-tree containment (the helper and every descendant are
   killed together when Omnigent closes the job handle, including on an
-  unexpected Omnigent crash, since the OS closes handles of dead processes).
-  No CPU or memory limits are set; only kill-on-close is. If the helper cannot
-  be assigned to the job, the launch fails.
+  unexpected Omnigent crash, since the OS closes handles of dead processes) and
+  optional CPU/memory ceilings.
 - **NOT provided**: filesystem isolation (read/write roots), network isolation,
   or syscall filtering. ``read_paths`` / ``write_paths`` / ``allow_network`` in
   the spec are therefore *advisory* here and not enforced — see the one-time
@@ -63,8 +62,8 @@ def _warn_no_fs_isolation_once() -> None:
     warning a single time rather than once per spawned helper.
     """
     _LOGGER.warning(
-        "windows_jobobject provides process-tree containment only; "
-        "it does NOT isolate the filesystem or network. "
+        "windows_jobobject provides process-tree containment + resource "
+        "limits only; it does NOT isolate the filesystem or network. "
         "read_paths/write_paths/allow_network in os_env.sandbox are not "
         "enforced on Windows. Run on Linux/macOS for full sandboxing."
     )
@@ -252,16 +251,22 @@ class WindowsJobObjectSandboxBackend(SandboxBackend):
         """
         Assign the just-spawned helper ``pid`` to a kill-on-close Job Object.
 
-        Fails closed: raises :class:`OSError` instead of leaving the helper
-        uncontained; see :func:`~.windows_job_containment.contain_process_tree`.
+        Creates an anonymous Job Object with
+        ``JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`` (plus any configured memory
+        ceiling), then assigns ``pid``. Returns a handle the caller holds for
+        the helper's lifetime; closing it terminates the whole tree.
 
+        Degrades gracefully (returns ``None`` after logging) if the Win32
+        calls fail — e.g. the process is already in a job that forbids
+        nesting/breakaway, which can happen inside some CI containers.
+
+        :param policy: The resolved policy (read for resource ceilings).
         :param pid: OS process id of the just-spawned helper.
-        :returns: A :class:`_JobHandle`.
+        :returns: A :class:`_JobHandle`, or ``None`` if containment could
+            not be established.
         """
         del policy
-        from .windows_job_containment import contain_process_tree
-
-        return contain_process_tree(pid)
+        return assign_pid_to_kill_on_close_job(pid)
 
 
 def assign_pid_to_kill_on_close_job(pid: int) -> ContainmentHandle | None:

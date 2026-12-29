@@ -453,7 +453,6 @@ def inject_relay_into_policy_hook(
 
     hook_script_path = _policy_hook_script_path()
     from omnigent.native.native_policy_hook import _RELAY_TOKEN_ENV, _RELAY_URL_ENV
-    from omnigent.native.shell import shell_join
 
     new_text = (
         "#!/bin/sh\n"
@@ -461,7 +460,7 @@ def inject_relay_into_policy_hook(
         f"export _OMNIGENT_SESSION_ID={shlex.quote(session_id)}\n"
         f"export {_RELAY_URL_ENV}={shlex.quote(relay_url)}\n"
         f"export {_RELAY_TOKEN_ENV}={shlex.quote(relay_token)}\n"
-        f"exec {shell_join([sys.executable, hook_script_path])}\n"
+        f"exec {shlex.quote(sys.executable)} {shlex.quote(hook_script_path)}\n"
     )
     fd, tmp_name = tempfile.mkstemp(prefix="omnigent-policy-hook.", dir=str(hermes_home))
     try:

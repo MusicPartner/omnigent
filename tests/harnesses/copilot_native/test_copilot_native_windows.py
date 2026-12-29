@@ -70,7 +70,7 @@ def test_an_open_root_is_refused_and_keeps_the_running_sessions(root: Path) -> N
     bridge.write_mcp_bridge_config(running)
     token = (running / "bridge.json").read_bytes()
     _grant_everyone(root)
-    with pytest.raises(RuntimeError, match="Stop the GitHub Copilot sessions, delete it"):
+    with pytest.raises(RuntimeError, match="Stop its sessions, delete the folder"):
         bridge.write_mcp_bridge_config(root / "session")
     assert [path.name for path in root.iterdir()] == ["running"]
     assert (running / "bridge.json").read_bytes() == token
@@ -102,7 +102,7 @@ def test_a_shared_folder_that_stays_shared_is_refused(
     session.mkdir()
     _grant_everyone(session)
     monkeypatch.setattr(windows_private_path, "owned_by_this_user", lambda path: path != session)
-    with pytest.raises(RuntimeError, match="not owner-only"):
+    with pytest.raises(RuntimeError, match="Other accounts could have written to"):
         bridge.write_mcp_bridge_config(session)
     assert list(session.iterdir()) == []
 
@@ -127,7 +127,7 @@ def test_a_junction_is_refused(root: Path, tmp_path: Path, linked: str) -> None:
         link = root / "session"
         bridge._ensure_dir(root)
     _winapi.CreateJunction(str(elsewhere), str(link))
-    with pytest.raises(RuntimeError, match="not owner-only"):
+    with pytest.raises(RuntimeError, match="Other accounts could have written to"):
         bridge.prepare_bridge_files(root / "session")
     assert list(elsewhere.iterdir()) == []
 

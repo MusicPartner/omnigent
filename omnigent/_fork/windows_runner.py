@@ -8,17 +8,8 @@ from typing import Any
 
 from omnigent._fork.patches import Patch, register, replaces_upstream
 
-_WS_COMMON = "omnigent.terminals.ws_common"
 _ORCHESTRATION = "omnigent.runner.native.orchestration"
 _INTERRUPT = "omnigent.runner.native.interrupt"
-
-
-def _ws_common_asyncio(original: Any, module: Any) -> Any:
-    from omnigent._fork.mux_proxies import _host_mux_is_windows
-    from omnigent.native import windows_mux_shim
-
-    # The same flag as mux_program(), so the argv head and this rewrite always agree.
-    return windows_mux_shim.proxy_asyncio(original, _host_mux_is_windows)
 
 
 def _stop(original: Any, module: Any) -> Any:
@@ -86,15 +77,6 @@ def _delete_bridge_dirs(original: Any, module: Any) -> Any:
     return windows_bridge_cleanup.wrap_delete_native_bridge_dirs(original, module)
 
 
-register(
-    Patch(
-        _WS_COMMON,
-        "asyncio",
-        _ws_common_asyncio,
-        None,
-        "spawn the host multiplexer where the source says tmux",
-    )
-)
 register(
     Patch(
         _ORCHESTRATION,

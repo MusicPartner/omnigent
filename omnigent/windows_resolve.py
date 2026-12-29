@@ -13,7 +13,7 @@ import copy
 import functools
 import os
 from collections.abc import Callable, Iterator
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any, Self
 
 from omnigent._platform import IS_WINDOWS
@@ -109,6 +109,42 @@ def wrap_extract_and_cache(original: Any) -> Any:
         return original(loader, *args, **kwargs)
 
     return _extract_and_cache
+
+
+def _unlinked_artifact_path(root: Path, key: str) -> Path | None:
+    """Return *key*'s path under *root*, or ``None`` when it is unsafe or passes a link."""
+    from omnigent.inner.windows_links import is_link
+
+    path = root.joinpath(*key.split("/"))
+    if "\\" in key or PureWindowsPath(key).anchor or path == root:
+        return None
+    # Windows itself must read the name the same way: no "..", device or stripped ending.
+    if os.path.abspath(path) != str(path):
+        return None
+    below_root = len(path.parts) - len(root.parts)
+    if any(is_link(component) for component in (path, *path.parents[: below_root - 1])):
+        return None
+    return path
+
+
+def wrap_artifact_key_path(original: Callable[[Any, str], Path]) -> Callable[[Any, str], Path]:
+    """Keep a file whose path another writer changes while ``_resolve`` reads it.
+
+    Resolving a path while its file is replaced can leave a short (8.3) spelling, which
+    then looks like an escape. Such a refusal is checked again without resolving.
+    """
+
+    @functools.wraps(original)
+    def _resolve(self: Any, key: str) -> Path:
+        try:
+            return original(self, key)
+        except ValueError:
+            path = _unlinked_artifact_path(resolve_plain(self._root), key)
+            if path is None:
+                raise
+            return path
+
+    return _resolve
 
 
 def wrap_cache_path(original: Callable[[Any, str], Path]) -> Callable[[Any, str], Path]:

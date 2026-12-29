@@ -42,7 +42,6 @@ import uuid
 from pathlib import Path
 
 import gevent
-from fork_windows_teardown import stop_windows_host
 from locust import HttpUser, task
 
 # Sentinel Origin the server's CSRF/CSWSH guard trusts for a non-browser client.
@@ -128,8 +127,6 @@ class HostUser(HttpUser):
         env = {
             **os.environ,
             "HOME": str(host_home),
-            # Path.home() reads USERPROFILE on Windows, not HOME.
-            "USERPROFILE": str(host_home),
             "OMNIGENT_HOST_ID": self._host_id,
             "OMNIGENT_HOST_NAME": self._host_name,
             "OPENAI_BASE_URL": f"{os.environ['LOADTEST_MOCK_URL']}/v1",
@@ -159,7 +156,6 @@ class HostUser(HttpUser):
     def _stop_host(self) -> None:
         """Best-effort terminate the host subprocess and its process group."""
         proc = getattr(self, "_host_proc", None)
-        stop_windows_host(proc, str(self._workspace))
         if proc is not None and proc.poll() is None:
             try:
                 os.killpg(os.getpgid(proc.pid), 15)  # SIGTERM the whole tree

@@ -248,8 +248,8 @@ def _require_windows_gate(event: str, entry: Any) -> None:
     if isinstance(command, str):
         shortened = command if len(command) <= 120 else command[:117] + "..."
         raise RuntimeError(
-            f"Claude {event} hook cannot run on Windows (no argv rewrite for POSIX command "
-            f"{shortened!r}); refusing to launch with an ungated {event} hook."
+            f"Claude Code was not started: Omnigent's check for {event} cannot run on Windows "
+            f"({shortened}). Tell your administrator."
         )
 
 

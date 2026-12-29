@@ -7,7 +7,7 @@ import re
 
 import pytest
 
-from omnigent.inner import acp_executor, codex_executor, goose_executor
+from omnigent.inner import acp_executor, codex_executor
 from omnigent.inner.native_attachments import UNRESOLVED_ATTACHMENT_MARKER_PATTERN
 from omnigent.windows_text import decode_attachment_text, utf8_text_data_uri
 
@@ -38,10 +38,9 @@ def test_odd_length_utf16_with_bom_does_not_raise() -> None:
     assert isinstance(decode_attachment_text(b"\xff\xfeA\x00B"), str)
 
 
-@pytest.mark.parametrize("module", [acp_executor, goose_executor])
-def test_executor_data_uri_decodes_cp1252(module: object) -> None:
+def test_executor_data_uri_decodes_cp1252() -> None:
     payload = base64.b64encode(SWEDISH.encode("cp1252")).decode()
-    assert module._inline_text_file_data(f"data:text/plain;base64,{payload}") == SWEDISH
+    assert acp_executor._inline_text_file_data(f"data:text/plain;base64,{payload}") == SWEDISH
 
 
 def _decoded_in_place(uri: str) -> str:
