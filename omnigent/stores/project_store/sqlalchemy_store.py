@@ -29,7 +29,7 @@ from sqlalchemy.engine import Connection, Engine, RowMapping
 from sqlalchemy.exc import NoSuchTableError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from omnigent._fork.project_connection_store import keep_stored_connections, unfile_sessions
+from omnigent._fork.project_connection_store import unfile_sessions
 from omnigent.db.account_authority import require_active_account
 from omnigent.db.compression import decode, encode
 from omnigent.db.db_models import (
@@ -901,7 +901,6 @@ class SqlAlchemyProjectStore(ProjectStore):
                     **client_config,
                     **{key: stored_config[key] for key in _FACTORY_KEYS if key in stored_config},
                 }
-                full_config = keep_stored_connections(config, full_config, stored_config)
                 encoded_config = encode_config(full_config, seal=False)
                 if row.config != encoded_config:
                     row.config = encoded_config

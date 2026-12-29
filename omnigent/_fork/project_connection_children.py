@@ -17,13 +17,13 @@ from typing import Any
 from sqlalchemy import and_, select
 from sqlalchemy.orm import aliased
 
-from omnigent._fork.project_connection_launch import is_routed, server_enabled
 from omnigent.db.db_models import SqlConversation, SqlConversationLabel, current_workspace_id
 from omnigent.harness_plugins import is_parent_owned_subagent_labels
 from omnigent.project_connections import (
     MANAGED_CONNECTION_LABEL_KEY,
     PROJECT_CONNECTION_LABEL_KEY,
     connection_owner,
+    is_routed,
 )
 from omnigent.stores.conversation_store.sqlalchemy_store import SqlAlchemyConversationStore
 
@@ -57,7 +57,7 @@ def wrap_child_start(original: Any, _module: Any) -> Any:
         parent_id: str, parent_conv: Any, body: Any, conversation_store: Any, **options: Any
     ) -> str:
         child_id: str = await original(parent_id, parent_conv, body, conversation_store, **options)
-        if server_enabled() and is_routed(parent_conv.labels):
+        if is_routed(parent_conv.labels):
 
             def follow() -> None:
                 child = conversation_store.get_conversation(child_id)
@@ -74,7 +74,7 @@ def route_existing_children(conversation_store: Any) -> None:
 
     A failure is logged: the server starts, and such a child is refused as before.
     """
-    if not server_enabled() or not isinstance(conversation_store, SqlAlchemyConversationStore):
+    if not isinstance(conversation_store, SqlAlchemyConversationStore):
         return
     try:
         # A child that gets the connection can be the parent of another one.

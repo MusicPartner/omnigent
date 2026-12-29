@@ -23,7 +23,6 @@ from omnigent.runtime.launch_contributions import (
     register_launch_contributor,
 )
 from omnigent.runtime.tool_events import APPROVAL_MARK
-from omnigent.server.feature_flags import Feature
 
 _EXECUTOR = "omnigent.inner.acp_executor"
 # The mark that came with the call this request asks the policies about.
@@ -194,7 +193,6 @@ registry.register(
         description=(
             "Policies check every tool call of Copilot ACP, not only those it asks you to approve."
         ),
-        feature=Feature.ACP_POLICY_ALL_TOOLS,
         default_value=False,
         allowed_values=(True, False),
         applies=registry.APPLIES_NEW_SESSIONS,

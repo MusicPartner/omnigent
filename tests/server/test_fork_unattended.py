@@ -26,12 +26,14 @@ from omnigent.runner.native.orchestration import (
     _REPL_TERMINAL_SESSION_KEY,
 )
 from omnigent.server.auth import LEVEL_EDIT, LEVEL_OWNER, LEVEL_READ
-from omnigent.server.feature_flags import resolve_feature_flags
 from omnigent.server.routes._sessions import common, helpers, orchestration
 from omnigent.server.routes.sessions import routes_hooks
 from omnigent.server.schemas import SessionCreateRequest
 from omnigent.spec.types import Phase
-from omnigent.stores.conversation_store import SCHEDULED_TASK_RUN_LABEL_KEY
+from omnigent.stores.conversation_store import (
+    CODEX_NATIVE_BYPASS_SANDBOX_LABEL_KEY,
+    SCHEDULED_TASK_RUN_LABEL_KEY,
+)
 from tests.server.helpers import create_test_agent, policy_tool_call_request
 
 LATE = "conv_" + "0" * 31 + "1"
@@ -60,24 +62,17 @@ PERSON = (None, None, None)  # an open stream: no viewer, so nothing is looked u
 )
 async def test_unattended_review(
     policy_client: httpx.AsyncClient,
-    policy_app: FastAPI,
     monkeypatch: pytest.MonkeyPatch,
     harness: str,
     mode: str | None,
 ) -> None:
-    client, app = policy_client, policy_app
+    client = policy_client
     agent = await create_test_agent(
         client, executor={"type": "omnigent", "config": {"harness": harness}}
     )
     body = {"agent_id": agent["id"]}
     if mode:
         body["permission_mode"] = mode
-    off = await client.post("/v1/sessions", json=body)
-    if mode in ("manual", "assisted"):
-        assert off.status_code == 400
-    else:
-        assert LABEL not in off.raise_for_status().json()["labels"]
-    app.state.feature_flags = resolve_feature_flags({"OMNIGENT_FEATURES": "unattended_sessions"})
     excluded = await client.post(
         "/v1/sessions", json={**body, "parent_session_id": agent["_session_id"]}
     )
@@ -164,19 +159,12 @@ async def test_unattended_review(
     assert error["message"] in stream.publish.call_args.args[1]["reason"]
     # A rejected ASK leaves nothing behind that a later answer could apply.
     assert not orchestration._pending_policy_ask_writes
-    app.state.feature_flags = resolve_feature_flags({})
-    await client.post(
-        f"{path}/evaluate", json=policy_tool_call_request("PowerShell", {"command": "& $tool"})
-    )
-    gate.assert_awaited_once()
+    gate.assert_not_awaited()
 
 
 async def test_clear_successor_drops_copied_review_labels(
-    policy_client: httpx.AsyncClient, policy_app: FastAPI
+    policy_client: httpx.AsyncClient,
 ) -> None:
-    policy_app.state.feature_flags = resolve_feature_flags(
-        {"OMNIGENT_FEATURES": "unattended_sessions"}
-    )
     agent = await create_test_agent(
         policy_client, executor={"type": "omnigent", "config": {"harness": "claude-native"}}
     )
@@ -210,19 +198,13 @@ UNATTENDED_COPIES = [
 
 @pytest.mark.parametrize("mode,execution,kept", UNATTENDED_COPIES)
 @pytest.mark.parametrize("header", [None, RUNNER_TUNNEL_TOKEN_HEADER, ORCHESTRATION_SOURCE_HEADER])
-@pytest.mark.parametrize(
-    "features", ["unattended_sessions", "unattended_sessions,project_connections"]
-)
 async def test_an_agents_copy_of_a_session_is_never_looser_than_the_choice(
     policy_client: httpx.AsyncClient,
-    policy_app: FastAPI,
     header: str | None,
-    features: str,
     mode: str,
     execution: str,
     kept: set[str],
 ) -> None:
-    policy_app.state.feature_flags = resolve_feature_flags({"OMNIGENT_FEATURES": features})
     agent = await create_test_agent(
         policy_client, executor={"type": "omnigent", "config": {"harness": "copilot"}}
     )
@@ -260,13 +242,10 @@ def test_a_scheduled_run_is_never_looser_than_the_choice(
 @pytest.mark.parametrize("header", [None, RUNNER_TUNNEL_TOKEN_HEADER])
 @pytest.mark.parametrize("mode", ["allow-all", "manual"])
 async def test_a_copy_on_another_agent_runs_in_that_agents_mode(
-    policy_client: httpx.AsyncClient, policy_app: FastAPI, header: str | None, mode: str
+    policy_client: httpx.AsyncClient, header: str | None, mode: str
 ) -> None:
     from omnigent.server.scheduled import fire
 
-    policy_app.state.feature_flags = resolve_feature_flags(
-        {"OMNIGENT_FEATURES": "unattended_sessions"}
-    )
     agent, other = [
         await create_test_agent(
             policy_client, name=name, executor={"type": "omnigent", "config": config}
@@ -327,12 +306,7 @@ async def test_a_policy_cannot_write_a_review_label(db_uri: str, key: str) -> No
 @pytest.mark.parametrize(
     "harness", ["copilot", "copilot-native", "claude-sdk", "codex", "acp:example"]
 )
-async def test_refuse_unrestricted_modes(
-    policy_client: httpx.AsyncClient, policy_app: FastAPI, harness: str
-) -> None:
-    policy_app.state.feature_flags = resolve_feature_flags(
-        {"OMNIGENT_FEATURES": "unattended_sessions"}
-    )
+async def test_refuse_unrestricted_modes(policy_client: httpx.AsyncClient, harness: str) -> None:
     agent = await create_test_agent(
         policy_client, executor={"type": "omnigent", "config": {"harness": harness}}
     )
@@ -343,6 +317,7 @@ async def test_refuse_unrestricted_modes(
             for mode in ("bypassPermissions", "dontAsk", "full-access")
             + (() if harness in COPILOT else ("allow-all",))
         ),
+        # Copilot's own choice is ``permission_mode``, so its raw flags are refused.
         *(
             {"terminal_launch_args": [arg]}
             for arg in (
@@ -351,6 +326,7 @@ async def test_refuse_unrestricted_modes(
                 "--allow-all-tools",
                 "--permission-mode=bypassPermissions",
             )
+            if harness in COPILOT
         ),
     ]:
         response = await policy_client.post(
@@ -359,19 +335,74 @@ async def test_refuse_unrestricted_modes(
         assert response.status_code == 400, extra
 
 
+@pytest.mark.parametrize("child", [False, True], ids=["top-level", "child"])
+@pytest.mark.parametrize(
+    "harness,choice",
+    [
+        ("claude-native", {"terminal_launch_args": ["--permission-mode", "bypassPermissions"]}),
+        ("claude-native", {"terminal_launch_args": ["--permission-mode", "dontAsk"]}),
+        (
+            "codex-native",
+            {
+                "terminal_launch_args": [
+                    "--sandbox",
+                    "danger-full-access",
+                    "--ask-for-approval",
+                    "never",
+                ]
+            },
+        ),
+        ("codex-native", {"labels": {CODEX_NATIVE_BYPASS_SANDBOX_LABEL_KEY: "1"}}),
+        ("cursor-native", {"terminal_launch_args": ["--yolo"]}),
+    ],
+)
+async def test_a_person_may_choose_a_mode_without_approvals_and_an_agent_may_not(
+    policy_client: httpx.AsyncClient, harness: str, choice: dict[str, object], child: bool
+) -> None:
+    agent = await create_test_agent(
+        policy_client, executor={"type": "omnigent", "config": {"harness": harness}}
+    )
+    body = {"agent_id": agent["id"], **choice}
+    if child:
+        body["parent_session_id"] = agent["_session_id"]
+    person = await policy_client.post("/v1/sessions", json=body)
+    assert person.status_code == 201, person.text
+    refused = await policy_client.post(
+        "/v1/sessions", json=body, headers={RUNNER_TUNNEL_TOKEN_HEADER: "runner-token"}
+    )
+    assert refused.status_code == 400, refused.text
+    assert "cannot skip permission checks" in refused.text
+
+
+async def test_a_cleared_terminal_goes_on_in_its_persons_mode(
+    policy_client: httpx.AsyncClient,
+) -> None:
+    """The runner creates the session that replaces it."""
+    agent = await create_test_agent(
+        policy_client, executor={"type": "omnigent", "config": {"harness": "claude-native"}}
+    )
+    args = ["--permission-mode", "bypassPermissions"]
+    replacement = await policy_client.post(
+        "/v1/sessions",
+        json={
+            "agent_id": agent["id"],
+            "labels": {CLAUDE_NATIVE_BRIDGE_ID_LABEL_KEY: "bridge-1"},
+            "terminal_launch_args": args,
+        },
+        headers={RUNNER_TUNNEL_TOKEN_HEADER: "runner-token"},
+    )
+    assert replacement.raise_for_status().json()["terminal_launch_args"] == args
+
+
 @pytest.mark.parametrize("harness", list(COPILOT))
-async def test_copilot_modes_are_server_owned_and_flag_gated(
-    policy_client: httpx.AsyncClient, policy_app: FastAPI, harness: str
+async def test_copilot_modes_are_server_owned(
+    policy_client: httpx.AsyncClient, harness: str
 ) -> None:
     client = policy_client
     agent = await create_test_agent(
         client, executor={"type": "omnigent", "config": {"harness": harness}}
     )
     body = {"agent_id": agent["id"], "permission_mode": "allow-all", "execution_mode": "plan"}
-    assert (await client.post("/v1/sessions", json=body)).status_code == 400
-    policy_app.state.feature_flags = resolve_feature_flags(
-        {"OMNIGENT_FEATURES": "unattended_sessions"}
-    )
     created = (await client.post("/v1/sessions", json=body)).raise_for_status().json()
     assert created["labels"][MODE] == "allow-all" and created["labels"][EXECUTION] == "plan"
     if target := COPILOT[harness]:
@@ -404,12 +435,9 @@ async def test_copilot_modes_are_server_owned_and_flag_gated(
 @pytest.mark.parametrize("harness", list(COPILOT))
 @pytest.mark.parametrize("mode", [None, "manual", "assisted", "allow-all"])
 async def test_copilot_acp_takes_autopilot_only_with_allow_all(
-    policy_client: httpx.AsyncClient, policy_app: FastAPI, harness: str, mode: str | None
+    policy_client: httpx.AsyncClient, harness: str, mode: str | None
 ) -> None:
     """Its autopilot turns Allow all on, so every turn of a stricter session would stop."""
-    policy_app.state.feature_flags = resolve_feature_flags(
-        {"OMNIGENT_FEATURES": "unattended_sessions"}
-    )
     agent = await create_test_agent(
         policy_client, executor={"type": "omnigent", "config": {"harness": harness}}
     )
@@ -430,12 +458,9 @@ async def test_copilot_acp_takes_autopilot_only_with_allow_all(
 
 @pytest.mark.parametrize("harness", [*COPILOT, "claude-sdk", "claude-native"])
 async def test_a_runners_request_cannot_choose_the_review_mode(
-    policy_client: httpx.AsyncClient, policy_app: FastAPI, harness: str
+    policy_client: httpx.AsyncClient, harness: str
 ) -> None:
     client = policy_client
-    policy_app.state.feature_flags = resolve_feature_flags(
-        {"OMNIGENT_FEATURES": "unattended_sessions"}
-    )
     agent = await create_test_agent(
         client, executor={"type": "omnigent", "config": {"harness": harness}}
     )
@@ -471,9 +496,7 @@ async def test_a_runners_request_cannot_choose_the_review_mode(
 def test_only_a_persons_own_top_level_session_gets_review_labels(
     headers: dict[str, str], sub_agent: str | None, for_another: bool, enrolled: bool
 ) -> None:
-    flags = resolve_feature_flags({"OMNIGENT_FEATURES": "unattended_sessions"})
     app = FastAPI()
-    app.state.feature_flags = flags
     raw = [(name.lower().encode(), value.encode()) for name, value in headers.items()]
     request = Request({"type": "http", "app": app, "headers": raw})
     body = SessionCreateRequest(
@@ -501,15 +524,11 @@ def test_only_a_persons_own_top_level_session_gets_review_labels(
 )
 async def test_a_choice_cannot_loosen_the_mode_the_copilot_agent_sets(
     policy_client: httpx.AsyncClient,
-    policy_app: FastAPI,
     harness: str,
     spec_mode: str | None,
     chosen: str,
     accepted: bool,
 ) -> None:
-    policy_app.state.feature_flags = resolve_feature_flags(
-        {"OMNIGENT_FEATURES": "unattended_sessions"}
-    )
     config = {"harness": harness, "permission_mode": spec_mode}
     agent = await create_test_agent(policy_client, executor={"type": "omnigent", "config": config})
     response = await policy_client.post(
@@ -525,11 +544,8 @@ async def test_a_choice_cannot_loosen_the_mode_the_copilot_agent_sets(
 @pytest.mark.parametrize("harness", ["copilot", "acp:copilot-cli"])
 @pytest.mark.parametrize("override", ["copilot", "acp:copilot-cli", "copilot-native"])
 async def test_naming_a_copilot_harness_does_not_lift_the_agents_mode(
-    policy_client: httpx.AsyncClient, policy_app: FastAPI, harness: str, override: str
+    policy_client: httpx.AsyncClient, harness: str, override: str
 ) -> None:
-    policy_app.state.feature_flags = resolve_feature_flags(
-        {"OMNIGENT_FEATURES": "unattended_sessions"}
-    )
     config = {"harness": harness, "permission_mode": "manual"}
     agent = await create_test_agent(policy_client, executor={"type": "omnigent", "config": config})
     response = await policy_client.post(
@@ -546,13 +562,8 @@ async def test_naming_a_copilot_harness_does_not_lift_the_agents_mode(
     )
 
 
-async def test_the_agents_own_mode_limits_only_copilot(
-    policy_client: httpx.AsyncClient, policy_app: FastAPI
-) -> None:
+async def test_the_agents_own_mode_limits_only_copilot(policy_client: httpx.AsyncClient) -> None:
     """Claude SDK keeps launching in its spec's mode; the choice only rejects policy asks."""
-    policy_app.state.feature_flags = resolve_feature_flags(
-        {"OMNIGENT_FEATURES": "unattended_sessions"}
-    )
     config = {"harness": "claude-sdk", "permission_mode": "default"}
     agent = await create_test_agent(policy_client, executor={"type": "omnigent", "config": config})
     created = await policy_client.post(
@@ -563,11 +574,8 @@ async def test_the_agents_own_mode_limits_only_copilot(
 
 
 async def test_a_runner_request_still_cannot_skip_permission_checks(
-    policy_client: httpx.AsyncClient, policy_app: FastAPI
+    policy_client: httpx.AsyncClient,
 ) -> None:
-    policy_app.state.feature_flags = resolve_feature_flags(
-        {"OMNIGENT_FEATURES": "unattended_sessions"}
-    )
     agent = await create_test_agent(
         policy_client, executor={"type": "omnigent", "config": {"harness": "claude-native"}}
     )
@@ -581,12 +589,7 @@ async def test_a_runner_request_still_cannot_skip_permission_checks(
         assert "cannot skip permission checks" in response.text
 
 
-async def test_execution_mode_is_refused_outside_copilot(
-    policy_client: httpx.AsyncClient, policy_app: FastAPI
-) -> None:
-    policy_app.state.feature_flags = resolve_feature_flags(
-        {"OMNIGENT_FEATURES": "unattended_sessions"}
-    )
+async def test_execution_mode_is_refused_outside_copilot(policy_client: httpx.AsyncClient) -> None:
     agent = await create_test_agent(
         policy_client, executor={"type": "omnigent", "config": {"harness": "claude-sdk"}}
     )
@@ -594,78 +597,6 @@ async def test_execution_mode_is_refused_outside_copilot(
         "/v1/sessions", json={"agent_id": agent["id"], "execution_mode": "plan"}
     )
     assert response.status_code == 400
-
-
-@pytest.mark.parametrize(
-    "chosen,kept",
-    [
-        (("allow-all", None), (None, None)),
-        (("allow-all", "autopilot"), (None, None)),
-        # A plan still holds the agent back, so it stays, without the blanket approval.
-        (("allow-all", "plan"), ("manual", "plan")),
-        (("manual", None), ("manual", None)),
-        (("manual", "autopilot"), ("manual", None)),
-        (("assisted", "agent"), ("assisted", None)),
-        (("assisted", "plan"), ("assisted", "plan")),
-    ],
-)
-@pytest.mark.parametrize("enabled", [True, False])
-def test_runner_start_keeps_only_the_strict_modes_once_the_flag_is_off(
-    monkeypatch: pytest.MonkeyPatch,
-    enabled: bool,
-    chosen: tuple[str, str | None],
-    kept: tuple[str | None, str | None],
-) -> None:
-    """Through the installed patch chain and the real init-payload builder."""
-    from omnigent._fork import patches
-    from omnigent.entities import Conversation
-
-    patches.install()
-    from omnigent.runner.session_init_protocol import (
-        SESSION_INIT_PAYLOAD_KEY,
-        build_runner_session_init_payload,
-    )
-
-    flags = resolve_feature_flags({"OMNIGENT_FEATURES": "unattended_sessions"} if enabled else {})
-    monkeypatch.setattr("omnigent.server.feature_flags._serving_feature_flags", lambda: flags)
-
-    def labelled(mode: str | None, execution: str | None) -> dict[str, str]:
-        modes = {LABEL: "copilot", MODE: mode, EXECUTION: execution, "keep": "me"}
-        return {key: value for key, value in modes.items() if value}
-
-    labels = labelled(*chosen)
-    session = Conversation(
-        id="conv_1",
-        created_at=1,
-        updated_at=1,
-        root_conversation_id="conv_1",
-        agent_id="agent_1",
-        labels=labels,
-    )
-    payload = build_runner_session_init_payload(session, server_version="1.0")
-    sent = payload[SESSION_INIT_PAYLOAD_KEY]["snapshot"]["labels"]
-    assert sent == labelled(*(chosen if enabled else kept))
-    # The launch of a terminal reads them from the session's answer.
-    from omnigent.util import session_lifecycle
-
-    shown = session_lifecycle.labels_with_closed_status(labels, None, conversation_id="conv_1")
-    assert shown == labelled(*(chosen if enabled else kept))
-    assert session.labels == labelled(*chosen)
-
-
-def test_a_failing_flag_provider_reads_as_off(monkeypatch: pytest.MonkeyPatch) -> None:
-    def broken() -> None:
-        raise RuntimeError("provider down")
-
-    monkeypatch.setattr("omnigent.server.feature_flags._serving_feature_flags", broken)
-    assert unattended._serving_flag() is False
-
-
-def test_outside_a_server_the_modes_are_kept(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("omnigent.server.feature_flags._serving_feature_flags", None)
-    labels = {MODE: "allow-all"}
-    wrapped = unattended.wrap_session_init_payload(lambda session: session)
-    assert wrapped(dataclasses.make_dataclass("S", ["labels"])(labels)).labels == labels
 
 
 @pytest.mark.parametrize(
@@ -682,16 +613,12 @@ def test_outside_a_server_the_modes_are_kept(monkeypatch: pytest.MonkeyPatch) ->
 @pytest.mark.parametrize("watched", [True, False])
 async def test_a_person_who_is_watching_gets_the_card(
     policy_client: httpx.AsyncClient,
-    policy_app: FastAPI,
     monkeypatch: pytest.MonkeyPatch,
     harness: str,
     mode: str,
     watched: bool,
 ) -> None:
     client = policy_client
-    policy_app.state.feature_flags = resolve_feature_flags(
-        {"OMNIGENT_FEATURES": "unattended_sessions"}
-    )
     agent = await create_test_agent(
         client, executor={"type": "omnigent", "config": {"harness": harness}}
     )
@@ -732,7 +659,6 @@ async def test_a_person_who_is_watching_gets_the_card(
 )
 async def test_a_scheduled_runs_question_is_refused_unless_a_person_watches(
     policy_client: httpx.AsyncClient,
-    policy_app: FastAPI,
     monkeypatch: pytest.MonkeyPatch,
     harness: str,
     mode: str | None,
@@ -742,9 +668,6 @@ async def test_a_scheduled_runs_question_is_refused_unless_a_person_watches(
     from omnigent.runtime import get_conversation_store
 
     client = policy_client
-    policy_app.state.feature_flags = resolve_feature_flags(
-        {"OMNIGENT_FEATURES": "unattended_sessions"}
-    )
     agent = await create_test_agent(
         client, executor={"type": "omnigent", "config": {"harness": harness}}
     )
@@ -808,15 +731,10 @@ _CARD = {
 async def _own_question(
     monkeypatch: pytest.MonkeyPatch,
     *,
-    flag: bool = True,
     watched: bool = False,
     run: bool = True,
 ) -> tuple[bool, Mock, AsyncMock]:
     """Settle an agent's own card of a session; return the answer, the stream and the verdict."""
-    from omnigent.server import feature_flags
-
-    flags = resolve_feature_flags({"OMNIGENT_FEATURES": "unattended_sessions" if flag else ""})
-    monkeypatch.setattr(feature_flags, "_serving_feature_flags", lambda: flags)
     monkeypatch.setattr(unattended, "_person_streams", {"conv_1": [PERSON]} if watched else {})
     stream, resolve = Mock(), AsyncMock()
     monkeypatch.setattr(helpers, "session_stream", stream)
@@ -852,11 +770,10 @@ async def test_an_agents_own_question_is_answered_no_in_an_unwatched_run(
     )
 
 
-@pytest.mark.parametrize("case", [{"flag": False}, {"run": False}], ids=["flag-off", "manual"])
-async def test_an_agents_own_question_is_left_to_its_card(
-    monkeypatch: pytest.MonkeyPatch, case: dict[str, bool]
+async def test_an_agents_own_question_in_manual_review_is_left_to_its_card(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    refused, stream, resolve = await _own_question(monkeypatch, **case)
+    refused, stream, resolve = await _own_question(monkeypatch, run=False)
 
     assert not refused
     stream.publish.assert_not_called()
@@ -907,19 +824,14 @@ async def test_an_acp_agent_is_told_why_the_server_answered(
 @pytest.mark.parametrize("late", [0, 0.15], ids=["at-once", "slow-runner"])
 async def test_an_mcp_servers_form_in_an_unwatched_run_is_answered_no_without_a_card(
     policy_client: httpx.AsyncClient,
-    policy_app: FastAPI,
     monkeypatch: pytest.MonkeyPatch,
     late: float,
 ) -> None:
     """The runner waits for the answer only once it has read the server's reply."""
     from omnigent.runner import pending_approvals
     from omnigent.runtime import get_conversation_store, pending_elicitations
-    from omnigent.server import feature_flags
 
     client = policy_client
-    flags = resolve_feature_flags({"OMNIGENT_FEATURES": "unattended_sessions"})
-    policy_app.state.feature_flags = flags
-    monkeypatch.setattr(feature_flags, "_serving_feature_flags", lambda: flags)
     monkeypatch.setattr(unattended, "_person_streams", {})
     monkeypatch.setattr(unattended, "_FORM_ANSWER_DELAYS", (0.01, 0.05, 0.1, 0.5, 1))
     refusals = Mock(wraps=unattended._publish_refused_question)
@@ -963,7 +875,6 @@ async def test_a_repeated_no_never_reaches_the_next_turn(
     """There, before the harness process is up, it would mark the new turn as failed."""
     turns = {"conv_1": "resp_1"}
     monkeypatch.setattr(common, "_session_active_response_cache", turns)
-    monkeypatch.setattr(unattended, "_serving_flag", lambda: True)
     monkeypatch.setattr(unattended, "_automatic_mode", lambda _session: "scheduled run")
     monkeypatch.setattr(unattended, "_is_watched", lambda _session_id: False)
     monkeypatch.setattr(unattended, "_publish_refused_question", Mock())
@@ -991,8 +902,7 @@ def _refused(session: Conversation) -> bool:
     """Whether a question of *session* is refused now instead of shown as a card."""
     from omnigent.runtime.tool_events import PolicyAsk
 
-    flags = resolve_feature_flags({"OMNIGENT_FEATURES": "unattended_sessions"})
-    ask = PolicyAsk(session, flags, "PowerShell", "tool_call", None)
+    ask = PolicyAsk(session, "PowerShell", "tool_call", None)
     return unattended._UnattendedDisposition().disposition(ask) is not None
 
 
@@ -1116,30 +1026,24 @@ async def test_only_a_viewer_who_may_resolve_the_card_counts_as_watching(
 
 
 @pytest.mark.parametrize(
-    "labels,enabled,bound",
+    "labels,bound",
     [
-        ({LABEL: "copilot", MODE: "assisted"}, True, 780),
-        ({LABEL: "acp:copilot-cli", MODE: "allow-all", EXECUTION: "agent"}, True, 780),
-        ({LABEL: "copilot-native", MODE: "assisted"}, True, 780),
-        ({LABEL: "copilot-native", MODE: "manual"}, True, None),
-        ({LABEL: "copilot", MODE: "manual"}, True, None),
-        ({LABEL: "acp:copilot-cli", MODE: "manual", EXECUTION: "agent"}, True, None),
-        ({LABEL: "copilot", MODE: "manual", EXECUTION: "plan"}, True, 780),
-        ({LABEL: "acp:copilot-cli", MODE: "manual", EXECUTION: "autopilot"}, True, 780),
-        ({LABEL: "claude-sdk", MODE: "assisted"}, True, None),
-        ({LABEL: "claude-native"}, True, None),
-        ({}, True, None),
-        # A session that runs when the flag goes off keeps the gate it started with.
-        ({LABEL: "copilot", MODE: "assisted"}, False, 780),
-        ({LABEL: "copilot", MODE: "allow-all", EXECUTION: "plan"}, False, 780),
-        ({LABEL: "copilot", MODE: "allow-all", EXECUTION: "agent"}, False, 780),
-        ({LABEL: "copilot", MODE: "manual", EXECUTION: "autopilot"}, False, 780),
+        ({LABEL: "copilot", MODE: "assisted"}, 780),
+        ({LABEL: "acp:copilot-cli", MODE: "allow-all", EXECUTION: "agent"}, 780),
+        ({LABEL: "copilot-native", MODE: "assisted"}, 780),
+        ({LABEL: "copilot-native", MODE: "manual"}, None),
+        ({LABEL: "copilot", MODE: "manual"}, None),
+        ({LABEL: "acp:copilot-cli", MODE: "manual", EXECUTION: "agent"}, None),
+        ({LABEL: "copilot", MODE: "manual", EXECUTION: "plan"}, 780),
+        ({LABEL: "acp:copilot-cli", MODE: "manual", EXECUTION: "autopilot"}, 780),
+        ({LABEL: "claude-sdk", MODE: "assisted"}, None),
+        ({LABEL: "claude-native"}, None),
+        ({}, None),
     ],
 )
 def test_a_card_is_bounded_by_the_gate_that_guards_the_session(
-    monkeypatch: pytest.MonkeyPatch, labels: dict[str, str], enabled: bool, bound: float | None
+    labels: dict[str, str], bound: float | None
 ) -> None:
-    monkeypatch.setattr(unattended, "_serving_flag", lambda: enabled)
     assert unattended.gate_wait(labels) == bound
 
 
@@ -1156,7 +1060,6 @@ async def test_a_card_the_gate_guards_is_held_only_until_the_gate_gives_up(
 ) -> None:
     from omnigent.inner import acp_copilot_policy_hook
 
-    monkeypatch.setattr(unattended, "_serving_flag", lambda: True)
     # The bound is the gate's limit less a minute: 0.05 s here.
     monkeypatch.setattr(acp_copilot_policy_hook, "GATE_REVIEW_SECONDS", 60.05)
 
@@ -1166,13 +1069,12 @@ async def test_a_card_the_gate_guards_is_held_only_until_the_gate_gives_up(
 
     store = Mock()
     store.get_labels.return_value = labels
-    hold = unattended._bound_ask_hold(person_accepts_late, None)
-    app = Mock()
-    app.state.feature_flags = resolve_feature_flags({})
-    result = PolicyResult(action=PolicyAction.ASK, reason="Approve?")
-    held = hold(
-        Mock(app=app), session_id="conv_1", phase=phase, conversation_store=store, result=result
+    store.get_conversation.return_value = Mock(
+        id="conv_1", root_conversation_id="conv_1", labels={}
     )
+    hold = unattended._bound_ask_hold(person_accepts_late, None)
+    result = PolicyResult(action=PolicyAction.ASK, reason="Approve?")
+    held = hold(Mock(), session_id="conv_1", phase=phase, conversation_store=store, result=result)
     assert await held is approved
     # Only the label keys the bound needs are read, and only for a tool call.
     assert store.get_labels.call_args_list == (
@@ -1185,8 +1087,6 @@ async def test_a_card_the_gate_guards_is_held_only_until_the_gate_gives_up(
 async def test_a_timeout_of_the_hold_itself_is_not_taken_for_the_bound(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(unattended, "_serving_flag", lambda: True)
-
     async def broken(request: object, **kwargs: object) -> bool:
         raise TimeoutError
 
@@ -1208,7 +1108,6 @@ async def test_a_timeout_of_the_hold_itself_is_not_taken_for_the_bound(
 )
 async def test_a_card_the_gate_gave_up_on_expires_and_a_late_accept_applies_nothing(
     policy_client: httpx.AsyncClient,
-    policy_app: FastAPI,
     monkeypatch: pytest.MonkeyPatch,
     config: dict[str, str],
     chosen: dict[str, str],
@@ -1219,9 +1118,6 @@ async def test_a_card_the_gate_gave_up_on_expires_and_a_late_accept_applies_noth
     from omnigent.runtime import session_stream
 
     patches.install()
-    flags = resolve_feature_flags({"OMNIGENT_FEATURES": "unattended_sessions"})
-    policy_app.state.feature_flags = flags
-    monkeypatch.setattr("omnigent.server.feature_flags._serving_feature_flags", lambda: flags)
     monkeypatch.setattr(acp_copilot_policy_hook, "GATE_REVIEW_SECONDS", 60.2)
     agent = await create_test_agent(policy_client, executor={"type": "omnigent", "config": config})
     created = await policy_client.post("/v1/sessions", json={"agent_id": agent["id"], **chosen})
@@ -1260,13 +1156,9 @@ async def test_a_card_the_gate_gave_up_on_expires_and_a_late_accept_applies_noth
 @pytest.mark.parametrize("stays", [True, False])
 async def test_the_card_of_an_automatic_session_ends_after_the_last_person_left(
     policy_client: httpx.AsyncClient,
-    policy_app: FastAPI,
     monkeypatch: pytest.MonkeyPatch,
     stays: bool,
 ) -> None:
-    policy_app.state.feature_flags = resolve_feature_flags(
-        {"OMNIGENT_FEATURES": "unattended_sessions"}
-    )
     monkeypatch.setattr(unattended, "UNWATCHED_CARD_SECONDS", 0.2)
     monkeypatch.setattr(unattended, "_WATCH_INTERVAL_SECONDS", 0.02)
     agent = await create_test_agent(
@@ -1311,7 +1203,6 @@ async def test_the_card_of_an_automatic_session_ends_after_the_last_person_left(
 @pytest.mark.parametrize("gap", ["answered", "other-question", "unanswered"])
 async def test_an_answer_given_while_the_hooks_poll_is_broken_reaches_the_hook(
     policy_client: httpx.AsyncClient,
-    policy_app: FastAPI,
     monkeypatch: pytest.MonkeyPatch,
     asks: str,
     gap: str,
@@ -1319,8 +1210,6 @@ async def test_an_answer_given_while_the_hooks_poll_is_broken_reaches_the_hook(
     """The person answers, leaves, and only then the hook asks again under the same id."""
     from omnigent.runtime import get_conversation_store, pending_elicitations, session_stream
 
-    flags = resolve_feature_flags({"OMNIGENT_FEATURES": "unattended_sessions"})
-    policy_app.state.feature_flags = flags
     monkeypatch.setattr(unattended, "UNWATCHED_CARD_SECONDS", 0.3)
     monkeypatch.setattr(unattended, "_WATCH_INTERVAL_SECONDS", 0.02)
     published: list[dict[str, Any]] = []
@@ -1433,7 +1322,6 @@ _COPILOT_ASKS = [
 )
 async def test_native_copilots_own_question_does_not_wait_for_nobody(
     policy_client: httpx.AsyncClient,
-    policy_app: FastAPI,
     monkeypatch: pytest.MonkeyPatch,
     route: str,
     question: dict[str, Any],
@@ -1445,9 +1333,6 @@ async def test_native_copilots_own_question_does_not_wait_for_nobody(
     from omnigent.inner import acp_copilot_policy_hook
     from omnigent.runtime import get_conversation_store
 
-    flags = resolve_feature_flags({"OMNIGENT_FEATURES": "unattended_sessions"})
-    policy_app.state.feature_flags = flags
-    monkeypatch.setattr("omnigent.server.feature_flags._serving_feature_flags", lambda: flags)
     monkeypatch.setattr(unattended, "UNWATCHED_CARD_SECONDS", 0.3)
     monkeypatch.setattr(unattended, "_WATCH_INTERVAL_SECONDS", 0.02)
     monkeypatch.setattr(acp_copilot_policy_hook, "GATE_REVIEW_SECONDS", 61.0)
@@ -1562,7 +1447,6 @@ _TERMINAL_ASKS = {
         "unwatched",
         "person-leaves",
         "watched",
-        "flag-off",
         "by-hand",
         # A person started it in the mode that reviews by itself; they still answer its questions.
         "auto-review-closed",
@@ -1571,7 +1455,6 @@ _TERMINAL_ASKS = {
 )
 async def test_a_terminals_own_question_does_not_wait_for_nobody(
     policy_client: httpx.AsyncClient,
-    policy_app: FastAPI,
     monkeypatch: pytest.MonkeyPatch,
     ask: str,
     case: str,
@@ -1579,11 +1462,6 @@ async def test_a_terminals_own_question_does_not_wait_for_nobody(
     from omnigent.runtime import get_conversation_store, session_stream
 
     harness, route, question, refusal, tool = _TERMINAL_ASKS[ask]
-    flags = resolve_feature_flags(
-        {"OMNIGENT_FEATURES": "" if case == "flag-off" else "unattended_sessions"}
-    )
-    policy_app.state.feature_flags = flags
-    monkeypatch.setattr("omnigent.server.feature_flags._serving_feature_flags", lambda: flags)
     monkeypatch.setattr(unattended, "UNWATCHED_CARD_SECONDS", 0.3)
     monkeypatch.setattr(unattended, "_WATCH_INTERVAL_SECONDS", 0.02)
     interrupt = AsyncMock()
@@ -1841,9 +1719,6 @@ async def test_a_policys_own_question_is_never_answered_as_the_terminals(
 ) -> None:
     from omnigent.server.schemas import ElicitationRequestParams
 
-    policy_app.state.feature_flags = resolve_feature_flags(
-        {"OMNIGENT_FEATURES": "unattended_sessions"}
-    )
     looked_up = Mock(side_effect=AssertionError("the policy's card has its own rule"))
     monkeypatch.setattr("omnigent.runtime.get_conversation_store", looked_up)
     original = AsyncMock(return_value="the card's answer")
@@ -1861,16 +1736,12 @@ async def test_a_policys_own_question_is_never_answered_as_the_terminals(
 @pytest.mark.parametrize("stays", [True, False])
 async def test_the_card_of_an_mcp_call_ends_after_the_last_person_left(
     policy_client: httpx.AsyncClient,
-    policy_app: FastAPI,
     monkeypatch: pytest.MonkeyPatch,
     stays: bool,
 ) -> None:
     """The runner waits for this card, so it is told, and a retry of the call is denied."""
     from omnigent.runtime import pending_elicitations
 
-    policy_app.state.feature_flags = resolve_feature_flags(
-        {"OMNIGENT_FEATURES": "unattended_sessions"}
-    )
     monkeypatch.setattr(unattended, "UNWATCHED_CARD_SECONDS", 0.2)
     monkeypatch.setattr(unattended, "_WATCH_INTERVAL_SECONDS", 0.02)
     monkeypatch.setattr(orchestration, "_pending_policy_ask_writes", {})
@@ -1956,7 +1827,6 @@ def _gated_ask(monkeypatch: pytest.MonkeyPatch, bound: float) -> tuple[Mock, Moc
     """A Copilot session with a policy gate whose card is bound for *bound* seconds."""
     from omnigent.inner import acp_copilot_policy_hook
 
-    monkeypatch.setattr(unattended, "_serving_flag", lambda: True)
     monkeypatch.setattr(acp_copilot_policy_hook, "GATE_REVIEW_SECONDS", 60 + bound)
     # It would open the database of whichever test last built a server.
     monkeypatch.setattr(orchestration, "_spawn_native_approval_popup_forward", Mock())
@@ -2102,19 +1972,16 @@ _ACP = {"unattended_rejection": True}
 
 
 @pytest.mark.parametrize(
-    "labels,enabled,watched,reason,expected",
+    "labels,watched,reason,expected",
     [
-        ({LABEL: "copilot", MODE: "assisted"}, True, False, None, ("Approval required", None)),
-        ({LABEL: "copilot", MODE: "assisted"}, True, True, None, None),
-        ({LABEL: "copilot", MODE: "assisted"}, False, False, None, None),
-        ({LABEL: "copilot", MODE: "manual"}, True, False, None, None),
-        ({}, True, False, None, None),
-        ({SCHEDULED_TASK_RUN_LABEL_KEY: "run_1"}, True, False, None, ("Approval required", _ACP)),
-        ({SCHEDULED_TASK_RUN_LABEL_KEY: "run_1"}, True, True, None, None),
-        ({SCHEDULED_TASK_RUN_LABEL_KEY: "run_1"}, False, False, None, None),
+        ({LABEL: "copilot", MODE: "assisted"}, False, None, ("Approval required", None)),
+        ({LABEL: "copilot", MODE: "assisted"}, True, None, None),
+        ({LABEL: "copilot", MODE: "manual"}, False, None, None),
+        ({}, False, None, None),
+        ({SCHEDULED_TASK_RUN_LABEL_KEY: "run_1"}, False, None, ("Approval required", _ACP)),
+        ({SCHEDULED_TASK_RUN_LABEL_KEY: "run_1"}, True, None, None),
         (
             {LABEL: "acp:example", MODE: "assisted"},
-            True,
             False,
             "guard: Could not check this shell command: x. Approve to run it?",
             (
@@ -2128,7 +1995,6 @@ _ACP = {"unattended_rejection": True}
 def test_the_unattended_disposition_rejects_an_unwatched_ask(
     monkeypatch: pytest.MonkeyPatch,
     labels: dict[str, str],
-    enabled: bool,
     watched: bool,
     reason: str | None,
     expected: tuple[str, dict[str, bool] | None] | None,
@@ -2143,9 +2009,8 @@ def test_the_unattended_disposition_rejects_an_unwatched_ask(
     store = Mock(get_conversation=Mock(return_value=None))
     monkeypatch.setattr("omnigent.runtime.get_conversation_store", lambda: store)
     monkeypatch.setattr(unattended, "_person_streams", {"conv_1": [PERSON]} if watched else {})
-    flags = resolve_feature_flags({"OMNIGENT_FEATURES": "unattended_sessions"} if enabled else {})
     session = SimpleNamespace(id="conv_1", labels=labels, root_conversation_id="conv_1")
-    ask = PolicyAsk(session, flags, "PowerShell", "tool_call", reason)  # type: ignore[arg-type]
+    ask = PolicyAsk(session, "PowerShell", "tool_call", reason)  # type: ignore[arg-type]
 
     context = contextvars.copy_context()
     # An earlier question in the same task got a card.
@@ -2169,10 +2034,9 @@ def test_the_banner_of_an_ask_without_a_tool_names_no_phase(
     store = Mock(get_conversation=Mock(return_value=None))
     monkeypatch.setattr("omnigent.runtime.get_conversation_store", lambda: store)
     monkeypatch.setattr(unattended, "_person_streams", {})
-    flags = resolve_feature_flags({"OMNIGENT_FEATURES": "unattended_sessions"})
     labels = {LABEL: "copilot", MODE: "assisted"}
     session = SimpleNamespace(id="conv_1", labels=labels, root_conversation_id="conv_1")
-    ask = PolicyAsk(session, flags, "llm_request", "llm_request", "Over budget.")  # type: ignore[arg-type]
+    ask = PolicyAsk(session, "llm_request", "llm_request", "Over budget.")  # type: ignore[arg-type]
 
     contextvars.copy_context().run(unattended._UnattendedDisposition().disposition, ask)
 
@@ -2248,7 +2112,6 @@ def test_a_sub_agent_runs_in_the_mode_of_the_session_a_person_started(
 @pytest.mark.parametrize("watched", [True, False])
 async def test_a_message_posted_to_a_scheduled_run_does_not_wait_for_nobody(
     policy_client: httpx.AsyncClient,
-    policy_app: FastAPI,
     monkeypatch: pytest.MonkeyPatch,
     watched: bool,
 ) -> None:
@@ -2256,9 +2119,6 @@ async def test_a_message_posted_to_a_scheduled_run_does_not_wait_for_nobody(
     from omnigent.runtime import get_conversation_store
 
     patches.install()
-    policy_app.state.feature_flags = resolve_feature_flags(
-        {"OMNIGENT_FEATURES": "unattended_sessions"}
-    )
     monkeypatch.setattr(unattended, "UNWATCHED_CARD_SECONDS", 0.2)
     monkeypatch.setattr(unattended, "_WATCH_INTERVAL_SECONDS", 0.02)
     agent = await create_test_agent(

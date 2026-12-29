@@ -4,7 +4,7 @@ The JSON route calls :func:`omnigent.project_connections.apply_project_connectio
 itself. Uploaded agents (multipart ``POST /v1/sessions``) and scheduled runs
 reach the same :func:`~omnigent.project_connections.connection_for_new_session`
 through the wrappers here, so routing, ``enforce`` and ``project_required`` hold
-on every path. Everything stays inert while ``project_connections`` is off.
+on every path.
 """
 
 from __future__ import annotations
@@ -27,7 +27,6 @@ from omnigent.project_connections import (
     ProjectConnectionError,
     connection_for_new_session,
     connection_owner,
-    connections_enabled_in,
     connections_from_config,
     harness_family,
     inherited_project_id,
@@ -103,9 +102,6 @@ def bind_upload_connection(
     :param parent: The authorized parent session of a child upload, or ``None``.
     :raises ProjectConnectionError: When the server requires a project and none was named.
     """
-    if not connections_enabled_in(app_state):
-        _UPLOAD_CONNECTION.set(None)
-        return
     from omnigent.models.model_catalog import spec_harness
 
     is_child = metadata.parent_session_id is not None
@@ -129,8 +125,8 @@ def bind_upload_connection(
 def apply_upload_connection(metadata: Any, conversation_store: Any) -> Any:
     """Return *metadata* with the project connection's labels.
 
-    Unchanged when the route recorded no connection inputs (feature off, or a
-    caller other than the multipart route).
+    Unchanged when the route recorded no connection inputs (a caller other than the
+    multipart route).
 
     :param metadata: The final ``SessionCreateMetadata`` about to be persisted.
     :raises ProjectConnectionError: When enforce cannot be satisfied.
@@ -139,7 +135,6 @@ def apply_upload_connection(metadata: Any, conversation_store: Any) -> Any:
     if upload is None:
         return metadata
     labels = connection_for_new_session(
-        enabled=True,
         # Checked up front by bind_upload_connection.
         required=False,
         project_store=getattr(upload.app_state, "project_store", None),
@@ -197,8 +192,6 @@ async def refuse_replaced_agent(
     :raises ProjectConnectionError: When the new harness cannot use the session's connection,
         or needs one that the project enforces and the session does not have.
     """
-    if not connections_enabled_in(app_state):
-        return
 
     def check() -> None:
         try:
@@ -292,8 +285,7 @@ def wrap_persist_stored_bundle(original: Any, module: Any) -> Any:
 def wrap_scheduled_launch_options(original: Any, module: Any) -> Any:
     """Apply the task's project connection to a scheduled run's labels.
 
-    A run whose connection cannot apply fails with ``project_connection_refused``, and so
-    does one that may need a connection and cannot find out whether the feature is on.
+    A run whose connection cannot apply fails with ``project_connection_refused``.
     """
 
     @functools.wraps(original)
@@ -303,21 +295,6 @@ def wrap_scheduled_launch_options(original: Any, module: Any) -> Any:
         launch_args, labels = await original(
             deps, task, harness=harness, executor=executor, **kwargs
         )
-        try:
-            enabled = connections_enabled_in(deps.app_state)
-        except Exception as exc:
-            _logger.warning("could not read whether connections are on", exc_info=True)
-            if task.project_id is None and not getattr(deps.app_state, "project_required", 0):
-                return launch_args, labels
-            raise module._CannotLaunchScheduledFire(
-                "This run was not started. Omnigent could not check whether its project "
-                "enforces a connection, and the run could have used the computer's own login. "
-                "Run the task again. If that fails too, ask the person who runs the Omnigent "
-                "server to look in its log.",
-                error_code="project_connection_refused",
-            ) from exc
-        if not enabled:
-            return launch_args, labels
         try:
             routing = await scheduled_connection(
                 deps, task, launch_args, harness=harness, executor=executor
@@ -350,7 +327,6 @@ async def scheduled_connection(
     owner = task.user_id if task.user_id is not None else deps.single_user_owner
     return await asyncio.to_thread(
         connection_for_new_session,
-        enabled=True,
         required=project_required_in(deps.app_state),
         project_store=deps.project_store,
         project_id=task.project_id,

@@ -32,7 +32,6 @@ from typing import Any
 
 import httpx
 
-from omnigent._fork.project_connection_launch import is_routed, server_enabled
 from omnigent._fork.project_connection_runner import server_may_have_connections
 from omnigent._fork.project_connections_topic import rule_of_turn
 from omnigent.entities.scheduled_task import (
@@ -49,6 +48,7 @@ from omnigent.project_connections import (
     connection_owner,
     connections_from_config,
     harness_family,
+    is_routed,
     is_routed_for,
     refuse_launch_arguments,
     refused_launch_argument,
@@ -78,7 +78,7 @@ starting: ContextVar[_Start | None] = ContextVar("project_connection_starting", 
 #: Whether the project enforced the family when a start of the session last found out.
 _last_known: dict[tuple[str, str], bool] = {}
 
-# The server's project and session stores, while the feature is on.
+# The server's project and session stores; ``None`` in a runner or host.
 _stores: tuple[Any, Any] | None = None
 
 
@@ -116,7 +116,7 @@ def wrap_session_init_payload_with_window(original: Any, _module: Any) -> Any:
         body: dict[str, object] = await original(payload, conversation, store_slots=store_slots)
         envelope = body.get(SESSION_INIT_PAYLOAD_KEY)
         filed = conversation.project_id or conversation.parent_conversation_id
-        if not server_enabled() or _stores is None or not filed or not isinstance(envelope, dict):
+        if _stores is None or not filed or not isinstance(envelope, dict):
             return body
         async with store_slots or contextlib.nullcontext():
             families = await asyncio.to_thread(_enforced_families, conversation, *_stores)
@@ -133,11 +133,10 @@ def wrap_session_init_payload_with_window(original: Any, _module: Any) -> Any:
 async def _rule_for_turn(conversation: Any) -> dict[str, str]:
     """What the project of *conversation* enforces now, for the runner's next turn.
 
-    While the feature is on it always answers, so a client cannot put an answer of its own
-    into the message. Reads the stores only for a session that is in a project and has no
-    connection.
+    It always answers, so a client cannot put an answer of its own into the message.
+    Reads the stores only for a session that is in a project and has no connection.
     """
-    if not server_enabled() or _stores is None:
+    if _stores is None:
         return {}
     if not (conversation.project_id or conversation.parent_conversation_id):
         families = ""
@@ -517,7 +516,7 @@ def wrap_native_launch(family: str, original: Any, module: Any) -> Any:
                     unread = stamped == ENFORCED_FAMILIES_UNREAD
                     enforced = None if unread else family in stamped.split(",")
                     _check(family, ctx.session_id, session, enforced)
-                else:  # the session is in no project, or the server has the feature off
+                else:  # the session is in no project, or its server knows no connections
                     _remember_no_project(family, ctx.session_id, session)
             if family == "claude" and ctx.session_init is None and ctx.server_client is not None:
                 # Upstream loads the session after it has reset the bridge; a refusal comes first.

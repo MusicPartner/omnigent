@@ -4,6 +4,7 @@ import type * as VmModule from "node:vm";
 import type * as UserEventModule from "@testing-library/user-event";
 import { beforeEach, expect, vi } from "vitest";
 
+import type * as ConnectionsApiModule from "@/lib/connectionsApi";
 import type * as ForkClaudeLaunchArgsModule from "@/lib/forkClaudeLaunchArgs";
 import type * as SettingsCatalogModule from "@/pages/settings/search/catalog";
 
@@ -95,6 +96,17 @@ if (expect.getState().testPath?.includes("settingsPageAudit")) {
   });
 }
 
+// The fake servers of these upstream tests don't know the project's Model connections, so they
+// answer as a server that has none. `ProjectSettingsDialog.connections.test.tsx` covers them.
+if (
+  /(ProjectSettingsDialog|FactorySmokeJourneys)\.test\.tsx$/.test(expect.getState().testPath ?? "")
+) {
+  vi.doMock("@/lib/connectionsApi", async (importOriginal) => ({
+    ...(await importOriginal<typeof ConnectionsApiModule>()),
+    listManagedConnections: async () => null,
+  }));
+}
+
 // The fork names Claude Code's Manual mode where upstream sends no flag, which
 // `claudeManualMode.fork.test.tsx` checks. The upstream tests below expect no flag. The dialog
 // tests among them also cover agents, models and sandboxes, so each runs against upstream's
@@ -128,6 +140,9 @@ if (/(ForkSession|WorkflowSession)Dialog\.test\.tsx$/.test(expect.getState().tes
 const REPLACED_TESTS = new Set([
   "omits terminal_launch_args when the permission mode is left on Default",
   "omits terminal_launch_args when permission mode is left at default for claude-native",
+  // It expects no permission choice for an ACP agent; `useCopilotPermission.fork.test.tsx` covers
+  // the one the fork offers there.
+  "preserves Kilocode's Agent Harness setting under Other",
 ]);
 beforeEach(({ task, skip }) => {
   upstreamLaunchArgs = UPSTREAM_LAUNCH_ARGS_TESTS.some((name) => name.test(task.name));

@@ -1,6 +1,6 @@
 """Read the Azure DevOps PAT from ``az devops login`` before other sources (all platforms).
 
-Behind the ``azure_devops_server`` release flag. The logic lives in
+Only while an Azure DevOps Server host is configured. The logic lives in
 :mod:`omnigent.runner.azure_devops_cli_login`.
 """
 

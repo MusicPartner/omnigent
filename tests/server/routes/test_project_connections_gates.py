@@ -1,4 +1,4 @@
-"""The ``project_connections`` feature gates session creation and project rebinding."""
+"""A project's connections at session creation and when a session changes its project."""
 
 from __future__ import annotations
 
@@ -14,7 +14,6 @@ from omnigent.native.bridge_labels import CODEX_NATIVE_BRIDGE_ID_LABEL_KEY
 from omnigent.project_connections import MANAGED_CONNECTION_LABEL_KEY
 from omnigent.runtime.agent_cache import AgentCache
 from omnigent.server.app import create_app
-from omnigent.server.feature_flags import resolve_feature_flags
 from omnigent.stores.agent_store.sqlalchemy_store import SqlAlchemyAgentStore
 from omnigent.stores.artifact_store.local import LocalArtifactStore
 from omnigent.stores.conversation_store.sqlalchemy_store import SqlAlchemyConversationStore
@@ -45,8 +44,8 @@ def _stored_project(db_uri: str, config: dict[str, dict[str, dict[str, object]]]
 @pytest.fixture()
 def make_client(
     runtime_init: None, db_uri: str, tmp_path: Path
-) -> Callable[[str, bool], httpx.AsyncClient]:
-    def build(features: str, project_required: bool) -> httpx.AsyncClient:
+) -> Callable[[bool], httpx.AsyncClient]:
+    def build(project_required: bool) -> httpx.AsyncClient:
         artifact_store = LocalArtifactStore(str(tmp_path / "artifacts"))
         agent_store = SqlAlchemyAgentStore(db_uri)
         agent_store.create(AGENT_ID, AGENT_NAME, f"{AGENT_ID}/bundle")
@@ -57,7 +56,6 @@ def make_client(
             artifact_store=artifact_store,
             agent_cache=AgentCache(artifact_store=artifact_store, cache_dir=tmp_path / "cache"),
             project_store=SqlAlchemyProjectStore(db_uri),
-            feature_flags=resolve_feature_flags({"OMNIGENT_FEATURES": features}),
             server_config={"project_required": project_required},
         )
         return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
@@ -65,33 +63,23 @@ def make_client(
     return build
 
 
-@pytest.mark.parametrize(
-    ("features", "required", "status"),
-    [
-        ("project_connections", True, 400),
-        ("project_connections", False, 201),
-        # The config key does nothing while the feature is off.
-        ("", True, 201),
-    ],
-)
-async def test_project_required_applies_only_while_connections_are_on(
-    make_client: Callable[[str, bool], httpx.AsyncClient],
-    features: str,
+@pytest.mark.parametrize(("required", "status"), [(True, 400), (False, 201)])
+async def test_project_required_refuses_a_session_in_no_project(
+    make_client: Callable[[bool], httpx.AsyncClient],
     required: bool,
     status: int,
 ) -> None:
-    async with make_client(features, required) as client:
+    async with make_client(required) as client:
         response = await client.post("/v1/sessions", json={"agent_id": AGENT_ID})
     assert response.status_code == status, response.text
     if status == 400:
         assert "requires a project" in response.text
 
 
-@pytest.mark.parametrize(("features", "noted"), [("project_connections", True), ("", False)])
-async def test_project_change_rebinds_a_routed_session_only_while_on(
-    make_client: Callable[[str, bool], httpx.AsyncClient], db_uri: str, features: str, noted: bool
+async def test_project_change_rebinds_a_routed_session(
+    make_client: Callable[[bool], httpx.AsyncClient], db_uri: str
 ) -> None:
-    async with make_client(features, False) as client:
+    async with make_client(False) as client:
         project_id = _stored_project(db_uri, CODEX_PROJECT)
         created = await client.post("/v1/sessions", json={"agent_id": AGENT_ID})
         assert created.status_code == 201, created.text
@@ -105,11 +93,11 @@ async def test_project_change_rebinds_a_routed_session_only_while_on(
         assert moved.status_code == 200, moved.text
         labels = (await client.get(f"/v1/sessions/{session_id}")).json()["labels"]
 
-    assert (NOTE_LABEL in labels) is noted
+    assert NOTE_LABEL in labels
 
 
 async def test_moving_a_family_gives_every_member_the_new_projects_connection(
-    make_client: Callable[[str, bool], httpx.AsyncClient], db_uri: str
+    make_client: Callable[[bool], httpx.AsyncClient], db_uri: str
 ) -> None:
     old, new = "a" * 32, "b" * 32
     # Stored directly: the create route only accepts connections that exist.
@@ -123,7 +111,7 @@ async def test_moving_a_family_gives_every_member_the_new_projects_connection(
         for project_id, connection_id in (("c" * 32, old), ("d" * 32, new))
     ]
     conversations = SqlAlchemyConversationStore(db_uri)
-    async with make_client("project_connections", False) as client:
+    async with make_client(False) as client:
         first, second = (
             conversations.create_conversation(
                 agent_id=AGENT_ID,
@@ -142,18 +130,17 @@ async def test_moving_a_family_gives_every_member_the_new_projects_connection(
 
 
 @pytest.mark.parametrize(
-    ("features", "enforce", "status"),
-    [("project_connections", True, 400), ("project_connections", False, 201), ("", True, 201)],
+    ("enforce", "status"),
+    [(True, 400), (False, 201)],
 )
 async def test_an_import_into_an_enforcing_project_is_refused_like_a_move(
-    make_client: Callable[[str, bool], httpx.AsyncClient],
+    make_client: Callable[[bool], httpx.AsyncClient],
     db_uri: str,
-    features: str,
     enforce: bool,
     status: int,
 ) -> None:
     connection = {**CODEX_PROJECT["connections"]["codex"], "enforce": enforce}
-    async with make_client(features, False) as client:
+    async with make_client(False) as client:
         SqlAlchemyAgentStore(db_uri).create(
             builtin_agent_id("codex-native-ui"), "codex-native-ui", "builtin://codex-native-ui"
         )
@@ -185,9 +172,9 @@ CODEX_NATIVE_BUNDLE = bundle_files(
 
 
 async def test_uploaded_agent_follows_the_project_connection(
-    make_client: Callable[[str, bool], httpx.AsyncClient], db_uri: str
+    make_client: Callable[[bool], httpx.AsyncClient], db_uri: str
 ) -> None:
-    async with make_client("project_connections", True) as client:
+    async with make_client(True) as client:
         refused = post_session_bundle(client.post, "/v1/sessions", CODEX_NATIVE_BUNDLE)
         filed = post_session_bundle(
             client.post,
@@ -206,9 +193,9 @@ async def test_uploaded_agent_follows_the_project_connection(
 
 @pytest.mark.parametrize("enforce", [True, False])
 async def test_a_new_session_in_a_project_with_a_host_binding_is_refused_or_noted(
-    make_client: Callable[[str, bool], httpx.AsyncClient], db_uri: str, enforce: bool
+    make_client: Callable[[bool], httpx.AsyncClient], db_uri: str, enforce: bool
 ) -> None:
-    async with make_client("project_connections", False) as client:
+    async with make_client(False) as client:
         created = await post_session_bundle(
             client.post,
             "/v1/sessions",
@@ -227,9 +214,9 @@ async def test_a_new_session_in_a_project_with_a_host_binding_is_refused_or_note
 
 @pytest.mark.parametrize("label", [ROUTING_LABEL, NOTE_LABEL, "omnigent.managed_connection"])
 async def test_clients_cannot_set_the_routing_labels(
-    make_client: Callable[[str, bool], httpx.AsyncClient], label: str
+    make_client: Callable[[bool], httpx.AsyncClient], label: str
 ) -> None:
-    async with make_client("", False) as client:
+    async with make_client(False) as client:
         seeded = await client.post(
             "/v1/sessions", json={"agent_id": AGENT_ID, "labels": {label: "codex"}}
         )
@@ -242,7 +229,7 @@ async def test_clients_cannot_set_the_routing_labels(
 
 
 async def test_a_native_clear_successor_takes_its_routing_from_the_project(
-    make_client: Callable[[str, bool], httpx.AsyncClient],
+    make_client: Callable[[bool], httpx.AsyncClient],
 ) -> None:
     """``/clear`` copies every label of the old session, the server-owned ones included."""
     copied = {
@@ -250,7 +237,7 @@ async def test_a_native_clear_successor_takes_its_routing_from_the_project(
         MANAGED_CONNECTION_LABEL_KEY: "old",
         CODEX_NATIVE_BRIDGE_ID_LABEL_KEY: "b1",
     }
-    async with make_client("project_connections", False) as client:
+    async with make_client(False) as client:
         successor = await client.post(
             "/v1/sessions", json={"agent_id": AGENT_ID, "labels": copied}
         )
@@ -258,45 +245,3 @@ async def test_a_native_clear_successor_takes_its_routing_from_the_project(
     labels = successor.json()["labels"]
     assert labels[CODEX_NATIVE_BRIDGE_ID_LABEL_KEY] == "b1"
     assert not {ROUTING_LABEL, MANAGED_CONNECTION_LABEL_KEY} & labels.keys()
-
-
-async def test_patch_with_the_feature_off_keeps_stored_connections(
-    make_client: Callable[[str, bool], httpx.AsyncClient], db_uri: str
-) -> None:
-    """A config PATCH that omits connections keeps them when the feature is off; null clears."""
-    async with make_client("", False) as client:
-        created = await client.post(
-            "/v1/projects", json={"name": "p", "config": {"host_id": "h", **CODEX_PROJECT}}
-        )
-        project_id = created.json()["id"]
-        patched = await client.patch(f"/v1/projects/{project_id}", json={"config": {"icon": "x"}})
-        assert patched.status_code == 200, patched.text
-        stored = SqlAlchemyProjectStore(db_uri).get(project_id, user_id=None)
-        assert stored is not None and stored.config["connections"] == CODEX_PROJECT["connections"]
-        assert stored.config["icon"] == "x" and "host_id" not in stored.config
-
-        cleared = await client.patch(
-            f"/v1/projects/{project_id}", json={"config": {"connections": None}}
-        )
-        assert cleared.status_code == 200, cleared.text
-    stored = SqlAlchemyProjectStore(db_uri).get(project_id, user_id=None)
-    assert stored is not None and "connections" not in stored.config
-
-
-async def test_the_keep_marker_covers_only_the_config_it_was_set_for(
-    runtime_init: None, db_uri: str
-) -> None:
-    """A marker left in the request's context never keeps connections for another update."""
-    from omnigent.project_connections import KEEP_STORED_CONNECTIONS
-
-    store = SqlAlchemyProjectStore(db_uri)
-    created = store.create("b" * 32, "p", None, config=dict(CODEX_PROJECT))
-    patched = {"icon": "x"}
-    token = KEEP_STORED_CONNECTIONS.set(patched)
-    try:
-        kept = store.update(created.id, user_id=None, config=patched)
-        dropped = store.update(created.id, user_id=None, config={"icon": "y"})
-    finally:
-        KEEP_STORED_CONNECTIONS.reset(token)
-    assert kept is not None and kept.config["connections"] == CODEX_PROJECT["connections"]
-    assert dropped is not None and "connections" not in dropped.config

@@ -66,9 +66,7 @@ describe("FactorySessionDefaults project connection", () => {
       <QueryClientProvider
         client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
       >
-        <CapabilitiesProvider
-          info={{ ...FALLBACK_SERVER_INFO, features: { project_connections: true } }}
-        >
+        <CapabilitiesProvider info={FALLBACK_SERVER_INFO}>
           <FactorySessionDefaults projectId="p_1" enabled />
         </CapabilitiesProvider>
       </QueryClientProvider>,

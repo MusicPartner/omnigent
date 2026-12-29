@@ -163,7 +163,6 @@ async def test_a_fork_leaves_the_flag_of_the_hosts_configuration_behind(
             (["--profile", "team-a"], True),
             {"switching_agent": True},
         ),
-        ({PROJECT_CONNECTION_LABEL_KEY: "codex"}, _UNSET, {"enabled": False}),
     ],
 )
 async def test_a_fork_keeps_every_other_profile_argument(
@@ -181,15 +180,11 @@ async def _fork_of(
     override: tuple[list[str] | None, bool],
     *,
     bound: bool,
-    enabled: bool = True,
     switching_agent: bool = False,
 ) -> tuple[frozenset[str], list[str] | None, bool, dict[str, str]]:
-    flags = SimpleNamespace(enabled=lambda _feature: enabled)
     labels: dict[str, str] = {}
     result = await connect_fork(
-        request=SimpleNamespace(
-            headers={}, app=SimpleNamespace(state=SimpleNamespace(feature_flags=flags))
-        ),
+        request=SimpleNamespace(headers={}, app=SimpleNamespace(state=SimpleNamespace())),
         project_store=_Projects(_config(family) if bound else {}),
         project_id="project",
         user_id="owner",

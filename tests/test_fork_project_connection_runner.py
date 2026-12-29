@@ -1,4 +1,4 @@
-"""A runner reading the session snapshot drops routing only when the server says it is off."""
+"""What a runner asks a server about connections, and a session read without an envelope."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import pytest
 
 from omnigent._fork.project_connection_native import ClaudeLaunchPlan
 from omnigent._fork.project_connection_runner import (
-    server_says_connections_off,
+    server_may_have_connections,
     wrap_fetch_native_launch_snapshot,
     wrap_load_legacy_claude_launch_metadata,
 )
@@ -38,20 +38,22 @@ def _client(info: Any, status: int = 200) -> httpx.AsyncClient:
 
 
 @pytest.mark.parametrize(
-    ("info", "status", "off"),
+    ("info", "status", "possible"),
     [
-        ({"features": {"project_connections": False}}, 200, True),
-        ({"features": {"project_connections": True}}, 200, False),
+        # Only a server of an earlier build says no.
+        ({"features": {"project_connections": False}}, 200, False),
         ({"features": {}}, 200, False),
-        ({}, 200, False),
-        ({"features": {"project_connections": False}}, 503, False),
-        (httpx.ConnectError("down"), 200, False),
+        ({"features": {"project_connections": True}}, 200, True),
+        ({"features": {"project_connections": False}}, 503, True),
+        (httpx.ConnectError("down"), 200, True),
     ],
 )
-async def test_only_an_explicit_off_counts(info: Any, status: int, off: bool) -> None:
+async def test_connections_are_ruled_out_only_by_an_answer(
+    info: Any, status: int, possible: bool
+) -> None:
     async with _client(info, status) as client:
-        assert await server_says_connections_off(client) is off
-    assert await server_says_connections_off(None) is False
+        assert await server_may_have_connections(client) is possible
+    assert await server_may_have_connections(None) is True
 
 
 async def test_a_rate_limited_info_probe_is_sent_again(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -71,7 +73,7 @@ async def test_a_rate_limited_info_probe_is_sent_again(monkeypatch: pytest.Monke
     async with httpx.AsyncClient(
         base_url="https://x.example.com", transport=httpx.MockTransport(handler)
     ) as client:
-        assert await server_says_connections_off(client) is True
+        assert await server_may_have_connections(client) is False
     assert len(pauses) == 1
 
 
@@ -79,23 +81,11 @@ async def _snapshot(**_: Any) -> dict[str, Any]:
     return {"labels": dict(ROUTED), "terminal_launch_args": list(ARGS), "model_override": "m"}
 
 
-async def test_a_snapshot_drops_routing_when_the_server_says_off() -> None:
+async def test_a_routed_snapshot_is_used_as_it_was_read() -> None:
     fetch = wrap_fetch_native_launch_snapshot(_snapshot, None)
-    async with _client({"features": {"project_connections": False}}) as client:
+    async with _client(AssertionError("no /v1/info call")) as client:
         snapshot = await fetch(server_client=client, session_id="s", runtime_label="Codex")
-    assert snapshot["labels"] == {"team": "a"}
-    assert snapshot["terminal_launch_args"] == ARGS
-    assert snapshot["model_override"] == "m"
-
-
-@pytest.mark.parametrize(
-    "info", [{"features": {"project_connections": True}}, httpx.ConnectError("down")]
-)
-async def test_a_snapshot_keeps_routing_unless_the_server_says_off(info: Any) -> None:
-    fetch = wrap_fetch_native_launch_snapshot(_snapshot, None)
-    async with _client(info) as client:
-        snapshot = await fetch(server_client=client, session_id="s", runtime_label="Codex")
-    assert snapshot["labels"] == ROUTED and snapshot["terminal_launch_args"] == ARGS
+    assert snapshot == await _snapshot()
 
 
 async def test_an_unrouted_snapshot_never_asks_the_server() -> None:
@@ -113,34 +103,20 @@ class _Metadata:
     plan: ClaudeLaunchPlan
 
 
-@pytest.mark.parametrize(("off", "routed"), [(True, False), (False, True)])
-async def test_claude_metadata_without_an_envelope_follows_the_server(
-    off: bool, routed: bool
-) -> None:
+async def test_claude_metadata_without_an_envelope_is_used_as_it_was_read() -> None:
+    labels = {**ROUTED, "omnigent.project_connection": "claude"}
+    read = _Metadata(["--verbose"], ClaudeLaunchPlan("s", labels))
+
     async def legacy(server_client: Any, session_id: str) -> _Metadata:
-        labels = {**ROUTED, "omnigent.project_connection": "claude"}
-        return _Metadata(
-            ["--settings", "/p/settings.json", "--verbose"], ClaudeLaunchPlan(session_id, labels)
-        )
+        return read
 
     load = wrap_load_legacy_claude_launch_metadata(legacy, None)
-    async with _client({"features": {"project_connections": not off}}) as client:
-        metadata = await load(client, "s")
-    assert metadata.terminal_launch_args == ["--settings", "/p/settings.json", "--verbose"]
-    assert metadata.plan.managed is routed
-    if routed:
-        assert metadata.plan.routing["omnigent.project_connection"] == "claude"
-    else:
-        assert metadata.plan.routing == {}
+    async with _client(AssertionError("no /v1/info call")) as client:
+        assert await load(client, "s") is read
 
 
-@pytest.mark.parametrize(("off", "routed"), [(True, False), (False, True)])
-async def test_the_runners_own_snapshot_read_plans_the_launch_from_its_labels(
-    off: bool, routed: bool
-) -> None:
+async def test_the_runners_own_snapshot_read_plans_the_launch_from_its_labels() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/v1/info":
-            return httpx.Response(200, json={"features": {"project_connections": not off}})
         assert request.url.path == "/v1/sessions/s"
         return httpx.Response(200, json={"labels": ROUTED})
 
@@ -148,8 +124,7 @@ async def test_the_runners_own_snapshot_read_plans_the_launch_from_its_labels(
         base_url="https://x.example.com", transport=httpx.MockTransport(handler)
     ) as client:
         metadata = await orchestration._load_legacy_claude_launch_metadata(client, "s")
-    expected = {key: value for key, value in ROUTED.items() if key != "team"} if routed else {}
-    assert metadata.plan.routing == expected
+    assert metadata.plan.routing == {key: ROUTED[key] for key in ROUTED if key != "team"}
 
 
 def test_the_runner_snapshot_paths_are_patched() -> None:

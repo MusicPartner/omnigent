@@ -17373,8 +17373,7 @@ async def _handle_mcp_tools_call(
 
         if call_result.action == PolicyAction.ASK:
             if request is not None:
-                flags = request.app.state.feature_flags
-                settled = ask_disposition(flags, conv, namespaced_name, call_result, "tool_call")
+                settled = ask_disposition(conv, namespaced_name, call_result, "tool_call")
                 if settled is not None:
                     return _mcp_error_response(rpc_id, -32000, settled.feedback)
             # Emit elicitation SSE event (for REPL approval UI) and return

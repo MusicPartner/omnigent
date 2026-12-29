@@ -141,13 +141,19 @@ def _client(
     return TestClient(app), hosts
 
 
-def test_list_shows_only_the_settings_whose_feature_is_on() -> None:
-    client, _ = _client(features={Feature.OUTBOUND_PRIVACY, Feature.ACP_POLICY_ALL_TOOLS})
+@pytest.mark.parametrize(
+    ("features", "flagged"), [(set(), []), ({Feature.OUTBOUND_PRIVACY}, ["outbound_privacy"])]
+)
+def test_list_hides_a_setting_whose_feature_is_off(
+    features: set[Feature], flagged: list[str]
+) -> None:
+    client, _ = _client(features=features)
     response = client.get("/v1/central-settings", headers={"X-User": ADMIN})
     assert response.status_code == 200
     assert [row["name"] for row in response.json()["settings"]] == [
-        "outbound_privacy",
+        *flagged,
         "acp_policy_all_tools",
+        "azure_devops_server",
     ]
 
 
@@ -176,7 +182,12 @@ def test_an_older_page_that_names_no_types_gets_only_the_types_it_knows(
     register_only(monkeypatch, *registry._registered, NUMBER, TEXT, LIST)
     client, _ = _client(features={Feature.OUTBOUND_PRIVACY})
     rows = client.get("/v1/central-settings", headers={"X-User": ADMIN}).json()["settings"]
-    assert [row["name"] for row in rows] == ["example_list", "outbound_privacy"]
+    assert [row["name"] for row in rows] == [
+        "example_list",
+        "outbound_privacy",
+        "acp_policy_all_tools",
+        "azure_devops_server",
+    ]
     assert "minimum" not in rows[1] and "max_length" not in rows[1]
 
 
@@ -249,7 +260,7 @@ def test_a_row_reports_its_pin_reason_and_each_hosts_support() -> None:
         "host-old": _Connection("Beta", []),
     }
     client, _ = _client(
-        features={Feature.ACP_POLICY_ALL_TOOLS},
+        features=set(),
         connections=connections,
         config={"acp_policy": {"all_tools": True}},
     )
@@ -299,7 +310,7 @@ def test_put_stores_the_value_returns_the_row_and_pushes_to_capable_hosts() -> N
 def test_a_host_list_change_reaches_the_host_process_as_a_list() -> None:
     capable = _Connection("Alpha", [registry.CAP_CENTRAL_SETTINGS, CAP_AZURE_DEVOPS_SERVER])
     client, _ = _client(
-        features={Feature.AZURE_DEVOPS_SERVER},
+        features=set(),
         connections={"host-new": capable},
         store=_Store(),
     )
@@ -327,9 +338,9 @@ def test_a_host_list_change_reaches_the_host_process_as_a_list() -> None:
             404,
         ),
         (
-            "/v1/central-settings/acp_policy_all_tools",
+            "/v1/central-settings/outbound_privacy",
             {"mode": "enforced", "value": True},
-            {Feature.OUTBOUND_PRIVACY},
+            set(),
             {},
             True,
             404,
@@ -337,7 +348,7 @@ def test_a_host_list_change_reaches_the_host_process_as_a_list() -> None:
         (
             "/v1/central-settings/acp_policy_all_tools",
             {"mode": "host_decides", "value": True},
-            {Feature.ACP_POLICY_ALL_TOOLS},
+            set(),
             {"acp_policy": {"all_tools": True}},
             True,
             409,
@@ -361,7 +372,7 @@ def test_a_host_list_change_reaches_the_host_process_as_a_list() -> None:
         (
             "/v1/central-settings/acp_policy_all_tools",
             {"mode": "enforced", "value": "on"},
-            {Feature.ACP_POLICY_ALL_TOOLS},
+            set(),
             {},
             True,
             422,
@@ -435,7 +446,7 @@ def test_the_list_and_put_reach_the_database_off_the_event_loop() -> None:
     store = _LoopRecordingStore()
     client, _ = _client(features={Feature.OUTBOUND_PRIVACY}, store=store)
     client.get("/v1/central-settings", headers={"X-User": ADMIN})
-    assert store.on_loop == [("read_all", False)]
+    assert set(store.on_loop) == {("read_all", False)}
     store.on_loop.clear()
     client.put(
         "/v1/central-settings/outbound_privacy",
@@ -514,22 +525,24 @@ def test_summary_caps_the_exceptions_and_counts_the_rest() -> None:
 
 def test_an_exception_names_the_version_a_host_needs_for_a_host_delivered_setting() -> None:
     client, _ = _client(
-        features={Feature.AZURE_DEVOPS_SERVER},
+        features=set(),
         connections={"host-old": _Connection("Older", [CAP_AZURE_DEVOPS_SERVER], "0.24.0")},
         store=_Store(),
     )
-    row = client.get("/v1/central-settings", headers={"X-User": ADMIN}).json()["settings"][0]
+    row = client.get("/v1/central-settings", headers={"X-User": ADMIN}).json()["settings"][1]
+    assert row["name"] == "azure_devops_server"
     [exception] = row["host_summary"]["exceptions"]
     assert exception["reason"] == "Runs Omnigent 0.24.0; needs 0.25 or newer"
 
 
 def test_an_exception_for_a_host_with_an_unknown_version_says_an_older_omnigent() -> None:
     client, _ = _client(
-        features={Feature.AZURE_DEVOPS_SERVER},
+        features=set(),
         connections={"host-old": _Connection("Older", [])},
         store=_Store(),
     )
-    row = client.get("/v1/central-settings", headers={"X-User": ADMIN}).json()["settings"][0]
+    row = client.get("/v1/central-settings", headers={"X-User": ADMIN}).json()["settings"][1]
+    assert row["name"] == "azure_devops_server"
     [exception] = row["host_summary"]["exceptions"]
     assert exception["reason"] == "Runs an older Omnigent; needs 0.25 or newer"
 
@@ -625,17 +638,18 @@ def test_hosts_page_accepts_the_largest_page() -> None:
 
 
 def test_hosts_page_refuses_unknown_and_disabled_settings_and_members() -> None:
-    client, _ = _client(features={Feature.OUTBOUND_PRIVACY})
+    client, _ = _client(features=set())
     assert (
         client.get("/v1/central-settings/runner_pool/hosts", headers={"X-User": ADMIN}).status_code
         == 404
     )
     assert (
         client.get(
-            "/v1/central-settings/acp_policy_all_tools/hosts", headers={"X-User": ADMIN}
+            "/v1/central-settings/outbound_privacy/hosts", headers={"X-User": ADMIN}
         ).status_code
         == 404
     )
+    client, _ = _client(features={Feature.OUTBOUND_PRIVACY})
     assert (
         client.get(
             "/v1/central-settings/outbound_privacy/hosts", headers={"X-User": MEMBER}

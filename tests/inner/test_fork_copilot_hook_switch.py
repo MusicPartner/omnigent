@@ -15,6 +15,7 @@ from omnigent._fork import patches
 from omnigent.inner import acp_copilot_policy_hook as hook
 from omnigent.inner.acp_assisted import AssistedGate
 from omnigent.inner.acp_executor import AcpAgentConfig, AcpExecutor
+from omnigent.inner.acp_policy_server_setting import STAMP_ENV_VAR
 from omnigent.inner.copilot_hook_switch import (
     hook_switch_file,
     hook_switch_reason,
@@ -328,7 +329,7 @@ def test_only_a_launch_that_relies_on_the_hook_is_refused(
 ) -> None:
     home, workspace = tmp_path / "home", tmp_path / "workspace"
     monkeypatch.setenv("COPILOT_HOME", str(home))
-    monkeypatch.setenv("OMNIGENT_FEATURES", "acp_policy_all_tools" if setting else "")
+    monkeypatch.setenv(STAMP_ENV_VAR, "1" if setting else "0")
     monkeypatch.setenv("HARNESS_COPILOT_EXECUTION_MODE", "agent")
     path = _write(workspace, name, text)
     settings = {} if mode is None else {"permission_mode": mode}

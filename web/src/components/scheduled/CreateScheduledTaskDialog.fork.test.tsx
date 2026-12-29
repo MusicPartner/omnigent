@@ -94,7 +94,6 @@ describe("CreateScheduledTaskDialog project connection", () => {
         <CapabilitiesProvider
           info={{
             ...SERVER_INFO_OFFLINE_FALLBACK,
-            features: { project_connections: true },
             scheduled_task_projects: true,
           }}
         >

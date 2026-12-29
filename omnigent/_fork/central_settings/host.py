@@ -62,15 +62,7 @@ def decode_frame_object(msg: dict[str, Any]) -> HostCentralSettingsFrame:
 
 
 def push_to_host(central: state.CentralSettings, conn: Any) -> None:
-    """Send *conn* the current values when its host advertises the capability.
-
-    Sends nothing while no setting that hosts take is available, so a deployment that never
-    turned one on adds no frames.
-    """
-    if not any(
-        each.host_delivered and central.setting_enabled(each) for each in registry.settings()
-    ):
-        return
+    """Send *conn* the current values when its host advertises the capability."""
     if registry.CAP_CENTRAL_SETTINGS not in conn.hello.capabilities:
         return
     conn.enqueue(encode_frame(HostCentralSettingsFrame(central.host_values())))
@@ -87,6 +79,8 @@ def push_to_online_hosts(central: state.CentralSettings, host_registry: Any) -> 
 def _build_settings(
     config: Any, feature_flags: Any, permission_store: Any | None, schema_kwargs: Any
 ) -> state.CentralSettings:
+    from sqlalchemy.exc import SQLAlchemyError
+
     from omnigent.stores.central_settings_store import CentralSettingsStore
 
     store = (
@@ -94,6 +88,12 @@ def _build_settings(
         if permission_store is not None
         else None
     )
+    if store is not None:
+        # /v1/info answers from the rows in memory, so a server that just started has them.
+        try:
+            store.read_all()
+        except SQLAlchemyError:  # The next read that needs them asks the database again.
+            _logger.warning("could not read the central settings at start", exc_info=True)
     return state.build_central_settings(
         config=config, environ=os.environ, store=store, feature_enabled=feature_flags.enabled
     )

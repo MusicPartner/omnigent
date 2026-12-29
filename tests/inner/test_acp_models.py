@@ -254,8 +254,8 @@ def test_listing_copilot_models_needs_no_policy_and_no_hook(
 ) -> None:
     monkeypatch.setenv("COPILOT_HOME", str(tmp_path))
     config = AcpAgentConfig(command="copilot --acp")
-    for features in ("acp_policy_all_tools", ""):
-        monkeypatch.setenv("OMNIGENT_FEATURES", features)
+    for all_tools in ("1", "0"):
+        monkeypatch.setenv("OMNIGENT_SERVER_ACP_POLICY_ALL_TOOLS", all_tools)
         env = acp_models._probe_executor_class()(config)._build_spawn_env()
         assert env["COPILOT_HOME"] == str(tmp_path)
         assert acp_copilot_policy_hook.ASK_ALL_ENV not in env

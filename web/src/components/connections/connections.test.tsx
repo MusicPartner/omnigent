@@ -10,12 +10,11 @@ import { ManagedConnectionsSettings } from "./ManagedConnectionsSettings";
 import { ProjectConnectionsSection } from "./ProjectConnectionsSection";
 
 const state = vi.hoisted(() => ({
-  features: { project_connections: true } as Record<string, boolean>,
   isAdmin: false,
   singleUser: false,
 }));
 vi.mock("@/lib/CapabilitiesContext", () => ({
-  useServerInfo: () => ({ features: state.features, single_user: state.singleUser }),
+  useServerInfo: () => ({ single_user: state.singleUser }),
 }));
 vi.mock("@/hooks/useIsAdmin", () => ({ useIsAdmin: () => state.isAdmin }));
 
@@ -59,7 +58,6 @@ function renderWithClient(ui: React.ReactNode) {
 }
 
 beforeEach(() => {
-  state.features = { project_connections: true };
   state.isAdmin = false;
   state.singleUser = false;
   for (const fn of Object.values(api)) fn.mockReset();
@@ -68,13 +66,6 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("ManagedConnectionsSettings", () => {
-  it("renders nothing and asks the server nothing while the flag is off", () => {
-    state.features = {};
-    const { container } = renderWithClient(<ManagedConnectionsSettings />);
-    expect(container).toBeEmptyDOMElement();
-    expect(api.listManagedConnections).not.toHaveBeenCalled();
-  });
-
   it("explains that the operator must configure a cipher when the list route is absent", async () => {
     api.listManagedConnections.mockResolvedValue(null);
     renderWithClient(<ManagedConnectionsSettings />);
@@ -628,12 +619,7 @@ describe("ProjectConnectionsSection", () => {
   });
   const config = hostConfig(true);
 
-  it("renders nothing while the flag is off or without a stored project", () => {
-    state.features = {};
-    const off = renderSection("p1", config);
-    expect(screen.queryByTestId("project-connections")).toBeNull();
-    off.unmount();
-    state.features = { project_connections: true };
+  it("renders nothing without a stored project", () => {
     renderSection(null, {});
     expect(screen.queryByTestId("project-connections")).toBeNull();
   });

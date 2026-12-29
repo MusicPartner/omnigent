@@ -1,6 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { isFeatureEnabled, type ServerInfo } from "@/lib/capabilities";
 import { isCopilotAccountHarness } from "@/lib/forkCopilotAccount";
 import { builtinHarness } from "@/lib/harnessRows";
 import { authenticatedFetch } from "@/lib/identity";
@@ -49,20 +48,18 @@ interface Selection {
   execution?: Option;
 }
 
-export function useCopilotPermission(info: ServerInfo | "loading", harness: string | null) {
+export function useCopilotPermission(harness: string | null) {
   const [selection, setSelection] = useState<Selection | null>(null);
-  const enabled = isFeatureEnabled(info, "unattended_sessions");
   const copilot = harness !== null && isCopilotAccountHarness(harness);
   const { data: declaredModes } = useQuery({
     queryKey: ["copilot-declared-modes"],
     queryFn: fetchDeclaredModes,
     staleTime: 30_000,
-    enabled: enabled && copilot,
+    enabled: copilot,
   });
   const declared = harness ? declaredModes?.[builtinHarness(harness)] : undefined;
   if (
     !harness ||
-    !enabled ||
     // An older server declares no modes, and refuses them for the terminal.
     (harness === "copilot-native" && !declared?.permission_modes) ||
     !(

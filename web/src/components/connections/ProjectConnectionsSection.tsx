@@ -14,7 +14,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { ForkLoadFailed } from "@/components/ForkLoadFailed";
-import { useConnectionsEnabled, useManagedConnections } from "@/hooks/useConnections";
+import { useManagedConnections } from "@/hooks/useConnections";
 import { useProjectConfig } from "@/hooks/useConversations";
 import {
   CONNECTION_FAMILIES,
@@ -186,7 +186,7 @@ function FamilyConnection({
   );
 }
 
-/** Project settings Model connections section. Renders nothing when the flag is off or no project. */
+/** Project settings Model connections section. Renders nothing without a project. */
 export function ProjectConnectionsSection({
   projectId,
   disabled,
@@ -200,10 +200,9 @@ export function ProjectConnectionsSection({
   onUnsavedChange?: (unsaved: boolean) => void;
   onSavingChange?: (saving: boolean) => void;
 }) {
-  const enabled = useConnectionsEnabled();
-  const query = useManagedConnections(enabled && projectId !== null);
+  const query = useManagedConnections(projectId !== null);
   const managed = query.data;
-  const config = useProjectConfig(enabled ? projectId : null).data;
+  const config = useProjectConfig(projectId).data;
   const state = useProjectConnectionDrafts(projectId, config);
   const { edited, saving } = state;
   useEffect(() => {
@@ -214,7 +213,7 @@ export function ProjectConnectionsSection({
     onSavingChange?.(saving);
     return () => onSavingChange?.(false);
   }, [saving, onSavingChange]);
-  if (!enabled || projectId === null) return null;
+  if (projectId === null) return null;
   return (
     <section className="flex flex-col gap-3" data-testid="project-connections">
       <div className="flex flex-col">

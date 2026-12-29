@@ -1,4 +1,4 @@
-// Fork: the Azure DevOps automation trigger, behind the azure_devops_server flag. Upstream
+// Fork: the Azure DevOps automation trigger, while the server names a Server host. Upstream
 // trigger templates reach it through one-line seams. This module imports only types from
 // triggerTemplates.ts, so the two never form a runtime cycle.
 

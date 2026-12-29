@@ -173,7 +173,7 @@ async def test_every_start_without_the_connection_is_refused_where_the_project_e
     # The same start with the connection does not read the project.
     routed = {**filed, "labels": {**(filed.get("labels") or {}), **_routed(family)}}
     read = await _start(family, monkeypatch, routed, answers=server, envelope=envelope)
-    assert read == ([] if envelope else [f"/v1/sessions/{SESSION}", "/v1/info"])
+    assert read == ([] if envelope else [f"/v1/sessions/{SESSION}"])
 
 
 @pytest.mark.parametrize("family", FAMILIES)

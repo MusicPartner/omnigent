@@ -1,7 +1,7 @@
 """Attribute Azure DevOps pull requests that agents create or change through MCP tools.
 
-Gated by the ``azure_devops_server`` release feature, read on each call. Off, both hooks
-answer exactly as upstream does. The leaf is
+Without a configured Azure DevOps Server host, both hooks answer exactly as upstream does.
+The leaf is
 ``omnigent/runner/git_providers/azure_devops_mcp.py``.
 """
 

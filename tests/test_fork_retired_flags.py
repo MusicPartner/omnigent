@@ -24,9 +24,26 @@ def test_a_removed_flag_is_ignored_with_a_warning(
 ) -> None:
     named = ",".join(f"{prefix}{name}" for name in sorted(RETIRED_FLAGS))
     with caplog.at_level(logging.WARNING):
-        flags = resolve_feature_flags({FEATURES_ENV_VAR: f"{named},project_connections"})
-    assert flags.enabled(Feature.PROJECT_CONNECTIONS)
+        flags = resolve_feature_flags({FEATURES_ENV_VAR: f"{named},runner_pool"})
+    assert flags.enabled(Feature.RUNNER_POOL)
     assert all(f"{prefix}{name} has been retired" in caplog.text for name in RETIRED_FLAGS)
+
+
+@pytest.mark.parametrize(("prefix", "on"), [("", True), ("-", False)])
+def test_a_server_starts_with_the_whole_line_of_an_earlier_release(prefix: str, on: bool) -> None:
+    names = (
+        "connection_attribution_headers",
+        "credentials_fail_closed",
+        "request_secret",
+        "unattended_sessions",
+        "project_connections",
+        "acp_policy_all_tools",
+        "azure_devops_server",
+        "outbound_privacy",
+        "runner_pool",
+    )
+    flags = resolve_feature_flags({FEATURES_ENV_VAR: ",".join(prefix + name for name in names)})
+    assert flags.enabled(Feature.OUTBOUND_PRIVACY) is flags.enabled(Feature.RUNNER_POOL) is on
 
 
 def test_a_misspelled_flag_still_stops_the_start() -> None:

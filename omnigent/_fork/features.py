@@ -239,7 +239,6 @@ FEATURES: tuple[ForkFeature, ...] = (
         id="policy_parity",
         title="Policy and question support across harnesses",
         upstream_pr=True,
-        flags=("acp_policy_all_tools",),
         paths=(
             "omnigent/_fork/acp_copilot_policy.py",
             "omnigent/_fork/acp_question.py",
@@ -315,7 +314,6 @@ FEATURES: tuple[ForkFeature, ...] = (
         id="azure_devops",
         title="Azure DevOps Server",
         upstream_pr=True,
-        flags=("azure_devops_server",),
         paths=(
             "omnigent/_fork/azure_devops_*.py",
             "omnigent/git_providers/azure_devops_server.py",
@@ -396,7 +394,6 @@ FEATURES: tuple[ForkFeature, ...] = (
         id="unattended",
         title="Unattended sessions",
         upstream_pr=True,
-        flags=("unattended_sessions",),
         paths=("omnigent/_fork/unattended.py",),
         depends=("policy_parity", "copilot"),
     ),
@@ -404,7 +401,6 @@ FEATURES: tuple[ForkFeature, ...] = (
         id="connections",
         title="Managed LLM connections",
         upstream_pr=False,
-        flags=("project_connections",),
         paths=(
             "omnigent/_fork/harness_connections.py",
             "omnigent/_fork/project_connection*.py",

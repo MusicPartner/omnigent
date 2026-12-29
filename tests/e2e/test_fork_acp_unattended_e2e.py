@@ -38,7 +38,6 @@ class Stack:
     client: httpx.Client
     task_id: str
     workspace: Path
-    unattended: bool
 
     def snapshot(self, session_id: str) -> dict:
         return self.client.get(f"/v1/sessions/{session_id}").raise_for_status().json()
@@ -114,10 +113,8 @@ class Stack:
             thread.join(30)
 
 
-@pytest.fixture(scope="module", params=[True, False], ids=["flag-on", "flag-off"])
-def stack(
-    request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory
-) -> Iterator[Stack]:
+@pytest.fixture(scope="module")
+def stack(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Stack]:
     root = tmp_path_factory.mktemp("fork-acp-unattended")
     server_config, host_config = root / "server-config", root / "host-config"
     server_config.mkdir()
@@ -127,7 +124,6 @@ def stack(
     (host_config / "config.yaml").write_text(yaml.safe_dump({"acp": {"agents": agents}}))
     server_env = {
         "OMNIGENT_CONFIG_HOME": str(server_config),
-        "OMNIGENT_FEATURES": "unattended_sessions" if request.param else "",
     }
     with (
         server_runner(root / "stack", server_env=server_env) as processes,
@@ -158,19 +154,12 @@ def stack(
                 **placement,
             },
         ).raise_for_status()
-        yield Stack(client, task.json()["id"], processes.workspace, request.param)
+        yield Stack(client, task.json()["id"], processes.workspace)
 
 
 def test_a_scheduled_run_ends_and_a_watching_person_still_decides(stack: Stack) -> None:
     session_id = stack.start_run()
     # The agent takes the last line of the scheduled run's prompt as the command it asks for.
-    if not stack.unattended:
-        # As before: the card waits for a person, who is the one to end the run.
-        (card,) = stack.finish(session_id, 1, "Allow once")
-        assert stack.reply(session_id).startswith("Allowed: ")
-        assert "Reason:" not in stack.reply(session_id)
-        return
-
     assert stack.finish(session_id, 1) == []
     assert stack.reply(session_id).startswith("Refused: ")
     reason = "Nobody is watching this session, so the question was answered no."

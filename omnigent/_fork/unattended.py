@@ -156,15 +156,10 @@ register_launch_contributor(
 )
 
 
-def review_labels(
-    harness: str | None,
-    raw_harness: str | None,
-    mode: str | None,
-    args: list[str] | None,
-    labels: Mapping[str, str],
-    execution_mode: str | None = None,
-) -> dict[str, str]:
-    """Keep the ACP slug and require explicit review selection outside native sessions."""
+def _refuse_without_approvals(
+    harness: str | None, args: list[str] | None, labels: Mapping[str, str]
+) -> None:
+    """Refuse launch arguments or a label that start a session without permission checks."""
     from omnigent.errors import ErrorCode, OmnigentError
     from omnigent.server.scheduled.fire import launch_args_skip_approval
     from omnigent.server.scheduled.harness_settings import CODEX_NATIVE_BYPASS_SANDBOX_LABEL_KEY
@@ -177,10 +172,25 @@ def review_labels(
         raise OmnigentError(
             "A session cannot skip permission checks", code=ErrorCode.INVALID_INPUT
         )
+
+
+def review_labels(
+    harness: str | None,
+    raw_harness: str | None,
+    mode: str | None,
+    args: list[str] | None,
+    labels: Mapping[str, str],
+    execution_mode: str | None = None,
+) -> dict[str, str]:
+    """Keep the ACP slug and require explicit review selection outside native sessions."""
+    from omnigent.errors import ErrorCode, OmnigentError
+
     if harness in ("claude-native", "codex-native"):
         return {LABEL: harness}
     if harness == "acp":
         harness = builtin_acp_harness(raw_harness) or raw_harness
+    if harness in COPILOT:  # A person chooses Allow all with ``permission_mode``.
+        _refuse_without_approvals(harness, args, labels)
     if execution_mode is not None and (
         harness not in COPILOT or execution_mode not in EXECUTION_MODES
     ):
@@ -249,18 +259,22 @@ def create_labels(
         CLAUDE_NATIVE_BRIDGE_ID_LABEL_KEY,
         CODEX_NATIVE_BRIDGE_ID_LABEL_KEY,
     )
-    from omnigent.server.feature_flags import Feature, FeatureFlags
     from omnigent.server.routes.scheduled_task_permissions import request_from_agent
 
     labels: dict[str, str] = {}
-    flags = getattr(request.app.state, "feature_flags", FeatureFlags())
+    from_agent = request_from_agent(request)
+    # A terminal's own replacement (/clear) goes on in the mode its person chose.
+    replacement = (
+        CLAUDE_NATIVE_BRIDGE_ID_LABEL_KEY in body.labels
+        or CODEX_NATIVE_BRIDGE_ID_LABEL_KEY in body.labels
+    )
+    if from_agent and not replacement:
+        _refuse_without_approvals(harness, body.terminal_launch_args, body.labels)
     if (
-        flags.enabled(Feature.UNATTENDED_SESSIONS)
-        and not started_for_another
+        not started_for_another
         and body.parent_session_id is None
         and not body.sub_agent_name
-        and CLAUDE_NATIVE_BRIDGE_ID_LABEL_KEY not in body.labels
-        and CODEX_NATIVE_BRIDGE_ID_LABEL_KEY not in body.labels
+        and not replacement
     ):
         labels = review_labels(
             harness,
@@ -271,7 +285,7 @@ def create_labels(
             body.execution_mode,
         )
         # The refusals above hold for an agent's request too, but the choice is a person's.
-        if request_from_agent(request):
+        if from_agent:
             labels = {}
         if spec is not None:
             _keep_spec_mode(spec, labels)
@@ -396,85 +410,6 @@ register(
         wrap_run_copy_dropped_label_keys,
         "da9c0fbe6b89cd06",
         "a run copied from a source session keeps only a person's stricter review",
-        layer=1,
-    )
-)
-
-
-def _serving_flag() -> bool | None:
-    """Whether this server has unattended sessions on, read live; ``None`` outside a server."""
-    from omnigent.server import feature_flags
-
-    current = feature_flags._serving_feature_flags
-    if current is None:
-        return None
-    try:
-        return current().enabled(feature_flags.Feature.UNATTENDED_SESSIONS)
-    except Exception:  # noqa: BLE001 - a failing provider reads as off, the safe default
-        return False
-
-
-def _labels_with_flag_off(labels: Mapping[str, str]) -> dict[str, str]:
-    """*labels* without allow-all and autopilot, the modes the flag has to be on for.
-
-    Manual, assisted and plan stay: the agent's own mode can be looser than the one chosen.
-    """
-    kept = {key: value for key, value in labels.items() if key not in (MODE, EXECUTION)}
-    plan = labels.get(EXECUTION) == "plan"
-    if labels.get(MODE) in REVIEW_MODES:
-        kept[MODE] = labels[MODE]
-    elif plan:
-        kept[MODE] = REVIEW_MODES[0]
-    if plan:
-        kept[EXECUTION] = "plan"
-    return kept
-
-
-def wrap_session_init_payload(
-    original: Callable[..., Any], _module: object = None
-) -> Callable[..., Any]:
-    """Start a runner session without the loose modes once the flag is off."""
-
-    @functools.wraps(original)
-    def build(conversation: Conversation, **kwargs: Any) -> Any:
-        if {MODE, EXECUTION} & conversation.labels.keys() and _serving_flag() is False:
-            labels = _labels_with_flag_off(conversation.labels)
-            conversation = dataclasses.replace(conversation, labels=labels)
-        return original(conversation, **kwargs)
-
-    return build
-
-
-def _labels_in_force(original: Callable[..., dict[str, str]], _module: object) -> Any:
-    """Leave the loose modes out of a session's answer too: a terminal's launch reads it."""
-
-    @functools.wraps(original)
-    def labels_with_closed_status(*args: Any, **kwargs: Any) -> dict[str, str]:
-        labels = original(*args, **kwargs)
-        if {MODE, EXECUTION} & labels.keys() and _serving_flag() is False:
-            return _labels_with_flag_off(labels)
-        return labels
-
-    return labels_with_closed_status
-
-
-register(
-    Patch(
-        "omnigent.util.session_lifecycle",
-        "labels_with_closed_status",
-        _labels_in_force,
-        "4c9ef1e0bf8071b2",
-        "a terminal starts without the loose modes once their flag is off",
-    )
-)
-# Importers bind the wrapped builder: the patch applies before they import it.
-register(
-    Patch(
-        "omnigent.runner.session_init_protocol",
-        "build_runner_session_init_payload",
-        wrap_session_init_payload,
-        "62a75617d90ee5e4",
-        "a runner session starts without the loose modes once their flag is off",
         layer=1,
     )
 )
@@ -949,16 +884,13 @@ def _bound_ask_hold(original: Callable[..., Any], _module: object) -> Callable[.
         import asyncio
 
         from omnigent.errors import ElicitationDeclinedError
-        from omnigent.server.feature_flags import FeatureFlags
         from omnigent.spec.types import Phase
 
         store = kwargs["conversation_store"]
         if phase == Phase.REQUEST:
             # A posted message is held without the question every other path asks before.
             session = await asyncio.to_thread(store.get_conversation, session_id)
-            flags = getattr(request.app.state, "feature_flags", FeatureFlags())
             if refusal := ask_disposition(
-                flags,
                 session,
                 "request",
                 kwargs["result"],
@@ -1041,12 +973,8 @@ class _UnattendedDisposition:
 
     def disposition(self, ask: PolicyAsk) -> AskDisposition | None:
         """Reject without applying any of the ASK's deferred writes or interrupting the turn."""
-        from omnigent.server.feature_flags import Feature
-
         _shown_to_watcher.set(False)
         _popup_only.set(False)
-        if not ask.flags.enabled(Feature.UNATTENDED_SESSIONS):
-            return None
         session = ask.session
         mode = _automatic_mode(session)
         if mode is None:
@@ -1137,7 +1065,7 @@ async def refuse_unwatched_question(
     from omnigent.server.routes._sessions.common import _session_active_response_cache
 
     elicitation_id = event.get("elicitation_id")
-    if not isinstance(elicitation_id, str) or not _serving_flag():
+    if not isinstance(elicitation_id, str):
         return False
     turn = _session_active_response_cache.get(session_id)
     session = await asyncio.to_thread(conversation_store.get_conversation, session_id)
@@ -1235,7 +1163,6 @@ def _bound_own_card(original: Callable[..., Any], _module: object) -> Callable[.
         import asyncio
 
         from omnigent.runtime import get_conversation_store
-        from omnigent.server.feature_flags import Feature, FeatureFlags
         from omnigent.server.schemas import ElicitationResult
 
         card = functools.partial(original, request, session_id=session_id, params=params)
@@ -1245,9 +1172,6 @@ def _bound_own_card(original: Callable[..., Any], _module: object) -> Callable[.
             params.phase not in ("tool_call", "request", "llm_request")
         )
         if not answers_no and not asker.startswith("copilot_native_"):
-            return await card(**kwargs)
-        flags = getattr(request.app.state, "feature_flags", FeatureFlags())
-        if not flags.enabled(Feature.UNATTENDED_SESSIONS):
             return await card(**kwargs)
         session = await asyncio.to_thread(get_conversation_store().get_conversation, session_id)
         if session is None:

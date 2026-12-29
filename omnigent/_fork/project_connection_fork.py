@@ -22,7 +22,6 @@ from omnigent.project_connections import (
     PROJECT_CONNECTION_LABEL_KEY,
     ProjectConnectionError,
     apply_project_connection_at_create,
-    connections_enabled,
     connections_from_config,
     load_agent_spec,
     session_project_id,
@@ -88,8 +87,6 @@ async def fork_connection(
     :param logger: Logger for an unreadable spec.
     :raises ProjectConnectionError: When enforce cannot be satisfied for the fork.
     """
-    if not connections_enabled(request):
-        return ForkConnection()
     if agent_cache is None:
         from omnigent.runtime import get_agent_cache
 
@@ -199,7 +196,7 @@ async def connect_fork(
     :raises ProjectConnectionError: When enforce cannot be satisfied for the fork.
     """
     # Only a continuation keeps its source's Smart Routing.
-    if continuation_harness is not None and project_id and connections_enabled(request):
+    if continuation_harness is not None and project_id:
         project = await asyncio.to_thread(project_store.get, project_id, user_id=user_id)
         if project is not None:
             refuse_smart_routing(source, project.config)
@@ -209,7 +206,7 @@ async def connect_fork(
     else:
         started_with = None if switching_agent else source.terminal_launch_args
     kept = without_host_selector(source, started_with)
-    if not switching_agent and kept != started_with and connections_enabled(request):
+    if not switching_agent and kept != started_with:
         started_with = override = kept
         override_set = True
     connect = functools.partial(
@@ -224,7 +221,7 @@ async def connect_fork(
         harness=fork_harness(continuation_harness, source.harness_override, copy_model_settings),
         launch_args=started_with,
     )
-    if project_id is None and source.parent_conversation_id and connections_enabled(request):
+    if project_id is None and source.parent_conversation_id:
         await _refuse_to_leave_project(request, project_store, user_id, source, connect)
     connection = await connect(project_id=project_id)
     extra_labels.update(connection.labels or {})

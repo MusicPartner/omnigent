@@ -10,7 +10,6 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-from fastapi import FastAPI
 
 from omnigent._fork import patches, unattended
 from omnigent._fork.copilot_manual_tools import ASK_TOOLS, POLICY
@@ -22,7 +21,6 @@ from omnigent.runner.identity import RUNNER_TUNNEL_TOKEN_HEADER, token_bound_run
 from omnigent.runner.proxy_mcp_manager import ProxyMcpManager
 from omnigent.runtime import get_conversation_store, session_stream
 from omnigent.runtime.policies import builder
-from omnigent.server.feature_flags import resolve_feature_flags
 from omnigent.server.routes._sessions import orchestration
 from omnigent.spec.types import Phase, PolicyAction
 from tests.server.helpers import create_test_agent
@@ -31,13 +29,6 @@ patches.install()
 
 _TOKEN = "token-of-the-bound-runner"
 _SHELL = ("sys_os_shell", {"command": "echo hello"})
-
-
-@pytest.fixture
-def modes_on(policy_app: FastAPI) -> None:
-    policy_app.state.feature_flags = resolve_feature_flags(
-        {"OMNIGENT_FEATURES": "unattended_sessions"}
-    )
 
 
 def _guarded(session: Any, harness: str, **options: bool) -> bool:
@@ -79,7 +70,6 @@ def _async(tool: str, args: object) -> tuple[str, dict[str, object]]:
     return "sys_call_async", {"tool": tool, "args": args}
 
 
-@pytest.mark.usefixtures("modes_on")
 @pytest.mark.parametrize(
     ("tool", "arguments", "shown"),
     [
@@ -196,7 +186,6 @@ async def _call(
     return output, cards, ran
 
 
-@pytest.mark.usefixtures("modes_on")
 @pytest.mark.parametrize("accept", [True, False], ids=["accept", "decline"])
 @pytest.mark.parametrize("asks_too", [False, True], ids=["alone", "with-a-policy"])
 @pytest.mark.parametrize(
@@ -228,7 +217,6 @@ async def test_a_person_gets_one_card_and_the_answer_holds(
     assert accept or "denied by user" in output
 
 
-@pytest.mark.usefixtures("modes_on")
 async def test_a_run_that_nobody_watches_is_refused_at_once(
     policy_client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

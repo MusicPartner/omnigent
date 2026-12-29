@@ -19,7 +19,7 @@ from collections import defaultdict, deque
 from time import monotonic
 from typing import Any
 
-from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi import APIRouter, Query, Request, Response
 
 from omnigent.errors import ErrorCode, OmnigentError, RateLimitedError
 from omnigent.gateway_discovery import MODEL_TEST_APIS
@@ -31,7 +31,7 @@ from omnigent.managed_connections import (
     ManagedConnectionError,
     ManagedConnections,
 )
-from omnigent.project_connections import connections_enabled, owning_session
+from omnigent.project_connections import owning_session
 from omnigent.runner.identity import RUNNER_TUNNEL_TOKEN_HEADER, token_bound_runner_id
 from omnigent.runner.routing import routing_host_id
 from omnigent.server.auth import AuthProvider, effective_admin, local_single_user_enabled
@@ -134,12 +134,7 @@ def create_managed_connections_router(
         as in a single-user deployment.
     """
 
-    def _require_enabled(request: Request) -> None:
-        # The routes exist only while the ``project_connections`` release flag is on.
-        if not connections_enabled(request):
-            raise _not_found()
-
-    router = APIRouter(dependencies=[Depends(_require_enabled)])
+    router = APIRouter()
     gateway_calls: defaultdict[str | None, deque[float]] = defaultdict(deque)
 
     async def _sweep(

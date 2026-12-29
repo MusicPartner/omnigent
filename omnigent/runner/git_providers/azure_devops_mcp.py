@@ -1,4 +1,4 @@
-"""Azure DevOps pull requests in MCP tool calls, behind the ``azure_devops_server`` feature.
+"""Azure DevOps pull requests in MCP tool calls, while a Server host is configured.
 
 Servers name their tools differently, so a call is judged by the shape of its arguments
 and result, never by the tool's name:
@@ -202,7 +202,7 @@ def mcp_prs(
 
 
 def wrap_azure_mcp_prs(original: _McpPrs) -> _McpPrs:
-    """Recognize Azure DevOps MCP pull request calls while the feature is on."""
+    """Recognize Azure DevOps MCP pull request calls while a Server host is configured."""
 
     @functools.wraps(original)
     def recognize(

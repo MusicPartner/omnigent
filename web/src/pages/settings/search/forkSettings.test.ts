@@ -29,7 +29,6 @@ function found(query: string, forkFeatures: Partial<ForkSettingsFeatures>): stri
     integrationProviders: {},
     forkFeatures: {
       centralSettings: false,
-      modelConnections: false,
       harnessVersions: false,
       ...forkFeatures,
     },
@@ -45,16 +44,22 @@ describe("the fork's settings in Settings search", () => {
     ["Copilot ACP version", "harnessVersions", "harness-acp-copilot-cli-version"],
     ["Outbound privacy", "centralSettings", "central-setting-outbound_privacy"],
     ["Central settings", "centralSettings", "central-settings"],
-    ["Model connections", "modelConnections", "model-connections"],
-    ["Gateway URL", "modelConnections", "model-connections:url"],
-    ["New connection", "modelConnections", "model-connections:new"],
-    ["billing", "modelConnections", "model-connections"],
-    // Words these settings were known by before they were renamed.
-    ["managed connection", "modelConnections", "model-connections"],
+    // A word this setting was known by before it was renamed.
     ["telemetry", "centralSettings", "central-setting-outbound_privacy"],
   ] as const)("finds %s only while the server offers it", (query, feature, key) => {
     expect(found(query, { [feature]: true })).toContain(key);
     expect(found(query, {})).not.toContain(key);
+  });
+
+  it.each([
+    ["Model connections", "model-connections"],
+    ["Gateway URL", "model-connections:url"],
+    ["New connection", "model-connections:new"],
+    ["billing", "model-connections"],
+    // Words this page was known by before it was renamed.
+    ["managed connection", "model-connections"],
+  ])("finds %s on every server", (query, key) => {
+    expect(found(query, {})).toContain(key);
   });
 
   it("finds the Copilot harnesses' own pages", () => {

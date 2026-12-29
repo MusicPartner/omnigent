@@ -264,7 +264,9 @@ async def _launch() -> dict[str, object]:
 async def test_launches_share_one_query_until_the_cache_time_has_passed(
     database: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _server(database)
+    store = _server(database)._store
+    assert store is not None
+    store._cached.clear()  # the server read the rows when it started
     monkeypatch.setattr(central_settings_store, "CACHE_SECONDS", 30.0)
     with recorded_statements(database) as statements:
         for _ in range(3):

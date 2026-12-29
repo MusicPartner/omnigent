@@ -26,15 +26,6 @@ if TYPE_CHECKING:
     from omnigent.stores.permission_store import PermissionStore
     from omnigent.stores.project_store import ProjectStore
 
-# Fork flags the web reads: admin sections (and their GET calls) mount only while on,
-# and outbound privacy stops the web's GitHub image requests.
-_WEB_FEATURES = (
-    Feature.ACP_POLICY_ALL_TOOLS,
-    Feature.AZURE_DEVOPS_SERVER,
-    Feature.OUTBOUND_PRIVACY,
-    Feature.UNATTENDED_SESSIONS,
-)
-
 
 @dataclass(frozen=True)
 class AppStores:
@@ -125,8 +116,10 @@ class ForkServer:
         :param features: The response's feature map, e.g. ``{"spaces": False}``; changed in place.
         :param flags: The app's flags at the time of the request.
         """
-        for feature in _WEB_FEATURES:
-            features[feature.value] = flags.enabled(feature)
+        # Stops the web's GitHub image requests.
+        features[Feature.OUTBOUND_PRIVACY.value] = flags.enabled(Feature.OUTBOUND_PRIVACY)
+        # Always on; a runner or web client of an earlier build acts on them only when told so.
+        features.update(project_connections=True, unattended_sessions=True)
         for part in _ordered_parts():
             if part.add_frontend_features is not None:
                 part.add_frontend_features(self, features)

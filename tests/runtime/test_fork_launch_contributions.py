@@ -18,6 +18,7 @@ from omnigent.errors import OmnigentError
 from omnigent.inner import acp_copilot_policy_hook as hook
 from omnigent.inner import copilot_executor, copilot_provider, windows_powershell
 from omnigent.inner.acp_executor import AcpAgentConfig, AcpExecutor
+from omnigent.inner.acp_policy_server_setting import STAMP_ENV_VAR
 from omnigent.inner.codex_executor import _CodexAppServerSession
 from omnigent.inner.copilot_executor import COPILOT_HOST_ENV_VAR, CopilotExecutor
 from omnigent.onboarding import copilot_auth
@@ -401,11 +402,8 @@ def test_the_acp_agent_env_composes_connection_privacy_and_hook(
     tmp_path: Path,
 ) -> None:
     monkeypatch.setenv("COPILOT_HOME", str(tmp_path))
-    _flags(
-        monkeypatch,
-        *(["outbound_privacy"] if privacy else []),
-        *(["acp_policy_all_tools"] if hook_on else []),
-    )
+    _flags(monkeypatch, *(["outbound_privacy"] if privacy else []))
+    monkeypatch.setenv(STAMP_ENV_VAR, "1" if hook_on else "0")
     route = copilot_provider.copilot_route(PROVIDER_URL, PROVIDER_KEY, PROVIDER_MODELS)
     handoff = copilot_provider.provider_handoff_env(route)
     if routed:
@@ -478,7 +476,8 @@ def test_upstream_launch_keys_survive_the_acp_and_claude_native_stages(
     windows: bool, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setenv("COPILOT_HOME", str(tmp_path))
-    _flags(monkeypatch, "outbound_privacy", "acp_policy_all_tools")
+    _flags(monkeypatch, "outbound_privacy")
+    monkeypatch.setenv(STAMP_ENV_VAR, "1")
     monkeypatch.setattr(outbound_privacy, "_is_windows", lambda: windows)
     _host_shell(monkeypatch, tmp_path, windows=windows)
     executor = AcpExecutor(AcpAgentConfig(command="copilot --acp"))

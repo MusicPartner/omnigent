@@ -19,39 +19,8 @@ def fork_feature_definitions() -> tuple[FeatureDefinition, ...]:
 
     return (
         FeatureDefinition(
-            feature=Feature.PROJECT_CONNECTIONS,
-            description=(
-                "Project connections: a project binds managed model connections for its "
-                "sessions, with the connection routes, launch routing, model narrowing, "
-                "config isolation and project rebinding"
-            ),
-            owner="server",
-            review_by_release="0.28.0",
-        ),
-        FeatureDefinition(
-            feature=Feature.ACP_POLICY_ALL_TOOLS,
-            description=(
-                "Send every Copilot ACP tool call to TOOL_CALL policies when the server "
-                "config sets acp_policy.all_tools"
-            ),
-            owner="runner",
-            review_by_release="0.28.0",
-            frontend_visible=False,
-        ),
-        FeatureDefinition(
             feature=Feature.RUNNER_POOL,
             description="Keep pre-started idle runner processes on a Windows host",
-            owner="runner",
-            review_by_release="0.28.0",
-            frontend_visible=False,
-        ),
-        FeatureDefinition(
-            feature=Feature.AZURE_DEVOPS_SERVER,
-            description=(
-                "Recognize on-premises Azure DevOps Server hosts listed in "
-                "OMNIGENT_GIT_PROVIDER_AZURE_DEVOPS_HOSTS or the server config "
-                "azure_devops.server_hosts"
-            ),
             owner="runner",
             review_by_release="0.28.0",
             frontend_visible=False,
@@ -64,13 +33,7 @@ def fork_feature_definitions() -> tuple[FeatureDefinition, ...]:
             ),
             owner="server",
             review_by_release="0.28.0",
-            # The web reads it from app.py's fork flag list; upstream pins the frontend dict.
+            # The web reads it from ForkServer; upstream pins the frontend dict.
             frontend_visible=False,
-        ),
-        FeatureDefinition(
-            feature=Feature.UNATTENDED_SESSIONS,
-            description="Offer GitHub Copilot modes and reject policy ASK in automatic review",
-            owner="server",
-            review_by_release="0.33.0",
         ),
     )

@@ -2131,8 +2131,11 @@ _REAL_HOME_SKILL_DIRS = frozenset(
 
 
 @pytest.fixture(autouse=True)
-def _forget_the_last_servers_picker_agents(monkeypatch: pytest.MonkeyPatch) -> None:
+def _forget_the_last_servers_stores(monkeypatch: pytest.MonkeyPatch) -> None:
     """Start without the stores of a server that an earlier test of this process built."""
+    settings = sys.modules.get("omnigent._fork.central_settings.state")
+    if settings is not None:
+        monkeypatch.setattr(settings, "_server", None)
     picker = sys.modules.get("omnigent.server.fork_picker_agents")
     if picker is not None:
         monkeypatch.setattr(picker, "_context", None)
@@ -6519,54 +6522,124 @@ MARKER_ENTRIES = (
     ),
 )
 
-# Upstream tests that compare the whole flag map the web reads with the flags they list.
-_UPSTREAM_FLAG_MAP_TESTS = frozenset(
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    MarkerEntry(
+        "tests/server/routes/test_projects_crud.py::"
+        "test_rollout_off_factory_project_update_can_repair_runtime",
+        "skip",
+        "a config update reads the project first, to keep its connections "
+        "(covered by tests/server/routes/test_fork_project_connection_routes.py)",
+    ),
+)
+
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    *(
+        MarkerEntry(
+            "tests/server/integration/test_session_host_launch.py::"
+            f"test_inline_launch_stamps_terminal_view_label_for_custom_native_harness[{harness}]",
+            "skip",
+            "a new native session also carries the fork's review label "
+            "(covered by tests/server/test_fork_unattended.py)",
+        )
+        for harness in ("claude-native", "codex-native")
+    ),
+)
+
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    MarkerEntry(
+        "tests/git_providers/test_azure_devops_descriptor.py::"
+        "test_configured_hosts_are_not_claimed",
+        "skip",
+        "the fork supports Azure DevOps Server "
+        "(covered by tests/git_providers/test_azure_devops_descriptor_fork.py)",
+    ),
+)
+
+# These upstream tests count database reads or list the labels a fork drops. A session's
+# project connection adds its own, which the project connection tests cover, so the rest of
+# each test runs as if no session could have a connection.
+_IDENTITY_SESSIONS = "tests/server/routes/test_factory_identity_sessions.py::"
+_TESTS_WITHOUT_CONNECTIONS = frozenset(
     {
-        "tests/server/test_feature_flags.py::test_unset_or_empty_uses_feature_defaults",
-        "tests/server/integration/test_utility_endpoints.py::test_info_returns_expected_fields",
+        "tests/server/routes/test_sessions_fork.py::test_fork_session_run_config_omitted_inherits",
+        "tests/server/routes/test_sessions_fork.py::"
+        "test_fork_same_agent_keeps_permission_mode_label",
+        "tests/server/scheduled/test_fire.py::test_fired_session_is_filed_into_the_task_project",
+        "tests/server/scheduled/test_fire.py::test_fresh_factory_run_permission_mode",
+        "tests/server/integration/test_session_orchestration.py::"
+        "test_factory_worker_permission_defaults_reuse_project_activity",
+        f"{_IDENTITY_SESSIONS}test_no_sub_agent_that_skips_approval_runs_as_an_identity",
+        f"{_IDENTITY_SESSIONS}test_factory_child_keeps_default_when_parent_mode_is_not_inherited",
+        f"{_IDENTITY_SESSIONS}test_uploaded_child_uses_the_project_owners_factory_flag",
+        f"{_IDENTITY_SESSIONS}test_launch_window_statement_budget",
+        f"{_IDENTITY_SESSIONS}"
+        "test_role_sessions_stay_in_their_project_on_single_family_and_bulk_moves",
+        "tests/server/test_factory_turn_actor.py::test_sdk_notification_keeps_the_opening_sender",
+        "tests/server/test_factory_lifecycle.py::test_default_project_delete_keeps_its_statements",
     }
 )
-# Fork release flags, off by default, that those tests do not list.
-_UNLISTED_FORK_FLAGS = ("unattended_sessions",)
-
-
-def drop_unlisted_fork_flags(features: dict[str, bool]) -> None:
-    """Take the fork flags the upstream flag maps do not list out of *features* while off.
-
-    One that is on stays in, so a changed default still fails those tests, as does any
-    change to upstream's own flags.
-    """
-    for name in _UNLISTED_FORK_FLAGS:
-        if features.get(name) is False:
-            del features[name]
 
 
 @pytest.fixture(autouse=True)
-def _upstream_flag_maps_without_unlisted_fork_flags(
+def _upstream_reads_without_connections(
     request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Apply :func:`drop_unlisted_fork_flags` to both places that fill the web's flag map."""
-    if _base_nodeid(request) not in _UPSTREAM_FLAG_MAP_TESTS:
+    if _base_nodeid(request) not in _TESTS_WITHOUT_CONNECTIONS:
+        return
+    import asyncio
+
+    from omnigent import project_connections
+    from omnigent._fork import (
+        project_connection_create,
+        project_connection_enforce,
+        project_connection_fork,
+    )
+    from omnigent.server.routes import projects
+    from omnigent.server.routes.sessions import routes_core
+
+    async def no_labels(*_args: object, **_kwargs: object) -> dict[str, str]:
+        return {}
+
+    async def no_connection(**_kwargs: object) -> project_connection_fork.ForkConnection:
+        return project_connection_fork.ForkConnection()
+
+    async def file_only(sessions, _projects, session_id, _user_id, project_id) -> bool:
+        return await asyncio.to_thread(
+            sessions.set_conversation_project, session_id, project_id or None
+        )
+
+    async def no_sweep(*_args: object, **_kwargs: object) -> object:
+        return no_labels
+
+    monkeypatch.setattr(projects, "plan_project_delete_sweep", no_sweep)
+    monkeypatch.setattr(project_connections, "apply_project_connection_at_create", no_labels)
+    monkeypatch.setattr(project_connection_create, "scheduled_connection", no_labels)
+    monkeypatch.setattr(project_connection_fork, "fork_connection", no_connection)
+    monkeypatch.setattr(project_connection_enforce, "configure_stores", lambda *_args: None)
+    monkeypatch.setattr(project_connection_enforce, "_stores", None)
+    monkeypatch.setattr(routes_core, "bind_upload_connection", lambda *_args: None)
+    monkeypatch.setattr(routes_core, "move_session", file_only)
+
+
+# This upstream test compares the whole ``/v1/info`` feature map with upstream's own flags;
+# tests/server/test_fork_info_admin_features.py covers what the fork adds.
+_INFO_FEATURES_TEST = (
+    "tests/server/integration/test_utility_endpoints.py::test_info_returns_expected_fields"
+)
+
+
+@pytest.fixture(autouse=True)
+def _upstream_info_test_without_fork_features(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if _base_nodeid(request) != _INFO_FEATURES_TEST:
         return
     from omnigent._fork.server_app import ForkServer
-    from omnigent.server.feature_flags import FeatureFlags
 
-    read = FeatureFlags.frontend_dict
-    add = ForkServer.add_frontend_features
-
-    def frontend_dict(flags: FeatureFlags) -> dict[str, bool]:
-        features = read(flags)
-        drop_unlisted_fork_flags(features)
-        return features
-
-    def add_frontend_features(
-        server: ForkServer, features: dict[str, bool], flags: FeatureFlags
-    ) -> None:
-        add(server, features, flags)
-        drop_unlisted_fork_flags(features)
-
-    monkeypatch.setattr(FeatureFlags, "frontend_dict", frontend_dict)
-    monkeypatch.setattr(ForkServer, "add_frontend_features", add_frontend_features)
+    monkeypatch.setattr(ForkServer, "add_frontend_features", lambda *_args: None)
 
 
 # The upstream sign-in test reports a far-future code expiry and expects it back; the fork ends

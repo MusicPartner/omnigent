@@ -7,8 +7,8 @@ writes, caches, logs or prints it.
 
 A per-organization PAT goes only to the organization it was stored for. The default PAT
 goes to ``dev.azure.com`` and to Azure DevOps Server hosts this machine lists in its own
-``OMNIGENT_GIT_PROVIDER_AZURE_DEVOPS_HOSTS``. Behind the ``azure_devops_server`` release
-feature, read on each call. Installed by :mod:`omnigent._fork.azure_devops_cli_login`.
+``OMNIGENT_GIT_PROVIDER_AZURE_DEVOPS_HOSTS``. Read only while a Server host is configured.
+Installed by :mod:`omnigent._fork.azure_devops_cli_login`.
 
 :func:`resolve_server_token` holds the other Server credential rules, so the upstream REST
 client imports nothing from :mod:`omnigent.git_providers`.

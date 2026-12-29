@@ -17,7 +17,6 @@ from omnigent.project_connection_models import project_model_options_for_session
 from omnigent.runtime.agent_cache import AgentCache
 from omnigent.server.app import create_app
 from omnigent.server.auth import LEVEL_OWNER, AuthProvider
-from omnigent.server.feature_flags import resolve_feature_flags
 from omnigent.server.routes import managed_connections as routes
 from omnigent.server.routes.sessions import _get_session_snapshot
 from omnigent.stores.agent_store.sqlalchemy_store import SqlAlchemyAgentStore
@@ -68,7 +67,6 @@ def _app(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     *,
-    flags: str,
     server_config: dict[str, Any],
 ) -> tuple[FastAPI, ManagedConnections]:
     artifact_store = LocalArtifactStore(str(tmp_path / "artifacts"))
@@ -84,7 +82,6 @@ def _app(
         project_store=SqlAlchemyProjectStore(db_uri),
         permission_store=permissions,
         auth_provider=_HeaderAuth(),
-        feature_flags=resolve_feature_flags({"OMNIGENT_FEATURES": flags}),
         server_config=server_config,
     )
     return app, app.state.managed_connections_store
@@ -112,9 +109,7 @@ def app(
     monkeypatch: pytest.MonkeyPatch,
 ) -> FastAPI:
     monkeypatch.delenv("OMNIGENT_LOCAL_SINGLE_USER", raising=False)
-    app, service = _app(
-        db_uri, tmp_path, monkeypatch, flags="project_connections", server_config=ALLOW
-    )
+    app, service = _app(db_uri, tmp_path, monkeypatch, server_config=ALLOW)
     service.gateway_transport = httpx.MockTransport(gateway)
     return app
 
@@ -166,7 +161,6 @@ async def test_a_session_without_connection_models_says_so_and_asks_no_host(
     )
     world.permissions.grant("owner", conv.id, LEVEL_OWNER)
     state = SimpleNamespace(
-        feature_flags=resolve_feature_flags({"OMNIGENT_FEATURES": "project_connections"}),
         project_store=world.projects,
         permission_store=world.permissions,
         conversation_store=world.sessions,
@@ -282,9 +276,7 @@ async def test_without_an_allow_list_the_server_calls_no_gateway(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv("OMNIGENT_LOCAL_SINGLE_USER", raising=False)
-    app, service = _app(
-        db_uri, tmp_path, monkeypatch, flags="project_connections", server_config={}
-    )
+    app, service = _app(db_uri, tmp_path, monkeypatch, server_config={})
     service.gateway_transport = httpx.MockTransport(gateway)
     async with _client(app) as client:
         created = (await client.post("/v1/managed-connections", json=BODY)).json()
@@ -293,15 +285,3 @@ async def test_without_an_allow_list_the_server_calls_no_gateway(
         assert found.status_code == 400
         assert "allowed_gateway_origins" in found.text
     assert gateway.requests == []
-
-
-async def test_discover_and_test_are_absent_while_the_flag_is_off(
-    runtime_init: None, db_uri: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.delenv("OMNIGENT_LOCAL_SINGLE_USER", raising=False)
-    app, _ = _app(db_uri, tmp_path, monkeypatch, flags="", server_config=ALLOW)
-    async with _client(app) as client:
-        base = "/v1/managed-connections/" + "c" * 32
-        assert (await client.post(f"{base}/discover")).status_code == 404
-        test = {"model": "m", "api": "chat", "confirm": True}
-        assert (await client.post(f"{base}/test", json=test)).status_code == 404

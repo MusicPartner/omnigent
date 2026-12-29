@@ -12,7 +12,7 @@ import { ManagedConnectionsSettings } from "./ManagedConnectionsSettings";
 
 const state = vi.hoisted(() => ({ isAdmin: true }));
 vi.mock("@/lib/CapabilitiesContext", () => ({
-  useServerInfo: () => ({ features: { project_connections: true }, single_user: false }),
+  useServerInfo: () => ({ single_user: false }),
 }));
 vi.mock("@/hooks/useIsAdmin", () => ({ useIsAdmin: () => state.isAdmin }));
 let hosts: Host[] = [];

@@ -1,5 +1,5 @@
-// Typed client for project and managed connections (behind the `project_connections`
-// release flag). Keys are write-only: sent on create or update, returned only masked.
+// Typed client for project and managed connections. Keys are write-only: sent on create or
+// update, returned only masked.
 
 import { authenticatedFetch } from "./identity";
 import type { Project } from "./projectsApi";
