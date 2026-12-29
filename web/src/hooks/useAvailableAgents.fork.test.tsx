@@ -68,6 +68,9 @@ it.each([
 
   await waitFor(() => expect(result.current.pinnedAgentStatus).toEqual({ [OLD_ROW]: "absent" }));
   const { harnesses, agents } = partitionPickerEntries(result.current.data ?? []);
-  expect(harnesses.map((agent) => agent.display_name)).toEqual(["GitHub Copilot", "Copilot ACP"]);
+  expect(harnesses.map((agent) => agent.display_name)).toEqual([
+    "GitHub Copilot in the terminal",
+    "Copilot ACP",
+  ]);
   expect(agents.map((agent) => agent.id)).toEqual(own.map((agent) => agent.id));
 });
