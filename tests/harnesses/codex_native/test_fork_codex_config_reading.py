@@ -95,6 +95,7 @@ def test_the_private_configuration_keeps_letters_at_every_start(
     )
     (person / "work.config.toml").write_text('model = "model-å"\n', encoding="utf-8")
     private = tmp_path / "private"
+    private.mkdir()
     source = codex_executor._codex_home_config_source_from_env()
     codex_executor._populate_codex_home_config(private, source)
 

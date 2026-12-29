@@ -945,10 +945,8 @@ async def test_a_message_during_session_init_starts_on_the_sessions_connection(
         # A server without connections: an unreadable session runs as upstream's does.
         ("claude-sdk", None, 404, False, "own login", None, None),
         # No connection serves this harness, so its labels are never asked for.
-        # Omnigent refuses Pi on Windows, so no turn starts there.
-        pytest.param(
-            *("pi", None, 404, True, "own login", None, None), marks=pytest.mark.posix_only
-        ),
+        # Omnigent refuses Pi on Windows.
+        ("pi", None, 404, True, "refused" if sys.platform == "win32" else "own login", None, None),
         # Without a connection, its project decides.
         ("claude-sdk", None, 200, True, "refused", _enforcing("claude"), None),
         ("codex", None, 200, True, "refused", _enforcing("codex"), None),
