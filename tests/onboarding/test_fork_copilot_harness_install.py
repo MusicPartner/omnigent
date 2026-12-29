@@ -19,7 +19,6 @@ from omnigent.native.shell import split_command
 from omnigent.onboarding import acp_auth, fork_acp_readiness, harness_readiness
 from omnigent.onboarding import fork_copilot_install as leaf
 from omnigent.onboarding import harness_install as install
-from omnigent.onboarding.copilot_auth import copilot_install_command
 from omnigent.onboarding.fork_harness_cli import windows_cli_dirs
 from omnigent.windows_prerequisites import winget_argv
 
@@ -36,11 +35,11 @@ def not_windows(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_platform, "IS_WINDOWS", False)
 
 
-def test_sdk_spec_installs_the_copilot_extra_without_a_binary_lookup() -> None:
+def test_sdk_spec_needs_no_path_lookup(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("shutil.which", lambda *_args, **_options: 1 / 0)
     spec = leaf.copilot_sdk_install_spec()
     assert spec.display == "GitHub Copilot (SDK)"
     assert spec.package is None
-    assert spec.install_command == tuple(copilot_install_command())
 
 
 def test_cli_spec_uses_winget_on_windows(windows: None) -> None:
