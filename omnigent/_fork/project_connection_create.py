@@ -293,7 +293,7 @@ def wrap_scheduled_launch_options(original: Any, module: Any) -> Any:
     """Apply the task's project connection to a scheduled run's labels.
 
     A run whose connection cannot apply fails with ``project_connection_refused``, and so
-    does one that cannot find out whether the feature is on.
+    does one that may need a connection and cannot find out whether the feature is on.
     """
 
     @functools.wraps(original)
@@ -307,6 +307,8 @@ def wrap_scheduled_launch_options(original: Any, module: Any) -> Any:
             enabled = connections_enabled_in(deps.app_state)
         except Exception as exc:
             _logger.warning("could not read whether connections are on", exc_info=True)
+            if task.project_id is None and not getattr(deps.app_state, "project_required", 0):
+                return launch_args, labels
             raise module._CannotLaunchScheduledFire(
                 "This run was not started. Omnigent could not check whether its project "
                 "enforces a connection, and the run could have used the computer's own login. "
