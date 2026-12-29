@@ -338,7 +338,12 @@ def _wrap_ensure(
         **kwargs: object,
     ) -> Path | None:
         # A resume copy and a side chat's fenced history are always Omnigent's own files.
-        token = _may_keep.set(not resume_copy and reference_boundary is None)
+        # A sandboxed session can write to its own transcript folder, so that one is rebuilt.
+        token = _may_keep.set(
+            not resume_copy
+            and reference_boundary is None
+            and kwargs.get("transcript_project_dir") is None
+        )
         try:
             return await original(
                 client,
@@ -382,7 +387,7 @@ register(
         _CLAUDE_MAIN,
         "_ensure_local_claude_resume_transcript",
         _wrap_ensure,
-        "e27632ffd68a5e74",
+        "fb28b22493a522fb",
         "resume from the kept Claude transcript instead of a rebuilt one",
     )
 )

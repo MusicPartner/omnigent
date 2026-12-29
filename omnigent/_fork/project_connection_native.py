@@ -200,6 +200,18 @@ class ClaudeLaunchPlan(_ConnectionLaunchPlan):
         pin_claude_settings_env(claude_args, self._settings_env, key_env=self._key_env)
         return claude_args
 
+    async def config_dir_env(self, bridge_dir: Path) -> dict[str, str]:
+        """The private config directory of an isolated session, empty for any other.
+
+        Known once :meth:`launch_model` has run: a subscription connection keeps the host's.
+
+        :param bridge_dir: The session's bridge directory.
+        """
+        isolated = split_routing_label(self._project_connection) == ("claude", True)
+        if not isolated or self._subscription:
+            return {}
+        return await asyncio.to_thread(claude_config_dir_env, bridge_dir)
+
     async def terminal(self, spec: TerminalEnvSpec, bridge_dir: Path) -> TerminalEnvSpec:
         """*spec* with the environment this session's launch contributors compose over it.
 
@@ -214,12 +226,7 @@ class ClaudeLaunchPlan(_ConnectionLaunchPlan):
         if self.routing and not self._settings_pinned:
             # Fail closed: without the pin a settings file could redirect the managed key.
             raise RuntimeError("A routed Claude launch must call pin_settings on its args.")
-        isolated = split_routing_label(self._project_connection) == ("claude", True)
-        config_dir = (
-            await asyncio.to_thread(claude_config_dir_env, bridge_dir)
-            if isolated and not self._subscription
-            else {}
-        )
+        config_dir = await self.config_dir_env(bridge_dir)
         if config_dir:
             await asyncio.to_thread(
                 _carry_resumed_transcript, spec.args, Path(config_dir["CLAUDE_CONFIG_DIR"])

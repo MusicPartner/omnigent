@@ -2752,7 +2752,7 @@ async def _forward_one_subagent(
     new_entry = entry
     if result.latest_model is not None:
         new_entry = replace(new_entry, observed_model=result.latest_model)
-    new_entry = await observe_child(new_entry, result, jsonl_path)
+    new_entry = await observe_child(new_entry, result, jsonl_path, transcript_root)
     if safe_offset != entry.byte_offset:
         new_entry = replace(new_entry, byte_offset=safe_offset)
         await checkpoint.put(new_entry)

@@ -6,6 +6,7 @@ import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from unittest.mock import Mock
 
 import httpx
 import pytest
@@ -426,6 +427,21 @@ async def test_copies_and_side_chats_are_always_rebuilt(
     session.write(records)
     session.items = session.forward(records)
     await session.assert_rebuilt(**options)
+
+
+@pytest.mark.asyncio
+async def test_the_transcript_of_a_sandboxed_session_is_always_rebuilt(
+    session: _Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    records = _native_transcript()
+    session.write(records)
+    session.items = session.forward(records)
+    publish = Mock()
+    monkeypatch.setattr(claude_main, "_publish_confined_resume_transcript", publish)
+
+    await session.resume(transcript_project_dir=session.target.parent)
+
+    publish.assert_called_once()
 
 
 @pytest.mark.asyncio

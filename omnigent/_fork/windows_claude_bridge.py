@@ -161,7 +161,7 @@ register(
         _BRIDGE,
         "build_hook_settings",
         _build_hook_settings,
-        "75612cedd90f3f40",
+        "93c93b6ca470d7e1",
         "rewrite POSIX hook commands for native Windows",
     )
 )

@@ -33,7 +33,7 @@ _logger = logging.getLogger(__name__)
 ChildUsage: TypeAlias = dict[str, str | int | float]
 
 
-def _read_child(transcript_path: Path) -> tuple[str | None, ChildUsage | None]:
+def _read_child(transcript_path: Path, root: Path | None) -> tuple[str | None, ChildUsage | None]:
     """The latest effort and the running token use, each message counted once."""
     from omnigent.harnesses.claude_native.bridge import (
         _model_from_transcript_entry,
@@ -45,7 +45,9 @@ def _read_child(transcript_path: Path) -> tuple[str | None, ChildUsage | None]:
     effort = model = None
     # Claude writes one record per content block and repeats the message's usage in each.
     by_message: dict[object, dict[str, int]] = {}
-    read = _read_complete_jsonl_records(transcript_path, byte_offset=0, start_line=0)
+    read = _read_complete_jsonl_records(
+        transcript_path, byte_offset=0, start_line=0, transcript_root=root
+    )
     for index, record in enumerate(read.records):
         try:
             entry = json.loads(record.text or "")
@@ -75,14 +77,17 @@ def _read_child(transcript_path: Path) -> tuple[str | None, ChildUsage | None]:
 
 
 async def observe_child(
-    entry: SubagentEntry, result: TranscriptReadResult, transcript_path: Path
+    entry: SubagentEntry,
+    result: TranscriptReadResult,
+    transcript_path: Path,
+    transcript_root: Path | None,
 ) -> SubagentEntry:
     """*entry* with the child's effort and usage, reread only after a new assistant record."""
     import asyncio
 
     if result.latest_model is None:
         return entry
-    effort, usage = await asyncio.to_thread(_read_child, transcript_path)
+    effort, usage = await asyncio.to_thread(_read_child, transcript_path, transcript_root)
     return replace(
         entry,
         observed_effort=effort or entry.observed_effort,

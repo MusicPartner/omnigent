@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock, Mock
 import httpx
 import pytest
 
-from omnigent._fork import claude_skill_shell
+from omnigent._fork import claude_children, claude_skill_shell
 from omnigent._fork.claude_skill_shell import cover_skill_commands
 from omnigent.harnesses.claude_native import bridge, caller_settings, forwarder
 
@@ -272,6 +272,29 @@ async def test_the_session_says_it_when_a_sub_agents_skill_lost_a_command(
 
     post.assert_awaited_once()
     assert post.await_args.args == (None, "conv_abc")
+
+
+async def test_a_sandboxed_session_is_read_only_inside_its_own_folder(
+    monkeypatch: pytest.MonkeyPatch, bridge_dir: Path, claude_version: dict[str, str | None]
+) -> None:
+    claude_version["version"] = None
+    path = _settings(bridge_dir)
+    cover_skill_commands(bridge_dir, "claude")
+    transcript = path.parent / "agent-a1.jsonl"
+    message = {"role": "assistant", "model": "claude-haiku-4-5", "content": []}
+    reply = {"type": "assistant", "effort": "high", "message": message}
+    records = [json.dumps(record) + "\n" for record in (_loaded_skill(LOST), reply)]
+    transcript.write_text("".join(records), encoding="utf-8")
+    assert claude_children._read_child(transcript, None) == ("high", None)
+    refused = bridge.REFUSE_TRANSCRIPT_READS
+    monkeypatch.setattr(bridge, "sandboxed_transcript_root", lambda _: refused)
+    post = AsyncMock()
+    monkeypatch.setattr(claude_skill_shell, "post_note", post)
+
+    await claude_skill_shell._tell_if_left_out(Mock(), "conv_abc", bridge_dir, transcript, 0)
+
+    post.assert_not_awaited()
+    assert claude_children._read_child(transcript, refused) == (None, None)
 
 
 @pytest.mark.parametrize("missing", ["session", "server"])

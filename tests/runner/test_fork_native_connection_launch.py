@@ -20,12 +20,14 @@ import pytest
 
 from omnigent._fork import project_connection_native
 from omnigent._fork.project_connection_native import ClaudeLaunchPlan, CodexLaunchPlan
+from omnigent._platform import IS_WINDOWS
 from omnigent.harnesses.claude_native import bridge as claude_bridge
 from omnigent.harnesses.claude_native import diagnostics
 from omnigent.harnesses.claude_native import main as claude_main
 from omnigent.harnesses.codex_native import app_server as codex_app_server
 from omnigent.harnesses.codex_native import bridge as codex_bridge
 from omnigent.harnesses.codex_native import forwarder as codex_forwarder
+from omnigent.inner.datamodel import OSEnvSandboxSpec, OSEnvSpec
 from omnigent.project_connections import (
     MANAGED_CONNECTION_LABEL_KEY,
     PROJECT_CONNECTION_LABEL_KEY,
@@ -47,6 +49,7 @@ from omnigent.runner.session_init_protocol import (
     RunnerSessionInitSnapshot,
 )
 from omnigent.runtime.launch_contributions import LaunchRequest, LaunchStage, route_request
+from omnigent.spec.types import AgentSpec
 from tests._helpers.managed_route import routed_labels
 from tests.runner.test_fork_codex_managed_resume import _launch as launch_codex
 
@@ -206,6 +209,7 @@ async def _start_claude(
     monkeypatch: pytest.MonkeyPatch,
     workspace: Path,
     launch_args: list[str] | None = None,
+    agent_spec: AgentSpec | None = None,
 ) -> Launched:
     launched = Launched()
     monkeypatch.setattr(
@@ -241,6 +245,7 @@ async def _start_claude(
             ),
             auth_token_factory=lambda: None,
             resolve_launch_config=AsyncMock(return_value=None),
+            agent_spec=agent_spec,
         )
     except _StopAtLaunchError:
         pass
@@ -349,6 +354,33 @@ async def test_a_native_claude_launch_per_kind_of_connection(
     assert pinned == (CLAUDE_GATEWAY if case.routed and refusal is None else None)
     if name != "own-login":  # that key only names the person; the settings file is private
         assert KEY not in json.dumps(launched.settings)
+
+
+@pytest.mark.parametrize("name", ["no-connection", "enforced", "own-login"])
+async def test_a_sandboxed_agent_reads_the_transcripts_of_the_folder_claude_runs_with(
+    name: str, runner_host: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The sandbox a spec gets by default: a job object on Windows, which confines no files."""
+    if not IS_WINDOWS:
+        # Resolving the policy needs the sandbox's own program; only the folder matters here.
+        monkeypatch.setattr(orchestration, "_claude_terminal_sandbox_policy", lambda *_: None)
+    sandbox = OSEnvSandboxSpec(type="windows_jobobject" if IS_WINDOWS else "linux_bwrap")
+    spec = AgentSpec(
+        spec_version=1, name="agent", os_env=OSEnvSpec(type="caller_process", sandbox=sandbox)
+    )
+
+    launched = await _start_claude(CASES[name], monkeypatch, runner_host, agent_spec=spec)
+
+    assert launched.refusal is None
+    root = claude_bridge.sandboxed_transcript_root(
+        claude_bridge.bridge_dir_for_bridge_id("claude")
+    )
+    if IS_WINDOWS:
+        assert root is None
+    else:
+        person = str(runner_host.parent / "person")
+        config = launched.process.get("CLAUDE_CONFIG_DIR", person)
+        assert root is not None and root.parent == Path(str(config)) / "projects"
 
 
 CODEX_ON_THE_KEY = {

@@ -11027,7 +11027,11 @@ async def _auto_create_claude_terminal(
         publication=claim_instructions_publication(),
     )
     agent_sandbox = agent_os_env.sandbox if agent_os_env is not None else None
-    sandboxed = agent_sandbox is not None and agent_sandbox.type != "none"
+    # A Windows job object confines no files, so its Claude reads transcripts as before.
+    sandboxed = agent_sandbox is not None and agent_sandbox.type not in (
+        "none",
+        "windows_jobobject",
+    )
     from omnigent.harnesses.claude_native.bridge import REFUSE_TRANSCRIPT_READS
 
     bridge_dir = prepare_bridge_dir(
@@ -11858,6 +11862,7 @@ async def _auto_create_claude_terminal(
             ),
             **claude_terminal_relay_env(bridge_dir),
             **claude_auto_memory_env,
+            **await launch_metadata.plan.config_dir_env(bridge_dir),
         }
         preview_spec = claude_terminal_spec(
             resolve_harness_args("claude-native", tuple(preview_args), cfg=_harness_cfg),

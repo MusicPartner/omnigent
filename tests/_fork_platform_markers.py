@@ -8303,6 +8303,16 @@ def _accept_the_claude_code_of_upstream(
     monkeypatch.setattr(claude_skill_shell, "_FIRST_VERSION", minimum)
 
 
+def _leave_out_the_root_of_an_earlier_sandboxed_launch(
+    _module: types.ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No launch on Windows records one; the resume from the local file is still checked."""
+    if sys.platform == "win32":
+        from omnigent.harnesses.claude_native import bridge
+
+        monkeypatch.setattr(bridge, "set_sandboxed_transcript_root", lambda *_: None)
+
+
 # Upstream tests that pin what the fork changes on purpose on every platform: a file or one of
 # its tests, with the change it is told about and a text that the change relies on.
 _TOLD_ABOUT_THE_FORK: dict[
@@ -8329,6 +8339,11 @@ _TOLD_ABOUT_THE_FORK: dict[
         _accept_the_claude_code_of_upstream,
         'print("2.1.268 (Claude Code)")',
     ),
+    "tests/harnesses/claude_native/test_claude_native.py::"
+    "test_resume_transcript_falls_back_to_local_file_when_history_unfetchable": (
+        _leave_out_the_root_of_an_earlier_sandboxed_launch,
+        "claude_native_bridge.set_sandboxed_transcript_root(bridge_dir, stale_root)",
+    ),
 }
 
 
@@ -8340,3 +8355,69 @@ def _tell_upstream_tests_about_the_fork(
     told = _TOLD_ABOUT_THE_FORK.get(nodeid) or _TOLD_ABOUT_THE_FORK.get(nodeid.split("::")[0])
     if told is not None:
         told[0](request.module, monkeypatch)
+
+
+# Upstream confines a sandboxed Claude to its own transcript folder with POSIX opens. On
+# Windows no sandbox confines files, so a launch there never sets such a folder
+# (tests/runner/test_fork_native_connection_launch.py).
+_SANDBOXED_TRANSCRIPTS = "confines transcripts with O_NOFOLLOW and directory-relative opens"
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    *_posix_only(
+        "tests/harnesses/claude_native/forwarder/test_input_completion.py::",
+        _SANDBOXED_TRANSCRIPTS,
+        "test_a_sandboxed_transcript_swapped_after_its_stop_is_not_read_outside_the_root",
+    ),
+    *_posix_only(
+        "tests/harnesses/claude_native/forwarder/test_transcript_delivery.py::",
+        _SANDBOXED_TRANSCRIPTS,
+        "test_forwarder_posts_visible_transcript_items[sandboxed-root]",
+    ),
+    *_posix_only(
+        "tests/harnesses/claude_native/test_claude_native.py::",
+        _SANDBOXED_TRANSCRIPTS,
+        "test_cold_resume_reads_a_sandboxed_local_transcript_only_under_its_root",
+        "test_sandboxed_cold_resume_writes_only_inside_its_pinned_folder",
+    ),
+    *_posix_only(
+        "tests/harnesses/claude_native/test_claude_native_bridge.py::",
+        _SANDBOXED_TRANSCRIPTS,
+        "test_each_sandboxed_session_keeps_its_own_root_pin",
+        "test_hook_transcript_root_lookup_requires_sandboxed_launch[sandboxed]",
+        "test_sandboxed_bridge_drops_a_crafted_hooks_jsonl_transcript_path",
+        "test_sandboxed_bridge_reads_through_a_symlinked_config_folder",
+        "test_sandboxed_bridge_refuses_a_reported_transcript_outside_its_root",
+        "test_sandboxed_bridge_refuses_a_transcript_symlinked_out_of_its_root",
+        "test_sandboxed_bridge_refuses_another_projects_transcript",
+        "test_sandboxed_bridge_refuses_worktree_moves_before_the_tool_runs",
+        "test_sandboxed_bridge_stays_confined_when_its_bridge_files_are_replaced",
+        "test_sandboxed_read_refuses_a_dot_dot_path_out_of_its_root",
+        "test_sandboxed_read_refuses_a_hidden_suffix_once_its_root_alias_is_retargeted",
+        "test_sandboxed_read_refuses_a_root_swapped_while_it_is_opened",
+        "test_sandboxed_read_refuses_a_transcript_in_a_hidden_folder_under_its_root",
+        "test_sandboxed_read_refuses_a_transcript_swapped_for_a_symlink",
+        "test_sandboxed_read_refuses_an_ancestor_folder_swapped_for_a_symlink",
+        "test_sandboxed_root_holds_in_a_process_without_runner_memory",
+        "test_sandboxed_transcript_readers_do_not_read_through_a_symlink",
+        "test_transcript_read_cycle_does_not_keep_a_missing_root_for_the_next_cycle",
+        "test_unreadable_sandboxed_root_record_refuses_every_read",
+    ),
+    *_posix_only(
+        "tests/harnesses/claude_native/test_claude_native_compaction_snapshot.py::",
+        _SANDBOXED_TRANSCRIPTS,
+        "test_retained_turn_and_tool_pair_survive_save_and_resume[None-False-sandboxed]",
+        "test_retained_turn_and_tool_pair_survive_save_and_resume[None-True-sandboxed]",
+        "test_retained_turn_and_tool_pair_survive_save_and_resume[result-False-sandboxed]",
+        "test_retained_turn_and_tool_pair_survive_save_and_resume[result-True-sandboxed]",
+        "test_retained_turn_and_tool_pair_survive_save_and_resume[summary-False-sandboxed]",
+        "test_retained_turn_and_tool_pair_survive_save_and_resume[summary-True-sandboxed]",
+    ),
+    *_posix_only(
+        "tests/runner/test_app_claude_native_launch_args.py::",
+        _SANDBOXED_TRANSCRIPTS,
+        "test_sandboxed_auto_launch_resumes_a_local_transcript_in_its_launch_project",
+        "test_sandboxed_launch_authorizes_a_symlinked_transcript_folder",
+        "test_sandboxed_launch_refuses_when_its_transcript_folder_cannot_be_trusted",
+        "test_sandboxed_wrapped_launch_reads_transcripts_from_its_launch_project_folder",
+    ),
+)

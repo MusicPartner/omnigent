@@ -33,7 +33,7 @@ register(
         _BRIDGE,
         "_paste_and_submit",
         _turn_mark,
-        "be73060ba5fdf60b",
+        "6acca8b1ba0a4c51",
         "hold idle reports until the transcript shows the delivered prompt",
     )
 )

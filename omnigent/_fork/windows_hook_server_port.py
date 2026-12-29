@@ -162,7 +162,7 @@ register(
     )
 )
 for _module_name, _attr, _fingerprint in (
-    ("omnigent.harnesses.claude_native.bridge", "build_hook_settings", "75612cedd90f3f40"),
+    ("omnigent.harnesses.claude_native.bridge", "build_hook_settings", "93c93b6ca470d7e1"),
     ("omnigent.harnesses.codex_native.bridge", "write_policy_hook_config", "65202f2fc93065cd"),
 ):
     register(

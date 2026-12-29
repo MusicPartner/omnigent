@@ -275,9 +275,11 @@ def _prepare(
     return prepare
 
 
-def _left_out(transcript: Path, start: int, end: int | None) -> bool:
+def _left_out(bridge_dir: Path, transcript: Path, start: int, end: int | None) -> bool:
     """Whether a skill lost a command in these bytes of *transcript*."""
-    with transcript.open("rb") as file:
+    from omnigent.harnesses.claude_native import bridge
+
+    with bridge.open_transcript(transcript, bridge.sandboxed_transcript_root(bridge_dir)) as file:
         file.seek(start)
         records = file.read(-1 if end is None else end - start)
     marker = _LEFT_OUT.encode()
@@ -313,7 +315,7 @@ async def _tell_if_left_out(
     import asyncio
 
     def left_out() -> bool:
-        return _left_out(transcript, start, end) and _is_off(bridge_dir)
+        return _left_out(bridge_dir, transcript, start, end) and _is_off(bridge_dir)
 
     try:
         if (end or transcript.stat().st_size) > start and await asyncio.to_thread(left_out):
@@ -367,8 +369,8 @@ register(
     )
 )
 for _attr, _factory, _fingerprint in (
-    ("_forward_available_items", _forward_items, "a14eda3646360990"),
-    ("_forward_one_subagent", _forward_subagent, "73fd9785ad0dce25"),
+    ("_forward_available_items", _forward_items, "dcac699a5c627925"),
+    ("_forward_one_subagent", _forward_subagent, "0626884482b01f13"),
 ):
     register(
         Patch(
