@@ -8427,6 +8427,17 @@ def _count_a_codex_that_is_not_executable(
     )
 
 
+def _give_a_launch_the_probe_budget_of_the_list(
+    module: types.ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The fork's launch waits less, so that it answers before the server stops waiting."""
+    from omnigent._fork import harness_state
+
+    budget = module.READINESS_CLI_PROBE_TIMEOUT_S
+    assert budget > harness_state.LAUNCH_PROBE_TIMEOUT_S
+    monkeypatch.setattr(harness_state, "LAUNCH_PROBE_TIMEOUT_S", budget)
+
+
 def _expect_file_mentions_of_the_built_in_copilot(
     _module: types.ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -8481,6 +8492,11 @@ _TOLD_ABOUT_THE_FORK: dict[
     "tests/inner/test_codex_harness.py::test_child_model_provider_matches_the_executor_route": (
         _count_a_codex_that_is_not_executable,
         'codex.write_text("#!/bin/sh\\n")',
+    ),
+    "tests/host/test_connect.py::"
+    "test_handle_launch_bound_preflight_waits_only_the_readiness_probe_budget": (
+        _give_a_launch_the_probe_budget_of_the_list,
+        "assert probe_timeouts == [READINESS_CLI_PROBE_TIMEOUT_S]",
     ),
     "tests/e2e/test_acp_workspace_file_mentions_e2e.py::"
     "test_host_advertises_and_updates_acp_workspace_file_mentions": (
