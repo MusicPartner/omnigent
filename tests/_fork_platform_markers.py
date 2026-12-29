@@ -8417,14 +8417,11 @@ def _find_a_program_at_the_made_up_codex_path(
     monkeypatch.setattr(codex_windows, "prefer_native_codex_exe", lambda path, **_options: path)
 
 
-def _count_a_codex_that_is_not_executable(
+def _count_a_codex_that_cannot_start(
     _module: types.ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The fork passes over a file that cannot start, and this stand-in never has to."""
-    monkeypatch.setattr(
-        "omnigent._platform.resolve_cli_binary",
-        lambda binary, **_options: binary if Path(binary).is_file() else None,
-    )
+    """The fork passes over a path that cannot start, and this stand-in never has to."""
+    monkeypatch.setattr("omnigent._platform.resolve_cli_binary", lambda binary, **_options: binary)
 
 
 def _give_a_launch_the_probe_budget_of_the_list(
@@ -8490,8 +8487,13 @@ _TOLD_ABOUT_THE_FORK: dict[
         'monkeypatch.setenv("HARNESS_CODEX_PATH", "/usr/local/bin/codex")',
     ),
     "tests/inner/test_codex_harness.py::test_child_model_provider_matches_the_executor_route": (
-        _count_a_codex_that_is_not_executable,
+        _count_a_codex_that_cannot_start,
         'codex.write_text("#!/bin/sh\\n")',
+    ),
+    "tests/runtime/test_provider_spawn_env.py::"
+    "test_codex_spec_databricks_auth_routes_via_synthesized_provider": (
+        _count_a_codex_that_cannot_start,
+        '"OMNIGENT_CODEX_PATH": "/bin/true"',
     ),
     "tests/host/test_connect.py::"
     "test_handle_launch_bound_preflight_waits_only_the_readiness_probe_budget": (
