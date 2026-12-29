@@ -4482,7 +4482,9 @@ describe("automation trigger type", () => {
     expect(trigger.querySelector("svg.lucide-clock")).not.toBeNull();
     fireEvent.keyDown(trigger, { key: "Enter" });
     await screen.findByRole("listbox");
-    for (const option of ["schedule", ...TRIGGER_SOURCES]) {
+    // Azure DevOps is not offered while azure_devops_server is off.
+    const offered = TRIGGER_SOURCES.filter((source) => source !== "azure_devops");
+    for (const option of ["schedule", ...offered]) {
       expect(screen.getByTestId(`task-trigger-type-${option}`).querySelector("svg")).not.toBeNull();
     }
     fireEvent.click(screen.getByRole("option", { name: "PagerDuty" }));

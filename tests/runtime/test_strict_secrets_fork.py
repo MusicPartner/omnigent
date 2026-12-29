@@ -214,7 +214,7 @@ _ENDPOINT = {"base_url": "https://gateway.example.com", "api_key": "made-up-key"
         (
             {"backend": "provider", "provider": "team"},
             {"kind": "key", "openai": {"api_key": "made-up-key"}},
-            ["'team'", "base_url is required"],
+            ["'team'", "'providers:' in config.yaml is not valid"],
         ),
     ],
 )
@@ -240,6 +240,7 @@ def test_unreadable_inline_stored_key_is_not_echoed(
 ) -> None:
     literal = "private-value$STORED_KEY_SOURCE"
     _store_ref(tmp_path, literal)
-    with pytest.raises(OmnigentError, match=r"Check the OS keyring or secrets\.json") as caught:
+    with pytest.raises(OmnigentError, match=r"cannot be resolved") as caught:
         _build_copilot_spawn_env(_spec())
-    assert literal not in caught.value.message
+    assert "private-value" not in caught.value.message
+    assert "STORED_KEY_SOURCE" not in caught.value.message

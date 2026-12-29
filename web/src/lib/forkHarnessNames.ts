@@ -35,6 +35,14 @@ export function forkHarnessLabel(harness: string, label: string): string {
   return builtIn ? FORK_HARNESS_NAMES["acp:copilot-cli"] : label;
 }
 
+/** The Copilot ACP agent's name for its id; every other agent name is returned as it is. */
+export function forkAgentName(name: string): string {
+  // `copilot-acp` is the id a host on older code derived from the entry's name.
+  if (/^copilot-(cli|acp)$/.test(name)) return FORK_HARNESS_NAMES["acp:copilot-cli"];
+  // An entry set up differently is shown by its own name, never as the built-in.
+  return name.replace(/^copilot-(cli|acp)--/, "");
+}
+
 /** A harness's name in a text-only list that can hold the terminal version as well. */
 export function mixedListLabel(
   harness: string,

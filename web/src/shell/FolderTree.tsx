@@ -21,7 +21,7 @@ import {
 } from "@/hooks/useWorkspaceChangedFiles";
 import { cn } from "@/lib/utils";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { RunnerWakeHint } from "./RunnerWakeHint";
+import { RunnerAsleepHint } from "./RunnerAsleepHint";
 import { type ChangedSort, compareChangedFiles, type SortableFile } from "./FlatFileList";
 import {
   ROW_ACTION_SIZE_CLASS,
@@ -852,10 +852,10 @@ function FolderTreeInner({
   }
   if (isError) {
     // Runner not connected. If it went offline after being up (host
-    // restarted), show the same wake hint as the Changed tab; if the session
-    // just hasn't started, fall through to the empty state.
+    // restarted), show the same reconnect hint as the Changed tab; if the
+    // session just hasn't started, fall through to the empty state.
     if (error instanceof RunnerOfflineError) {
-      if (runnerWentOffline) return <RunnerWakeHint conversationId={conversationId} />;
+      if (runnerWentOffline) return <RunnerAsleepHint />;
       return <p className="px-2 py-1 text-muted-foreground text-sm">No files in workspace</p>;
     }
     return (

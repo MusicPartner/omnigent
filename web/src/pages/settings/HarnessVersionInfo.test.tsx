@@ -4,13 +4,14 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { HarnessVersions } from "@/hooks/useHarnessReport";
-import type { HarnessReportRow, HarnessVersionView } from "@/lib/harnessReport";
+import type { HarnessVersionView } from "@/lib/harnessReport";
 import {
   HarnessVersionCheck,
   HarnessVersionFooter,
   HarnessVersionWarning,
 } from "@/pages/settings/HarnessVersionInfo";
 import { HARNESS_VERSION_ENTRIES } from "@/pages/settings/search/catalog/forkSettings";
+import { harnessReportRow as row } from "@/test/forkSettingFixtures";
 
 afterEach(() => cleanup());
 
@@ -21,22 +22,6 @@ function renderWithTooltips(ui: ReactElement) {
   return render(<TooltipProvider delayDuration={0}>{ui}</TooltipProvider>, {
     wrapper: MemoryRouter,
   });
-}
-
-function row(overrides: Partial<HarnessReportRow> = {}): HarnessReportRow {
-  return {
-    harness: "codex",
-    display: "Codex",
-    installed_version: "2.1.349",
-    minimum_version: "2.1.161",
-    latest_version: null,
-    latest_source: "npm",
-    latest_error: null,
-    latest_checked_at: null,
-    status: "ok",
-    can_update: false,
-    ...overrides,
-  };
 }
 
 function view(overrides: Partial<HarnessVersionView> = {}): HarnessVersionView {

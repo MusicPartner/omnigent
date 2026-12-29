@@ -2,7 +2,7 @@
 // person in a list stays recognizable.
 
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { useAuthorAvatarSource } from "@/lib/outboundPrivacy";
+import { githubAvatarUrl } from "@/lib/githubAvatar";
 import { cn } from "@/lib/utils";
 
 /**
@@ -40,7 +40,7 @@ export function PullRequestAuthorAvatar({
   // Uniform perceptual lightness keeps white initials legible across the hue wheel.
   const style =
     hue === undefined ? undefined : { backgroundColor: `oklch(0.48 0.13 ${hue})`, color: "#fff" };
-  const source = useAuthorAvatarSource(author ?? null, host);
+  const source = author ? githubAvatarUrl(author, host) : undefined;
   if (!source) {
     return (
       <span aria-hidden className={className} style={style}>

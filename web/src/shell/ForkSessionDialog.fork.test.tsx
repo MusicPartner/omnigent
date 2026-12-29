@@ -1,4 +1,5 @@
-// Fork: cloning a session of a project pinned to a managed connection lists its models.
+// Fork cases: cloning a session of a project pinned to a managed connection lists its models, and a
+// Windows source directory is no mismatch.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
@@ -72,15 +73,7 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-/** Open the model list of a fork that keeps the source's agent, listed as *mine* or not. */
-async function openModels(mine?: true) {
-  mocks.agents.data = [
-    testAgent("ag_copilot", "copilot-native-ui", {
-      display_name: "GitHub Copilot",
-      harness: "copilot-native",
-      mine,
-    }),
-  ] as never[];
+function renderDialog(sourceWorkspace: string) {
   render(
     <QueryClientProvider
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
@@ -92,7 +85,7 @@ async function openModels(mine?: true) {
           <MemoryRouter>
             <ForkSessionDialog
               sourceSessionId="conv_src"
-              sourceWorkspace="/home/me/repo"
+              sourceWorkspace={sourceWorkspace}
               sourceHostId="host_1"
               open
               onOpenChange={vi.fn()}
@@ -102,10 +95,33 @@ async function openModels(mine?: true) {
       </CapabilitiesProvider>
     </QueryClientProvider>,
   );
+}
+
+/** Open the model list of a fork that keeps the source's agent, listed as *mine* or not. */
+async function openModels(mine?: true) {
+  mocks.agents.data = [
+    testAgent("ag_copilot", "copilot-native-ui", {
+      display_name: "GitHub Copilot",
+      harness: "copilot-native",
+      mine,
+    }),
+  ] as never[];
+  renderDialog("/home/me/repo");
   fireEvent.click(await screen.findByTestId("fork-session-config-model"));
 }
 
 const offered = () => screen.getAllByRole("option").map((option) => option.textContent);
+
+describe("ForkSessionDialog", () => {
+  describe("coding source (fork + start)", () => {
+    it("treats a Windows source directory as unchanged, not as a mismatch", () => {
+      // The source path is compared normalized (lowercase, forward slashes).
+      renderDialog("D:\\Work\\Repo");
+      expect(screen.queryByTestId("fork-session-mismatch-warning")).not.toBeInTheDocument();
+      expect(screen.getByTestId("fork-session-reuse-dir-hint")).toBeInTheDocument();
+    });
+  });
+});
 
 describe("ForkSessionDialog project connection", () => {
   it("lists the connection's models, not the host's", async () => {

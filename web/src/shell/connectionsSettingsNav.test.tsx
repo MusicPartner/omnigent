@@ -2,17 +2,28 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { TooltipProvider } from "@/components/ui/tooltip";
+
 import {
   ConnectionsNavLink,
   ConnectionsNavSlot,
   useIsConnectionsRoute,
   withConnectionsNav,
 } from "./connectionsSettingsNav";
+import { SettingsSidebarBody } from "./settingsNav";
 
-const state = vi.hoisted(() => ({ features: {} as Record<string, boolean> }));
-vi.mock("@/lib/CapabilitiesContext", () => ({
-  useServerInfo: () => ({ features: state.features }),
+const state = vi.hoisted(() => ({
+  features: {} as Record<string, boolean>,
+  agentInstall: false,
 }));
+vi.mock("@/lib/CapabilitiesContext", () => ({
+  useServerInfo: () => ({
+    features: state.features,
+    agent_install: state.agentInstall,
+    login_url: null,
+  }),
+}));
+vi.mock("@/hooks/useIsAdmin", () => ({ useIsAdmin: () => false }));
 
 function Probe() {
   return <span data-testid="probe">{String(useIsConnectionsRoute())}</span>;
@@ -27,9 +38,50 @@ function renderAt(path: string) {
   );
 }
 
+function renderBody(harnessesOffered?: boolean) {
+  render(
+    <TooltipProvider>
+      <MemoryRouter initialEntries={["/settings/appearance"]}>
+        <SettingsSidebarBody onNavClick={vi.fn()} harnessesOffered={harnessesOffered} />
+      </MemoryRouter>
+    </TooltipProvider>,
+  );
+}
+
 afterEach(() => {
   cleanup();
   state.features = {};
+  state.agentInstall = false;
+});
+
+describe("SettingsSidebarBody", () => {
+  it("places Connections directly after Harnesses, in the Customize group", () => {
+    state.features = { project_connections: true };
+    state.agentInstall = true;
+    renderBody();
+    const harnesses = screen.getByTestId("settings-nav-harnesses");
+    const connections = screen.getByTestId("settings-nav-connections");
+    const rows = harnesses.parentElement as HTMLElement;
+    expect(connections.parentElement).toBe(rows);
+    expect(rows.previousElementSibling).toHaveTextContent("Customize");
+    expect(Array.from(rows.children).indexOf(connections)).toBe(
+      Array.from(rows.children).indexOf(harnesses) + 1,
+    );
+    expect(screen.queryByText("Models")).toBeNull();
+  });
+
+  it("falls back to the first group when no Harnesses row is offered", () => {
+    state.features = { project_connections: true };
+    renderBody(false);
+    expect(
+      screen.getByTestId("settings-nav-connections").parentElement?.previousElementSibling,
+    ).toHaveTextContent("General");
+  });
+
+  it("hides Model connections while the release flag is off", () => {
+    renderBody();
+    expect(screen.queryByTestId("settings-nav-connections")).toBeNull();
+  });
 });
 
 describe("ConnectionsNavSlot placement", () => {

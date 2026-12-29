@@ -1,7 +1,7 @@
 import { memo, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { ChevronDown, ChevronRight, GitBranch } from "lucide-react";
 import { RunnerOfflineError, type WorkspaceChangedFile } from "@/hooks/useWorkspaceChangedFiles";
-import { RunnerWakeHint } from "./RunnerWakeHint";
+import { RunnerAsleepHint } from "./RunnerAsleepHint";
 import { cn } from "@/lib/utils";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import {
@@ -373,10 +373,11 @@ export function FlatFileList({
   }
   if (isError) {
     // Runner not connected. If it went offline after being up (host
-    // restarted), offer to wake it. If the session just hasn't started, it
-    // isn't "asleep" — show the empty state rather than alarm the user.
+    // restarted), guide the user to send a message to reconnect. If the
+    // session just hasn't started, it isn't "asleep" — show the empty
+    // state rather than alarm the user.
     if (error instanceof RunnerOfflineError) {
-      if (runnerWentOffline) return <RunnerWakeHint conversationId={conversationId} />;
+      if (runnerWentOffline) return <RunnerAsleepHint />;
       return <p className="px-2 py-1 text-muted-foreground text-sm">No workspace changes yet</p>;
     }
     return (

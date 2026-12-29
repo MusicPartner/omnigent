@@ -121,7 +121,7 @@ import {
   renderTriggerPrompt,
   splitTriggerPrompt,
   syncTriggerWorkflowId,
-  ALL_TRIGGER_SOURCES,
+  TRIGGER_SOURCES,
   stripTriggerHeader,
   TRIGGER_TEMPLATES,
   triggerFieldsComplete,
@@ -243,7 +243,7 @@ type AutomationTriggerType = "schedule" | "omnigent_events" | TriggerSource;
 const AUTOMATION_TRIGGER_TYPES: readonly AutomationTriggerType[] = [
   "schedule",
   "omnigent_events",
-  ...ALL_TRIGGER_SOURCES,
+  ...TRIGGER_SOURCES,
 ];
 const OMNIGENT_EVENTS_NAME = "Omnigent events";
 

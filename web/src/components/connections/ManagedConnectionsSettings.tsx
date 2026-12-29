@@ -6,6 +6,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { PageScroll } from "@/components/PageScroll";
 import {
   Dialog,
   DialogContent,
@@ -782,5 +783,19 @@ export function ManagedConnectionsSettings() {
         </SettingsGroup>
       </div>
     </SettingsItem>
+  );
+}
+
+/** The page as Settings shows it, in the same scroll area as the other sections. */
+export function ManagedConnectionsPage() {
+  return (
+    <PageScroll
+      maxWidthClassName="max-w-4xl"
+      contentClassName="px-4 md:px-8"
+      extraBottom="2.5rem"
+      className="[scrollbar-gutter:stable]"
+    >
+      <ManagedConnectionsSettings />
+    </PageScroll>
   );
 }

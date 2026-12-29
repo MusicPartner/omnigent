@@ -27,6 +27,18 @@ def _resolve_secret(original: Any, module: Any) -> Any:
     return strict_secrets.wrap_resolve_secret(original)
 
 
+def _expand(original: Any, module: Any) -> Any:
+    from omnigent.runtime import strict_secrets
+
+    return strict_secrets.wrap_expand(original)
+
+
+def _resolve_native_codex_launch(original: Any, module: Any) -> Any:
+    from omnigent.runtime import strict_secrets
+
+    return strict_secrets.wrap_resolve_native_codex_launch(original)
+
+
 def _load_global_auth(original: Any, module: Any) -> Any:
     from omnigent.runtime import strict_secrets
 
@@ -54,7 +66,25 @@ register(
         "resolve_secret",
         _resolve_secret,
         "e6ba0b4d79999f4a",
-        "refuse a secret reference that resolves to an empty value",
+        "refuse a secret reference that resolves to an empty value, and name a missing one",
+    )
+)
+register(
+    Patch(
+        "omnigent.onboarding.provider_config",
+        "_expand",
+        _expand,
+        "e4c9826e449ee653",
+        "name the variable that a provider's inline key misses",
+    )
+)
+register(
+    Patch(
+        "omnigent.harnesses.codex_native.app_server",
+        "resolve_native_codex_launch",
+        _resolve_native_codex_launch,
+        "2a3d2d261e40b0fe",
+        "name the unreadable key of the provider that is bound to Codex",
     )
 )
 register(
