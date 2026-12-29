@@ -5,10 +5,11 @@
 from __future__ import annotations
 
 import functools
+import sys
 from collections.abc import Mapping
 from typing import Any
 
-from omnigent._fork.patches import Patch, register, replaces_upstream
+from omnigent._fork.patches import Patch, passthrough, register, replaces_upstream
 
 _OS_ENV = "omnigent.inner.os_env"
 _PROC = "omnigent.inner._proc"
@@ -36,6 +37,8 @@ def _exec_git(original: Any, module: Any) -> Any:
 def _os_text_replacement(maker_name: str) -> Any:
     @replaces_upstream
     def factory(original: Any, module: Any) -> Any:
+        if sys.platform != "win32":
+            return passthrough(original)
         from omnigent.inner import windows_os_text
 
         return getattr(windows_os_text, maker_name)(module)
@@ -44,6 +47,8 @@ def _os_text_replacement(maker_name: str) -> Any:
 
 
 def _console_run_isolated(original: Any, module: Any) -> Any:
+    if sys.platform != "win32":
+        return passthrough(original)
     from omnigent.inner import windows_os_text
 
     return windows_os_text.wrap_run_isolated(original)

@@ -44,6 +44,8 @@ def _build_wheels(original: Any, module: Any) -> Any:
 
 
 def _bedrock_shell(original: Any, module: Any) -> Any:
+    if sys.platform != "win32":
+        return passthrough(original)
     return _fixes().wrap_bedrock_auth_shell(original, module)
 
 
@@ -139,6 +141,8 @@ def _local_read_hooks_path(original: Any, module: Any) -> Any:
 
 
 def _clone_hooks_path(original: Any, module: Any) -> Any:
+    if sys.platform != "win32":
+        return passthrough(original)
     return _fixes().wrap_git_clone_hooks_path(original, module)
 
 

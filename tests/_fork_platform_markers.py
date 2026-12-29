@@ -4382,9 +4382,10 @@ def _keep_codex_logins_out_of_the_real_credential_manager(
 
 
 @pytest.fixture(autouse=True)
-def _each_test_starts_without_a_config() -> Iterator[None]:
+def _each_test_starts_without_a_config(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """Drop what a test wrote in place of the developer's config."""
     yield
+    monkeypatch.undo()  # a test may still replace os functions that rmtree uses
     if _SCRATCH_CONFIG.parent.exists():
         shutil.rmtree(_SCRATCH_CONFIG.parent, ignore_errors=True)
 
@@ -4801,13 +4802,6 @@ MARKER_ENTRIES = (
             "Path.home() reads it",
         )
         for case in ("owner-None-True", "owner-~/.omnigent-True", "owner-~///.omnigent-True")
-    ),
-    MarkerEntry(
-        f"{_HOST}test_local_server.py::test_spawn_local_server_preserves_runtime_and_workspace"
-        "[module]",
-        "posix_only",
-        "emulates python -m with runpy.run_module without alter_sys, so __main__ is the probe "
-        "script and the fork's apply_main patches it; a real python -m omnigent.cli works",
     ),
     MarkerEntry(
         f"{_HOST}test_mcp_tools.py::test_http_worker_inherits_only_network_settings",
@@ -8074,3 +8068,128 @@ MARKER_ENTRIES = (
         "test_cli_launch_failure_drains_diagnostics_and_preserves_original_error",
     ),
 )
+
+
+_FULL_HISTORY_TESTS = frozenset(
+    {
+        "tests/scripts/test_fork_release_tooling.py::"
+        "test_the_named_upstream_tests_exist_in_the_release_the_fork_builds_on",
+        "tests/scripts/test_fork_release_tooling.py::"
+        "test_every_windows_test_file_runs_in_exactly_one_part",
+        "tests/test_fork_no_public_docs.py::test_repository_has_no_fork_documentation",
+    }
+)
+
+
+@pytest.fixture(autouse=True)
+def _skip_without_the_upstream_release_in_a_shallow_checkout(
+    request: pytest.FixtureRequest,
+) -> None:
+    """Upstream's CI checks out one commit; the fork's own jobs run these with all of them."""
+    if _base_nodeid(request) not in _FULL_HISTORY_TESTS:
+        return
+    shallow = subprocess.run(
+        ["git", "rev-parse", "--is-shallow-repository"],
+        cwd=Path(__file__).parent,
+        capture_output=True,
+        text=True,
+    )
+    if shallow.stdout.strip() == "true":
+        pytest.skip("compares with the upstream release, which a shallow checkout does not have")
+
+
+def _copilot_check_can_read_the_bare_executor(
+    module: types.ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The fork reads the agent's command and refuses an executor without one."""
+    from omnigent.inner.acp_executor import AcpAgentConfig, AcpExecutor
+
+    def acp_spawn_env() -> dict[str, str]:
+        config = AcpAgentConfig("agent --acp")
+        executor = module._bare(AcpExecutor, _config=config, _argv=config.command.split())
+        return executor._build_spawn_env()
+
+    monkeypatch.setitem(module.SPAWN_ENV_BUILDERS, "acp", acp_spawn_env)
+
+
+def _expect_the_fork_to_unfile_the_sessions(
+    module: types.ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Leave out the statement that unfiles a deleted project's sessions."""
+    recorded = module.recorded_statements
+
+    @contextlib.contextmanager
+    def upstreams_statements(**options: object) -> Iterator[list[str]]:
+        with recorded(**options) as statements:
+            yield statements
+        ours = [s for s in statements if s.startswith("UPDATE omnigent_conversation_metadata ")]
+        assert len(ours) == 1, ours
+        statements.remove(ours[0])
+
+    monkeypatch.setattr(module, "recorded_statements", upstreams_statements)
+
+
+def _expect_uv_to_start_the_reference_policy_hook(
+    module: types.ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Windows has no ``python3`` but the Store's stand-in, so the fork's hook runs through uv."""
+
+    class HookFileOfUpstream(Path):
+        def read_text(self, *args: str | None, **options: str | None) -> str:
+            text = super().read_text(*args, **options)
+            if self.name != ".pre-commit-config.yaml":
+                return text
+            script = "dev/lint/lint_reference_policy.py"
+            assert f"entry: uv run python {script}" in text
+            return text.replace(f"uv run python {script}", f"python3 {script}")
+
+    monkeypatch.setattr(module, "Path", HookFileOfUpstream)
+
+
+def _accept_the_claude_code_of_upstream(
+    module: types.ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its ``claude`` is older than the fork starts, and the test reads that version back."""
+    from omnigent._fork import claude_skill_shell
+
+    minimum = module.hi._HARNESS_INSTALL[module.ANTHROPIC_FAMILY].min_version
+    monkeypatch.setattr(claude_skill_shell, "_FIRST_VERSION", minimum)
+
+
+# Upstream tests that pin what the fork changes on purpose on every platform: a file or one of
+# its tests, with the change it is told about and a text that the change relies on.
+_TOLD_ABOUT_THE_FORK: dict[
+    str, tuple[Callable[[types.ModuleType, pytest.MonkeyPatch], None], str]
+] = {
+    "tests/test_agent_spawn_env_canary.py": (
+        _copilot_check_can_read_the_bare_executor,
+        "return _bare(AcpExecutor)._build_spawn_env()",
+    ),
+    "tests/server/test_factory_lifecycle.py::test_default_project_delete_keeps_its_statements": (
+        _expect_the_fork_to_unfile_the_sessions,
+        "with recorded_statements(engines=[engine]) as statements:",
+    ),
+    "tests/server/test_factory_lifecycle.py::test_project_delete_reads_table_readiness_once": (
+        _expect_the_fork_to_unfile_the_sessions,
+        "with recorded_statements(engines=[engine]) as statements:",
+    ),
+    "tests/dev/lint/test_lint_reference_policy.py::test_hook_and_ci_enforce_policy": (
+        _expect_uv_to_start_the_reference_policy_hook,
+        '(root / ".pre-commit-config.yaml").read_text()',
+    ),
+    "tests/onboarding/test_harness_probe_deleted_cwd.py::"
+    "test_missing_harness_cli_survives_deleted_daemon_cwd": (
+        _accept_the_claude_code_of_upstream,
+        'print("2.1.268 (Claude Code)")',
+    ),
+}
+
+
+@pytest.fixture(autouse=True)
+def _tell_upstream_tests_about_the_fork(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    nodeid = _base_nodeid(request)
+    told = _TOLD_ABOUT_THE_FORK.get(nodeid) or _TOLD_ABOUT_THE_FORK.get(nodeid.split("::")[0])
+    if told is not None:
+        told[0](request.module, monkeypatch)

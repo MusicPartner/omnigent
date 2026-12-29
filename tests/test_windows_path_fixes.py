@@ -174,6 +174,7 @@ def test_shell_argv_rewrite(monkeypatch: pytest.MonkeyPatch) -> None:
     assert fixes._windows_shell_argv(["/bin/sh", "-c", "x"]) == ["/bin/sh", "-c", "x"]
 
 
+@WINDOWS_ONLY
 def test_bedrock_auth_command_uses_windows_shell(monkeypatch: pytest.MonkeyPatch) -> None:
     from omnigent.harnesses.claude_native import main as claude_main
 
