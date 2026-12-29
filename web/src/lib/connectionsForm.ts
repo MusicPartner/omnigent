@@ -695,3 +695,13 @@ export function projectConnectionProblem(draft: ProjectConnectionDraft): string 
 export function buildProjectConnectionBody(draft: ProjectConnectionDraft): ProjectConnectionBody {
   return { source: "managed", connection_id: draft.connectionId, enforce: draft.enforce };
 }
+
+/** A project config without its connections, for comparing the rest. */
+export function withoutConnections(config: object | undefined): string | undefined {
+  if (config === undefined) return undefined;
+  return JSON.stringify(
+    Object.entries(config)
+      .filter(([key]) => key !== "connections")
+      .sort(([a], [b]) => a.localeCompare(b)),
+  );
+}

@@ -128,6 +128,8 @@ def test_a_test_may_end_while_its_host_still_imports_the_pr_panel(tmp_path: Path
         | registry._DATABRICKS_SDK_TESTS
         | registry._FULL_HISTORY_TESTS
         | registry._OFFLINE_PREWARM_TESTS
+        | registry._SLEEP_BY_THE_CLOCK_TESTS
+        | registry._NO_REAL_CODEX_TESTS
     ),
 )
 def test_every_name_matched_fixture_target_resolves_to_a_real_test(target: str) -> None:
