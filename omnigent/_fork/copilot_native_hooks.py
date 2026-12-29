@@ -85,6 +85,12 @@ _STOP_REACH_S = 1.0
 _CHECKED_AGAIN = frozenset({"sys_scheduled_task_create", "sys_scheduled_task_update"})
 # The policies settle these; a repository's hook changes nothing about them.
 _NOT_ASKED = NEVER_ASKED | {"view", "glob", "grep"}
+_NO_CARD = (
+    "This call needs a person's approval, but GitHub Copilot runs with --deny-tool here and a yes "
+    "on Omnigent's card would run a tool in spite of it. So there is no card and the call did not "
+    "run. Go back to the session's permission mode with /permissions, or deny the tool in "
+    "Omnigent's policies and start the session without --deny-tool."
+)
 _NOT_APPROVED = (
     "Nobody answered the approval request, so this call did not run. Do not try it again. Go on "
     "without it, or end the turn and say what needs an approval."
@@ -283,6 +289,8 @@ class CopilotHooks:
         self._plugin_changed = False
         #: What the person chose, from the server; ``None`` for a session without a choice.
         self.modes: Modes | None = None
+        # Whether Copilot runs with --deny-tool, which an "allow" from here would beat.
+        self._denies_tools = False
         # Where Copilot may have loaded a repository's hooks from.
         self._folders: set[Path] = set()
         self._repository_may_answer = False
@@ -298,9 +306,10 @@ class CopilotHooks:
             relay, self._ask_leftover, self._tell_person, self._waits_for_a_person
         )
 
-    def launched(self, folder: Path, modes: Modes | None) -> None:
+    def launched(self, folder: Path, modes: Modes | None, *, denies_tools: bool = False) -> None:
         """Begin a launch of Copilot in *folder*, with the *modes* the person chose."""
         self.modes = modes
+        self._denies_tools = denies_tools
         self._folders = {folder}
         self._repository_may_answer = False
         self._cwd = str(folder)
@@ -530,10 +539,13 @@ class CopilotHooks:
         if body is None:
             message = "GitHub Copilot's question could not be read, so this call did not run."
             return {"behavior": "deny", "message": message}
-        if self._approved.take(lambda name, args: same_call(name, args, payload)):
+        approved = self._approved.take(lambda name, args: same_call(name, args, payload))
+        if approved and not self._denies_tools:
             return dict(_ALLOW)
         if self._left_to_copilot(payload):
             return {}
+        if self._denies_tools:
+            return {"behavior": "deny", "message": _NO_CARD}
         own = self._checked.take(lambda name, args: same_call(OWN_PREFIX + name, args, payload))
         self._on_a_card.append(payload)
         try:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 from typing import Any
 
 from omnigent._fork.patches import Patch, register
@@ -197,13 +198,10 @@ register(
 )
 
 
-def _setup_step(harness: str) -> Any:
-    def factory(original: Any, module: Any) -> Any:  # noqa: ARG001
-        from omnigent.native import windows_harness_gate
+def _setup_step(original: Any, module: Any, *, harness: str) -> Any:  # noqa: ARG001
+    from omnigent.native import windows_harness_gate
 
-        return windows_harness_gate.wrap_setup_step(original, harness)
-
-    return factory
+    return windows_harness_gate.wrap_setup_step(original, harness)
 
 
 for _attr, _harness, _fingerprint in (
@@ -212,7 +210,8 @@ for _attr, _harness, _fingerprint in (
     ("_manage_harness_providers", "pi", "73949834e5c6e10b"),
 ):
     _why = "say why Windows cannot run a harness instead of offering its install"
-    register(Patch("omnigent.cli_config", _attr, _setup_step(_harness), _fingerprint, _why))
+    _step = functools.partial(_setup_step, harness=_harness)
+    register(Patch("omnigent.cli_config", _attr, _step, _fingerprint, _why))
 
 # Without a terminal, the worker's start is the one step every launch passes.
 register_launch_contributor(

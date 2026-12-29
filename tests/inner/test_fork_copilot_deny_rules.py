@@ -17,6 +17,7 @@ from omnigent.inner import copilot_cli_modes as cli_modes
 from omnigent.inner.acp_executor import AcpAgentConfig, AcpExecutor
 from omnigent.runtime.harnesses._scaffold import PolicyVerdictPayload
 from omnigent.runtime.tool_events import APPROVAL_MARK
+from tests.budgets import budget
 
 patches.install()
 
@@ -335,11 +336,13 @@ async def test_an_open_card_does_not_end_its_turn(
         return PolicyVerdictPayload(DENY, "why")
 
     copilot.ex._policy_evaluator = evaluate  # type: ignore[assignment]
-    asking = asyncio.create_task(copilot.gate.decide({"toolName": "powershell"}))
-    said = await asyncio.wait_for(copilot.ex._queue.get(), 5)
+    payload = {"toolName": SHELL[0], "toolArgs": SHELL[1], "toolCallId": "c"}
+    asking = asyncio.create_task(copilot.gate.decide(payload))
+    said = await asyncio.wait_for(copilot.ex._queue.get(), budget(5))
     assert "id" not in said and said["method"] != "session/update"
     answered.set()
-    assert (await asking or {})["permissionDecision"] == "deny"
+    # The reason of the card: a call refused without one would hold no turn.
+    assert (await asking or {})["permissionDecisionReason"] == "why"
 
 
 async def test_the_card_of_manual_mode_waits_as_long_as_a_question_of_copilot(

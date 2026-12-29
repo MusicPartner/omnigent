@@ -231,6 +231,15 @@ async def test_an_argument_that_picks_another_version_is_refused(
     await _refused(launch, "--prefer-version")
 
 
+@pytest.mark.parametrize("arguments", [["--deny-tool", "shell"], ["--deny-tool=shell(git push)"]])
+async def test_a_denial_that_a_yes_on_a_card_would_beat_is_refused(
+    launch: _Launch, arguments: list[str]
+) -> None:
+    launch.arguments = ["--no-color", *arguments]
+    remedies = ("Deny the tool in Omnigent's policies", f"--resume {_SESSION_ID} --no-color")
+    await _refused(launch, "--deny-tool", *remedies)
+
+
 @pytest.mark.parametrize(
     ("name", "content", "remedy"),
     [

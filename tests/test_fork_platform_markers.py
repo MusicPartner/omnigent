@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import asyncio
 import copy
 import json
 import os
@@ -129,7 +130,6 @@ def test_a_test_may_end_while_its_host_still_imports_the_pr_panel(tmp_path: Path
         | registry._FULL_HISTORY_TESTS
         | registry._OFFLINE_PREWARM_TESTS
         | registry._SLEEP_BY_THE_CLOCK_TESTS
-        | registry._NO_REAL_CODEX_TESTS
     ),
 )
 def test_every_name_matched_fixture_target_resolves_to_a_real_test(target: str) -> None:
@@ -533,6 +533,64 @@ def test_end_to_end_tests_read_the_whole_agent_list(
     monkeypatch.setenv("PYTEST_CURRENT_TEST", f"{lane}test_x.py::test_x (call)")
     request = client().build_request(method, url, params=params)
     assert request.url.params.get("limit") == limit
+
+
+@pytest.fixture
+def installed_codex(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """A harmless program that the guard takes for the installed Codex."""
+    program = tmp_path / ("codex.cmd" if os.name == "nt" else "codex")
+    program.write_text("@exit 0\n" if os.name == "nt" else "#!/bin/sh\n", encoding="utf-8")
+    program.chmod(0o755)
+    # Nothing else is found, so a guard that fails starts no real program here.
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setattr(registry, "_TEST_PROGRAM_ROOTS", ())
+    return program
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["codex", "--version"],
+        ["{codex}", "app-server"],
+        ["python", "-I", "launch.py", "{codex}"],
+        ["tmux", "new-session", "-d", "'{codex}' --remote ws://127.0.0.1:1"],
+        ["tmux", "new-session", "-d", "tmux wait-for go; exec codex --remote ws://127.0.0.1:1"],
+        ["tmux", "new-session", "-d", "/bin/sh {script}"],
+    ],
+    ids=["by-name", "by-path", "launcher", "terminal", "terminal-by-name", "terminal-script"],
+)
+async def test_no_test_starts_the_installed_harness(
+    installed_codex: Path, command: list[str]
+) -> None:
+    script = installed_codex.with_name("launch-x.sh")
+    script.write_text(f"exec '{installed_codex}' --remote ws://127.0.0.1:1\n", encoding="utf-8")
+    places = {"{codex}": str(installed_codex), "{script}": str(script)}
+    for place, found in places.items():
+        command = [part.replace(place, found) for part in command]
+    with pytest.raises(registry.RealHarnessRefused):
+        subprocess.run(command, check=False)
+    with pytest.raises(registry.RealHarnessRefused):
+        await asyncio.create_subprocess_exec(*command)
+
+
+def test_a_stand_in_a_mention_and_a_test_that_asks_are_not_refused(
+    installed_codex: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert registry._installed_harness("codex --version", None) is not None
+    assert registry._installed_harness(["git", "commit", "-m", "ask codex"], None) is None
+    with monkeypatch.context() as asking:
+        asking.setenv("PYTEST_CURRENT_TEST", "tests/e2e/test_x.py::test_x (call)")
+        assert subprocess.run([str(installed_codex)], check=False).returncode == 0
+    monkeypatch.setattr(registry, "_TEST_PROGRAM_ROOTS", (installed_codex.parent.resolve(),))
+    assert subprocess.run([str(installed_codex)], check=False).returncode == 0
+
+
+@pytest.mark.parametrize("target", registry._REAL_HARNESS_TESTS)
+def test_every_test_that_may_start_a_real_harness_exists(target: str) -> None:
+    file_part, _, name = target.partition("::")
+    path = REPO_ROOT / file_part
+    assert path.exists()
+    assert not name or any(found.startswith(name) for found in _defined_names(path))
 
 
 @pytest.mark.parametrize("name", sorted(registry._POSIX_HELPER_MODULES))
