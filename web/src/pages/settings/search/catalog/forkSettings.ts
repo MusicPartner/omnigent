@@ -51,7 +51,7 @@ export const HARNESS_VERSION_ENTRIES = harnessEntryFamily({
     return settingsEntry({
       id: `harness-${harness}-version`,
       section: "harnesses",
-      label: `${name} version`,
+      label: `Installed version of ${name}`,
       description: `The ${name} version installed on a host, and updating it.`,
       keywords: ["harness", "update", "upgrade", "latest"],
       parts: {
@@ -87,7 +87,7 @@ export const COPILOT_ACCOUNTS_ENTRIES = harnessEntryFamily({
     return settingsEntry({
       id: `harness-${harness}-accounts`,
       section: "harnesses",
-      label: `${name} accounts`,
+      label: `GitHub accounts of ${name}`,
       description: `The GitHub accounts ${name} finds on a host, and which one it uses.`,
       keywords: ["harness", "github", "sign-in", "account"],
       parts: { all: "All accounts" },

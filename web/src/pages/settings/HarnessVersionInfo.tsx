@@ -27,7 +27,7 @@ const TONE_CLASS: Record<HarnessVersionRight["tone"], string> = {
 };
 
 /** The command that updates a program Omnigent cannot update, by harness. */
-const UPDATE_COMMANDS: Partial<Record<string, string>> = { copilot: "copilot update" };
+const UPDATE_COMMANDS: Partial<Record<string, string>> = { "acp:copilot-cli": "copilot update" };
 
 /**
  * Header control after the Machine selector: runs the latest-version check for the

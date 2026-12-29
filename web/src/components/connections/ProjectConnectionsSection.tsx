@@ -245,7 +245,11 @@ export function ProjectConnectionsSection({
             />
           ))}
           {edited && (
-            <p className="self-end text-muted-foreground text-sm">Save connections first.</p>
+            <p className="self-end text-muted-foreground text-sm">
+              {state.problem === null
+                ? "Save connections first."
+                : "Choose a connection or None, then save."}
+            </p>
           )}
           <Button
             type="button"

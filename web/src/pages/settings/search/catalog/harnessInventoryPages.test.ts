@@ -35,7 +35,7 @@ describe("harnessRowEntries", () => {
       id: "harness-acp-grok",
       label: "Grok",
       description: "",
-      parts: { open: "Grok", settings: "Grok settings", setUp: "Set up Grok" },
+      parts: { open: "Grok", settings: "Settings page of Grok", setUp: "Set up Grok" },
     });
     const page = { path: "/settings/harnesses/acp%3Agrok", page: "Grok" };
     expect(detail).toMatchObject({ ...page, id: "harness-acp-grok-detail", label: "Grok" });

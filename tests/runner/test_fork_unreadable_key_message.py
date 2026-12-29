@@ -225,6 +225,21 @@ def _titles() -> list[tuple[Exception, str]]:
     ]
 
 
+def test_another_exceptions_title_is_not_the_heading() -> None:
+    import pydantic
+
+    class PrivateSettings(pydantic.BaseModel):
+        port: int
+
+    # A pydantic error's ``title`` is the name of the class.
+    with pytest.raises(pydantic.ValidationError) as invalid:
+        PrivateSettings.model_validate({"port": "x"})
+    payload = orchestration._native_terminal_start_error_payload(
+        invalid.value, "Codex", session_id="conv_1"
+    )
+    assert "title" not in payload
+
+
 @pytest.mark.parametrize(("refusal", "title"), _titles())
 def test_a_start_failure_keeps_its_title_live_and_after_a_reload(
     monkeypatch: pytest.MonkeyPatch, refusal: Exception, title: str

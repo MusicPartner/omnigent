@@ -117,7 +117,7 @@ describe("HarnessVersionFooter, one case per footer state", () => {
         entry={ENTRY}
         version={view({
           row: row({
-            harness: "copilot",
+            harness: "acp:copilot-cli",
             status: "update-available",
             latest_version: "1.0.131",
             latest_checked_at: CHECKED_AT,

@@ -21,7 +21,7 @@ import logging
 import re
 from typing import TYPE_CHECKING, Any
 
-from omnigent.errors import HarnessConfigurationError
+from omnigent.errors import HarnessConfigurationError, OmnigentError
 from omnigent.project_connections import (
     MANAGED_CONNECTION_LABEL_KEY,
     PROJECT_CONNECTION_LABEL_KEY,
@@ -139,7 +139,8 @@ def wrap_native_terminal_start_error_payload(original: Any, _module: Any) -> Any
     @functools.wraps(original)
     def payload(exc: BaseException, runtime_name: str, *, session_id: str) -> dict[str, str]:
         error: dict[str, str] = original(exc, runtime_name, session_id=session_id)
-        title = getattr(exc, "title", None)
+        # Only our errors: another library's ``title`` can be a class name or a method.
+        title = getattr(exc, "title", None) if isinstance(exc, OmnigentError) else None
         if title:  # a heading of its own, instead of the one for the code
             error.setdefault("title", title)
         if not isinstance(exc, HarnessConfigurationError):

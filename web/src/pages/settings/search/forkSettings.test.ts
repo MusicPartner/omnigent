@@ -68,6 +68,20 @@ describe("the fork's settings in Settings search", () => {
     expect(found("SDK", {})).toContain("harness-copilot-detail");
   });
 
+  // Search shows ten rows.
+  it.each([
+    [
+      "copilot",
+      [/^harness-copilot-native\b/, /^harness-acp-copilot-cli\b/, /^harness-copilot(?!-native)/],
+    ],
+    ["claude", [/^harness-claude-native\b/]],
+    ["codex", [/^harness-codex-native\b/]],
+  ])("shows every %s harness among the first ten results", (query, kinds) => {
+    const all = { centralSettings: true, modelConnections: true, harnessVersions: true };
+    const shown = found(query, all).slice(0, 10);
+    for (const kind of kinds) expect(shown).toContainEqual(expect.stringMatching(kind));
+  });
+
   it("leads a model connections result to that page, outside the Harnesses page", () => {
     expect(settingsItemPath(MODEL_CONNECTIONS_ENTRY, "new")).toBe(
       "/settings/connections#model-connections:new",

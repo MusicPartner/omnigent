@@ -227,6 +227,14 @@ describe("ProjectSettingsDialog connections", () => {
     expect(updateProjectConfig).not.toHaveBeenCalled();
   });
 
+  it("names None as the way out when there is no connection to pick", async () => {
+    renderDialog();
+    fireEvent.click(await screen.findByLabelText("Claude connection source"));
+    fireEvent.click(await screen.findByRole("option", { name: "Model connection" }));
+    expect(screen.getByText("Choose a connection or None, then save.")).toBeInTheDocument();
+    expect(screen.queryByText("Save connections first.")).toBeNull();
+  });
+
   it("says that new sessions can't start when a required connection is gone", async () => {
     claudeTeam();
     const claude = { source: "managed", connection_id: "gone", enforce: true };

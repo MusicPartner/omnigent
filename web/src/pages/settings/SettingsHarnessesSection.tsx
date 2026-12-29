@@ -816,7 +816,7 @@ function HarnessDetail({
         <div className="flex min-w-0 items-center gap-3">
           <HarnessIcon entry={entry} />
           <div className="flex min-w-0 flex-col">
-            <h1 className="truncate text-2xl font-medium">{Rows.name(entry)}</h1>
+            <h1 className="break-words text-2xl font-medium">{Rows.name(entry)}</h1>
             <HarnessStatusText
               row={{ entry, host, signIn: details.signIn }}
               status={status}
