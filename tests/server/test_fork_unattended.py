@@ -38,6 +38,8 @@ from omnigent.stores.conversation_store import (
     CODEX_NATIVE_BYPASS_SANDBOX_LABEL_KEY,
     SCHEDULED_TASK_RUN_LABEL_KEY,
 )
+from omnigent.stores.conversation_store.sqlalchemy_store import SqlAlchemyConversationStore
+from omnigent.stores.permission_store.sqlalchemy_store import SqlAlchemyPermissionStore
 from tests.server.helpers import create_test_agent, policy_tool_call_request
 
 LATE = "conv_" + "0" * 31 + "1"
@@ -465,6 +467,46 @@ async def test_copilot_modes_are_server_owned(
     ):
         response = await client.post("/v1/sessions", json={"agent_id": agent["id"], **refused})
         assert response.status_code == 400, refused
+
+
+@pytest.mark.parametrize("harness", [*COPILOT, "claude-sdk", "codex"])
+async def test_nobody_loosens_the_review_mode_of_a_session_through_its_labels(
+    auth_client: httpx.AsyncClient,
+    db_uri: str,
+    harness: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Not its owner, an editor or an agent on the runner, and under no spelling of the key."""
+    agent = await create_test_agent(
+        auth_client, executor={"type": "omnigent", "config": {"harness": harness}}, user="alice"
+    )
+    session_id = agent["_session_id"]
+    SqlAlchemyPermissionStore(db_uri).grant("bob", session_id, LEVEL_EDIT)
+    store = SqlAlchemyConversationStore(db_uri)
+    chosen = {LABEL: harness, MODE: "manual", EXECUTION: "plan"}
+    store.set_labels(session_id, chosen)
+
+    async def write(key: str, user: str, **headers: str) -> int:
+        response = await auth_client.patch(
+            f"/v1/sessions/{session_id}",
+            json={"labels": {key: "allow-all"}},
+            headers={"X-Forwarded-Email": user, **headers},
+        )
+        return response.status_code
+
+    for key in chosen:
+        assert await write(key, "alice") == 400
+        assert await write(key, "bob") == 400
+        assert await write(key, "alice", **{RUNNER_TUNNEL_TOKEN_HEADER: "runner-token"}) >= 400
+        # A key with other letters can name the same row on MySQL, whatever the letter.
+        assert await write(key.replace("o", "\u00f3", 1), "bob") == 403
+        assert await write(key.upper(), "bob") == 200  # a row of its own on this database
+        assert store.get_labels(session_id, tuple(chosen)) == chosen
+        # MySQL answers with the stored row, which is then refused by its own name.
+        with monkeypatch.context() as mysql:
+            row = {key: chosen[key]}
+            mysql.setattr(SqlAlchemyConversationStore, "get_labels", lambda *_a, _r=row: _r)
+            assert await write(key.upper(), "bob") == 400
 
 
 @pytest.mark.parametrize("harness", list(COPILOT))
