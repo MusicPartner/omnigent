@@ -6841,8 +6841,14 @@ _HARNESS_PROGRAM = re.compile(
     r"(?:^|[\\/])(?:codex|claude|copilot)(?:\.(?:exe|cmd|bat|ps1|js))?$", re.IGNORECASE
 )
 _COMMAND_WORD = re.compile(r"\"[^\"]*\"|'[^']*'|[^\s\"']+")
+# RUNNER_TEMP: the CLIs that CI installs for its tests, without anybody's login.
 _TEST_PROGRAM_ROOTS = tuple(
-    Path(root).resolve() for root in {tempfile.gettempdir(), os.environ["OMNIGENT_DATA_DIR"]}
+    Path(root).resolve()
+    for root in {
+        tempfile.gettempdir(),
+        os.environ["OMNIGENT_DATA_DIR"],
+        os.environ.get("RUNNER_TEMP") or tempfile.gettempdir(),
+    }
 )
 _find_program = shutil.which  # Tests replace shutil.which.
 
