@@ -1563,7 +1563,14 @@ def register_resources_routes(
         authorization = await _authorize_mutation(
             session_id, method, request, environment_id, relative_path
         )
-        query = ["recursive=true"] if recursive else []
+        query = []
+        if recursive:
+            conv = authorization.conversation or await asyncio.to_thread(
+                conversation_store.get_conversation, session_id
+            )
+            # Only a runner on Windows gets it: elsewhere this route never deleted a full folder.
+            if conv is not None and normalize_windows_browse_path(conv.workspace or ""):
+                query.append("recursive=true")
         if authorization.runner_guard:
             # A runner that predates the check ignores the parameter, leaving the name check.
             query.append(f"{HARNESS_CONFIG_GUARD_QUERY}=true")
@@ -4568,7 +4575,7 @@ def register_resources_routes(
         :param session_id: Session/conversation identifier.
         :param environment_id: Environment resource id.
         :param relative_path: Path relative to environment root.
-        :returns: Delete result. ``?recursive=true`` also removes a folder's contents.
+        :returns: Delete result. ``?recursive=true`` also removes a folder's contents on Windows.
         """
         _, relative_path = _resolve_browse_path(request, relative_path)
         recursive = request.query_params.get("recursive", "").lower() in ("1", "true")

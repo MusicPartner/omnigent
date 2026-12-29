@@ -147,9 +147,15 @@ def wrap_environment_delete(original: Callable[..., Any]) -> Callable[..., Any]:
             return await original(self, path, recursive=recursive)
         from omnigent.entities.environment_filesystem import InvalidPath
 
+        normal = Path(os.path.normpath(path))
+        # Resolving would turn `src.` into `src`, a name that the caller did not give.
+        if not all(is_plain_name(part) for part in normal.parts[1:]):
+            raise InvalidPath(
+                f"Cannot delete {path!r}: Windows would read a name in it differently"
+            )
         # Only the parent is resolved: a link is removed itself, never its target.
-        parent, name = os.path.split(os.path.normpath(path))
-        entry = Path(os.path.realpath(parent), name)
+        name = normal.name
+        entry = Path(os.path.realpath(normal.parent), name)
         if not name or entry == self._root or not entry.is_relative_to(self._root):
             raise InvalidPath(f"Cannot delete {path!r}: it is not inside the session's workspace")
         relative = entry.relative_to(self._root).as_posix()

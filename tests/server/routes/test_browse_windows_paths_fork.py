@@ -221,19 +221,30 @@ def test_workspace_holds(root: str, path: str, inside: bool) -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("query", "sent"),
-    [("", ""), ("?recursive=false", ""), ("?recursive=true", "?recursive=true")],
+    ("workspace", "query", "sent"),
+    [
+        (r"C:\work\project\app", "", ""),
+        (r"C:\work\project\app", "?recursive=false", ""),
+        (r"C:\work\project\app", "?recursive=true", "?recursive=true"),
+        (r"\\server\share\app", "?recursive=true", "?recursive=true"),
+        ("/work/project/app", "?recursive=true", ""),
+        (None, "?recursive=true", ""),
+    ],
 )
-async def test_a_folder_delete_hands_recursive_to_the_runner(
-    client: httpx.AsyncClient,  # noqa: F811
+async def test_a_folder_delete_hands_recursive_only_to_a_windows_runner(
+    runner_globals_reset: None,  # noqa: F811
+    workspace: str | None,
     query: str,
     sent: str,
 ) -> None:
-    """The runner's advice "use recursive=true" works through the server's route."""
+    """The runner's advice "use recursive=true" works on Windows; elsewhere nothing changes."""
+    store = _FamilyConversationStore(source_workspace=workspace)  # type: ignore[arg-type]
     fake_runner = _FakeRunnerClient(payload=_fs_delete_payload())
     set_runner_router(_FakeRunnerRouter(fake_runner))  # type: ignore[arg-type]
+    transport = httpx.ASGITransport(app=_sessions_app(store))
 
-    response = await client.delete(f"{_SESSION_FILESYSTEM}/old{query}")
+    async with httpx.AsyncClient(transport=transport, base_url="http://server") as http:
+        response = await http.delete(f"{_SESSION_FILESYSTEM}/old{query}")
 
     assert response.status_code == 200, response.text
     assert fake_runner.calls == [("DELETE", f"{_SESSION_FILESYSTEM}/old{sent}")]
