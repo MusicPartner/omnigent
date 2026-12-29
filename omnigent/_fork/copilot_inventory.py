@@ -70,6 +70,8 @@ COPILOT_LISTING_TIMEOUT_S = 10.0
 _NOT_USER_SOURCES = frozenset({"builtin", "project", "workspace"})
 _COPILOT_EXECUTABLE_NAME = "copilot"
 _NOT_AVAILABLE = "GitHub Copilot skills not available: it is not installed on this host."
+# The host's plugin answer when it has no ``copilot`` program to list them with.
+_PLUGINS_CLI_MISSING = "copilot is not installed"
 
 
 class CopilotListingError(Exception):
@@ -283,23 +285,23 @@ def copilot_plugin_rows(executable: str) -> list[dict[str, object]]:
         if not isinstance(name, str) or not name:
             continue
         marketplace = marketplace if isinstance(marketplace, str) else ""
+        # A plugin whose folder is not found stays listed, without details.
         directory = _plugin_directory(entry, name, marketplace)
-        if directory is None:
-            continue
         key = f"{name}@{marketplace}"
-        manifest = _plugin_manifest(directory)
+        manifest = _plugin_manifest(directory) if directory else {}
         mcp_files, hook_paths, commands = (
             _AGENT_PLUGIN_LAYOUT if _is_agent_plugin(manifest) else _PLUGIN_LAYOUT
         )
         servers = dict(_servers_in(manifest))
-        for relative in mcp_files:
-            servers.update(_servers_in(_read_json(directory / relative)))
+        if directory:
+            for relative in mcp_files:
+                servers.update(_servers_in(_read_json(directory / relative)))
         server_names = [
             server
             for server, config in servers.items()
             if _summary(server, config, COPILOT_FAMILY) is not None
         ][:MAX_PLUGIN_ITEMS]
-        skills = _plugin_skills(key, directory)
+        skills = _plugin_skills(key, directory) if directory else []
         rows.append(
             {
                 "id": _plugin_asset_id(key, "plugin"),
@@ -322,9 +324,10 @@ def copilot_plugin_rows(executable: str) -> list[dict[str, object]]:
                     }
                     for server in server_names
                 ],
-                "has_hooks": any((directory / path).exists() for path in hook_paths)
+                "has_hooks": any((directory / path).exists() for path in hook_paths if directory)
                 or bool(manifest.get("hooks")),
-                "has_commands": (directory / commands).is_dir() or bool(manifest.get("commands")),
+                "has_commands": bool(directory and (directory / commands).is_dir())
+                or bool(manifest.get("commands")),
             }
         )
         if len(rows) >= MAX_PLUGINS:
@@ -492,7 +495,11 @@ def _with_copilot_plugins(original: Callable[..., Any], module: Any) -> Any:
             return original(self, frame)
         try:
             executable = copilot_cli_executable()
-            rows = [] if executable is None else copilot_plugin_rows(executable)
+            if executable is None:
+                return module.HostPluginsResultFrame(
+                    request_id=frame.request_id, status="failed", error=_PLUGINS_CLI_MISSING
+                )
+            rows = copilot_plugin_rows(executable)
         except Exception as exc:  # noqa: BLE001 — any failure is upstream's error state
             # A file's content must not reach the log: only our own reasons are plain text.
             reason = exc if isinstance(exc, CopilotListingError) else type(exc).__name__
@@ -528,7 +535,15 @@ def _require_plugin_listing(original: Callable[..., Any], module: Any) -> Any:
             raise module.HTTPException(
                 status_code=501, detail="update the host to see installed plugins"
             )
-        return await original(host_registry=host_registry, host_conn=host_conn, families=families)
+        result = await original(
+            host_registry=host_registry, host_conn=host_conn, families=families
+        )
+        if result.error == _PLUGINS_CLI_MISSING:
+            # A status of its own, which the tab shows as "not installed".
+            raise module.HTTPException(
+                status_code=424, detail="GitHub Copilot is not installed on this host"
+            )
+        return result
 
     return request_host_plugins
 
