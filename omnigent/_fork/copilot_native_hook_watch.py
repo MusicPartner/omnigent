@@ -20,7 +20,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import TypeVar
+from typing import Any, TypeVar
 
 _logger = logging.getLogger(__name__)
 _Value = TypeVar("_Value")
@@ -253,7 +253,8 @@ def _newest_recordings(root: Path) -> list[Path]:
     return [Path(path) for _, path in changed[:_NEWEST_RECORDINGS]]
 
 
-def _working_folder(workspace_file: Path) -> Path | None:
+def read_workspace(workspace_file: Path) -> dict[str, Any]:
+    """Return what Copilot notes about a session, empty while it is just writing it."""
     import yaml
 
     from omnigent.util import yaml_load
@@ -261,6 +262,10 @@ def _working_folder(workspace_file: Path) -> Path | None:
     try:
         workspace = yaml_load.load(workspace_file.read_text(encoding="utf-8"))
     except (OSError, ValueError, yaml.YAMLError):
-        return None  # Copilot is just writing it.
-    folder = workspace.get("cwd") if isinstance(workspace, dict) else None
+        return {}
+    return workspace if isinstance(workspace, dict) else {}
+
+
+def _working_folder(workspace_file: Path) -> Path | None:
+    folder = read_workspace(workspace_file).get("cwd")
     return Path(folder) if isinstance(folder, str) and folder else None

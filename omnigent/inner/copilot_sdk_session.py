@@ -93,6 +93,7 @@ class CopilotSdk:
         self._hooks_run = False
         self.hooks_missing = False
         self._repository_may_answer = False
+        self._looking = asyncio.Lock()
         self._port = tool_event_port(executor)
         self._bridged_tool_names: frozenset[str] = frozenset()
         self.pre_tool_use_hook = build_pre_tool_use_hook(
@@ -131,13 +132,15 @@ class CopilotSdk:
         """Whether a repository's hook could approve a call that needs a person or a review.
 
         Looks again until it finds one, because a session that resumes loads new hook files.
+        One look at a time, so the cards of parallel calls show in the order of the calls.
         """
-        if self.reviews_calls and not self._repository_may_answer:
-            workspace = Path(os.path.abspath(self._executor._cwd or os.getcwd()))
-            self._repository_may_answer = await asyncio.to_thread(
-                repository_hooks_may_answer, workspace
-            )
-        return self._repository_may_answer
+        async with self._looking:
+            if self.reviews_calls and not self._repository_may_answer:
+                workspace = Path(os.path.abspath(self._executor._cwd or os.getcwd()))
+                self._repository_may_answer = await asyncio.to_thread(
+                    repository_hooks_may_answer, workspace
+                )
+            return self._repository_may_answer
 
     def start_turn(self, state: _CopilotSessionState) -> None:
         """Forget the stop or refusal of an earlier turn, so this turn's failure is logged."""
@@ -692,13 +695,14 @@ def stop_as_note(message: Message) -> Message:
 def with_file_text(messages: list[Message]) -> list[Message]:
     """Return the messages as the prompt replays them; the stored history stays as it is.
 
-    Attached files go into the message text, as the ACP path does; images stay as
-    they are.
+    Attached files and tool calls go into the message text, as the ACP path does; images
+    stay as they are.
     """
+    from omnigent._fork.copilot_history import with_tool_details
     from omnigent.inner.acp_executor import AcpExecutor
 
     folded: list[Message] = []
-    for message in map(stop_as_note, messages):
+    for message in map(stop_as_note, with_tool_details(messages)):
         parts = message.get("content")
         if isinstance(parts, list) and any(
             isinstance(part, dict) and part.get("type") == "input_file" for part in parts

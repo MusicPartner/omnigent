@@ -1094,7 +1094,8 @@ def test_in_autopilot_copilot_answers_its_own_question(
     ("answer", "refusal"),
     [
         ({"action": "accept"}, None),
-        ({"action": "decline"}, "The user did not approve the plan"),
+        ({"action": "decline"}, "Ask what to change and end the turn"),
+        ({"action": "decline", "content": {"feedback": "Zuerst Ä"}}, "present it again: Zuerst Ä"),
         (None, "Nobody answered, so the plan is not approved"),
     ],
 )
@@ -1103,7 +1104,7 @@ def test_a_finished_plan_becomes_a_card(
     relay: Any,
     plugin: dict[str, dict[str, Any]],
     monkeypatch: pytest.MonkeyPatch,
-    answer: dict[str, str] | None,
+    answer: dict[str, object] | None,
     refusal: str | None,
 ) -> None:
     accepted = Mock()
@@ -1116,6 +1117,7 @@ def test_a_finished_plan_becomes_a_card(
     plan["toolArgs"] = {"summary": "- Schritt Å", **wanted}
     output = _hook(plugin, "preToolUse", plan)
     assert server.requests[-1][2]["content_preview"] == "- Schritt Å"
+    assert server.requests[-1][2]["exit_plan_mode"] == {"plan": "- Schritt Å"}
     assert accepted.called is (refusal is None)
     if refusal is None:
         # Its own entry in the record of open calls does not hold the key back.

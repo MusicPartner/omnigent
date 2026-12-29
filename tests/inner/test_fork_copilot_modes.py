@@ -16,6 +16,7 @@ from copilot.session_events import PermissionMode, SessionMode
 from omnigent._fork import copilot_modes as modes
 from omnigent._fork import patches
 from omnigent.inner.copilot_executor import CopilotExecutor, CopilotProviderConfig
+from omnigent.server.schemas import ElicitationResult
 from tests.inner.test_copilot_executor import _install_fake_copilot, _user
 from tests.inner.test_copilot_executor_hook import (
     _hook_input,
@@ -266,34 +267,62 @@ async def test_parallel_cards_are_answered_independently() -> None:
     assert [(d or {}).get("permissionDecision") for d in decisions] == ["allow", "deny"]
 
 
+_YES = ElicitationResult(action="accept")
+
+
+def _no(action: str = "decline", **content: str) -> ElicitationResult:
+    return ElicitationResult(action=action, content=content or None)
+
+
 @pytest.mark.parametrize(
-    "approves,actions,expected",
+    "answer,actions,expected",
     [
-        (True, ["exit_only", "autopilot"], {"approved": True, "selectedAction": "exit_only"}),
+        (_YES, ["exit_only", "autopilot"], "exit_only"),
+        (_YES, ["exit_only", "interactive", "autopilot"], "interactive"),
+        (_YES, ["autopilot", "autopilot_fleet"], None),
+        # Only Claude Code has the auto mode behind this flag.
         (
-            True,
-            ["exit_only", "interactive", "autopilot"],
-            {"approved": True, "selectedAction": "interactive"},
+            ElicitationResult(action="accept", content={"allow_all_edits": True}),
+            ["interactive", "autopilot"],
+            "interactive",
         ),
-        (False, ["exit_only"], {"approved": False, "feedback": "The plan was not approved."}),
-        (
-            True,
-            ["autopilot", "autopilot_fleet"],
-            {"approved": False, "feedback": "The plan could not be approved here."},
-        ),
+        (_no(), ["exit_only"], None),
+        (_no(feedback="Split step 2"), ["exit_only"], None),
+        (_no("cancel", unattended_rejection="Nobody watches", feedback="x"), ["exit_only"], None),
+        (None, ["exit_only"], None),
     ],
 )
 async def test_plan_exit_asks_prefers_interactive_and_never_picks_autopilot(
-    approves: bool, actions: list[str], expected: dict
+    answer: ElicitationResult | None, actions: list[str], expected: str | None
 ) -> None:
-    executor = SimpleNamespace(_elicitation_handler=AsyncMock(return_value=approves))
-    request = {"summary": "s", "actions": actions, "recommendedAction": "autopilot"}
-    assert await modes.plan_exit_handler(executor)(request, {}) == expected
+    show = AsyncMock(return_value=answer)
+    executor = CopilotExecutor(github_token="fixture-token")
+    executor._form_elicitation_handler = show
+    request = {
+        "summary": "s",
+        "planContent": "# Plan",
+        "actions": actions,
+        "recommendedAction": "autopilot",
+    }
+    result = await modes.plan_exit_handler(executor)(request, {})
+    if expected:
+        assert result == {"approved": True, "selectedAction": expected}
+    else:
+        assert result["approved"] is False and "selectedAction" not in result
+    told = result.get("feedback", "")
+    content = (answer.content if answer else None) or {}
+    assert content.get("unattended_rejection", content.get("feedback", "")) in told or expected
+    if show.called:
+        params = show.call_args.args[1]
+        assert params.exit_plan_mode == {"plan": "# Plan"}
+        # "Approve always" of the terminal client answers only a tool call.
+        assert params.phase == "pre_tool_use"
 
 
 async def test_plan_exit_without_a_user_is_refused() -> None:
     request = {"summary": "s", "actions": ["exit_only"], "recommendedAction": "exit_only"}
-    result = await modes.plan_exit_handler(SimpleNamespace(_elicitation_handler=None))(request, {})
+    executor = CopilotExecutor(github_token="fixture-token")
+    result = await modes.plan_exit_handler(executor)(request, {})
     assert result["approved"] is False
 
 

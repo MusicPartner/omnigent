@@ -61,6 +61,7 @@ import {
   isTerminalCommandItem,
   terminalCommandSubmission,
 } from "./conversationItems";
+import { COPILOT_QUESTION_TOOL, answeredCopilotQuestion } from "./copilotQuestion";
 import { nativePolicyNameForAgentName } from "./nativeCodingAgents";
 import { routingExtrasFromWire } from "./routingDecision";
 import { isClaudeAgentMessageContent, taskNotificationMarkerContent } from "./systemMessage";
@@ -179,6 +180,15 @@ function answeredElicitationBlock(
   output: string | undefined,
 ): ElicitationBlock | null {
   if (output === undefined) return null;
+  if (item.name === COPILOT_QUESTION_TOOL) {
+    const answered = answeredCopilotQuestion(args, output);
+    if (answered === null) return null;
+    return {
+      ...elicitationShell(item),
+      askUserQuestion: { questions: answered.questions },
+      response: { action: "accept", content: answered.answers },
+    };
+  }
   if (item.name !== ASK_USER_QUESTION_TOOL && item.name !== EXIT_PLAN_MODE_TOOL) return null;
   if (item.name === EXIT_PLAN_MODE_TOOL) {
     if (exitPlanModePlan(args) === null) return null;

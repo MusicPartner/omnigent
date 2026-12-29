@@ -1226,7 +1226,11 @@ export function ApprovalCard({
         {requesterLine}
         {isExitPlanMode ? (
           <>
-            <span>Claude finished planning and wants to proceed.</span>
+            <span>
+              {nativeCodingAgentForPolicyName(policyName)?.key === "claude"
+                ? "Claude finished planning and wants to proceed."
+                : message}
+            </span>
             {readOnly ? (
               <>
                 <div className="text-ui text-foreground">
@@ -1237,7 +1241,7 @@ export function ApprovalCard({
             ) : (
               <ExitPlanModeReview
                 plan={planMarkdown}
-                onAcceptAuto={submitAllowAllEdits}
+                onAcceptAuto={allowAllEdits ? submitAllowAllEdits : undefined}
                 onAccept={() => submitBinary("accept")}
                 onReject={submitPlanRejection}
                 acceptKeys={approveKeys}

@@ -2218,6 +2218,8 @@ def register_hooks_routes(
             ask_user_question.get("questions"), list
         ):
             extras["ask_user_question"] = ask_user_question
+        if isinstance(plan := payload.get("exit_plan_mode"), dict):
+            extras["exit_plan_mode"] = plan
         params = ElicitationRequestParams(
             mode="form",
             message=message,
@@ -2245,6 +2247,8 @@ def register_hooks_routes(
             result.action == "decline"
             and native_delivery is None
             and policy_name != "codex_native_hook_review"
+            # The agent revises its plan toward the feedback, so its turn goes on.
+            and not ("exit_plan_mode" in extras and (result.content or {}).get("feedback"))
         ):
             # Explicit user decline: interrupt the native harness before
             # returning the decline so the abort signal arrives first.

@@ -76,6 +76,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol, TypeAlias
 
+from omnigent._fork.copilot_session_report import sdk_report
 from omnigent.llms._usage_observer import notify_from_dict as _notify_usage_from_dict
 from omnigent.model_routes import PreparedRoute
 from omnigent.runtime.mcp_tool_result import decode_mcp_image_result
@@ -566,6 +567,9 @@ class CopilotExecutor(Executor):
     def supports_streaming(self) -> bool:
         return True
 
+    def replays_tool_history(self) -> bool:
+        return True
+
     def supports_tool_calling(self) -> bool:
         return True
 
@@ -1038,6 +1042,8 @@ class CopilotExecutor(Executor):
                         # the summary (allowed by the field's contract).
                         compacted_messages=None,
                     )
+            elif report := await sdk_report(session, etype, data):
+                yield report
 
         try:
             while True:

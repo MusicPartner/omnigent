@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
+from omnigent._fork.copilot_modes import PLAN_REFUSED, plan_feedback
 from omnigent._fork.copilot_native_calls import same_call
 from omnigent._fork.copilot_native_modes import Modes, left_to_copilot, recorded_modes
 from omnigent._fork.copilot_native_open_calls import answering
@@ -96,7 +97,6 @@ _NOT_APPROVED = (
     "Nobody answered the approval request, so this call did not run. Do not try it again. Go on "
     "without it, or end the turn and say what needs an approval."
 )
-_PLAN_REFUSED = "The user did not approve the plan. Ask what to change and end the turn."
 _PLAN_UNANSWERED = "Nobody answered, so the plan is not approved. End the turn with the plan."
 _POLICY_CHANGED_IT = (
     "A policy changed this call, but GitHub Copilot can only run it unchanged, so it did not run. "
@@ -618,19 +618,23 @@ class CopilotHooks:
 
     def _plan_refusal(self, arguments: dict[str, Any], wait: _Wait) -> str | None:
         """Ask a person to approve the finished plan; return what to tell the agent if not."""
+        summary = str(arguments.get("summary") or "")
         body = {
             "elicitation_id": f"elicit_copilot_plan_{secrets.token_hex(16)}",
             "agent": "GitHub Copilot",
             "operation_type": "plan",
             "message": "GitHub Copilot finished its plan. Approve it, and GitHub Copilot begins "
             "with the work. Reject it, and GitHub Copilot asks what to change.",
-            "content_preview": str(arguments.get("summary") or ""),
+            "content_preview": summary,
             "policy_name": "copilot_native_plan",
+            "exit_plan_mode": {"plan": summary},
         }
         result = self._ask("/hooks/native-permission-request", body, wait)
         if result is None:
             return _PLAN_UNANSWERED
-        return None if result.get("action") == "accept" else _PLAN_REFUSED
+        if result.get("action") == "accept":
+            return None
+        return plan_feedback(result.get("content")) or PLAN_REFUSED
 
     def _ask_leftover(
         self, request: dict[str, Any], gone: Callable[[], bool]
