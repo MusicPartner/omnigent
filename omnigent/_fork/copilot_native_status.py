@@ -5,6 +5,9 @@ session without it: the end of a message's delivery says idle, and the watcher o
 says running at every change of the screen, which on the server also clears the error of a failed
 turn. So neither is heard where it contradicts the log. What was held back that way and the log
 never makes good, as after a command that starts no turn, comes once the terminal rests.
+
+After /clear or /new Copilot writes another recording, which the mirror does not follow. From
+then on the screen says when work begins that no message of the runner brought.
 """
 
 from __future__ import annotations
@@ -12,10 +15,11 @@ from __future__ import annotations
 import contextlib
 import functools
 import logging
+import math
 import secrets
 import time
 from collections.abc import AsyncIterator, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +29,10 @@ from omnigent._fork.patches import Patch, register
 _logger = logging.getLogger(__name__)
 
 _LOOK_S = 0.5
+# The same while the screen shows work: each look starts two programs.
+_WORKS_LOOK_S = 5.0
+# How long after a message its mirror can begin: it may first have to start Copilot.
+_LAUNCH_S = 300.0
 # How long the screen and the log must show no work before a session is idle without its log.
 _REST_S = 3.0
 
@@ -34,15 +42,20 @@ class _Session:
     """What the runner knows of a session's work.
 
     :param log: Copilot's log and the bridge folder while a mirror follows the session.
-    :param began: When the runner last began to deliver a message.
+    :param began: When its work last began: as the runner began to deliver a message, or as
+        ``seen``.
+    :param seen: When the screen last showed work that the followed log cannot have.
     :param over: When its work last ended without the log saying so.
     :param owed_at: When an idle was last held back.
+    :param given_up: The turns that ended without the log saying so.
     """
 
     log: tuple[Path, Path] | None = None
     began: float = 0.0
+    seen: float = 0.0
     over: float = 0.0
     owed_at: float = 0.0
+    given_up: set[str] = field(default_factory=set)
 
     def turn(self) -> str:
         """Return the turn that is open in the log, ``""`` without one."""
@@ -50,6 +63,13 @@ class _Session:
 
     def ended_at(self) -> float:
         return max(self.over, _ends.get(self.log[0], 0.0) if self.log else 0.0)
+
+    def begin(self) -> None:
+        """Note that work begins, after its last end even within one step of a coarse clock."""
+        self.began = max(time.monotonic(), math.nextafter(self.ended_at(), math.inf))
+
+    def owe_idle(self) -> None:
+        self.owed_at = max(time.monotonic(), self.began)
 
     def works(self) -> bool:
         return bool(self.turn()) or self.began > self.ended_at()
@@ -60,19 +80,30 @@ class _Session:
         terminal = _terminals.get(self.log[1]) if self.log else None
         return terminal is None or terminal.running()
 
+    def writes_elsewhere(self) -> bool:
+        """Whether Copilot left the followed log: /clear and /new begin another recording."""
+        from omnigent._fork.copilot_native_hook_watch import _watches
 
+        watch = _watches.get(self.log[1]) if self.log else None
+        if self.log is None or watch is None or not watch.locks:
+            return False
+        return self.log[0].parent not in {lock.parent for lock in list(watch.locks.values())}
+
+
+# The sessions of native Copilot, and those that got a message a moment ago: before its first
+# mirror runs, nothing here tells a session of Copilot from another agent's.
 _sessions: dict[str, _Session] = {}
-
-
-def _session(session_id: str) -> _Session:
-    return _sessions.setdefault(session_id, _Session())
 
 
 def _note_message(original: Callable[..., None], _module: Any) -> Callable[..., None]:
     @functools.wraps(original)
     def wake(self: Any, session_id: str) -> None:
         # The runner calls this only where it reports that a message's turn runs.
-        _session(session_id).began = time.monotonic()
+        now = time.monotonic()
+        for known, session in list(_sessions.items()):
+            if session.log is None and now - session.began > _LAUNCH_S:
+                _sessions.pop(known, None)
+        _sessions.setdefault(session_id, _Session()).begin()
         original(self, session_id)
 
     return wake
@@ -87,11 +118,16 @@ def _follow_the_log(original: Callable[..., bool], module: Any) -> Callable[...,
     def claim(self: Any, session_id: str, status: str, *args: Any, **kwargs: Any) -> bool:
         role = self.terminal_resource_role(session_id, terminal)
         if role == module.COPILOT_NATIVE_TERMINAL_ROLE and status in ("running", "idle"):
-            session = _session(session_id)
+            session = _sessions.get(session_id) or _Session()
             if session.works() is not (status == "running"):
-                if session.turn():
-                    session.owed_at = time.monotonic()
-                return False
+                if status == "idle":
+                    if session.turn() or session.began == session.seen:
+                        session.owe_idle()
+                    return False
+                if not session.writes_elsewhere():
+                    return False
+                session.begin()
+                session.seen = session.began
         return original(self, session_id, status, *args, **kwargs)
 
     return claim
@@ -108,11 +144,13 @@ def _hold_what_the_log_denies(original: Callable[..., None], _module: Any) -> Ca
                     item["status"] = "idle"  # the runner notes for itself what stands here
                     return
                 if status in ("idle", "waiting") and session.works():
-                    session.owed_at = time.monotonic()
+                    session.owe_idle()
                     item["status"] = "running"
                     return
             if status in ("idle", "failed"):
                 session.over = time.monotonic()
+                if session.log is None:
+                    _sessions.pop(options["session_id"], None)
         original(queue, item, **options)
 
     return put
@@ -141,8 +179,10 @@ async def _settle(session: _Session, post: Callable[[str, str], Any]) -> None:
 
     rested: int | None = None
     since = 0.0
+    wait_s = _LOOK_S
     while True:
-        await asyncio.sleep(_LOOK_S)
+        await asyncio.sleep(wait_s)
+        wait_s = _LOOK_S
         if session.owed_at <= session.ended_at():
             rested = None
             continue
@@ -150,6 +190,8 @@ async def _settle(session: _Session, post: Callable[[str, str], Any]) -> None:
             now, length = time.monotonic(), await asyncio.to_thread(_rests, session)
             if length is None or length != rested:
                 rested, since = length, now
+                if length is None:
+                    wait_s = _WORKS_LOOK_S
                 continue
             if now - since < _REST_S:
                 continue
@@ -157,6 +199,7 @@ async def _settle(session: _Session, post: Callable[[str, str], Any]) -> None:
             await post("idle", turn or f"copilot:{secrets.token_hex(16)}")
             session.over = time.monotonic()
             if turn:
+                session.given_up.add(turn)
                 _given_up.add(turn)
             opened = session.turn()
             if opened and opened != turn:
@@ -191,7 +234,7 @@ async def followed(
                 terminal=module._TerminalStatus("", status, None, response_id),
             )
 
-    session = _session(connection["session_id"])
+    session = _sessions.setdefault(connection["session_id"], _Session())
     log = session.log = (events_file, bridge_dir)
     settle = asyncio.create_task(_settle(session, post))
     try:
@@ -199,7 +242,15 @@ async def followed(
     finally:
         settle.cancel()
         if session.log is log:
+            session.over = session.ended_at()
             session.log = None
+            _open_turns.pop(events_file, None)
+            _ends.pop(events_file, None)
+            _given_up.difference_update(session.given_up)
+            session.given_up.clear()
+            # A message on its way outlives a mirror that starts again.
+            if session.began <= session.over:
+                _sessions.pop(connection["session_id"], None)
 
 
 register(

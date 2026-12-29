@@ -723,7 +723,8 @@ class LeftoverQuestions:
                 "GitHub Copilot waits for an answer to a question in its terminal. The question "
                 "cannot be shown here. Open the terminal and answer it there."
             )
-        self._unseen = has_no_record
+        # Told once, however many records of other work follow while it stays open.
+        self._unseen = asks and (self._unseen or has_no_record)
         self._drawn_since = log.quiet_since if asks else None
 
     def _card(self, log: _Log, key: str) -> _Card:

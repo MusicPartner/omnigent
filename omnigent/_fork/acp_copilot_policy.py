@@ -141,19 +141,29 @@ def _take_mark(original: Any, module: Any) -> Any:
     return build
 
 
-def _return_mark(original: Any, module: Any) -> Any:
+def _tell_of_approval(original: Any, module: Any) -> Any:
+    """Tell a person's approval from a plain ALLOW, after which Copilot may still ask."""
+    from omnigent._wrapper_labels import COPILOT_NATIVE_WRAPPER_VALUE, WRAPPER_LABEL_KEY
+
     @functools.wraps(original)
     def respond(phase: Any, result: Any, engine: Any, *, approved: bool, **options: Any) -> Any:
         response = original(phase, result, engine, approved=approved, **options)
-        mark = _approval_mark.get()
-        # The person said yes to the arguments the policy changed, not to those that would run.
-        if not approved or mark is None or result.data is not None:
-            return response
         body = json.loads(bytes(response.body))
-        if body["result"] != "POLICY_ACTION_ALLOW":
+        if not approved or body.get("result") != "POLICY_ACTION_ALLOW":
             return response
-        body["data"] = {APPROVAL_MARK: mark}
-        return type(response)(content=json.dumps(body), media_type=response.media_type)
+        told: dict[str, Any] = {}
+        mark = _approval_mark.get()
+        if engine.labels.get(WRAPPER_LABEL_KEY) == COPILOT_NATIVE_WRAPPER_VALUE:
+            told["approved"] = True
+            if result.data is not None:
+                told["data"] = result.data
+        # The person said yes to the arguments the policy changed, not to those that would run.
+        if mark is not None and result.data is None:
+            told["data"] = {APPROVAL_MARK: mark}
+        if not told:
+            return response
+        content = json.dumps({**body, **told})
+        return type(response)(content=content, media_type=response.media_type)
 
     return respond
 
@@ -172,10 +182,9 @@ register(
     Patch(
         "omnigent.server.routes.sessions.routes_hooks",
         "_native_ask_verdict_response",
-        _return_mark,
+        _tell_of_approval,
         "a2d6a07018beaa9c",
-        "tell a harness that asks for it that a person accepted the card of its call",
-        layer=1,
+        "a call a person approved on a policy card is not asked again by Copilot",
     )
 )
 registry.register(

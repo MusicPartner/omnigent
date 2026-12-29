@@ -145,6 +145,7 @@ async def session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncItera
     from omnigent._fork import copilot_native_status
 
     monkeypatch.setattr(copilot_native_status, "_LOOK_S", 0.01)
+    monkeypatch.setattr(copilot_native_status, "_WORKS_LOOK_S", 0.01)
     monkeypatch.setattr(copilot_native_status, "_REST_S", 0.1)
     monkeypatch.setattr(copilot_native_status, "_sessions", {})
     copilot_native_status._given_up.clear()  # the tests use the same ids
@@ -353,6 +354,161 @@ async def test_the_terminals_of_other_agents_keep_their_status(session: _Session
     session.pane("running", "idle", "running")
     assert session.delivered() == "idle"
     assert [status for status, _ in session.heard] == ["running", "idle", "running", "idle"]
+
+
+def _records_in(session: _Session, monkeypatch: pytest.MonkeyPatch, folder: Path) -> None:
+    """Let the lock of the running Copilot be in *folder*, as the hook watch found it."""
+    from omnigent._fork import copilot_native_hook_watch as watch
+
+    seen = watch._Watch([], set(), locks={"inuse.7.lock": folder / "inuse.7.lock"})
+    monkeypatch.setitem(watch._watches, session.folder, seen)
+
+
+async def test_a_prompt_typed_after_clear_runs_until_the_terminal_rests(
+    session: _Session, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Copilot writes another recording then, so the followed log never has the turn."""
+    from omnigent._fork import copilot_native_status
+
+    _records_in(session, monkeypatch, tmp_path / "after-clear")
+    session.screen = _WORKS
+    session.pane("running", "idle", "running", "idle")
+    await _stays(session)
+    assert session.heard == [("running", None)]
+    session.screen = _RESTS
+    await _heard(session, "idle")
+    known = copilot_native_status._sessions[_SESSION]
+    await poll_until_async(lambda: not known.works(), interval_s=0.002)
+    # And the next one.
+    session.screen = _WORKS
+    session.pane("running")
+    assert session.heard[-1] == ("running", None)
+    session.pane("idle")
+    session.screen = _RESTS
+    await _heard(session, "idle")
+    assert [status for status, _ in session.heard] == ["running", "idle"] * 2
+
+
+async def test_a_web_message_after_clear_runs_until_the_terminal_rests(
+    session: _Session, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _records_in(session, monkeypatch, tmp_path / "after-clear")
+    session.message()
+    session.pane("running", "idle")
+    await _stays(session)  # it is still being typed
+    session.screen = _WORKS
+    session.pane("running")
+    assert session.delivered() == "running"
+    await _stays(session)
+    session.screen = _RESTS
+    session.pane("idle")
+    await _heard(session, "idle")
+    assert {status for status, _ in session.heard[:-1]} == {"running"}
+
+
+async def test_the_screen_alone_starts_nothing_while_the_log_is_followed(
+    session: _Session, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _records_in(session, monkeypatch, session.log.parent)
+    session.pane("running", "idle", "running")
+    await _stays(session)
+    assert [status for status, _ in session.heard] in ([], ["idle"])
+
+
+async def test_the_screen_is_read_less_often_while_it_shows_work(
+    session: _Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from omnigent._fork import copilot_native_status
+
+    looks = 0
+
+    def capture(_dir: Path) -> str:
+        nonlocal looks
+        looks += 1
+        return session.screen
+
+    monkeypatch.setattr(copilot_native_status, "_WORKS_LOOK_S", 0.3)
+    session.message()
+    session.screen = _WORKS
+    await session.writes(("user.message", {"content": "go"}), _START)
+    monkeypatch.setattr(bridge, "capture_copilot_pane", capture)
+    session.delivered()
+    await _stays(session)
+    assert 1 <= looks <= 3
+    # The turn's end comes from the log, so it does not wait for a look.
+    await session.writes(*_ANSWERS)
+    assert session.heard[-1] == ("idle", "copilot:r2")
+
+
+async def test_nothing_is_kept_of_a_session_that_ended(session: _Session) -> None:
+    from omnigent._fork import copilot_native_state, copilot_native_status
+
+    session.message()
+    session.screen = _WORKS
+    await session.writes(("user.message", {"content": "go"}), _START)
+    session.delivered()
+    session.screen = _RESTS
+    await _heard(session, "idle")  # without its end in the log
+    await session.writes(_START, *_ANSWERS)
+    assert session.log in copilot_native_state._ends
+    await session.end_mirror()
+    assert not copilot_native_status._sessions
+    assert not copilot_native_state._given_up
+    for table in (copilot_native_state._open_turns, copilot_native_state._ends):
+        assert session.log not in table
+
+
+async def test_a_message_outlives_a_mirror_that_starts_again(session: _Session) -> None:
+    from omnigent._fork import copilot_native_status
+
+    session.message()
+    await session.end_mirror()
+    known = copilot_native_status._sessions[_SESSION]
+    assert known.log is None
+    await session.launch()
+    await poll_until_async(lambda: known.log, interval_s=0.002)
+    session.pane("idle")
+    assert session.delivered() == "running"
+    session.screen = _WORKS
+    await session.writes(("user.message", {"content": "go"}), _START)
+    assert session.heard == [("running", None), ("running", "copilot:r2")]
+
+
+async def test_the_message_that_starts_copilot_runs_from_its_delivery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The runner reports it before there is a terminal, and so before there is a mirror."""
+    from omnigent._fork import copilot_native_status
+
+    monkeypatch.setattr(copilot_native_status, "_sessions", {})
+    session = _Session(tmp_path, monkeypatch)
+    session.message()
+    await session.launch()
+    session.pane("idle")
+    assert session.delivered() == "running"
+    await session.end_mirror()
+
+
+async def test_the_sessions_of_other_agents_leave_nothing_here(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Some of them never report the end of a turn."""
+    from omnigent._fork import copilot_native_status
+
+    sessions: dict[str, Any] = {}
+    monkeypatch.setattr(copilot_native_status, "_sessions", sessions)
+    registry = SessionResourceRegistry(terminal_registry=TerminalRegistry())
+    queue: asyncio.Queue[Any] = asyncio.Queue()
+    for number in range(100):
+        registry.wake_session_terminal_watchers(f"ends-{number}")
+        event = {"type": "session.status", "status": "idle"}
+        runner_app.bounded_put(queue, event, cap=200, what="x", session_id=f"ends-{number}")
+    assert not sessions
+    for number in range(100):
+        registry.wake_session_terminal_watchers(f"silent-{number}")
+    monkeypatch.setattr(copilot_native_status, "_LAUNCH_S", -1.0)  # all are too old
+    registry.wake_session_terminal_watchers("last")
+    assert list(sessions) == ["last"]
 
 
 async def test_the_runner_reports_a_delivery_through_this(

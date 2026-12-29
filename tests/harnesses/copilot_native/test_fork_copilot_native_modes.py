@@ -772,6 +772,11 @@ def test_a_question_that_the_log_does_not_have_is_told_once(
     poll_until(lambda: copilot.tell.called, timeout_s=5, interval_s=0.01)
     time.sleep(0.2)  # custom-lint: disable=sleep-then-assert -- nothing may happen in this time
     assert copilot.tell.call_count == 1 and "waits for an answer" in copilot.told()
+    # A sub-agent goes on writing while the same question stays open.
+    for _ in range(4):
+        copilot.record("session.info")
+        time.sleep(0.15)
+    assert copilot.tell.call_count == 1
     assert copilot.keys == [] and copilot.asked == []
     copilot.record("abort")
     copilot.wait()
