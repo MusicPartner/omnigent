@@ -123,8 +123,6 @@ const FORMER_WORDS: Readonly<Record<string, string[]>> = {
   outbound_privacy: ["telemetry", "self-update traffic"],
   acp_policy_all_tools: ["Copilot ACP tool calls to policies", "tool-call policies"],
   azure_devops_server: ["on-premises"],
-  credentials_fail_closed: ["Fail closed on unreadable credentials", "inherited key"],
-  request_secret: ["request_secret"],
 };
 
 type CentralSettingText = Pick<CentralSetting, "name" | "title" | "description" | "value_type">;
@@ -197,20 +195,6 @@ const CENTRAL_SETTINGS = {
     value_type: "string_list",
     description:
       "Your organization's own Azure DevOps Server addresses. They are added to each host's own list.",
-  },
-  credentials_fail_closed: {
-    title: "Block sessions when a stored key can't be read",
-    value_type: "bool",
-    description:
-      "A Cursor, GitHub Copilot or Antigravity session doesn't start when its stored key can't " +
-      "be read. Otherwise it could run on another key.",
-  },
-  request_secret: {
-    title: "Secret request tool",
-    value_type: "bool",
-    description:
-      "Let agents ask you for a secret in a hidden field. The value is kept in a file until the " +
-      "agent stops; other programs under the same account can read it.",
   },
   claude_auto_compact_window: {
     title: "Claude auto-compact after",
@@ -296,7 +280,7 @@ export const MODEL_CONNECTIONS_ENTRY = settingsEntry({
     passthroughFor: "Use a passthrough key for",
     passthroughKey: PASSTHROUGH_KEY_LABEL,
     apiKey: INFERENCE_KEY_LABEL,
-    reporting: "Usage reporting (optional)",
+    reporting: "Model details key (optional)",
     budgetKey: REPORTING_KEY_LABEL,
     replaceKey: "Replace key",
     removeKey: "Remove key",
@@ -324,7 +308,7 @@ export const MODEL_CONNECTIONS_ENTRY = settingsEntry({
   nameTemplates: {
     limit: { before: "Limit ", after: " to selected models" },
     // The stored key's mask, which the disclosure shows beside its name.
-    reporting: { before: `Usage reporting (optional) ${REPORTING_KEY_LABEL} ` },
+    reporting: { before: `Model details key (optional) ${REPORTING_KEY_LABEL} ` },
     modelUse: {
       before: "Harness uses ",
       variants: {

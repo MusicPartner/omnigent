@@ -36,6 +36,7 @@ import {
   readProjectConnection,
   reportingKeyApplies,
   reportingKeyHint,
+  reportingKeyShown,
   setDefaultModel,
   splitArchestraRoute,
   toggleModelHarness,
@@ -231,11 +232,14 @@ describe("managed connection bodies", () => {
     expect(plain.name).toBe("n");
     expect(plain.gateway_url).toBe("https://gateway.example.com");
     expect(
-      buildCreateBody({ ...draft, backend: "litellm", shared: true, budgetKey: "bk" }),
+      buildCreateBody({ ...draft, backend: "archestra", shared: true, budgetKey: "bk" }),
     ).toMatchObject({
       shared: true,
       budget_key: "bk",
     });
+    expect(buildCreateBody({ ...draft, backend: "litellm", budgetKey: "bk" })).not.toHaveProperty(
+      "budget_key",
+    );
   });
 
   it("starts an edit with empty keys and so sends no key unless replaced", () => {
@@ -261,9 +265,9 @@ describe("managed connection bodies", () => {
     const draft = draftFromConnection(STORED);
     expect(buildPatchBody({ ...draft, apiKey: "sk-new" }, STORED).api_key).toBe("sk-new");
     expect(buildPatchBody({ ...draft, clearBudgetKey: true }, STORED).budget_key).toBeNull();
-    expect(
-      buildPatchBody({ ...draft, clearBudgetKey: true, budgetKey: "bk2" }, STORED).budget_key,
-    ).toBe("bk2");
+    const archestra: ManagedConnection = { ...STORED, backend: "archestra" };
+    const typed = { ...draftFromConnection(archestra), clearBudgetKey: true, budgetKey: "bk2" };
+    expect(buildPatchBody(typed, archestra).budget_key).toBe("bk2");
   });
 });
 
@@ -406,14 +410,23 @@ describe("passthrough harnesses", () => {
     expect(buildPatchBody({ ...used, clearApiKey: true }, stored)).not.toHaveProperty("api_key");
   });
 
-  it("shows the reporting key only beside an inference key on Archestra or LiteLLM", () => {
+  it("offers the reporting key only beside an inference key on Archestra", () => {
     const split = withPassthroughFamilies(draft, ["claude", "codex"]);
     expect(reportingKeyApplies(split)).toBe(true);
     expect(
       reportingKeyApplies(withPassthroughFamilies(draft, ["claude", "codex", "copilot"])),
     ).toBe(false);
-    expect(reportingKeyApplies({ ...draft, backend: "litellm" })).toBe(true);
+    expect(reportingKeyApplies({ ...draft, backend: "litellm" })).toBe(false);
     expect(reportingKeyApplies({ ...draft, backend: "generic" })).toBe(false);
+  });
+
+  it("shows a reporting key stored on LiteLLM so that it can be removed, not replaced", () => {
+    const stored: ManagedConnection = { ...STORED, backend: "litellm", budget_key: "****9999" };
+    const edit = draftFromConnection(stored);
+    expect(reportingKeyShown(edit, "****9999")).toBe(true);
+    expect(reportingKeyShown(edit, null)).toBe(false);
+    expect(buildPatchBody({ ...edit, clearBudgetKey: true }, stored).budget_key).toBeNull();
+    expect(buildPatchBody({ ...edit, budgetKey: "bk2" }, stored)).not.toHaveProperty("budget_key");
   });
 
   it("summarises a connection's keys on one line", () => {
@@ -559,12 +572,13 @@ describe("Archestra routing", () => {
     );
   });
 
-  it("names the reporting key's role per backend, never as an inference key", () => {
-    expect(reportingKeyHint("archestra")).toMatch(/Archestra personal platform API key/);
-    expect(reportingKeyHint("litellm")).toMatch(/LiteLLM user-owned Management key/);
-    for (const backend of ["generic", "litellm", "archestra"] as const) {
-      expect(reportingKeyHint(backend)).toMatch(/never replaces the inference API key/);
-    }
+  it("names the reporting key's role, or that nothing uses it", () => {
+    const draft = draftFromConnection(ARCHESTRA);
+    expect(reportingKeyHint(draft)).toMatch(/Archestra personal platform API key/);
+    expect(reportingKeyHint(draft)).toMatch(/never replaces the inference API key/);
+    expect(reportingKeyHint({ ...draft, backend: "litellm" })).toMatch(/Not used with LiteLLM/);
+    const passthrough = { ...draft, passthroughFamilies: draft.harnesses };
+    expect(reportingKeyHint(passthrough)).toMatch(/every harness uses the passthrough key/);
   });
 });
 

@@ -22,7 +22,6 @@ _VARIABLE = "TEAM_GATEWAY_KEY"
 def _isolate(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("OMNIGENT_CONFIG_HOME", str(tmp_path))
     monkeypatch.setenv("OMNIGENT_DISABLE_KEYRING", "1")
-    monkeypatch.setenv("OMNIGENT_FEATURES", "credentials_fail_closed")
     monkeypatch.setattr(orchestration, "native_terminal_supported", lambda: True)
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
@@ -72,14 +71,14 @@ def _shown(refusal: Exception) -> list[str]:
     return [_client_safe_error_detail(refusal, context="turn setup"), payload["message"]]
 
 
-@pytest.mark.parametrize("harness", ["copilot", "cursor", "antigravity"])
-def test_a_stored_key_without_its_variable_is_named(tmp_path: Path, harness: str) -> None:
-    field = "github_token_ref" if harness == "copilot" else "api_key_ref"
-    _config(tmp_path, {harness: {field: f"env:{_VARIABLE}"}})
-    build = getattr(workflow, f"_build_{harness}_spawn_env")
+@pytest.mark.parametrize(
+    "ref", [{"github_token_ref": f"env:{_VARIABLE}"}, {"github_token": f"${_VARIABLE}"}]
+)
+def test_a_stored_key_without_its_variable_is_named(tmp_path: Path, ref: dict[str, str]) -> None:
+    _config(tmp_path, {"copilot": ref})
 
-    for message in _shown(_refusal(lambda: build(_spec(harness)))):
-        assert message.startswith(f"The {harness} key stored in config.yaml cannot be read.")
+    for message in _shown(_refusal(lambda: workflow._build_copilot_spawn_env(_spec("copilot")))):
+        assert message.startswith("The copilot key stored in config.yaml cannot be read.")
         assert f"${_VARIABLE}" in message
 
 

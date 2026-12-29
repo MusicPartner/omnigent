@@ -16,8 +16,6 @@ from omnigent._fork.central_settings import state
 
 HOSTS_ENV_VAR = "OMNIGENT_GIT_PROVIDER_AZURE_DEVOPS_HOSTS"
 STAMP_ENV_VAR = "OMNIGENT_SERVER_AZURE_DEVOPS_SERVER"
-CONFIG_SECTION = "azure_devops"
-CONFIG_HOSTS_KEY = "server_hosts"
 
 
 @dataclass(frozen=True)

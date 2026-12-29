@@ -54,7 +54,6 @@ describe("the fork's settings in Settings search", () => {
     ["billing", "modelConnections", "model-connections"],
     // Words these settings were known by before they were renamed.
     ["managed connection", "modelConnections", "model-connections"],
-    ["Fail closed", "centralSettings", "central-setting-credentials_fail_closed"],
     ["telemetry", "centralSettings", "central-setting-outbound_privacy"],
   ] as const)("finds %s only while the server offers it", (query, feature, key) => {
     expect(found(query, { [feature]: true })).toContain(key);

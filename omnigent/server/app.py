@@ -2683,8 +2683,6 @@ def create_app(
     databricks_config: Any | None = None,  # DatabricksConfig — Databricks Connect
     databricks_store: Any | None = None,  # DatabricksConnectionStore — Databricks Connect
     mcp_registry: Any | None = None,
-    # Fork: in-file because callers pass it by name. ManagedConnections, server-managed keys.
-    managed_connections: Any | None = None,
     mcp_gateway_backend: McpGatewayBackend | None = None,
     sharing_mode: SharingMode | Callable[[], SharingMode] | None = None,
     public_sharing: bool | Callable[[], bool] | None = None,
@@ -3954,7 +3952,7 @@ def create_app(
     app.state.mcp_registry_auth = auth_provider
     app.state.runner_tunnel_tokens = runner_tunnel_tokens
     # Fork seam: the fork's app state and routes (see omnigent/_fork/server_app.py).
-    fork_server.install(app, project_store, conversation_store, managed_connections)
+    fork_server.install(app, project_store, conversation_store)
 
     def _admit_host_launch(
         host_id: str,

@@ -26,7 +26,6 @@ from omnigent.managed_connections import (
     ManagedConnectionError,
     ManagedConnections,
     copilot_base_url,
-    without_auth_mode,
 )
 from omnigent.project_connections import (
     MANAGED_CONNECTION_LABEL_KEY,
@@ -359,7 +358,6 @@ async def test_a_stored_subscription_connection_reads_as_claude_on_passthrough(
     body = found.to_response()
     assert body["passthrough_families"] == ["claude"] and body["harnesses"] == ["claude"]
     assert body["passthrough_key"] == "****cdef" and body["api_key"] is None
-    assert body["auth_mode"] == "subscription_passthrough"
     secrets = service.secrets("c" * 32, user_id="alice")
     assert secrets is not None and (secrets.passthrough_key, secrets.api_key) == (PASS, "")
     project = await _project(app, "c" * 32, ("claude",))
@@ -376,48 +374,22 @@ async def test_a_stored_subscription_connection_reads_as_claude_on_passthrough(
     assert "auth_mode" not in row.metadata and row.metadata["passthrough_families"] == ["claude"]
 
 
-def test_a_request_with_auth_mode_is_read_as_the_current_fields() -> None:
-    assert without_auth_mode({"auth_mode": "subscription_passthrough", "api_key": PASS}) == {
-        "harnesses": ["claude"],
-        "passthrough_families": ["claude"],
-        "passthrough_key": PASS,
-    }
-    assert without_auth_mode({"auth_mode": "virtual_key", "api_key": KEY}) == {
-        "passthrough_families": [],
-        "api_key": KEY,
-    }
-    assert without_auth_mode({"name": "n"}) == {"name": "n"}
-    with pytest.raises(ManagedConnectionError, match="auth_mode must be one of"):
-        without_auth_mode({"auth_mode": "oauth"})
-    with pytest.raises(ManagedConnectionError, match="Claude only"):
-        without_auth_mode({"auth_mode": "subscription_passthrough", "harnesses": ["codex"]})
-
-
-async def test_an_api_client_sending_auth_mode_keeps_working(
+async def test_a_request_with_auth_mode_is_refused_and_stores_no_key(
     app_and_service: tuple[FastAPI, ManagedConnections],  # noqa: F811
 ) -> None:
     app, service = app_and_service
-    legacy = {k: v for k, v in ARCHESTRA.items() if k != "api_key"}
+    # Read as today's fields, such a client's passthrough key would become the inference key.
+    legacy = {"auth_mode": "subscription_passthrough", "api_key": PASS}
     async with _as(app, "alice") as alice:
-        created = await alice.post(
-            URL, json={**legacy, "api_key": PASS, "auth_mode": "subscription_passthrough"}
-        )
-        assert created.status_code == 200, created.text
-        body = created.json()
-        assert body["auth_mode"] == "subscription_passthrough"
-        assert body["passthrough_families"] == ["claude"] and body["api_key"] is None
-        # Its key update is the passthrough key's.
-        rotated = await alice.patch(
-            f"{URL}/{body['id']}",
-            json={"auth_mode": "subscription_passthrough", "api_key": "pk-new-1234567890abcd"},
-        )
-        assert rotated.status_code == 200, rotated.text
-        secrets = service.secrets(body["id"], user_id="alice")
-        assert secrets is not None and secrets.passthrough_key == "pk-new-1234567890abcd"
-        assert secrets.api_key == ""
-        plain = await alice.post(URL, json={**ARCHESTRA, "auth_mode": "virtual_key"})
-        assert plain.json()["passthrough_families"] == []
-        assert plain.json()["auth_mode"] == "virtual_key"
+        refused = await alice.post(URL, json={**ARCHESTRA, **legacy})
+        assert refused.status_code == 400 and "auth_mode" in refused.text
+        assert service.list(user_id="alice") == []
+        created = (await alice.post(URL, json=ARCHESTRA)).json()
+        assert "auth_mode" not in created
+        refused = await alice.patch(f"{URL}/{created['id']}", json=legacy)
+        assert refused.status_code == 400 and "auth_mode" in refused.text
+    secrets = service.secrets(created["id"], user_id="alice")
+    assert secrets is not None and (secrets.api_key, secrets.passthrough_key) == (KEY, "")
 
 
 # -- the sweep ----------------------------------------------------------------------

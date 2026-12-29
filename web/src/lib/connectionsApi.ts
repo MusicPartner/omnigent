@@ -141,7 +141,7 @@ export interface ManagedConnection {
   api_key: string | null;
   /** The masked passthrough key (it only identifies the person to Archestra), or `null`. */
   passthrough_key: string | null;
-  /** The masked reporting API key (model details and usage only), or `null`. */
+  /** The masked reporting API key (model details only), or `null`. */
   budget_key: string | null;
   auto_models?: AutoModelsStatus | null;
   /** Present after a key or gateway change: the sessions that used the old key. */

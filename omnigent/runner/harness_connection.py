@@ -184,10 +184,7 @@ def connection_route(
             SOURCE_ID, family, refusal=refusal, own_login=own_login, detail=managed
         )
     route = copilot_route(
-        delivered.base_url,
-        delivered.api_key,
-        models_for_family(delivered.models, family),
-        delivered.headers,
+        delivered.base_url, delivered.api_key, models_for_family(delivered.models, family)
     )
     return replace(route, detail=managed)
 

@@ -64,7 +64,6 @@ def _delivered(*, passthrough: bool, **fields: Any) -> DeliveredConnection:
         "models": MODELS,
         "anthropic_base_url": f"{GATEWAY}/v1/anthropic",
         "auth_mode": AUTH_SUBSCRIPTION if passthrough else AUTH_VIRTUAL_KEY,
-        "headers": (("X-Archestra-Session-Id", "s1"),),
         "openai_base_url": f"{GATEWAY}/v1/openai",
         "copilot_base_url": f"{GATEWAY}/v1/github-copilot",
         **fields,
@@ -208,7 +207,6 @@ def test_claude_native_on_passthrough_keeps_its_login_and_sends_the_key_as_a_hea
     assert headers == [
         "X-Archestra-Agent-Id: anthropic_claude_code",
         f"X-Archestra-Virtual-Key: {PASS}",
-        "X-Archestra-Session-Id: s1",
     ]
     # The native launch pins the same headers in the session's settings file.
     assert claude_settings_env(connection)["ANTHROPIC_CUSTOM_HEADERS"] == "\n".join(headers)
@@ -218,7 +216,7 @@ def test_claude_native_on_the_inference_key_gets_the_key_as_its_token() -> None:
     connection = _delivered(passthrough=False)
     env = claude_env(connection)
     assert env["ANTHROPIC_AUTH_TOKEN"] == INFERENCE and env["ANTHROPIC_API_KEY"] == ""
-    assert env["ANTHROPIC_CUSTOM_HEADERS"] == "X-Archestra-Session-Id: s1"
+    assert "ANTHROPIC_CUSTOM_HEADERS" not in env
     assert INFERENCE not in json.dumps(claude_settings_env(connection))
 
 
@@ -314,7 +312,6 @@ def test_the_copilot_passthrough_provider_is_archestras_copilot_proxy() -> None:
     assert headers == (
         ("X-Archestra-Agent-Id", "github_copilot_cli"),
         ("X-Archestra-Virtual-Key", PASS),
-        ("X-Archestra-Session-Id", "s1"),
     )
     # A model that names no API gets its vendor's.
     assert [(m["id"], m["wire_api"]) for m in models] == [
@@ -351,7 +348,6 @@ async def test_copilot_on_passthrough_sends_the_hosts_github_token_and_the_key_a
     headers = {
         "X-Archestra-Agent-Id": "github_copilot_cli",
         "X-Archestra-Virtual-Key": PASS,
-        "X-Archestra-Session-Id": "s1",
     }
     if harness == "copilot":
         # The Copilot SDK session provider.
@@ -400,9 +396,9 @@ async def test_copilot_on_the_inference_key_never_reads_the_github_sign_in(
     provider = provider_from_env(env)
     assert provider is not None and env[KEY_ENV] == INFERENCE
     assert route_family(provider).base_url == f"{GATEWAY}/v1/model-router"
-    assert provider.headers == (("X-Archestra-Session-Id", "s1"),)
+    assert provider.headers == ()
     config = sdk_provider_config(provider, route_model(provider, None))
-    assert config["api_key"] == INFERENCE and "X-Archestra-Virtual-Key" not in config["headers"]
+    assert config["api_key"] == INFERENCE and "headers" not in config
     assert cli_provider_env(provider, None)["COPILOT_PROVIDER_API_KEY"] == INFERENCE
 
 

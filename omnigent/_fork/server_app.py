@@ -38,17 +38,13 @@ _WEB_FEATURES = (
 
 @dataclass(frozen=True)
 class AppStores:
-    """The app's own stores and registries, for a part's state and routes.
-
-    ``managed_connections`` is the connections feature's own store, opaque here.
-    """
+    """The app's own stores and registries, for a part's state and routes."""
 
     project_store: ProjectStore | None
     conversation_store: ConversationStore
     auth_provider: AuthProvider | None
     host_registry: HostRegistry
     host_store: HostStore | None
-    managed_connections: Any | None
 
 
 @dataclass(frozen=True)
@@ -107,7 +103,6 @@ class ForkServer:
         app: FastAPI,
         project_store: ProjectStore | None,
         conversation_store: ConversationStore,
-        managed_connections: Any | None,
     ) -> None:
         """Set each part's app state and mount its routes, ahead of upstream's routers.
 
@@ -119,7 +114,6 @@ class ForkServer:
             auth_provider=app.state.mcp_registry_auth,
             host_registry=app.state.host_registry,
             host_store=app.state.host_store,
-            managed_connections=managed_connections,
         )
         for part in _ordered_parts():
             if part.install is not None:
