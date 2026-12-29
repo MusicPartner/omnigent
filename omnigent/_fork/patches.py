@@ -244,8 +244,11 @@ def apply_to(module: ModuleType, module_name: str | None = None) -> None:
 
 
 def apply_main(module: ModuleType, module_name: str) -> None:
-    """Patch *module* when it runs as ``__main__`` (``python -m``), else do nothing."""
-    if module.__name__ == "__main__":
+    """Patch the calling *module* when it runs as ``__main__``, else do nothing.
+
+    Under ``runpy.run_module`` the ``__main__`` of ``sys.modules`` is another script.
+    """
+    if module.__name__ == "__main__" and vars(module) is sys._getframe(1).f_globals:
         apply_to(module, module_name)
 
 

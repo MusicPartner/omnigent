@@ -1,4 +1,4 @@
-"""Agent file tools and shell output keep UTF-8, cp1252 and OEM text intact."""
+"""On Windows, agent file tools and shell output keep UTF-8, cp1252 and OEM text intact."""
 
 from __future__ import annotations
 
@@ -16,6 +16,8 @@ from tests.inner.test_os_env import _helper_env
 
 SWEDISH = "Räksmörgås åäö"
 REPLACEMENT = chr(0xFFFD)
+
+pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="elsewhere as upstream")
 
 
 @pytest.fixture(autouse=True)

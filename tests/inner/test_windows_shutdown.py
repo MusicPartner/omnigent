@@ -52,7 +52,7 @@ def test_install_ctrl_break_handler_noop_when_sigbreak_missing(
     monkeypatch.setattr(_windows_shutdown, "SIGBREAK", None)
     calls: list[object] = []
     monkeypatch.setattr(_windows_shutdown.signal, "signal", lambda *a: calls.append(a))
-    _windows_shutdown.install_ctrl_break_handler(lambda sig, frame: None)
+    _windows_shutdown.install_ctrl_break_handler(SimpleNamespace())
     assert calls == []
 
 
@@ -65,7 +65,7 @@ def test_install_ctrl_break_handler_installs_when_sigbreak_set(
         _windows_shutdown.signal, "signal", lambda sig, handler: installed.append((sig, handler))
     )
     handler = lambda sig, frame: None  # noqa: E731
-    _windows_shutdown.install_ctrl_break_handler(handler)
+    _windows_shutdown.install_ctrl_break_handler(SimpleNamespace(handle_exit=handler))
     assert installed == [(21, handler)]
 
 
@@ -301,7 +301,7 @@ def test_harness_runner_installs_handler_before_serving(monkeypatch: pytest.Monk
             "conv_test",
         ]
     )
-    assert events == [server.handle_exit, "run"]
+    assert events == [server, "run"]
 
 
 async def test_harness_spawn_isolates_windows_console_group(
