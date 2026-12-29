@@ -211,22 +211,36 @@ describe("ProjectSettingsDialog connections", () => {
     expect(sentConfig()).not.toHaveProperty("connections");
   });
 
-  it("asks before the dialog's Save drops an unsaved connection, which saves after", async () => {
+  it("holds the dialog's Save, with the reason, while a connection is unsaved", async () => {
     claudeTeam();
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
-    const onOpenChange = renderDialog();
+    renderDialog();
     await screen.findByDisplayValue("old");
     await pickClaudeConnection();
-    expect(api.setProjectConnection).not.toHaveBeenCalled();
-
-    saveDialog();
-    await waitFor(() => expect(confirm).toHaveBeenCalled());
-    expect(onOpenChange).not.toHaveBeenCalled();
-    expect(sentConfig()).not.toHaveProperty("connections");
+    expect(screen.getByText("Save connections first.")).toBeInTheDocument();
+    expect(screen.getByTestId("project-settings-save")).toBeDisabled();
 
     saveConnections();
-    await waitFor(() => expect(order).toEqual(["config", "connection"]));
-    confirm.mockRestore();
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Connections saved."));
+    await waitFor(() => expect(screen.getByTestId("project-settings-save")).toBeEnabled());
+    expect(screen.queryByText("Save connections first.")).toBeNull();
+    expect(updateProjectConfig).not.toHaveBeenCalled();
+  });
+
+  it("names None as the way out when there is no connection to pick", async () => {
+    renderDialog();
+    fireEvent.click(await screen.findByLabelText("Claude connection source"));
+    fireEvent.click(await screen.findByRole("option", { name: "Model connection" }));
+    expect(screen.getByText("Choose a connection or None, then save.")).toBeInTheDocument();
+    expect(screen.queryByText("Save connections first.")).toBeNull();
+  });
+
+  it("says that new sessions can't start when a required connection is gone", async () => {
+    claudeTeam();
+    const claude = { source: "managed", connection_id: "gone", enforce: true };
+    const config = { base_branch: "old", connections: { claude } };
+    vi.mocked(getProject).mockResolvedValue({ id: "p_1", name: "Work", config });
+    renderDialog();
+    expect(await screen.findByText(/New sessions can't start\./)).toHaveClass("text-amber-700");
   });
 
   it.each([
@@ -255,6 +269,7 @@ describe("ProjectSettingsDialog connections", () => {
     });
     expect(screen.queryByTestId("project-connection-claude")).toBeNull();
     expect(screen.queryByRole("button", { name: "Save connections" })).toBeNull();
+    expect(screen.queryByText("Loading connections…")).toBeNull();
   });
 
   const pickConnection = async (family: string, label: string) => {
@@ -293,7 +308,8 @@ describe("ProjectSettingsDialog connections", () => {
     api.setProjectConnection.mockImplementation(
       () =>
         new Promise((resolve) => {
-          finish = () => resolve({ id: "p_1", name: "Work", config: {} });
+          const claude = { source: "managed", connection_id: "team", enforce: true };
+          finish = () => resolve({ id: "p_1", name: "Work", config: { connections: { claude } } });
         }),
     );
     renderDialog();
@@ -317,11 +333,10 @@ describe("ProjectSettingsDialog connections", () => {
     vi.mocked(updateProjectConfig).mockImplementation(() => new Promise(() => {}));
     renderDialog();
     await screen.findByDisplayValue("old");
-    await pickClaudeConnection();
     saveDialog();
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Save connections" })).toBeDisabled(),
-    );
+    await waitFor(() => expect(updateProjectConfig).toHaveBeenCalled());
+    await pickClaudeConnection();
+    expect(screen.getByRole("button", { name: "Save connections" })).toBeDisabled();
   });
 
   it("asks about a connection picked while the dialog's Save runs", async () => {

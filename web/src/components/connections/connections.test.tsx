@@ -163,7 +163,9 @@ describe("ManagedConnectionsSettings", () => {
     fireEvent.click(await screen.findByRole("button", { name: /new connection/i }));
     const harnesses = document.querySelector("#mc-harnesses") as HTMLElement;
     expect(harnesses).toHaveTextContent("Claude, Codex");
-    expect(screen.getByText(/Copilot means GitHub Copilot and Copilot ACP/)).toBeVisible();
+    expect(
+      screen.getByText(/Copilot means GitHub Copilot, with or without a terminal, and Copilot ACP/),
+    ).toBeVisible();
     fireEvent.pointerDown(harnesses, { button: 0, ctrlKey: false });
     fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: "Copilot" }));
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
@@ -211,6 +213,40 @@ describe("ManagedConnectionsSettings", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(api.deleteManagedConnection).not.toHaveBeenCalled();
+  });
+
+  it("focuses the name of a new connection, and the button that opened the form after", async () => {
+    renderWithClient(<ManagedConnectionsSettings />);
+    fireEvent.click(await screen.findByRole("button", { name: "New connection" }));
+    expect(screen.getByLabelText(/^Name/)).toHaveFocus();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("button", { name: "New connection" })).toHaveFocus();
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("button", { name: "Edit" })).toHaveFocus();
+  });
+
+  it.each([
+    [false, "New connection"],
+    [true, "Gateway connections"],
+  ])("asks before Cancel drops typed text (%s)", async (discard, shown) => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(discard);
+    renderWithClient(<ManagedConnectionsSettings />);
+    fireEvent.click(await screen.findByRole("button", { name: "New connection" }));
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: "Mine" } });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(confirm).toHaveBeenCalled();
+    expect(screen.getByRole("heading", { name: shown })).toBeInTheDocument();
+    confirm.mockRestore();
+  });
+
+  it("gives focus back to Delete when the question is closed", async () => {
+    renderWithClient(<ManagedConnectionsSettings />);
+    const remove = await screen.findByRole("button", { name: "Delete" });
+    fireEvent.click(remove);
+    fireEvent.keyDown(await screen.findByRole("dialog"), { key: "Escape" });
+    await waitFor(() => expect(remove).toHaveFocus());
   });
 
   it("titles the page and badges each connection's scope", async () => {

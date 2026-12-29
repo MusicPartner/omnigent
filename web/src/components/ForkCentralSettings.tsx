@@ -271,6 +271,9 @@ function CentralSettingRow({
               Save
             </Button>
           </div>
+          {dirty && !save.isPending && (
+            <p className="text-sm text-amber-700 dark:text-amber-300">Not saved yet.</p>
+          )}
           {save.error && (
             <p role="alert" className="text-sm text-destructive">
               {save.error.message}
@@ -278,7 +281,8 @@ function CentralSettingRow({
           )}
         </div>
       )}
-      <CentralSettingHostSummary setting={setting} entry={entry} />
+      {/* "Applies on …" is about the saved value. */}
+      {!dirty && <CentralSettingHostSummary setting={setting} entry={entry} />}
     </SettingsItem>
   );
 }

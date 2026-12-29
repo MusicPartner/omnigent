@@ -67,5 +67,5 @@ it("names the three Copilot harnesses apart in Settings", () => {
     nativeCodingAgentForHarness("copilot-native")?.displayName,
     COPILOT_SDK_ROW.name,
     FORK_ACP_DISPLAY_NAMES["acp:copilot-cli"],
-  ]).toEqual(["GitHub Copilot", "GitHub Copilot (SDK)", "Copilot ACP"]);
+  ]).toEqual(["GitHub Copilot in the terminal", "GitHub Copilot (SDK)", "Copilot ACP"]);
 });

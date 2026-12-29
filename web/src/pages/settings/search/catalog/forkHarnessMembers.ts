@@ -44,17 +44,20 @@ export function harnessPagePath(harness: string) {
 /** An ACP row's Credential button: its host has no sign-in flow, so it shows the steps. */
 export const ACP_CREDENTIAL_ACTION = "Show sign-in steps";
 
-/** A Copilot page's tab list, named for screen readers by what its tabs show. */
-function withTabsNamed<Entry extends SettingsEntry>(member: string, entry: Entry): Entry {
+/**
+ * A Copilot page's tab list, named for screen readers by what its tabs show, and its card's
+ * gear. The harness's name comes last, so that search ranks these below its pages.
+ */
+function withCopilotPartsNamed<Entry extends SettingsEntry>(member: string, entry: Entry): Entry {
   const { id, label, parts } = entry;
-  if (
-    parts?.tab === undefined ||
-    id !== `harness-${member}-detail` ||
-    harnessInventoryFamily(member) !== "copilot"
-  ) {
-    return entry;
+  if (harnessInventoryFamily(member) !== "copilot") return entry;
+  if (id === `harness-${member}` && parts?.settings !== undefined) {
+    return { ...entry, parts: { ...parts, settings: `Settings page of ${label}` } };
   }
-  return { ...entry, parts: { ...parts, tab: `${label} MCP servers, skills and plugins` } };
+  if (id === `harness-${member}-detail` && parts?.tab !== undefined) {
+    return { ...entry, parts: { ...parts, tab: `MCP servers, skills and plugins of ${label}` } };
+  }
+  return entry;
 }
 
 /** `settingsEntryFamily` for families of harnesses, whose members include the Copilot rows. */
@@ -64,7 +67,7 @@ export function harnessEntryFamily<const Member extends string, const Entry exte
   return settingsEntryFamily<Member, Entry>({
     ...spec,
     build: (member) => {
-      const built = withTabsNamed(member, spec.build(member));
+      const built = withCopilotPartsNamed(member, spec.build(member));
       const entry = {
         ...built,
         keywords: [...(built.keywords ?? []), ...hiddenSearchWords(member)],

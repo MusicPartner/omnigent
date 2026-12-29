@@ -1,7 +1,8 @@
 """The names the GitHub Copilot entries are shown by (fork feature).
 
-The terminal and the version without one are both "GitHub Copilot"; the ACP agent is
-"Copilot ACP". The web's side of this is ``web/src/lib/forkHarnessNames.ts``.
+The host's own texts call the terminal and the version without one "GitHub Copilot"; the
+ACP agent is "Copilot ACP". The web names the terminal "GitHub Copilot in the terminal"
+(``web/src/lib/forkHarnessNames.ts``).
 """
 
 from __future__ import annotations

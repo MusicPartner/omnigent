@@ -27,7 +27,7 @@ const agent = (id: string, harness: string): ManagedAgent => ({
   skills: [],
 });
 
-it("names a terminal harness by name, and both Copilot versions alike", async () => {
+it("names a terminal harness by name, and the two Copilot versions apart", async () => {
   const yours = [agent("terminal", "copilot-native"), agent("headless", "copilot")];
   // `/v1/harnesses` answers with no rows, which leaves the built-in names.
   vi.mocked(authenticatedFetch).mockImplementation(async (input) => {
@@ -43,5 +43,6 @@ it("names a terminal harness by name, and both Copilot versions alike", async ()
     </QueryClientProvider>,
   );
 
-  expect(await screen.findAllByRole("cell", { name: "GitHub Copilot" })).toHaveLength(2);
+  expect(await screen.findByRole("cell", { name: "GitHub Copilot in the terminal" })).toBeTruthy();
+  expect(screen.getByRole("cell", { name: "GitHub Copilot" })).toBeTruthy();
 });

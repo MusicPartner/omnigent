@@ -14,7 +14,7 @@ export const FAMILY_LABELS: Record<ConnectionFamily, string> = {
 };
 /** What a managed connection does for Copilot, shown where Copilot can be chosen. */
 export const COPILOT_CONNECTION_NOTE =
-  "Copilot means GitHub Copilot and Copilot ACP. With a connection, their model calls go through " +
+  "Copilot means GitHub Copilot, with or without a terminal, and Copilot ACP. With a connection, their model calls go through " +
   "its gateway. Without one, they use your GitHub sign-in.";
 
 export const CONNECTION_BACKENDS = ["generic", "litellm", "archestra"] as const;

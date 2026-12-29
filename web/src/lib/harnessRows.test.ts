@@ -184,7 +184,7 @@ describe("agentHarnessName", () => {
   };
 
   it.each([
-    ["copilot-native", "GitHub Copilot"],
+    ["copilot-native", "GitHub Copilot in the terminal"],
     ["claude-native", "Claude Code"],
     ["codex-native", "Codex"],
     ["copilot", "GitHub Copilot"],

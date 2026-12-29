@@ -9,7 +9,7 @@ import { NATIVE_CODING_AGENTS } from "@/lib/nativeCodingAgents";
 afterEach(() => vi.unstubAllGlobals());
 
 it.each([
-  ["copilot-native", "GitHub Copilot"],
+  ["copilot-native", "GitHub Copilot in the terminal"],
   ["copilot", "GitHub Copilot (SDK)"],
   ["acp:copilot-cli", "Copilot ACP"],
 ] as const)("names %s %s where only text shows", (harness, name) => {
