@@ -261,9 +261,12 @@ export function HarnessCatalog({
       return <Notice>Omnigent doesn't list Copilot's plugins.</Notice>;
     if (count === 0)
       return (
-        <Notice>
-          No {noun} found on {host.name}.
-        </Notice>
+        // Under the family's heading too, so it says whose list is empty.
+        <FamilyList family={family}>
+          <Notice>
+            No {noun} found on {host.name}.
+          </Notice>
+        </FamilyList>
       );
     return <FamilyList family={family}>{list}</FamilyList>;
   };

@@ -22,6 +22,8 @@ _MARK = "\ufeff"
 class CodexConfigUnreadableError(OmnigentError, ValueError):
     """Codex cannot start with this configuration file; the text is shown to the person."""
 
+    title = "Codex can't read its configuration file."
+
     def __init__(self, cause: str) -> None:
         """
         :param cause: The file and the place in it, never what stands there: it can be a secret.

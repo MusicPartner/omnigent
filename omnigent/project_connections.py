@@ -103,6 +103,8 @@ class ProjectConnectionError(HarnessConfigurationError):
     As a harness configuration error, its text reaches the person when a turn cannot start.
     """
 
+    title = "This session can't start: its model connection can't be used."
+
     def __init__(self, message: str) -> None:
         """
         :param message: The reason, shown to the user as is.

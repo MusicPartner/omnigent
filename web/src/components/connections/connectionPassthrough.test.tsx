@@ -328,7 +328,7 @@ describe("reporting key", () => {
     await openForm({ ...MIXED, budget_key: "****wxyz" });
     const reporting = screen.getByTestId("mc-reporting");
     expect(reporting).not.toHaveAttribute("open");
-    expect(reporting).toHaveTextContent("Model details key (optional)");
+    expect(reporting).toHaveTextContent("Reporting API key (optional)");
     expect(reporting).toHaveTextContent("****wxyz");
     expect(reporting).toHaveTextContent("Replace key");
     await setBackend("LiteLLM");

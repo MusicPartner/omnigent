@@ -251,7 +251,7 @@ export const MODEL_CONNECTIONS_ENTRY = settingsEntry({
   path: "/settings/connections",
   label: "Model connections",
   description:
-    "Gateways that projects can use for their models. The usage of a project’s sessions is booked on the connection you choose for it.",
+    "Gateways that projects can use for their models. A project’s usage counts on the connection you choose for it.",
   keywords: [
     "gateway",
     "managed connection",
@@ -280,7 +280,7 @@ export const MODEL_CONNECTIONS_ENTRY = settingsEntry({
     passthroughFor: "Use a passthrough key for",
     passthroughKey: PASSTHROUGH_KEY_LABEL,
     apiKey: INFERENCE_KEY_LABEL,
-    reporting: "Model details key (optional)",
+    reporting: `${REPORTING_KEY_LABEL} (optional)`,
     budgetKey: REPORTING_KEY_LABEL,
     replaceKey: "Replace key",
     removeKey: "Remove key",
@@ -308,7 +308,7 @@ export const MODEL_CONNECTIONS_ENTRY = settingsEntry({
   nameTemplates: {
     limit: { before: "Limit ", after: " to selected models" },
     // The stored key's mask, which the disclosure shows beside its name.
-    reporting: { before: `Model details key (optional) ${REPORTING_KEY_LABEL} ` },
+    reporting: { before: `${REPORTING_KEY_LABEL} (optional) ` },
     modelUse: {
       before: "Harness uses ",
       variants: {

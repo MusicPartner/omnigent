@@ -31,6 +31,9 @@ import {
 import { ToggleRow } from "./ToggleRow";
 import { useProjectConnectionDrafts } from "./useProjectConnectionDrafts";
 
+/** A state in which new sessions don't start. */
+const WARNING_CLASS = "text-amber-700 text-sm dark:text-amber-300";
+
 /** What sessions use of the chosen connection, and the way to it. */
 function ConnectionUseNote({
   connection,
@@ -120,7 +123,7 @@ function FamilyConnection({
       )}
 
       {draft.choice === "native" && (
-        <p className="text-muted-foreground text-sm">
+        <p className={stored?.enforce ? WARNING_CLASS : "text-muted-foreground text-sm"}>
           {stored?.enforce
             ? `New ${label} sessions can't start.`
             : `New ${label} sessions use the sign-in of their host.`}{" "}
@@ -156,8 +159,11 @@ function FamilyConnection({
             </p>
           ) : (
             (lost || options.length === 0) && (
-              <p className="text-muted-foreground text-sm">
+              <p
+                className={lost && draft.enforce ? WARNING_CLASS : "text-muted-foreground text-sm"}
+              >
                 {lost && `This connection can't be used for ${label} any more. `}
+                {lost && draft.enforce && "New sessions can't start. "}
                 {options.length > 0
                   ? "Choose another."
                   : `No model connection allows ${label}. Create one in Settings › Model connections.`}
@@ -203,7 +209,8 @@ export function ProjectConnectionsSection({
   const enabled = useConnectionsEnabled();
   const query = useManagedConnections(enabled && projectId !== null);
   const managed = query.data;
-  const config = useProjectConfig(enabled ? projectId : null).data;
+  const settings = useProjectConfig(enabled ? projectId : null);
+  const config = settings.data;
   const state = useProjectConnectionDrafts(projectId, config);
   const { edited, saving } = state;
   useEffect(() => {
@@ -237,6 +244,9 @@ export function ProjectConnectionsSection({
               set={(patch) => state.setDraft(family, patch)}
             />
           ))}
+          {edited && (
+            <p className="self-end text-muted-foreground text-sm">Save connections first.</p>
+          )}
           <Button
             type="button"
             variant="outline"
@@ -263,7 +273,8 @@ export function ProjectConnectionsSection({
             Try again
           </Button>
         </ForkLoadFailed>
-      ) : (
+      ) : settings.isError && config === undefined ? null : (
+        // The dialog says that its settings did not load.
         <p className="text-muted-foreground text-sm">Loading connections…</p>
       )}
     </section>

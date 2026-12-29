@@ -485,6 +485,39 @@ register(
 )
 
 
+def _native_terminal_failure_from_runner_response(original: Any, module: Any) -> Any:
+    from omnigent._fork import project_connection_refusal
+
+    return project_connection_refusal.wrap_native_terminal_failure_from_runner_response(
+        original, module
+    )
+
+
+def _publish_error_event(original: Any, module: Any) -> Any:
+    from omnigent._fork import project_connection_refusal
+
+    return project_connection_refusal.wrap_publish_error_event(original, module)
+
+
+for _attr, _factory, _fingerprint in (
+    (
+        "_native_terminal_failure_from_runner_response",
+        _native_terminal_failure_from_runner_response,
+        "b30133777dfe4c3e",
+    ),
+    ("_publish_error_event", _publish_error_event, "7247f310bab686bc"),
+):
+    register(
+        Patch(
+            _ORCHESTRATION,
+            _attr,
+            _factory,
+            _fingerprint,
+            "a start failure keeps its own title, live and after a reload",
+        )
+    )
+
+
 def _persist_session_status_error(original: Any, module: Any) -> Any:
     from omnigent._fork import project_connection_refusal
 

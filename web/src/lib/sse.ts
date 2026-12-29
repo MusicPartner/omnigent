@@ -1516,7 +1516,9 @@ function parseErrorInfo(raw: unknown): ErrorInfo {
   if (raw && typeof raw === "object" && !Array.isArray(raw)) {
     const r = raw as Record<string, unknown>;
     const info: ErrorInfo = { code: String(r.code ?? ""), message: String(r.message ?? "") };
-    if (typeof r.title === "string" && r.title) info.title = r.title;
+    // The live event has no title field; a start failure sends it in `detail`.
+    const title = r.title ?? (r.detail as { title?: unknown } | null | undefined)?.title;
+    if (typeof title === "string" && title) info.title = title;
     if (typeof r.cause === "string" && r.cause) info.cause = r.cause;
     if (typeof r.remediation === "string" && r.remediation) info.remediation = r.remediation;
     if (r.level === "info") info.level = "info";

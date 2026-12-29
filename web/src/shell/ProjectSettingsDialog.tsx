@@ -1061,7 +1061,7 @@ export function ProjectSettingsDialog({
               type="submit"
               data-testid="project-settings-save"
               loading={updateConfig.isPending}
-              disabled={isLoading || loadFailed || factoryPending || guard.saving}
+              disabled={isLoading || loadFailed || factoryPending || guard.saving || guard.unsaved}
             >
               Save
             </Button>

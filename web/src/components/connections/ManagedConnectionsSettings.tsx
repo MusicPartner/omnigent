@@ -2,7 +2,7 @@
 // edit and delete. Keys are write-only: a stored key shows masked and is only ever replaced.
 
 import { PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -231,6 +231,13 @@ function ManagedConnectionForm({
     connection ? draftFromConnection(connection) : emptyManagedDraft(),
   );
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [initial] = useState(draft);
+  const nameRef = useRef<HTMLInputElement>(null);
+  useEffect(() => nameRef.current?.focus(), []);
+  const cancel = () => {
+    const typed = JSON.stringify(draft) !== JSON.stringify(initial);
+    if (!typed || window.confirm("Discard your changes to this connection?")) onDone();
+  };
   const set = <K extends keyof ManagedConnectionDraft>(key: K, value: ManagedConnectionDraft[K]) =>
     setDraft((prev) => ({ ...prev, [key]: value }));
   const problem = managedDraftProblem(draft, connection);
@@ -286,6 +293,7 @@ function ManagedConnectionForm({
             <Input
               {...settingsControlProps(MODEL_CONNECTIONS_ENTRY, "name")}
               id="mc-name"
+              ref={nameRef}
               value={draft.name}
               onChange={(e) => set("name", e.target.value)}
             />
@@ -372,7 +380,7 @@ function ManagedConnectionForm({
           )}
           <Row
             label="Harnesses"
-            hint="Which harnesses a project may use this connection with. Copilot means GitHub Copilot and Copilot ACP."
+            hint="Which harnesses a project may use this connection with. Copilot means GitHub Copilot, with or without a terminal, and Copilot ACP."
             htmlFor="mc-harnesses"
           >
             <SettingsOwner entry={MODEL_CONNECTIONS_ENTRY} part="harnesses">
@@ -477,11 +485,11 @@ function ManagedConnectionForm({
                 })}
                 className="cursor-pointer font-medium text-ui"
               >
-                Model details key (optional)
+                {REPORTING_KEY_LABEL} (optional)
                 {storedBudgetKey && (
-                  <span className="ml-2 font-normal text-muted-foreground text-sm">
-                    {REPORTING_KEY_LABEL} <code>{storedBudgetKey}</code>
-                  </span>
+                  <code className="ml-2 font-normal text-muted-foreground text-sm">
+                    {storedBudgetKey}
+                  </code>
                 )}
               </summary>
               <div className="mt-3">
@@ -528,7 +536,7 @@ function ManagedConnectionForm({
             {...settingsControlProps(MODEL_CONNECTIONS_ENTRY, "cancel")}
             type="button"
             variant="ghost"
-            onClick={onDone}
+            onClick={cancel}
             disabled={pending}
           >
             Cancel
@@ -565,6 +573,7 @@ function ConnectionRow({
 }) {
   const remove = useDeleteManagedConnection();
   const [confirming, setConfirming] = useState(false);
+  const deleteButton = useRef<HTMLButtonElement>(null);
   const autoWarning = autoModelWarning(connection, "list");
   // The keys are masked on the edit form, which labels each one; the list shows what they do.
   return (
@@ -592,6 +601,7 @@ function ConnectionRow({
               <PencilIcon /> Edit
             </Button>
             <Button
+              ref={deleteButton}
               data-settings-row-action="delete"
               type="button"
               variant="ghost"
@@ -631,6 +641,10 @@ function ConnectionRow({
       >
         <DialogContent
           {...settingsRowOverlayProps(MODEL_CONNECTIONS_ENTRY, "connections", "delete")}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            deleteButton.current?.focus();
+          }}
         >
           <DialogHeader>
             <DialogTitle>Delete {connection.name}?</DialogTitle>
@@ -681,6 +695,12 @@ export function ManagedConnectionsSettings() {
   const query = useManagedConnections(enabled);
   const { data } = query;
   const [editing, setEditing] = useState<ManagedConnection | "new" | null>(null);
+  const opener = useRef<string | null>(null);
+  useEffect(() => {
+    if (editing !== null || opener.current === null) return;
+    document.querySelector<HTMLElement>(opener.current)?.focus();
+    opener.current = null;
+  }, [editing]);
   const { data: hosts } = useHosts({
     enabled:
       enabled &&
@@ -749,7 +769,10 @@ export function ManagedConnectionsSettings() {
               connection={connection}
               hosts={hosts}
               canChange={connection.scope === "personal" || canShare}
-              onEdit={() => setEditing(connection)}
+              onEdit={() => {
+                opener.current = `[id="connection-${connection.id}"] [data-settings-row-action=edit]`;
+                setEditing(connection);
+              }}
             />
           ))}
         </ul>
@@ -770,9 +793,13 @@ export function ManagedConnectionsSettings() {
               <div>
                 <Button
                   {...settingsControlProps(MODEL_CONNECTIONS_ENTRY, "new")}
+                  data-testid="connection-new"
                   type="button"
                   size="sm"
-                  onClick={() => setEditing("new")}
+                  onClick={() => {
+                    opener.current = "[data-testid=connection-new]";
+                    setEditing("new");
+                  }}
                 >
                   <PlusIcon className="ui-icon" />
                   New connection

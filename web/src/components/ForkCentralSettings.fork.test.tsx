@@ -157,6 +157,18 @@ describe("ForkCentralSettings", () => {
     });
   });
 
+  it("says that a change is not saved, and holds back where it applies", () => {
+    mockSettings([boolSetting()]);
+    render(<ForkCentralSettings />, { wrapper: MemoryRouter });
+    const hosts = /^No hosts connected/;
+    expect(row("outbound_privacy").queryByText("Not saved yet.")).toBeNull();
+    expect(row("outbound_privacy").getByText(hosts)).toBeVisible();
+
+    fireEvent.click(row("outbound_privacy").getByRole("radio", { name: "Enforced" }));
+    expect(row("outbound_privacy").getByText("Not saved yet.")).toBeVisible();
+    expect(row("outbound_privacy").queryByText(hosts)).toBeNull();
+  });
+
   it("saves edited list entries, one per line, without blank lines", () => {
     mockSettings([listSetting]);
     render(<ForkCentralSettings />, { wrapper: MemoryRouter });

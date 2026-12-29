@@ -26,6 +26,9 @@ const TONE_CLASS: Record<HarnessVersionRight["tone"], string> = {
   muted: "text-muted-foreground",
 };
 
+/** The command that updates a program Omnigent cannot update, by harness. */
+const UPDATE_COMMANDS: Partial<Record<string, string>> = { copilot: "copilot update" };
+
 /**
  * Header control after the Machine selector: runs the latest-version check for the
  * selected host and states what is known. The text and the control keep their size
@@ -158,7 +161,11 @@ export function HarnessVersionFooter({
             />
           )}
           {status.state === "newer" && !row.can_update && (
-            <span className="text-muted-foreground">Update manually on this host</span>
+            <span className="text-muted-foreground">
+              {UPDATE_COMMANDS[row.harness] !== undefined
+                ? `Run "${UPDATE_COMMANDS[row.harness]}" on this host`
+                : "Update manually on this host"}
+            </span>
           )}
           {row.can_update ? (
             <Tooltip>
@@ -252,7 +259,8 @@ function HarnessVersionNotice({
         </span>
       ) : null}
       {version.failure !== null ? (
-        <span role="alert" className="text-destructive">
+        // The failure can hold a long path or word, which must not widen the card.
+        <span role="alert" className="min-w-0 text-destructive [overflow-wrap:anywhere]">
           Couldn't update {version.row.display}: {version.failure}
         </span>
       ) : null}

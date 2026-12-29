@@ -426,6 +426,7 @@ FEATURES: tuple[ForkFeature, ...] = (
             "web/src/hooks/useConnections.ts",
             "web/src/lib/connectionsApi*",
             "web/src/lib/connectionsForm*",
+            "web/src/lib/sse.fork.test.ts",
             "web/src/components/scheduled/CreateScheduledTaskDialog.fork.test.tsx",
             "web/src/projectHome/FactorySessionDefaults.fork.test.tsx",
             "web/src/shell/ProjectSettingsDialog.connections.test.tsx",

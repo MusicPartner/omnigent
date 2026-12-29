@@ -208,3 +208,43 @@ def test_only_a_known_refusal_is_shown() -> None:
         for message in _shown(other):
             assert "private" not in message
             assert "runner log" in message
+
+
+def _titles() -> list[tuple[Exception, str]]:
+    from omnigent._fork.codex_config_reading import CodexConfigUnreadableError
+    from omnigent.project_connections import ProjectConnectionError
+    from omnigent.runtime.strict_secrets import UnreadableKeyError
+
+    return [
+        (CodexConfigUnreadableError("config.toml"), "Codex can't read its configuration file."),
+        (UnreadableKeyError("Set it."), "This session can't start: a key can't be read."),
+        (
+            ProjectConnectionError("Choose another."),
+            "This session can't start: its model connection can't be used.",
+        ),
+    ]
+
+
+@pytest.mark.parametrize(("refusal", "title"), _titles())
+def test_a_start_failure_keeps_its_title_live_and_after_a_reload(
+    monkeypatch: pytest.MonkeyPatch, refusal: Exception, title: str
+) -> None:
+    import httpx
+
+    from omnigent.runtime import session_stream
+    from omnigent.server.routes._sessions import orchestration as server
+
+    payload = orchestration._native_terminal_start_error_payload(
+        refusal, "Codex", session_id="conv_1"
+    )
+    assert payload["title"] == title
+
+    outcome = server._native_terminal_failure_from_runner_response(
+        httpx.Response(412, json={"error": payload}), display_name="Codex"
+    )
+    assert outcome.error.title == title  # the saved item, read after a reload
+
+    events: list[dict[str, Any]] = []
+    monkeypatch.setattr(session_stream, "publish", lambda _id, event: events.append(event))
+    server._publish_error_event("conv_1", outcome.error)
+    assert events[0]["error"]["detail"] == {"title": title}

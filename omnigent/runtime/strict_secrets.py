@@ -31,6 +31,8 @@ class UnreadableKeyError(HarnessConfigurationError):
     As a harness configuration error, its text reaches the person when a start fails.
     """
 
+    title = "This session can't start: a key can't be read."
+
     def __init__(self, shown: str, *, diagnostic: str | None = None) -> None:
         """
         :param shown: What the person sees: names and remedies, never a value.

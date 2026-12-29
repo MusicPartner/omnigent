@@ -97,6 +97,7 @@ export function useProjectConnectionDrafts(
         const notice = sessionsNotice(changed.connection_sessions);
         if (notice) toast.info(`Connection removed from the project. ${notice}`);
       }
+      toast.success("Connections saved.");
     } finally {
       setSaving(false);
     }

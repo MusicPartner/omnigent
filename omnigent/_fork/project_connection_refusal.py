@@ -15,6 +15,7 @@ failure is stored by one function, which is where the note is written.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import functools
 import logging
 import re
@@ -138,6 +139,9 @@ def wrap_native_terminal_start_error_payload(original: Any, _module: Any) -> Any
     @functools.wraps(original)
     def payload(exc: BaseException, runtime_name: str, *, session_id: str) -> dict[str, str]:
         error: dict[str, str] = original(exc, runtime_name, session_id=session_id)
+        title = getattr(exc, "title", None)
+        if title:  # a heading of its own, instead of the one for the code
+            error.setdefault("title", title)
         if not isinstance(exc, HarnessConfigurationError):
             return error
         return {**error, "message": f"{exc.client_message} Error ID: {error['error_id']}."}
@@ -161,7 +165,9 @@ def wrap_persist_native_terminal_failure(original: Any, module: Any) -> Any:
         # Before the failed status is published: a reload on that edge reads the labels.
         await module._persist_session_status_error_labels(
             session_id,
-            module.ErrorDetail(code=error.code, message=error.message),
+            module.ErrorDetail(
+                code=error.code, message=error.message, title=getattr(error, "title", None)
+            ),
             conversation_store,
             owner_runner_id=conv.runner_id,
         )
@@ -171,3 +177,42 @@ def wrap_persist_native_terminal_failure(original: Any, module: Any) -> Any:
         return item_id
 
     return persist
+
+
+def wrap_native_terminal_failure_from_runner_response(original: Any, _module: Any) -> Any:
+    """Keep the runner's title, which upstream drops here."""
+
+    @functools.wraps(original)
+    def failure(resp: Any, *args: Any, **kwargs: Any) -> Any:
+        outcome = original(resp, *args, **kwargs)
+        try:
+            title = resp.json()["error"]["title"]
+        except (ValueError, KeyError, TypeError):
+            return outcome
+        titled = outcome.error.model_copy(update={"title": title})
+        return dataclasses.replace(outcome, error=titled)
+
+    return failure
+
+
+def wrap_publish_error_event(original: Any, _module: Any) -> Any:
+    """Send the title with the live error, so it does not wait for a reload.
+
+    The live event's schema has no title, so it travels in the event's ``detail``.
+    """
+
+    @functools.wraps(original)
+    def publish(session_id: str, error: Any) -> None:
+        if not error.title:
+            original(session_id, error)
+            return
+        from omnigent.runtime import session_stream
+        from omnigent.server.schemas import ErrorEvent, RetryErrorDetail
+
+        detail = RetryErrorDetail(
+            code=error.code, message=error.message, detail={"title": error.title}
+        )
+        event = ErrorEvent(type="response.error", source=error.source, error=detail)
+        session_stream.publish(session_id, event.model_dump())
+
+    return publish
