@@ -140,6 +140,9 @@ if (/(ForkSession|WorkflowSession)Dialog\.test\.tsx$/.test(expect.getState().tes
 const REPLACED_TESTS = new Set([
   "omits terminal_launch_args when the permission mode is left on Default",
   "omits terminal_launch_args when permission mode is left at default for claude-native",
+  // It expects no permission choice for an ACP agent; `useCopilotPermission.fork.test.tsx` covers
+  // the one the fork offers there.
+  "preserves Kilocode's Agent Harness setting under Other",
 ]);
 beforeEach(({ task, skip }) => {
   upstreamLaunchArgs = UPSTREAM_LAUNCH_ARGS_TESTS.some((name) => name.test(task.name));
