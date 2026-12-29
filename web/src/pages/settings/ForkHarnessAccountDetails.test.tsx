@@ -1,9 +1,7 @@
 // The credential card on the Copilot and ACP harness pages.
 
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
-import { MemoryRouter } from "react-router-dom";
-import { TooltipProvider } from "@/components/ui/tooltip";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { useQuery } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { SetupStepWire } from "@/lib/agentLabels";
@@ -13,7 +11,7 @@ import {
   type HarnessReportRow,
   type HarnessVersionView,
 } from "@/lib/harnessReport";
-import { SettingsHarnessesSection } from "./SettingsHarnessesSection";
+import { renderAt } from "@/test/forkHarnessPage";
 
 vi.mock("@/hooks/useMcpServerTools", () => ({
   useMcpServerTools: () => ({ isPending: true }),
@@ -119,19 +117,6 @@ afterEach(() => {
   startup = STARTUP;
   versions = {};
 });
-
-function renderAt(path: string) {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
-    <QueryClientProvider client={queryClient}>
-      <TooltipProvider>
-        <MemoryRouter initialEntries={[path]}>
-          <SettingsHarnessesSection />
-        </MemoryRouter>
-      </TooltipProvider>
-    </QueryClientProvider>,
-  );
-}
 
 // Radix Tabs activate on focus; jsdom's synthetic click doesn't move focus. A page without
 // tabs shows its settings directly.

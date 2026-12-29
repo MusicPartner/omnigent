@@ -95,7 +95,6 @@ class DeliveredConnection:
         server, which serves ``base_url`` for every harness.
     :param auth_mode: ``virtual_key`` (``api_key`` is the inference key) or
         ``subscription_passthrough`` (``api_key`` only names the person).
-    :param headers: Reporting headers the server asks every gateway call to carry.
     :param openai_base_url: The base URL Codex calls on its own login (Archestra's
         OpenAI proxy); empty when the connection has none.
     :param copilot_base_url: The base URL Copilot calls on its own GitHub sign-in
@@ -110,7 +109,6 @@ class DeliveredConnection:
     models: tuple[dict[str, Any], ...] = ()
     anthropic_base_url: str = ""
     auth_mode: str = AUTH_VIRTUAL_KEY
-    headers: tuple[tuple[str, str], ...] = ()
     openai_base_url: str = ""
     copilot_base_url: str = ""
     enforced: bool = True
@@ -297,32 +295,9 @@ async def fetch_managed_connection(
         models,
         anthropic_url if isinstance(anthropic_url, str) else "",
         auth_mode if auth_mode in AUTH_MODES else AUTH_VIRTUAL_KEY,
-        _header_pairs(data.get("headers")),
         openai_url if isinstance(openai_url, str) else "",
         copilot_url if isinstance(copilot_url, str) else "",
         enforced=data.get("enforced") is not False,
-    )
-
-
-_HEADER_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,63}$")
-_HEADER_VALUE = re.compile(r"^[A-Za-z0-9._:/@+=-]{1,256}$")
-
-
-def _header_pairs(raw: object) -> tuple[tuple[str, str], ...]:
-    """The server's reporting headers that are safe to place in an env block or TOML.
-
-    A name or value with a space, newline or quote is dropped, so a header can never
-    add a line to ``ANTHROPIC_CUSTOM_HEADERS`` or break out of a provider table.
-    """
-    if not isinstance(raw, dict):
-        return ()
-    return tuple(
-        (name, value)
-        for name, value in raw.items()
-        if isinstance(name, str)
-        and isinstance(value, str)
-        and _HEADER_NAME.match(name)
-        and _HEADER_VALUE.match(value)
     )
 
 
@@ -343,15 +318,13 @@ def claude_custom_headers(connection: DeliveredConnection) -> str:
     """Claude Code's ``ANTHROPIC_CUSTOM_HEADERS`` block: newline-separated ``Name: value``.
 
     A subscription connection sends what Archestra's own Claude Code setup sends: the Claude
-    Code client id and the person's passthrough key. Then the server's reporting headers.
+    Code client id and the person's passthrough key. Any other connection sends none.
     The Databricks attribution helper does not apply: these gateways take no such headers.
     """
-    pairs = (
-        [ARCHESTRA_CLAUDE_CODE_AGENT, (PASSTHROUGH_KEY_HEADER, connection.api_key)]
-        if connection.subscription
-        else []
-    )
-    return "\n".join(f"{name}: {value}" for name, value in [*pairs, *connection.headers])
+    if not connection.subscription:
+        return ""
+    pairs = (ARCHESTRA_CLAUDE_CODE_AGENT, (PASSTHROUGH_KEY_HEADER, connection.api_key))
+    return "\n".join(f"{name}: {value}" for name, value in pairs)
 
 
 def claude_env(connection: DeliveredConnection) -> dict[str, str]:
@@ -555,14 +528,6 @@ def codex_env(connection: DeliveredConnection) -> dict[str, str]:
     return {CODEX_KEY_ENV: connection.api_key}
 
 
-def _http_headers_toml(headers: Sequence[tuple[str, str]]) -> str:
-    """The ``http_headers={...},`` entry of Codex's provider table; empty without headers."""
-    if not headers:
-        return ""
-    body = ",".join(f"{json.dumps(name)}={json.dumps(value)}" for name, value in headers)
-    return f"http_headers={{{body}}},"
-
-
 def codex_model_entry(
     connection: DeliveredConnection, model_pick: str | None
 ) -> dict[str, Any] | None:
@@ -610,17 +575,15 @@ def codex_config_overrides(
         if not connection.openai_base_url:
             # Never send the person's own login to the model router instead.
             raise _unavailable("the server named no OpenAI proxy for it", _CHECK_GATEWAY)
+        agent, agent_id = ARCHESTRA_CODEX_AGENT
         access = (
             f"base_url={json.dumps(connection.openai_base_url)},"
             "requires_openai_auth=true,"
             f"env_http_headers={{{json.dumps(PASSTHROUGH_KEY_HEADER)}={json.dumps(CODEX_KEY_ENV)}}},"
-            + _http_headers_toml([ARCHESTRA_CODEX_AGENT, *connection.headers])
+            f"http_headers={{{json.dumps(agent)}={json.dumps(agent_id)}}},"
         )
     else:
-        access = (
-            f"base_url={json.dumps(connection.base_url)},"
-            f"env_key={json.dumps(CODEX_KEY_ENV)}," + _http_headers_toml(connection.headers)
-        )
+        access = f"base_url={json.dumps(connection.base_url)},env_key={json.dumps(CODEX_KEY_ENV)},"
     overrides.append(
         f"model_providers.{CODEX_PROVIDER_ID}="
         '{name="Omnigent managed connection",' + access + f'wire_api="{wire_api}"}}'
@@ -652,9 +615,5 @@ def copilot_passthrough_provider(
         {**m, "wire_api": m.get("wire_api") or wire_api_for(vendor_family(str(m["id"])))}
         for m in models_for_family(connection.models, "copilot")
     )
-    headers = (
-        ARCHESTRA_COPILOT_AGENT,
-        (PASSTHROUGH_KEY_HEADER, connection.api_key),
-        *connection.headers,
-    )
+    headers = (ARCHESTRA_COPILOT_AGENT, (PASSTHROUGH_KEY_HEADER, connection.api_key))
     return connection.copilot_base_url, github_token, models, headers

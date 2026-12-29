@@ -139,12 +139,12 @@ def test_opted_in_ignores_the_removed_variable() -> None:
 
 
 @pytest.mark.parametrize(
-    ("variable", "asks"),
+    ("variable", "refuses"),
     # The last one is what the hook file of older releases answers to.
     [(hook.ASK_ALL_ENV, True), (None, False), ("OMNIGENT_ACP_ASK_ALL", False)],
 )
-def test_the_plugin_asks_for_every_tool_only_under_its_own_variable(
-    plugin: Plugin, variable: str | None, asks: bool
+def test_the_plugin_without_a_gate_refuses_only_under_its_own_variable(
+    plugin: Plugin, variable: str | None, refuses: bool
 ) -> None:
     manifest = json.loads(Path(plugin.name, "plugin.json").read_text(encoding="utf-8"))
     hooks = json.loads(Path(plugin.name, manifest["hooks"]).read_text(encoding="utf-8"))["hooks"]
@@ -159,7 +159,10 @@ def test_the_plugin_asks_for_every_tool_only_under_its_own_variable(
     answer = subprocess.run(
         [*shell, script], input="{}", capture_output=True, text=True, env=env, check=True
     ).stdout
-    assert (json.loads(answer)["permissionDecision"] == "ask") if asks else not answer.strip()
+    if refuses:
+        assert json.loads(answer)["permissionDecision"] == "deny"
+    else:
+        assert not answer.strip()
 
 
 def test_strip_hook_reason_names_the_tool_plainly() -> None:

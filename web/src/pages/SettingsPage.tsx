@@ -230,7 +230,7 @@ import { absoluteTime } from "@/lib/relativeTime";
 import { useLocation, useNavigate } from "@/lib/routing";
 import { settingsSectionTitle, useSettingsRoute } from "@/shell/settingsNav";
 import { useIsConnectionsRoute } from "@/shell/connectionsSettingsNav";
-import { ManagedConnectionsSettings } from "@/components/connections/ManagedConnectionsSettings";
+import { ManagedConnectionsPage } from "@/components/connections/ManagedConnectionsSettings";
 import { useDocumentTitle } from "@/lib/documentTitle";
 import { ImportSessionsPanel } from "@/shell/ImportSessionsPanel";
 import { isThemeMode, normalizeThemeMode, type ThemeMode } from "@/components/theme/themeMode";
@@ -500,6 +500,8 @@ export function SettingsPage() {
   const onConnections = useIsConnectionsRoute();
   useDocumentTitle(onConnections ? "Model connections · Settings" : settingsSectionTitle(section));
 
+  if (onConnections) return <ManagedConnectionsPage />;
+
   // Members / Policies are admin-only management surfaces that own their full
   // layout (their own PageScroll + admin gating), so they render directly —
   // NOT inside the shared section PageScroll below, which would nest two
@@ -537,12 +539,9 @@ export function SettingsPage() {
       // switching between a page or tab that scrolls and one that doesn't.
       className="[scrollbar-gutter:stable]"
     >
-      {onConnections && <ManagedConnectionsSettings />}
-      {!onConnections && section === "appearance" && <AppearanceSection />}
-      {!onConnections && section === "general" && <GeneralSection />}
-      {!onConnections && section === "notifications" && isElectronShell() && (
-        <SettingsNotificationsSection />
-      )}
+      {section === "appearance" && <AppearanceSection />}
+      {section === "general" && <GeneralSection />}
+      {section === "notifications" && isElectronShell() && <SettingsNotificationsSection />}
       {section === "harnesses" && <SettingsHarnessesSection />}
       {section === "custom-agents" && <SettingsCustomAgentsSection />}
       {section === "git" && <GitSection />}

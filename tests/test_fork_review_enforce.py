@@ -399,7 +399,6 @@ def _claude_sdk_handoff(*, subscription: bool) -> object:
         "sk-fixture-1234567890",
         ({"id": "claude-sonnet-gw", "default": True},),
         auth_mode="subscription_passthrough" if subscription else "virtual_key",
-        headers=(("x-litellm-tags", "omnigent-project:p1"),),
     )
     route_session("s1", "claude", CID, delivered)
     try:
@@ -410,16 +409,16 @@ def _claude_sdk_handoff(*, subscription: bool) -> object:
     return taken
 
 
-def test_a_virtual_key_claude_sdk_session_pins_its_attribution_headers() -> None:
+def test_a_virtual_key_claude_sdk_session_pins_that_it_sends_no_headers() -> None:
     taken = _claude_sdk_handoff(subscription=False)
-    assert "omnigent-project:p1" in taken.settings_env["ANTHROPIC_CUSTOM_HEADERS"]
+    assert taken.settings_env["ANTHROPIC_CUSTOM_HEADERS"] == ""
 
 
-def test_a_subscription_claude_sdk_session_pins_its_passthrough_key_with_the_headers() -> None:
+def test_a_subscription_claude_sdk_session_pins_its_passthrough_key() -> None:
     taken = _claude_sdk_handoff(subscription=True)
     pinned = taken.settings_env["ANTHROPIC_CUSTOM_HEADERS"]
     assert pinned == taken.env["ANTHROPIC_CUSTOM_HEADERS"]
-    assert "x-archestra-virtual-key" in pinned.lower() and "omnigent-project:p1" in pinned
+    assert "x-archestra-virtual-key" in pinned.lower()
 
 
 def test_an_acp_agent_does_not_inherit_the_connection_handoff(

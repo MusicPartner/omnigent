@@ -1,8 +1,7 @@
 """The policy gate of a Copilot CLI (ACP) session.
 
-The CLI's prompt hook tells it over HTTP that the hooks of the session's plugin run. In a
-session that :mod:`omnigent.inner.copilot_cli_modes` gates, the CLI's tool hook also sends it
-every tool call before Copilot's own review.
+The CLI's prompt hook tells it over HTTP that the hooks of the session's plugin run. The CLI's
+tool hook also sends it every tool call before Copilot's own review.
 """
 
 from __future__ import annotations
@@ -18,16 +17,26 @@ from typing import TYPE_CHECKING, Any
 from omnigent.inner.acp_copilot_policy_hook import (
     GATE_PORT_ENV,
     GATE_REVIEW_SECONDS,
+    ask_about,
+    asks_person,
     drop_plugin,
+    hook_gone,
     lost_hook,
+    note_accepted,
     note_prompt_hook,
+    review_limit,
+    was_accepted,
 )
 from omnigent.inner.codex_sdk_policy_hook import CodexPolicyGate
+from omnigent.runtime.tool_events import PolicyCard
 
 if TYPE_CHECKING:
     from omnigent.inner.acp_executor import AcpExecutor
 
 logger = logging.getLogger(__name__)
+
+_FAILED = "GitHub Copilot policy check failed"
+_STILL_WAITS_S = 5.0
 
 
 class AssistedGate(CodexPolicyGate):
@@ -47,15 +56,14 @@ class AssistedGate(CodexPolicyGate):
             "timeoutSec": timeout_s,
         }
 
-    async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        first = await reader.read(1)
-        if first == b"P":  # POST: the prompt hook. The tool hook sends JSON.
+    async def _serve(
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, begun: bytes = b""
+    ) -> None:
+        first = begun or await reader.read(1)
+        if first == b"P":  # POST: the prompt hook. The tool hook sends a length first.
             await self._answer_prompt_hook(reader, writer)
             return
-        request = asyncio.StreamReader()
-        request.feed_data(first + await reader.read())
-        request.feed_eof()
-        await super()._serve(request, writer)
+        await super()._serve(reader, writer, first)
 
     async def _answer_prompt_hook(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
@@ -90,54 +98,82 @@ class AssistedGate(CodexPolicyGate):
 
     async def decide(self, payload: object) -> dict[str, object] | None:
         """Decide one tool call; policy evaluation and the card must end before the CLI's hook."""
+        waiting = asyncio.create_task(self._hold_the_turn())
         try:
-            async with asyncio.timeout(GATE_REVIEW_SECONDS):
+            async with asyncio.timeout(review_limit(self._owner) or GATE_REVIEW_SECONDS):
                 return await self._decide(payload)
         except TimeoutError:
-            return {
-                "permissionDecision": "deny",
-                "permissionDecisionReason": "The approval was not answered in time",
-            }
+            return _deny("The approval was not answered in time")
+        finally:
+            waiting.cancel()
+
+    async def _hold_the_turn(self) -> None:
+        """Tell the turn that its agent works: it ends when it hears nothing for minutes."""
+        while True:
+            await asyncio.sleep(_STILL_WAITS_S)
+            self._owner._queue.put_nowait({"method": "omnigent/waits"})  # type: ignore[attr-defined]
 
     async def _decide(self, payload: object) -> dict[str, object] | None:
+        """Deny the call, or answer nothing: then Copilot's own rules and mode decide.
+
+        Any other answer would skip the rules by which a person forbids Copilot a tool. So a
+        person's yes is noted, and answers the permission request that may follow.
+        """
         from omnigent.inner.copilot_own_tools import own_tool
+        from omnigent.inner.copilot_tool_hook import NEVER_ASKED, tool_arguments
+
+        if not isinstance(payload, dict) or not payload.get("toolName"):
+            return _deny(_FAILED)
+        owner, call_id = self._owner, payload.get("toolCallId")
+        tool, arguments = payload["toolName"], payload.get("toolArgs")
+        # A model server can repeat an id: an earlier call's yes is not for this one.
+        note_accepted(owner, call_id, None)
+        if await lost_hook(owner):
+            return _deny(_FAILED)
+        try:
+            if asks_person(owner):
+                accepted, refusal = await ask_about(owner, tool, arguments)
+            elif "agentId" not in payload and await own_tool(owner, tool):
+                # The server judges our own tool, and asks, before it runs; judged here too, one
+                # call would count twice. A sub-agent's file can bring a server with our name.
+                return None
+            else:
+                accepted, refusal = await self._judge(tool, arguments)
+        except Exception:  # noqa: BLE001
+            return _deny(_FAILED)
+        if refusal is not None:
+            return _deny(refusal)
+        # Copilot may run the call without a request, so the hook is looked at again here.
+        if accepted and await lost_hook(owner):
+            return _deny(_FAILED)
+        # The plan and the question that these tools show are still the person's to answer.
+        if accepted and tool not in NEVER_ASKED:
+            note_accepted(owner, call_id, tool_arguments(arguments))
+        return None
+
+    async def _judge(self, tool: str, raw: object) -> tuple[bool, str | None]:
+        """Return whether a person accepted the call, and why it is refused, if it is."""
         from omnigent.inner.copilot_tool_hook import hook_policy_input
 
-        denied: dict[str, object] = {
-            "permissionDecision": "deny",
-            "permissionDecisionReason": "GitHub Copilot policy check failed",
-        }
-        if not isinstance(payload, dict) or not payload.get("toolName"):
-            return denied
-        if await lost_hook(self._owner):
-            return denied
-        tool = payload["toolName"]
-        # The server judges our own tool, and asks, before it runs; judged here too, one call
-        # would count twice. A sub-agent's file can bring a server with our name.
-        if "agentId" not in payload and await own_tool(self._owner, tool):
-            return None
-        name, arguments = hook_policy_input(tool, payload.get("toolArgs"))
-        try:
-            evaluator = getattr(self._owner, "_policy_evaluator", None)
-            if evaluator is None:
-                return denied
-            verdict = await evaluator("PHASE_TOOL_CALL", {"name": name, "arguments": arguments})
-        except Exception:  # noqa: BLE001
-            return denied
+        evaluator = getattr(self._owner, "_policy_evaluator", None)
+        if evaluator is None:
+            return False, _FAILED
+        name, arguments = hook_policy_input(tool, raw)
+        card = PolicyCard(evaluator)
+        verdict = await card("PHASE_TOOL_CALL", {"name": name, "arguments": arguments})
         action = getattr(verdict, "action", None)
+        accepted = card.accepted
         if action == "POLICY_ACTION_ASK":
             # A person decides when one is attached; with no reviewer the ask is denied.
-            if await _review(getattr(self._owner, "_elicitation_handler", None), name, arguments):
-                # The person's yes counts: no second card, and no refusal by Copilot's own review.
-                return {"permissionDecision": "allow"}
-        if action in ("POLICY_ACTION_ALLOW", "POLICY_ACTION_UNSPECIFIED"):
-            # An explicit hook allow would bypass the CLI's own safety judge.
-            return None
-        return {
-            **denied,
-            "permissionDecisionReason": getattr(verdict, "reason", "")
-            or "Denied by Omnigent policy",
-        }
+            reviewer = getattr(self._owner, "_elicitation_handler", None)
+            accepted = await _review(reviewer, name, arguments)
+        if accepted or action in ("POLICY_ACTION_ALLOW", "POLICY_ACTION_UNSPECIFIED"):
+            return accepted, None
+        return False, getattr(verdict, "reason", "") or "Denied by Omnigent policy"
+
+
+def _deny(reason: str) -> dict[str, object]:
+    return {"permissionDecision": "deny", "permissionDecisionReason": reason}
 
 
 async def _review(reviewer: Any, name: str, arguments: dict) -> bool:
@@ -186,6 +222,10 @@ def reject_once(executor: AcpExecutor | type[AcpExecutor], params: dict) -> dict
 
 
 async def reject_residual(executor: AcpExecutor, request: dict) -> None:
-    """Answer a request the CLI's judge deferred to a human; never turn it into an approval."""
-    result = reject_once(executor, request.get("params") or {})
+    """Answer a request the CLI's judge deferred to a human: only a yes already given counts."""
+    params = request.get("params") or {}
+    if await hook_gone(executor) or not was_accepted(executor, params):
+        result = reject_once(executor, params)
+    else:
+        result = executor._permission_outcome(params, allow=True)
     await executor._send({"jsonrpc": "2.0", "id": request["id"], "result": result})

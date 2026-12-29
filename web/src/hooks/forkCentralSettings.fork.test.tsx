@@ -13,8 +13,8 @@ const fetchMock = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/identity", () => ({ authenticatedFetch: fetchMock }));
 
 const setting = {
-  name: "credentials_fail_closed",
-  title: "Fail closed on credentials",
+  name: "acp_policy_all_tools",
+  title: "Check all tool calls",
   description: "Stop runners that cannot read their credentials.",
   value_type: "bool",
   modes: ["host_decides", "enforced"],
@@ -77,7 +77,7 @@ describe("useCentralSettings", () => {
 
 describe("useCentralSettingHosts", () => {
   const query = {
-    name: "credentials_fail_closed",
+    name: "acp_policy_all_tools",
     status: "unsupported" as const,
     query: "build",
     offset: 50,
@@ -92,7 +92,7 @@ describe("useCentralSettingHosts", () => {
     });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(fetchMock).toHaveBeenCalledWith(
-      "/v1/central-settings/credentials_fail_closed/hosts?status=unsupported&q=build&offset=50&limit=50",
+      "/v1/central-settings/acp_policy_all_tools/hosts?status=unsupported&q=build&offset=50&limit=50",
     );
     expect(result.current.data).toEqual(hostPage);
   });
@@ -122,16 +122,16 @@ describe("useSaveCentralSetting", () => {
     const { result } = renderHook(() => useSaveCentralSetting(), { wrapper: wrapperWith(client) });
 
     await result.current.mutateAsync({
-      name: "credentials_fail_closed",
+      name: "acp_policy_all_tools",
       update: { mode: "enforced", value: true },
     });
 
     expect(fetchMock).toHaveBeenCalledWith(
-      "/v1/central-settings/credentials_fail_closed",
+      "/v1/central-settings/acp_policy_all_tools",
       expect.objectContaining({
         method: "PUT",
         retryRateLimited: true,
-        replaces: "central-setting:credentials_fail_closed",
+        replaces: "central-setting:acp_policy_all_tools",
         body: JSON.stringify({ mode: "enforced", value: true }),
       }),
     );
@@ -147,7 +147,7 @@ describe("useSaveCentralSetting", () => {
     });
     await expect(
       result.current.mutateAsync({
-        name: "credentials_fail_closed",
+        name: "acp_policy_all_tools",
         update: { mode: "enforced", value: true },
       }),
     ).rejects.toThrow("Pinned by the server configuration.");

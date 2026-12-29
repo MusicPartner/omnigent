@@ -16,7 +16,6 @@ import {
 } from "@/lib/capabilities";
 import { useServerInfo } from "@/lib/CapabilitiesContext";
 import { rehypeGitHubEmoji, remarkGitHubEmoji } from "@/lib/githubEmojiShortcodes";
-import { githubAvatarUrl } from "@/lib/githubAvatar";
 
 /** Whether outbound privacy applies: on while the app awaits the server, then as it says. */
 export function outboundPrivacyOn(info: ServerInfo | "loading"): boolean {
@@ -65,14 +64,4 @@ export function withOutboundPrivacy<Props extends GitHubImageProps>(
     // Streamdown ignores changed plugins, so a switch has to mount the message again.
     return createElement(Markdown, { ...props, ...overrides, key: String(outboundPrivacy) });
   };
-}
-
-/** An author's GitHub picture, or undefined with privacy on so the initials show instead. */
-export function useAuthorAvatarSource(
-  login: string | null,
-  host: string | null | undefined,
-): string | undefined {
-  const outboundPrivacy = outboundPrivacyOn(useServerInfo());
-  if (login === null || outboundPrivacy) return undefined;
-  return githubAvatarUrl(login, host);
 }

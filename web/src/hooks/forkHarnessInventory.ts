@@ -20,9 +20,13 @@ export function harnessInventoryFamily(harness: string): InventoryHarness | unde
   return families.find((family) => INVENTORY_PAGE_HARNESS_IDS[family].includes(id));
 }
 
-/** Whether a family's plugins come from the plugins endpoint, which carries their metadata. */
-export function hasPluginMetadata(family: InventoryHarness): boolean {
-  return family === "claude" || family === "copilot";
+/** No plugin list is asked of Copilot: its page has a Plugins tab only when its rows name one. */
+export function shownKinds<Kind extends { id: string }>(
+  kinds: readonly Kind[],
+  family: InventoryHarness,
+  pluginCount: number,
+): readonly Kind[] {
+  return kinds.filter((kind) => kind.id !== "plugins" || family !== "copilot" || pluginCount > 0);
 }
 
 /** The first readiness among a family's ids that says the harness is installed. */
@@ -36,15 +40,11 @@ export function familyReadiness(
 }
 
 /**
- * The queries that ask a host for some families' MCP servers and plugins. A host lists neither
- * for Copilot unless it is named, so an older server never receives Copilot rows it cannot
- * validate. `mcpKey` keeps a Copilot read apart from the shared one in the query cache.
+ * The query that asks a host for some families' MCP servers. A host lists none for Copilot
+ * unless it is named, so an older server never receives Copilot rows it cannot validate.
+ * `mcpKey` keeps a Copilot read apart from the shared one in the query cache.
  */
 export function inventoryQueries(families: readonly InventoryHarness[]) {
   const mcps = families.includes("copilot") ? "?families=copilot" : "";
-  const plugins = families
-    .filter(hasPluginMetadata)
-    .map((family) => `families=${encodeURIComponent(family)}`)
-    .join("&");
-  return { mcps, mcpKey: mcps ? [mcps] : [], plugins: plugins && `?${plugins}` };
+  return { mcps, mcpKey: mcps ? [mcps] : [] };
 }

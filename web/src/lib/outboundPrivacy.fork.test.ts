@@ -1,8 +1,9 @@
-import { render, renderHook, waitFor } from "@testing-library/react";
-import { createElement, type ReactNode } from "react";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { render, waitFor } from "@testing-library/react";
+import { createElement } from "react";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { MessageResponse } from "@/components/ai-elements/message";
+import type * as CapabilitiesModule from "@/lib/capabilities";
 import { SERVER_INFO_OFFLINE_FALLBACK } from "@/lib/bootCapabilities";
 import {
   BOOT_FALLBACK_SERVER_INFO,
@@ -12,13 +13,17 @@ import {
   type ServerInfo,
 } from "@/lib/capabilities";
 import { CapabilitiesContext } from "@/lib/CapabilitiesContext";
+import { githubAvatarUrl } from "@/lib/githubAvatar";
 import { rehypeGitHubEmoji, remarkGitHubEmoji } from "@/lib/githubEmojiShortcodes";
 import { GITHUB_MARKDOWN_REHYPE_PLUGINS } from "@/lib/githubMarkdownPlugins";
-import {
-  outboundPrivacyOn,
-  useAuthorAvatarSource,
-  withOutboundPrivacy,
-} from "@/lib/outboundPrivacy";
+import { outboundPrivacyOn, withOutboundPrivacy } from "@/lib/outboundPrivacy";
+
+// What the cache holds; null leaves the real cache in charge.
+const cache = vi.hoisted(() => ({ info: null as ServerInfo | null }));
+vi.mock("@/lib/capabilities", async (importOriginal) => {
+  const actual = await importOriginal<typeof CapabilitiesModule>();
+  return { ...actual, getCachedServerInfo: () => cache.info ?? actual.getCachedServerInfo() };
+});
 
 const withFeature = (value: boolean | undefined): ServerInfo => ({
   ...FALLBACK_SERVER_INFO,
@@ -57,6 +62,7 @@ describe("while the app awaits the server's answer", () => {
 
   it("is on, and only this setting is", () => {
     expect(outboundPrivacyOn("loading")).toBe(true);
+    expect(githubAvatarUrl("ada", "github.com")).toBeUndefined();
     expect(isFeatureEnabled("loading", "central_settings")).toBe(false);
   });
 
@@ -134,26 +140,17 @@ describe("withOutboundPrivacy", () => {
   });
 });
 
-function avatarSource(login: string | null, host: string, outboundPrivacy: boolean) {
-  const info = withFeature(outboundPrivacy);
-  const wrapper = ({ children }: { children: ReactNode }) =>
-    createElement(CapabilitiesContext.Provider, { value: info }, children);
-  return renderHook(() => useAuthorAvatarSource(login, host), { wrapper }).result.current;
-}
-
-describe("useAuthorAvatarSource", () => {
-  it("returns GitHub's picture for a github.com login when privacy is off", () => {
-    expect(avatarSource("ada-lovelace", "github.com", false)).toBe(
-      "https://avatars.githubusercontent.com/ada-lovelace?s=64",
-    );
+describe("githubAvatarUrl", () => {
+  afterEach(() => {
+    cache.info = null;
   });
 
-  it("returns no picture when privacy is on, so the initials show", () => {
-    expect(avatarSource("ada-lovelace", "github.com", true)).toBeUndefined();
-  });
-
-  it("returns no picture for a missing login or a non-github.com host", () => {
-    expect(avatarSource(null, "github.com", false)).toBeUndefined();
-    expect(avatarSource("ada", "github.example.com", false)).toBeUndefined();
+  it.each<[string, ServerInfo, string | undefined]>([
+    ["off", withFeature(false), "https://avatars.githubusercontent.com/ada?s=64"],
+    ["on", withFeature(true), undefined],
+    ["unknown after a failed boot", BOOT_FALLBACK_SERVER_INFO, undefined],
+  ])("asks GitHub for a picture only while privacy is %s", (_state, info, source) => {
+    cache.info = info;
+    expect(githubAvatarUrl("ada", "github.com")).toBe(source);
   });
 });

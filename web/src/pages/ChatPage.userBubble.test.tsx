@@ -491,9 +491,7 @@ describe("UserBubble awaiting-agent marker", () => {
       if (pending.kind !== "user") throw new Error("Expected a pending user bubble");
       renderBubble({ ...pending, createdAtS: 1_762_000_000 });
       const explanation = screen.getByTestId("message-awaiting-agent");
-      expect(explanation).toHaveTextContent(
-        "The agent will read this after its current step, or when this turn ends",
-      );
+      expect(explanation).toHaveTextContent("The agent will read this after its current step");
       const row = explanation.parentElement;
       const actions = screen.getByTestId("message-timestamp").parentElement;
       expect(explanation.nextElementSibling).toBe(actions);
@@ -735,17 +733,13 @@ describe("UserBubble edit button", () => {
     cleanup();
     // Sent mid-turn, but the send request hasn't succeeded yet.
     renderEditable(pendingSend(false));
-    expect(
-      screen.getByText(/^The agent will read this after its current step, or/),
-    ).toBeInTheDocument();
+    expect(screen.getByText("The agent will read this after its current step")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Edit and resend" })).toBeNull();
   });
 
   it("offers Edit on a mid-turn message the agent hasn't read yet", () => {
     const onEdit = renderEditable(pendingSend(true));
-    expect(
-      screen.getByText(/^The agent will read this after its current step, or/),
-    ).toBeInTheDocument();
+    expect(screen.getByText("The agent will read this after its current step")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Edit and resend" }));
     expect(onEdit).toHaveBeenCalledWith({ text: "hello" });
   });

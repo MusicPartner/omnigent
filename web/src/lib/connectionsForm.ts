@@ -268,37 +268,26 @@ export function inferenceKeyHint(users: readonly ConnectionFamily[]): string {
 export const UNUSED_KEY_HINT = "Not used: every harness uses the passthrough key.";
 
 /**
- * Whether the optional reporting key applies. The server reads it for the model details of
- * an Archestra discovery and for LiteLLM usage reporting, both next to the inference key.
+ * Whether the optional reporting key applies. The server reads it only for the model details
+ * of an Archestra discovery, next to the inference key.
  */
 export function reportingKeyApplies(draft: ManagedConnectionDraft): boolean {
-  return reportingBackend(draft.backend) && inferenceUsers(draft).length > 0;
+  return draft.backend === "archestra" && inferenceUsers(draft).length > 0;
 }
 
-/** Whether the form shows the reporting key: where it applies, or stored on such a backend. */
+/** Whether the form shows the reporting key: where it applies, or stored and so removable. */
 export function reportingKeyShown(
   draft: ManagedConnectionDraft,
   storedBudgetKey: string | null,
 ): boolean {
-  return (
-    reportingKeyApplies(draft) || (reportingBackend(draft.backend) && storedBudgetKey !== null)
-  );
+  return reportingKeyApplies(draft) || (draft.backend !== "generic" && storedBudgetKey !== null);
 }
 
-function reportingBackend(backend: ConnectionBackend): boolean {
-  return backend === "archestra" || backend === "litellm";
-}
-
-/** What the optional reporting key is on each backend; it never authenticates inference. */
-export function reportingKeyHint(backend: ConnectionBackend): string {
-  const never = "It never replaces the inference API key.";
-  if (backend === "archestra") {
-    return `An Archestra personal platform API key, used only for model details in Discover. ${never}`;
-  }
-  if (backend === "litellm") {
-    return `A LiteLLM user-owned Management key, used only for usage reporting. ${never}`;
-  }
-  return `Used only for usage reporting. ${never}`;
+/** What the optional reporting key is for; it never authenticates inference. */
+export function reportingKeyHint(draft: ManagedConnectionDraft): string {
+  if (draft.backend === "litellm") return "Not used with LiteLLM. You can remove this key.";
+  if (!reportingKeyApplies(draft)) return UNUSED_KEY_HINT;
+  return "An Archestra personal platform API key, used only for model details in Discover. It never replaces the inference API key.";
 }
 
 /** "Claude, Codex: your own sign-in · Copilot: Inference API key" for a list row. */
@@ -638,7 +627,7 @@ export function buildPatchBody(
   else if (draft.clearApiKey && !inferenceUsed && stored.apiKey) body.api_key = null;
   if (draft.passthroughKey && passthrough.length > 0) body.passthrough_key = draft.passthroughKey;
   if (reportingKeyShown(draft, stored.budgetKey)) {
-    if (draft.budgetKey) body.budget_key = draft.budgetKey;
+    if (draft.budgetKey && draft.backend === "archestra") body.budget_key = draft.budgetKey;
     else if (draft.clearBudgetKey) body.budget_key = null;
   }
   if (!original || !sameFamilies(passthrough, original.passthrough_families)) {

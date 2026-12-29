@@ -647,6 +647,8 @@ class LeftoverQuestions:
         self._paged = ""
         # Whether the terminal asks something that has no card, and when to look for one.
         self._unseen, self._look_at = False, 0.0
+        # Since when the log had nothing new as a look found a question on the screen.
+        self._drawn_since: float | None = None
         # When the last "Yes" was pressed, and until when it can still approve something.
         self._pressed_at = self._lands_until = 0.0
 
@@ -707,18 +709,23 @@ class LeftoverQuestions:
     def _tell_of_an_unseen_question(self, log: _Log) -> None:
         """Say so when the terminal asks something that the log does not have.
 
-        Nobody can tell then what a key would answer, so a person has to do it there.
+        Nobody can tell then what a key would answer, so a person has to do it there. Copilot
+        draws a question before its record can be read, so it takes two looks without a new record.
         """
         if time.monotonic() < max(self._look_at, log.quiet_since + _UNSEEN_S):
             return
         self._look_at = time.monotonic() + _UNSEEN_S
         asks = _asks(bridge.capture_copilot_pane(self._relay._bridge_dir) or "")
-        if asks and not self._unseen:
+        log.read()
+        has_no_record = asks and self._drawn_since == log.quiet_since
+        if has_no_record and not self._unseen:
             self._tell(
                 "GitHub Copilot waits for an answer to a question in its terminal. The question "
                 "cannot be shown here. Open the terminal and answer it there."
             )
-        self._unseen = asks
+        # Told once, however many records of other work follow while it stays open.
+        self._unseen = asks and (self._unseen or has_no_record)
+        self._drawn_since = log.quiet_since if asks else None
 
     def _card(self, log: _Log, key: str) -> _Card:
         question = log.open[key]

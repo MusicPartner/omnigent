@@ -29,16 +29,6 @@ def fork_feature_definitions() -> tuple[FeatureDefinition, ...]:
             review_by_release="0.28.0",
         ),
         FeatureDefinition(
-            feature=Feature.CONNECTION_ATTRIBUTION_HEADERS,
-            description=(
-                "Send the project and session ids to a managed connection's gateway as "
-                "reporting headers (LiteLLM tags and session id, Archestra session id)"
-            ),
-            owner="server",
-            review_by_release="0.28.0",
-            frontend_visible=False,
-        ),
-        FeatureDefinition(
             feature=Feature.ACP_POLICY_ALL_TOOLS,
             description=(
                 "Send every Copilot ACP tool call to TOOL_CALL policies when the server "
@@ -67,16 +57,6 @@ def fork_feature_definitions() -> tuple[FeatureDefinition, ...]:
             frontend_visible=False,
         ),
         FeatureDefinition(
-            feature=Feature.CREDENTIALS_FAIL_CLOSED,
-            description=(
-                "Block a Cursor, GitHub Copilot or Antigravity session whose key stored by "
-                "omnigent setup cannot be read, instead of running it on an inherited key"
-            ),
-            owner="runner",
-            review_by_release="0.28.0",
-            frontend_visible=False,
-        ),
-        FeatureDefinition(
             feature=Feature.OUTBOUND_PRIVACY,
             description=(
                 "Stop usage telemetry, CLI update checks, the Databricks SDK auth fallback, and "
@@ -85,16 +65,6 @@ def fork_feature_definitions() -> tuple[FeatureDefinition, ...]:
             owner="server",
             review_by_release="0.28.0",
             # The web reads it from app.py's fork flag list; upstream pins the frontend dict.
-            frontend_visible=False,
-        ),
-        FeatureDefinition(
-            feature=Feature.REQUEST_SECRET,
-            description=(
-                "Give SDK and ACP agents a request_secret tool whose value never enters "
-                "the session"
-            ),
-            owner="runner",
-            review_by_release="0.28.0",
             frontend_visible=False,
         ),
         FeatureDefinition(

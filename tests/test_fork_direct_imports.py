@@ -69,9 +69,7 @@ _SEAMS: dict[str, Counter[str]] = {
     "runner/native/orchestration.py": Counter({"omnigent._fork.project_connection_native": 1}),
     # The Copilot CLI mode check shares the SDK's vocabulary and execution-mode setting.
     "inner/copilot_cli_modes.py": Counter({"omnigent._fork.copilot_modes": 1}),
-    "server/routes/_sessions/helpers.py": Counter(
-        {"omnigent._fork.copilot_acp_effort": 1, "omnigent._fork.declined_elicitations": 1}
-    ),
+    "server/routes/_sessions/helpers.py": Counter({"omnigent._fork.declined_elicitations": 1}),
     "server/routes/_sessions/orchestration.py": Counter(
         {"omnigent._fork.declined_elicitations": 1, "omnigent._fork.unattended": 1}
     ),
@@ -99,7 +97,6 @@ _SEAMS: dict[str, Counter[str]] = {
     # ``state.central_value`` or ``registry.effective_value`` call, not a copied rule.
     "git_providers/azure_devops_server_config.py": Counter({"omnigent._fork.central_settings": 1}),
     "inner/acp_policy_server_setting.py": Counter({"omnigent._fork.central_settings": 1}),
-    "inner/request_secret_tool.py": Counter({"omnigent._fork.central_settings": 1}),
     # The Copilot SDK 2 session, a fork-owned collaborator of the executor; not an upstream file.
     "inner/copilot_sdk_session.py": Counter(
         {
@@ -108,7 +105,6 @@ _SEAMS: dict[str, Counter[str]] = {
             "omnigent._fork.copilot_routes": 2,
         }
     ),
-    "runtime/strict_secrets.py": Counter({"omnigent._fork.central_settings": 1}),
     # One seam for everything the fork adds to the app: state, routes and host events.
     "server/app.py": Counter({"omnigent._fork.server_app": 1}),
     "server/fork_acp_policy_host_gate.py": Counter({"omnigent._fork.central_settings": 1}),
@@ -118,7 +114,7 @@ _SEAMS: dict[str, Counter[str]] = {
 # Upstream file -> its import statements of fork modules outside ``_fork``. A count may
 # only go down.
 _LEAF_LIMITS = {
-    "cli.py": 3,
+    "cli.py": 2,
     "cli_config.py": 2,
     "git_providers/azure_devops.py": 1,
     "harnesses/claude_native/bridge.py": 2,
@@ -152,9 +148,7 @@ _LEAF_LIMITS = {
     "runtime/harnesses/_runner.py": 1,
     "runtime/workflow.py": 1,
     "server/app.py": 1,
-    "server/auth.py": 1,
     "server/routes/_sessions/orchestration.py": 3,
-    "server/routes/client_credentials.py": 1,
     "server/routes/host_credentials.py": 1,
     "server/routes/hosts.py": 1,
     "server/routes/sessions/routes_hooks.py": 1,

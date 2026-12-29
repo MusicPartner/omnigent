@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
-import { FORK_HARNESS_NAMES, forkHarnessLabel } from "@/lib/forkHarnessNames";
 import { authenticatedFetch } from "@/lib/identity";
+import { forkAgentName, forkHarnessLabel } from "@/lib/forkHarnessNames";
 
 /**
  * Shared display-name helpers for agents and brain harnesses, used by
@@ -280,9 +280,6 @@ export function useHarnessEffortFamilies(enabled = true): Record<string, string>
  */
 export function capitalizeAgentName(name: string): string {
   if (name.length === 0) return name;
-  // `copilot-acp` is the id a host on older code derived from the entry's name.
-  if (/^copilot-(cli|acp)$/.test(name)) return FORK_HARNESS_NAMES["acp:copilot-cli"];
-  // An entry set up differently is shown by its own name, never as the built-in.
-  const own = name.replace(/^copilot-(cli|acp)--/, "");
+  const own = forkAgentName(name);
   return own.charAt(0).toUpperCase() + own.slice(1);
 }

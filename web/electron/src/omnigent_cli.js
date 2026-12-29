@@ -123,9 +123,12 @@ function localConfigDir() {
 }
 
 /**
- * The daemon state dir, ALWAYS `~/.omnigent` — it ignores
- * `$OMNIGENT_DATA_DIR`, mirroring `_HOST_PID_PATH` in omnigent/cli.py. The
- * daemon registry lives here; auth tokens use {@link localDataDir}.
+ * The shared Omnigent state dir, ALWAYS `~/.omnigent` — it ignores
+ * `$OMNIGENT_DATA_DIR`, mirroring `state_dir()` in
+ * sdks/ui/omnigent_ui_sdk/terminal/_config.py and `_HOST_PID_PATH` in
+ * omnigent/cli.py (both hardcode `Path.home()/".omnigent"`). The auth-token
+ * store and the daemon registry live here — NOT under the data dir. Only the
+ * local-server pidfile honors `$OMNIGENT_DATA_DIR` (see {@link localDataDir}).
  *
  * @returns {string}
  */
@@ -596,10 +599,10 @@ function runCli(command, args, { timeoutMs = DEFAULT_TIMEOUT_MS, signal } = {}) 
 
 /**
  * Whether the CLI holds valid stored credentials for a server — read straight
- * from the CLI auth-token file under {@link localDataDir} (no subprocess),
- * mirroring `_token_file_path()` in omnigent/cli_auth.py. Records are keyed by
- * the trailing-slash-stripped URL and may be Databricks pointers or session
- * tokens.
+ * from `~/.omnigent/auth_tokens.json` (no subprocess), mirroring
+ * omnigent/cli_auth.py: keyed by the trailing-slash-stripped URL, a record is
+ * valid if it's a Databricks pointer (has `workspace_host`) or a non-expired
+ * session token. The CLI's `state_dir()` is hardcoded to `~/.omnigent`.
  *
  * @param {string} serverUrl
  * @returns {boolean}

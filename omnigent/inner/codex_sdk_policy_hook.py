@@ -226,9 +226,19 @@ class CodexPolicyGate:
             return _unavailable(reason)
         return _deny(reason or f"Denied by Omnigent policy ({decision.verdict}).")
 
-    async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    async def _serve(
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, begun: bytes = b""
+    ) -> None:
+        """Answer one request: its length and a line end, then the request as JSON.
+
+        A sender that closed its side to mark the end would lose the answer on Windows, which
+        drops such a connection after two minutes. A person may take longer.
+
+        :param begun: What was already read of the request.
+        """
         try:
-            request = json.loads(await reader.read())
+            length = int(begun + await reader.readline())
+            request = json.loads(await reader.readexactly(length))
             token = request.get("token") if isinstance(request, dict) else None
             if not isinstance(token, str) or not secrets.compare_digest(token, self._token):
                 logger.warning("codex policy gate: rejected a request with a bad token")
@@ -582,8 +592,8 @@ def ask_gate(directory: Path, payload: object) -> dict[str, object] | None:
         body = json.dumps({"token": endpoint["token"], "payload": payload}).encode("utf-8")
         with socket.create_connection(address, timeout=_CONNECT_TIMEOUT_SECONDS) as sock:
             sock.settimeout(HOOK_TIMEOUT_SECONDS)
-            sock.sendall(body)
-            sock.shutdown(socket.SHUT_WR)
+            # Both sides stay open until the answer; see CodexPolicyGate._serve.
+            sock.sendall(b"%d\n%b" % (len(body), body))
             reply = b"".join(iter(lambda: sock.recv(65536), b""))
         output = json.loads(reply)["output"]
     except (OSError, ValueError, KeyError, TypeError) as exc:

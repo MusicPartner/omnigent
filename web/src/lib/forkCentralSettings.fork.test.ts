@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { adminGeneralSettingsAvailable, FALLBACK_SERVER_INFO } from "@/lib/capabilities";
+import { boolSetting } from "@/test/forkSettingFixtures";
 import {
   centralSettingDirty,
   centralSettingDraft,
@@ -110,26 +111,6 @@ describe("central setting host range text", () => {
   });
 });
 
-function boolSetting(overrides: Partial<Extract<CentralSetting, { value_type: "bool" }>> = {}) {
-  return {
-    name: "outbound_privacy",
-    title: "Outbound privacy",
-    description: "Turn off telemetry and update checks.",
-    value_type: "bool",
-    modes: ["host_decides", "enforced"],
-    mode: "host_decides",
-    value: false,
-    allowed_values: null,
-    pinned: false,
-    pinned_source: null,
-    pinned_key: null,
-    applies: "now",
-    stricter_locally: true,
-    host_summary: NO_HOSTS,
-    ...overrides,
-  } as CentralSetting;
-}
-
 function listSetting(
   overrides: Partial<Extract<CentralSetting, { value_type: "string_list" }>> = {},
 ) {
@@ -152,12 +133,12 @@ function listSetting(
   } as CentralSetting;
 }
 
-/** Enforced can only turn the setting on, as the fail-closed credentials setting does. */
+/** Enforced can only turn the setting on. */
 function onlySetting(overrides: Partial<Extract<CentralSetting, { value_type: "bool" }>> = {}) {
   return boolSetting({
-    name: "credentials_fail_closed",
-    title: "Fail closed on credentials",
-    description: "Stop runners that cannot read their credentials.",
+    name: "acp_policy_all_tools",
+    title: "Check all tool calls",
+    description: "Policies check every tool call.",
     allowed_values: [true],
     stricter_locally: false,
     ...overrides,
@@ -192,7 +173,7 @@ describe("centralSettingUpdate for a forced-on setting", () => {
 
 describe("a setting with unrestricted allowed values", () => {
   it("keeps a normal switch value under Enforced", () => {
-    const setting = boolSetting({ name: "request_secret", allowed_values: [true, false] });
+    const setting = boolSetting({ name: "example_toggle", allowed_values: [true, false] });
     const draft = { ...centralSettingDraft(setting), mode: "enforced" as const, boolValue: false };
     expect(centralSettingUpdate(setting, draft)).toEqual({ mode: "enforced", value: false });
   });

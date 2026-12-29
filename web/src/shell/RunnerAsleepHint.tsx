@@ -1,5 +1,4 @@
 import { CloudOffIcon, PauseCircleIcon } from "lucide-react";
-import type { ReactNode } from "react";
 import { Spinner } from "@/components/ui/spinner";
 
 /**
@@ -14,20 +13,15 @@ import { Spinner } from "@/components/ui/spinner";
  * while idle, for example), not just its runner. "The agent is asleep"
  * misreads that, so name the sandbox; a message starts it again.
  * `waking`: that sandbox is being woken, so say it is starting.
- * `wakingTitle` and `children`: a caller's own title while waking, and its action.
  */
 export function RunnerAsleepHint({
   sandboxOffline = false,
   waking = false,
-  wakingTitle,
-  children,
 }: {
   sandboxOffline?: boolean;
   waking?: boolean;
-  wakingTitle?: string;
-  children?: ReactNode;
 }) {
-  if (waking && (sandboxOffline || wakingTitle)) {
+  if (sandboxOffline && waking) {
     return (
       <div
         role="status"
@@ -35,7 +29,7 @@ export function RunnerAsleepHint({
       >
         <span className="flex items-center gap-1.5 font-medium text-foreground">
           <Spinner aria-hidden className="size-3.5 shrink-0" />
-          {wakingTitle ?? "Starting sandbox…"}
+          Starting sandbox…
         </span>
         <span>Files will load when it's back online.</span>
       </div>
@@ -53,7 +47,6 @@ export function RunnerAsleepHint({
           ? "Send a message in the chat to start it again."
           : "Send a message in the chat to reconnect."}
       </span>
-      {children}
     </div>
   );
 }

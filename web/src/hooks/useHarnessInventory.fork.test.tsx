@@ -54,21 +54,6 @@ describe("the Copilot family", () => {
     ...HOST,
     configured_harnesses: { "acp:copilot-cli": true },
   };
-  const copilotPlugin = {
-    id: "copilot-plugin-id",
-    harness: "copilot",
-    name: "review-kit",
-    marketplace: "github",
-    version: "2.0",
-    enabled: true,
-    description: null,
-    skills: [],
-    skill_entries: [],
-    mcp_servers: ["docs"],
-    mcp_entries: [{ id: "copilot-docs-id", name: "docs" }],
-    has_hooks: false,
-    has_commands: false,
-  };
 
   it("is installed when either Copilot harness reports readiness", () => {
     expect(installedHarnesses(COPILOT_CLI_HOST, ["copilot"])).toEqual(["copilot"]);
@@ -105,16 +90,9 @@ describe("the Copilot family", () => {
           { name: "github", harness: "claude", transport: "stdio", scope: "user" },
         ],
       },
-      "/v1/hosts/host_1/plugins": {
-        plugins: [copilotPlugin, { ...copilotPlugin, id: "claude-id", harness: "claude" }],
-      },
     });
     const { result } = renderHook(
-      () =>
-        useHarnessInventory(COPILOT_CLI_HOST, {
-          includePluginMetadata: true,
-          families: ["copilot"],
-        }),
+      () => useHarnessInventory(COPILOT_CLI_HOST, { families: ["copilot"] }),
       { wrapper },
     );
     await waitFor(() => expect(result.current.status).toBe("ready"));
@@ -125,26 +103,19 @@ describe("the Copilot family", () => {
     expect(result.current.context.mcps).toEqual([
       { id: "copilot:docs", name: "docs", harness: "copilot", detail: undefined },
     ]);
-    expect(result.current.context.plugins).toEqual([copilotPlugin]);
+    expect(result.current.context.plugins).toEqual([]);
   });
 
-  it("opts into Copilot for both inventory requests", async () => {
-    serve({
-      "/v1/hosts/host_1/mcp-servers": { mcp_servers: [] },
-      "/v1/hosts/host_1/plugins": { plugins: [] },
-    });
+  it("opts into Copilot for the MCP list and asks for no plugin list", async () => {
+    serve({ "/v1/hosts/host_1/mcp-servers": { mcp_servers: [] } });
     const { result } = renderHook(
-      () =>
-        useHarnessInventory(COPILOT_CLI_HOST, {
-          includePluginMetadata: true,
-          families: ["copilot"],
-        }),
+      () => useHarnessInventory(COPILOT_CLI_HOST, { families: ["copilot"] }),
       { wrapper },
     );
     await waitFor(() => expect(result.current.status).toBe("ready"));
     const urls = authenticatedFetchMock.mock.calls.map(([url]) => String(url));
-    expect(urls).toContain("/v1/hosts/host_1/plugins?families=copilot");
     expect(urls).toContain("/v1/hosts/host_1/mcp-servers?families=copilot");
+    expect(urls.filter((url) => url.includes("/plugins"))).toEqual([]);
   });
 
   it("shows the empty state, without errors, on a host that reports no Copilot rows", async () => {
