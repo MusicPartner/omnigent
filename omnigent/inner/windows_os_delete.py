@@ -14,6 +14,7 @@ link as the link.
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 import os
 import stat
@@ -126,3 +127,33 @@ def wrap_delete_beneath(original: Callable[..., _OpResult]) -> Callable[..., _Op
         return original(base, parts, name, recursive=recursive)
 
     return wrapper
+
+
+def wrap_environment_delete(original: Callable[..., Any]) -> Callable[..., Any]:
+    """Send ``CallerProcessFilesystem.delete`` of a full Windows path to the confined delete.
+
+    Upstream removes an absolute path with ``rm``, which the Windows shell does not have.
+    Here only an entry inside the environment root is removed, by the same helper operation
+    as a relative path; anything else is refused before it is touched.
+
+    :raises InvalidPath: When the path is outside the environment root, or the root itself.
+    """
+
+    @functools.wraps(original)
+    async def delete(self: Any, path: str, *, recursive: bool = False) -> Any:
+        from omnigent._platform import IS_WINDOWS
+
+        if not IS_WINDOWS or not self._absolute(path):
+            return await original(self, path, recursive=recursive)
+        from omnigent.entities.environment_filesystem import InvalidPath
+
+        # Only the parent is resolved: a link is removed itself, never its target.
+        parent, name = os.path.split(os.path.normpath(path))
+        entry = Path(os.path.realpath(parent), name)
+        if not name or entry == self._root or not entry.is_relative_to(self._root):
+            raise InvalidPath(f"Cannot delete {path!r}: it is not inside the session's workspace")
+        relative = entry.relative_to(self._root).as_posix()
+        result = await self._delete_in_workspace(relative, recursive=recursive)
+        return dataclasses.replace(result, path=path)
+
+    return delete

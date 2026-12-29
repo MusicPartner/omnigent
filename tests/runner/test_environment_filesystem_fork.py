@@ -5,6 +5,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 from unittest.mock import AsyncMock
+from urllib.parse import quote
 
 import httpx
 import pytest
@@ -123,3 +124,39 @@ def test_an_unconfined_environment_reaches_the_paths_own_drive_or_share(
 
     assert root.path == Path(windows_root if sys.platform == "win32" else "/")
     assert (root.access, root.origin, root.kind) == ("write", "unconfined", "tree")
+
+
+@pytest.mark.windows_only
+@pytest.mark.asyncio
+async def test_a_full_windows_path_deletes_only_inside_the_workspace(
+    client: httpx.AsyncClient,  # noqa: F811
+    workspace: Path,  # noqa: F811
+) -> None:
+    """A drive path deletes like a relative one; nothing outside the workspace goes."""
+    import _winapi
+
+    outside = workspace.parent / "outside"
+    outside.mkdir()
+    (outside / "keep.txt").write_bytes(b"keep")
+    _winapi.CreateJunction(str(outside), str(workspace / "linked"))  # type: ignore[attr-defined]
+    base = f"/v1/sessions/conv_test/resources/environments/{DEFAULT_ENVIRONMENT_ID}/filesystem/"
+
+    async def delete(path: Path, query: str = "") -> tuple[int, str | None]:
+        response = await client.delete(base + quote(path.as_posix(), safe="/") + query)
+        return response.status_code, response.json().get("type")
+
+    refused = [
+        await delete(outside / "keep.txt"),
+        await delete(workspace / "linked" / "keep.txt"),
+        await delete(workspace / ".." / "outside", "?recursive=true"),
+        await delete(workspace, "?recursive=true"),
+        await delete(Path(workspace.anchor), "?recursive=true"),
+    ]
+    assert [status for status, _ in refused] == [400] * 5
+    assert await delete(workspace / "hello.txt") == (200, "file")
+    assert (await delete(workspace / "hello.txt"))[0] == 404
+    assert (await delete(workspace / "src"))[0] == 409
+    assert await delete(workspace / "src", "?recursive=true") == (200, "directory")
+    assert await delete(workspace / "linked", "?recursive=true") == (200, "symlink")
+    assert [entry.name for entry in workspace.iterdir()] == ["logo.png"]
+    assert (outside / "keep.txt").read_bytes() == b"keep"

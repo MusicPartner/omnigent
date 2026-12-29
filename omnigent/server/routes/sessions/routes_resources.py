@@ -1556,15 +1556,19 @@ def register_resources_routes(
         body: dict[str, Any] | None = None,
         *,
         raw_body: bytes | None = None,
+        recursive: bool = False,
     ) -> Any:
         """Authorize and proxy a write, edit or delete, then log it if the gate would refuse it."""
         path = _mutating_runner_path(session_id, environment_id, relative_path)
         authorization = await _authorize_mutation(
             session_id, method, request, environment_id, relative_path
         )
+        query = ["recursive=true"] if recursive else []
         if authorization.runner_guard:
             # A runner that predates the check ignores the parameter, leaving the name check.
-            path += f"?{HARNESS_CONFIG_GUARD_QUERY}=true"
+            query.append(f"{HARNESS_CONFIG_GUARD_QUERY}=true")
+        if query:
+            path += "?" + "&".join(query)
         result = await _proxy_fs_response(
             session_id,
             method,
@@ -4564,10 +4568,13 @@ def register_resources_routes(
         :param session_id: Session/conversation identifier.
         :param environment_id: Environment resource id.
         :param relative_path: Path relative to environment root.
-        :returns: Delete result.
+        :returns: Delete result. ``?recursive=true`` also removes a folder's contents.
         """
         _, relative_path = _resolve_browse_path(request, relative_path)
-        return await _proxy_mutation(session_id, "DELETE", environment_id, relative_path, request)
+        recursive = request.query_params.get("recursive", "").lower() in ("1", "true")
+        return await _proxy_mutation(
+            session_id, "DELETE", environment_id, relative_path, request, recursive=recursive
+        )
 
     # ── Phase 5: environment shell proxy ─────────────────────────
 

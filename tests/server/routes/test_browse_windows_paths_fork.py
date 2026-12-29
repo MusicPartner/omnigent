@@ -24,6 +24,7 @@ from tests.server.routes.test_session_resources import (  # noqa: F401
     _FakeRunnerClient,
     _FakeRunnerRouter,
     _FamilyConversationStore,
+    _fs_delete_payload,
     _fs_list_payload,
     _sessions_app,
     app,
@@ -216,3 +217,23 @@ def test_workspace_holds(root: str, path: str, inside: bool) -> None:
     from omnigent._fork.windows_browse_path import workspace_holds
 
     assert workspace_holds(root, path) is inside
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("query", "sent"),
+    [("", ""), ("?recursive=false", ""), ("?recursive=true", "?recursive=true")],
+)
+async def test_a_folder_delete_hands_recursive_to_the_runner(
+    client: httpx.AsyncClient,  # noqa: F811
+    query: str,
+    sent: str,
+) -> None:
+    """The runner's advice "use recursive=true" works through the server's route."""
+    fake_runner = _FakeRunnerClient(payload=_fs_delete_payload())
+    set_runner_router(_FakeRunnerRouter(fake_runner))  # type: ignore[arg-type]
+
+    response = await client.delete(f"{_SESSION_FILESYSTEM}/old{query}")
+
+    assert response.status_code == 200, response.text
+    assert fake_runner.calls == [("DELETE", f"{_SESSION_FILESYSTEM}/old{sent}")]
