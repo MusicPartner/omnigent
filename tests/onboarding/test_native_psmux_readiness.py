@@ -104,6 +104,8 @@ def test_the_refusal_text_names_why_windows_cannot_run_a_native_harness(
 
     monkeypatch.setattr(gate, "IS_WINDOWS", windows)
     monkeypatch.setattr(psmux, "native_terminal_supported", lambda: present)
+    # The hint must not depend on the version of a Claude Code installed here.
+    monkeypatch.setattr(harness_install, "missing_harness_cli", lambda *_: None)
     hinted = harness_install.harness_setup_hint
     upstream = getattr(hinted, "__wrapped__", hinted)
 

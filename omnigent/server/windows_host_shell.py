@@ -35,6 +35,16 @@ def wrap_registry_init(original: Callable[..., None]) -> Callable[..., None]:
     return __init__
 
 
+def host_runs_powershell(host_id: str | None) -> bool:
+    """Whether *host_id* is connected here and reported that it runs Windows with PowerShell."""
+    registry = _registry() if _registry is not None else None
+    connection = registry.get(host_id) if registry is not None and host_id else None
+    return (
+        connection is not None
+        and windows_host_dialect.CAP_OS_SHELL_POWERSHELL in connection.hello.capabilities
+    )
+
+
 def _session_runs_powershell(  # type: ignore[explicit-any]
     kwargs: dict[str, Any],
 ) -> bool | Callable[[], bool]:
@@ -55,12 +65,7 @@ def _session_runs_powershell(  # type: ignore[explicit-any]
 
     def runs_powershell() -> bool:
         try:
-            host_id = routing_host_id(conversation, store)
-            connection = registry.get(host_id) if host_id else None
-            return (
-                connection is not None
-                and windows_host_dialect.CAP_OS_SHELL_POWERSHELL in connection.hello.capabilities
-            )
+            return host_runs_powershell(routing_host_id(conversation, store))
         except Exception:  # a lookup failure keeps the bash/cmd analysis
             _logger.warning("Could not tell the session's shell dialect", exc_info=True)
             return False

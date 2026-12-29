@@ -127,17 +127,25 @@ def wrap_missing_harness_cli(original: Callable[..., Any], module: Any) -> Calla
 
 
 def wrap_create_check(original: Callable[..., Any]) -> Callable[..., Any]:
-    """Add the reason to a refused create: its host says "not ready", not that it runs Windows."""
+    """Add the reason to a create that a Windows host refuses; it only reports "not ready"."""
 
     @functools.wraps(original)
     async def validate_create_harness_readiness(*, harness: str | None, **kwargs: Any) -> None:
         try:
             await original(harness=harness, **kwargs)
         except OmnigentError as exc:
+            from omnigent.server.windows_host_shell import host_runs_powershell
+
+            # A child on its parent's runner has no host of its own.
+            host_id = kwargs["host_id"] or getattr(kwargs.get("parent"), "host_id", None)
             reason = harness_unavailable_reason(harness or "", windows=True)
-            if reason is None or exc.code != ErrorCode.HARNESS_NOT_CONFIGURED:
+            if (
+                reason is None
+                or exc.code != ErrorCode.HARNESS_NOT_CONFIGURED
+                or not host_runs_powershell(host_id)
+            ):
                 raise
-            text = f"{exc.message} If that host runs Windows, no install helps: {reason}"
+            text = f"{exc.message} That host runs Windows, where no install helps: {reason}"
             raise OmnigentError(text, code=exc.code) from exc
 
     return validate_create_harness_readiness

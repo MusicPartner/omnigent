@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import traceback
 from pathlib import Path
 from typing import Any
 
@@ -65,6 +66,41 @@ def test_a_spec_value_referencing_an_empty_variable_is_refused(
     assert expand_env_vars({"GITHUB_TOKEN": "Bearer $SPEC_TOKEN"}) == {
         "GITHUB_TOKEN": "Bearer value"
     }
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "named"),
+    [
+        ("api_key", "$PRIV2", True),
+        ("api_key", "${PRIV2}", True),
+        ("api_key", "PRIV1$PRIV2", False),
+        ("api_key", "PRIV1${PRIV2}", False),
+        ("api_key", "$PRIV2/PRIV1", False),
+        ("api_key", "$WHOLE_KEY", False),
+        ("url", "${PRIV2}/mcp", True),
+        ("url", "https://user:PRIV1$PRIV2@mcp.example.com/mcp", False),
+        ("url", "https://${PRIV2}", True),
+        ("url", "https://${PRIV2}/mcp", True),
+        ("url", "https://${PRIV2}:PRIV1@mcp.example.com/mcp", False),
+        ("url", "https://user:${PRIV2}@mcp.example.com/mcp", False),
+        ("url", "https://mcp.example.com/${PRIV2}", False),
+        ("url", "https://${UNSET_HOST}/PRIV1$PRIV2", False),
+        ("Authorization", "Bearer ${PRIV2}", True),
+        ("Authorization", "Bearer $PRIV2", False),
+        ("Authorization", "Bearer PRIV1${PRIV2}", False),
+        ("Authorization", "Bearer ${PRIV2}PRIV1", False),
+        ("Authorization", "Bearer ${PRIV2}/PRIV1", False),
+        ("Authorization", "Bearer ${WHOLE_KEY}", False),
+    ],
+)
+def test_an_unresolved_spec_value_shows_no_part_of_a_key(
+    monkeypatch: pytest.MonkeyPatch, key: str, value: str, named: bool
+) -> None:
+    """The runner and the server write this error, with its traceback, to their logs."""
+    monkeypatch.setenv("WHOLE_KEY", "PRIV1$PRIV2")
+    with pytest.raises(OmnigentError, match="Unresolved environment variable") as error:
+        expand_env_vars({"model": "gpt", key: value})
+    assert ("PRIV" in "".join(traceback.format_exception(error.value))) is named
 
 
 @pytest.mark.parametrize("value", ["", "   \n"])

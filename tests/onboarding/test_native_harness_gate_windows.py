@@ -15,6 +15,7 @@ import omnigent.cli_common as cli_common
 import omnigent.onboarding.harness_readiness as readiness
 from omnigent.native import windows_harness_gate as gate
 from omnigent.onboarding import harness_install
+from omnigent.policies.windows_host_dialect import CAP_OS_SHELL_POWERSHELL
 
 
 @pytest.mark.parametrize("base", sorted(gate.WINDOWS_REFUSED_TERMINALS))
@@ -232,16 +233,29 @@ def test_setup_still_signs_in_a_qwen_that_is_installed(monkeypatch: pytest.Monke
     assert len(asked) == 1 and asked[0].startswith("Qwen Code")
 
 
-@pytest.mark.parametrize("harness", ["pi", "jcode"])
-async def test_a_create_names_windows_only_for_a_harness_it_refuses(
-    monkeypatch: pytest.MonkeyPatch, harness: str
+@pytest.mark.parametrize(
+    ("harness", "capabilities", "named"),
+    [
+        ("pi", [CAP_OS_SHELL_POWERSHELL], True),
+        ("pi", [], False),
+        ("pi", None, False),
+        ("jcode", [CAP_OS_SHELL_POWERSHELL], False),
+    ],
+    ids=["refused-there", "linux-host", "host-not-connected", "not-refused"],
+)
+async def test_a_create_names_windows_only_where_windows_refuses(
+    monkeypatch: pytest.MonkeyPatch, harness: str, capabilities: list[str] | None, named: bool
 ) -> None:
-    """The host reports both only as not ready, and not that it runs Windows."""
     from omnigent.errors import ErrorCode, OmnigentError
+    from omnigent.server import windows_host_shell
     from omnigent.server.routes import _host_launch, _session_harness_readiness
 
     host = SimpleNamespace(user_id=None, configured_harnesses={harness: False})
     monkeypatch.setattr(_host_launch, "resolve_host_owner", lambda **_k: host)
+    connected = {}
+    if capabilities is not None:
+        connected["host"] = SimpleNamespace(hello=SimpleNamespace(capabilities=capabilities))
+    monkeypatch.setattr(windows_host_shell, "_registry", lambda: connected)
     stores: Any = object()
 
     with pytest.raises(OmnigentError) as refused:
@@ -256,11 +270,10 @@ async def test_a_create_names_windows_only_for_a_harness_it_refuses(
         )
 
     assert refused.value.code == ErrorCode.HARNESS_NOT_CONFIGURED
-    reason = gate.harness_unavailable_reason(harness, windows=True)
-    if reason is None:
-        assert "Windows" not in refused.value.message
-    else:
-        assert refused.value.message.endswith(reason)
+    assert ("That host runs Windows" in refused.value.message) is named
+    if named:
+        reason = gate.harness_unavailable_reason(harness, windows=True)
+        assert reason is not None and refused.value.message.endswith(reason)
 
 
 def test_an_old_pi_is_not_told_to_upgrade_where_no_pi_runs(
