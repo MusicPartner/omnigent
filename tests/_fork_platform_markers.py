@@ -8346,3 +8346,11 @@ def _tell_upstream_tests_about_the_fork(
     told = _TOLD_ABOUT_THE_FORK.get(nodeid) or _TOLD_ABOUT_THE_FORK.get(nodeid.split("::")[0])
     if told is not None:
         told[0](request.module, monkeypatch)
+
+
+@pytest.fixture(autouse=True)
+def _project_connection_stores_end_with_the_test(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Undo the stores an app gave the fork: a later test would read another test's database."""
+    from omnigent._fork import project_connection_enforce
+
+    monkeypatch.setattr(project_connection_enforce, "_stores", project_connection_enforce._stores)
