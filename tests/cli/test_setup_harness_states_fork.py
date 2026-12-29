@@ -9,7 +9,12 @@ import yaml
 from rich.text import Text
 
 from omnigent.native import windows_harness_gate
-from omnigent.onboarding import copilot_auth, copilot_cli_login, fork_copilot_install
+from omnigent.onboarding import (
+    copilot_auth,
+    copilot_cli_login,
+    cursor_auth,
+    fork_copilot_install,
+)
 from tests.cli.test_configure_models import _capture_setup_overview, _overview_row_names
 from tests.onboarding.test_fork_harness_state import (
     PROGRAMS,
@@ -128,9 +133,62 @@ def test_windows_leaves_out_what_it_cannot_run(
 
     rows = _rows(monkeypatch)
 
-    for name in ("Pi", "OpenCode", "Qwen Code"):
+    for name in ("Pi", "OpenCode", "Qwen Code", "Kiro", "Devin"):
         assert (name in rows) is not windows
     assert set(ROWS) <= set(rows)
+    # Without a terminal these run, so they stay, with a command for the system or none.
+    for name, on_windows, elsewhere in (
+        ("Claude", "claude.ai/install.ps1 | iex", "claude.ai/install.sh | bash"),
+        ("Hermes", "install.ps1 | iex", "install.sh | bash"),
+        ("Cursor", "omnigent[cursor]", "cursor.com/install -fsS | bash"),
+        ("Antigravity", "omnigent[antigravity]", "omnigent[antigravity]"),
+        ("Goose", "no Windows install command. Install `goose` yourself.", "brew install"),
+        ("Kimi Code", "no Windows install command. Install `kimi` yourself.", "| bash"),
+    ):
+        assert (on_windows if windows else elsewhere) in rows[name][1], name
+    if windows:
+        hints = " ".join(hint for _status, hint in rows.values())
+        assert "bash" not in hints and "brew" not in hints
+
+
+@pytest.mark.parametrize(
+    ("installed", "key", "shown"),
+    [
+        (False, "crsr_key", "✗ Not installed"),
+        (True, "", "✗ Not configured"),
+        (True, "crsr_key", "✓ SDK ready"),
+    ],
+)
+def test_on_windows_the_row_of_cursor_is_about_its_sdk(
+    monkeypatch: pytest.MonkeyPatch, installed: bool, key: str, shown: str
+) -> None:
+    monkeypatch.setattr(windows_harness_gate, "IS_WINDOWS", True)
+    monkeypatch.setattr(cursor_auth, "cursor_sdk_installed", lambda: installed)
+    monkeypatch.setenv("CURSOR_API_KEY", key)
+
+    assert _rows(monkeypatch)["Cursor"][0] == shown
+
+
+@pytest.mark.parametrize(
+    ("page", "shown"),
+    [
+        ("_manage_goose_harness", "Install `goose` yourself."),
+        ("_manage_kimi_harness", "Install `kimi` yourself."),
+        ("_manage_cursor_native_harness", "The Cursor terminal is not available on Windows"),
+    ],
+)
+def test_on_windows_a_page_names_no_command_of_another_system(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], page: str, shown: str
+) -> None:
+    from omnigent import cli_config
+
+    monkeypatch.setattr(windows_harness_gate, "IS_WINDOWS", True)
+
+    getattr(cli_config, page)()
+
+    printed = " ".join(capsys.readouterr().out.split())
+    assert shown in printed
+    assert "bash" not in printed and "brew" not in printed
 
 
 def test_the_page_of_the_terminal_shows_the_full_sentence(

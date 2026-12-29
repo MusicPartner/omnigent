@@ -4626,6 +4626,12 @@ MARKER_ENTRIES = (
         f"{_CLI}test_bundle_reports_inaccessible_skill_paths", "posix_only", _DIRECTORY_MODE_BITS
     ),
     MarkerEntry(
+        f"{_CLI}test_manage_kimi_harness_not_installed_shows_hint_returns",
+        "posix_only",
+        "expects the bash installer, which Windows is not told to run "
+        "(tests/cli/test_setup_harness_states_fork.py)",
+    ),
+    MarkerEntry(
         "tests/host/test_mcp_inventory.py::"
         "test_unreadable_plugin_install_path_skips_only_that_plugin",
         "posix_only",
