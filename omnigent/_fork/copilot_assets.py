@@ -274,7 +274,8 @@ def _switch_off_sdk_servers(original: Callable[..., Any], module: Any) -> Any:
 
 
 def _terminal_contribution(request: LaunchRequest) -> LaunchContribution | None:
-    if request.harness != "copilot-native":
+    # Only a terminal starts in this stage.
+    if not _is_copilot(request.harness):
         return None
     return LaunchContribution(args=tuple(disable_server_args()))
 
