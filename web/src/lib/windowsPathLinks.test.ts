@@ -10,12 +10,9 @@ import {
   resolveChatFilePath,
 } from "@/hooks/useWorkspaceChangedFiles";
 import {
-  isAbsoluteHostLocation,
   isWindowsAbsolutePath,
-  isWindowsDriveRoot,
   normalizeWindowsPath,
   pathBasename,
-  relativeToWindowsRoot,
   resolveWindowsChatPath,
   uncBrowseSegment,
   windowsDriveSpelling,
@@ -100,16 +97,6 @@ describe("isWindowsAbsolutePath", () => {
   });
 });
 
-describe("isAbsoluteHostLocation", () => {
-  it("accepts POSIX, drive and UNC paths only", () => {
-    expect(isAbsoluteHostLocation("/usr/bin")).toBe(true);
-    expect(isAbsoluteHostLocation("C:/a")).toBe(true);
-    expect(isAbsoluteHostLocation("\\\\s\\h\\f")).toBe(true);
-    expect(isAbsoluteHostLocation("src/a.py")).toBe(false);
-    expect(isAbsoluteHostLocation("a:b")).toBe(false);
-  });
-});
-
 describe("normalizeWindowsPath", () => {
   it("uses forward slashes and keeps a UNC prefix as //", () => {
     expect(normalizeWindowsPath("C:\\repo\\a.py")).toBe("C:/repo/a.py");
@@ -122,24 +109,15 @@ describe("normalizeWindowsPath", () => {
   });
 });
 
-describe("relativeToWindowsRoot", () => {
-  it("strips the root, ignoring case and slash style", () => {
-    expect(relativeToWindowsRoot("C:\\Repo\\src\\a.py", "c:/repo/")).toBe("src/a.py");
-  });
-
-  it("returns an empty string for the root itself and null outside it", () => {
-    expect(relativeToWindowsRoot("C:/repo", "C:\\repo")).toBe("");
-    expect(relativeToWindowsRoot("C:/repo2/a.py", "C:\\repo")).toBeNull();
-    expect(relativeToWindowsRoot("D:/repo/a.py", "C:\\repo")).toBeNull();
-  });
-});
-
 describe("resolveWindowsChatPath", () => {
-  it("makes a path under the workspace root workspace-relative", () => {
-    expect(resolveWindowsChatPath("C:\\repo\\src\\app.py", "C:\\repo")).toEqual({
-      path: "src/app.py",
-      trusted: true,
-    });
+  it.each([
+    ["C:\\repo\\src\\app.py", "C:\\repo", "src/app.py"],
+    ["C:\\Repo\\src\\a.py", "c:/repo/", "src/a.py"],
+    ["D:\\src\\a.py", "D:\\", "src/a.py"],
+    ["\\\\server\\share\\a.txt", "\\\\server\\share", "a.txt"],
+    ["C:\\repo2\\a.py", "C:\\repo", "C:/repo2/a.py"],
+  ])("resolves %j in the workspace %j as %j", (text, root, path) => {
+    expect(resolveWindowsChatPath(text, root)).toEqual({ path, trusted: true });
   });
 
   it("keeps a path outside a Windows root host-absolute", () => {
@@ -157,24 +135,16 @@ describe("resolveWindowsChatPath", () => {
     expect(resolveWindowsChatPath("C:\\repo\\..\\x.py", "C:\\repo")).toBeNull();
     expect(resolveWindowsChatPath("C:\\a\\..\\x.py", "C:\\repo")).toBeNull();
     expect(resolveWindowsChatPath("C:\\a\\\\x.py", "C:\\repo")).toBeNull();
-  });
-});
-
-describe("isWindowsDriveRoot", () => {
-  it.each([
-    ["C:/", true],
-    ["c:/", true],
-    ["C:", false],
-    ["C:/repo", false],
-    ["/", false],
-  ])("reports %j as %j", (location, expected) => {
-    expect(isWindowsDriveRoot(location)).toBe(expected);
+    // A cited folder or a doubled separator under the root stays unlinked.
+    expect(resolveWindowsChatPath("C:\\repo\\src\\", "C:\\repo")).toBeNull();
+    expect(resolveWindowsChatPath("C:\\repo\\\\a.py", "C:\\repo")).toBeNull();
   });
 });
 
 describe("joinBrowseLocation with Windows locations", () => {
   it("joins under a drive root without doubling the slash", () => {
     expect(joinBrowseLocation("C:/", "repo")).toBe("C:/repo");
+    expect(joinBrowseLocation("C:\\", "repo")).toBe("C:\\repo");
     expect(joinBrowseLocation("C:/repo", "src")).toBe("C:/repo/src");
     expect(joinBrowseLocation("/", "etc")).toBe("/etc");
   });
@@ -227,6 +197,7 @@ describe("path gates", () => {
 
   it("browses drive and UNC paths from the host", () => {
     expect(browseLocationBase("C:/repo")).toBe("host");
+    expect(browseLocationBase("C:/")).toBe("host");
     expect(browseLocationBase("/etc")).toBe("host");
     expect(browseLocationBase("src")).toBeNull();
   });

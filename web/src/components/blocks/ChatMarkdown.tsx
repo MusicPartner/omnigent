@@ -60,7 +60,7 @@ import {
   withProjectSliceKey,
 } from "@/lib/projectUrl";
 import { absoluteWorkspacePath } from "@/lib/composerContext";
-import { isAbsoluteHostLocation } from "@/lib/windowsPathLinks";
+import { isAbsoluteHostPath } from "@/hooks/useHostWorktrees";
 import { followLinkWithPopupFallback } from "@/lib/openLinkInApp";
 import { requestSandboxWake } from "@/hooks/useSandboxAutoWake";
 import {
@@ -194,7 +194,7 @@ function useWorkspaceFileOpener(text: string, explicitLink = false): WorkspaceFi
 
   // Only relative paths can be in the changed-files list (it speaks
   // workspace-relative); an outside-workspace absolute is never a change.
-  const isChanged = !!linkPath && !isAbsoluteHostLocation(linkPath) && isChangedPath(linkPath);
+  const isChanged = !!linkPath && !isAbsoluteHostPath(linkPath) && isChangedPath(linkPath);
   const { exists, isDirectory, settled } = useWorkspaceFileExists(
     conversationId,
     openFile && linkPath && !isChanged ? linkPath : null,
@@ -212,7 +212,7 @@ function useWorkspaceFileOpener(text: string, explicitLink = false): WorkspaceFi
       isVideoFile(cited));
 
   // Only explicit links open folders; the Files tree navigates by host-absolute path.
-  if (openFolder && explicitLink && isDirectory && linkPath && isAbsoluteHostLocation(copyPath)) {
+  if (openFolder && explicitLink && isDirectory && linkPath && isAbsoluteHostPath(copyPath)) {
     return {
       open: () => openFolder(copyPath),
       unopenable: false,
@@ -228,7 +228,7 @@ function useWorkspaceFileOpener(text: string, explicitLink = false): WorkspaceFi
     // root is known — resolution returning null then means "not yet", not
     // "never"; it self-resolves once the environment metadata loads.
     const rootPending =
-      environmentRoot === null && (isAbsoluteHostLocation(cited) || cited.startsWith("~"));
+      environmentRoot === null && (isAbsoluteHostPath(cited) || cited.startsWith("~"));
     return {
       open: null,
       // Without a FileViewer nothing could ever open, so "unopenable" would

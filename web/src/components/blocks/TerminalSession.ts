@@ -24,7 +24,7 @@ import { parseHttpUrl } from "@/lib/openLinkInApp";
 import { fixedTerminalSurfaceColors, type TerminalSurfaceColors } from "@/lib/terminalPalette";
 import { splitWorkspaceFileCitation } from "@/components/ai-elements/streamdown-security";
 import { resolveChatFilePath } from "@/hooks/useWorkspaceChangedFiles";
-import { isAbsoluteHostLocation } from "@/lib/windowsPathLinks";
+import { isAbsoluteHostPath } from "@/hooks/useHostWorktrees";
 import { CodexTerminalPalette, codexTerminalTheme } from "./CodexTerminalPalette";
 import { type CopilotColorScheme, copilotColorScheme } from "./CopilotColorScheme";
 import { TerminalLinkProvider } from "./TerminalLinkProvider";
@@ -136,7 +136,7 @@ export function resolveTerminalWorkspaceFileLink(
   const citation = splitWorkspaceFileCitation(`${decodedPath}${url.hash}`);
   if (url.hash && !citation.hasPosition) return null;
   const path = resolveChatFilePath(citation.path, root, home)?.path ?? null;
-  if (path === null || isAbsoluteHostLocation(path)) return null;
+  if (path === null || isAbsoluteHostPath(path)) return null;
   return { path, line: citation.line, ...(citation.endLine ? { endLine: citation.endLine } : {}) };
 }
 

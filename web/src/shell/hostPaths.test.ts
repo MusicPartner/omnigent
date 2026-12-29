@@ -1,6 +1,10 @@
-import { describe, expect, it } from "vitest";
+// Windows paths in the folder picker, kept out of the upstream `WorkspacePicker.test.tsx`.
 
-import { isWindowsDriveRoot } from "./hostPaths";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { createElement } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import type * as HostWorktreesModule from "@/hooks/useHostWorktrees";
 import {
   isHostAbsolutePath,
   isNavigablePath,
@@ -9,7 +13,23 @@ import {
   normalizeTypedPath,
   parentOf,
   resolveWorkspacePath,
+  WorkspacePicker,
 } from "./WorkspacePicker";
+
+vi.mock("@/hooks/useHostFilesystem", () => ({
+  useHostFilesystem: () => ({
+    data: { entries: [], truncated: false },
+    isLoading: false,
+    isPlaceholderData: false,
+  }),
+  useCreateHostDirectory: () => ({ mutateAsync: vi.fn(), isPending: false }),
+}));
+vi.mock("@/hooks/useHostWorktrees", async (importOriginal) => ({
+  ...(await importOriginal<typeof HostWorktreesModule>()),
+  useHostWorktrees: () => ({ data: [], isFetching: false, isPlaceholderData: false, error: null }),
+}));
+
+afterEach(cleanup);
 
 describe("host path helpers", () => {
   it("preserves drive roots, separator style, and Windows case-insensitive matching", () => {
@@ -19,12 +39,14 @@ describe("host path helpers", () => {
     expect(listingFilter("c:\\users\\alice\\pro", "C:\\Users\\Alice")).toBe("pro");
   });
 
-  it("recognizes only bare Windows drive roots", () => {
-    expect(isWindowsDriveRoot("C:\\")).toBe(true);
-    expect(isWindowsDriveRoot("D:/")).toBe(true);
-    expect(isWindowsDriveRoot("C:")).toBe(true);
-    expect(isWindowsDriveRoot("C:\\Users")).toBe(false);
-    expect(isWindowsDriveRoot("/")).toBe(false);
+  it.each(["C:\\", "D:/"])("goes up from the drive root %j to the drive list", (root) => {
+    const onNavigate = vi.fn();
+    render(createElement(WorkspacePicker, { hostId: "host_1", initialPath: root, onNavigate }));
+
+    fireEvent.click(screen.getByTestId("workspace-picker-up"));
+
+    expect(onNavigate).toHaveBeenLastCalledWith("/");
+    expect(screen.getByTestId("workspace-picker-up")).toHaveProperty("disabled", true);
   });
 
   it("keeps POSIX backslashes as characters and comparisons case-sensitive", () => {

@@ -3,12 +3,11 @@ import { ImageIcon } from "lucide-react";
 import { ZoomableImage } from "@/components/ImageLightbox";
 import { ConversationScopeContext } from "@/components/chat/conversationScope";
 import { fetchFileContent, fileContentToBlob } from "@/hooks/useFileContent";
-import { pathInWorktree } from "@/hooks/useHostWorktrees";
+import { isAbsoluteHostPath, pathInWorktree } from "@/hooks/useHostWorktrees";
 import { useSessionWorktrees } from "@/hooks/useSessionWorktrees";
 import { resolveChatFilePath, useWorkspaceEnvironment } from "@/hooks/useWorkspaceChangedFiles";
 import { ApiError } from "@/lib/sessionsApi";
 import { cn } from "@/lib/utils";
-import { isAbsoluteHostLocation } from "@/lib/windowsPathLinks";
 import {
   useFileViewer,
   useFileViewerConversationId,
@@ -51,7 +50,7 @@ export function WorkspaceMarkdownImage({ path, alt }: { path: string; alt: strin
   // A path outside the workspace may sit in a nested worker's workspace (e.g. its sibling
   // worktree); the server serves it only from a family session's workspace.
   const previewPath = resolved?.path ?? null;
-  const previewScope = previewPath && isAbsoluteHostLocation(previewPath) ? "family" : "workspace";
+  const previewScope = previewPath && isAbsoluteHostPath(previewPath) ? "family" : "workspace";
   const openFile = useFileViewer();
   // The viewer opens paths in its own session, so another session's image stays inert.
   const openInViewer =

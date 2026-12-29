@@ -1,5 +1,7 @@
 /** Windows file paths in agent output as chat links, instead of testing `startsWith("/")`. */
 
+import { isWindowsHostPath, pathInWorktree } from "@/hooks/useHostWorktrees";
+
 // `C:\x` or `C:/x`, but not `C://host` (a one-letter URL scheme) or `a:b`.
 const DRIVE_PATH = /^[A-Za-z]:(?:\\|\/(?!\/))[^\\/]/;
 // `\\server\share\x`; the server and share names have no separator.
@@ -8,11 +10,6 @@ const UNC_PATH = /^\\\\[^\\/\s]+\\[^\\/]/;
 /** True for a Windows drive path (either slash style) or a backslash UNC path. */
 export function isWindowsAbsolutePath(text: string): boolean {
   return DRIVE_PATH.test(text) || UNC_PATH.test(text);
-}
-
-/** True for a POSIX absolute path or a Windows drive/UNC path. */
-export function isAbsoluteHostLocation(text: string): boolean {
-  return text.startsWith("/") || isWindowsAbsolutePath(text);
 }
 
 /** Forward slashes, with a UNC prefix as `//`. Non-Windows-absolute paths come back unchanged. */
@@ -26,33 +23,20 @@ export function uncBrowseSegment(location: string): string | null {
   return `%5C%5C${location.slice(2).split("/").map(encodeURIComponent).join("/")}`;
 }
 
-/** `path` relative to `root` when under it (case-insensitive), `""` for the root, else null. */
-export function relativeToWindowsRoot(path: string, root: string): string | null {
-  const p = normalizeWindowsPath(path);
-  const r = normalizeWindowsPath(root).replace(/\/+$/, "");
-  if (p.toLowerCase() === r.toLowerCase()) return "";
-  const prefix = `${r}/`.toLowerCase();
-  return p.toLowerCase().startsWith(prefix) ? p.slice(prefix.length) : null;
-}
-
 /** Resolves a cited Windows path against workspace `root`; null if unknown or `.`/`..` appear. */
 export function resolveWindowsChatPath(
   text: string,
   root: string | null,
 ): { path: string; trusted: true } | null {
   // On a POSIX workspace `C:\a.ts` is just a file name, so only a Windows root reads drives.
-  if (!root || !isWindowsAbsolutePath(root)) return null;
+  if (!root || !isWindowsHostPath(root)) return null;
   const path = normalizeWindowsPath(text);
-  const rel = relativeToWindowsRoot(path, root);
+  // Checked on the whole path: `pathInWorktree` would drop the empty segments of `src\`.
+  const segments = path.replace(/^(?:[A-Za-z]:\/|\/\/)/, "").split("/");
+  if (segments.some((seg) => seg === "" || seg === "." || seg === "..")) return null;
+  const rel = pathInWorktree(root, path);
   if (rel === "") return null;
-  const tail = rel ?? path.replace(/^(?:[A-Za-z]:\/|\/\/)/, "");
-  if (tail.split("/").some((seg) => seg === "" || seg === "." || seg === "..")) return null;
   return { path: rel ?? path, trusted: true };
-}
-
-/** True for a drive root listing (`C:/`), whose children join without another slash. */
-export function isWindowsDriveRoot(location: string): boolean {
-  return /^[A-Za-z]:\/$/.test(location);
 }
 
 /** The directory listing that holds `path`, keeping a drive root as `C:/`. */
