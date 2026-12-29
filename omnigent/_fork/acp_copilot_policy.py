@@ -7,6 +7,9 @@ The logic lives in :mod:`omnigent.inner.acp_copilot_policy_hook`.
 
 from __future__ import annotations
 
+import functools
+import json
+from contextvars import ContextVar
 from typing import Any
 
 from omnigent._fork.central_settings import registry
@@ -19,8 +22,11 @@ from omnigent.runtime.launch_contributions import (
     LaunchStage,
     register_launch_contributor,
 )
+from omnigent.runtime.tool_events import APPROVAL_MARK
 
 _EXECUTOR = "omnigent.inner.acp_executor"
+# The mark that came with the call this request asks the policies about.
+_approval_mark: ContextVar[str | None] = ContextVar("approval_mark", default=None)
 
 
 def _close(original: Any, module: Any) -> Any:
@@ -119,6 +125,65 @@ register(
         _send_text,
         "3d448b427d86cc64",
         "refuse ACP launches to hosts that cannot apply the server's acp_policy.all_tools",
+    )
+)
+
+
+def _take_mark(original: Any, module: Any) -> Any:
+    @functools.wraps(original)
+    def build(phase: Any, data: Any, event: Any, **options: Any) -> Any:
+        # Out of the data: neither a policy nor the card is to show it.
+        mark = data.pop(APPROVAL_MARK, None) if isinstance(data, dict) else None
+        _approval_mark.set(mark if isinstance(mark, str) else None)
+        return original(phase, data, event, **options)
+
+    return build
+
+
+def _tell_of_approval(original: Any, module: Any) -> Any:
+    """Tell a person's approval from a plain ALLOW, after which Copilot may still ask."""
+    from omnigent._wrapper_labels import COPILOT_NATIVE_WRAPPER_VALUE, WRAPPER_LABEL_KEY
+
+    @functools.wraps(original)
+    def respond(phase: Any, result: Any, engine: Any, *, approved: bool, **options: Any) -> Any:
+        response = original(phase, result, engine, approved=approved, **options)
+        body = json.loads(bytes(response.body))
+        if not approved or body.get("result") != "POLICY_ACTION_ALLOW":
+            return response
+        told: dict[str, Any] = {}
+        mark = _approval_mark.get()
+        if engine.labels.get(WRAPPER_LABEL_KEY) == COPILOT_NATIVE_WRAPPER_VALUE:
+            told["approved"] = True
+            if result.data is not None:
+                told["data"] = result.data
+        # The person said yes to the arguments the policy changed, not to those that would run.
+        if mark is not None and result.data is None:
+            told["data"] = {APPROVAL_MARK: mark}
+        if not told:
+            return response
+        content = json.dumps({**body, **told})
+        return type(response)(content=content, media_type=response.media_type)
+
+    return respond
+
+
+register(
+    Patch(
+        "omnigent.server.routes._sessions.helpers",
+        "_build_evaluation_context",
+        _take_mark,
+        "c3c891764e3e92ed",
+        "keep the mark by which a harness learns of an accepted card from policies and cards",
+        layer=1,
+    )
+)
+register(
+    Patch(
+        "omnigent.server.routes.sessions.routes_hooks",
+        "_native_ask_verdict_response",
+        _tell_of_approval,
+        "a2d6a07018beaa9c",
+        "a call a person approved on a policy card is not asked again by Copilot",
     )
 )
 registry.register(

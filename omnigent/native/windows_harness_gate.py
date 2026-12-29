@@ -12,7 +12,7 @@ from collections.abc import Callable
 from typing import Any, LiteralString, cast
 
 from omnigent._platform import IS_WINDOWS
-from omnigent.errors import ErrorCode, HarnessConfigurationError
+from omnigent.errors import ErrorCode, HarnessConfigurationError, OmnigentError
 
 # Harnesses whose terminal does not start on Windows. Most paste with an untargeted
 # ``load-buffer``, and a psmux buffer belongs to a session; the others are not supported
@@ -124,6 +124,44 @@ def wrap_missing_harness_cli(original: Callable[..., Any], module: Any) -> Calla
         return dataclasses.replace(spec, package=None, install_hint=f"no install helps. {reason}")
 
     return missing_harness_cli
+
+
+def wrap_create_check(original: Callable[..., Any]) -> Callable[..., Any]:
+    """Add the reason to a refused create: its host says "not ready", not that it runs Windows."""
+
+    @functools.wraps(original)
+    async def validate_create_harness_readiness(*, harness: str | None, **kwargs: Any) -> None:
+        try:
+            await original(harness=harness, **kwargs)
+        except OmnigentError as exc:
+            reason = harness_unavailable_reason(harness or "", windows=True)
+            if reason is None or exc.code != ErrorCode.HARNESS_NOT_CONFIGURED:
+                raise
+            text = f"{exc.message} If that host runs Windows, no install helps: {reason}"
+            raise OmnigentError(text, code=exc.code) from exc
+
+    return validate_create_harness_readiness
+
+
+def wrap_setup_step(original: Callable[..., Any], harness: str) -> Callable[..., Any]:
+    """In ``omni setup``, give the reason instead of offering an install that is refused.
+
+    A program that is there stays manageable: a person's own ACP agent can use its sign-in.
+    """
+
+    @functools.wraps(original)
+    def step(*family: str) -> None:
+        from omnigent.onboarding.harness_install import harness_cli_installed
+        from omnigent.onboarding.interactive import console
+
+        key = family[0] if family else harness
+        reason = harness_unavailable_reason(key)
+        if reason is None or harness_cli_installed(key):
+            original(*family)
+        else:
+            console.print(f"  {reason}")
+
+    return step
 
 
 def wrap_normalize_extra_args(

@@ -1,8 +1,8 @@
 // Query hooks for project connections and managed connections.
 
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { withoutConnections } from "@/components/connections/useProjectSettingsConnections";
 import { useServerInfo } from "@/lib/CapabilitiesContext";
+import { withoutConnections } from "@/lib/connectionsForm";
 import {
   readProjectLaunchDefaults,
   writeProjectLaunchDefaults,

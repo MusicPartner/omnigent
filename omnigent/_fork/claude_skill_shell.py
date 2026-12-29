@@ -257,6 +257,7 @@ def _prepare(
 ) -> Callable[..., Awaitable[None]]:
     @functools.wraps(original)
     async def prepare(instance: TerminalInstance, *, bridge_dir: Path, **options: object) -> None:
+        from omnigent._fork.claude_hook_facts import ask_the_launcher
         from omnigent.host.harness_startup import env_wrapper_launch
 
         # With a configured provider, ``omnigent claude`` starts ``env -u NAME claude``.
@@ -265,6 +266,9 @@ def _prepare(
         # Before the caller's own settings are merged in, so both keep their hooks.
         await module._run_claude_settings_step(
             functools.partial(cover_skill_commands, bridge_dir, command)
+        )
+        await module._run_claude_settings_step(
+            functools.partial(ask_the_launcher, bridge_dir, instance)
         )
         await original(instance, bridge_dir=bridge_dir, **options)
 

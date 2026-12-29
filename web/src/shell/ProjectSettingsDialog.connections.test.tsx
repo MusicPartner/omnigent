@@ -324,6 +324,27 @@ describe("ProjectSettingsDialog connections", () => {
     );
   });
 
+  it("asks about a connection picked while the dialog's Save runs", async () => {
+    claudeTeam();
+    let finish = () => {};
+    vi.mocked(updateProjectConfig).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ id: "p_1", name: "Work", config: {} });
+        }),
+    );
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const onOpenChange = renderDialog();
+    await screen.findByDisplayValue("old");
+    saveDialog();
+    await waitFor(() => expect(updateProjectConfig).toHaveBeenCalled());
+    await pickClaudeConnection();
+    finish();
+    await waitFor(() => expect(confirm).toHaveBeenCalled());
+    expect(onOpenChange).not.toHaveBeenCalled();
+    confirm.mockRestore();
+  });
+
   const lastStart = { hostId: "host_1", workspace: "/work/repo" };
 
   it.each([

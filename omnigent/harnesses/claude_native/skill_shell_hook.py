@@ -23,13 +23,17 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog=f"python -m {__name__}")
     parser.add_argument("--bridge-dir", required=True)
     parser.add_argument("--temp-root", required=True)
+    parser.add_argument("--ask-launcher")
     args = parser.parse_args(argv)
     # The bridge trusts only folders under the runner's temp root; Claude's may differ.
     tempfile.tempdir = args.temp_root
 
     from omnigent.harnesses.claude_native import hook
+    from omnigent.harnesses.claude_native.hook_facts import believe
     from omnigent.native import native_policy_hook
 
+    if args.ask_launcher:
+        believe(args.ask_launcher)
     payload = {**json.load(sys.stdin), "hook_event_name": "PreToolUse"}
     sys.stdin = io.StringIO(json.dumps(payload))
     os.environ[native_policy_hook.POLICY_UNAVAILABLE_ACTION_ENV] = "deny"

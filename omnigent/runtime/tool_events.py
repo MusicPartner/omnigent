@@ -61,6 +61,8 @@ _ACTIONS: dict[str, PolicyAction] = {
 }
 _MAX_REMEMBERED_CALLS = 2048
 _PORT_ATTR = "_tool_event_port"
+# In a call's data: the server sends the value back once a person accepted the policy's card.
+APPROVAL_MARK = "_approval_mark"
 
 
 @dataclass(frozen=True)
@@ -76,6 +78,7 @@ class ToolCallEvent:
     permission_mode: str = ""
     managed_approval: bool = False  # managed settings require a person's approval
     needs_reviewer: bool = False  # the mode promises that a person decides
+    one_card: bool = False  # an accepted policy card also answers the agent's own question
 
 
 @dataclass(frozen=True)
@@ -284,6 +287,29 @@ _Reviewer = Callable[[str, dict[str, object]], Awaitable[tuple[bool, str | None]
 _QuestionBridge = Callable[[dict[str, object]], Awaitable[Mapping[str, object] | str]]
 
 
+class PolicyCard:
+    """An evaluator for one call that knows whether a person accepted a policy's card for it.
+
+    The verdict alone does not say: a policy that allows by itself gives the same one.
+    """
+
+    def __init__(self, evaluate: _Evaluator) -> None:
+        self._evaluate = evaluate
+        self.accepted = False
+
+    async def __call__(self, phase: str, data: dict[str, object]) -> object:
+        # New each time, so that no text of a policy can pass for it.
+        mark = secrets.token_hex(16)
+        verdict = await self._evaluate(phase, {**data, APPROVAL_MARK: mark})
+        answer = getattr(verdict, "data", None)
+        self.accepted = (
+            getattr(verdict, "action", None) == "POLICY_ACTION_ALLOW"
+            and isinstance(answer, Mapping)
+            and answer.get(APPROVAL_MARK) == mark
+        )
+        return verdict
+
+
 def _decision(
     vocabulary: ToolVocabulary, action: str, reason: str, data: object = None
 ) -> ToolDecision:
@@ -359,9 +385,11 @@ class BridgePort:
         """*event* as policies and the approval card see it."""
         return apply_dialects(event, _vocabulary(event.harness).policy_call(event))
 
-    async def pre_tool(self, event: ToolCallEvent) -> ToolDecision:
+    async def pre_tool(
+        self, event: ToolCallEvent, evaluate: _Evaluator | None = None
+    ) -> ToolDecision:
         return await evaluate_tool_call(
-            self._evaluate,
+            evaluate or self._evaluate,
             self.evaluated,
             event.call_id,
             self.policy_call(event),
@@ -379,15 +407,19 @@ class BridgePort:
         """
         vocabulary = _vocabulary(event.harness)
         call = self.policy_call(event)
+        evaluate = self._evaluate
+        card = PolicyCard(evaluate) if evaluate and event.one_card else None
         if vocabulary.permission_error_raises:
             policy = await _evaluate_once(
-                self._evaluate, self.evaluated, event.call_id, call, event.cwd, vocabulary
+                card or evaluate, self.evaluated, event.call_id, call, event.cwd, vocabulary
             )
         else:
-            policy = await self.pre_tool(event)
+            policy = await self.pre_tool(event, card)
         if policy.action == "deny":
             refusal = _refusal(f"Denied by Omnigent policy: {policy.reason}")
             return replace(refusal, policy_refusal=policy)
+        if card and card.accepted:
+            return PermissionDecision("approve_once")
         bypass = event.permission_mode == "bypassPermissions" and not event.managed_approval
         if bypass and policy.action == "allow":
             logger.info(

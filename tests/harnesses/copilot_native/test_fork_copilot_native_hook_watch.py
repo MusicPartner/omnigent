@@ -270,6 +270,36 @@ async def test_a_folder_a_person_moved_copilot_to_is_watched_in_every_recording(
     assert terminal.ended == 1
 
 
+async def test_after_new_the_newest_recording_with_the_lock_counts(
+    tmp_path: Path, bridge_dir: Path, terminal: _Terminal
+) -> None:
+    """/new keeps the recording before it open, so both hold a lock of the same name."""
+    first, second = _recording(tmp_path, "first"), _recording(tmp_path, "second")
+    for recording, folder in ((first, "repo"), (second, "other")):
+        text = f"id: x\ncwd: {json.dumps(str(tmp_path / folder))}\n"
+        (recording / "workspace.yaml").write_text(text, encoding="utf-8")
+    watch = hook_watch._watches[bridge_dir]
+
+    def looks_at(*, newest: Path) -> Path:
+        for age, recording in enumerate((newest, second if newest == first else first)):
+            os.utime(recording, (2_000_000_000 - age, 2_000_000_000 - age))
+        assert hook_watch._look(watch, first) is None
+        return watch.locks["inuse.42.lock"].parent
+
+    (first / "inuse.42.lock").touch()
+    assert looks_at(newest=first) == first
+    # The recording of another process that is newer changes nothing.
+    (second / "inuse.7.lock").touch()
+    assert looks_at(newest=second) == first
+    (second / "inuse.42.lock").touch()
+    assert looks_at(newest=second) == second
+    # /resume goes back to the first one.
+    assert looks_at(newest=first) == first
+    # Its new folder is watched from then on, whichever of them is written.
+    file = _write(tmp_path / "other", _OFF)
+    assert hook_watch._look(watch, first) == file.resolve()
+
+
 async def test_the_watch_goes_on_after_an_error(
     tmp_path: Path, bridge_dir: Path, terminal: _Terminal
 ) -> None:

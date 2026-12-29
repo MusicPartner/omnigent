@@ -177,6 +177,43 @@ register(
     )
 )
 
+
+def _create_check(original: Any, module: Any) -> Any:  # noqa: ARG001
+    from omnigent.native import windows_harness_gate
+
+    return windows_harness_gate.wrap_create_check(original)
+
+
+# Above acp_readiness (0), which gives the check the session's own ACP agent.
+register(
+    Patch(
+        "omnigent.server.routes._session_harness_readiness",
+        "validate_create_harness_readiness",
+        _create_check,
+        "51f6393fb4598a2b",
+        "add why Windows cannot run a harness to the create that its host refuses",
+        layer=1,
+    )
+)
+
+
+def _setup_step(harness: str) -> Any:
+    def factory(original: Any, module: Any) -> Any:  # noqa: ARG001
+        from omnigent.native import windows_harness_gate
+
+        return windows_harness_gate.wrap_setup_step(original, harness)
+
+    return factory
+
+
+for _attr, _harness, _fingerprint in (
+    ("_manage_opencode_harness", "opencode", "c7243738d41e9bb4"),
+    ("_manage_qwen_harness", "qwen", "81da44285f47b478"),
+    ("_manage_harness_providers", "pi", "73949834e5c6e10b"),
+):
+    _why = "say why Windows cannot run a harness instead of offering its install"
+    register(Patch("omnigent.cli_config", _attr, _setup_step(_harness), _fingerprint, _why))
+
 # Without a terminal, the worker's start is the one step every launch passes.
 register_launch_contributor(
     LaunchContributor(

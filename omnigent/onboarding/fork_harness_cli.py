@@ -71,7 +71,10 @@ def wrap_try_install_harness_cli(original: Callable[..., Any], module: Any):
         from omnigent.native.windows_harness_gate import harness_unavailable_reason
 
         if refusal := harness_unavailable_reason(key):
-            return module.HarnessInstallResult(False, refusal)
+            spec = module.harness_install_spec(key)
+            # A person's own ACP agent can run the program, so npm still updates it.
+            if not (update and spec and spec.package and not spec.install_command):
+                return module.HarnessInstallResult(False, refusal)
         if update:
             _installer_run.outcome = (0, "")
             result = original(key)

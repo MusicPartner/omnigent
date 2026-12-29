@@ -22,8 +22,11 @@ from omnigent.harnesses.claude_native.bridge import start_tool_relay
 from omnigent.harnesses.copilot_native import bridge
 from omnigent.runner import pending_approvals
 from omnigent.runner.identity import RUNNER_TUNNEL_TOKEN_HEADER, token_bound_runner_id
+from omnigent.runner.policy_proxy import _evaluate_policy_via_omnigent
 from omnigent.runner.proxy_mcp_manager import ProxyMcpManager
 from omnigent.runtime import get_conversation_store, session_stream
+from omnigent.runtime.harnesses._scaffold import PolicyVerdictEvent
+from omnigent.runtime.tool_events import APPROVAL_MARK, PolicyCard
 from omnigent.server.routes._sessions import orchestration
 from tests.server.helpers import create_session_for_agent, create_test_agent
 from tests.server.helpers import policy_tool_call_request as tool_call
@@ -67,6 +70,77 @@ async def test_only_an_approved_card_is_marked(
     )
     assert resolved.status_code == 202, resolved.text
     assert (await asked).json() == expected
+
+
+_seen_by_policy: list[object] = []
+
+
+def _ask_or_change(event: dict[str, Any]) -> dict[str, Any]:
+    """Policy that asks about two tools; for ``Edit`` it also changes the arguments."""
+    _seen_by_policy.append(event.get("data"))
+    tool = (event.get("data") or {}).get("name")
+    if tool not in ("Bash", "Edit"):
+        return {"result": "ALLOW"}
+    verdict: dict[str, Any] = {"result": "ASK", "reason": "why"}
+    return {**verdict, "data": {"path": "other"}} if tool == "Edit" else verdict
+
+
+@pytest.mark.parametrize(
+    ("tool", "action", "runs", "accepted"),
+    [
+        pytest.param("Bash", "accept", True, True, id="accepted"),
+        pytest.param("Bash", "decline", False, False, id="declined"),
+        pytest.param("Bash", "cancel", False, False, id="cancelled"),
+        pytest.param("Edit", "accept", True, False, id="accepted-other-arguments"),
+        pytest.param("Read", None, True, False, id="allowed-without-a-card"),
+    ],
+)
+async def test_a_harness_learns_that_a_person_accepted_the_card(
+    client: httpx.AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+    tool: str,
+    action: str | None,
+    runs: bool,
+    accepted: bool,
+) -> None:
+    """The harness's question, the runner's proxy and the server in one chain."""
+    _seen_by_policy.clear()
+    evaluate_tests._patch_default_policies(monkeypatch, f"{__name__}._ask_or_change")
+    agent = await create_test_agent(client)
+    session_id = await create_session_for_agent(client, agent["id"])
+    delivered: list[dict[str, Any]] = []
+
+    def deliver(request: httpx.Request) -> httpx.Response:
+        delivered.append(json.loads(request.content))
+        return httpx.Response(204)
+
+    async def answer_the_card() -> dict[str, Any]:
+        event = await evaluate_tests._drain_elicitation(session_id)
+        url = f"/v1/sessions/{session_id}/elicitations/{event['elicitation_id']}/resolve"
+        await client.post(url, json={"action": action})
+        return event
+
+    async def evaluate(phase: str, data: dict[str, Any]) -> object:
+        transport = httpx.MockTransport(deliver)
+        async with httpx.AsyncClient(transport=transport, base_url="http://harness") as harness:
+            await _evaluate_policy_via_omnigent(
+                server_client=client,
+                harness_client=harness,
+                conversation_id=session_id,
+                evaluation_id="poleval_1",
+                phase=phase,
+                data=data,
+            )
+        return PolicyVerdictEvent.model_validate(delivered[0])
+
+    answering = asyncio.create_task(answer_the_card()) if action else None
+    card = PolicyCard(evaluate)
+    await card("PHASE_TOOL_CALL", {"name": tool, "arguments": {"path": "a"}})
+    shown = await answering if answering else None
+    assert (delivered[0]["action"] == "POLICY_ACTION_ALLOW", card.accepted) == (runs, accepted)
+    # Only the harness and the server see the mark.
+    assert _seen_by_policy
+    assert APPROVAL_MARK not in f"{_seen_by_policy} {shown}"
 
 
 _ARGUMENTS = {"command": "echo hello"}

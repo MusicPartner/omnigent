@@ -61,7 +61,9 @@ async def test_a_patch_sent_as_text_reaches_the_policy_and_the_card(
         decision = await AssistedGate(acp).decide(call)
 
     allowed = file == "notes.txt"
-    assert decision["permissionDecision"] == ("allow" if allowed else "deny")
+    # The gate only notes a yes: Copilot's own rules still come after it.
+    accepted = "allow" if harness == "sdk" else None
+    assert (decision or {}).get("permissionDecision") == (accepted if allowed else "deny")
     assert carded == ([("apply_patch", {"input": patch})] if allowed else [])
 
 
