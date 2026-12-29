@@ -14,6 +14,7 @@ from omnigent.onboarding import (
     copilot_cli_login,
     cursor_auth,
     fork_copilot_install,
+    harness_install,
 )
 from tests.cli.test_configure_models import _capture_setup_overview, _overview_row_names
 from tests.onboarding.test_fork_harness_state import (
@@ -130,6 +131,9 @@ def test_windows_leaves_out_what_it_cannot_run(
     monkeypatch: pytest.MonkeyPatch, windows: bool
 ) -> None:
     monkeypatch.setattr(windows_harness_gate, "IS_WINDOWS", windows)
+    # The rows name an install command only for a program this computer does not have.
+    monkeypatch.setattr("omnigent.onboarding.hermes_auth.hermes_cli_installed", lambda: False)
+    monkeypatch.setattr(harness_install, "harness_cli_installed", lambda *_a, **_kw: False)
 
     rows = _rows(monkeypatch)
 
@@ -192,8 +196,6 @@ def test_on_windows_a_page_names_no_command_of_another_system(
 
 
 def test_on_windows_an_installed_cursor_stays_manageable(monkeypatch: pytest.MonkeyPatch) -> None:
-    from omnigent.onboarding import harness_install
-
     monkeypatch.setattr(windows_harness_gate, "IS_WINDOWS", True)
     monkeypatch.setattr(harness_install, "harness_cli_installed", lambda key: key == "cursor")
     managed: list[str] = []
