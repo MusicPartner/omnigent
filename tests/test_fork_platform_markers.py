@@ -64,7 +64,12 @@ def test_every_entry_resolves_to_a_real_test(entry: registry.MarkerEntry) -> Non
 
 def test_every_parametrized_entry_is_a_collected_case() -> None:
     """A renamed or removed case id would leave its entry marking nothing."""
-    cases = [e.target for e in registry.MARKER_ENTRIES if "[" in e.target.partition("::")[2]]
+    # Browser tests are collected only where a browser runs; a stale entry there fails in CI.
+    cases = [
+        e.target
+        for e in registry.MARKER_ENTRIES
+        if "[" in e.target.partition("::")[2] and not e.target.startswith("tests/e2e_ui/")
+    ]
     files = sorted({target.partition("::")[0] for target in cases})
     collected = subprocess.run(
         [sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", *files],

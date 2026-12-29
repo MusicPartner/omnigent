@@ -1612,6 +1612,14 @@ MARKER_ENTRIES: tuple[MarkerEntry, ...] = (
         "which upstream renders only with pinned roles (#19019) and the Team row spinner "
         "(#19098); v0.27.0 shows a text badge there",
     ),
+    MarkerEntry(
+        "tests/e2e_ui/approvals/test_native_claude_question.py::"
+        "test_native_question_reaches_chat_and_returns_to_claude[chromium-terminal-timeout]",
+        "skip",
+        "deliberate on every OS: it fakes the timeout with another server address in the bridge "
+        "folder, which the fork's hooks do not believe "
+        "(covered by tests/server/integration/test_fork_claude_question_wait.py)",
+    ),
 )
 
 
