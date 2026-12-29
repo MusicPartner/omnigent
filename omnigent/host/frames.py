@@ -1632,6 +1632,7 @@ class HostPluginsFrame:
     """Server → host: list installed Claude plugins."""
 
     request_id: str
+    families: Sequence[str] | None = None
 
 
 @dataclass

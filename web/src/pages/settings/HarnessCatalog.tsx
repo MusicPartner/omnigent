@@ -1,5 +1,5 @@
 import { FamilyList, PassedMcpServers } from "./ForkHarnessDetails";
-import { shownKinds } from "@/hooks/forkHarnessInventory";
+import { listsPlugins, shownKinds } from "@/hooks/forkHarnessInventory";
 import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useSetMcpServerEnabled } from "@/hooks/useSetMcpServerEnabled";
@@ -166,7 +166,7 @@ export function HarnessCatalog({
   const [contentSupported, setContentSupported] = useState(DETAILED_HARNESSES.has(family));
   const families = useMemo(() => [family], [family]);
   const inventory = useHarnessInventory(host, {
-    includePluginMetadata: family === "claude",
+    includePluginMetadata: listsPlugins(family),
     families,
   });
   const back = () => setOpen(null);
@@ -211,7 +211,7 @@ export function HarnessCatalog({
   };
   const loading = inventory.status === "loading";
   const failed = (kind: CatalogKind) =>
-    kind === "plugins" && family !== "claude"
+    kind === "plugins" && !listsPlugins(family)
       ? unavailable.includes("skills") && unavailable.includes("mcps")
       : unavailable.includes(kind);
 
@@ -257,8 +257,8 @@ export function HarnessCatalog({
           Couldn't load {noun} from {host.name}.
         </Notice>
       );
-    if (count === 0 && family === "copilot" && kind === "plugins")
-      return <Notice>Omnigent doesn't list Copilot's plugins.</Notice>;
+    if (count === 0 && family === "copilot" && kind === "plugins" && inventory.pluginsUnsupported)
+      return <Notice>Please update host {host.name} to list plugins.</Notice>;
     if (count === 0)
       return (
         // Under the family's heading too, so it says whose list is empty.
@@ -285,7 +285,7 @@ export function HarnessCatalog({
           className="w-full justify-start border-b border-border px-0"
           {...settingsControlProps(HARNESS_DETAIL_ENTRIES.entry(entries.harness), "tab")}
         >
-          {shownKinds(KINDS, family, own.plugins.length).map((k) => (
+          {shownKinds(KINDS, family, own.plugins.length, inventory.pluginsUnsupported).map((k) => (
             <TabsTrigger
               key={k.id}
               value={k.id}
@@ -531,7 +531,7 @@ function PluginPage({
             harness={harness}
             servers={mcps}
             unavailableReason={
-              plugin.enabled === false
+              plugin.enabled === false && plugin.harness === "claude"
                 ? "This plugin is disabled. Enable it in Claude Code to inspect MCP tools."
                 : plugin.marketplace !== undefined && !plugin.mcp_entries
                   ? `Update ${host.name} to inspect installed plugin MCP tools.`

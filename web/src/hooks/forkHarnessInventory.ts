@@ -20,13 +20,23 @@ export function harnessInventoryFamily(harness: string): InventoryHarness | unde
   return families.find((family) => INVENTORY_PAGE_HARNESS_IDS[family].includes(id));
 }
 
-/** No plugin list is asked of Copilot: its page has a Plugins tab only when its rows name one. */
+/** The families whose installed plugins a host lists; the others' are read off their rows. */
+export function listsPlugins(family: InventoryHarness): boolean {
+  return family === "claude" || family === "copilot";
+}
+
+/**
+ * A host from before Copilot's plugin list gives the Copilot page a Plugins tab only when its
+ * rows name a plugin.
+ */
 export function shownKinds<Kind extends { id: string }>(
   kinds: readonly Kind[],
   family: InventoryHarness,
   pluginCount: number,
+  pluginsUnsupported = false,
 ): readonly Kind[] {
-  return kinds.filter((kind) => kind.id !== "plugins" || family !== "copilot" || pluginCount > 0);
+  const hidden = family === "copilot" && pluginsUnsupported && pluginCount === 0;
+  return hidden ? kinds.filter((kind) => kind.id !== "plugins") : kinds;
 }
 
 /** The first readiness among a family's ids that says the harness is installed. */
@@ -40,11 +50,14 @@ export function familyReadiness(
 }
 
 /**
- * The query that asks a host for some families' MCP servers. A host lists none for Copilot
- * unless it is named, so an older server never receives Copilot rows it cannot validate.
- * `mcpKey` keeps a Copilot read apart from the shared one in the query cache.
+ * The query that asks a host for some families' MCP servers and plugins. A host lists none for
+ * Copilot unless it is named, so an older server never receives Copilot rows it cannot validate.
+ * `key` keeps a Copilot read apart from the shared one in the query cache, and `plugins` is the
+ * family whose rows the plugin list then holds.
  */
 export function inventoryQueries(families: readonly InventoryHarness[]) {
-  const mcps = families.includes("copilot") ? "?families=copilot" : "";
-  return { mcps, mcpKey: mcps ? [mcps] : [] };
+  const copilot = families.includes("copilot");
+  const search = copilot ? "?families=copilot" : "";
+  const plugins: InventoryHarness = copilot ? "copilot" : "claude";
+  return { search, key: search ? [search] : [], plugins };
 }

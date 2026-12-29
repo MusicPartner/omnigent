@@ -94,6 +94,8 @@ export interface HarnessInventory {
   unavailable: InventoryAssetKind[];
   /** The host needs an update before it can report MCP inventory. */
   mcpUnsupported: boolean;
+  /** The host has no plugin list for this family; `context` holds what its rows name. */
+  pluginsUnsupported?: boolean;
   /** No MCP servers, skills, or plugins (credentials alone don't count). */
   isEmpty: boolean;
 }
@@ -140,8 +142,13 @@ async function fetchMcpServers(
 
 type PluginWire = Omit<InventoryPlugin, "id"> & { id?: string | null; marketplace: string };
 
-async function fetchPlugins(hostId: string, signal: AbortSignal): Promise<PluginWire[]> {
-  const response = await authenticatedFetch(`/v1/hosts/${encodeURIComponent(hostId)}/plugins`, {
+async function fetchPlugins(
+  hostId: string,
+  signal: AbortSignal,
+  query: string,
+): Promise<PluginWire[]> {
+  const path = `/v1/hosts/${encodeURIComponent(hostId)}/plugins${query}`;
+  const response = await authenticatedFetch(path, {
     signal,
   });
   if (!response.ok)
@@ -320,18 +327,20 @@ export function useHarnessInventory(
   });
   const query = inventoryQueries(families);
   const mcpQuery = useQuery({
-    queryKey: [...hostMcpServersQueryKey(host?.host_id), ...query.mcpKey],
-    queryFn: online ? ({ signal }) => fetchMcpServers(host.host_id, signal, query.mcps) : skipToken,
+    queryKey: [...hostMcpServersQueryKey(host?.host_id), ...query.key],
+    queryFn: online
+      ? ({ signal }) => fetchMcpServers(host.host_id, signal, query.search)
+      : skipToken,
     staleTime: 30_000,
     retry,
     retryDelay: CONNECTING_RETRY_MS,
   });
 
   const pluginsQuery = useQuery({
-    queryKey: ["host-plugins", host?.host_id],
+    queryKey: ["host-plugins", host?.host_id, ...query.key],
     queryFn:
       online && includePluginMetadata
-        ? ({ signal }) => fetchPlugins(host.host_id, signal)
+        ? ({ signal }) => fetchPlugins(host.host_id, signal, query.search)
         : skipToken,
     staleTime: 30_000,
     retry,
@@ -357,19 +366,20 @@ export function useHarnessInventory(
       (harnesses as readonly string[]).includes(server.harness),
     );
     const assembled = buildInventoryContext(host, harnesses, skillsByHarness, servers);
-    // The metadata endpoint covers Claude; other families keep their existing inventory.
+    // The metadata endpoint covers one family; the others keep their existing inventory.
+    const listed = query.plugins;
     if (!legacyPlugins) {
-      assembled.plugins = assembled.plugins.filter((plugin) => plugin.harness !== "claude");
+      assembled.plugins = assembled.plugins.filter((plugin) => plugin.harness !== listed);
       for (const plugin of pluginData ?? []) {
-        if (plugin.harness !== "claude" || !harnesses.includes("claude")) continue;
+        if (plugin.harness !== listed || !harnesses.includes(listed)) continue;
         assembled.plugins.push({
           ...plugin,
-          id: plugin.id ?? `claude:${plugin.name}@${plugin.marketplace}`,
+          id: plugin.id ?? `${listed}:${plugin.name}@${plugin.marketplace}`,
         });
       }
     }
     return assembled;
-  }, [online, host, harnesses, mcpData, skillData, pluginData, legacyPlugins]);
+  }, [online, host, harnesses, mcpData, skillData, pluginData, legacyPlugins, query.plugins]);
 
   const unavailable: InventoryAssetKind[] = [];
   if (online && mcpQuery.isError) unavailable.push("mcps");
@@ -392,6 +402,7 @@ export function useHarnessInventory(
     context,
     unavailable,
     mcpUnsupported: online && mcpQuery.error instanceof ApiError && mcpQuery.error.status === 501,
+    pluginsUnsupported: online && includePluginMetadata && legacyPlugins,
     isEmpty: context.mcps.length + context.skills.length + context.plugins.length === 0,
   };
 }

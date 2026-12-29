@@ -178,14 +178,28 @@ it.each([
   vi.unstubAllGlobals();
 });
 
-it("claims nothing about Copilot plugins when no row names one", () => {
+it.each([
+  // The host listed none: the tab says so, as Claude Code's does.
+  [{}, "Plugins · 0", "No plugins found on my-laptop."],
+  [{ unavailable: ["plugins" as const] }, "Plugins · 0", "Couldn't load plugins from my-laptop."],
+  // A host from before the list, and no row names a plugin: no tab.
+  [{ pluginsUnsupported: true }, null, null],
+])("shows the Copilot Plugins tab without plugins: %j", (state, tab, message) => {
   hosts = [TERMINAL_ONLY];
-  inventory = { ...COPILOT_INVENTORY, context: { ...COPILOT_INVENTORY.context, plugins: [] } };
+  inventory = {
+    ...COPILOT_INVENTORY,
+    ...state,
+    context: { ...COPILOT_INVENTORY.context, plugins: [] },
+  };
   renderAt("/settings/harnesses/copilot-native");
 
   expect(screen.getByRole("tab", { name: "Skills · 1" })).toBeTruthy();
-  expect(screen.queryByRole("tab", { name: /Plugins/ })).toBeNull();
-  expect(screen.queryByText(/No plugins found/)).toBeNull();
+  if (tab === null) {
+    expect(screen.queryByRole("tab", { name: /Plugins/ })).toBeNull();
+    return;
+  }
+  selectTab(tab);
+  expect(screen.getByText(message!)).toBeTruthy();
 });
 
 describe("GitHub Copilot page", () => {
