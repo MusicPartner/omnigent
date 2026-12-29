@@ -404,7 +404,6 @@ FEATURES: tuple[ForkFeature, ...] = (
         id="connections",
         title="Managed LLM connections",
         upstream_pr=False,
-        flags=("project_connections",),
         paths=(
             "omnigent/_fork/harness_connections.py",
             "omnigent/_fork/project_connection*.py",

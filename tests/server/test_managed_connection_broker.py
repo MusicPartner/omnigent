@@ -10,7 +10,6 @@ import pytest
 from fastapi import FastAPI
 
 from omnigent.managed_connections import ManagedConnections
-from omnigent.server.feature_flags import resolve_feature_flags
 from omnigent.server.managed_connection_broker import resolve_managed_connection
 from omnigent.server.routes.host_credentials import create_host_credentials_router
 from omnigent.stores.conversation_store.sqlalchemy_store import SqlAlchemyConversationStore
@@ -191,17 +190,9 @@ async def test_route_authenticates_by_launch_token_and_names_the_session(world: 
 
     app = FastAPI()
     app.state.managed_connections_store = world.service
-    app.state.feature_flags = resolve_feature_flags({})
     app.include_router(create_host_credentials_router(_Hosts()), prefix="/v1")
     path = f"/v1/hosts/{H1}/credentials/managed_connections"
     good = {"x-omnigent-host-token": "good"}
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
-        # With the release flag off, managed connections are not a credential provider.
-        off = await c.get(
-            path, params={"connection": created.id, "session": session}, headers=good
-        )
-        assert off.status_code == 404
-    app.state.feature_flags = resolve_feature_flags({"OMNIGENT_FEATURES": "project_connections"})
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
         params = {"connection": created.id, "session": session}
         denied = await c.get(path, params=params, headers={"x-omnigent-host-token": "bad"})
@@ -240,7 +231,6 @@ async def test_a_failing_resolver_answers_not_connected_and_uncached(
     monkeypatch.setattr(world.service, "session_binding", broken)
     app = FastAPI()
     app.state.managed_connections_store = world.service
-    app.state.feature_flags = resolve_feature_flags({"OMNIGENT_FEATURES": "project_connections"})
     hosts = SimpleNamespace(resolve_launch_token=lambda *_: SimpleNamespace(user_id="alice"))
     app.include_router(create_host_credentials_router(hosts), prefix="/v1")  # type: ignore[arg-type]
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:

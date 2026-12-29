@@ -11,7 +11,6 @@ from sqlalchemy.exc import OperationalError
 from omnigent.planes.routes import iter_effective_routes
 from omnigent.runtime.agent_cache import AgentCache
 from omnigent.server.app import create_app
-from omnigent.server.feature_flags import resolve_feature_flags
 from omnigent.stores.agent_store.sqlalchemy_store import SqlAlchemyAgentStore
 from omnigent.stores.artifact_store.local import LocalArtifactStore
 from omnigent.stores.conversation_store.sqlalchemy_store import SqlAlchemyConversationStore
@@ -53,7 +52,6 @@ def _start(db_uri: str, tmp_path: Path, connections_uri: str | None = None) -> F
         conversation_store=conversations,
         artifact_store=artifact_store,
         agent_cache=AgentCache(artifact_store=artifact_store, cache_dir=tmp_path / "cache"),
-        feature_flags=resolve_feature_flags({"OMNIGENT_FEATURES": "project_connections"}),
     )
 
 

@@ -21,7 +21,6 @@ from omnigent.gateway_models import (
 )
 from omnigent.project_connections import (
     ProjectConnectionError,
-    connections_enabled,
     connections_from_config,
     harness_family,
     is_routed_for,
@@ -178,7 +177,7 @@ async def with_project_models[Listing: _ModelListing](
 ) -> Listing:
     """Limit a pre-launch model listing to the models of *project_id*'s connection.
 
-    *listing* is returned as it is without a project or while the feature is off.
+    *listing* is returned as it is without a project.
 
     :param request: The incoming request.
     :param listing: The host's answer; its ``models`` are replaced, default first.
@@ -186,7 +185,7 @@ async def with_project_models[Listing: _ModelListing](
     :param user_id: The requesting user, who must own the project.
     :param harness: The canonical harness, e.g. ``"codex-native"``.
     """
-    if project_id is not None and connections_enabled(request):
+    if project_id is not None:
         state = request.app.state
         listing.models = await asyncio.to_thread(
             project_model_options_for_session,
@@ -210,9 +209,9 @@ async def narrow_model_options_for_project(
     """A project's connection limits the models its sessions offer.
 
     Projects belong to the session's owner, so a collaborator viewing the
-    session sees the same models as the owner. Returns *options* unchanged
-    while the feature is off, for a session that does not use the connection, and
-    when neither the session nor its parent has a project.
+    session sees the same models as the owner. Returns *options* unchanged for a
+    session that does not use the connection, and when neither the session nor its
+    parent has a project.
 
     :param request: The incoming request.
     :param conv: The session's conversation.
@@ -223,7 +222,7 @@ async def narrow_model_options_for_project(
     unfiled = conv.project_id is None and not getattr(conv, "parent_conversation_id", None)
     family = harness_family(harness)
     routed = family is not None and is_routed_for(family, conv.labels)
-    if unfiled or not routed or not connections_enabled(request):
+    if unfiled or not routed:
         return [dict(option) for option in options]
     from omnigent.server.routes._auth_helpers import get_session_owner_id
 

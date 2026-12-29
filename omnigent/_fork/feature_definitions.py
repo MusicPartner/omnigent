@@ -19,16 +19,6 @@ def fork_feature_definitions() -> tuple[FeatureDefinition, ...]:
 
     return (
         FeatureDefinition(
-            feature=Feature.PROJECT_CONNECTIONS,
-            description=(
-                "Project connections: a project binds managed model connections for its "
-                "sessions, with the connection routes, launch routing, model narrowing, "
-                "config isolation and project rebinding"
-            ),
-            owner="server",
-            review_by_release="0.28.0",
-        ),
-        FeatureDefinition(
             feature=Feature.ACP_POLICY_ALL_TOOLS,
             description=(
                 "Send every Copilot ACP tool call to TOOL_CALL policies when the server "

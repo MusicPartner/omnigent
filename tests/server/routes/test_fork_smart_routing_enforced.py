@@ -10,7 +10,7 @@ from typing import Any
 import httpx
 import pytest
 
-from omnigent._fork import project_connection_enforce, project_connection_launch
+from omnigent._fork import project_connection_enforce
 from omnigent._fork.project_connection_fork import connect_fork
 from omnigent.project_connections import MANAGED_CONNECTION_LABEL_KEY, ProjectConnectionError
 from omnigent.server import smart_routing
@@ -29,7 +29,7 @@ from tests.server.routes.test_project_connections_gates import (  # noqa: F401
     make_client,
 )
 
-MakeClient = Callable[[str, bool], httpx.AsyncClient]
+MakeClient = Callable[[bool], httpx.AsyncClient]
 PROMPT = "a prompt that stays in the project"
 REASON = "Smart Routing would send the prompt to a model outside it"
 ROUTED = {ROUTING_LABEL: "claude", MANAGED_CONNECTION_LABEL_KEY: CID}
@@ -43,7 +43,6 @@ def _config(enforce: bool) -> dict[str, Any]:
 @pytest.fixture(autouse=True)
 def _server_state(monkeypatch: pytest.MonkeyPatch) -> None:
     """Undo what the app of the test records for the server process."""
-    monkeypatch.setattr(project_connection_launch, "_server_enabled", None)
     monkeypatch.setattr(project_connection_enforce, "_stores", None)
 
 
@@ -74,7 +73,7 @@ async def test_a_new_session_with_smart_routing_is_refused_before_the_prompt_is_
     asked: dict[str, str],
     enforce: bool,
 ) -> None:
-    async with make_client("project_connections", False) as client:
+    async with make_client(False) as client:
         body = {
             "agent_id": AGENT_ID,
             "project_id": _stored_project(db_uri, _config(enforce)),
@@ -96,7 +95,7 @@ async def test_a_session_with_smart_routing_is_not_moved_into_the_project(
     status: int,
 ) -> None:
     sessions = SqlAlchemyConversationStore(db_uri)
-    async with make_client("project_connections", False) as client:
+    async with make_client(False) as client:
         project_id = _stored_project(db_uri, _config(True))
         session = sessions.create_conversation(
             agent_id=AGENT_ID, labels=ROUTED, cost_control_mode_override=mode
@@ -114,10 +113,7 @@ async def test_a_session_with_smart_routing_is_not_moved_into_the_project(
 async def test_a_continuation_does_not_carry_smart_routing_into_the_project(
     db_uri: str, continued: bool, enforce: bool, refused: bool
 ) -> None:
-    flags = SimpleNamespace(enabled=lambda _feature: True)
-    request = SimpleNamespace(
-        headers={}, app=SimpleNamespace(state=SimpleNamespace(feature_flags=flags))
-    )
+    request = SimpleNamespace(headers={}, app=SimpleNamespace(state=SimpleNamespace()))
 
     async def fork() -> None:
         await connect_fork(
@@ -217,7 +213,7 @@ async def test_a_running_session_sends_no_prompt_once_its_project_enforces(
 ) -> None:
     switches = {"cost_control_mode_override": "on", "subagent_routing_override": "on"}
     sessions, projects = SqlAlchemyConversationStore(db_uri), SqlAlchemyProjectStore(db_uri)
-    async with make_client("project_connections", False) as client:
+    async with make_client(False) as client:
         project_id = _stored_project(db_uri, _config(False))
 
         def session() -> str:

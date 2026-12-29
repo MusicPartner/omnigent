@@ -16,7 +16,6 @@ from fastapi import FastAPI
 from omnigent._fork import (
     project_connection_copilot,
     project_connection_enforce,
-    project_connection_launch,
 )
 from omnigent.managed_connections import ManagedConnections
 from omnigent.project_connections import (
@@ -40,7 +39,6 @@ from tests.server.routes.test_managed_connections_api import _as, app_and_servic
 @pytest.fixture(autouse=True)
 def _server_state(monkeypatch: pytest.MonkeyPatch) -> None:
     """Undo what the app of the test records for the server process."""
-    monkeypatch.setattr(project_connection_launch, "_server_enabled", None)
     monkeypatch.setattr(project_connection_enforce, "_stores", None)
 
 
@@ -93,9 +91,6 @@ async def test_the_envelope_names_the_families_the_project_enforces_now(
     with monkeypatch.context() as broken:
         broken.setattr(service.project_store, "get", lambda *_a, **_k: 1 / 0)
         assert (await _labels_sent(filed))[ENFORCED_FAMILIES_LABEL_KEY] == "unknown"
-
-    project_connection_launch.configure_server(False)
-    assert await _labels_sent(filed) == {"team": "a"}
 
 
 async def test_each_message_tells_the_runner_what_the_project_enforces_now(
@@ -161,8 +156,6 @@ async def test_each_message_tells_the_runner_what_the_project_enforces_now(
     # Neither of these needs the stores.
     monkeypatch.setattr(project_connection_enforce, "_enforced_families", unreadable)
     assert [await told(unfiled), await told(connected)] == ["", ENFORCED_FAMILIES_UNREAD]
-    monkeypatch.setattr(project_connection_launch, "_server_enabled", False)
-    assert await told(filed, by_client=False) is None
 
 
 async def test_a_person_with_whom_the_project_is_shared_starts_copilot_on_their_own_login(

@@ -1,8 +1,7 @@
 """Project connection routes, mounted beside the projects router by the fork server seam.
 
 ``PUT``/``DELETE`` ``/projects/{id}/connections/{family}`` bind or clear a
-project's managed connection. The whole feature answers 404 while the
-``project_connections`` release feature is off.
+project's managed connection.
 """
 
 from __future__ import annotations
@@ -12,8 +11,7 @@ from collections.abc import Callable, Coroutine
 from types import ModuleType
 from typing import Any, overload
 
-from fastapi import APIRouter, Request, Response
-from fastapi.routing import APIRoute
+from fastapi import APIRouter, Request
 
 from omnigent.entities import Project
 from omnigent.entities.conversation import Conversation
@@ -21,10 +19,8 @@ from omnigent.errors import ErrorCode, OmnigentError
 from omnigent.gateway_models import FAMILY_LABELS
 from omnigent.project_connections import (
     CONNECTIONS_KEY,
-    KEEP_STORED_CONNECTIONS,
     ProjectConnection,
     ProjectConnectionError,
-    connections_enabled,
     connections_from_config,
     refuse_new_host_binding,
     with_connection,
@@ -124,16 +120,10 @@ async def plan_project_patch_sweep(
     The call takes the updated project and the route's response, and returns the
     response with ``connection_sessions`` added when any session was affected.
     """
-    before = (
-        await asyncio.to_thread(project_store.get, project_id, user_id=user_id)
-        if connections_enabled(request)
-        else None
-    )
+    before = await asyncio.to_thread(project_store.get, project_id, user_id=user_id)
     old_config = before.config if before is not None else None
 
     async def sweep(project: Project, response: dict[str, Any]) -> dict[str, Any]:
-        if not connections_enabled(request):
-            return response
         try:
             old, new = connections_from_config(old_config), connections_from_config(project.config)
         except ProjectConnectionError:
@@ -174,7 +164,7 @@ async def plan_project_delete_sweep(
     stopped; the others restart on the host's own login.
     """
     planned: list[tuple[str, ProjectConnection, list[Conversation]]] = []
-    if conversation_store is not None and connections_enabled(request):
+    if conversation_store is not None:
         project = await asyncio.to_thread(project_store.get, project_id, user_id=user_id)
         try:
             bindings = connections_from_config(project.config) if project is not None else {}
@@ -238,12 +228,10 @@ async def project_config_to_store(
 
     A ``PATCH`` whose config omits ``connections`` keeps the stored ones, so a
     client holding an older copy of the config never drops a binding; naming the
-    key replaces them, and ``"connections": null`` clears them. While the
-    feature is off the project is not read here; the store keeps the stored
-    connections. While it
-    is on, the connections are validated and every binding the request adds or
-    changes must be a managed connection the caller may bind. A stored binding to
-    the host's own harness configuration may be sent back unchanged.
+    key replaces them, and ``"connections": null`` clears them. The connections
+    are validated, and every binding the request adds or changes must be a managed
+    connection the caller may bind. A stored binding to the host's own harness
+    configuration may be sent back unchanged.
 
     :param user_id: The caller, who owns the project.
     :param config: The request's ``config``; ``None`` leaves the config unchanged.
@@ -252,13 +240,6 @@ async def project_config_to_store(
     """
     if config is None:
         return None
-    enabled = connections_enabled(request)
-    KEEP_STORED_CONNECTIONS.set(config if not enabled and CONNECTIONS_KEY not in config else None)
-    if not enabled:
-        # No project read: the store keeps the stored connections when it writes.
-        if config.get(CONNECTIONS_KEY, 0) is None:
-            return {key: value for key, value in config.items() if key != CONNECTIONS_KEY}
-        return config
     stored: dict[str, Any] = {}
     if project_id is not None:
         current = await asyncio.to_thread(project_store.get, project_id, user_id=user_id)
@@ -269,34 +250,19 @@ async def project_config_to_store(
         return config
     if config[CONNECTIONS_KEY] is None:
         return {key: value for key, value in config.items() if key != CONNECTIONS_KEY}
-    if connections_enabled(request):
-        requested = connections_from_config(config)
-        try:
-            before = connections_from_config(stored)
-        except ProjectConnectionError:
-            before = {}
-        for family, connection in requested.items():
-            if not connection.managed:
-                refuse_new_host_binding(stored, family, config[CONNECTIONS_KEY][family])
-            elif before.get(family) != connection:
-                await asyncio.to_thread(
-                    _require_bindable, request, str(connection.connection_id), family, user_id
-                )
+    requested = connections_from_config(config)
+    try:
+        before = connections_from_config(stored)
+    except ProjectConnectionError:
+        before = {}
+    for family, connection in requested.items():
+        if not connection.managed:
+            refuse_new_host_binding(stored, family, config[CONNECTIONS_KEY][family])
+        elif before.get(family) != connection:
+            await asyncio.to_thread(
+                _require_bindable, request, str(connection.connection_id), family, user_id
+            )
     return config
-
-
-class _ConnectionRoute(APIRoute):
-    """Answer 404 while ``project_connections`` is off, before the body is parsed."""
-
-    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
-        handler = super().get_route_handler()
-
-        async def connection_handler(request: Request) -> Response:
-            if not connections_enabled(request):
-                raise OmnigentError("Project connections are disabled", code=ErrorCode.NOT_FOUND)
-            return await handler(request)
-
-        return connection_handler
 
 
 def build_connections_router(
@@ -314,7 +280,7 @@ def build_connections_router(
     :param conversation_store: Resolves the calling session an agent tool names.
     :param permission_store: Checks whether that session is shared with edit access.
     """
-    router = APIRouter(route_class=_ConnectionRoute)
+    router = APIRouter()
 
     async def _require_private_source(request: Request, user_id: str | None) -> None:
         """Refuse an agent-tool write whose calling session is shared with edit access."""

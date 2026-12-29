@@ -8,9 +8,9 @@ import pytest
 from fastapi import Request
 
 from omnigent._fork import (
+    project_connection_children,
     project_connection_create,
     project_connection_enforce,
-    project_connection_launch,
 )
 from omnigent._fork.project_connection_children import route_existing_children
 from omnigent._fork.project_connection_fork import connect_fork
@@ -30,7 +30,6 @@ from omnigent.project_connections import (
 from omnigent.runner.session_init_protocol import build_runner_session_init_payload
 from omnigent.server import session_instructions
 from omnigent.server.connection_session_sweep import ConnectionChange, apply_connection_change
-from omnigent.server.feature_flags import resolve_feature_flags
 from omnigent.server.routes.sessions import routes_events
 from omnigent.server.schemas import SessionCreateMetadata, SessionEventInput
 from tests.server.test_managed_connection_broker import (
@@ -127,7 +126,6 @@ def test_a_parent_of_another_owner_lends_no_project(runtime_init: None, db_uri: 
 
 def _request(world: World) -> Request:
     state = SimpleNamespace(
-        feature_flags=resolve_feature_flags({"OMNIGENT_FEATURES": "project_connections"}),
         project_store=world.projects,
         permission_store=world.permissions,
         conversation_store=world.sessions,
@@ -237,11 +235,6 @@ STARTS = {
 }
 
 
-@pytest.fixture
-def connections_on(monkeypatch: pytest.MonkeyPatch, runtime_init: None) -> None:
-    monkeypatch.setattr(project_connection_launch, "_server_enabled", True)
-
-
 def _running(
     db_uri: str, family: str = "claude", *, routed: bool = True, enforce: bool = True
 ) -> tuple[World, str, str]:
@@ -282,7 +275,7 @@ async def _mirror(world: World, parent_id: str, start: tuple[str, str, dict[str,
 
 @pytest.mark.parametrize("name", STARTS)
 async def test_a_sub_agent_of_the_harness_uses_the_connection_of_its_session(
-    name: str, connections_on: None, db_uri: str
+    name: str, runtime_init: None, db_uri: str
 ) -> None:
     family = STARTS[name][0]
     world, cid, parent = _running(db_uri, family)
@@ -299,25 +292,23 @@ async def test_a_sub_agent_of_the_harness_uses_the_connection_of_its_session(
     assert await world.ask("owner", cid, nested) is not None
 
 
-@pytest.mark.parametrize("enabled", [True, False])
 async def test_a_sub_agent_of_a_session_without_the_connection_gets_none(
-    enabled: bool, connections_on: None, db_uri: str, monkeypatch: pytest.MonkeyPatch
+    runtime_init: None, db_uri: str
 ) -> None:
-    monkeypatch.setattr(project_connection_launch, "_server_enabled", enabled)
-    world, cid, parent = _running(db_uri, routed=not enabled)
+    world, cid, parent = _running(db_uri, routed=False)
     child = await _mirror(world, parent, CLAUDE_CHILD)
     route_existing_children(world.sessions)
     conv = world.sessions.get_conversation(child)
-    assert conv is not None and (enabled is False or not is_routed_for("claude", conv.labels))
-    assert enabled is False or await world.ask("owner", cid, child) is None
+    assert conv is not None and not is_routed_for("claude", conv.labels)
+    assert await world.ask("owner", cid, child) is None
 
 
 async def test_sub_agents_that_exist_already_take_over_the_connection(
-    connections_on: None, db_uri: str, monkeypatch: pytest.MonkeyPatch
+    runtime_init: None, db_uri: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     world, cid, parent = _running(db_uri)
     with monkeypatch.context() as before:
-        before.setattr(project_connection_launch, "_server_enabled", False)
+        before.setattr(project_connection_children, "_take_over", lambda *_args: False)
         child = await _mirror(world, parent, CLAUDE_CHILD)
         nested = await _mirror(world, child, CLAUDE_CHILD)
     # Not a part of the session's own harness: it may run another one, on the host's login.
@@ -337,7 +328,7 @@ async def test_sub_agents_that_exist_already_take_over_the_connection(
     [(True, "owner", True), (False, "owner", False), (True, "viewer", False)],
 )
 async def test_a_fork_of_a_sub_agent_cannot_leave_an_enforced_connection(
-    connections_on: None, db_uri: str, enforce: bool, user: str, refused: bool, restarted: bool
+    runtime_init: None, db_uri: str, enforce: bool, user: str, refused: bool, restarted: bool
 ) -> None:
     """The fork is filed in no project, where nothing would keep it on the connection."""
     world, _, parent = _running(db_uri, enforce=enforce)
@@ -375,7 +366,7 @@ async def test_a_fork_of_a_sub_agent_cannot_leave_an_enforced_connection(
 @pytest.mark.parametrize("restarted", [False, True])
 @pytest.mark.parametrize("change", ["deleted", "unbound", "swapped", "key"])
 async def test_a_connection_change_reaches_the_sub_agents_of_the_harness(
-    connections_on: None, db_uri: str, change: str, restarted: bool
+    runtime_init: None, db_uri: str, change: str, restarted: bool
 ) -> None:
     """Also after a restart: the session has a new runner, its sub-agents keep the old one."""
     world, cid, parent = _running(db_uri, enforce=False)
@@ -420,7 +411,7 @@ async def test_a_connection_change_reaches_the_sub_agents_of_the_harness(
 
 
 async def test_a_sub_agent_at_work_counts_as_running_on_the_old_key(
-    connections_on: None, db_uri: str
+    runtime_init: None, db_uri: str
 ) -> None:
     world, cid, parent = _running(db_uri)
     world.sessions.set_session_live_status(await _mirror(world, parent, CLAUDE_CHILD), "running")
@@ -436,7 +427,7 @@ async def test_a_sub_agent_at_work_counts_as_running_on_the_old_key(
 
 @pytest.mark.parametrize("routed", [True, False])
 async def test_a_sub_agent_of_a_sub_agent_keeps_its_project_after_a_restart(
-    routed: bool, connections_on: None, db_uri: str, monkeypatch: pytest.MonkeyPatch
+    routed: bool, runtime_init: None, db_uri: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A message moves the one it is for to the new runner, not the sub-agent above it."""
     world, cid, parent = _running(db_uri, routed=routed)
@@ -454,7 +445,7 @@ async def test_a_sub_agent_of_a_sub_agent_keeps_its_project_after_a_restart(
 
 @pytest.mark.parametrize("owner", ["other", None])
 async def test_a_row_that_only_looks_like_a_sub_agent_gets_nothing_from_its_parent(
-    owner: str | None, connections_on: None, db_uri: str
+    owner: str | None, runtime_init: None, db_uri: str
 ) -> None:
     """A client can write the label that marks a sub-agent of the harness, and name a parent."""
     world, _, parent = _running(db_uri)

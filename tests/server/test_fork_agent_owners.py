@@ -286,7 +286,7 @@ async def test_a_shared_former_id_gets_the_modes_and_the_connection_of_the_new_a
     db_uri: str,
     asked: dict[str, str],
 ) -> None:
-    client = client_with("project_connections")
+    client = client_with("")
     fleet.use(client._transport.app)
     binding = {"source": "managed", "connection_id": "0" * 32, "enforce": True}
     SqlAlchemyProjectStore(db_uri).create(

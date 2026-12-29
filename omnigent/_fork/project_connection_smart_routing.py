@@ -46,11 +46,11 @@ async def _reason_not_to_send(session_id: str | None) -> str | None:
     """Why no text of the session may go to the router now, or ``None`` when it may."""
     import asyncio
 
-    from omnigent._fork import project_connection_enforce, project_connection_launch
+    from omnigent._fork import project_connection_enforce
     from omnigent.project_connections import ENFORCED_FAMILIES_UNREAD
 
     stores = project_connection_enforce._stores
-    if session_id is None or stores is None or not project_connection_launch.server_enabled():
+    if session_id is None or stores is None:
         return None
     session = await asyncio.to_thread(stores[1].get_conversation, session_id)
     if session is None or not (session.project_id or session.parent_conversation_id):
@@ -66,10 +66,8 @@ async def _reason_not_to_send(session_id: str | None) -> str | None:
 def _resolve_project_session_create(original: Any, _module: Any) -> Any:
     @functools.wraps(original)
     async def resolve(**kwargs: Any) -> Any:
-        from omnigent._fork.project_connection_launch import server_enabled
-
         resolved = await original(**kwargs)
-        if server_enabled() and resolved.project is not None:
+        if resolved.project is not None:
             refuse_smart_routing(resolved.body, resolved.project.config)
         return resolved
 

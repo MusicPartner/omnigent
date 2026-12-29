@@ -46,7 +46,6 @@ class Feature(StrEnum):
     PEER_SESSION_MESSAGING = "peer_session_messaging"
     CODEX_PLAN_AT_LAUNCH = "codex_plan_at_launch"
     USAGE_PAGE = "usage_page"
-    PROJECT_CONNECTIONS = "project_connections"
     ACP_POLICY_ALL_TOOLS = "acp_policy_all_tools"
     RUNNER_POOL = "runner_pool"
     AZURE_DEVOPS_SERVER = "azure_devops_server"

@@ -6533,6 +6533,76 @@ MARKER_ENTRIES = (
     ),
 )
 
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    MarkerEntry(
+        "tests/server/routes/test_projects_crud.py::"
+        "test_rollout_off_factory_project_update_can_repair_runtime",
+        "skip",
+        "a config update reads the project first, to keep its connections "
+        "(covered by tests/server/routes/test_fork_project_connection_routes.py)",
+    ),
+)
+
+# These upstream tests count database reads or list the labels a fork drops. A session's
+# project connection adds its own, which the project connection tests cover, so the rest of
+# each test runs as if no session could have a connection.
+_IDENTITY_SESSIONS = "tests/server/routes/test_factory_identity_sessions.py::"
+_TESTS_WITHOUT_CONNECTIONS = frozenset(
+    {
+        "tests/server/routes/test_sessions_fork.py::test_fork_session_run_config_omitted_inherits",
+        "tests/server/routes/test_sessions_fork.py::"
+        "test_fork_same_agent_keeps_permission_mode_label",
+        "tests/server/scheduled/test_fire.py::test_fired_session_is_filed_into_the_task_project",
+        "tests/server/scheduled/test_fire.py::test_fresh_factory_run_permission_mode",
+        "tests/server/integration/test_session_orchestration.py::"
+        "test_factory_worker_permission_defaults_reuse_project_activity",
+        f"{_IDENTITY_SESSIONS}test_no_sub_agent_that_skips_approval_runs_as_an_identity",
+        f"{_IDENTITY_SESSIONS}test_factory_child_keeps_default_when_parent_mode_is_not_inherited",
+        f"{_IDENTITY_SESSIONS}test_uploaded_child_uses_the_project_owners_factory_flag",
+        f"{_IDENTITY_SESSIONS}test_launch_window_statement_budget",
+        f"{_IDENTITY_SESSIONS}"
+        "test_role_sessions_stay_in_their_project_on_single_family_and_bulk_moves",
+    }
+)
+
+
+@pytest.fixture(autouse=True)
+def _upstream_reads_without_connections(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if _base_nodeid(request) not in _TESTS_WITHOUT_CONNECTIONS:
+        return
+    import asyncio
+
+    from omnigent import project_connections
+    from omnigent._fork import (
+        project_connection_create,
+        project_connection_enforce,
+        project_connection_fork,
+    )
+    from omnigent.server.routes.sessions import routes_core
+
+    async def no_labels(*_args: object, **_kwargs: object) -> dict[str, str]:
+        return {}
+
+    async def no_connection(**_kwargs: object) -> project_connection_fork.ForkConnection:
+        return project_connection_fork.ForkConnection()
+
+    async def file_only(sessions, _projects, session_id, _user_id, project_id) -> bool:
+        return await asyncio.to_thread(
+            sessions.set_conversation_project, session_id, project_id or None
+        )
+
+    monkeypatch.setattr(project_connections, "apply_project_connection_at_create", no_labels)
+    monkeypatch.setattr(project_connection_create, "scheduled_connection", no_labels)
+    monkeypatch.setattr(project_connection_fork, "fork_connection", no_connection)
+    monkeypatch.setattr(project_connection_enforce, "configure_stores", lambda *_args: None)
+    monkeypatch.setattr(project_connection_enforce, "_stores", None)
+    monkeypatch.setattr(routes_core, "bind_upload_connection", lambda *_args: None)
+    monkeypatch.setattr(routes_core, "move_session", file_only)
+
+
 # This upstream test compares the whole ``/v1/info`` feature map with upstream's own flags;
 # tests/server/test_fork_info_admin_features.py covers what the fork adds.
 _INFO_FEATURES_TEST = (

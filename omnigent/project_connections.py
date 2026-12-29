@@ -18,10 +18,6 @@ host default. On an SDK harness, other model access the agent names or an infere
 binding wins over the connection too. Nothing wins over an enforced one: a session
 whose agent names its own access, or whose harness cannot apply the connection,
 refuses to start instead of running on another credential.
-
-The whole feature sits behind the ``project_connections`` release feature
-(``OMNIGENT_FEATURES=project_connections``); the server answers as upstream
-while it is off.
 """
 
 from __future__ import annotations
@@ -30,7 +26,6 @@ import asyncio
 import json
 import re
 from collections.abc import Mapping, Sequence
-from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, LiteralString, TypeGuard, cast
@@ -42,7 +37,6 @@ from omnigent.errors import HarnessConfigurationError
 from omnigent.gateway_models import FAMILY_LABELS
 from omnigent.harness_entries import harness_entry
 from omnigent.inner.copilot_provider import refused_copilot_option
-from omnigent.server.feature_flags import Feature
 
 if TYPE_CHECKING:
     import logging
@@ -54,12 +48,6 @@ if TYPE_CHECKING:
 
 CONNECTIONS_KEY = "connections"
 
-#: The config of a project ``PATCH`` that omits ``connections``: the store's update
-#: of that very config object keeps the stored value, in the transaction that writes it.
-#: Any other update, later in the same request or not, is left alone.
-KEEP_STORED_CONNECTIONS: ContextVar[Mapping[str, Any] | None] = ContextVar(
-    "keep_stored_connections", default=None
-)
 SOURCE_HARNESS_NATIVE = "harness-native"
 SOURCE_MANAGED = "managed"
 #: Server config key: every new top-level session must name a project.
@@ -330,28 +318,12 @@ def without_connection(config: Mapping[str, Any] | None, family: str) -> dict[st
     return updated
 
 
-def connections_enabled(request: Request) -> bool:
-    """Whether the ``project_connections`` release feature is on for this server."""
-    return connections_enabled_in(request.app.state)
-
-
-def connections_enabled_in(app_state: object | None) -> bool:
-    """Whether the ``project_connections`` feature is on, from the app state.
-
-    :param app_state: The server's ``app.state``, or ``None`` (off).
-    """
-    flags = getattr(app_state, "feature_flags", None)
-    return flags is not None and flags.enabled(Feature.PROJECT_CONNECTIONS)
-
-
 def project_required_in(app_state: object | None) -> bool:
     """Whether new top-level sessions must name a project, from the app state.
 
     :param app_state: The server's ``app.state``, or ``None`` (not required).
     """
-    return connections_enabled_in(app_state) and bool(
-        getattr(app_state, "project_required", False)
-    )
+    return bool(getattr(app_state, "project_required", False))
 
 
 def project_required_from_config(config: Mapping[str, Any]) -> bool:
@@ -581,6 +553,12 @@ def split_routing_label(label_value: str | None) -> tuple[str | None, bool]:
     return family, suffix == _ISOLATED_SUFFIX.lstrip("+")
 
 
+def is_routed(labels: Mapping[str, str] | None) -> bool:
+    """Whether *labels* carry a project connection's routing."""
+    keys = (PROJECT_CONNECTION_LABEL_KEY, MANAGED_CONNECTION_LABEL_KEY)
+    return labels is not None and any(key in labels for key in keys)
+
+
 def is_routed_for(family: str, labels: Mapping[str, str]) -> bool:
     """Whether *labels* route the session through a managed connection of *family*."""
     routed, _ = split_routing_label(labels.get(PROJECT_CONNECTION_LABEL_KEY))
@@ -805,7 +783,6 @@ def inherited_project_id(conversation_store: Any, parent_session_id: str | None)
 
 def connection_for_new_session(
     *,
-    enabled: bool,
     required: bool,
     project_store: ProjectStore | None,
     project_id: str | None,
@@ -821,10 +798,8 @@ def connection_for_new_session(
     A child session without its own project uses its parent's. The agent's own
     ``executor.auth`` wins over the project's connection; enforce refuses it, and a
     harness that cannot apply the connection. A session whose project still names the host's own
-    harness configuration gets a note instead of a route. While the feature is off there
-    are no labels. Blocking (reads the project store).
+    harness configuration gets a note instead of a route. Blocking (reads the project store).
 
-    :param enabled: Whether the ``project_connections`` feature is on.
     :param required: Whether the server requires a project for top-level sessions.
     :param project_id: The project the session is filed in, or ``None``.
     :param parent_project_id: The parent session's project, for a child session.
@@ -838,8 +813,6 @@ def connection_for_new_session(
         enforce cannot be satisfied.
     """
     labels: dict[str, str] = {}
-    if not enabled:
-        return labels
     require_project_if_configured(project_id, is_child=is_child, required=required)
     if project_id is None and is_child:
         project_id = parent_project_id
@@ -927,15 +900,12 @@ async def apply_project_connection_at_create(
     :raises ProjectConnectionError: When the project is required and none was named, or enforce
         cannot be satisfied.
     """
-    if not connections_enabled(request):
-        return {}
     spec = sub_spec if sub_spec is not None else own_spec
     if spec is None:
         spec = await load_agent_spec(agent, agent_cache, logger)
     sessions = getattr(request.app.state, "conversation_store", None)
     return await asyncio.to_thread(
         lambda: connection_for_new_session(
-            enabled=True,
             required=project_required(request),
             project_store=project_store,
             project_id=project_id,

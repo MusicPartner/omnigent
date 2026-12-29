@@ -19,7 +19,7 @@ from tests.server.routes.test_project_connections_api import _app
 async def client(
     runtime_init: None, db_uri: str, tmp_path: Path
 ) -> AsyncIterator[httpx.AsyncClient]:
-    app = _app(db_uri, tmp_path, "project_connections")
+    app = _app(db_uri, tmp_path)
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as c:

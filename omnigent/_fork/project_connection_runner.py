@@ -1,17 +1,7 @@
-"""A runner ignores connection routing that the server says is switched off.
-
-The server drops the routing from the session-init envelope while
-``project_connections`` is off (:mod:`omnigent._fork.project_connection_launch`).
-A runner that reads the session snapshot instead (no envelope, an expired one,
-or an older server) still sees the stored routing labels. Before acting on them
-it asks ``/v1/info``: only an explicit ``project_connections: false`` makes the
-launch follow upstream; an unreachable server or a missing answer keeps the
-routing, so the session never silently leaves an enforced connection.
-"""
+"""What a runner asks the server about a session's project before it acts on it."""
 
 from __future__ import annotations
 
-import dataclasses
 import functools
 import logging
 from collections.abc import Awaitable, Callable, Mapping
@@ -19,9 +9,11 @@ from typing import Any
 
 import httpx
 
-from omnigent._fork.project_connection_launch import is_routed, without_routing
-from omnigent._fork.project_connection_native import ClaudeLaunchPlan
-from omnigent.project_connections import ENFORCED_FAMILIES_LABEL_KEY, ENFORCED_FAMILIES_UNREAD
+from omnigent.project_connections import (
+    ENFORCED_FAMILIES_LABEL_KEY,
+    ENFORCED_FAMILIES_UNREAD,
+    is_routed,
+)
 from omnigent.runtime.launch_contributions import TURN_LABEL
 from omnigent.util.http_retry import wait_out_rate_limits
 
@@ -51,14 +43,8 @@ async def _server_features(server_client: httpx.AsyncClient | None) -> dict[str,
     return features if isinstance(features, dict) else {}
 
 
-async def server_says_connections_off(server_client: httpx.AsyncClient | None) -> bool:
-    """Whether the server reports ``project_connections`` explicitly off; unknown is ``False``."""
-    features = await _server_features(server_client)
-    return features is not None and features.get("project_connections") is False
-
-
 async def server_may_have_connections(server_client: httpx.AsyncClient | None) -> bool:
-    """Whether a session can have a connection: not when the server answers without the feature."""
+    """Whether a session can have a connection: a server of an earlier build can say no."""
     features = await _server_features(server_client)
     return features is None or bool(features.get("project_connections"))
 
@@ -115,7 +101,7 @@ async def labels_with_rule_of_turn(
 
 
 def wrap_fetch_native_launch_snapshot(original: Any, _module: Any) -> Any:
-    """Check a native start's project, and drop the routing when the server has the feature off.
+    """Check a native start's project.
 
     A turn without a session init gets the families the project enforces, as an init has them.
     """
@@ -131,16 +117,13 @@ def wrap_fetch_native_launch_snapshot(original: Any, _module: Any) -> Any:
             kwargs.get("session_id", ""), snapshot, kwargs.get("server_client")
         )
         labels = snapshot.get("labels")
-        if not isinstance(labels, dict) or not is_routed(labels):
-            if kwargs.get("runtime_label") != TURN_LABEL:
-                return snapshot
-            enforced = await read_enforced_families(snapshot, kwargs["server_client"])
-            rule = {} if enforced is None else {ENFORCED_FAMILIES_LABEL_KEY: enforced}
-            return {**snapshot, "labels": {**(labels or {}), **rule}}
-        if not await server_says_connections_off(kwargs.get("server_client")):
+        if isinstance(labels, dict) and is_routed(labels):
             return snapshot
-        _logger.info("project connections are off on the server; launching without routing")
-        return {**snapshot, "labels": without_routing(labels)}
+        if kwargs.get("runtime_label") != TURN_LABEL:
+            return snapshot
+        enforced = await read_enforced_families(snapshot, kwargs["server_client"])
+        rule = {} if enforced is None else {ENFORCED_FAMILIES_LABEL_KEY: enforced}
+        return {**snapshot, "labels": {**(labels or {}), **rule}}
 
     return fetch
 
@@ -159,7 +142,7 @@ class _SessionReader:
 
 
 def wrap_load_legacy_claude_launch_metadata(original: Any, _module: Any) -> Any:
-    """Check a Claude start read without an envelope, and drop routing the server has off.
+    """Check a Claude start read without an envelope.
 
     A start reads its session a second time when the first read fails: upstream reads it once.
     """
@@ -178,9 +161,6 @@ def wrap_load_legacy_claude_launch_metadata(original: Any, _module: Any) -> Any:
             await asyncio.sleep(_READ_AGAIN_AFTER_S)
             metadata = await original(reader, session_id, *args, **kwargs)
         await check_read_session(session_id, reader.session, server_client)
-        if not metadata.plan.routing or not await server_says_connections_off(server_client):
-            return metadata
-        _logger.info("project connections are off on the server; launching without routing")
-        return dataclasses.replace(metadata, plan=ClaudeLaunchPlan(session_id))
+        return metadata
 
     return load

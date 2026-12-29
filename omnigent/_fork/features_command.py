@@ -13,6 +13,7 @@ RETIRED_FLAGS = frozenset(
     {
         "connection_attribution_headers",
         "credentials_fail_closed",
+        "project_connections",
         "request_secret",
         "unattended_sessions",
     }

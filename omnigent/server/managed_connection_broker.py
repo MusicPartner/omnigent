@@ -19,7 +19,6 @@ from fastapi import Request
 
 from omnigent.gateway_models import AUTH_SUBSCRIPTION, AUTH_VIRTUAL_KEY
 from omnigent.managed_connections import STORE_PROVIDER, ManagedConnections
-from omnigent.project_connections import connections_enabled
 
 
 async def resolve_managed_connection(
@@ -105,10 +104,9 @@ def broker_only_resolver(
         host the launch token belongs to.
     :param connection_id: The connection the host asks for.
     :param session_id: The session it asks for.
-    :returns: The resolver bound to this host's request; ``None`` for another provider, or
-        while the ``project_connections`` feature is off.
+    :returns: The resolver bound to this host's request; ``None`` for another provider.
     """
-    if request.path_params["provider"] != STORE_PROVIDER or not connections_enabled(request):
+    if request.path_params["provider"] != STORE_PROVIDER:
         return None
     return functools.partial(
         resolve_managed_connection,

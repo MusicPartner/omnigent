@@ -70,7 +70,7 @@ async def test_a_project_binds_a_copilot_connection_and_only_a_managed_one(
 @pytest.mark.parametrize("enforce", [True, False])
 async def test_arguments_patched_into_a_session_are_checked_when_it_starts(
     enforce: bool,
-    make_client: Callable[[str, bool], httpx.AsyncClient],  # noqa: F811
+    make_client: Callable[[bool], httpx.AsyncClient],  # noqa: F811
     start: Callable[..., Any],  # noqa: F811
     db_uri: str,
     monkeypatch: pytest.MonkeyPatch,
@@ -79,7 +79,7 @@ async def test_arguments_patched_into_a_session_are_checked_when_it_starts(
     monkeypatch.setattr(project_connection_copilot, "fetch_managed_connection", fetch)
     binding = {"source": "managed", "connection_id": CID, "enforce": enforce}
 
-    async with make_client("project_connections", False) as client:
+    async with make_client(False) as client:
         project = _stored_project(db_uri, {"connections": {"copilot": binding}})
         session = SqlAlchemyConversationStore(db_uri).create_conversation(
             agent_id=AGENT_ID, project_id=project, labels=routed_labels("copilot+isolated", CID)
@@ -111,7 +111,7 @@ async def test_arguments_patched_into_a_session_are_checked_when_it_starts(
 async def test_a_session_on_auto_names_the_connections_default(
     harness: str,
     connected: bool,
-    make_client: Callable[[str, bool], httpx.AsyncClient],  # noqa: F811
+    make_client: Callable[[bool], httpx.AsyncClient],  # noqa: F811
     db_uri: str,
 ) -> None:
     """``auto`` in the agent file, then picked for the session."""
@@ -128,7 +128,7 @@ prompt: Help.
 """
     offered = [{"id": "small"}, {"id": "large", "default": True}]
     connection = SimpleNamespace(effective_models=lambda: offered)
-    async with make_client("project_connections", False) as client:
+    async with make_client(False) as client:
         client._transport.app.state.managed_connections_store = SimpleNamespace(
             get=lambda _id, user_id: connection
         )

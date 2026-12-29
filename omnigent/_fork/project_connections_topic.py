@@ -11,15 +11,11 @@ from typing import Any
 from omnigent._fork.patches import Patch, register
 from omnigent._fork.server_app import AppStores, ForkServer, ServerPart, register_server_part
 from omnigent.runtime.launch_contributions import replaces_stored_key
-from omnigent.server.feature_flags import Feature
 
 
 def _connection_state(server: ForkServer, app: Any, stores: AppStores) -> None:
-    from omnigent._fork import (
-        project_connection_enforce,
-        project_connection_launch,
-        project_connection_refusal,
-    )
+    from omnigent._fork import project_connection_enforce, project_connection_refusal
+    from omnigent._fork.project_connection_children import route_existing_children
     from omnigent.gateway_discovery import gateway_policy_from_config
     from omnigent.managed_connections import build_managed_connections
     from omnigent.project_connections import project_required_from_config
@@ -37,14 +33,9 @@ def _connection_state(server: ForkServer, app: Any, stores: AppStores) -> None:
         connections.project_store = stores.project_store
         connections.session_store = stores.conversation_store
         connections.gateway_policy = gateway_policy_from_config(server.config)
-    enabled = server.feature_flags.enabled(Feature.PROJECT_CONNECTIONS)
-    project_connection_launch.configure_server(enabled)
     project_connection_enforce.configure_stores(stores.project_store, stores.conversation_store)
-    project_connection_refusal.configure_key_refusal(connections if enabled else None)
-    if enabled:
-        from omnigent._fork.project_connection_children import route_existing_children
-
-        route_existing_children(stores.conversation_store)
+    project_connection_refusal.configure_key_refusal(connections)
+    route_existing_children(stores.conversation_store)
 
 
 def _project_connection_routes(server: ForkServer, app: Any, stores: AppStores) -> None:
@@ -266,24 +257,6 @@ register(
 )
 
 
-def _session_init_payload(original: Any, module: Any) -> Any:
-    from omnigent._fork import project_connection_launch
-
-    return project_connection_launch.wrap_session_init_payload(original, module)
-
-
-# Importers bind the wrapped builder: the patch applies before they import it.
-register(
-    Patch(
-        "omnigent.runner.session_init_protocol",
-        "build_runner_session_init_payload",
-        _session_init_payload,
-        "62a75617d90ee5e4",
-        "routed sessions launch as upstream while project connections are off",
-    )
-)
-
-
 def _session_init_payload_with_window(original: Any, module: Any) -> Any:
     from omnigent._fork import project_connection_enforce
 
@@ -401,7 +374,7 @@ register(
         "_fetch_native_launch_snapshot",
         _fetch_native_launch_snapshot,
         "095f152cce66e796",
-        "a snapshot read ignores routing the server reports off",
+        "a start without a session init follows what its project enforces",
     )
 )
 register(
@@ -410,7 +383,7 @@ register(
         "_load_legacy_claude_launch_metadata",
         _load_legacy_claude_launch_metadata,
         "c6f748666ce945ff",
-        "a snapshot read ignores routing the server reports off",
+        "a start without a session init follows what its project enforces",
     )
 )
 

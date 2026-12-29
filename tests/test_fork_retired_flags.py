@@ -24,8 +24,8 @@ def test_a_removed_flag_is_ignored_with_a_warning(
 ) -> None:
     named = ",".join(f"{prefix}{name}" for name in sorted(RETIRED_FLAGS))
     with caplog.at_level(logging.WARNING):
-        flags = resolve_feature_flags({FEATURES_ENV_VAR: f"{named},project_connections"})
-    assert flags.enabled(Feature.PROJECT_CONNECTIONS)
+        flags = resolve_feature_flags({FEATURES_ENV_VAR: f"{named},runner_pool"})
+    assert flags.enabled(Feature.RUNNER_POOL)
     assert all(f"{prefix}{name} has been retired" in caplog.text for name in RETIRED_FLAGS)
 
 

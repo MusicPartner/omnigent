@@ -24,9 +24,8 @@ from tests.server.routes.test_project_connections_gates import (  # noqa: F401
     make_client,
 )
 
-ON = "project_connections"
 MANAGED = {"connections": {"codex": {"source": "managed", "connection_id": "c" * 32}}}
-_Build = Callable[[str, bool], httpx.AsyncClient]
+_Build = Callable[[bool], httpx.AsyncClient]
 
 
 @pytest.fixture()
@@ -64,40 +63,33 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
 
 @pytest.mark.parametrize(
-    ("features", "method", "body", "status", "expected"),
+    ("method", "body", "status", "expected"),
     [
-        (ON, "POST", {"config": CODEX_PROJECT}, 200, "bindable create announce"),
-        (ON, "POST", {"config": host_project()}, 400, ""),
-        (ON, "POST", {"config": MANAGED}, 400, "bindable"),
-        ("", "POST", {"config": MANAGED}, 200, "create announce"),
-        (ON, "PATCH", {"config": {"icon": "x"}}, 200, "get get update announce"),
+        ("POST", {"config": CODEX_PROJECT}, 200, "bindable create announce"),
+        ("POST", {"config": host_project()}, 400, ""),
+        ("POST", {"config": MANAGED}, 400, "bindable"),
+        ("PATCH", {"config": {"icon": "x"}}, 200, "get get update announce"),
         (
-            ON,
             "PATCH",
             {"config": {"connections": None}},
             200,
             "get get update announce UNBOUND",
         ),
         (
-            ON,
             "PATCH",
             {"config": CODEX_PROJECT},
             200,
             "get bindable get update announce REPLACED",
         ),
-        (ON, "PATCH", {"name": "renamed"}, 200, "get update announce"),
-        ("", "PATCH", {"config": {"connections": None}}, 200, "update announce"),
-        ("", "PATCH", {"name": "renamed"}, 200, "update announce"),
+        ("PATCH", {"name": "renamed"}, 200, "get update announce"),
         # The delete route reads the project once for Factory, then once for its connections.
-        (ON, "DELETE", None, 200, "get get delete PROJECT_DELETED announce"),
-        ("", "DELETE", None, 200, "get delete announce"),
+        ("DELETE", None, 200, "get get delete PROJECT_DELETED announce"),
     ],
 )
 async def test_project_writes_keep_their_order(
     make_client: _Build,  # noqa: F811
     db_uri: str,
     calls: list[str],
-    features: str,
     method: str,
     body: dict[str, Any] | None,
     status: int,
@@ -110,7 +102,7 @@ async def test_project_writes_keep_their_order(
     else:
         # Stored directly: the create route only accepts connections that exist.
         path += f"/{store.create('d' * 32, 'p', None, MANAGED).id}"
-    async with make_client(features, False) as client:
+    async with make_client(False) as client:
         # The connection CODEX_PROJECT binds is the only one that exists.
         existing = CODEX_PROJECT["connections"]["codex"]["connection_id"]
         client._transport.app.state.managed_connections_store = SimpleNamespace(  # type: ignore[attr-defined]
@@ -124,15 +116,13 @@ async def test_project_writes_keep_their_order(
     assert calls == ["user", "private", *expected.split()]
 
 
-@pytest.mark.parametrize("features", [ON, ""])
 @pytest.mark.parametrize("method", ["PATCH", "DELETE"])
 async def test_a_missing_project_is_not_found_and_sweeps_nothing(
     make_client: _Build,  # noqa: F811
     calls: list[str],
-    features: str,
     method: str,
 ) -> None:
-    async with make_client(features, False) as client:
+    async with make_client(False) as client:
         response = await client.request(
             method, f"/v1/projects/{'d' * 32}", json={"name": "x"} if method == "PATCH" else None
         )
@@ -141,21 +131,18 @@ async def test_a_missing_project_is_not_found_and_sweeps_nothing(
 
 
 @pytest.mark.parametrize(
-    ("features", "label", "filed", "target", "status", "expected"),
+    ("label", "filed", "target", "status", "expected"),
     [
-        (ON, None, False, "project", 400, "get refuse"),
-        (ON, "codex+isolated", False, "project", 200, "get refuse file rebind:d"),
-        (ON, None, True, "", 200, "file rebind:-"),
-        (ON, None, False, "missing", 404, "get"),
-        ("", None, False, "project", 200, "get file"),
-        ("", None, True, "", 200, "file"),
+        (None, False, "project", 400, "get refuse"),
+        ("codex+isolated", False, "project", 200, "get refuse file rebind:d"),
+        (None, True, "", 200, "file rebind:-"),
+        (None, False, "missing", 404, "get"),
     ],
 )
 async def test_a_session_move_keeps_its_order(
     make_client: _Build,  # noqa: F811
     db_uri: str,
     calls: list[str],
-    features: str,
     label: str | None,
     filed: bool,
     target: str,
@@ -164,7 +151,7 @@ async def test_a_session_move_keeps_its_order(
 ) -> None:
     conversations = SqlAlchemyConversationStore(db_uri)
     project = SqlAlchemyProjectStore(db_uri).create("d" * 32, "p", None, CODEX_PROJECT)
-    async with make_client(features, False) as client:
+    async with make_client(False) as client:
         session = conversations.create_conversation(
             agent_id=AGENT_ID,
             labels={ROUTING_LABEL: label} if label else {},
@@ -186,24 +173,20 @@ async def test_a_session_move_keeps_its_order(
 
 
 @pytest.mark.parametrize(
-    ("features", "launch_args", "args", "routed"),
+    ("launch_args", "args"),
     [
-        (ON, None, None, True),
-        (ON, ["--search"], ["--search"], True),
-        ("", None, None, False),
-        ("", ["--search"], ["--search"], False),
+        (None, None),
+        (["--search"], ["--search"]),
     ],
 )
 async def test_a_fork_takes_its_projects_connection(
     make_client: _Build,  # noqa: F811
     db_uri: str,
-    features: str,
     launch_args: list[str] | None,
     args: list[str] | None,
-    routed: bool,
 ) -> None:
     conversations = SqlAlchemyConversationStore(db_uri)
-    async with make_client(features, False) as client:
+    async with make_client(False) as client:
         uploaded = await post_session_bundle(
             client.post, "/v1/sessions", CODEX_NATIVE_BUNDLE, metadata={}
         )
@@ -218,7 +201,7 @@ async def test_a_fork_takes_its_projects_connection(
     fork = conversations.get_conversation(forked.json()["id"])
     assert fork is not None
     assert sorted(fork.terminal_launch_args or []) == sorted(args or [])
-    assert (ROUTING_LABEL in fork.labels) is routed
+    assert ROUTING_LABEL in fork.labels
 
 
 @pytest.mark.parametrize("bound", [True, False])
@@ -228,7 +211,7 @@ async def test_a_fork_of_a_session_on_the_hosts_configuration_drops_its_profile(
     bound: bool,
 ) -> None:
     conversations = SqlAlchemyConversationStore(db_uri)
-    async with make_client(ON, False) as client:
+    async with make_client(False) as client:
         uploaded = await post_session_bundle(
             client.post, "/v1/sessions", CODEX_NATIVE_BUNDLE, metadata={}
         )

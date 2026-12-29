@@ -13,7 +13,6 @@ from fastapi import Request
 from omnigent.project_connections import (
     ProjectConnectionError,
     ambient_credentials_to_strip,
-    connections_enabled,
     connections_from_config,
     harness_family,
     merge_claude_settings,
@@ -27,7 +26,6 @@ from omnigent.project_connections import (
     with_connection,
     without_connection,
 )
-from omnigent.server.feature_flags import resolve_feature_flags
 
 CID = "0123456789abcdef0123456789abcdef"
 MANAGED = {"source": "managed", "connection_id": CID}
@@ -197,38 +195,10 @@ def test_project_required_config_key_must_be_a_boolean(value: object) -> None:
         project_required_from_config({"project_required": value})
 
 
-def _request(features: str, *, required: bool) -> Request:
-    app = SimpleNamespace(
-        state=SimpleNamespace(
-            feature_flags=resolve_feature_flags({"OMNIGENT_FEATURES": features}),
-            project_required=required,
-        )
-    )
-    return cast(Request, SimpleNamespace(app=app))
-
-
-@pytest.mark.parametrize(
-    ("features", "required", "connections", "needed"),
-    [
-        ("project_connections", True, True, True),
-        ("project_connections", False, True, False),
-        # The key applies only while the feature is on.
-        ("", True, False, False),
-        ("-project_connections", True, False, False),
-    ],
-)
-def test_project_connections_gate_and_project_required(
-    features: str, required: bool, connections: bool, needed: bool
-) -> None:
-    request = _request(features, required=required)
-    assert connections_enabled(request) is connections
-    assert project_required(request) is needed
-
-
-def test_gate_is_off_for_an_app_without_feature_flags() -> None:
-    request = cast(Request, SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace())))
-    assert connections_enabled(request) is False
-    assert project_required(request) is False
+@pytest.mark.parametrize(("state", "needed"), [({}, False), ({"project_required": True}, True)])
+def test_project_required_follows_the_server_config(state: dict[str, bool], needed: bool) -> None:
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(**state)))
+    assert project_required(cast(Request, request)) is needed
 
 
 @pytest.mark.parametrize(

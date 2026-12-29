@@ -126,8 +126,8 @@ class ForkServer:
         """
         for feature in _WEB_FEATURES:
             features[feature.value] = flags.enabled(feature)
-        # Always on; a web client of an earlier build shows the modes only when told so.
-        features["unattended_sessions"] = True
+        # Always on; a runner or web client of an earlier build acts on them only when told so.
+        features.update(project_connections=True, unattended_sessions=True)
         for part in _ordered_parts():
             if part.add_frontend_features is not None:
                 part.add_frontend_features(self, features)

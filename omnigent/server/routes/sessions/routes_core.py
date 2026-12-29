@@ -5864,7 +5864,7 @@ def register_core_routes(
                     )
                     if owned is None:
                         raise OmnigentError("Project not found", code=ErrorCode.NOT_FOUND)
-                    refuse_unrouted_move(request, members, owned.config)
+                    refuse_unrouted_move(members, owned.config)
         if set_nest:
             from omnigent.server.session_orchestration import require_owned_session
 
@@ -6237,7 +6237,7 @@ def register_core_routes(
             )
         if set_project:
             filed = await move_session(
-                request, conversation_store, project_store, session_id, user_id, body.project_id
+                conversation_store, project_store, session_id, user_id, body.project_id
             )
             if not filed:
                 raise _session_not_found()

@@ -18,7 +18,6 @@ from omnigent.project_connection_models import (
     with_project_models,
 )
 from omnigent.server.auth import LEVEL_OWNER
-from omnigent.server.feature_flags import resolve_feature_flags
 from tests._helpers.managed_route import routed_labels
 
 if TYPE_CHECKING:
@@ -124,7 +123,6 @@ def test_session_options_follow_the_project_connection(family: str, harness: str
 async def test_session_options_use_the_session_owners_project() -> None:
     # A collaborator viewing the session sees the owner's project models.
     state = SimpleNamespace(
-        feature_flags=resolve_feature_flags({"OMNIGENT_FEATURES": "project_connections"}),
         project_store=_Store({"connections": {"codex": _binding()}}),
         managed_connections_store=_connections("haiku"),
         permission_store=SimpleNamespace(
@@ -163,7 +161,6 @@ async def test_a_snapshot_says_why_a_connection_left_no_models(
     binding = {"source": "managed", "connection_id": "a" * 32, "enforce": enforce}
     offered = [{"id": model, "harnesses": ["codex"]} for model in models]
     state = SimpleNamespace(
-        feature_flags=resolve_feature_flags({"OMNIGENT_FEATURES": "project_connections"}),
         project_store=_Store({"connections": {"codex": binding}}),
         managed_connections_store=SimpleNamespace(
             get=lambda _id, user_id: SimpleNamespace(effective_models=lambda: offered)
@@ -187,7 +184,6 @@ async def test_a_session_on_the_persons_own_account_keeps_the_accounts_models(
 ) -> None:
     """Its project's connection is optional, and the session does not use it."""
     state = SimpleNamespace(
-        feature_flags=resolve_feature_flags({"OMNIGENT_FEATURES": "project_connections"}),
         project_store=_Store({"connections": {"copilot": _binding()}}),
         managed_connections_store=_connections(*models),
     )
@@ -218,20 +214,18 @@ def test_copilot_on_a_connection_without_models_is_not_offered_the_accounts(enfo
 
 
 @pytest.mark.parametrize(
-    ("features", "project_id", "user_id", "expected"),
+    ("project_id", "user_id", "expected"),
     [
-        ("project_connections", "p", "owner", [{**ROWS[2], "isDefault": True}]),
-        ("project_connections", "p", "other", ROWS),
-        ("project_connections", None, "owner", ROWS),
-        ("", "p", "owner", ROWS),
+        ("p", "owner", [{**ROWS[2], "isDefault": True}]),
+        ("p", "other", ROWS),
+        (None, "owner", ROWS),
     ],
-    ids=["own-project", "not-the-owner", "no-project", "feature-off"],
+    ids=["own-project", "not-the-owner", "no-project"],
 )
 async def test_a_host_listing_follows_the_new_sessions_project(
-    features: str, project_id: str | None, user_id: str, expected: list[dict[str, str]]
+    project_id: str | None, user_id: str, expected: list[dict[str, str]]
 ) -> None:
     state = SimpleNamespace(
-        feature_flags=resolve_feature_flags({"OMNIGENT_FEATURES": features}),
         project_store=_Store({"connections": {"codex": _binding()}}),
         managed_connections_store=_connections("haiku"),
     )

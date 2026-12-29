@@ -16,7 +16,6 @@ from omnigent.project_connections import (
     connection_for_new_session,
 )
 from omnigent.runner import tool_dispatch
-from omnigent.server.feature_flags import resolve_feature_flags
 from omnigent.server.scheduled import fire, source_session
 
 CID = "c" * 32
@@ -45,7 +44,6 @@ class _Projects:
 
 def _resolve(**overrides: Any) -> dict[str, str]:
     inputs: dict[str, Any] = {
-        "enabled": True,
         "required": False,
         "project_store": _Projects({"p": CODEX_PROJECT}),
         "project_id": None,
@@ -86,10 +84,9 @@ def test_native_copilot_is_routed_by_its_own_or_its_parents_project(
         ({"harness": "codex-native"}, True),
         ({"harness": "codex"}, True),
         ({"is_child": True, "project_id": None, "parent_project_id": "p"}, True),
-        # Another family, the agent's own credential, and the feature off say nothing.
+        # Another family and the agent's own credential say nothing.
         ({"harness": "claude-native"}, False),
         ({"executor_auth": object()}, False),
-        ({"enabled": False}, False),
     ],
 )
 def test_a_session_beside_an_optional_host_binding_says_why_it_has_no_connection(
@@ -104,19 +101,15 @@ def test_a_session_beside_an_optional_host_binding_says_why_it_has_no_connection
         assert "choose one in the project's settings" in labels[NOTE]
 
 
-def test_required_project_refuses_only_top_level_sessions_while_on() -> None:
+def test_required_project_refuses_only_top_level_sessions() -> None:
     with pytest.raises(ProjectConnectionError, match="requires a project"):
         _resolve(required=True)
     assert _resolve(required=True, is_child=True) == {}
-    assert _resolve(enabled=False, required=True) == {}
 
 
-def _fire_deps(features: str, *, project_required: bool = False) -> SimpleNamespace:
+def _fire_deps(*, project_required: bool = False) -> SimpleNamespace:
     return SimpleNamespace(
-        app_state=SimpleNamespace(
-            feature_flags=resolve_feature_flags({"OMNIGENT_FEATURES": features}),
-            project_required=project_required,
-        ),
+        app_state=SimpleNamespace(project_required=project_required),
         project_store=_Projects({"p": CODEX_PROJECT, "c": CLAUDE_PROJECT}),
         single_user_owner=None,
     )
@@ -142,13 +135,8 @@ async def test_scheduled_run_follows_the_project_connection() -> None:
         id="t", agent_id="ag", user_id="owner", project_id="p", permission_mode=None
     )
 
-    args, labels = await launch_options(_fire_deps("project_connections"), task, **_fire_agent())
+    args, labels = await launch_options(_fire_deps(), task, **_fire_agent())
     assert (args, labels) == (None, {"omnigent.permission": "kept", **ROUTING})
-    # Off: upstream's answer, untouched.
-    assert await launch_options(_fire_deps(""), task, **_fire_agent()) == (
-        None,
-        {"omnigent.permission": "kept"},
-    )
 
 
 async def test_scheduled_claude_run_keeps_only_its_mode_beside_a_connection() -> None:
@@ -158,9 +146,7 @@ async def test_scheduled_claude_run_keeps_only_its_mode_beside_a_connection() ->
     task = SimpleNamespace(
         id="t", agent_id="ag", user_id="owner", project_id="c", permission_mode="acceptEdits"
     )
-    args, labels = await launch_options(
-        _fire_deps("project_connections"), task, **_fire_agent("claude-native")
-    )
+    args, labels = await launch_options(_fire_deps(), task, **_fire_agent("claude-native"))
     # The fire path records the mode only from exactly these arguments.
     assert args == ["--permission-mode", "acceptEdits"]
     assert labels["omnigent.managed_connection"] == CID
@@ -174,24 +160,7 @@ async def test_scheduled_run_without_a_required_project_fails_the_fire() -> None
         id="t", agent_id="ag", user_id="owner", project_id=None, permission_mode=None
     )
     with pytest.raises(fire._CannotLaunchScheduledFire) as raised:
-        await launch_options(
-            _fire_deps("project_connections", project_required=True), task, **_fire_agent()
-        )
-    assert raised.value.error_code == "project_connection_refused"
-
-
-async def test_scheduled_run_fails_when_the_feature_cannot_be_read() -> None:
-    """The run would otherwise start without the connection its project may enforce."""
-    launch_options = project_connection_create.wrap_scheduled_launch_options(
-        _no_permission_mode, fire
-    )
-    task = SimpleNamespace(
-        id="t", agent_id="ag", user_id="owner", project_id="p", permission_mode=None
-    )
-    deps = _fire_deps("project_connections")
-    deps.app_state.feature_flags = SimpleNamespace(enabled=lambda _feature: 1 / 0)
-    with pytest.raises(fire._CannotLaunchScheduledFire, match="Run the task again") as raised:
-        await launch_options(deps, task, **_fire_agent())
+        await launch_options(_fire_deps(project_required=True), task, **_fire_agent())
     assert raised.value.error_code == "project_connection_refused"
 
 

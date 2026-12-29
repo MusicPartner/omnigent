@@ -45,7 +45,7 @@ _connections: ManagedConnections | None = None
 
 
 def configure_key_refusal(connections: ManagedConnections | None) -> None:
-    """The server's connections; ``None`` (the feature is off) writes no note."""
+    """The server's connections; ``None`` (no credential key) writes no note."""
     global _connections
     _connections = connections
 
