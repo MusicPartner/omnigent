@@ -9,6 +9,7 @@ import {
   copilotCredentialCopy,
   copilotProviders,
   copilotSignInStatus,
+  copilotSwitch,
   forkCredentialCopy,
   githubSignIn,
   isCopilotAccountHarness,
@@ -236,6 +237,39 @@ describe("a sign-in that sessions without a terminal don't take", () => {
 
   it("stays marked for the terminal", () => {
     expect(lines("copilot-native")[0]).toBe("example-user · in use");
+  });
+});
+
+describe("copilotSwitch", () => {
+  const SETUP = {
+    id: "github:setup-token",
+    label: "GitHub token stored by omnigent setup",
+    auth_type: "in the secret store",
+  };
+  const on = (harness: string, ...rows: (typeof APPS_SIGN_IN)[]) =>
+    copilotSwitch(providers(...rows), harness);
+
+  it("can switch where the login decides, also beside a token no session takes", () => {
+    expect(on("copilot-native", used(STORE_SIGN_IN))).toEqual({ blocked: false });
+    expect(on("acp:copilot-cli", used(STORE_SIGN_IN), SETUP)).toEqual({ blocked: false });
+  });
+
+  it("names the token that goes before the login", () => {
+    expect(on("copilot", STORE_SIGN_IN, used(ENV_SIGN_IN))).toEqual({
+      blocked: true,
+      reason:
+        "The GH_TOKEN environment variable goes before Copilot's own login. To switch accounts, remove it first.",
+    });
+    expect(on("copilot-native", ENV_SIGN_IN, used(SETUP))?.reason).toBe(
+      "The GitHub token stored by omnigent setup goes before Copilot's own login. To switch accounts, remove it first.",
+    );
+  });
+
+  it("leaves a refused token to the card, and has nothing to switch without an account", () => {
+    const refused = { ...SETUP, auth_type: `${used(SETUP).auth_type}, refused by GitHub` };
+    expect(on("copilot", refused)).toEqual({ blocked: true });
+    expect(on("copilot")).toBeNull();
+    expect(copilotSwitch(undefined, "copilot")).toBeNull();
   });
 });
 

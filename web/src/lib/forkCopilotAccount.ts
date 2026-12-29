@@ -228,6 +228,32 @@ function shortLogin(login: string): string {
   return login.length <= CARD_LOGIN_MAX ? login : `${login.slice(0, CARD_LOGIN_MAX - 3)}...`;
 }
 
+/** Whether Copilot's own login decides the account, and else what goes before it. */
+export interface CopilotSwitch {
+  blocked: boolean;
+  /** What goes before the login; left out where the card already says it. */
+  reason?: string;
+}
+
+/** What "Switch account" can do for *harness*; `null` when no account is signed in. */
+export function copilotSwitch(
+  account: HarnessAccount | undefined,
+  harness: string,
+): CopilotSwitch | null {
+  const providers = copilotProviders(account, harness) ?? [];
+  const [used] = copilotAccounts(providers);
+  if (!used) return null;
+  if (used.token === null) return { blocked: false };
+  if (used.refused) return { blocked: true };
+  const envPrefix = `${GITHUB_PREFIX}env:`;
+  const variable = providers.find(({ id }) => id.startsWith(envPrefix))?.id.slice(envPrefix.length);
+  const source = used.token === "setup" ? used.title : `${variable} environment variable`;
+  return {
+    blocked: true,
+    reason: `The ${source} goes before Copilot's own login. To switch accounts, remove it first.`,
+  };
+}
+
 function accountSignInStatus(
   account: HarnessAccount | undefined,
   harness: string | undefined,

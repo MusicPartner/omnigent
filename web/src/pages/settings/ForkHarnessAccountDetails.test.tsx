@@ -271,6 +271,69 @@ describe("GitHub Copilot page", () => {
   });
 });
 
+describe.each([
+  ["copilot-native", "copilot"],
+  ["acp:copilot-cli", "acp:copilot-cli"],
+])("Switch account on the page of %s", (harness, accountKey) => {
+  function show(row: typeof APPS_SIGN_IN, overrides: Partial<Host> = {}) {
+    hosts = [
+      host({
+        configured_harnesses: { [harness]: true },
+        harness_login_supported: true,
+        harness_accounts: {
+          [accountKey]: providersAccount({
+            ...row,
+            auth_type: `${row.auth_type}, used by sessions`,
+          }),
+        },
+        ...overrides,
+      }),
+    ];
+    renderAt(`/settings/harnesses/${harness}?tab=settings`);
+  }
+  const button = () => screen.queryByRole("button", { name: /Switch account/ });
+  const card = () => screen.getByText("GitHub sign-in").closest("section")!;
+
+  it("opens the sign-in dialog, in place of the word Configured", async () => {
+    setupSteps = {
+      [harness]: [
+        {
+          kind: "auth",
+          title: "Sign in to GitHub Copilot",
+          detail: "Sign in on the host.",
+          action: "command",
+          command: "copilot login",
+        },
+      ],
+    } as typeof setupSteps;
+    show(STORE_SIGN_IN);
+
+    expect(within(card()).queryByText("Configured")).toBeNull();
+    fireEvent.click(button()!);
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Authenticate" }));
+    expect(within(dialog).getByText("copilot login")).toBeTruthy();
+  });
+
+  it("is disabled, and says why, while a token goes before the login", () => {
+    show(ENV_SIGN_IN);
+
+    expect(button()).toBeDisabled();
+    expect(within(card()).queryByText("Configured")).toBeNull();
+    expect(within(card()).getByText(/^The GH_TOKEN environment variable goes before/)).toBeTruthy();
+  });
+
+  it.each([
+    ["an older host", { harness_login_supported: false }, true],
+    ["a server that doesn't set harnesses up", {}, false],
+  ])("is not offered on %s", (_case, overrides, offered) => {
+    repair = offered;
+    show(STORE_SIGN_IN, overrides);
+
+    expect(button()).toBeNull();
+  });
+});
+
 describe("Copilot CLI page", () => {
   it("shows the Copilot account, not the generic ACP line", () => {
     hosts = [
