@@ -184,11 +184,24 @@ export function copilotAccounts(providers: readonly HarnessAccountProvider[]): C
   return identified.length > 0 ? identified : accounts;
 }
 
+/** The account's name on its own, e.g. "octocat". */
+function accountName({ login, title, token }: CopilotAccount): string {
+  const unnamed = token === "environment" ? "GitHub token from the environment" : "GitHub account";
+  return login ?? title ?? unnamed;
+}
+
+/** The name of the account that *harness* signs in with; `null` when the host reports none. */
+export function usedCopilotAccount(
+  account: HarnessAccount | undefined,
+  harness: string,
+): string | null {
+  const [used] = copilotAccounts(copilotProviders(account, harness) ?? []);
+  return used ? accountName(used) : null;
+}
+
 /** One account in the list of all of them, e.g. "octocat · in use". */
 export function copilotAccountText(account: CopilotAccount): string {
-  const fromEnvironment = account.token === "environment";
-  const unnamed = fromEnvironment ? "GitHub token from the environment" : "GitHub account";
-  const name = account.login ?? account.title ?? unnamed;
+  const name = accountName(account);
   if (!account.used) return name;
   const refused = account.refused ? " · refused by GitHub" : "";
   return account.usedWithoutConnectionOnly
@@ -230,20 +243,32 @@ function shortLogin(login: string): string {
 
 /** Whether Copilot's own login decides the account, and else what goes before it. */
 export interface CopilotSwitch {
+  /** A token goes before the login: the button is there, but disabled. */
   blocked: boolean;
-  /** What goes before the login; left out where the card already says it. */
+  /** What decides instead of the login; left out where the card already says it. */
   reason?: string;
 }
 
-/** What "Switch account" can do for *harness*; `null` when no account is signed in. */
+/**
+ * What "Switch account" can do for *harness*; `null` when no account is signed in.
+ *
+ * @param connection The model connection, if any, whose sessions use the person's own sign-in.
+ */
 export function copilotSwitch(
   account: HarnessAccount | undefined,
   harness: string,
+  connection?: string,
 ): CopilotSwitch | null {
   const providers = copilotProviders(account, harness) ?? [];
   const [used] = copilotAccounts(providers);
   if (!used) return null;
-  if (used.token === null) return { blocked: false };
+  if (used.token === null) {
+    if (connection === undefined) return { blocked: false };
+    return {
+      blocked: false,
+      reason: `Sessions on the model connection ${connection} use the sign-in in ${PASSTHROUGH_FILES.join(" or ")}, which \`${COPILOT_LOGIN_COMMAND}\` doesn't change.`,
+    };
+  }
   if (used.refused) return { blocked: true };
   const envPrefix = `${GITHUB_PREFIX}env:`;
   const variable = providers.find(({ id }) => id.startsWith(envPrefix))?.id.slice(envPrefix.length);

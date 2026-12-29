@@ -40,6 +40,7 @@ import { useHarnessSetupSteps } from "@/lib/agentLabels";
 import { useServerInfo } from "@/lib/CapabilitiesContext";
 import { copyText } from "@/lib/clipboard";
 import { isCopilotAccountHarness } from "@/lib/forkCopilotAccount";
+import { builtinHarness } from "@/lib/harnessRows";
 import {
   HARNESS_CREDENTIAL_COPY,
   harnessAuthableOnHost,
@@ -116,7 +117,7 @@ export function HarnessFixDialog(props: HarnessFixDialogProps) {
   const { mutateAsync: installHarness } = useInstallHarness(hostId);
   const info = useServerInfo();
   const setupSteps = useHarnessSetupSteps();
-  const canonicalHarness = canonicalNativeHarness(harness);
+  const canonicalHarness = canonicalNativeHarness(builtinHarness(harness));
   const accountKey = harnessAccountKey(harness);
   const credentialFamily = harnessCredentialFamily(harness);
   const detectedCredentials = useDetectedCredentials(hostId, open && credentialFamily !== null);
@@ -1366,7 +1367,7 @@ function ErrorState({ error, hostName }: { error: string; hostName: string }) {
   );
 }
 
-function CommandRow({
+export function CommandRow({
   command,
   part,
 }: {

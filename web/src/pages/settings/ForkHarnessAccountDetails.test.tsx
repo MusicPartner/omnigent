@@ -48,6 +48,12 @@ const STARTUP: HarnessStartup = {
 };
 let startup = STARTUP;
 
+const refresh = vi.hoisted(() => vi.fn());
+let connections: { name: string; passthrough_families: string[] }[] | null = null;
+vi.mock("@/hooks/useConnections", () => ({
+  useManagedConnections: (enabled: boolean) => ({ data: connections, isPending: !enabled }),
+}));
+
 let hosts: Host[] = [];
 vi.mock("@/hooks/useHosts", async (importActual) => ({
   ...(await importActual()),
@@ -59,6 +65,7 @@ vi.mock("@/hooks/useHosts", async (importActual) => ({
     }),
   useHarnessStartup: () => ({ data: startup, error: null, isPending: false }),
   useRefreshHarnessAccounts: () => ({ data: undefined, isPending: false }),
+  refreshHarnessesOnHost: refresh,
 }));
 
 // The harness version report: a footer per report id, none by default.
@@ -115,6 +122,7 @@ vi.mock("@/lib/agentLabels", async (importActual) => ({
 afterEach(() => {
   cleanup();
   hosts = [];
+  connections = null;
   setupSteps = {};
   startup = STARTUP;
   versions = {};
@@ -274,6 +282,7 @@ describe("GitHub Copilot page", () => {
 describe.each([
   ["copilot-native", "copilot"],
   ["acp:copilot-cli", "acp:copilot-cli"],
+  ["acp:copilot-cli--review", "acp:copilot-cli"],
 ])("Switch account on the page of %s", (harness, accountKey) => {
   function show(row: typeof APPS_SIGN_IN, overrides: Partial<Host> = {}) {
     hosts = [
@@ -294,31 +303,52 @@ describe.each([
   const button = () => screen.queryByRole("button", { name: /Switch account/ });
   const card = () => screen.getByText("GitHub sign-in").closest("section")!;
 
-  it("opens the sign-in dialog, in place of the word Configured", async () => {
-    setupSteps = {
-      [harness]: [
-        {
-          kind: "auth",
-          title: "Sign in to GitHub Copilot",
-          detail: "Sign in on the host.",
-          action: "command",
-          command: "copilot login",
-        },
-      ],
-    } as typeof setupSteps;
+  // Opens the dialog; "Check again" then finds *after* on the host.
+  async function check(after: typeof APPS_SIGN_IN | null) {
+    const rows = after ? [{ ...after, auth_type: `${after.auth_type}, used by sessions` }] : [];
+    refresh.mockResolvedValue({
+      configured_harnesses: { [harness]: true },
+      harness_accounts: { [accountKey]: providersAccount(...rows) },
+    });
     show(STORE_SIGN_IN);
-
+    await waitFor(() => expect(button()).toBeTruthy());
     expect(within(card()).queryByText("Configured")).toBeNull();
     fireEvent.click(button()!);
-    const dialog = await screen.findByRole("dialog");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Authenticate" }));
+    const dialog = await screen.findByRole("dialog", { name: /^Switch .* account$/ });
     expect(within(dialog).getByText("copilot login")).toBeTruthy();
+    expect(within(dialog).getByText(/^Every new session on my-laptop .* new account/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Check again" }));
+    return dialog;
+  }
+
+  it.each([
+    ["the same account", STORE_SIGN_IN, "The account on my-laptop is still example-user."],
+    ["no account", null, "my-laptop reports no GitHub account."],
+  ])("stays open and says so when the host then reports %s", async (_case, after, words) => {
+    const dialog = await check(after);
+
+    expect(await within(dialog).findByText(words)).toBeTruthy();
+    expect(screen.getByRole("dialog")).toBeTruthy();
   });
 
-  it("is disabled, and says why, while a token goes before the login", () => {
+  it("closes once the host reports another account", async () => {
+    await check({ ...STORE_SIGN_IN, label: "GitHub account second-login" });
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("names the sign-in files, without a button, where a connection uses them", async () => {
+    connections = [{ name: "Gateway", passthrough_families: ["copilot"] }];
+    show(STORE_SIGN_IN);
+
+    expect(await screen.findByText(/^Sessions on the model connection Gateway use/)).toBeTruthy();
+    expect(button()).toBeNull();
+  });
+
+  it("is disabled, and says why, while a token goes before the login", async () => {
     show(ENV_SIGN_IN);
 
-    expect(button()).toBeDisabled();
+    await waitFor(() => expect(button()).toBeDisabled());
     expect(within(card()).queryByText("Configured")).toBeNull();
     expect(within(card()).getByText(/^The GH_TOKEN environment variable goes before/)).toBeTruthy();
   });
@@ -489,6 +519,29 @@ describe.each([
 
     expect(within(card()).getByText("Configured").parentElement?.textContent).toBe("Configured");
   });
+});
+
+it("shows a person's own Copilot entry the sign-in command of the built-in agent", async () => {
+  setupSteps = {
+    "acp:copilot-cli": [
+      {
+        kind: "auth",
+        title: "Sign in to GitHub Copilot",
+        detail: "Sign in on the host.",
+        action: "command",
+        command: "copilot login",
+        status_key: "authed",
+      },
+    ],
+  };
+  hosts = [host({ configured_harnesses: { "acp:copilot-cli--review": "needs-auth" } })];
+  renderAt("/settings/harnesses/acp:copilot-cli--review?tab=settings");
+
+  fireEvent.click(screen.getByRole("button", { name: "Reconfigure" }));
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Authenticate" }));
+  expect(within(dialog).getByText("copilot login")).toBeTruthy();
+  expect(within(dialog).queryByText("omni setup")).toBeNull();
 });
 
 describe("ACP agents", () => {

@@ -265,6 +265,16 @@ describe("copilotSwitch", () => {
     );
   });
 
+  it("offers no switch where a connection uses the sign-in files", () => {
+    const account = providers(APPS_SIGN_IN, used(STORE_SIGN_IN));
+    expect(copilotSwitch(account, "copilot-native", "Gateway")).toEqual({
+      blocked: false,
+      reason:
+        "Sessions on the model connection Gateway use the sign-in in apps.json or hosts.json, which `copilot login` doesn't change.",
+    });
+    expect(copilotSwitch(providers(used(ENV_SIGN_IN)), "copilot", "Gateway")?.blocked).toBe(true);
+  });
+
   it("leaves a refused token to the card, and has nothing to switch without an account", () => {
     const refused = { ...SETUP, auth_type: `${used(SETUP).auth_type}, refused by GitHub` };
     expect(on("copilot", refused)).toEqual({ blocked: true });

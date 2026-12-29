@@ -20,7 +20,8 @@ import {
   isCopilotAccountHarness,
 } from "@/lib/forkCopilotAccount";
 import { harnessAccountKey } from "@/lib/nativeHarnessModes";
-import type { HarnessRow } from "@/lib/harnessRows";
+import { builtinHarness, type HarnessRow } from "@/lib/harnessRows";
+import { useManagedConnections } from "@/hooks/useConnections";
 import { harnessFixMode, type harnessStatus } from "@/lib/harnessFix";
 
 // Where a family's rows come from, shown above each of its lists.
@@ -177,7 +178,8 @@ export function useDetails(
   const missingExecutable = acp && startup != null && !startup.resolved_path;
   const account = host?.harness_accounts?.[harnessAccountKey(entry.harness)];
   const loginCommand =
-    useHarnessSetupSteps()[entry.harness]?.find((step) => step.kind === "auth")?.command ?? null;
+    useHarnessSetupSteps()[builtinHarness(entry.harness)]?.find((step) => step.kind === "auth")
+      ?.command ?? null;
   const forkCopy = host
     ? forkCredentialCopy({
         harness: entry.harness,
@@ -196,14 +198,16 @@ export function useDetails(
       ? (forkCopy?.status ?? null)
       : null;
   // Under the conditions of the other harnesses' "Switch account".
-  const switching =
+  const switches =
     status.ready &&
     canFix &&
     !missingExecutable &&
     host?.harness_login_supported === true &&
-    isCopilotAccountHarness(entry.harness)
-      ? copilotSwitch(account, entry.harness)
-      : null;
+    isCopilotAccountHarness(entry.harness);
+  const { data: connections, isPending } = useManagedConnections(switches);
+  const passing = connections?.find((row) => row.passthrough_families.includes("copilot"));
+  const switching =
+    switches && !isPending ? copilotSwitch(account, entry.harness, passing?.name) : null;
   // Fork rows and the terminal Copilot show the fork's credential card.
   const forkPanel = entry.kind !== "native" || forkCopy !== null;
   return {
@@ -216,8 +220,7 @@ export function useDetails(
     account,
     forkPanel,
     switching,
-    /** "Switch account" opens the sign-in dialog, since Copilot has no sign-out command. */
-    canSwitch: switching?.blocked === false,
+    canSwitch: switching?.blocked === false && !switching.reason,
   };
 }
 
