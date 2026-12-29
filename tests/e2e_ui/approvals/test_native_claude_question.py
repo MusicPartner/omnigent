@@ -6,13 +6,18 @@ Claude's tool, command hook, transcript forwarding, and the browser run live.
 
 from __future__ import annotations
 
+import contextlib
 import json
+import threading
 import uuid
+from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import httpx
 import pytest
 from playwright.sync_api import Page, expect
 
+from omnigent.harnesses.claude_native import bridge
 from tests._helpers.polling import poll_until
 from tests.e2e._native_resume_helpers import wait_for_terminal_ready
 from tests.e2e.conftest import get_mock_requests
@@ -23,6 +28,38 @@ from tests.e2e_ui.messages.test_native_claude_render_parity import (
     _type_into_tui,
     _wait_terminal_connected,
 )
+
+
+@contextlib.contextmanager
+def _permission_timeout(session_id: str) -> Iterator[list[dict]]:
+    """Give this session's real hook the server's empty-200 timeout response."""
+    received: list[dict] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+        def do_POST(self) -> None:
+            received.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            self.send_response(200)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+    config_path = bridge.bridge_dir_for_conversation_id(session_id) / "permission_hook.json"
+    original = config_path.read_bytes()
+    config = json.loads(original)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    config["ap_server_url"] = f"http://127.0.0.1:{server.server_port}"
+    thread.start()
+    try:
+        config_path.write_text(json.dumps(config))
+        yield received
+    finally:
+        config_path.write_bytes(original)
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
 
 
 @pytest.mark.nightly
@@ -81,7 +118,10 @@ def test_native_question_reaches_chat_and_returns_to_claude(
     page.goto(f"{base_url}/c/{session_id}")
     _open_terminal_view(page)
     _wait_terminal_connected(page)
-    with httpx.Client(base_url=base_url, timeout=10) as client:
+    timeout_scope = (
+        _permission_timeout(session_id) if hook_result == "timeout" else contextlib.nullcontext([])
+    )
+    with timeout_scope as received:
         prompt = f"Use AskUserQuestion to ask me to choose Alpha or Bravo ({marker})."
         if input_surface == "terminal":
             _type_into_tui(page, prompt)
@@ -100,15 +140,6 @@ def test_native_question_reaches_chat_and_returns_to_claude(
             assert pending["pending_elicitations"]
             form.get_by_role("radio", name="Alpha").check()
             form.get_by_test_id("ask-user-question-submit").click()
-        else:
-            form = page.get_by_test_id("ask-user-question-form")
-            expect(form).to_be_visible(timeout=60_000)
-            expect(form).to_contain_text(question)
-            # Ending the wait without a verdict gives the hook the timeout's empty 200.
-            [card] = client.get(f"/v1/sessions/{session_id}").json()["pending_elicitations"]
-            data = {"elicitation_id": card["elicitation_id"]}
-            event = {"type": "external_elicitation_resolved", "data": data}
-            client.post(f"/v1/sessions/{session_id}/events", json=event).raise_for_status()
 
         expected = completion if hook_result == "answer" else fallback_question
         expect(page.get_by_text(expected, exact=True)).to_be_visible(timeout=60_000)
@@ -129,6 +160,7 @@ def test_native_question_reaches_chat_and_returns_to_claude(
             assert all(not result.get("is_error") for result in results)
             assert "Alpha" in json.dumps(results)
         else:
+            assert any(posted.get("tool_name") == "AskUserQuestion" for posted in received)
             assert all(result.get("is_error") for result in results)
             assert "normal chat message" in json.dumps(results)
         snapshot = httpx.get(f"{base_url}/v1/sessions/{session_id}", timeout=10).json()
