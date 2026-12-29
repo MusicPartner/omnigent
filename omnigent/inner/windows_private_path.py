@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import ctypes
 import os
+import stat
 from ctypes import wintypes
 from pathlib import Path
 
@@ -101,6 +102,20 @@ def protect_private_path(
         owner.kernel.LocalFree(descriptor)
     if finished:
         owner.verify(path, directory=directory)
+
+
+def open_directory(path: Path) -> Path:
+    """Return *path* once it is a real, owner-only directory (not a link or junction).
+
+    :raises OSError: When *path* is a reparse point, not a directory, or its ACL
+        is not owner-only.
+    """
+    if getattr(os.lstat(path), "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        raise OSError(f"Directory {path.name} is a link or reparse point")
+    if not path.is_dir():
+        raise OSError(f"{path.name} is not a directory")
+    _WindowsOwnerAcl().verify(path, directory=True)
+    return path
 
 
 def owned_by_this_user(path: Path) -> bool:

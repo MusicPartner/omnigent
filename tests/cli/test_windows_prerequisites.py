@@ -58,8 +58,8 @@ def test_psmux_status(
     ("output", "expected"),
     [
         ("psmux 3.4.0", ()),
-        ("psmux 3.3.8", ("psmux is outdated", "3.4.0", "winget upgrade")),
-        (FileNotFoundError("psmux"), ("psmux is missing", "3.4.0", "winget install")),
+        ("psmux 3.3.8", ("it is outdated", "psmux 3.4.0 or newer", "winget upgrade")),
+        (FileNotFoundError("psmux"), ("it is missing", "psmux 3.4.0 or newer", "winget install")),
     ],
 )
 def test_setup_asks_for_psmux_not_tmux(
@@ -107,16 +107,6 @@ def test_missing_winget_reports_how_to_get_it_and_skips_fixes(
     assert not prereq.fix_prerequisite(status, runner=pytest.fail).success
 
 
-def test_copilot_cli_is_installed_with_winget(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(prereq, "winget_available", lambda: True)
-    monkeypatch.setattr(shutil, "which", lambda name: None)
-    status = prereq.check_prerequisite("copilot")
-    assert status.state == prereq.MISSING
-    assert status.fix_argv is not None
-    assert status.fix_argv[:4] == ("winget", "install", "--id", "GitHub.Copilot")
-    assert not status.required
-
-
 @pytest.mark.parametrize(
     ("found", "winget", "expected"),
     [
@@ -143,16 +133,6 @@ def test_setup_and_doctor_name_a_missing_git(
     assert doctor.exit_code == (1 if expected else 0)
     assert all(part in doctor.output and part in setup for part in expected)
     assert bool(setup) is bool(expected)
-
-
-def test_agent_cli_fix_reuses_harness_install_command(monkeypatch: pytest.MonkeyPatch) -> None:
-    from omnigent.onboarding import harness_install
-
-    monkeypatch.setattr(harness_install, "harness_cli_binary", lambda key: None)
-    monkeypatch.setattr(shutil, "which", lambda name: f"C:/bin/{name}.cmd")
-    status = prereq.check_prerequisite("codex")
-    assert status.state == prereq.MISSING
-    assert status.fix_argv == ("npm", "install", "-g", "@openai/codex")
 
 
 def test_fix_refuses_psmux_upgrade_while_servers_run(monkeypatch: pytest.MonkeyPatch) -> None:

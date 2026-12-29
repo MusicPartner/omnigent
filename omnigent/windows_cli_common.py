@@ -28,7 +28,7 @@ def wrap_reject_native(module: Any, original: Callable[[str], None]) -> Callable
             original(harness)
         from omnigent.native import windows_harness_gate
 
-        reason = windows_harness_gate.native_harness_unavailable_reason(
+        reason = windows_harness_gate.harness_unavailable_reason(
             f"{harness}-native", windows=module.IS_WINDOWS
         )
         if reason:
@@ -65,14 +65,19 @@ def wrap_resolve_hook_for_key(original: Callable[..., Any]) -> Callable[..., Any
 
 
 def wrap_dispatch_native_terminal(original: Callable[..., bool]) -> Callable[..., bool]:
-    """Refuse ``omni run --harness claude-native`` like ``omni claude``, before a server starts."""
+    """Refuse what this computer cannot run before a server starts, like ``omni claude``."""
 
     @functools.wraps(original)
     def dispatch(*, harness: str, **options: Any) -> bool:
         from omnigent import cli_common
+        from omnigent.native import windows_harness_gate
         from omnigent.native.native_coding_agents import native_coding_agent_for_harness
 
         agent = native_coding_agent_for_harness(harness)
+        # A terminal's own command gives the reason; a harness without one has only this.
+        reason = windows_harness_gate.harness_unavailable_reason(harness)
+        if agent is None and reason:
+            raise click.ClickException(reason)
         if agent is not None and agent.key in _LOCAL_ATTACH_HARNESSES:
             cli_common.reject_native_on_windows(agent.key)
         return original(harness=harness, **options)

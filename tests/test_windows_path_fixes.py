@@ -19,7 +19,7 @@ from omnigent.windows_exec import NO_CWD_SEARCH, path_only_cmd_argv
 
 patches.install()
 
-from omnigent.harnesses.qwen_native import bridge as qwen_bridge  # noqa: E402
+from omnigent.harnesses.copilot_native import bridge as copilot_bridge  # noqa: E402
 from omnigent.server.routes import _workspace_validation as validation  # noqa: E402
 
 BACKSLASH = chr(92)
@@ -159,7 +159,7 @@ def test_bridge_relay_tmpdir(
     else:
         monkeypatch.setenv("TMPDIR", env_tmpdir)
     monkeypatch.setattr(fixes, "IS_WINDOWS", is_windows)
-    config = qwen_bridge.build_mcp_server_entry(tmp_path)
+    config = copilot_bridge.build_mcp_server_entry(tmp_path)
     assert _collect_tmpdirs(config) == [expected]
 
 

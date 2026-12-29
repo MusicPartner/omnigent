@@ -21,7 +21,7 @@ MAX_WHEEL_ENTRIES = 50000
 MAX_MANIFEST_BYTES = 16 * 1024 * 1024
 SOURCE_FINGERPRINTS = (
     "omnigent/runner/content_search.py",
-    "omnigent/inner/pi_windows.py",
+    "omnigent/inner/windows_private_path.py",
     "omnigent/native/windows_cost_popup.py",
 )
 

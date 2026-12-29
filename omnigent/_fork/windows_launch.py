@@ -9,9 +9,10 @@ Public API: ``prepare_native_powershell_env`` and ``launch_contribution`` in
 
 from __future__ import annotations
 
+import functools
 from typing import Any
 
-from omnigent._fork.patches import Patch, register
+from omnigent._fork.patches import Patch, register, replaces_upstream
 from omnigent.inner.windows_tool_dialect import WindowsShellDialect
 from omnigent.runtime.launch_contributions import (
     LaunchContribution,
@@ -33,6 +34,17 @@ def _jobobject_resolve(original: Any, module: Any) -> Any:
     from omnigent.inner import windows_sandbox_policy
 
     return windows_sandbox_policy.wrap_resolve(original)
+
+
+@replaces_upstream
+def _jobobject_post_spawn(original: Any, module: Any) -> Any:
+    @functools.wraps(original)
+    def post_spawn(self: Any, policy: Any, pid: int) -> Any:
+        from omnigent.inner.windows_job_containment import contain_process_tree
+
+        return contain_process_tree(pid)
+
+    return post_spawn
 
 
 def _find_system_claude(original: Any, module: Any) -> Any:
@@ -127,6 +139,15 @@ register(
         _jobobject_resolve,
         "53e7297f6bf05194",
         "refuse network, egress and credential-proxy policy a Job Object cannot enforce",
+    )
+)
+register(
+    Patch(
+        "omnigent.inner.windows_jobobject_sandbox",
+        "WindowsJobObjectSandboxBackend.post_spawn",
+        _jobobject_post_spawn,
+        "b96a95aad457f054",
+        "refuse a process that cannot be put into its job instead of running it without one",
     )
 )
 register(

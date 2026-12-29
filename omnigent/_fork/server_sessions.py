@@ -26,23 +26,6 @@ register(
 )
 
 
-def _runner_tunnel(original: Any, module: Any) -> Any:
-    from omnigent.runner import fork_primary_session_exit
-
-    return fork_primary_session_exit.wrap_serve_tunnel(original)
-
-
-register(
-    Patch(
-        "omnigent.runner.transports.ws_tunnel.serve",
-        "serve_tunnel",
-        _runner_tunnel,
-        "d34a69797249d8fc",
-        "drain a runner whose primary session was deleted instead of idling for an hour",
-    )
-)
-
-
 def _automatic_approval_launch_args(original: Any, module: Any) -> Any:
     def launch_args(body: Any, *, smart_routing: bool, **kwargs: Any) -> Any:
         # An opt-out that also names ``terminal_launch_args: null`` asks for Manual: New Chat

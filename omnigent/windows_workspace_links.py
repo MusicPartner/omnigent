@@ -17,20 +17,8 @@ import stat
 from collections.abc import Callable
 from pathlib import Path
 
-# Set in a reparse tag that names another location (IsReparseTagNameSurrogate):
-# symlinks and junctions, not placeholders such as cloud files.
-_NAME_SURROGATE = 0x2000_0000
 _SEQUENCE_FIELDS = os.stat_result.n_sequence_fields
 _UINT64_MASK = 2**64 - 1
-
-
-def is_link(found: os.stat_result) -> bool:
-    """Whether an ``lstat`` result is a symlink or a junction."""
-    if stat.S_ISLNK(found.st_mode):
-        return True
-    attributes = getattr(found, "st_file_attributes", 0)
-    tag = getattr(found, "st_reparse_tag", 0)
-    return bool(attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT and tag & _NAME_SURROGATE)
 
 
 def as_link(found: os.stat_result) -> os.stat_result:

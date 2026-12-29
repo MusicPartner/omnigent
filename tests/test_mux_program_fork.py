@@ -9,7 +9,7 @@ import pytest
 
 from omnigent._fork.mux_proxies import MUX_PROXIED_MODULES
 from omnigent.native import mux as native_mux
-from omnigent.native.windows_harness_gate import PSMUX_UNVERIFIED_LOAD_BUFFER_HARNESSES
+from omnigent.native.windows_harness_gate import WINDOWS_REFUSED_TERMINALS
 
 _SOURCE_ROOT = Path(native_mux.__file__).resolve().parents[1]
 _HELPER_FILE = Path(native_mux.__file__).resolve()
@@ -43,8 +43,7 @@ def _module_path(module_name: str) -> Path:
 _PROXIED_PATHS = {_module_path(module) for module, _ in MUX_PROXIED_MODULES}
 # Never started on Windows; a harness the gate lets through needs its proxies back.
 _REFUSED_DIRS = {
-    _SOURCE_ROOT / "harnesses" / f"{name}_native"
-    for name in PSMUX_UNVERIFIED_LOAD_BUFFER_HARNESSES
+    _SOURCE_ROOT / "harnesses" / f"{name}_native" for name in WINDOWS_REFUSED_TERMINALS
 }
 # Supported literal argv shapes; the module proxy rewrites both at call time.
 _PROXIED_SHAPES = {
@@ -55,13 +54,10 @@ _PROXIED_SHAPES = {
 _PROXIED_ARGV_HEADS = {
     "omnigent.repl._tmux_pane": 6,
     "omnigent.inner.terminal": 1,
+    "omnigent.terminals.ws_common": 2,
     "omnigent.harnesses.codex_native.process_registry": 2,
-    "omnigent.harnesses.qwen_native.bridge": 1,
     "omnigent.harnesses.copilot_native.bridge": 3,
-    **{
-        f"omnigent.harnesses.{name}_native.main": 1
-        for name in ("claude", "codex", "copilot", "pi", "qwen")
-    },
+    **{f"omnigent.harnesses.{name}_native.main": 1 for name in ("claude", "codex", "copilot")},
 }
 
 

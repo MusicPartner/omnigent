@@ -30,7 +30,6 @@ import socket
 import subprocess
 import sys
 import tarfile
-import tempfile
 import threading
 import time
 import uuid
@@ -364,9 +363,7 @@ class BenchEnvironment:
         # Set when __aexit__ begins, so a SIGTERM retry knows to stop cancelling.
         self._teardown_started = teardown_started
 
-        # Windows has no /tmp: a literal one is "\tmp" on the current drive.
-        tmp_root = Path(tempfile.gettempdir()) if sys.platform == "win32" else Path("/tmp")
-        self._tmp = tmp_root / f"omni-bench-{uuid.uuid4().hex[:8]}"
+        self._tmp = Path("/tmp") / f"omni-bench-{uuid.uuid4().hex[:8]}"
         # TMPDIR for bench subprocesses, so their terminal sockets can be swept.
         self._child_tmp = self._tmp / "tmp"
         # Spawning and teardown share this lock, so a start cancelled mid-spawn

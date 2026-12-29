@@ -335,7 +335,7 @@ register(
         "omnigent.onboarding.harness_readiness",
         "configured_harness_map",
         _configured_map,
-        "f594ecb92a435406",
+        "f65ba8eda3db5e8b",
         "report the built-in Copilot CLI agent, and a Copilot SDK without its runtime",
         layer=1,
     )
@@ -395,7 +395,7 @@ register(
         "omnigent.onboarding.harness_readiness",
         "_harness_availability_core",
         _availability,
-        "ec8f325cdb7ddd6e",
+        "aa61a008f06ce63b",
         "report native Copilot as binary-missing or version-too-low when it cannot start",
     )
 )

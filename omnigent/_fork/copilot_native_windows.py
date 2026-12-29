@@ -82,8 +82,8 @@ def _make_private(folder: Path, remove: Callable[[Path], None] = shutil.rmtree) 
         acl.create_directory(folder)
     except OSError as exc:
         raise RuntimeError(
-            f"copilot-native bridge path {folder} is not owner-only: others may have written "
-            "to it. Stop the GitHub Copilot sessions, delete it and start again."
+            f"Other accounts could have written to {folder}, so GitHub Copilot was not started. "
+            "Stop its sessions, delete the folder and start again."
         ) from exc
 
 
@@ -117,10 +117,10 @@ def _private_folder(original: Callable[..., Any], module: Any) -> Any:
 
 def owner_only(path: Path) -> bool:
     """Return whether *path* is a real folder whose ACL grants only this user."""
-    from omnigent.harnesses.claude_native import windows_diagnostics
+    from omnigent.inner.windows_private_path import open_directory
 
     try:
-        windows_diagnostics.open_directory(path)
+        open_directory(path)
     except OSError:
         return False
     return True
