@@ -3,14 +3,12 @@ import { fireEvent, render as renderPlain, screen } from "@testing-library/react
 import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ComposerPermissionPicker } from "@/components/composer/ComposerControls";
-import { FALLBACK_SERVER_INFO, type ServerInfo } from "@/lib/capabilities";
 import { authenticatedFetch } from "@/lib/identity";
 import { CopilotPermissionPickers } from "./CopilotPermissionPickers";
 import { useCopilotPermission } from "./useCopilotPermission";
 
 vi.mock("@/lib/identity", () => ({ authenticatedFetch: vi.fn() }));
 
-const enabled = { ...FALLBACK_SERVER_INFO, features: { unattended_sessions: true } };
 const MODES = {
   permission_modes: ["manual", "assisted", "allow-all"],
   execution_modes: ["agent", "plan", "autopilot"],
@@ -34,8 +32,8 @@ function render(ui: ReactElement) {
 // An older server, which declares nothing.
 beforeEach(() => declare({}));
 
-function Picker({ harness, info = enabled }: { harness: string; info?: ServerInfo | "loading" }) {
-  const permission = useCopilotPermission(info, harness);
+function Picker({ harness }: { harness: string }) {
+  const permission = useCopilotPermission(harness);
   return (
     <>
       {permission && <ComposerPermissionPicker {...permission.picker} />}
@@ -46,7 +44,7 @@ function Picker({ harness, info = enabled }: { harness: string; info?: ServerInf
 }
 
 function NewChatPickers() {
-  const permission = useCopilotPermission(enabled, "copilot");
+  const permission = useCopilotPermission("copilot");
   return (
     permission && (
       <CopilotPermissionPickers
@@ -204,23 +202,4 @@ describe("Session launch permissions", () => {
     expect(screen.queryByRole("menuitemradio", { name: "Allow all" })).toBeNull();
     expect(screen.queryByRole("button", { name: /Execution mode/ })).toBeNull();
   });
-
-  it.each(["copilot", "claude-sdk", "codex", "acp:example"])(
-    "hides %s until advertised and on live disable",
-    (harness) => {
-      const { rerender } = render(<Picker harness={harness} info="loading" />);
-      for (const info of [
-        FALLBACK_SERVER_INFO,
-        { ...enabled, features: { unattended_sessions: false } },
-      ]) {
-        rerender(<Picker harness={harness} />);
-        expect(
-          screen.getByRole("button", { name: /Permission mode|When a policy asks/ }),
-        ).toBeEnabled();
-        rerender(<Picker harness={harness} info={info} />);
-        expect(screen.queryByRole("button")).toBeNull();
-        expect(screen.getByRole("status").textContent).toBe("{}");
-      }
-    },
-  );
 });

@@ -4194,7 +4194,6 @@ function NewChatLandingContent({
   });
   const previewHarness = selectedNativeHarness ?? pickedHarness ?? selectedAgent?.harness ?? null;
   const copilotPermission = useCopilotPermission(
-    info,
     selectedAgent && effectiveAgentId !== PENDING_AGENT_ID ? previewHarness : null,
   );
   const previewSandboxProvider =
