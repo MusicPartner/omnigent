@@ -1,23 +1,17 @@
 // How a Windows host's staged file goes into a terminal: as one PowerShell or cmd word.
 
+import { isWindowsHostPath } from "@/hooks/useHostWorktrees";
 import {
   escapeTerminalPath,
   hasRefusedPathCharacter,
   terminalPathsInput,
 } from "./terminalPathWord";
 
-// A drive path (`C:\` or `C:/`) or a UNC path (`\\server\share`).
-const WINDOWS_ABSOLUTE = /^(?:[A-Za-z]:[\\/]|\\\\[^\\/]+\\[^\\/]+)/;
 // Typed bare in PowerShell and cmd.
 const WINDOWS_LITERAL = /^[A-Za-z0-9_\-.\\/:]*$/;
 // PowerShell expands `$` and backticks inside double quotes, cmd expands `%`, and `"` or a
 // typographic double quote (which PowerShell also reads as one) would end the quoting.
 const WINDOWS_REFUSED = /[$`%"\u201C-\u201E]/;
-
-/** Whether `path` is an absolute Windows path: a drive path or a UNC path. */
-export function isWindowsAbsolutePath(path: string): boolean {
-  return WINDOWS_ABSOLUTE.test(path);
-}
 
 /**
  * `path` as one word for PowerShell or cmd: bare when every character is literal, else in double
@@ -34,6 +28,6 @@ export function windowsTerminalPathWord(path: string): string | null {
  */
 export function terminalStagedPathsInput(paths: readonly string[]): string | null {
   return terminalPathsInput(paths, (path) =>
-    isWindowsAbsolutePath(path) ? windowsTerminalPathWord(path) : escapeTerminalPath(path),
+    isWindowsHostPath(path) ? windowsTerminalPathWord(path) : escapeTerminalPath(path),
   );
 }

@@ -1,4 +1,4 @@
-import { isAbsoluteHostLocation } from "@/lib/windowsPathLinks";
+import { isAbsoluteHostPath } from "@/hooks/useHostWorktrees";
 import { useCallback, useMemo } from "react";
 import {
   findAgentTerminal,
@@ -53,7 +53,7 @@ export function useWorkspaceResources({
     environmentQuery,
     // Until the environment answers (an asleep host), the server reports the bound workspace as root.
     pendingWorkspaceRoot:
-      canBrowseWorkspace && !environmentQuery.data && workspace && isAbsoluteHostLocation(workspace)
+      canBrowseWorkspace && !environmentQuery.data && workspace && isAbsoluteHostPath(workspace)
         ? workspace
         : null,
     showFilesPanel: canBrowseWorkspace && environmentQuery.data?.available !== false,

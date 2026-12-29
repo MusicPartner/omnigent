@@ -1,39 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  isWindowsAbsolutePath,
-  terminalStagedPathsInput,
-  windowsTerminalPathWord,
-} from "./forkTerminalPathWord";
+import { terminalStagedPathsInput, windowsTerminalPathWord } from "./forkTerminalPathWord";
 import { terminalPathsInput } from "./terminalPathWord";
 import { stageTerminalFiles } from "./terminalFileStaging";
 
 const STAGED = "C:\\Users\\example\\AppData\\Local\\omnigent-terminal-files\\k1\\d1";
-
-describe("isWindowsAbsolutePath", () => {
-  it.each([
-    "C:\\Users\\example\\a.png",
-    "c:/Users/example/a.png",
-    "\\\\server\\share\\a.png",
-    "\\\\server\\share",
-  ])("accepts %j", (path) => {
-    expect(isWindowsAbsolutePath(path)).toBe(true);
-  });
-
-  it.each([
-    "/tmp/a.png",
-    "C:",
-    "C:a.png",
-    "a.png",
-    "\\Users\\a.png",
-    "\\\\server",
-    "\\\\\\share\\a.png",
-    "//server/share/a.png",
-    "",
-  ])("rejects %j", (path) => {
-    expect(isWindowsAbsolutePath(path)).toBe(false);
-  });
-});
 
 describe("windowsTerminalPathWord", () => {
   it.each([

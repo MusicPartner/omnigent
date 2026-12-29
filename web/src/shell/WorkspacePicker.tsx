@@ -43,7 +43,6 @@ import {
   WorktreeRadioRow,
 } from "./WorktreeRadioRow";
 import { WorkspacePickerEntry } from "./WorkspacePickerEntry";
-import { isWindowsDriveRoot } from "./hostPaths";
 import { driveBreadcrumbItems, workspaceBreadcrumbSeparator } from "./workspaceBreadcrumbs";
 
 /** True for Windows drive-letter paths such as `C:/Users/me` or `C:\\Users\\me`. */
@@ -620,7 +619,7 @@ export function WorkspacePicker({
   }, [currentAbsolute]);
 
   // A drive root goes up to "/", which a Windows host lists as its drives.
-  const parent = isWindowsDriveRoot(currentAbsolute) ? "/" : parentOf(currentAbsolute);
+  const parent = parentOf(currentAbsolute) ?? (isWindowsDrivePath(currentAbsolute) ? "/" : null);
 
   // Filter from the search field, else the path bar (a fragment or a path into this folder).
   const searchFilter = listingFilter(searchInput, currentAbsolute, resolvedHome);

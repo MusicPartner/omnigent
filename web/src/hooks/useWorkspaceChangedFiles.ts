@@ -34,10 +34,9 @@ import { authenticatedFetch } from "@/lib/identity";
 import { isRetryableRequestError } from "@/lib/queryRetry";
 import { listDirectoryViaWorkspaceApi, searchFilesViaWorkspaceApi } from "@/lib/workspaceApi";
 import { isTempConvId } from "@/lib/tempConversationId";
+import { isAbsoluteHostPath, isHostRoot } from "@/hooks/useHostWorktrees";
 import {
-  isAbsoluteHostLocation,
   isWindowsAbsolutePath,
-  isWindowsDriveRoot,
   resolveWindowsChatPath,
   uncBrowseSegment,
   windowsParentLocation,
@@ -739,7 +738,7 @@ export function browseLocationSegment(location: string): string {
  * @returns ``"host"`` when absolute, else ``null``.
  */
 export function browseLocationBase(location: string): "host" | null {
-  return isAbsoluteHostLocation(location) ? "host" : null;
+  return isAbsoluteHostPath(location) ? "host" : null;
 }
 
 /**
@@ -762,7 +761,7 @@ export function finderQueryPrefix(location: string): string {
 export function joinBrowseLocation(location: string, relative: string): string {
   if (!relative) return location;
   if (!location) return relative;
-  if (isWindowsDriveRoot(location)) return `${location}${relative}`;
+  if (isHostRoot(location)) return `${location}${relative}`;
   return location === "/" ? `/${relative}` : `${location}/${relative}`;
 }
 
