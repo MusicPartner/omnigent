@@ -8388,6 +8388,23 @@ def _publish_claude_idle_without_the_hold(
     monkeypatch.setattr(ClaudeIdleHold, "holds", lambda *_args: False)
 
 
+def _find_a_program_at_the_made_up_codex_path(
+    _module: types.ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The fork passes over a configured path without a program, and this one is made up."""
+    from omnigent._platform import resolve_cli_binary
+    from omnigent.inner import codex_windows
+
+    made_up = "/usr/local/bin/codex"
+    monkeypatch.setattr(
+        "omnigent._platform.resolve_cli_binary",
+        lambda binary, **options: (
+            binary if binary == made_up else resolve_cli_binary(binary, **options)
+        ),
+    )
+    monkeypatch.setattr(codex_windows, "prefer_native_codex_exe", lambda path, **_options: path)
+
+
 # Upstream tests that pin what the fork changes on purpose on every platform: a file or one of
 # its tests, with the change it is told about and a text that the change relies on.
 _TOLD_ABOUT_THE_FORK: dict[
@@ -8418,6 +8435,10 @@ _TOLD_ABOUT_THE_FORK: dict[
     "test_stop_leaving_only_a_background_shell_settles_a_working_report": (
         _publish_claude_idle_without_the_hold,
         '\'{"type": "assistant", "message": {"content": []}}\\n\'',
+    ),
+    "tests/inner/test_codex_harness.py::test_executor_factory_reads_env_vars": (
+        _find_a_program_at_the_made_up_codex_path,
+        'monkeypatch.setenv("HARNESS_CODEX_PATH", "/usr/local/bin/codex")',
     ),
 }
 
