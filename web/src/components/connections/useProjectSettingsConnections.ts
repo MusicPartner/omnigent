@@ -3,7 +3,8 @@
 import { useRef, useState } from "react";
 import { useProjectConfig } from "@/hooks/useConversations";
 
-function withoutConnections(config: object | undefined): string | undefined {
+/** A project config without its connections, for comparing the rest. */
+export function withoutConnections(config: object | undefined): string | undefined {
   if (config === undefined) return undefined;
   return JSON.stringify(
     Object.entries(config)
@@ -28,9 +29,12 @@ export function useHeldProjectConfig(projectId: string | null) {
 /** The dialog's `onOpenChange`, asking before it drops an unsaved connection. */
 export function useUnsavedConnectionGuard(onOpenChange: (open: boolean) => void) {
   const [unsaved, setUnsaved] = useState(false);
+  const [saving, setSaving] = useState(false);
   return {
     unsaved,
-    setUnsaved,
+    saving,
+    /** The section's props that report to the dialog. */
+    section: { onUnsavedChange: setUnsaved, onSavingChange: setSaving },
     onOpenChange: (open: boolean) => {
       if (!open && unsaved && !window.confirm("Discard your unsaved connection changes?")) return;
       onOpenChange(open);

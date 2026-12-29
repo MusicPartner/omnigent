@@ -1,6 +1,6 @@
 // The drafts of a project's connections, one per harness family, written by `saveAll`.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useChangeProjectConnection } from "@/hooks/useConnections";
 import { CONNECTION_FAMILIES, type ConnectionFamily, sessionsNotice } from "@/lib/connectionsApi";
@@ -37,7 +37,7 @@ export interface ProjectConnectionDrafts {
   saveAll: () => Promise<void>;
 }
 
-/** Drafts follow the project's stored bindings; another project drops edits. */
+/** Drafts follow each family's stored binding when it changes; another project drops edits. */
 export function useProjectConnectionDrafts(
   projectId: string | null,
   config: object | undefined,
@@ -47,8 +47,22 @@ export function useProjectConnectionDrafts(
   const storedKey = JSON.stringify(
     CONNECTION_FAMILIES.map((family) => readProjectConnection(config, family)),
   );
+  const followed = useRef({ projectId, stored: drafts });
   useEffect(() => {
-    setDrafts(storedDrafts(config));
+    const next = storedDrafts(config);
+    const previous = followed.current;
+    followed.current = { projectId, stored: next };
+    setDrafts((current) => {
+      if (previous.projectId !== projectId) return next;
+      // A half-failed save or another tab changes one family; the other choices stay.
+      const result = { ...current };
+      for (const family of CONNECTION_FAMILIES) {
+        if (JSON.stringify(previous.stored[family]) !== JSON.stringify(next[family])) {
+          result[family] = next[family];
+        }
+      }
+      return result;
+    });
     // `storedKey` stands for the bindings in `config`, which changes identity too often.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [storedKey, projectId]);
@@ -56,26 +70,35 @@ export function useProjectConnectionDrafts(
   const stored = storedDrafts(config);
   const edited = (family: ConnectionFamily) =>
     drafts[family].choice !== "native" &&
+    // "None" over no binding is nothing to save, whatever the hidden fields hold.
+    !(drafts[family].choice === "none" && stored[family].choice === "none") &&
     JSON.stringify(drafts[family]) !== JSON.stringify(stored[family]);
   const problems = {} as Record<ConnectionFamily, string | null>;
   for (const family of CONNECTION_FAMILIES) {
     problems[family] = edited(family) ? projectConnectionProblem(drafts[family]) : null;
   }
 
+  // Held across both writes, so nothing else saves between them.
+  const [saving, setSaving] = useState(false);
   const saveAll = async () => {
     if (projectId === null) return;
-    // One at a time: both families write the same project config.
-    for (const family of CONNECTION_FAMILIES) {
-      if (!edited(family)) continue;
-      const draft = drafts[family];
-      // oxlint-disable-next-line no-await-in-loop -- Sequential writes.
-      const changed = await change.mutateAsync({
-        projectId,
-        family,
-        body: draft.choice === "none" ? null : buildProjectConnectionBody(draft),
-      });
-      const notice = sessionsNotice(changed.connection_sessions);
-      if (notice) toast.info(`Connection removed from the project. ${notice}`);
+    setSaving(true);
+    try {
+      // One at a time: both families write the same project config.
+      for (const family of CONNECTION_FAMILIES) {
+        if (!edited(family)) continue;
+        const draft = drafts[family];
+        // oxlint-disable-next-line no-await-in-loop -- Sequential writes.
+        const changed = await change.mutateAsync({
+          projectId,
+          family,
+          body: draft.choice === "none" ? null : buildProjectConnectionBody(draft),
+        });
+        const notice = sessionsNotice(changed.connection_sessions);
+        if (notice) toast.info(`Connection removed from the project. ${notice}`);
+      }
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -84,7 +107,7 @@ export function useProjectConnectionDrafts(
     setDraft: (family, patch) =>
       setDrafts((prev) => ({ ...prev, [family]: { ...prev[family], ...patch } })),
     edited: CONNECTION_FAMILIES.some(edited),
-    saving: change.isPending,
+    saving,
     problems,
     problem: CONNECTION_FAMILIES.map((family) => problems[family]).find(Boolean) ?? null,
     saveAll,

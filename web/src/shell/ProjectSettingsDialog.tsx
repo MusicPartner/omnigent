@@ -1026,7 +1026,11 @@ export function ProjectSettingsDialog({
             />
           )}
 
-          <ProjectConnectionsSection projectId={projectId} onUnsavedChange={guard.setUnsaved} />
+          <ProjectConnectionsSection
+            projectId={projectId}
+            disabled={updateConfig.isPending}
+            {...guard.section}
+          />
 
           {loadFailed && (
             <p
@@ -1057,7 +1061,7 @@ export function ProjectSettingsDialog({
               type="submit"
               data-testid="project-settings-save"
               loading={updateConfig.isPending}
-              disabled={isLoading || loadFailed || factoryPending}
+              disabled={isLoading || loadFailed || factoryPending || guard.saving}
             >
               Save
             </Button>

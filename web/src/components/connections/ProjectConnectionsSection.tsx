@@ -189,22 +189,31 @@ function FamilyConnection({
 /** Project settings Model connections section. Renders nothing when the flag is off or no project. */
 export function ProjectConnectionsSection({
   projectId,
+  disabled,
   onUnsavedChange,
+  onSavingChange,
 }: {
   projectId: string | null;
+  /** Holds the save while something else writes the project's settings. */
+  disabled?: boolean;
   /** Told whether a connection is picked and not yet saved. */
   onUnsavedChange?: (unsaved: boolean) => void;
+  onSavingChange?: (saving: boolean) => void;
 }) {
   const enabled = useConnectionsEnabled();
   const query = useManagedConnections(enabled && projectId !== null);
   const managed = query.data;
   const config = useProjectConfig(enabled ? projectId : null).data;
   const state = useProjectConnectionDrafts(projectId, config);
-  const { edited } = state;
+  const { edited, saving } = state;
   useEffect(() => {
     onUnsavedChange?.(edited);
     return () => onUnsavedChange?.(false);
   }, [edited, onUnsavedChange]);
+  useEffect(() => {
+    onSavingChange?.(saving);
+    return () => onSavingChange?.(false);
+  }, [saving, onSavingChange]);
   if (!enabled || projectId === null) return null;
   return (
     <section className="flex flex-col gap-3" data-testid="project-connections">
@@ -214,7 +223,8 @@ export function ProjectConnectionsSection({
           Where this project's sessions get their model access, per harness.
         </span>
       </div>
-      {managed !== undefined ? (
+      {/* Unread settings look like "no connection", which a save would then overwrite. */}
+      {managed !== undefined && config !== undefined ? (
         <>
           {CONNECTION_FAMILIES.map((family) => (
             <FamilyConnection
@@ -233,7 +243,7 @@ export function ProjectConnectionsSection({
             size="sm"
             className="self-end"
             loading={state.saving}
-            disabled={!edited || state.problem !== null}
+            disabled={disabled || !edited || state.problem !== null}
             onClick={() =>
               void state
                 .saveAll()

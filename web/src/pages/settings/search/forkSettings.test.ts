@@ -129,9 +129,7 @@ it("titles the central settings as the server registers them", () => {
       ].map((match) => match[1]),
     );
   expect(registered.length).toBeGreaterThan(0);
-  // The secret request tool is being removed; the server may still register its two settings.
-  const leaving = ["Block sessions when a stored key can't be read", "Secret request tool"];
   expect(CENTRAL_SETTING_ENTRIES.entries.map((entry) => entry.label).toSorted()).toEqual(
-    registered.filter((title) => !leaving.includes(title!)).toSorted(),
+    registered.toSorted(),
   );
 });
