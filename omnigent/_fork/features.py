@@ -105,6 +105,7 @@ _TOPIC_OWNERS = {
     "copilot_inventory": "copilot",
     "copilot_account_probe": "copilot",
     "copilot_native_state": "copilot",
+    "copilot_native_status": "copilot",
     "copilot_native_subagents": "copilot",
     "copilot_native_exit": "copilot",
     "azure_devops_server": "azure_devops",

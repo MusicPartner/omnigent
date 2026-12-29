@@ -235,10 +235,11 @@ def _folders(watch: _Watch, recording: Path) -> set[Path]:
     """Return where Copilot works now: /clear, /new and /resume change to another recording."""
     for lock in recording.glob("inuse.*.lock"):
         watch.locks.setdefault(lock.name, lock)
+    newest = _newest_recordings(recording.parent) if watch.locks else []
     for name, lock in watch.locks.items():
-        if not lock.exists():
-            moved = (folder / name for folder in _newest_recordings(recording.parent))
-            watch.locks[name] = next((path for path in moved if path.exists()), lock)
+        # /new keeps the recording before it open, so its lock stays there too.
+        written = (folder / name for folder in newest)
+        watch.locks[name] = next((path for path in written if path.exists()), lock)
     found = (
         _read_when_changed(watch, lock.parent / "workspace.yaml", _working_folder)
         for lock in watch.locks.values()

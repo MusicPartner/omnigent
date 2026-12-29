@@ -6,7 +6,7 @@ import sys
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import ANY, AsyncMock
 
 import pytest
 
@@ -19,6 +19,7 @@ from omnigent.inner import copilot_cli_modes as cli_modes
 from omnigent.inner.acp_executor import AcpAgentConfig, AcpExecutor
 from omnigent.inner.copilot_hook_switch import HOOK_NOT_RUN
 from omnigent.inner.executor import ExecutorError
+from omnigent.runtime.tool_events import APPROVAL_MARK
 
 patches.install()
 
@@ -74,8 +75,9 @@ async def test_assisted_forces_hook_before_review(
     hook.drop_plugin(ex)
     payload = {"toolName": "edit", "toolArgs": '{"path":"sample.txt"}'}
     assert await gate.decide(payload) is None
+    arguments = {"path": "sample.txt", "kind": "write"}
     evaluate.assert_awaited_once_with(
-        "PHASE_TOOL_CALL", {"name": "write", "arguments": {"path": "sample.txt", "kind": "write"}}
+        "PHASE_TOOL_CALL", {"name": "write", "arguments": arguments, APPROVAL_MARK: ANY}
     )
     evaluate.return_value = SimpleNamespace(action="POLICY_ACTION_DENY", reason="policy feedback")
     assert await gate.decide(payload) == {
@@ -256,7 +258,8 @@ def test_hook_is_mandatory_in_every_mode_but_manual(
     "action,approved,decision",
     [
         # The person's yes counts, so neither Copilot's review nor a second card follows.
-        ("POLICY_ACTION_ASK", True, "allow"),
+        # It is noted, not answered: an "allow" would also skip the rules of Copilot itself.
+        ("POLICY_ACTION_ASK", True, None),
         ("POLICY_ACTION_ASK", False, "deny"),
         ("POLICY_ACTION_DENY", True, "deny"),
         # Nobody was asked, so Copilot's own review or card decides.
@@ -299,7 +302,7 @@ async def test_parallel_allow_all_cards_are_answered_independently() -> None:
     outputs = await asyncio.gather(
         *(gate.decide({"toolName": "bash", "toolArgs": {"command": c}}) for c in answers)
     )
-    assert [(o or {}).get("permissionDecision") for o in outputs] == ["allow", "deny"]
+    assert [(o or {}).get("permissionDecision") for o in outputs] == [None, "deny"]
 
 
 FAKE_COPILOT = r"""
@@ -721,26 +724,28 @@ async def test_a_person_decides_where_a_repository_hook_could_approve_a_gated_ca
     ex._policy_evaluator = AsyncMock(return_value=SimpleNamespace(action="POLICY_ACTION_ALLOW"))
     ex._elicitation_handler = AsyncMock(return_value=True)
     ex._send = AsyncMock()
-    ex._copilot_gate = SimpleNamespace(
-        environment=lambda: {hook.GATE_PORT_ENV: "1"}, prompt_hook=lambda _timeout: None
-    )
+    gate = ex._copilot_gate = assisted.AssistedGate(ex)
+    gate.port = 1
     asks = answers and mode != "allow-all"
     env = ex._build_spawn_env()
-    assert env[hook.ASK_ALL_ENV] == "1" and (hook.GATE_PORT_ENV in env) is not asks
+    assert env[hook.ASK_ALL_ENV] == "1" and env[hook.GATE_PORT_ENV] == "1"
     hook.note_prompt_hook(ex)  # the prompt hook runs before any request
+    payload = {"toolName": "bash", "toolArgs": COMMAND["rawInput"], "toolCallId": "c1"}
+    assert await gate.decide(payload) is None
+    assert ex._elicitation_handler.await_count == asks
     if asks or mode == "assisted":
-        call = {**COMMAND, "title": f"bash: {hook.HOOK_REASON}"}
         options = [
             {"kind": "allow_once", "optionId": "yes"},
             {"kind": "reject_once", "optionId": "no"},
         ]
-        request = {"toolCall": call, "options": options}
+        request = {"toolCall": {**COMMAND, "toolCallId": "c1"}, "options": options}
         await ex._respond_to_agent_request(
             {"method": "session/request_permission", "id": 0, "params": request}
         )
         [[message]] = [call.args for call in ex._send.await_args_list]
         assert message["result"]["outcome"]["optionId"] == ("yes" if asks else "no")
-        assert ex._policy_evaluator.await_count == ex._elicitation_handler.await_count == asks
+        assert ex._elicitation_handler.await_count == asks
+    ex._policy_evaluator.assert_awaited_once()
     hook.drop_plugin(ex)
 
 

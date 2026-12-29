@@ -5,7 +5,6 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import functools
-import json
 import re
 import subprocess
 from collections.abc import Awaitable, Callable, Mapping
@@ -16,7 +15,7 @@ from typing import TYPE_CHECKING, Any
 from omnigent._fork.patches import Patch, register
 
 if TYPE_CHECKING:
-    from fastapi import Request, Response
+    from fastapi import Request
 
     from omnigent._fork.copilot_native_modes import Modes
     from omnigent.inner.datamodel import TerminalEnvSpec
@@ -265,25 +264,6 @@ def _refusal(message: str) -> Exception:
     return OmnigentError(message, code=ErrorCode.HARNESS_NOT_CONFIGURED)
 
 
-def _mark_approved(original: Callable[..., Response], _module: Any) -> Any:
-    """Tell a person's approval from a plain ALLOW, after which Copilot may still ask."""
-
-    @functools.wraps(original)
-    def native_ask_verdict_response(
-        phase: Any, result: Any, engine: Any, **options: Any
-    ) -> Response:
-        response = original(phase, result, engine, **options)
-        body = json.loads(bytes(response.body))
-        if not _is_copilot(engine.labels) or body.get("result") != "POLICY_ACTION_ALLOW":
-            return response
-        body["approved"] = True
-        if result.data is not None:
-            body["data"] = result.data
-        return type(response)(content=json.dumps(body), media_type=response.media_type)
-
-    return native_ask_verdict_response
-
-
 def _is_copilot(labels: Any) -> bool:
     from omnigent._wrapper_labels import COPILOT_NATIVE_WRAPPER_VALUE, WRAPPER_LABEL_KEY
 
@@ -357,15 +337,6 @@ def _has_verdict(request: Request, conv: Any, ctx: Any) -> bool:
     )
 
 
-register(
-    Patch(
-        "omnigent.server.routes.sessions.routes_hooks",
-        "_native_ask_verdict_response",
-        _mark_approved,
-        "a2d6a07018beaa9c",
-        "a call a person approved on a policy card is not asked again by Copilot",
-    )
-)
 register(
     Patch(
         "omnigent.runner.proxy_mcp_manager",
