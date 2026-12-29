@@ -863,8 +863,12 @@ function HarnessDetail({
               : "Needs reconfiguration"
         }
         action={
-          status.ready && canFix && canSwitchHarnessAccount(host, entry.harness)
-            ? { ...credentialAction("switch"), onClick: () => onFix("switch", "credentialAction") }
+          details.canSwitch ||
+          (status.ready && canFix && canSwitchHarnessAccount(host, entry.harness))
+            ? {
+                ...credentialAction("switch"),
+                onClick: () => onFix(details.canSwitch ? mode : "switch", "credentialAction"),
+              }
             : status.reason === "needs-auth" && account?.expired && canFix
               ? {
                   ...credentialAction("signInAgain"),

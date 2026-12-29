@@ -1,5 +1,6 @@
 import { KeyRoundIcon, TriangleAlertIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
 import type { SignInStatus } from "@/lib/forkCopilotAccount";
 import type { ReactNode } from "react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -13,7 +14,11 @@ import { INVENTORY_COUNT_SEPARATOR, INVENTORY_KIND_LABELS } from "./search/catal
 import { settingsControlProps } from "./search/settingsControl";
 import { SettingsItem } from "./search/SettingsItem";
 import { useHarnessSetupSteps } from "@/lib/agentLabels";
-import { forkCredentialCopy, isCopilotAccountHarness } from "@/lib/forkCopilotAccount";
+import {
+  copilotSwitch,
+  forkCredentialCopy,
+  isCopilotAccountHarness,
+} from "@/lib/forkCopilotAccount";
 import { harnessAccountKey } from "@/lib/nativeHarnessModes";
 import type { HarnessRow } from "@/lib/harnessRows";
 import { harnessFixMode, type harnessStatus } from "@/lib/harnessFix";
@@ -190,9 +195,30 @@ export function useDetails(
     : canSetup
       ? (forkCopy?.status ?? null)
       : null;
+  // Under the conditions of the other harnesses' "Switch account".
+  const switching =
+    status.ready &&
+    canFix &&
+    !missingExecutable &&
+    host?.harness_login_supported === true &&
+    isCopilotAccountHarness(entry.harness)
+      ? copilotSwitch(account, entry.harness)
+      : null;
   // Fork rows and the terminal Copilot show the fork's credential card.
   const forkPanel = entry.kind !== "native" || forkCopy !== null;
-  return { entry, host, acp, signIn, missingExecutable, forkCopy, account, forkPanel };
+  return {
+    entry,
+    host,
+    acp,
+    signIn,
+    missingExecutable,
+    forkCopy,
+    account,
+    forkPanel,
+    switching,
+    /** "Switch account" opens the sign-in dialog, since Copilot has no sign-out command. */
+    canSwitch: switching?.blocked === false,
+  };
 }
 
 /** What the page's native Credential card would show, for the fork rows' card to start from. */
@@ -221,6 +247,7 @@ export function CredentialPanel({
   account,
   forkCopy,
   missingExecutable,
+  switching,
 }: NativeCredential & ReturnType<typeof useDetails>) {
   const { credential } = harnessRowEntries(entry);
   const expired = credentialProblem && account?.expired === true;
@@ -267,8 +294,19 @@ export function CredentialPanel({
             {line}
           </span>
         ))}
+        {switching?.reason && (
+          <span className="text-xs text-muted-foreground">{switching.reason}</span>
+        )}
       </span>
-      {action ? (
+      {switching?.blocked ? (
+        <Button
+          size="sm"
+          disabled
+          {...settingsControlProps(credential, "credentialAction", { alternative: "switch" })}
+        >
+          {credential.nameAlternatives.credentialAction.switch}
+        </Button>
+      ) : action ? (
         <span className="inline-flex h-7 shrink-0 items-center justify-center rounded-[var(--radius-md)] bg-primary px-2.5 text-ui text-primary-foreground">
           {action.label}
         </span>
@@ -295,7 +333,11 @@ export function CredentialPanel({
           {...settingsControlProps(
             credential,
             "credentialAction",
-            expired ? { alternative: "signInAgain" } : undefined,
+            expired
+              ? { alternative: "signInAgain" }
+              : harnessReady
+                ? { alternative: "switch" }
+                : undefined,
           )}
           className={cn(
             "flex w-full cursor-pointer items-center gap-3 rounded-xl border p-3 text-left transition-colors focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none",
