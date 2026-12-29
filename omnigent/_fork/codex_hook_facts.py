@@ -112,13 +112,16 @@ class _Session:
     # The calls that the hook let run.
     let_run: Any = field(default_factory=_let_run)
 
-    def facts(self) -> dict[str, Any]:
+    def relay(self) -> dict[str, Any] | None:
+        """The address, key and session of the running relay, never from its file."""
         relay = _relays.get(_key(self.folder))
-        known = None
-        if relay is not None and not relay._closed.is_set():
-            info = relay._relay_info
-            if info.get("session_id"):
-                known = (info["url"], info["session_id"])
+        if relay is None or relay._closed.is_set() or not relay._relay_info.get("session_id"):
+            return None
+        return dict(relay._relay_info)
+
+    def facts(self) -> dict[str, Any]:
+        info = self.relay()
+        known = (info["url"], info["session_id"]) if info else None
         return {"session_id": self.session_id, "server_url": self.server_url, "relay": known}
 
 
@@ -144,17 +147,21 @@ class _Answer(BaseHTTPRequestHandler):
 
 def _address(session: _Session) -> str:
     """Answer for *session* from now on, instead of an earlier Codex of its folder."""
+    folder = _key(session.folder)
+    # The folder's next Codex gets the same address: the trust hash counts the whole command.
+    known = (s for s, earlier in list(_sessions.items()) if _key(earlier.folder) == folder)
+    return _answer_for(session, next(known, None) or secrets.token_urlsafe(32))
+
+
+def _answer_for(session: _Session, secret: str) -> str:
+    """Answer for *session* at the address that ends in *secret*, and return the address."""
     from omnigent.harnesses.claude_native.bridge import _start_bridge_http_server
 
     with _listener_lock:
         if not _listener:
             httpd, url = _start_bridge_http_server(_Answer)
-            Thread(target=httpd.serve_forever, name="codex-hook-facts", daemon=True).start()
+            Thread(target=httpd.serve_forever, name="hook-facts", daemon=True).start()
             _listener.append(url)
-        folder = _key(session.folder)
-        # The folder's next Codex gets the same address: the trust hash counts the whole command.
-        known = (secret for secret, earlier in _sessions.items() if _key(earlier.folder) == folder)
-        secret = next(known, None) or secrets.token_urlsafe(32)
         _sessions.pop(secret, None)
         _sessions[secret] = session
     return f"{_listener[0]}/{secret}"
@@ -439,7 +446,8 @@ def _session_at(url: str) -> tuple[str, _Session | None]:
     """The secret and the session of the app-server at *url*."""
     # The newest: an earlier Codex can have had the same address.
     for secret, session in reversed(list(_sessions.items())):
-        if url == (session.server.listen_url or f"unix://{session.server.socket_path}"):
+        server = session.server  # none for a Claude Code terminal
+        if server and url == (server.listen_url or f"unix://{server.socket_path}"):
             return secret, session
     return "", None
 
