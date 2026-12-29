@@ -6535,28 +6535,6 @@ MARKER_ENTRIES = (
     *MARKER_ENTRIES,
     *(
         MarkerEntry(
-            f"tests/server/integration/{test}",
-            "skip",
-            "the fork refuses a session that skips permission checks "
-            "(covered by tests/server/test_fork_unattended.py)",
-        )
-        for test in (
-            "test_session_orchestration.py::"
-            "test_a_persons_own_session_can_start_in_a_mode_that_skips_approval",
-            "test_sessions_endpoints.py::test_create_session_sets_terminal_launch_args",
-            "test_sessions_endpoints.py::"
-            "test_post_external_permission_mode_change_rewrites_standalone_bypass_flag",
-            "test_sessions_endpoints.py::"
-            "test_session_snapshot_reports_its_permission_mode[antigravity]",
-            "test_sessions_endpoints.py::"
-            "test_create_applies_automatic_approval_on_request[codex-bypass]",
-            "test_sessions_endpoints.py::"
-            "test_patch_permission_mode_replaces_standalone_bypass_flag",
-            "test_sessions_fork.py::test_owner_fork_keeps_the_remembered_claude_launch_mode",
-        )
-    ),
-    *(
-        MarkerEntry(
             "tests/server/integration/test_session_host_launch.py::"
             f"test_inline_launch_stamps_terminal_view_label_for_custom_native_harness[{harness}]",
             "skip",
@@ -6598,6 +6576,7 @@ _TESTS_WITHOUT_CONNECTIONS = frozenset(
         f"{_IDENTITY_SESSIONS}"
         "test_role_sessions_stay_in_their_project_on_single_family_and_bulk_moves",
         "tests/server/test_factory_turn_actor.py::test_sdk_notification_keeps_the_opening_sender",
+        "tests/server/test_factory_lifecycle.py::test_default_project_delete_keeps_its_statements",
     }
 )
 
@@ -6616,6 +6595,7 @@ def _upstream_reads_without_connections(
         project_connection_enforce,
         project_connection_fork,
     )
+    from omnigent.server.routes import projects
     from omnigent.server.routes.sessions import routes_core
 
     async def no_labels(*_args: object, **_kwargs: object) -> dict[str, str]:
@@ -6629,6 +6609,10 @@ def _upstream_reads_without_connections(
             sessions.set_conversation_project, session_id, project_id or None
         )
 
+    async def no_sweep(*_args: object, **_kwargs: object) -> object:
+        return no_labels
+
+    monkeypatch.setattr(projects, "plan_project_delete_sweep", no_sweep)
     monkeypatch.setattr(project_connections, "apply_project_connection_at_create", no_labels)
     monkeypatch.setattr(project_connection_create, "scheduled_connection", no_labels)
     monkeypatch.setattr(project_connection_fork, "fork_connection", no_connection)

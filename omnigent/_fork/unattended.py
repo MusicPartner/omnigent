@@ -156,15 +156,10 @@ register_launch_contributor(
 )
 
 
-def review_labels(
-    harness: str | None,
-    raw_harness: str | None,
-    mode: str | None,
-    args: list[str] | None,
-    labels: Mapping[str, str],
-    execution_mode: str | None = None,
-) -> dict[str, str]:
-    """Keep the ACP slug and require explicit review selection outside native sessions."""
+def _refuse_without_approvals(
+    harness: str | None, args: list[str] | None, labels: Mapping[str, str]
+) -> None:
+    """Refuse launch arguments or a label that start a session without permission checks."""
     from omnigent.errors import ErrorCode, OmnigentError
     from omnigent.server.scheduled.fire import launch_args_skip_approval
     from omnigent.server.scheduled.harness_settings import CODEX_NATIVE_BYPASS_SANDBOX_LABEL_KEY
@@ -177,10 +172,25 @@ def review_labels(
         raise OmnigentError(
             "A session cannot skip permission checks", code=ErrorCode.INVALID_INPUT
         )
+
+
+def review_labels(
+    harness: str | None,
+    raw_harness: str | None,
+    mode: str | None,
+    args: list[str] | None,
+    labels: Mapping[str, str],
+    execution_mode: str | None = None,
+) -> dict[str, str]:
+    """Keep the ACP slug and require explicit review selection outside native sessions."""
+    from omnigent.errors import ErrorCode, OmnigentError
+
     if harness in ("claude-native", "codex-native"):
         return {LABEL: harness}
     if harness == "acp":
         harness = builtin_acp_harness(raw_harness) or raw_harness
+    if harness in COPILOT:  # A person chooses Allow all with ``permission_mode``.
+        _refuse_without_approvals(harness, args, labels)
     if execution_mode is not None and (
         harness not in COPILOT or execution_mode not in EXECUTION_MODES
     ):
@@ -252,12 +262,19 @@ def create_labels(
     from omnigent.server.routes.scheduled_task_permissions import request_from_agent
 
     labels: dict[str, str] = {}
+    from_agent = request_from_agent(request)
+    # A terminal's own replacement (/clear) goes on in the mode its person chose.
+    replacement = (
+        CLAUDE_NATIVE_BRIDGE_ID_LABEL_KEY in body.labels
+        or CODEX_NATIVE_BRIDGE_ID_LABEL_KEY in body.labels
+    )
+    if from_agent and not replacement:
+        _refuse_without_approvals(harness, body.terminal_launch_args, body.labels)
     if (
         not started_for_another
         and body.parent_session_id is None
         and not body.sub_agent_name
-        and CLAUDE_NATIVE_BRIDGE_ID_LABEL_KEY not in body.labels
-        and CODEX_NATIVE_BRIDGE_ID_LABEL_KEY not in body.labels
+        and not replacement
     ):
         labels = review_labels(
             harness,
@@ -268,7 +285,7 @@ def create_labels(
             body.execution_mode,
         )
         # The refusals above hold for an agent's request too, but the choice is a person's.
-        if request_from_agent(request):
+        if from_agent:
             labels = {}
         if spec is not None:
             _keep_spec_mode(spec, labels)

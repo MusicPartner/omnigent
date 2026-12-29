@@ -30,7 +30,10 @@ from omnigent.server.routes._sessions import common, helpers, orchestration
 from omnigent.server.routes.sessions import routes_hooks
 from omnigent.server.schemas import SessionCreateRequest
 from omnigent.spec.types import Phase
-from omnigent.stores.conversation_store import SCHEDULED_TASK_RUN_LABEL_KEY
+from omnigent.stores.conversation_store import (
+    CODEX_NATIVE_BYPASS_SANDBOX_LABEL_KEY,
+    SCHEDULED_TASK_RUN_LABEL_KEY,
+)
 from tests.server.helpers import create_test_agent, policy_tool_call_request
 
 LATE = "conv_" + "0" * 31 + "1"
@@ -314,6 +317,7 @@ async def test_refuse_unrestricted_modes(policy_client: httpx.AsyncClient, harne
             for mode in ("bypassPermissions", "dontAsk", "full-access")
             + (() if harness in COPILOT else ("allow-all",))
         ),
+        # Copilot's own choice is ``permission_mode``, so its raw flags are refused.
         *(
             {"terminal_launch_args": [arg]}
             for arg in (
@@ -322,12 +326,72 @@ async def test_refuse_unrestricted_modes(policy_client: httpx.AsyncClient, harne
                 "--allow-all-tools",
                 "--permission-mode=bypassPermissions",
             )
+            if harness in COPILOT
         ),
     ]:
         response = await policy_client.post(
             "/v1/sessions", json={"agent_id": agent["id"], **extra}
         )
         assert response.status_code == 400, extra
+
+
+@pytest.mark.parametrize("child", [False, True], ids=["top-level", "child"])
+@pytest.mark.parametrize(
+    "harness,choice",
+    [
+        ("claude-native", {"terminal_launch_args": ["--permission-mode", "bypassPermissions"]}),
+        ("claude-native", {"terminal_launch_args": ["--permission-mode", "dontAsk"]}),
+        (
+            "codex-native",
+            {
+                "terminal_launch_args": [
+                    "--sandbox",
+                    "danger-full-access",
+                    "--ask-for-approval",
+                    "never",
+                ]
+            },
+        ),
+        ("codex-native", {"labels": {CODEX_NATIVE_BYPASS_SANDBOX_LABEL_KEY: "1"}}),
+        ("cursor-native", {"terminal_launch_args": ["--yolo"]}),
+    ],
+)
+async def test_a_person_may_choose_a_mode_without_approvals_and_an_agent_may_not(
+    policy_client: httpx.AsyncClient, harness: str, choice: dict[str, object], child: bool
+) -> None:
+    agent = await create_test_agent(
+        policy_client, executor={"type": "omnigent", "config": {"harness": harness}}
+    )
+    body = {"agent_id": agent["id"], **choice}
+    if child:
+        body["parent_session_id"] = agent["_session_id"]
+    person = await policy_client.post("/v1/sessions", json=body)
+    assert person.status_code == 201, person.text
+    refused = await policy_client.post(
+        "/v1/sessions", json=body, headers={RUNNER_TUNNEL_TOKEN_HEADER: "runner-token"}
+    )
+    assert refused.status_code == 400, refused.text
+    assert "cannot skip permission checks" in refused.text
+
+
+async def test_a_cleared_terminal_goes_on_in_its_persons_mode(
+    policy_client: httpx.AsyncClient,
+) -> None:
+    """The runner creates the session that replaces it."""
+    agent = await create_test_agent(
+        policy_client, executor={"type": "omnigent", "config": {"harness": "claude-native"}}
+    )
+    args = ["--permission-mode", "bypassPermissions"]
+    replacement = await policy_client.post(
+        "/v1/sessions",
+        json={
+            "agent_id": agent["id"],
+            "labels": {CLAUDE_NATIVE_BRIDGE_ID_LABEL_KEY: "bridge-1"},
+            "terminal_launch_args": args,
+        },
+        headers={RUNNER_TUNNEL_TOKEN_HEADER: "runner-token"},
+    )
+    assert replacement.raise_for_status().json()["terminal_launch_args"] == args
 
 
 @pytest.mark.parametrize("harness", list(COPILOT))
