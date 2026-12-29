@@ -107,6 +107,27 @@ def _reference_repo(original: Any, _module: Any) -> Any:
     return resolve
 
 
+def _verify_accessible(original: Any, module: Any) -> Any:
+    @functools.wraps(original)
+    def verify(self: Any, root: str, reference: PullRequestRef) -> None:
+        import httpx
+
+        try:
+            original(self, root, reference)
+        except ValueError as exc:
+            failure = exc.__cause__
+            if not isinstance(failure, module._RestFailure) or failure.denied:
+                raise
+            # A server that fails to answer says nothing about the sign-in.
+            if isinstance(failure.__cause__, httpx.HTTPError):
+                message = f"Cannot reach the Azure DevOps server {reference.host} from the host"
+            else:
+                message = "Azure DevOps could not load the pull request. Try again shortly."
+            raise ValueError(message) from failure
+
+    return verify
+
+
 def _evaluation_runs(original: Any, _module: Any) -> Any:
     @functools.wraps(original)
     def runs(evaluations: list[dict[str, Any]], repo: AzureRepo) -> list[dict[str, Any]]:
@@ -266,6 +287,15 @@ register(
         _reference_repo,
         "1b93826a5ca66735",
         "resolve PR references only on known hosts",
+    )
+)
+register(
+    Patch(
+        _PROVIDER,
+        "AzureDevOpsPullRequests.verify_accessible",
+        _verify_accessible,
+        "79aa79c9167dafa3",
+        "name an unreachable server instead of the sign-in",
     )
 )
 register(

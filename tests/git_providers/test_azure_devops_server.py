@@ -296,6 +296,40 @@ def test_panel_routes_requests_and_build_links_to_the_reference_server(
     assert provider._reference_repo(reference) is None
 
 
+@pytest.mark.parametrize("url", [PR_URL, SERVICES_PR], ids=["server", "services"])
+@pytest.mark.parametrize(
+    ("failure", "said"),
+    [
+        (httpx.ConnectError, "Cannot reach the Azure DevOps server {host} from the host"),
+        (httpx.ReadTimeout, "Cannot reach the Azure DevOps server {host} from the host"),
+        (503, "Azure DevOps could not load the pull request. Try again shortly."),
+    ],
+    ids=["refused", "timeout", "503"],
+)
+def test_attaching_a_pr_that_fails_to_load_does_not_blame_the_credential(
+    monkeypatch: pytest.MonkeyPatch,
+    url: str,
+    failure: int | type[httpx.TransportError],
+    said: str,
+) -> None:
+    """A stopped or failing server says nothing about the sign-in, which may well work."""
+    from omnigent.runner.git_providers import azure_devops as provider
+    from omnigent.runner.session_prs import PullRequestRef
+
+    monkeypatch.setenv("AZURE_DEVOPS_EXT_PAT", "secret")
+    reference = PullRequestRef.from_url(url)
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if isinstance(failure, int):
+            return httpx.Response(failure, json={"message": "unavailable"})
+        raise failure("request failed", request=request)
+
+    panel = provider.AzureDevOpsPullRequests(transport=httpx.MockTransport(respond))
+    with pytest.raises(ValueError) as excinfo:
+        panel.verify_accessible("", reference)
+    assert str(excinfo.value) == said.format(host=reference.host)
+
+
 def test_client_refuses_entra_tokens_on_server() -> None:
     with pytest.raises(AzureDevOpsError):
         AzureDevOpsClient("Coll", AzureToken("t", "bearer"), base_url=SERVER.base_url)
