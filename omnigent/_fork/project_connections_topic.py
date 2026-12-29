@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import functools
+import json
 from collections.abc import Iterable
 from contextvars import ContextVar
 from typing import Any
@@ -20,6 +21,7 @@ def _connection_state(server: ForkServer, app: Any, stores: AppStores) -> None:
         project_connection_refusal,
     )
     from omnigent.gateway_discovery import gateway_policy_from_config
+    from omnigent.managed_connections import build_managed_connections
     from omnigent.project_connections import project_required_from_config
 
     app.state.project_store = stores.project_store
@@ -27,21 +29,22 @@ def _connection_state(server: ForkServer, app: Any, stores: AppStores) -> None:
     app.state.conversation_store = stores.conversation_store
     app.state.project_required = project_required_from_config(server.config)
     # The host credential broker looks stores up as ``<provider>_store``.
-    connections = stores.managed_connections
+    # A configured cipher whose key or database is unusable raises here and stops the start:
+    # without its connections a server could not enforce any.
+    connections = build_managed_connections(stores.conversation_store.storage_location)
     app.state.managed_connections_store = connections
-    app.state.managed_connections_client = None
     if connections is not None:
         connections.project_store = stores.project_store
         connections.session_store = stores.conversation_store
         connections.gateway_policy = gateway_policy_from_config(server.config)
-        # Gateway reporting headers follow their release flag.
-        connections.attribution_headers_enabled = server.feature_flags.enabled(
-            Feature.CONNECTION_ATTRIBUTION_HEADERS
-        )
     enabled = server.feature_flags.enabled(Feature.PROJECT_CONNECTIONS)
     project_connection_launch.configure_server(enabled)
     project_connection_enforce.configure_stores(stores.project_store, stores.conversation_store)
     project_connection_refusal.configure_key_refusal(connections if enabled else None)
+    if enabled:
+        from omnigent._fork.project_connection_children import route_existing_children
+
+        route_existing_children(stores.conversation_store)
 
 
 def _project_connection_routes(server: ForkServer, app: Any, stores: AppStores) -> None:
@@ -64,13 +67,14 @@ def _project_connection_routes(server: ForkServer, app: Any, stores: AppStores) 
 
 
 def _managed_connection_routes(server: ForkServer, app: Any, stores: AppStores) -> None:
-    if stores.managed_connections is None:
+    connections = app.state.managed_connections_store
+    if connections is None:
         return
     from omnigent.server.routes.managed_connections import create_managed_connections_router
 
     app.include_router(
         create_managed_connections_router(
-            stores.managed_connections, stores.auth_provider, server.permission_store
+            connections, stores.auth_provider, server.permission_store
         ),
         prefix="/v1",
         tags=["managed_connections"],
@@ -113,6 +117,52 @@ def _scheduled_launch_options(original: Any, module: Any) -> Any:
     return project_connection_create.wrap_scheduled_launch_options(original, module)
 
 
+def _agents_automation(original: Any, _module: Any) -> Any:
+    @functools.wraps(original)
+    async def execute(
+        tool_name: str,
+        arguments: str,
+        *,
+        server_client: Any,
+        conversation_id: str | None = None,
+        **options: Any,
+    ) -> str:
+        writes = tool_name in ("sys_scheduled_task_create", "sys_scheduled_task_update")
+        if writes and server_client and conversation_id:
+            from omnigent._fork.project_connection_enforce import refused_automation
+
+            refusal = await refused_automation(
+                tool_name,
+                arguments,
+                conversation_id,
+                server_client,
+                guarded=bool(options.get("guarded_task_change")),
+            )
+            if refusal is not None:
+                return json.dumps({"error": f"{tool_name}: {refusal}"})
+        return await original(
+            tool_name,
+            arguments,
+            server_client=server_client,
+            conversation_id=conversation_id,
+            **options,
+        )
+
+    return execute
+
+
+register(
+    Patch(
+        "omnigent.runner.tool_dispatch",
+        "_execute_scheduled_task_tool",
+        _agents_automation,
+        "97e09b01a27f96ff",
+        "an agent's automation does not leave the connection its project requires",
+        layer=1,
+    )
+)
+
+
 def _run_copy_dropped_label_keys(original: Any, module: Any) -> Any:
     from omnigent._fork import project_connection_create
 
@@ -120,6 +170,7 @@ def _run_copy_dropped_label_keys(original: Any, module: Any) -> Any:
 
 
 _ORCHESTRATION = "omnigent.server.routes._sessions.orchestration"
+_HELPERS = "omnigent.server.routes._sessions.helpers"
 _FIRE = "omnigent.server.scheduled.fire"
 
 
@@ -174,6 +225,28 @@ register(
         "a run copied from a source session drops the source's routing labels",
     )
 )
+
+
+def _child_start(original: Any, module: Any) -> Any:
+    from omnigent._fork import project_connection_children
+
+    return project_connection_children.wrap_child_start(original, module)
+
+
+for _module_name, _attr, _fingerprint in (
+    (_HELPERS, "_persist_external_subagent_start", "e0d998fd2bb7ff98"),
+    (_HELPERS, "_persist_external_acp_subagent_start", "cefcb1df15ee5b9b"),
+    (_ORCHESTRATION, "_persist_external_codex_subagent_start", "df7034283ee9f1d2"),
+):
+    register(
+        Patch(
+            _module_name,
+            _attr,
+            _child_start,
+            _fingerprint,
+            "a sub-agent that a harness runs itself uses the connection of its session",
+        )
+    )
 
 
 def _import_project_resolution(original: Any, module: Any) -> Any:

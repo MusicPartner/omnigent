@@ -134,7 +134,8 @@ async def test_a_possible_namesake_keeps_the_full_name(
     copilot = _Copilot(monkeypatch, tmp_path, servers=servers, action="ASK")
     await copilot.start()
 
-    assert await copilot.hook(_SHELL) is None
+    # Judged as a foreign tool, so the approved card is the answer.
+    assert await copilot.hook(_SHELL) == {"permissionDecision": "allow"}
 
     assert copilot.names == [_SHELL]
     copilot.card.assert_awaited_once()

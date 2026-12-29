@@ -8,19 +8,24 @@ picked it, which the fork does not copy.
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
 from omnigent._fork.project_connection_create import ROUTING_LABEL_KEYS
 from omnigent._fork.project_connection_smart_routing import refuse_smart_routing
+from omnigent.gateway_models import FAMILY_LABELS
 from omnigent.project_connections import (
     MANAGED_CONNECTION_LABEL_KEY,
     PROJECT_CONNECTION_LABEL_KEY,
+    ProjectConnectionError,
     apply_project_connection_at_create,
     connections_enabled,
+    connections_from_config,
     load_agent_spec,
+    session_project_id,
     split_routing_label,
     split_selector_args,
 )
@@ -133,6 +138,39 @@ def without_host_selector(source: Any, args: list[str] | None) -> list[str] | No
     return kept if picked and set(picked) <= set(stored) else args
 
 
+async def _refuse_to_leave_project(
+    request: Any,
+    project_store: Any,
+    user_id: str | None,
+    source: Any,
+    connect: Callable[..., Awaitable[ForkConnection]],
+) -> None:
+    """Refuse the fork of a sub-agent whose project enforces the connection of the fork.
+
+    A sub-agent uses the project of its parent, but its fork is filed in none, so nothing
+    would keep the fork on the connection.
+
+    :param connect: Resolves the fork's connection for a project.
+    :raises ProjectConnectionError: When the fork would leave an enforced connection.
+    """
+    project_id = await asyncio.to_thread(
+        session_project_id, request.app.state.conversation_store, source
+    )
+    if project_id is None or project_store is None:
+        return
+    project = await asyncio.to_thread(project_store.get, project_id, user_id=user_id)
+    connections = connections_from_config(project.config if project is not None else {})
+    if not any(connection.enforce for connection in connections.values()):
+        return
+    labels = (await connect(project_id=project_id)).labels or {}
+    family, _ = split_routing_label(labels.get(PROJECT_CONNECTION_LABEL_KEY))
+    if family is not None and connections[family].enforce:
+        raise ProjectConnectionError(
+            f"This project requires its {FAMILY_LABELS[family]} connection, and a fork of a "
+            "sub-agent is in no project. Fork the main session instead."
+        )
+
+
 async def connect_fork(
     *,
     request: Any,
@@ -174,10 +212,10 @@ async def connect_fork(
     if not switching_agent and kept != started_with and connections_enabled(request):
         started_with = override = kept
         override_set = True
-    connection = await fork_connection(
+    connect = functools.partial(
+        fork_connection,
         request=request,
         project_store=project_store,
-        project_id=project_id,
         user_id=user_id,
         source_labels=source.labels,
         switching_agent=switching_agent,
@@ -186,5 +224,8 @@ async def connect_fork(
         harness=fork_harness(continuation_harness, source.harness_override, copy_model_settings),
         launch_args=started_with,
     )
+    if project_id is None and source.parent_conversation_id and connections_enabled(request):
+        await _refuse_to_leave_project(request, project_store, user_id, source, connect)
+    connection = await connect(project_id=project_id)
     extra_labels.update(connection.labels or {})
     return dropped_label_keys | connection.dropped_label_keys, override, override_set

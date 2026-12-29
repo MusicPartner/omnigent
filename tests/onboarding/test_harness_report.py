@@ -6,11 +6,8 @@ from dataclasses import dataclass, field
 
 import pytest
 
-from omnigent.harness_install_spec import (
-    NPM_REGISTRY,
-    HarnessInstallSpec,
-    LatestVersionSource,
-)
+from omnigent._fork.harness_version_sources import NPM_REGISTRY, LatestVersionSource
+from omnigent.harness_install_spec import HarnessInstallSpec
 from omnigent.harness_versions import LatestVersionClient
 from omnigent.onboarding import harness_report, harness_update
 from omnigent.onboarding.harness_install import HarnessInstallResult
@@ -45,15 +42,12 @@ class _Host:
         return version is not None, version
 
 
-def _specs(*, codex_updatable: bool = True) -> dict[str, HarnessInstallSpec]:
-    """Claude and Codex are UI-updatable core specs; Cursor is installer-only."""
+def _specs() -> dict[str, HarnessInstallSpec]:
+    """Claude and Codex are in the update table; Cursor and the plugin are not."""
     return {
-        "anthropic": HarnessInstallSpec(
-            "Claude", "claude", None, min_version="2.1.161", ui_updatable=True
-        ),
-        "openai": HarnessInstallSpec(
-            "Codex", "codex", "@openai/codex", ui_updatable=codex_updatable
-        ),
+        "anthropic": HarnessInstallSpec("Claude", "claude", None, min_version="2.1.161"),
+        "openai": HarnessInstallSpec("Codex", "codex", "@openai/codex"),
+        "example": HarnessInstallSpec("Example", "example", "example-cli"),
         "cursor": HarnessInstallSpec("Cursor", "cursor-agent", None),
     }
 
@@ -61,7 +55,7 @@ def _specs(*, codex_updatable: bool = True) -> dict[str, HarnessInstallSpec]:
 @pytest.fixture
 def two_harness_host(monkeypatch: pytest.MonkeyPatch) -> _Host:
     """A host with Claude too old, Codex behind, and Cursor missing."""
-    host = _Host({"anthropic": "2.1.160", "openai": "0.160.0", "cursor": None})
+    host = _Host({"anthropic": "2.1.160", "openai": "0.160.0", "cursor": None, "example": "1.0.0"})
     monkeypatch.setattr(harness_report, "_all_harness_install", _specs)
     monkeypatch.setattr(harness_report, "read_acp_agents", dict)
     monkeypatch.setattr(harness_report, "harness_cli_version_probe", host.probe)
@@ -96,15 +90,12 @@ def test_report_classifies_each_harness_and_offers_updates_only_where_allowed(
     assert cursor.can_update is False
 
 
-def test_report_never_offers_update_for_a_spec_that_is_not_ui_updatable(
-    two_harness_host: _Host, monkeypatch: pytest.MonkeyPatch
+def test_report_never_offers_update_for_a_cli_outside_the_update_table(
+    two_harness_host: _Host,
 ) -> None:
-    monkeypatch.setattr(
-        harness_report, "_all_harness_install", lambda: _specs(codex_updatable=False)
-    )
-    rows = _rows_by_harness(_client({"@openai/codex": "0.170.0"}))
-    assert rows["codex"].status == "update-available"
-    assert rows["codex"].can_update is False
+    rows = _rows_by_harness(_client({"example-cli": "1.1.0"}))
+    assert rows["example"].status == "update-available"
+    assert rows["example"].can_update is False
 
 
 def test_report_does_no_registry_traffic_unless_the_latest_check_is_requested(
@@ -167,10 +158,11 @@ class _InstallerFake:
         self._key = key
         self._result = result
         self._after = after
-        self.previous_versions: list[str | None] = []
+        self.updates: list[str] = []
 
-    def __call__(self, key: str, *, previous_version: str | None = None) -> HarnessInstallResult:
-        self.previous_versions.append(previous_version)
+    def __call__(self, key: str, *, update: bool) -> HarnessInstallResult:
+        assert update, "without it Windows skips the installer of a working CLI"
+        self.updates.append(key)
         self._host.versions[self._key] = self._after
         return self._result
 
@@ -178,12 +170,10 @@ class _InstallerFake:
 @pytest.fixture
 def codex_host(monkeypatch: pytest.MonkeyPatch) -> _Host:
     """A host with Codex installed at 0.160.0, which is update-eligible."""
-    host = _Host({"openai": "0.160.0", "kimi": "1.0.0"})
+    host = _Host({"openai": "0.160.0", "qwen": "1.0.0"})
     specs = {
-        "openai": HarnessInstallSpec(
-            "Codex", "codex", "@openai/codex", min_version="0.137.0", ui_updatable=True
-        ),
-        "kimi": HarnessInstallSpec("Kimi", "kimi", "omnigent-kimi-cli", ui_updatable=True),
+        "openai": HarnessInstallSpec("Codex", "codex", "@openai/codex", min_version="0.137.0"),
+        "qwen": HarnessInstallSpec("Qwen Code", "qwen", "qwen-cli"),
         "cursor": HarnessInstallSpec("Cursor", "cursor-agent", None),
     }
     monkeypatch.setattr(harness_update, "_all_harness_install", lambda: specs)
@@ -218,7 +208,7 @@ def test_update_refuses_while_sessions_run_unless_forced(
     )
     assert busy.status == "busy"
     assert busy.running_sessions == 2
-    assert fake.previous_versions == []
+    assert fake.updates == []
 
     forced = harness_update.update_harness_cli(
         "codex", force=True, running_sessions=2, client=LATEST_CODEX
@@ -227,7 +217,7 @@ def test_update_refuses_while_sessions_run_unless_forced(
     assert forced.version_after == "0.170.0"
 
 
-def test_update_passes_the_pre_update_version_to_the_installer(
+def test_update_reports_the_version_before_and_after(
     codex_host: _Host, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fake = _use_installer(
@@ -237,23 +227,32 @@ def test_update_passes_the_pre_update_version_to_the_installer(
         "codex", force=False, running_sessions=0, client=LATEST_CODEX
     )
     assert outcome.status == "ok"
-    assert outcome.version_before == "0.160.0"
-    assert fake.previous_versions == ["0.160.0"]
+    assert (outcome.version_before, outcome.version_after) == ("0.160.0", "0.170.0")
+    assert fake.updates == ["openai"]
 
 
-def test_update_fails_when_the_old_binary_remains(
-    codex_host: _Host, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("result", "error"),
+    [
+        (HarnessInstallResult(False, "npm is not available"), "npm is not available"),
+        # The old CLI works, so upstream's installer reports success.
+        (
+            HarnessInstallResult(True, None),
+            "the update ran, but 'codex' did not move past 0.160.0",
+        ),
+        (HarnessInstallResult(True, "no permission"), "no permission"),
+    ],
+)
+def test_update_fails_when_the_old_version_remains(
+    codex_host: _Host, monkeypatch: pytest.MonkeyPatch, result: HarnessInstallResult, error: str
 ) -> None:
-    reason = "installer completed but 'codex' is still 0.160.0"
-    _use_installer(
-        monkeypatch, codex_host, "openai", HarnessInstallResult(False, reason), "0.160.0"
-    )
+    _use_installer(monkeypatch, codex_host, "openai", result, "0.160.0")
     outcome = harness_update.update_harness_cli(
         "codex", force=False, running_sessions=0, client=LATEST_CODEX
     )
     assert outcome.status == "failed"
     assert outcome.version_after == "0.160.0"
-    assert outcome.error == reason
+    assert outcome.error == error
 
 
 def test_update_is_a_noop_when_already_current(
@@ -267,10 +266,10 @@ def test_update_is_a_noop_when_already_current(
         "codex", force=False, running_sessions=0, client=LATEST_CODEX
     )
     assert outcome.status == "noop"
-    assert fake.previous_versions == []
+    assert fake.updates == []
 
 
-def test_update_is_unsupported_for_a_harness_whose_spec_is_not_ui_updatable(
+def test_update_is_unsupported_for_a_harness_outside_the_update_table(
     codex_host: _Host, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fake = _use_installer(
@@ -281,21 +280,21 @@ def test_update_is_unsupported_for_a_harness_whose_spec_is_not_ui_updatable(
     )
     assert outcome.status == "unsupported"
     assert "cannot be updated from the UI" in (outcome.error or "")
-    assert fake.previous_versions == []
+    assert fake.updates == []
 
 
-def test_update_accepts_a_host_plugin_harness_the_server_does_not_know(
+def test_update_looks_up_the_package_of_the_harness_it_updates(
     codex_host: _Host, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fake = _use_installer(
-        monkeypatch, codex_host, "kimi", HarnessInstallResult(True, None), "1.1.0"
+        monkeypatch, codex_host, "qwen", HarnessInstallResult(True, None), "1.1.0"
     )
     outcome = harness_update.update_harness_cli(
-        "kimi", force=False, running_sessions=0, client=_client({"omnigent-kimi-cli": "1.1.0"})
+        "qwen", force=False, running_sessions=0, client=_client({"qwen-cli": "1.1.0"})
     )
     assert outcome.status == "ok"
     assert outcome.version_after == "1.1.0"
-    assert fake.previous_versions == ["1.0.0"]
+    assert fake.updates == ["qwen"]
 
 
 def test_update_makes_no_lookup_when_update_checks_are_disabled(
@@ -315,4 +314,4 @@ def test_update_makes_no_lookup_when_update_checks_are_disabled(
     # Installed 0.160.0 is above the 0.137.0 floor and no latest is known, so nothing runs.
     assert outcome.status == "noop"
     assert latest.sources == []
-    assert fake.previous_versions == []
+    assert fake.updates == []

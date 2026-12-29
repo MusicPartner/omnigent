@@ -74,32 +74,3 @@ def structured_ask_user_question(tool_input: Any) -> dict[str, Any] | None:
     if not questions:
         return None
     return {"questions": questions}
-
-
-def unanswered_questions(params: Any, action: str, content: Any) -> list[str]:
-    """List the questions of an ``accept`` verdict that carries no answers at all.
-
-    An ``accept`` without any answer content clears the card but leaves the agent
-    waiting for input that never comes, so the resolve route rejects it. Any
-    non-empty content passes: harnesses answer in their own shapes (free text,
-    multi-select lists, option ids), so per-question validation is theirs.
-
-    :param params: Stored elicitation params, e.g.
-        ``{"ask_user_question": {"questions": [{"question": "Which fix?",
-        "multiSelect": False, "options": [...]}]}}``.
-    :param action: The verdict's action: ``"accept"``, ``"decline"`` or ``"cancel"``.
-    :param content: The verdict's ``content``, e.g. ``{"Which fix?": "A"}``.
-    :returns: Every question text when the accept has no answer content; empty
-        otherwise, for a decline or cancel, and for an elicitation with no question form.
-    """
-    ask = params.get("ask_user_question") if isinstance(params, dict) else None
-    questions = ask.get("questions") if isinstance(ask, dict) else None
-    if action != "accept" or not isinstance(questions, list):
-        return []
-    if content:
-        return []
-    return [
-        entry["question"]
-        for entry in questions
-        if isinstance(entry, dict) and isinstance(entry.get("question"), str)
-    ]

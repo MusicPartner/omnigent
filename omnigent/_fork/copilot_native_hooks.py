@@ -46,7 +46,12 @@ from omnigent.inner.copilot_hook_switch import (
     repository_hooks_may_answer,
 )
 from omnigent.inner.copilot_own_tools import OWN_PREFIX, own_tool_name
-from omnigent.inner.copilot_tool_hook import NEVER_ASKED, REPOSITORY_ASK, hook_policy_input
+from omnigent.inner.copilot_tool_hook import (
+    NEVER_ASKED,
+    REPOSITORY_ASK,
+    hook_policy_input,
+    tool_arguments,
+)
 from omnigent.native import native_policy_hook
 from omnigent.util.json_serialization import json_value_transport_safe
 from omnigent.windows_reparse import is_link_or_reparse
@@ -366,7 +371,7 @@ class CopilotHooks:
         tool = payload.get("toolName")
         if not isinstance(tool, str) or not tool:
             raise _NoVerdictError("GitHub Copilot sent a call that could not be read")
-        arguments = _arguments(payload.get("toolArgs"))
+        arguments = tool_arguments(payload.get("toolArgs"))
         own = self._own_tool(tool, payload)
         if event == "PreToolUse":
             verdict = self._judge(tool, arguments, payload, wait, early=False)
@@ -750,14 +755,6 @@ def _move_aside(path: Path, bridge_dir: Path) -> None:
 
 def _deny(reason: str) -> dict[str, Any]:
     return {"permissionDecision": "deny", "permissionDecisionReason": reason}
-
-
-def _arguments(raw: object) -> dict[str, Any]:
-    arguments = native_policy_hook.decode_json_object_arguments(raw)
-    if isinstance(arguments, dict):
-        return arguments
-    # A free-form tool such as apply_patch gets plain text.
-    return {"input": arguments} if arguments else {}
 
 
 def _json_object(response: httpx.Response) -> dict[str, Any] | None:

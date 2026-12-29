@@ -32,8 +32,9 @@ _SHORT_NAME = re.compile(r"(?<!GitHub )\bCopilot\b(?: GitHub(?= token))?(?![-\w]
 
 
 def _config_path() -> Path:
-    home = os.environ.get("COPILOT_HOME")
-    return (Path(home) if home else Path.home() / ".copilot") / "config.json"
+    from omnigent.harnesses.copilot_native.bridge import copilot_home
+
+    return copilot_home() / "config.json"
 
 
 def _read_config() -> dict[str, Any]:

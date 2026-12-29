@@ -254,18 +254,15 @@ async def test_live_effort_updates_keep_the_picker_model_scope(monkeypatch, cura
 
 
 @pytest.mark.parametrize(
-    ("harness", "session"),
-    [("acp:copilot-cli--review", "acp:copilot-cli"), ("acp:other", "acp")],
+    ("harness", "is_copilot"), [("acp:copilot-cli--review", True), ("acp:other", False)]
 )
-def test_a_copilot_entry_with_other_arguments_is_a_copilot_session(
-    harness: str, session: str
+def test_a_copilot_entry_with_other_arguments_has_the_copilot_levels(
+    harness: str, is_copilot: bool
 ) -> None:
-    from omnigent._fork.copilot_acp_effort import session_harness_name
     from omnigent.util.reasoning_effort import efforts_for_harness
 
-    assert session_harness_name(harness) == session
     copilot = efforts_for_harness("acp:copilot-cli")
-    assert (efforts_for_harness(harness) == copilot) is (session == "acp:copilot-cli")
+    assert (efforts_for_harness(harness) == copilot) is is_copilot
 
 
 _EFFORT_OPTIONS = [
@@ -327,7 +324,7 @@ async def test_a_stored_effort_stops_no_turn_on_a_connection(
         ("copilot", "copilot", {"reasoning": {"effort": "high"}}, False),
     ],
 )
-async def test_the_person_is_told_once_after_the_turn(
+async def test_the_person_is_told_after_the_turn(
     monkeypatch: pytest.MonkeyPatch, harness: str, family: str | None, turn: dict, told: bool
 ) -> None:
     from omnigent._fork import copilot_acp_effort, launch_notes
@@ -341,7 +338,6 @@ async def test_the_person_is_told_once_after_the_turn(
         notes.append((client, session_id, code, "effort" in note))
 
     monkeypatch.setattr(launch_notes, "post_note", post)
-    monkeypatch.setattr(copilot_acp_effort, "_told", set())
     route = PreparedRoute("test", family) if family else None
     state = SimpleNamespace(route=route)
     ready = copilot_acp_effort._tell_about_effort(AsyncMock(return_value=state), None)
@@ -351,12 +347,13 @@ async def test_the_person_is_told_once_after_the_turn(
         await asyncio.sleep(0)
         order.append("turn ended")
 
+    # Each turn sends it: the server keeps the first, and a lost one is sent again.
     for _ in range(2):
         await asyncio.create_task(run_turn())
         for _ in range(3):
             await asyncio.sleep(0)
 
-    expected = [("client", "session", "copilot_acp_effort_not_used", True)]
+    expected = [("client", "session", "copilot_acp_effort_not_used", True)] * 2
     assert notes == (expected if told else [])
     assert order[0] == "turn ended"
 

@@ -2234,6 +2234,33 @@ def _base_nodeid(request: pytest.FixtureRequest) -> str:
     return request.node.nodeid.replace("\\", "/").split("[", 1)[0]
 
 
+# Upstream tests that pin every server call of an automation tool. The fork first asks whether
+# the session's project requires a connection (tests/test_fork_project_connection_create.py).
+_AUTOMATION_CALL_TESTS = frozenset(
+    f"tests/runner/test_scheduled_task_tool_dispatch.py::{name}"
+    for name in (
+        "test_create_posts_payload",
+        "test_project_name_is_sent_as_the_resolved_project_id",
+        "test_update_patches_by_id",
+    )
+)
+
+
+@pytest.fixture(autouse=True)
+def _no_connection_question_in_upstream_automation_tests(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Answer as a server without project connections, without the call that asks it."""
+    if _base_nodeid(request) not in _AUTOMATION_CALL_TESTS:
+        return
+    from omnigent._fork import project_connection_enforce
+
+    async def no_connections(_server_client: object) -> bool:
+        return False
+
+    monkeypatch.setattr(project_connection_enforce, "server_may_have_connections", no_connections)
+
+
 _CODEX_EXECUTOR = "tests/inner/test_codex_executor.py::"
 _CODEX_HOME_STAGING = f"{_CODEX_EXECUTOR}TestCodexAppServerSessionHomeStaging::"
 
@@ -5178,7 +5205,7 @@ _SWEEP_KIRO_GATED = (
     "against psmux (windows_harness_gate)"
 )
 _SWEEP_POSIX_UNINSTALLER = (
-    "runs scripts/uninstall_oss.sh; Windows uninstalls with scripts/uninstall_windows_bundle.ps1"
+    "runs scripts/uninstall_oss.sh; Windows uninstalls with the setup program"
 )
 _SWEEP_REPRO_ENV = (
     "dev/repro_env runs in the Linux CI reproduction sandbox (killpg, waitid, AF_UNIX relays)"
@@ -5863,10 +5890,6 @@ _R_TMUX_BUILDER = (
     f"through psmux, and {_W082_MODEL_ACCESS}"
 )
 _R_CRLF_FIXTURE = "writes its LF fixture with write_text, which adds CR on Windows"
-_R_CANCEL_INFO = (
-    "deliberate on every OS: the fork logs an interrupted or deleted turn's cancellation at "
-    "INFO and upstream pins ERROR (covered by tests/runner/test_turn_cancel_log.py)"
-)
 _R_CHECKOUTS = (
     f"{_R}test_session_prs.py::test_shell_calls_infer_the_pr_of_each_checkout_they_ran_git_in"
 )
@@ -6075,20 +6098,6 @@ MARKER_ENTRIES = (
             "test_pr_diff_fetches_the_pr_and_diffs_it_from_the_merge_base",
             "test_runner_dispatch.py::test_sys_session_create_bundle_mode_uploads_child_under_caller",
             "test_comment_relay.py::test_native_observer_uses_first_original_and_skips_git_reads[True]",
-        )
-    ),
-    *(
-        MarkerEntry(f"{_R}{target}", "skip", _R_CANCEL_INFO)
-        for target in (
-            "test_app_sessions_native_supervision.py::"
-            "test_background_cancellation_records_request_and_state[interrupt]",
-            "test_app_sessions_native_supervision.py::"
-            "test_background_cancellation_records_request_and_state[delete]",
-            *(
-                "test_runner_dispatch.py::test_background_setup_failure_preserves_replacement_turn"
-                f"[{phase}-cancelled]"
-                for phase in ("starting", "running", "finished")
-            ),
         )
     ),
     *(
@@ -6815,16 +6824,18 @@ MARKER_ENTRIES = (
 # ``openapi.json`` stays upstream's file. These are the places where the fork's routes and
 # fields make the generated spec differ from it.
 _FORK_OPENAPI_PLACES = (
+    ("components", "schemas", "AcpAgentRequest"),
     ("components", "schemas", "CentralSettingUpdate"),
     ("components", "schemas", "HarnessStartup"),
     ("components", "schemas", "PluginSummary", "properties", "harness"),
     ("components", "schemas", "ProjectSessionCreateRequest", "properties", "execution_mode"),
     ("components", "schemas", "SessionCreateRequest", "properties", "execution_mode"),
     ("components", "schemas", "UpdateHarnessRequest"),
-    ("components", "schemas", "WakeRunnerResponse"),
     ("paths", "/v1/central-settings"),
     ("paths", "/v1/central-settings/{name}"),
     ("paths", "/v1/central-settings/{name}/hosts"),
+    ("paths", "/v1/hosts/{host_id}/acp-agents"),
+    ("paths", "/v1/hosts/{host_id}/acp-agents/{agent_id}"),
     ("paths", "/v1/hosts/{host_id}/acp-model-options/{slug}"),
     ("paths", "/v1/hosts/{host_id}/credentials/{provider}", "get", "parameters"),
     ("paths", "/v1/hosts/{host_id}/harnesses/report"),
@@ -6835,7 +6846,6 @@ _FORK_OPENAPI_PLACES = (
     ("paths", "/v1/hosts/{host_id}/plugins", "get", "parameters"),
     ("paths", "/v1/projects/{project_id}", "delete", "description"),
     ("paths", "/v1/projects/{project_id}/connections/{family}"),
-    ("paths", "/v1/sessions/{session_id}/runner/wake"),
 )
 
 

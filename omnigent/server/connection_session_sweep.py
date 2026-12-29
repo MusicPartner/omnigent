@@ -37,6 +37,7 @@ from omnigent.db.db_models import (
     current_workspace_id,
 )
 from omnigent.entities.conversation import Conversation
+from omnigent.harness_plugins import is_parent_owned_subagent_labels
 from omnigent.native.native_coding_agents import native_coding_agent_for_wrapper_label
 from omnigent.project_binding import rebind_session_project
 from omnigent.project_connections import (
@@ -330,13 +331,18 @@ async def _end_runner(conversation: Conversation, host_registry: Any) -> bool:
     )
 
 
+def _rests(conversation: Conversation) -> bool:
+    from omnigent.server.routes._sessions.common import _session_status_cache
+
+    status = _session_status_cache.get(conversation.id, conversation.live_status)
+    return status in RESTING_STATUSES
+
+
 async def runner_rests(conversation: Conversation, conversation_store: Any) -> bool:
     """Whether *conversation* and its sub-agents in the same runner have no turn in progress.
 
     A root reads idle while a sub-agent in its runner still works.
     """
-    from omnigent.server.routes._sessions.common import _session_status_cache
-
     bound = (
         await asyncio.to_thread(
             conversation_store.list_conversations_by_runner_id,
@@ -349,10 +355,7 @@ async def runner_rests(conversation: Conversation, conversation_store: Any) -> b
     tree = [
         each for each in bound if each.root_conversation_id == conversation.root_conversation_id
     ]
-    return all(
-        _session_status_cache.get(each.id, each.live_status) in RESTING_STATUSES
-        for each in (conversation, *tree)
-    )
+    return all(_rests(each) for each in (conversation, *tree))
 
 
 async def replace_at_next_turn(conversation: Conversation, conversation_store: Any) -> None:
@@ -439,19 +442,23 @@ async def apply_connection_change(
                 )
                 if session_family not in (None, family):
                     continue
+            # A finished sub-agent of the harness runs nothing: only its session is counted.
+            counts = not (
+                is_parent_owned_subagent_labels(conversation.labels)
+                and not conversation.host_id
+                and _rests(conversation)
+            )
             if (
                 key_changed
                 and conversation.archived
                 and not (conversation.host_id and conversation.runner_id)
             ):
                 # No runner of its own holds the old key; one started later fetches the new key.
-                affected += 1
-                kept += 1
+                affected += counts
+                kept += counts
                 continue
             owner = (
-                await asyncio.to_thread(
-                    conversation_store.get_session_owner, conversation.id, owner_only=True
-                )
+                await asyncio.to_thread(connection_owner, conversation_store, conversation)
                 if reads_project
                 else None
             )
@@ -472,7 +479,7 @@ async def apply_connection_change(
                 ):
                     continue  # another family's binding still uses this connection
                 moved = outcome is not None and outcome.managed_connection_id is not None
-            affected += 1
+            affected += counts
             stop = (
                 not moved
                 and not key_changed
@@ -484,7 +491,7 @@ async def apply_connection_change(
                     )
                 )
             )
-            relabelled += moved
+            relabelled += moved and counts
             running = [task for task in ending if not task.done()]
             if len(running) >= _STOPS_AT_ONCE:
                 await asyncio.wait(running, return_when=asyncio.FIRST_COMPLETED)
@@ -494,9 +501,11 @@ async def apply_connection_change(
                 conversation = current
             if not stop and change in _DROPPED:
                 await asyncio.to_thread(_clear_routing, conversation_store, conversation, change)
-            if not stop and not await runner_rests(conversation, conversation_store):
+            if not counts or (
+                not stop and not await runner_rests(conversation, conversation_store)
+            ):
                 await replace_at_next_turn(conversation, conversation_store)
-                kept += 1
+                kept += counts
                 continue
             ending[asyncio.create_task(end(conversation, stop))] = stop
             await asyncio.sleep(0)  # the host is told before the next session is read

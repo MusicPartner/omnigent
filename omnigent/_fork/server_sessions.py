@@ -26,23 +26,6 @@ register(
 )
 
 
-def _create_sessions_router(original: Any, module: Any) -> Any:
-    from omnigent.server.routes.sessions import fork_routes_wake
-
-    return fork_routes_wake.wrap_create_sessions_router(original)
-
-
-register(
-    Patch(
-        "omnigent.server.routes.sessions",
-        "create_sessions_router",
-        _create_sessions_router,
-        "4c5a2f68ef0417a1",
-        "mount the route that wakes a sleeping session's runner without a message",
-    )
-)
-
-
 def _runner_tunnel(original: Any, module: Any) -> Any:
     from omnigent.runner import fork_primary_session_exit
 
@@ -56,23 +39,6 @@ register(
         _runner_tunnel,
         "d34a69797249d8fc",
         "drain a runner whose primary session was deleted instead of idling for an hour",
-    )
-)
-
-
-def _spec_resolve_error_detail(original: Any, module: Any) -> Any:
-    from omnigent.runner import fork_missing_agent_log
-
-    return fork_missing_agent_log.wrap_spec_resolve_error_detail(module, original)
-
-
-register(
-    Patch(
-        "omnigent.runner.app",
-        "_spec_resolve_error_detail",
-        _spec_resolve_error_detail,
-        "3a8a798f5292fcd8",
-        "log a deleted session's missing agent as one line instead of a traceback",
     )
 )
 

@@ -18,8 +18,8 @@ from typing import Any
 from fastapi import Request
 
 from omnigent.gateway_models import AUTH_SUBSCRIPTION, AUTH_VIRTUAL_KEY
-from omnigent.managed_connections import STORE_PROVIDER, ManagedConnections, attribution_headers
-from omnigent.project_connections import connections_enabled, session_project_id
+from omnigent.managed_connections import STORE_PROVIDER, ManagedConnections
+from omnigent.project_connections import connections_enabled
 
 
 async def resolve_managed_connection(
@@ -74,7 +74,7 @@ async def resolve_managed_connection(
                 "family": family,
                 "enforced": binding.enforce,
             }
-        payload: dict[str, Any] = {
+        return {
             "connection": connection.id,
             "base_url": connection.base_url,
             "anthropic_base_url": connection.anthropic_base_url,
@@ -89,16 +89,6 @@ async def resolve_managed_connection(
             "auth_mode": AUTH_SUBSCRIPTION if found.passthrough else AUTH_VIRTUAL_KEY,
             "enforced": binding.enforce,
         }
-        if store.attribution_headers_enabled and store.session_store is not None:
-            conversation = store.session_store.get_conversation(session_id)
-            payload["headers"] = attribution_headers(
-                connection.backend,
-                project_id=session_project_id(store.session_store, conversation)
-                if conversation
-                else None,
-                session_id=session_id,
-            )
-        return payload
 
     return await asyncio.to_thread(read)
 

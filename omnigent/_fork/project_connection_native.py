@@ -289,6 +289,8 @@ class CodexLaunchPlan(_ConnectionLaunchPlan):
 
     family = "codex"
 
+    _launch: NativeCodexLaunch | None = None
+
     def routed(self, launch: NativeCodexLaunch) -> NativeCodexLaunch:
         """*launch* naming the managed provider first, so rollouts and resumes use it.
 
@@ -300,7 +302,10 @@ class CodexLaunchPlan(_ConnectionLaunchPlan):
         if not self.managed:
             return launch
         pin = f"model_provider={json.dumps(CODEX_PROVIDER_ID)}"
-        return dataclasses.replace(launch, config_overrides=[pin, *launch.config_overrides])
+        self._launch = dataclasses.replace(
+            launch, config_overrides=[pin, *launch.config_overrides]
+        )
+        return self._launch
 
     async def restamp_clone(self, rollout: Path | None) -> None:
         """Name the managed provider in a rollout cloned from the fork's source.
@@ -328,7 +333,13 @@ class CodexLaunchPlan(_ConnectionLaunchPlan):
         """
         if not self.managed:
             return []
-        return codex_config_overrides(await self._fetch(), model_pick=model_pick)
+        delivered = await self._fetch()
+        if self._launch is not None and not self._subscription:
+            # The start holds this launch already, and only now is it known that the
+            # connection's key signs in: a missing Codex login must not fail the first message.
+            object.__setattr__(self._launch, "login_required", False)
+            object.__setattr__(self._launch, "summary", "the project's connection")
+        return codex_config_overrides(delivered, model_pick=model_pick)
 
     def apply_env(self, app_server: Any) -> None:
         """Give the app-server the environment this session's launch contributors compose.

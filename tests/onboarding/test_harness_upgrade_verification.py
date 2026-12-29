@@ -1,69 +1,68 @@
-"""An upgrade succeeds only when the installed version moves past the old one."""
+"""An update succeeds only when the installed version moves past the old one."""
 
 from __future__ import annotations
 
 import pytest
 
-from omnigent.harness_install_spec import HarnessInstallSpec
-from omnigent.onboarding import harness_install
+from omnigent.harness_versions import LatestVersionClient
+from omnigent.onboarding import harness_install, harness_update
+
+
+class _Program:
+    """The Codex program on the host and what its installer makes of it."""
+
+    after = "0.160.0"
+
+    def __init__(self) -> None:
+        self.version = "0.160.0"
+
+    def install(self, _cmd: list[str], *, timeout: float) -> tuple[int, str]:
+        self.version = self.after
+        return 0, ""
 
 
 @pytest.fixture
-def installer_stubs(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
-    """Stub the installer run and the version probe; the returned dict holds the version."""
-    state = {"version": "0.160.0"}
-    monkeypatch.setattr(
-        harness_install,
-        "harness_install_spec",
-        lambda key: HarnessInstallSpec("Codex", "codex", "@openai/codex", min_version="0.137.0"),
-    )
+def program(monkeypatch: pytest.MonkeyPatch) -> _Program:
+    program = _Program()
     monkeypatch.setattr(harness_install, "harness_install_command", lambda key: ["npm"])
     monkeypatch.setattr(harness_install.shutil, "which", lambda name: "/bin/npm")
-    monkeypatch.setattr(harness_install, "_run_installer", lambda cmd, *, timeout: (0, ""))
-    monkeypatch.setattr(harness_install, "invalidate_harness_probe_caches", lambda: None)
+    monkeypatch.setattr(harness_install, "_run_installer", program.install)
     monkeypatch.setattr(harness_install, "resolve_cli_binary", lambda binary: "/bin/codex")
+    monkeypatch.setattr(harness_install, "harness_cli_binary", lambda key: "/bin/codex")
     monkeypatch.setattr(
-        harness_install, "harness_cli_installed", lambda key: state["version"] != "0.100.0"
+        harness_install, "harness_cli_installed", lambda key: program.version != "0.100.0"
     )
     monkeypatch.setattr(
-        harness_install, "harness_cli_version", lambda key: (state["version"], ">=0.137.0")
+        harness_install, "_harness_cli_version_string", lambda *_a, **_k: program.version
     )
-    return state
+    return program
 
 
-def test_upgrade_fails_when_the_installer_leaves_the_same_version(
-    installer_stubs: dict[str, str],
+@pytest.mark.parametrize(
+    ("before", "after", "status", "error"),
+    [
+        ("0.160.0", "0.160.0", "failed", "the update ran, but 'codex' did not move past 0.160.0"),
+        ("0.090.0", "0.100.0", "failed", "installer completed but 'codex' is still 0.100.0"),
+        ("0.160.0", "0.170.0", "ok", None),
+        # A version that cannot be compared does not fail an update of a working CLI.
+        ("unknown", "unknown", "ok", None),
+    ],
+)
+def test_update_is_judged_by_the_version_after_it(
+    program: _Program, before: str, after: str, status: str, error: str | None
 ) -> None:
-    result = harness_install.try_install_harness_cli("openai", previous_version="0.160.0")
-    # The version is in range, so the reason must not read like a range failure.
-    assert result == harness_install.HarnessInstallResult(
-        False, "installer completed but 'codex' is still 0.160.0 after the update"
+    program.version, program.after = before, after
+    client = LatestVersionClient(fetch_version=lambda _source, _timeout: "0.170.0")
+
+    outcome = harness_update.update_harness_cli(
+        "codex", force=False, running_sessions=0, client=client
     )
 
-
-def test_upgrade_out_of_range_names_the_required_range(installer_stubs: dict[str, str]) -> None:
-    installer_stubs["version"] = "0.100.0"
-    result = harness_install.try_install_harness_cli("openai", previous_version="0.090.0")
-    assert result == harness_install.HarnessInstallResult(
-        False, "installer completed but 'codex' is still 0.100.0 (requires >=0.137.0)"
-    )
+    assert outcome.status == status
+    assert (outcome.version_before, outcome.version_after) == (before, after)
+    assert (outcome.error or "").startswith(error or "")
+    assert (outcome.error is None) == (error is None)
 
 
-def test_unparseable_previous_version_is_treated_as_unknown(
-    installer_stubs: dict[str, str],
-) -> None:
-    result = harness_install.try_install_harness_cli("openai", previous_version="unknown")
-    assert result == harness_install.HarnessInstallResult(True, None)
-
-
-def test_upgrade_succeeds_when_the_version_advances(installer_stubs: dict[str, str]) -> None:
-    installer_stubs["version"] = "0.170.0"
-    result = harness_install.try_install_harness_cli("openai", previous_version="0.160.0")
-    assert result == harness_install.HarnessInstallResult(True, None)
-
-
-def test_install_without_a_previous_version_keeps_the_existing_check(
-    installer_stubs: dict[str, str],
-) -> None:
-    result = harness_install.try_install_harness_cli("openai")
-    assert result.installed is True
+def test_install_of_a_working_cli_needs_no_newer_version(program: _Program) -> None:
+    assert harness_install.try_install_harness_cli("openai").installed is True

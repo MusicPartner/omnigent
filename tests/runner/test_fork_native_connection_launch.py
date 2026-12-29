@@ -6,6 +6,7 @@ the terminal registry and the app-server builder are fake.
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import json
 import logging
@@ -22,7 +23,9 @@ from omnigent._fork.project_connection_native import ClaudeLaunchPlan, CodexLaun
 from omnigent.harnesses.claude_native import bridge as claude_bridge
 from omnigent.harnesses.claude_native import diagnostics
 from omnigent.harnesses.claude_native import main as claude_main
+from omnigent.harnesses.codex_native import app_server as codex_app_server
 from omnigent.harnesses.codex_native import bridge as codex_bridge
+from omnigent.harnesses.codex_native import forwarder as codex_forwarder
 from omnigent.project_connections import (
     MANAGED_CONNECTION_LABEL_KEY,
     PROJECT_CONNECTION_LABEL_KEY,
@@ -258,12 +261,14 @@ async def _start_claude(
     return launched
 
 
-async def _start_codex(case: Case, monkeypatch: pytest.MonkeyPatch, workspace: Path) -> Launched:
+async def _start_codex(
+    case: Case, monkeypatch: pytest.MonkeyPatch, workspace: Path, *, resumes: bool = True
+) -> Launched:
     launched = Launched()
     built: list[tuple[dict[str, Any], Any]] = []
     fetch = _serve(case, monkeypatch, launched.asked)
     snapshot = {
-        "external_session_id": "019e96aa-0be2-7343-8d3b-6f914d6093b2",
+        "external_session_id": "019e96aa-0be2-7343-8d3b-6f914d6093b2" if resumes else None,
         "labels": _labels(case, "codex"),
     }
     try:
@@ -433,3 +438,33 @@ async def test_all_six_harnesses_refuse_with_the_same_text(
         with pytest.raises(ProjectConnectionError) as refused:
             await launch
         assert refused.value.message == refusal
+
+
+@pytest.mark.parametrize(
+    ("name", "told"),
+    [("no-connection", True), ("own-login", True), ("optional", False), ("enforced", False)],
+)
+async def test_a_new_codex_session_asks_for_a_sign_in_only_when_it_runs_on_one(
+    name: str, told: bool, runner_host: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """On a host without a Codex login, a message sent before the thread starts must wait."""
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "no-codex-login"))
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    waiting = asyncio.get_running_loop().create_future()
+
+    async def wait_for_thread_started(*_client: Any, **_options: Any) -> str:
+        waiting.set_result(asyncio.current_task())
+        return await asyncio.Future()
+
+    monkeypatch.setattr(codex_app_server.CodexAppServerClient, "connect", AsyncMock())
+    monkeypatch.setattr(codex_forwarder, "wait_for_thread_started", wait_for_thread_started)
+    launched = await _start_codex(CASES[name], monkeypatch, runner_host, resumes=False)
+    assert launched.refusal is None
+    discovery = await asyncio.wait_for(waiting, 10)
+
+    bridge_dir = codex_bridge.bridge_dir_for_bridge_id("codex")
+    error = codex_bridge.read_bridge_startup_error(bridge_dir)
+
+    discovery.cancel()
+    await asyncio.gather(discovery, return_exceptions=True)
+    assert ("Codex is not signed in" in (error or "")) is told

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -155,19 +156,22 @@ def test_install_runs_when_cli_missing_on_windows(monkeypatch):
     assert result.installed is False
 
 
-def test_update_runs_the_installer_on_a_working_cli_on_windows(monkeypatch):
+def test_failed_update_of_a_working_cli_keeps_the_installers_reason_on_windows(monkeypatch):
     _set_windows(monkeypatch, True)
     monkeypatch.setattr(harness_install, "harness_cli_installed", lambda *args, **kwargs: True)
     ran: list[list[str]] = []
 
     def fake_run(cmd, *, timeout):
         ran.append(cmd)
-        return 1, ""
+        return 1, "npm error code EACCES"
 
-    monkeypatch.setattr(harness_install, "_run_installer", fake_run)
+    monkeypatch.setattr(harness_install, "_run_installer", fork.wrap_run_installer(fake_run))
     monkeypatch.setattr(harness_install.shutil, "which", lambda name: name)
-    harness_install.try_install_harness_cli("anthropic", previous_version="2.1.160")
+    monkeypatch.setattr(harness_install, "resolve_cli_binary", lambda name: sys.executable)
+    result = harness_install.try_install_harness_cli("anthropic", update=True)
     assert ran, "an update must run the installer even though the CLI already works"
+    assert result.installed is True
+    assert "EACCES" in result.reason
 
 
 # --- fallback folders -------------------------------------------------------

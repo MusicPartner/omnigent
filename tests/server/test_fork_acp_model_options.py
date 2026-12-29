@@ -132,7 +132,12 @@ def test_build_router_carries_the_route() -> None:
 
 
 @pytest.mark.parametrize(
-    "slug, expected", [("copilot-cli", "acp:copilot-cli"), ("example", "acp")]
+    "slug, expected",
+    [
+        ("copilot-cli", "acp:copilot-cli"),
+        ("copilot-cli--review", "acp:copilot-cli"),
+        ("example", "acp"),
+    ],
 )
 def test_session_resolution_preserves_only_the_copilot_effort_family(slug, expected):
     conv = SimpleNamespace(agent_id="agent", harness_override=None, sub_agent_name=None)
@@ -140,3 +145,21 @@ def test_session_resolution_preserves_only_the_copilot_effort_family(slug, expec
     spec = SimpleNamespace(executor=SimpleNamespace(config={"harness": f"acp:{slug}"}))
     cache = SimpleNamespace(load_spec=lambda *_args, **_kwargs: spec)
     assert helpers._resolve_harness_impl(conv, agent=agent, agent_cache=cache) == expected
+
+
+@pytest.mark.parametrize("name, expected", [("reviewer", "acp:copilot-cli"), (None, "acp")])
+def test_a_sub_agent_on_copilot_acp_is_named_from_one_read_of_the_spec(name, expected):
+    def spec(slug: str, *sub_agents: Any) -> SimpleNamespace:
+        executor = SimpleNamespace(config={"harness": f"acp:{slug}"}, type="omnigent")
+        return SimpleNamespace(name=slug, executor=executor, sub_agents=list(sub_agents))
+
+    sub = spec("copilot-cli")
+    sub.name = "reviewer"
+    conv = SimpleNamespace(agent_id="agent", harness_override=None, sub_agent_name=name)
+    agent = SimpleNamespace(id="agent", bundle_location="bundle", operator_authored=True)
+    cache = SimpleNamespace(load_spec=MagicMock(return_value=spec("example", sub)))
+    store = MagicMock()
+    store.get.return_value = agent
+    resolved = helpers._resolve_harness_impl(conv, agent_store=store, agent_cache=cache)
+    assert resolved == expected
+    assert store.get.call_count == cache.load_spec.call_count == 1

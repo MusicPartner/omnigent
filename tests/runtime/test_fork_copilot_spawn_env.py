@@ -90,7 +90,6 @@ def test_an_unreadable_host_token_does_not_stop_a_connection_session(
     provider_host: Path, monkeypatch: pytest.MonkeyPatch, token_ref: str, enforced: bool
 ) -> None:
     _write_provider_host(provider_host, model="host-model", token_ref=token_ref)
-    monkeypatch.setenv("OMNIGENT_FEATURES", "credentials_fail_closed")
     monkeypatch.delenv("MISSING_TOKEN", raising=False)
     monkeypatch.setattr(harness_connection, "binding_for_harness", lambda *_: None)
     _route_to_connection(enforced=enforced)

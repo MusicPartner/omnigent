@@ -6,15 +6,13 @@ import functools
 import logging
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 from omnigent._fork.patches import Patch, register
 from omnigent.acp_builtin_agents import COPILOT_CLI, builtin_acp_harness
 
 if TYPE_CHECKING:
-    import asyncio
-
     from omnigent.inner.acp_executor import AcpExecutor
     from omnigent.inner.executor import ExecutorConfig, ExecutorError
 
@@ -26,10 +24,29 @@ _OPTION = "reasoning_effort"
 _ROW_EFFORTS = "supportedReasoningEfforts"
 
 
-def session_harness_name(harness: str) -> str:
-    from omnigent.harness_aliases import canonicalize_harness
+def _session_harness(original: Callable[..., str | None], _module: ModuleType):
+    """Name Copilot ACP, which upstream shortens to ``acp``, from the spec just read."""
 
-    return builtin_acp_harness(harness) or canonicalize_harness(harness) or harness
+    @functools.wraps(original)
+    def resolve(conv: Any, *, agent_cache: Any = None, **kwargs: Any) -> str | None:
+        from omnigent.runtime import get_agent_cache, workflow
+
+        read: list[Any] = []
+
+        def load_spec(*args: Any, **options: Any) -> Any:
+            read.append((agent_cache or get_agent_cache()).load_spec(*args, **options))
+            return read[0]
+
+        harness = original(conv, agent_cache=SimpleNamespace(load_spec=load_spec), **kwargs)
+        if harness != "acp" or not read:
+            return harness
+        own = read[0].executor
+        sub = conv.sub_agent_name and workflow._find_spec_by_name(read[0], conv.sub_agent_name)
+        executor = sub.executor if sub else own
+        named = executor.config.get("harness") or own.config.get("harness") or executor.type
+        return builtin_acp_harness(named) or harness
+
+    return resolve
 
 
 def _effort_option(options: object) -> dict[str, Any]:
@@ -190,7 +207,7 @@ def _turn_options(original: Callable, module: ModuleType):
             except Exception as exc:  # noqa: BLE001
                 detail = module.describe_exception(exc)
                 return module.ExecutorError(
-                    message=f"Copilot ACP effort selection failed: {detail}",
+                    message=f"The reasoning effort could not be set: {detail}",
                     retryable=True,
                     preserve_session=True,
                 )
@@ -246,23 +263,20 @@ _NOT_USED = (
     "The reasoning effort set for this session is not used: Copilot ACP does not pass one on to "
     "the project's model connection."
 )
-_told: set[str] = set()
-_posting: set[asyncio.Task[None]] = set()
 
 
 def _tell_about_effort(original: Callable[..., Awaitable[Any]], _module: ModuleType | None):
     """Say once per session that a stored effort has no effect on a connection.
 
     The agent's process has no login on the server, so the runner says it, after the turn:
-    a note before the answer would look like the turn's outcome.
+    a note before the answer would look like the turn's outcome. Every turn sends it, and the
+    server keeps the first, so one that was lost is made up for.
     """
 
     @functools.wraps(original)
     async def ready(
         session_id: str, harness: str | None, server_client: Any, turn: Mapping[str, Any]
     ) -> Any:
-        import asyncio
-
         from omnigent._fork import launch_notes
 
         state = await original(session_id, harness, server_client, turn)
@@ -274,24 +288,16 @@ def _tell_about_effort(original: Callable[..., Awaitable[Any]], _module: ModuleT
             and route.family == "copilot"
             and isinstance(reasoning, dict)
             and reasoning.get("effort")
-            and session_id not in _told
-            and (this_turn := asyncio.current_task()) is not None
         ):
-            _told.add(session_id)
-
-            def tell(_turn: object) -> None:
-                task = asyncio.get_running_loop().create_task(
-                    launch_notes.post_note(
-                        server_client,
-                        session_id,
-                        code="copilot_acp_effort_not_used",
-                        note=_NOT_USED,
-                    )
+            launch_notes.after_this_turn(
+                functools.partial(
+                    launch_notes.post_note,
+                    server_client,
+                    session_id,
+                    code="copilot_acp_effort_not_used",
+                    note=_NOT_USED,
                 )
-                _posting.add(task)
-                task.add_done_callback(_posting.discard)
-
-            this_turn.add_done_callback(tell)
+            )
         return state
 
     return ready
@@ -333,6 +339,16 @@ register(
         _model_options,
         None,
         "list the active model's effort choices in the launch picker",
+    )
+)
+# Importers bind the wrapped function: the patch applies before they import it.
+register(
+    Patch(
+        "omnigent.server.routes._sessions.helpers",
+        "_resolve_harness_impl",
+        _session_harness,
+        "c9403d41bf78c687",
+        "a session on Copilot ACP keeps its own name and so its own effort levels",
     )
 )
 register(

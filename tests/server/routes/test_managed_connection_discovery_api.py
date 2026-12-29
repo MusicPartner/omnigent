@@ -23,8 +23,10 @@ from omnigent.server.routes.sessions import _get_session_snapshot
 from omnigent.stores.agent_store.sqlalchemy_store import SqlAlchemyAgentStore
 from omnigent.stores.artifact_store.local import LocalArtifactStore
 from omnigent.stores.conversation_store.sqlalchemy_store import SqlAlchemyConversationStore
-from omnigent.stores.credential_store.local_cipher import LocalSecretCipher
-from omnigent.stores.credential_store.sqlalchemy_store import CredentialStore
+from omnigent.stores.credential_store.local_cipher import (
+    CREDENTIAL_LOCAL_KEY_ENV_VAR,
+    generate_local_key,
+)
 from omnigent.stores.file_store.sqlalchemy_store import SqlAlchemyFileStore
 from omnigent.stores.permission_store.sqlalchemy_store import SqlAlchemyPermissionStore
 from omnigent.stores.project_store.sqlalchemy_store import SqlAlchemyProjectStore
@@ -62,12 +64,17 @@ class _Gateway:
 
 
 def _app(
-    db_uri: str, tmp_path: Path, *, flags: str, server_config: dict[str, Any]
+    db_uri: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    flags: str,
+    server_config: dict[str, Any],
 ) -> tuple[FastAPI, ManagedConnections]:
     artifact_store = LocalArtifactStore(str(tmp_path / "artifacts"))
     permissions = SqlAlchemyPermissionStore(db_uri)
     permissions.ensure_user("alice")
-    service = ManagedConnections(CredentialStore(db_uri, LocalSecretCipher(b"k" * 32)))
+    monkeypatch.setenv(CREDENTIAL_LOCAL_KEY_ENV_VAR, generate_local_key())
     app = create_app(
         agent_store=SqlAlchemyAgentStore(db_uri),
         file_store=SqlAlchemyFileStore(db_uri),
@@ -77,11 +84,10 @@ def _app(
         project_store=SqlAlchemyProjectStore(db_uri),
         permission_store=permissions,
         auth_provider=_HeaderAuth(),
-        managed_connections=service,
         feature_flags=resolve_feature_flags({"OMNIGENT_FEATURES": flags}),
         server_config=server_config,
     )
-    return app, service
+    return app, app.state.managed_connections_store
 
 
 def _client(app: FastAPI) -> httpx.AsyncClient:
@@ -106,7 +112,9 @@ def app(
     monkeypatch: pytest.MonkeyPatch,
 ) -> FastAPI:
     monkeypatch.delenv("OMNIGENT_LOCAL_SINGLE_USER", raising=False)
-    app, service = _app(db_uri, tmp_path, flags="project_connections", server_config=ALLOW)
+    app, service = _app(
+        db_uri, tmp_path, monkeypatch, flags="project_connections", server_config=ALLOW
+    )
     service.gateway_transport = httpx.MockTransport(gateway)
     return app
 
@@ -274,7 +282,9 @@ async def test_without_an_allow_list_the_server_calls_no_gateway(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv("OMNIGENT_LOCAL_SINGLE_USER", raising=False)
-    app, service = _app(db_uri, tmp_path, flags="project_connections", server_config={})
+    app, service = _app(
+        db_uri, tmp_path, monkeypatch, flags="project_connections", server_config={}
+    )
     service.gateway_transport = httpx.MockTransport(gateway)
     async with _client(app) as client:
         created = (await client.post("/v1/managed-connections", json=BODY)).json()
@@ -289,7 +299,7 @@ async def test_discover_and_test_are_absent_while_the_flag_is_off(
     runtime_init: None, db_uri: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv("OMNIGENT_LOCAL_SINGLE_USER", raising=False)
-    app, _ = _app(db_uri, tmp_path, flags="", server_config=ALLOW)
+    app, _ = _app(db_uri, tmp_path, monkeypatch, flags="", server_config=ALLOW)
     async with _client(app) as client:
         base = "/v1/managed-connections/" + "c" * 32
         assert (await client.post(f"{base}/discover")).status_code == 404

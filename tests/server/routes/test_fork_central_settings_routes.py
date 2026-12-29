@@ -142,12 +142,12 @@ def _client(
 
 
 def test_list_shows_only_the_settings_whose_feature_is_on() -> None:
-    client, _ = _client(features={Feature.OUTBOUND_PRIVACY, Feature.REQUEST_SECRET})
+    client, _ = _client(features={Feature.OUTBOUND_PRIVACY, Feature.ACP_POLICY_ALL_TOOLS})
     response = client.get("/v1/central-settings", headers={"X-User": ADMIN})
     assert response.status_code == 200
     assert [row["name"] for row in response.json()["settings"]] == [
         "outbound_privacy",
-        "request_secret",
+        "acp_policy_all_tools",
     ]
 
 
@@ -327,7 +327,7 @@ def test_a_host_list_change_reaches_the_host_process_as_a_list() -> None:
             404,
         ),
         (
-            "/v1/central-settings/request_secret",
+            "/v1/central-settings/acp_policy_all_tools",
             {"mode": "enforced", "value": True},
             {Feature.OUTBOUND_PRIVACY},
             {},
@@ -359,9 +359,9 @@ def test_a_host_list_change_reaches_the_host_process_as_a_list() -> None:
             422,
         ),
         (
-            "/v1/central-settings/request_secret",
+            "/v1/central-settings/acp_policy_all_tools",
             {"mode": "enforced", "value": "on"},
-            {Feature.REQUEST_SECRET},
+            {Feature.ACP_POLICY_ALL_TOOLS},
             {},
             True,
             422,
@@ -525,7 +525,7 @@ def test_an_exception_names_the_version_a_host_needs_for_a_host_delivered_settin
 
 def test_an_exception_for_a_host_with_an_unknown_version_says_an_older_omnigent() -> None:
     client, _ = _client(
-        features={Feature.CREDENTIALS_FAIL_CLOSED},
+        features={Feature.AZURE_DEVOPS_SERVER},
         connections={"host-old": _Connection("Older", [])},
         store=_Store(),
     )
@@ -632,7 +632,7 @@ def test_hosts_page_refuses_unknown_and_disabled_settings_and_members() -> None:
     )
     assert (
         client.get(
-            "/v1/central-settings/request_secret/hosts", headers={"X-User": ADMIN}
+            "/v1/central-settings/acp_policy_all_tools/hosts", headers={"X-User": ADMIN}
         ).status_code
         == 404
     )
