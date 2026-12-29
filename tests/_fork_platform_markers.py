@@ -6741,8 +6741,9 @@ def _sleep_until_the_clock_shows_it(
     monkeypatch.setattr(time, "sleep", sleep_by_the_clock)
 
 
-# Tests that start the installed Codex, Claude Code or Copilot on purpose. The ones outside the
-# end-to-end folders give Codex a home of their own, without the person's login.
+# Tests that start the installed Codex or Claude Code, or the SDK's own copy, on purpose. The ones
+# outside the end-to-end folders use a home of their own, without the person's login, or skip
+# until the person or CI sets the variable that they name.
 _REAL_HARNESS_TESTS = (
     *_E2E_LANES,
     "tests/codex_parity/",
@@ -6753,7 +6754,12 @@ _REAL_HARNESS_TESTS = (
     "tests/harnesses/codex_native/test_skill_discovery.py::test_menu_matches_codex_repo_skill_precedence",
     "tests/inner/sandbox/test_harness_containment.py::"
     "test_installed_codex_native_commands_remain_inside_outer_sandbox",
+    "tests/inner/test_claude_sdk_windows_static_helper_session.py::",
+    "tests/inner/test_claude_worker_containment.py::",
+    "tests/inner/test_codex_brokered_auth_e2e.py::test_real_codex_",
     "tests/native/test_fork_codex_server_switches.py::",
+    "tests/runner/test_windows_runner_shutdown.py::test_owned_native_codex_",
+    "tests/terminals/test_real_claude_windows_capture.py::",
     "tests/test_mcp_disabled_servers_codex_config.py::test_real_codex_",
 )
 _HARNESS_PROGRAM = re.compile(
