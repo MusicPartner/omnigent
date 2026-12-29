@@ -73,7 +73,33 @@ def _terminal_hook(original: Any, module: Any) -> Any:  # noqa: ARG001
     return windows_harness_gate.wrap_resolve_hook(original)
 
 
+def _pi_version_floor(original: Any, module: Any) -> Any:  # noqa: ARG001
+    from omnigent.native import windows_harness_gate
+
+    return windows_harness_gate.wrap_pi_version_floor(original)
+
+
+def _opencode_clear(original: Any, module: Any) -> Any:  # noqa: ARG001
+    from omnigent.native import windows_harness_gate
+
+    return windows_harness_gate.wrap_opencode_terminal(original)
+
+
 for _module, _attr, _factory, _fingerprint, _why in (
+    (
+        "omnigent.harnesses.pi_native.main",
+        "check_pi_cli_version_floor",
+        _pi_version_floor,
+        "3ab5dd86cc3cb76a",
+        "give the refusal, not an upgrade, on a Windows host with an old Pi",
+    ),
+    (
+        "omnigent.runner.native_controls",
+        "_auto_create_opencode_terminal",
+        _opencode_clear,
+        "0f56d3b42151d569",
+        "refuse /clear in an OpenCode terminal that Windows cannot run",
+    ),
     (
         _INSTALL,
         "harness_setup_hint",

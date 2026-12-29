@@ -4,20 +4,37 @@ from __future__ import annotations
 
 import asyncio
 import json
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 
 from omnigent.native import windows_harness_gate as gate
 from omnigent.onboarding import harness_install
 from omnigent.runner import native
 from omnigent.runner.native import orchestration
+from omnigent.runner.tool_dispatch import execute_tool
 from omnigent.runtime.launch_contributions import worker_start_env
-from tests.runner.conftest import _build_app_for_spec, _runner_client
+from omnigent.terminals import TerminalRegistry
+from tests.runner.conftest import (
+    _build_app_for_spec,
+    _drain_session_event_queue,
+    _runner_client,
+)
+from tests.runner.helpers import make_test_terminal_instance
 from tests.runner.native_helpers import _harness_spec
-from tests.runner.test_subagent_spawn_constraints import _parent_spec, _send_new_child
+from tests.runner.test_subagent_spawn_constraints import (
+    _CHILD_SESSION,
+    _PARENT_SESSION,
+    _clean_subagent_state,  # noqa: F401 - autouse: helper records do not outlive a test
+    _parent_spec,
+    _send_new_child,
+)
+
+_AGENT = "880b5afda28ad55ff74cbeb9b5fc67fb"
 
 
 def test_launch_native_terminal_fails_start_with_gate_reason(
@@ -102,6 +119,107 @@ def test_a_refused_worker_does_not_start_in_a_running_session(
     assert response.status_code == 412
     assert response.json()["error"]["message"] == gate.harness_unavailable_reason(harness)
     assert manager.get_client_calls == []
+
+
+async def _send_and_wait(app: Any, client: httpx.AsyncClient, session_id: str) -> None:
+    body = {
+        "type": "message",
+        "role": "user",
+        "agent_id": _AGENT,
+        "model": "x",
+        "content": [{"type": "input_text", "text": "hi"}],
+    }
+    response = await client.post(f"/v1/sessions/{session_id}/events", json=body)
+    assert response.status_code == 202, response.text
+    turn = app.state.active_turns.get(session_id)
+    if turn is not None:
+        await asyncio.wait_for(turn, timeout=5)
+
+
+@pytest.mark.parametrize("start_first", [True, False])
+@pytest.mark.parametrize("harness", ["pi", "qwen"])
+def test_a_message_to_a_refused_harness_is_answered_with_the_reason(
+    monkeypatch: pytest.MonkeyPatch, harness: str, start_first: bool
+) -> None:
+    """The server forwards a message also when the runner refused the session start."""
+
+    async def send() -> tuple[list[dict[str, Any]], Any]:
+        app, manager = await _build_app_for_spec(_harness_spec(harness))
+        async with _runner_client(app) as client:
+            if start_first:
+                await client.post(
+                    "/v1/sessions", json={"session_id": "conv_1", "agent_id": _AGENT}
+                )
+            await _send_and_wait(app, client, "conv_1")
+        return _drain_session_event_queue(app.state.session_event_queues.get("conv_1")), manager
+
+    monkeypatch.setattr(gate, "IS_WINDOWS", True)
+    events, manager = asyncio.run(send())
+
+    [failed] = [event for event in events if event.get("status") == "failed"]
+    assert str(gate.harness_unavailable_reason(harness)) in failed["error"]["message"]
+    assert manager.get_client_calls == []
+
+
+def test_clear_in_an_opencode_terminal_answers_with_the_reason(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    async def clear() -> httpx.Response:
+        terminals = TerminalRegistry()
+        terminal = make_test_terminal_instance("opencode", "main", tmp_path)
+        terminals._by_conversation["conv_1"] = {("opencode", "main"): terminal}
+        app, _manager = await _build_app_for_spec(
+            _harness_spec("opencode-native"), terminal_registry=terminals
+        )
+        async with _runner_client(app) as client:
+            await client.post("/v1/sessions", json={"session_id": "conv_1", "agent_id": _AGENT})
+            return await client.post("/v1/sessions/conv_1/events", json={"type": "clear"})
+
+    monkeypatch.setattr(gate, "IS_WINDOWS", True)
+    response = asyncio.run(clear())
+
+    assert response.status_code == 503
+    assert response.json()["error"] == "opencode_native_clear_failed"
+    reason = str(gate.harness_unavailable_reason("opencode-native"))
+    assert response.json()["detail"].startswith(reason)
+
+
+def test_a_parent_agent_reads_why_an_existing_helper_no_longer_runs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A helper of an older session skips the check that a new one gets."""
+
+    async def send() -> dict[str, Any]:
+        app, _manager = await _build_app_for_spec(_harness_spec("pi"))
+        inbox: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+        async with _runner_client(app) as runner:
+
+            async def server(request: httpx.Request) -> httpx.Response:
+                if request.url.path.endswith("/child_sessions"):
+                    return httpx.Response(200, json={"data": [{"id": _CHILD_SESSION}]})
+                if request.url.path == f"/v1/sessions/{_CHILD_SESSION}/events":
+                    await _send_and_wait(app, runner, _CHILD_SESSION)
+                return httpx.Response(200, json={"id": _PARENT_SESSION, "agent_id": _AGENT})
+
+            async with httpx.AsyncClient(
+                transport=httpx.MockTransport(server), base_url="http://server"
+            ) as server_client:
+                output = await execute_tool(
+                    tool_name="sys_session_send",
+                    arguments=json.dumps({"agent": "worker", "title": "review", "args": "go on"}),
+                    server_client=server_client,
+                    conversation_id=_PARENT_SESSION,
+                    agent_spec=_parent_spec("pi"),
+                    session_inbox=inbox,
+                )
+        assert json.loads(output)["conversation_id"] == _CHILD_SESSION
+        return inbox.get_nowait()
+
+    monkeypatch.setattr(gate, "IS_WINDOWS", True)
+    delivered = asyncio.run(send())
+
+    assert delivered["status"] == "failed"
+    assert str(gate.harness_unavailable_reason("pi")) in delivered["output"]
 
 
 @pytest.mark.parametrize(("harness", "windows"), [("pi", False), ("qwen", False), ("goose", True)])

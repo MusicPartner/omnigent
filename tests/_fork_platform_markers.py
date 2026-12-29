@@ -7894,15 +7894,6 @@ MARKER_ENTRIES = (
         "test_auth_aware_native_harness_launch_gate_stays_binary_only",
     ),
     *_posix_only(
-        "tests/onboarding/test_harness_install.py::",
-        _REFUSED_HARNESS,
-        "test_missing_harness_cli_lets_a_slow_kimi_through_sub_agent_dispatch",
-        "test_antigravity_native_aliases_require_agy_cli",
-        "test_setup_hint_defaults_to_omnigent_setup[pi]",
-        "test_missing_harness_cli_present_returns_none",
-        "test_missing_harness_cli_absent_returns_spec",
-    ),
-    *_posix_only(
         "tests/test_native_wrappers_shared.py::",
         _REFUSED_HARNESS,
         "test_run_native_requires_a_server[pi]",
@@ -7942,11 +7933,22 @@ MARKER_ENTRIES = (
 )
 
 
-# Upstream files and tests of the runner that use Pi or Qwen Code as an example of any harness.
+# Upstream files and tests that use a refused harness as an example of any harness.
 _APP_NATIVE = "tests/runner/test_app_sessions_native_"
 _REFUSED_HARNESS_AS_EXAMPLE = frozenset(
     {
         "tests/runner/test_agent_start_gate_deny_capable_policy.py",
+        "tests/host/test_connect.py::test_handle_launch_refuses_unconfigured_harness",
+        *(
+            f"tests/onboarding/test_harness_install.py::{name}"
+            for name in (
+                "test_missing_harness_cli_lets_a_slow_kimi_through_sub_agent_dispatch",
+                "test_antigravity_native_aliases_require_agy_cli",
+                "test_setup_hint_defaults_to_omnigent_setup",
+                "test_missing_harness_cli_present_returns_none",
+                "test_missing_harness_cli_absent_returns_spec",
+            )
+        ),
         f"{_APP_NATIVE}terminals_autocreate.py::"
         "test_first_launch_and_relaunch_read_the_latest_session_instructions",
         f"{_APP_NATIVE}terminals_autocreate.py::"
@@ -8000,15 +8002,5 @@ MARKER_ENTRIES = (
         "test_shared_and_cli_launch_arguments_opt_in_to_owned_debug_file[shared-true]",
         "test_shared_and_cli_launch_arguments_opt_in_to_owned_debug_file[cli-true]",
         "test_cli_launch_failure_drains_diagnostics_and_preserves_original_error",
-    ),
-    *_posix_only(
-        "tests/host/test_connect.py::test_handle_launch_refuses_unconfigured_harness",
-        "expects the setup advice for Pi, where Windows says that it does not run Pi",
-        "[pi-native-None-False-False-token_abc]",
-        "[pi-native-None-False-False-]",
-        "[pi-native-None-False-False-   ]",
-        "[pi-native-selected_pi_version5-False-False-token_abc]",
-        "[pi-native-selected_pi_version5-False-False-]",
-        "[pi-native-selected_pi_version5-False-False-   ]",
     ),
 )

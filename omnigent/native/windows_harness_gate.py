@@ -9,9 +9,10 @@ from __future__ import annotations
 import dataclasses
 import functools
 from collections.abc import Callable
-from typing import Any
+from typing import Any, LiteralString, cast
 
 from omnigent._platform import IS_WINDOWS
+from omnigent.errors import ErrorCode, HarnessConfigurationError
 
 # Harnesses whose terminal does not start on Windows. Most paste with an untargeted
 # ``load-buffer``, and a psmux buffer belongs to a session; the others are not supported
@@ -35,6 +36,16 @@ WINDOWS_REFUSED_TERMINALS: frozenset[str] = frozenset(
 _REFUSED_WITHOUT_TERMINAL = frozenset({"pi", "qwen"})
 
 _BASE_ALIASES: dict[str, str] = {"agy": "antigravity"}
+
+
+class HarnessRefusedError(HarnessConfigurationError):
+    """Windows cannot run the harness; the reason also reaches a chat whose turn fails."""
+
+    def __init__(self, reason: str) -> None:
+        """:param reason: The text of :func:`harness_unavailable_reason`."""
+        # Omnigent's own text with a harness name in it, so it is no literal.
+        super().__init__(cast(LiteralString, reason))
+        self.code = ErrorCode.HARNESS_NOT_CONFIGURED
 
 
 def harness_unavailable_reason(harness: str, *, windows: bool | None = None) -> str | None:
@@ -110,7 +121,7 @@ def wrap_missing_harness_cli(original: Callable[..., Any], module: Any) -> Calla
         spec = module.required_cli_for_harness(harness) if reason else None
         if spec is None:
             return original(harness, timeout)
-        return dataclasses.replace(spec, package=None, install_hint=f"nothing. {reason}")
+        return dataclasses.replace(spec, package=None, install_hint=f"no install helps. {reason}")
 
     return missing_harness_cli
 
@@ -162,10 +173,36 @@ def ensure_harness_available(harness: str) -> None:
     """Fail a start with the gate's reason when *harness* cannot run on Windows.
 
     :param harness: A harness id or alias, e.g. ``"cursor-native"`` or ``"pi"``.
-    :raises OmnigentError: ``HARNESS_NOT_CONFIGURED`` carrying the reason text.
+    :raises HarnessRefusedError: Carrying the reason text.
     """
     reason = harness_unavailable_reason(harness)
     if reason:
-        from omnigent.errors import ErrorCode, OmnigentError
+        raise HarnessRefusedError(reason)
 
-        raise OmnigentError(reason, code=ErrorCode.HARNESS_NOT_CONFIGURED)
+
+def wrap_pi_version_floor(original: Callable[..., None]) -> Callable[..., None]:
+    """Do not ask for a newer Pi where Pi is refused in any version.
+
+    :param original: Upstream's ``check_pi_cli_version_floor``.
+    """
+
+    @functools.wraps(original)
+    def check_pi_cli_version_floor(version: tuple[int, int, int]) -> None:
+        if harness_unavailable_reason("pi") is None:
+            original(version)
+
+    return check_pi_cli_version_floor
+
+
+def wrap_opencode_terminal(original: Callable[..., Any]) -> Callable[..., Any]:
+    """Refuse the terminal that ``/clear`` starts without asking for the terminal hook.
+
+    :param original: Upstream's ``_auto_create_opencode_terminal``.
+    """
+
+    @functools.wraps(original)
+    async def _auto_create_opencode_terminal(*args: Any, **kwargs: Any) -> Any:
+        ensure_harness_available("opencode-native")
+        return await original(*args, **kwargs)
+
+    return _auto_create_opencode_terminal
