@@ -16,7 +16,7 @@ from tests.e2e_ui.messages.test_message_render_parity import _ASSISTANT, _USER, 
 from tests.e2e_ui.messages.test_native_codex_render_parity import _CODEX_MOCK_MODEL
 
 _COMPOSER_LABEL = "Message the agent"
-_PENDING_STEER_HINT = "The agent will read this after its current step, or when this turn ends"
+_PENDING_STEER_HINT = "The agent will read this after its current step"
 
 
 def _saved_user_messages_containing(base_url: str, session_id: str, text: str) -> int:
