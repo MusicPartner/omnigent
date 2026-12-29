@@ -125,6 +125,8 @@ describe("the Copilot family", () => {
     // A host from before the list: the rows keep naming the plugins.
     [501, ["from-rows"], true, []],
     [502, [], false, ["plugins"]],
+    // A host without the `copilot` program.
+    [424, [], false, ["plugins"]],
   ] as const)("reads the Copilot plugin list: %j", async (answer, names, unsupported, failed) => {
     serve({
       "skills:copilot:~": { skills: [] },
@@ -142,6 +144,7 @@ describe("the Copilot family", () => {
     await waitFor(() => expect(result.current.status).toBe("ready"));
     expect(result.current.context.plugins.map((plugin) => plugin.name)).toEqual(names);
     expect(result.current.pluginsUnsupported).toBe(unsupported);
+    expect(result.current.pluginsNotInstalled).toBe(answer === 424);
     expect(result.current.unavailable).toEqual(failed);
     const urls = authenticatedFetchMock.mock.calls.map(([url]) => String(url));
     expect(urls).toContain("/v1/hosts/host_1/mcp-servers?families=copilot");

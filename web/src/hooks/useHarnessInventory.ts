@@ -96,6 +96,8 @@ export interface HarnessInventory {
   mcpUnsupported: boolean;
   /** The host has no plugin list for this family; `context` holds what its rows name. */
   pluginsUnsupported?: boolean;
+  /** The host has no program to list the family's plugins with. */
+  pluginsNotInstalled?: boolean;
   /** No MCP servers, skills, or plugins (credentials alone don't count). */
   isEmpty: boolean;
 }
@@ -403,6 +405,8 @@ export function useHarnessInventory(
     unavailable,
     mcpUnsupported: online && mcpQuery.error instanceof ApiError && mcpQuery.error.status === 501,
     pluginsUnsupported: online && includePluginMetadata && legacyPlugins,
+    pluginsNotInstalled:
+      online && pluginsQuery.error instanceof ApiError && pluginsQuery.error.status === 424,
     isEmpty: context.mcps.length + context.skills.length + context.plugins.length === 0,
   };
 }

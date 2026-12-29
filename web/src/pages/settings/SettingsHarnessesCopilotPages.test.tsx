@@ -182,6 +182,11 @@ it.each([
   // The host listed none: the tab says so, as Claude Code's does.
   [{}, "Plugins · 0", "No plugins found on my-laptop."],
   [{ unavailable: ["plugins" as const] }, "Plugins · 0", "Couldn't load plugins from my-laptop."],
+  [
+    { unavailable: ["plugins" as const], pluginsNotInstalled: true },
+    "Plugins · 0",
+    "Plugins not available: it is not installed on my-laptop.",
+  ],
   // A host from before the list, and no row names a plugin: no tab.
   [{ pluginsUnsupported: true }, null, null],
 ])("shows the Copilot Plugins tab without plugins: %j", (state, tab, message) => {

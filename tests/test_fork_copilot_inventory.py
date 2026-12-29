@@ -483,7 +483,13 @@ def _installed_plugins(tmp_path: Path) -> dict[str, dict[str, object]]:
     return {
         "market": _listed("market-plugin", "example-market"),
         "folder": _listed("folder-plugin", "", enabled=False),
-        "live": _listed("live-plugin", "local-market", source="live", rootPath=str(live)),
+        "live": _listed(
+            "live-plugin",
+            "local-market",
+            source="live",
+            installedFrom=(tmp_path / "market").as_posix(),
+            rootPath=str(live),
+        ),
         "agent": _listed("agent-plugin", "example-market"),
         "broken": _listed("broken-plugin", "example-market"),
         "gone": _listed("gone-plugin", "example-market"),
@@ -514,6 +520,8 @@ _MARKET = _shown(
     commands=True,
 )
 _FOLDER = _shown("folder-plugin", "", "From a folder", enabled=False, hooks=True)
+# Listed by the CLI, with its folder not where Copilot's layout puts it.
+_GONE = _shown("gone-plugin", "example-market")
 
 
 @pytest.mark.parametrize(
@@ -529,8 +537,8 @@ _FOLDER = _shown("folder-plugin", "", "From a folder", enabled=False, hooks=True
             [_shown("agent-plugin", "example-market", "x" * 1000, mcp=("root",), commands=True)],
         ),
         (["broken"], 128, [_shown("broken-plugin", "example-market")]),
-        (["gone", "builtin"], 128, []),
-        (["market", "gone", "folder"], 128, [_MARKET, _FOLDER]),
+        (["gone", "builtin"], 128, [_GONE]),
+        (["market", "gone", "folder"], 128, [_MARKET, _GONE, _FOLDER]),
         (["market", "folder"], 1, [_MARKET]),
     ],
     ids=[
@@ -540,7 +548,7 @@ _FOLDER = _shown("folder-plugin", "", "From a folder", enabled=False, hooks=True
         "local-marketplace",
         "agent-plugins-format",
         "broken-files",
-        "no-folder-and-builtin",
+        "folder-not-found-and-builtin",
         "several",
         "capped",
     ],
@@ -590,7 +598,7 @@ def test_copilot_plugins_are_read_as_upstream_lists_claude_ones(
     ("executable", "outcome", "status", "names"),
     [
         (EXECUTABLE, (0, json.dumps([_listed("folder-plugin", "")])), 200, ["folder-plugin"]),
-        (None, None, 200, []),
+        (None, None, 424, None),
         (EXECUTABLE, (1, ""), 502, None),
         (EXECUTABLE, (0, "{}"), 502, None),
         (EXECUTABLE, HANG, 502, None),

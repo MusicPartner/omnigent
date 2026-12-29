@@ -251,6 +251,12 @@ export function HarnessCatalog({
     if (loading) return <Notice>Loading {noun}…</Notice>;
     if (kind === "mcps" && inventory.mcpUnsupported)
       return <Notice>Please update host {host.name} to list MCP servers.</Notice>;
+    if (kind === "plugins" && inventory.pluginsNotInstalled)
+      return (
+        <FamilyList family={family}>
+          <Notice>Plugins not available: it is not installed on {host.name}.</Notice>
+        </FamilyList>
+      );
     if (failed(kind))
       return (
         <Notice>
