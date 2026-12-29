@@ -81,7 +81,7 @@ def _policy(result: str, **fields: object) -> bytes:
     return json.dumps({"result": f"POLICY_ACTION_{result}", **fields}).encode()
 
 
-def _card(**decision: str) -> bytes:
+def _card(**decision: str | bool) -> bytes:
     return json.dumps({"hookSpecificOutput": {"decision": decision}}).encode()
 
 
@@ -712,6 +712,81 @@ def test_a_changed_or_unapproved_call_is_asked(
     assert _hook(plugin, "preToolUse", _CALL) == {}
     changed = {**_QUESTION, "toolInput": {"command": "TWO"}}
     assert _hook(plugin, "permissionRequest", changed) == asked
+
+
+def _answer_with_remember(server: _Server) -> None:
+    server.answers["permission-request"] = (200, _card(behavior="allow", remember=True))
+
+
+def _asked_for(server: _Server) -> list[Any]:
+    """What each card since the last look offered to remember."""
+    offered = [
+        body.get("remember_tool")
+        for route, _login, body in server.requests
+        if route == "permission-request"
+    ]
+    server.requests.clear()
+    return offered
+
+
+def test_a_tool_allowed_for_the_session_is_not_asked_about_but_still_judged(
+    server: _Server, relay: Any, plugin: dict[str, dict[str, Any]], tmp_path: Path
+) -> None:
+    allowed = {"behavior": "allow"}
+    _answer_with_remember(server)
+    # Without the policies' verdict on the call nothing is offered, and so nothing remembered.
+    assert _hook(plugin, "permissionRequest", _QUESTION) == allowed
+    assert _asked_for(server) == [None]
+    _hook(plugin, "preToolUse", _CALL)
+    assert _hook(plugin, "permissionRequest", _QUESTION) == allowed
+    assert _asked_for(server) == ["powershell"]
+
+    other = {"command": "Get-Date"}
+    _hook(plugin, "preToolUse", {**_CALL, "toolArgs": other})
+    assert server.routes() == ["policies/evaluate"]
+    assert _hook(plugin, "permissionRequest", {**_QUESTION, "toolInput": other}) == allowed
+    assert _asked_for(server) == []
+    # A hook in an agent file changed the command after the policies saw it.
+    _hook(plugin, "preToolUse", _CALL)
+    changed = {**_QUESTION, "toolInput": {"command": "TWO"}}
+    _hook(plugin, "permissionRequest", changed)
+    assert _asked_for(server) == [None]
+    server.answers["policies/evaluate"] = (200, _policy("DENY", reason="no"))
+    assert _hook(plugin, "preToolUse", _CALL)["permissionDecision"] == "deny"
+
+    server.answers["policies/evaluate"] = (200, _policy("ALLOW"))
+    hooks_of(relay._bridge_dir).launched(tmp_path, None)
+    server.requests.clear()
+    _hook(plugin, "preToolUse", _CALL)
+    _hook(plugin, "permissionRequest", _QUESTION)
+    assert _asked_for(server) == ["powershell"]
+
+
+@pytest.mark.parametrize(
+    ("tool", "asked", "mode", "offered"),
+    [
+        ("files-read", "files/read", None, "files/read"),
+        ("files-read", "files/read", "manual", "files/read"),
+        ("files-read", "files/read", "assisted", None),
+        ("create", "create", None, None),
+    ],
+)
+def test_which_calls_can_be_allowed_for_the_session(
+    server: _Server,
+    relay: Any,
+    plugin: dict[str, dict[str, Any]],
+    tool: str,
+    asked: str,
+    mode: str | None,
+    offered: str | None,
+) -> None:
+    hooks_of(relay._bridge_dir).modes = Modes(mode) if mode else None
+    arguments = {"path": "a.txt"}
+    for _again in range(2):
+        _hook(plugin, "preToolUse", {**_CALL, "toolName": tool, "toolArgs": arguments})
+        question = {**_QUESTION, "toolName": asked, "toolInput": arguments}
+        assert _hook(plugin, "permissionRequest", question)["behavior"] == "deny"
+        assert _asked_for(server) == [offered]
 
 
 def test_an_approval_lasts_only_seconds(monkeypatch: pytest.MonkeyPatch) -> None:

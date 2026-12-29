@@ -800,6 +800,9 @@ def register_hooks_routes(
             if remember_host is not None:
                 remember_scope["host"] = remember_host
             extras["remember_scope"] = remember_scope
+        # Copilot's relay keeps such a choice itself, and says for which calls it can.
+        if hook_vendor == "copilot" and isinstance(payload.get("remember_tool"), str):
+            extras["remember_scope"] = {"tool": payload["remember_tool"]}
         # When Claude's built-in AskUserQuestion tool is the one
         # needing permission, the PermissionRequest payload
         # already carries the full questions + options structure
@@ -918,6 +921,12 @@ def register_hooks_routes(
             if isinstance(feedback, str) and feedback.strip():
                 decision["message"] = feedback
         if not is_claude:
+            if (
+                behavior == "allow"
+                and "remember_scope" in extras
+                and (result.content or {}).get("remember") is True
+            ):
+                decision["remember"] = True
             # These bridges consume the verdict without Claude's input/permission updates.
             return Response(
                 content=json.dumps({"hookSpecificOutput": {"decision": decision}}),

@@ -14,9 +14,16 @@ from tests.server.integration import test_sessions_permission_request_hook as up
 pytestmark = pytest.mark.asyncio
 
 
-@pytest.mark.parametrize("action", ["accept", "decline"])
+@pytest.mark.parametrize(
+    ("action", "offered", "decision"),
+    [
+        ("accept", False, {"behavior": "allow"}),
+        ("accept", True, {"behavior": "allow", "remember": True}),
+        ("decline", True, {"behavior": "deny", "message": "Not now"}),
+    ],
+)
 async def test_copilot_permission_request_hook_round_trip(
-    client: httpx.AsyncClient, action: str
+    client: httpx.AsyncClient, action: str, offered: bool, decision: dict[str, object]
 ) -> None:
     """Copilot's approval hook gets a GitHub Copilot card and the web verdict."""
     agent = await create_test_agent(
@@ -31,6 +38,7 @@ async def test_copilot_permission_request_hook_round_trip(
         "tool_name": "bash",
         "tool_input": {"command": "ls"},
         "_omnigent_elicitation_id": elicitation_id,
+        **({"remember_tool": "bash"} if offered else {}),
     }
     collector = await start_session_stream_collector(session_id)
     try:
@@ -45,15 +53,15 @@ async def test_copilot_permission_request_hook_round_trip(
     assert event["elicitation_id"] == elicitation_id
     assert event["params"]["message"] == "GitHub Copilot wants to call **bash**"
     assert event["params"]["policy_name"] == "copilot_native_permission"
+    assert event["params"].get("remember_scope") == ({"tool": "bash"} if offered else None)
+    # Sent also where it was not offered: it must count only on a card that offers it.
     verdict = await upstream._post_approval(
-        client, session_id, elicitation_id, action, {"feedback": "Not now"}
+        client, session_id, elicitation_id, action, {"feedback": "Not now", "remember": True}
     )
     assert verdict.status_code == 202, verdict.text
     resp = await hook_task
     assert resp.status_code == 200, resp.text
-    assert resp.json()["hookSpecificOutput"]["decision"] == (
-        {"behavior": "allow"} if action == "accept" else {"behavior": "deny", "message": "Not now"}
-    )
+    assert resp.json()["hookSpecificOutput"]["decision"] == decision
 
 
 @pytest.mark.parametrize(

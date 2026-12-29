@@ -54,9 +54,110 @@ async def test_session_registers_pre_tool_use_hook(monkeypatch: pytest.MonkeyPat
     assert hooks == {
         "handlers": {
             "on_pre_tool_use": executor._sdk.pre_tool_use_hook,
+            "on_post_tool_use": executor._sdk.tool_result_hook,
+            "on_post_tool_use_failure": executor._sdk.tool_result_hook,
             "on_user_prompt_submitted": executor._sdk.prompt_hook,
         }
     }
+    await executor.close()
+
+
+@pytest.mark.parametrize(
+    ("outcome", "result"),
+    [
+        ({"toolResult": {"textResultForLlm": "secret"}}, {"textResultForLlm": "secret"}),
+        ({"error": "exit code 1"}, {"error": "exit code 1"}),
+    ],
+)
+async def test_policies_see_the_result_of_copilots_own_tools_only(
+    monkeypatch: pytest.MonkeyPatch, outcome: dict[str, Any], result: dict[str, Any]
+) -> None:
+    _install_fake_copilot(monkeypatch)
+    executor = CopilotExecutor(github_token="fixture-token")
+    evaluator = _recording_evaluator("POLICY_ACTION_DENY", "no secrets")
+    executor._policy_evaluator = evaluator
+    executor._sdk._bridged_tool_names = {"sys_read_inbox"}
+
+    ended = {**_hook_input("bash", {"command": "ls"}), **outcome}
+    answer = await executor._sdk.tool_result_hook(ended, {})
+    # The server judged the result of a tool it ran itself.
+    bridged = {**_hook_input("sys_read_inbox", {}), **outcome}
+    assert await executor._sdk.tool_result_hook(bridged, {}) is None
+
+    assert answer is not None and "no secrets" in answer["additionalContext"]
+    ((phase, data),) = evaluator.seen
+    assert phase == "PHASE_TOOL_RESULT"
+    assert data["request_data"]["arguments"]["command"] == "ls"
+    assert data["result"] == result
+    await executor.close()
+
+
+def _mcp_permission() -> Any:
+    wire = {"kind": "mcp", "serverName": "files", "toolName": "read", "args": {}}
+    return types.SimpleNamespace(
+        kind="mcp",
+        tool_name="read",
+        server_name="files",
+        tool_call_id="call-1",
+        to_dict=lambda: wire,
+    )
+
+
+def _unsandboxed() -> Any:
+    request = _shell_permission("ls", "call-1")
+    request.request_sandbox_bypass = True
+    return request
+
+
+def _write_permission() -> Any:
+    wire = {"kind": "write", "fileName": "a.txt", "diff": "+a"}
+    return types.SimpleNamespace(
+        kind="write", tool_name=None, tool_call_id="call-1", to_dict=lambda: wire
+    )
+
+
+@pytest.mark.parametrize(
+    ("mode", "repository_hook", "request_of", "offered"),
+    [
+        ("manual", False, lambda: _shell_permission("ls", "call-1"), {"shell", "PowerShell"}),
+        ("", False, _mcp_permission, {"files/read"}),
+        ("manual", False, _unsandboxed, set()),
+        ("manual", False, _write_permission, set()),
+        ("manual", True, lambda: _shell_permission("ls", "call-1"), set()),
+        ("auto", False, lambda: _shell_permission("ls", "call-1"), set()),
+    ],
+    ids=["shell", "mcp", "outside-sandbox", "file", "repository-hook", "assisted"],
+)
+async def test_which_calls_can_be_allowed_for_the_session(
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+    repository_hook: bool,
+    request_of: Any,
+    offered: set[str],
+) -> None:
+    _install_fake_copilot(monkeypatch)
+    monkeypatch.setenv("HARNESS_COPILOT_PERMISSION_MODE", mode)
+    executor = CopilotExecutor(github_token="fixture-token")
+    executor._policy_evaluator = _recording_evaluator()
+    offers: list[str] = []
+
+    async def offer(rule: str, _name: str, _args: dict[str, Any]) -> bool:
+        offers.append(rule)
+        return True
+
+    async def plain(_name: str, _args: dict[str, Any]) -> bool:
+        return True
+
+    async def may_answer() -> bool:
+        return repository_hook
+
+    monkeypatch.setattr(executor._sdk, "repository_may_answer", may_answer)
+    executor._elicitation_handler = plain
+    executor._sdk._port.offer_session_rule = offer
+    decision = await executor._on_permission_request(request_of(), {})
+
+    assert decision.kind == "approve-once"
+    assert len(offers) == int(bool(offered)) and set(offers) <= offered
     await executor.close()
 
 

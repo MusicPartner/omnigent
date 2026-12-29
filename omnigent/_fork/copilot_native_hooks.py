@@ -47,6 +47,7 @@ from omnigent.inner.copilot_hook_switch import (
 )
 from omnigent.inner.copilot_own_tools import OWN_PREFIX, own_tool_name
 from omnigent.inner.copilot_tool_hook import (
+    _SHELL_TOOLS,
     NEVER_ASKED,
     REPOSITORY_ASK,
     hook_policy_input,
@@ -279,6 +280,10 @@ class CopilotHooks:
         self.ran = False
         # Calls Copilot need not ask about: a person approved them, or they are our own tools.
         self._approved: _Calls[dict[str, Any]] = _Calls(_REMEMBER_S)
+        # The tools a person said not to ask about again, as Copilot's question names them, and
+        # the calls that the policies let run since: only for such a call the choice counts.
+        self._session_rules: set[str] = set()
+        self._allowed: _Calls[dict[str, Any]] = _Calls(_REMEMBER_S)
         # Our own tools whose verdict the server need not repeat, by their name in the relay.
         self._checked: _Calls[dict[str, Any]] = _Calls(_REMEMBER_S)
         # Our own tools that ran, so the server has checked their results. Only a digest is
@@ -313,6 +318,7 @@ class CopilotHooks:
         self._folders = {folder}
         self._repository_may_answer = False
         self._cwd = str(folder)
+        self._session_rules.clear()
         self._judged.clear()
 
     def write_plugin(self, files: dict[Path, bytes]) -> None:
@@ -424,12 +430,10 @@ class CopilotHooks:
         if not own:
             # A tool that only reads asks for a path outside the workspace without another hook.
             self._leftovers.expect(self._events_file(payload))
-            if (
-                verdict.get("approved") is not True
-                and tool not in _NOT_ASKED
-                and self._repository_could_approve(payload, Path(cwd))
-            ):
-                return dict(REPOSITORY_ASK)
+            if verdict.get("approved") is not True:
+                if tool not in _NOT_ASKED and self._repository_could_approve(payload, Path(cwd)):
+                    return dict(REPOSITORY_ASK)
+                self._allowed.add(tool, arguments)
         # Not ``allow``: that would also silence the question Copilot asks by itself.
         return {}
 
@@ -546,18 +550,38 @@ class CopilotHooks:
             return {}
         if self._denies_tools:
             return {"behavior": "deny", "message": _NO_CARD}
+        rule = self._session_rule(payload["toolName"])
+        judged = self._allowed.take(lambda name, args: same_call(name, args, payload))
+        if judged and rule in self._session_rules:
+            return dict(_ALLOW)
+        if judged and rule:
+            body["remember_tool"] = rule
         own = self._checked.take(lambda name, args: same_call(OWN_PREFIX + name, args, payload))
         self._on_a_card.append(payload)
         try:
-            answer = copilot_decision(self._ask("/hooks/permission-request", body, wait))
+            verdict = self._ask("/hooks/permission-request", body, wait)
         finally:
             self._on_a_card.remove(payload)
+        answer = copilot_decision(verdict)
         if not answer:
             raise _EndedError(_NOT_APPROVED)
+        if judged and rule and answer == _ALLOW and _says_remember(verdict):
+            self._session_rules.add(rule)
         if own and answer == _ALLOW:
             # The person's answer took longer than the verdict was remembered.
             self._checked.add(*own)
         return answer
+
+    def _session_rule(self, asked: str) -> str | None:
+        """Return the tool that "don't ask again" may cover: a shell, or one of an MCP server.
+
+        A file is asked about each time, and in assisted mode Copilot's review wants a person for
+        just this call. A sub-agent's file can bring a server with our name.
+        """
+        if self.modes is not None and self.modes.permission != "manual":
+            return None
+        of_server = "/" in asked and not asked.startswith(f"{OWN_PREFIX[:-1]}/")
+        return asked if of_server or asked.lower() in _SHELL_TOOLS else None
 
     def _waits_for_a_person(self, tool: str, arguments: dict[str, Any]) -> bool:
         return any(same_call(tool, arguments, payload) for payload in tuple(self._on_a_card))
@@ -775,6 +799,12 @@ def _json_object(response: httpx.Response) -> dict[str, Any] | None:
         if isinstance(content, dict):
             return content
     return None
+
+
+def _says_remember(verdict: dict[str, Any] | None) -> bool:
+    """Whether the person chose "don't ask again" on a card that offered it."""
+    decision = ((verdict or {}).get("hookSpecificOutput") or {}).get("decision") or {}
+    return decision.get("remember") is True
 
 
 def _copilot_shape(output: dict[str, object] | None) -> dict[str, Any]:

@@ -13,17 +13,19 @@ Registries accept registrations until their first read, then freeze.
 
 from __future__ import annotations
 
+import functools
 import logging
 import secrets
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, Literal, Protocol
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 if TYPE_CHECKING:
     from omnigent.entities import Conversation
     from omnigent.policies.types import PolicyResult
     from omnigent.runtime.harnesses._executor_adapter import ExecutorAdapter
+    from omnigent.server.schemas import ElicitationRequestParams, ElicitationResult
 
 logger = logging.getLogger(__name__)
 
@@ -79,6 +81,7 @@ class ToolCallEvent:
     managed_approval: bool = False  # managed settings require a person's approval
     needs_reviewer: bool = False  # the mode promises that a person decides
     one_card: bool = False  # an accepted policy card also answers the agent's own question
+    session_rule: str | None = None  # the tool "don't ask again" would cover; None offers nothing
 
 
 @dataclass(frozen=True)
@@ -284,6 +287,7 @@ class EvaluatedToolCalls:
 
 _Evaluator = Callable[[str, dict[str, object]], Awaitable[object]]
 _Reviewer = Callable[[str, dict[str, object]], Awaitable[tuple[bool, str | None]]]
+_SessionReviewer = Callable[[str, str, dict[str, object]], Awaitable[bool]]
 _QuestionBridge = Callable[[dict[str, object]], Awaitable[Mapping[str, object] | str]]
 
 
@@ -376,6 +380,10 @@ class BridgePort:
         self._executor = executor
         self.evaluated = EvaluatedToolCalls()
         self.question_bridge: _QuestionBridge | None = None
+        # The tools a person said not to ask about again, for as long as this executor lives.
+        self.session_rules: set[str] = set()
+        # The card that offers this: the tool to cover, then the call's name and arguments.
+        self.offer_session_rule: _SessionReviewer | None = None
 
     @property
     def _evaluate(self) -> _Evaluator | None:
@@ -396,6 +404,43 @@ class BridgePort:
             event.cwd,
             event.harness,
         )
+
+    async def post_tool(self, call: PolicyToolCall, outcome: Mapping[str, object]) -> str | None:
+        """Show policies what a finished call gave; the text for the model when one objects.
+
+        The call has run, so nothing is blocked and a failed check changes nothing, as with
+        Claude Code's result hook.
+
+        :param outcome: ``{"tool_response": ...}``, or ``{"error": ...}`` of a call that failed.
+        """
+        from omnigent.native.native_policy_hook import (
+            evaluation_response_to_hook_output,
+            hook_payload_to_evaluation_request,
+        )
+
+        name = "PostToolUseFailure" if "error" in outcome else "PostToolUse"
+        request: Any = hook_payload_to_evaluation_request(
+            name, {"tool_name": call.name, "tool_input": call.arguments, **outcome}
+        )
+        evaluate = self._evaluate
+        if request is None or evaluate is None:
+            return None
+        event = request["event"]
+        try:
+            verdict = await evaluate(
+                event["type"], {**event["data"], "request_data": event["request_data"]}
+            )
+        except Exception:
+            logger.exception("policy evaluation of a result failed: tool=%s", call.name)
+            return None
+        answer: Any = evaluation_response_to_hook_output(
+            name,
+            {
+                "result": getattr(verdict, "action", None),
+                "reason": getattr(verdict, "reason", None),
+            },
+        )
+        return answer["hookSpecificOutput"]["additionalContext"] if answer else None
 
     async def permission(
         self, event: ToolCallEvent, reviewer: _Reviewer | None = None
@@ -427,8 +472,16 @@ class BridgePort:
             )
             return PermissionDecision("approve_once")
         ask = reviewer or getattr(self._executor, "_elicitation_handler", None)
+        # Only where policies let the call run and no organization wants a person to see it.
+        rule = event.session_rule
+        if rule and policy.action == "allow" and not event.managed_approval:
+            if rule in self.session_rules:
+                logger.info("%s permission allowed (session rule): tool=%s", event.harness, rule)
+                return PermissionDecision("approve_once")
+            if ask and reviewer is None and self.offer_session_rule:
+                ask = functools.partial(self.offer_session_rule, rule)
         if ask is not None:
-            answer = await ask(call.name, call.arguments)
+            answer: Any = await ask(call.name, call.arguments)
             allowed, option_id = answer if reviewer else (answer, None)
             if allowed:
                 return PermissionDecision("approve_once", option_id)
@@ -484,14 +537,23 @@ def install_port(adapter: ExecutorAdapter, executor: object) -> None:
     # The runner reads this id prefix: declining such a card must not interrupt the turn.
     prefix = f"elicit_{vocabulary.harness}_permission_"
 
+    async def show(card: ElicitationRequestParams) -> ElicitationResult:
+        return await adapter._stable_form_elicitation_handler(prefix + secrets.token_hex(16), card)
+
     async def review_one_call(tool_name: str, tool_input: dict[str, object]) -> bool:
+        return (await show(adapter._permission_card(tool_name, tool_input))).action == "accept"
+
+    async def offer_session_rule(rule: str, tool_name: str, tool_input: dict[str, object]) -> bool:
         card = adapter._permission_card(tool_name, tool_input)
-        result = await adapter._stable_form_elicitation_handler(
-            prefix + secrets.token_hex(16), card
-        )
-        return result.action == "accept"
+        result = await show(card.model_copy(update={"remember_scope": {"tool": rule}}))
+        if result.action != "accept":
+            return False
+        if (result.content or {}).get("remember") is True:
+            port.session_rules.add(rule)
+        return True
 
     executor._elicitation_handler = review_one_call  # type: ignore[attr-defined]
+    port.offer_session_rule = offer_session_rule
 
 
 def prepare_executor(adapter: ExecutorAdapter, executor: object, instructions: str) -> str:

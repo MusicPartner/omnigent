@@ -9,11 +9,12 @@ A call seen by both paths is evaluated once, so count-based policies stay exact.
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
 from omnigent.native.native_policy_hook import decode_json_object_arguments
 from omnigent.runtime.tool_events import (
+    BridgePort,
     EvaluatedToolCalls,
     PolicyToolCall,
     ToolCallEvent,
@@ -123,6 +124,18 @@ def build_pre_tool_use_hook(
         return {"permissionDecision": "ask", "permissionDecisionReason": reason}
 
     return on_pre_tool_use
+
+
+async def result_answer(port: BridgePort, payload: Mapping[str, Any]) -> dict[str, str] | None:  # type: ignore[explicit-any]
+    """Answer Copilot's hook about a call that ended; ``None`` when no policy objects to it."""
+    call = PolicyToolCall(*hook_policy_input(payload["toolName"], payload.get("toolArgs")))
+    outcome = (
+        {"error": payload["error"]}
+        if "error" in payload
+        else {"tool_response": payload.get("toolResult")}
+    )
+    told = await port.post_tool(call, outcome)
+    return {"additionalContext": told} if told else None
 
 
 def tool_arguments(raw: object) -> dict[str, Any]:  # type: ignore[explicit-any]

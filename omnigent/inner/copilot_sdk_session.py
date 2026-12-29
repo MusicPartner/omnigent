@@ -24,7 +24,7 @@ from omnigent.inner.copilot_hook_switch import (
     project_skill_folders,
     repository_hooks_may_answer,
 )
-from omnigent.inner.copilot_tool_hook import build_pre_tool_use_hook
+from omnigent.inner.copilot_tool_hook import build_pre_tool_use_hook, result_answer
 from omnigent.inner.secret_env import remove_env_prefix
 from omnigent.runtime.harnesses import _scaffold
 from omnigent.runtime.launch_contributions import agent_process_env
@@ -105,6 +105,27 @@ class CopilotSdk:
     async def prompt_hook(self, _hook_input: Any, _invocation: Any) -> None:  # type: ignore[explicit-any]
         """Note that hooks run: the runtime waits for this one before it asks the model."""
         self._hooks_run = True
+
+    async def tool_result_hook(self, hook_input: Any, _invocation: Any) -> dict[str, str] | None:  # type: ignore[explicit-any]
+        """Show policies a finished call; the server judged the result of a bridged tool."""
+        if hook_input["toolName"] in self._bridged_tool_names:
+            return None
+        return await result_answer(self._port, hook_input)
+
+    async def _session_rule(self, request: PermissionRequest, name: str) -> str | None:
+        """The tool that "don't ask again" may cover: a shell or a tool of an MCP server.
+
+        A file, a path or an address is asked about each time, and so is a command that leaves
+        the sandbox. A repository's hook can change a call after the policies judged it, and in
+        assisted mode Copilot's review wants a person for just this call.
+        """
+        if self.permission_mode not in ("", "manual") or await self.repository_may_answer():
+            return None
+        kind = getattr(request, "kind", None)
+        if kind == "shell" and not getattr(request, "request_sandbox_bypass", None):
+            return name
+        # Two servers can have a tool of the same name.
+        return f"{getattr(request, 'server_name', '')}/{name}" if kind == "mcp" else None
 
     async def repository_may_answer(self) -> bool:
         """Whether a repository's hook could approve a call that needs a person or a review.
@@ -308,6 +329,8 @@ class CopilotSdk:
             "hooks": {
                 "handlers": {
                     "on_pre_tool_use": self.pre_tool_use_hook,
+                    "on_post_tool_use": self.tool_result_hook,
+                    "on_post_tool_use_failure": self.tool_result_hook,
                     "on_user_prompt_submitted": self.prompt_hook,
                 }
             },
@@ -410,6 +433,7 @@ class CopilotSdk:
                 permission_mode=self.permission_mode,
                 managed_approval=bool(managed),
                 needs_reviewer=self.permission_mode in PERMISSION_MODES,
+                session_rule=await self._session_rule(request, name),
             )
         )
         if decision.outcome == "approve_once":

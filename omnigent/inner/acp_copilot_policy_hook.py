@@ -192,7 +192,9 @@ def _plugin_files(
     manifest = {"name": name, "version": "1.0.0", "hooks": "hooks.json"}
     hooks = {"preToolUse": [{**_HOOK, "timeoutSec": wait_s}]}
     if prompt_hook:
-        hooks["userPromptSubmitted"] = [prompt_hook]
+        # The gate tells a call that ended from a prompt by the request's body.
+        for event in ("userPromptSubmitted", "postToolUse", "postToolUseFailure"):
+            hooks[event] = [prompt_hook]
     return {
         "plugin.json": json.dumps(manifest),
         "hooks.json": json.dumps({"version": 1, "hooks": hooks}, indent=2),
