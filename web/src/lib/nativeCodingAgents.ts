@@ -189,7 +189,7 @@ export const NATIVE_CODING_AGENTS = [
     agentName: "copilot-native-ui",
     harness: "copilot-native",
     wrapperLabel: "copilot-native-ui",
-    displayName: "GitHub Copilot in the terminal",
+    displayName: "GitHub Copilot",
     iconKind: "copilot",
     sortRank: 29,
     capabilities: ["modelPicker"],

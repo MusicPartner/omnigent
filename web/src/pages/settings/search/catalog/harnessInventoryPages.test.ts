@@ -69,7 +69,7 @@ describe("Copilot harness entries", () => {
     {
       harness: "copilot-native",
       key: "copilot-native",
-      name: "GitHub Copilot in the terminal",
+      name: "GitHub Copilot",
       action: "Reconfigure",
     },
   ] as const)("gives $harness its own pages", ({ harness, key, name, action }) => {
@@ -114,7 +114,7 @@ describe("Plugin search results", () => {
     expect(rows.map((entry) => [entry.page, entry.harness ?? entry.path])).toEqual([
       ["Claude Code", "claude-native"],
       ["Codex", "codex-native"],
-      ["GitHub Copilot in the terminal", "copilot-native"],
+      ["GitHub Copilot", "copilot-native"],
       ["Cursor", "cursor-native"],
       ["Pi", "pi-native"],
       ["GitHub Copilot (SDK)", "/settings/harnesses/copilot"],

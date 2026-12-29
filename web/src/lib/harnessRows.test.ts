@@ -184,10 +184,10 @@ describe("agentHarnessName", () => {
   };
 
   it.each([
-    ["copilot-native", "GitHub Copilot in the terminal"],
+    ["copilot-native", "GitHub Copilot"],
     ["claude-native", "Claude Code"],
     ["codex-native", "Codex"],
-    ["copilot", "GitHub Copilot"],
+    ["copilot", "GitHub Copilot (SDK)"],
     ["claude-sdk", "Claude SDK"],
     ["acp:zed-agent", "Zed"],
     ["acp:copilot-cli", "Copilot ACP"],

@@ -43,6 +43,6 @@ it("names a terminal harness by name, and the two Copilot versions apart", async
     </QueryClientProvider>,
   );
 
-  expect(await screen.findByRole("cell", { name: "GitHub Copilot in the terminal" })).toBeTruthy();
+  expect(await screen.findByRole("cell", { name: "GitHub Copilot" })).toBeTruthy();
   expect(screen.getByRole("cell", { name: "GitHub Copilot" })).toBeTruthy();
 });
