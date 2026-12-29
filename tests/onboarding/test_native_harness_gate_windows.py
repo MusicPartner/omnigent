@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shutil
 from importlib import import_module
+from types import SimpleNamespace
 from typing import Any
 
 import click
@@ -146,8 +147,13 @@ def _assert_refused(arguments: list[str], base: str) -> None:
     assert reason is not None and reason in result.output
 
 
-@pytest.mark.parametrize("arguments", [{}, {"update": True}], ids=["install", "update"])
-@pytest.mark.parametrize("key", ["devin", "opencode", "pi", "qwen"])
+@pytest.mark.parametrize(
+    ("key", "arguments"),
+    [
+        *((key, {}) for key in ("devin", "opencode", "pi", "qwen")),
+        *((key, {"update": True}) for key in ("devin", "opencode")),
+    ],
+)
 def test_a_refused_harness_is_not_installed(
     monkeypatch: pytest.MonkeyPatch, key: str, arguments: dict[str, bool]
 ) -> None:
@@ -160,6 +166,101 @@ def test_a_refused_harness_is_not_installed(
 
     assert result == (False, gate.harness_unavailable_reason(key))
     assert ran == []
+
+
+@pytest.mark.parametrize("key", ["pi", "qwen"])
+def test_npm_still_updates_a_program_that_a_persons_own_acp_agent_can_use(
+    monkeypatch: pytest.MonkeyPatch, key: str
+) -> None:
+    ran: list[list[str]] = []
+
+    def run_installer(command: list[str], **_options: float) -> tuple[int, str]:
+        ran.append(command)
+        return 0, ""
+
+    monkeypatch.setattr(harness_install, "_run_installer", run_installer)
+    monkeypatch.setattr(harness_install, "harness_cli_installed", lambda *_a, **_k: True)
+    monkeypatch.setattr(harness_install, "resolve_cli_binary", lambda name: name)
+    monkeypatch.setattr(shutil, "which", lambda name, *_, **__: name)
+    monkeypatch.setattr(gate, "IS_WINDOWS", True)
+    install: Any = harness_install.try_install_harness_cli
+
+    assert install(key, update=True) == (True, None)
+    assert [command[:3] for command in ran] == [["npm", "install", "-g"]]
+
+
+@pytest.mark.parametrize(
+    ("manager", "arguments", "harness"),
+    [
+        ("_manage_opencode_harness", (), "opencode"),
+        ("_manage_qwen_harness", (), "qwen"),
+        ("_manage_harness_providers", ("pi",), "pi"),
+    ],
+)
+def test_setup_gives_the_reason_instead_of_an_install(
+    monkeypatch: pytest.MonkeyPatch, manager: str, arguments: tuple[str, ...], harness: str
+) -> None:
+    from omnigent import cli_config
+    from omnigent.onboarding import interactive
+
+    asked: list[str] = []
+    printed: list[str] = []
+    monkeypatch.setattr(interactive, "select", lambda title, *_a, **_k: asked.append(title))
+    monkeypatch.setattr(interactive, "console", SimpleNamespace(print=printed.append))
+    monkeypatch.setattr(harness_install, "harness_cli_installed", lambda *_a, **_k: False)
+    monkeypatch.setattr(gate, "IS_WINDOWS", True)
+
+    getattr(cli_config, manager)(*arguments)
+
+    reason = gate.harness_unavailable_reason(harness)
+    assert reason is not None and [line.strip() for line in printed] == [reason]
+    assert asked == []
+
+
+def test_setup_still_signs_in_a_qwen_that_is_installed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A person's own ACP agent uses that sign-in."""
+    from omnigent import cli_config
+    from omnigent.onboarding import interactive
+
+    asked: list[str] = []
+    monkeypatch.setattr(interactive, "select", lambda title, *_a, **_k: asked.append(title) or -1)
+    monkeypatch.setattr(harness_install, "harness_cli_installed", lambda *_a, **_k: True)
+    monkeypatch.setattr(gate, "IS_WINDOWS", True)
+
+    cli_config._manage_qwen_harness()
+
+    assert len(asked) == 1 and asked[0].startswith("Qwen Code")
+
+
+@pytest.mark.parametrize("harness", ["pi", "jcode"])
+async def test_a_create_names_windows_only_for_a_harness_it_refuses(
+    monkeypatch: pytest.MonkeyPatch, harness: str
+) -> None:
+    """The host reports both only as not ready, and not that it runs Windows."""
+    from omnigent.errors import ErrorCode, OmnigentError
+    from omnigent.server.routes import _host_launch, _session_harness_readiness
+
+    host = SimpleNamespace(user_id=None, configured_harnesses={harness: False})
+    monkeypatch.setattr(_host_launch, "resolve_host_owner", lambda **_k: host)
+    stores: Any = object()
+
+    with pytest.raises(OmnigentError) as refused:
+        await _session_harness_readiness.validate_create_harness_readiness(
+            harness=harness,
+            host_id="host",
+            parent_session_id=None,
+            inherited_runner_id=None,
+            user_id=None,
+            conversation_store=stores,
+            host_store=stores,
+        )
+
+    assert refused.value.code == ErrorCode.HARNESS_NOT_CONFIGURED
+    reason = gate.harness_unavailable_reason(harness, windows=True)
+    if reason is None:
+        assert "Windows" not in refused.value.message
+    else:
+        assert refused.value.message.endswith(reason)
 
 
 def test_an_old_pi_is_not_told_to_upgrade_where_no_pi_runs(
