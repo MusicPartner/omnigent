@@ -216,7 +216,7 @@ def wrap_setup_step(original: Callable[..., Any], harness: str) -> Callable[...,
         key = family[0] if family else harness
         # A family's page also holds its credentials, which need no program.
         reason = harness_unavailable_reason(key) or (None if family else windows_install_hint(key))
-        if reason is None or harness_cli_installed(key):
+        if reason is None or harness_cli_installed(key.removesuffix("-native")):
             original(*family)
         else:
             console.print(f"  {reason}")

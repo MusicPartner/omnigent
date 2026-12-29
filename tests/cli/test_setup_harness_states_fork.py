@@ -191,6 +191,18 @@ def test_on_windows_a_page_names_no_command_of_another_system(
     assert "bash" not in printed and "brew" not in printed
 
 
+def test_on_windows_an_installed_cursor_stays_manageable(monkeypatch: pytest.MonkeyPatch) -> None:
+    from omnigent.onboarding import harness_install
+
+    monkeypatch.setattr(windows_harness_gate, "IS_WINDOWS", True)
+    monkeypatch.setattr(harness_install, "harness_cli_installed", lambda key: key == "cursor")
+    managed: list[str] = []
+
+    windows_harness_gate.wrap_setup_step(lambda: managed.append("cursor"), "cursor-native")()
+
+    assert managed == ["cursor"]
+
+
 def test_the_page_of_the_terminal_shows_the_full_sentence(
     host: Host,  # noqa: F811
     capsys: pytest.CaptureFixture[str],

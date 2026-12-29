@@ -90,7 +90,8 @@ function SwitchCopilotAccount({
         </DialogDescription>
         <CommandRow command={COPILOT_LOGIN_COMMAND} part="copyLoginCommand" />
         <p className="text-sm text-muted-foreground">
-          Every new session on {host.name} that uses GitHub Copilot will use the new account.
+          Every new session on {host.name} that uses GitHub Copilot without a model connection will
+          use the new account.
         </p>
         {problem && (
           <p role="status" className="text-sm text-destructive">

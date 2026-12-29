@@ -337,12 +337,12 @@ describe.each([
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
-  it("names the sign-in files, without a button, where a connection uses them", async () => {
+  it("names the sign-in files where a connection uses them, and still switches the login", async () => {
     connections = [{ name: "Gateway", passthrough_families: ["copilot"] }];
     show(STORE_SIGN_IN);
 
     expect(await screen.findByText(/^Sessions on the model connection Gateway use/)).toBeTruthy();
-    expect(button()).toBeNull();
+    expect(button()).toBeEnabled();
   });
 
   it("is disabled, and says why, while a token goes before the login", async () => {

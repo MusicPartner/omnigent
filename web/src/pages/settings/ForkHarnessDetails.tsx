@@ -220,7 +220,7 @@ export function useDetails(
     account,
     forkPanel,
     switching,
-    canSwitch: switching?.blocked === false && !switching.reason,
+    canSwitch: switching?.blocked === false,
   };
 }
 
