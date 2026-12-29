@@ -2,31 +2,36 @@
 
 The Copilot CLI asks permission only for calls it does not treat as safe, so a
 read-only command or a file read never reaches ``session/request_permission`` and
-policies such as ``max_tool_calls_per_session`` miss it. ACP has no pre-tool hook,
-but an ``ask`` from one of the CLI's ``preToolUse`` hooks turns the call into a
-permission request. A session gets such a hook when the server enabled
+policies such as ``max_tool_calls_per_session`` miss it. ACP has no pre-tool hook, but one of
+the CLI's ``preToolUse`` hooks sends the call to the session's gate (see
+:mod:`omnigent.inner.acp_assisted`). A session gets such a hook when the server enabled
 ``acp_policy.all_tools`` (see :mod:`omnigent.inner.acp_policy_server_setting`); a runner
 started by an older server falls back to the host's
 ``OMNIGENT_FEATURES=acp_policy_all_tools``.
 
 The hook is a plugin in a private folder of this process, named with ``--plugin-dir``.
 Plugin hooks run after the user's and the repository's, so policies see a command as those
-hooks left it, and a repository's ``allow`` cannot override this ``ask`` or ``deny``. A
+hooks left it, and a repository's ``allow`` cannot override this ``deny``. A
 launch that needs the plugin but cannot write it is refused. Its name is different in each
 launch, because the CLI loads only one of two plugins with the same name.
+
+The hook answers ``deny`` or nothing. The CLI takes an ``allow``, and a yes to an ``ask``, as
+the last word: it then skips the rules by which a person forbids it a tool. So the gate notes
+a person's yes, the CLI applies its rules, and the note answers the request that may follow.
 
 A session also gets the plugin, whatever the setting, where hooks of the repository or of the
 person's Copilot folder could approve a call before a person is asked.
 
-A gated session (see :mod:`omnigent.inner.copilot_cli_modes`) always has the plugin, and
-its hook asks the executor instead: policy ALLOW leaves the decision to Copilot, DENY
-blocks before review. In a repository whose own hooks could then approve the call, every
-such session but allow-all asks a person, as in manual mode.
+A gated session (see :mod:`omnigent.inner.copilot_cli_modes`) always has the plugin: policy
+ALLOW leaves the decision to Copilot, DENY blocks before review. In a repository whose own
+hooks could then approve the call, every such session but allow-all asks a person, as in
+manual mode.
 
-In other modes the request carries the hook's reason in its title (``"view: <reason>"``); the
-wrappers below strip it so policies see the plain tool name. Only the CLI's own
-read-only tools, which it never asks about by itself, are approved without a card
-when policies allow them; MCP tools, fetches and unknown tools keep their card.
+Where a person is asked about each call, the gate decides it like a permission request with the
+hook's reason in its title (``"view: <reason>"``); the wrappers below strip it so policies see
+the plain tool name. Only the CLI's own read-only tools, which it never asks about by itself,
+are approved without a card when policies allow them; MCP tools, fetches and unknown tools
+keep their card.
 
 The agent's own shell can delete or edit the plugin mid-session, after which the CLI runs
 read-only tools without asking. The plugin is checked at turn start, at each permission
@@ -82,10 +87,13 @@ from omnigent.inner.executor import (
 )
 from omnigent.inner.tool_event_wrappers import (
     CHANGING_KINDS,
+    POLICY_REFUSAL,
     ask_person,
     decide_permission,
     permission_event,
 )
+from omnigent.inner.unwatched_answer import UNANSWERED
+from omnigent.native.native_policy_hook import decode_json_object_arguments
 from omnigent.runtime.launch_contributions import (
     LaunchContribution,
     LaunchRequest,
@@ -109,24 +117,46 @@ _UNPROVEN_ATTR = "_omnigent_policy_unproven"
 _written: dict[Path, dict[str, str]] = {}
 # How often the recording is looked at until then: a tool takes longer than a second to start.
 _PROOF_S = 0.1
-# Executor attribute: whether that spawn, though gated, asks a person.
+# Executor attribute: whether that spawn's gate asks a person about each call.
 _ASKS_PERSON_ATTR = "_omnigent_policy_asks_person"
+# Executor attribute: how many seconds a card of that spawn may stay open, or None.
+_REVIEW_LIMIT_ATTR = "_omnigent_policy_review_limit"
+# Executor attribute: by id, the arguments of the calls a person accepted at the gate.
+_ACCEPTED_ATTR = "_omnigent_accepted_calls"
+# Copilot asks nothing about a call that it allows or refuses by itself, so its note stays.
+_MOST_ACCEPTED = 64
 HOOK_REASON = "omnigent policy check"
 _TITLE_SUFFIX = f": {HOOK_REASON}"
 # A policy ASK waits for a person to answer its card. A hook that times out blocks nothing.
 _HOOK_WAIT_SECONDS = 900
 # The gate answers deny this long before the CLI gives up on the hook.
 GATE_REVIEW_SECONDS = _HOOK_WAIT_SECONDS - 60
+# In manual mode a card waits for its person, as Copilot's own question would.
+_PERSON_WAIT_SECONDS = 86_400
 # The CLI's built-in tools it runs without asking; a policy ALLOW approves them without a card.
 # Anything else (MCP tools of any kind, web fetches, unknown tools) still asks the user.
 _READ_ONLY_KINDS = frozenset({"read", "search", "think"})
 _BUILTIN_READ_ONLY_TOOLS = frozenset({"view", "glob", "grep", "think", "report_intent"})
+# The kind that the CLI gives a call of its own tools in a permission request; else "other".
+_KINDS = {
+    **dict.fromkeys(("bash", "powershell", "shell"), "execute"),
+    **dict.fromkeys(("edit", "create", "apply_patch"), "edit"),
+    **dict.fromkeys(("glob", "grep"), "search"),
+    **dict.fromkeys(("think", "report_intent"), "think"),
+    "view": "read",
+    "web_fetch": "fetch",
+}
 
 _Params = dict[str, Any]  # type: ignore[explicit-any]
 _Decision = tuple[bool, str | None]
 
-_ASK = json.dumps({"permissionDecision": "ask", "permissionDecisionReason": HOOK_REASON})
-# Forwards the call to the gate if the session has one, else answers `ask`.
+_DENY = json.dumps(
+    {
+        "permissionDecision": "deny",
+        "permissionDecisionReason": "GitHub Copilot policy gate unavailable",
+    }
+)
+# Forwards the call to the gate. A session that relies on the hook always has one.
 _HOOK = {
     "type": "command",
     "powershell": (
@@ -134,14 +164,13 @@ _HOOK = {
         "$OutputEncoding = [Console]::InputEncoding = [Text.UTF8Encoding]::new($false); "
         "[Console]::In.ReadToEnd() | "
         "& $env:OMNIGENT_ACP_PYTHON -I -X utf8 $env:OMNIGENT_ACP_HOOK; exit $LASTEXITCODE } "
-        f"if ($env:{ASK_ALL_ENV} -eq '1') {{ [Console]::In.ReadToEnd() | Out-Null; '{_ASK}' }}"
+        f"if ($env:{ASK_ALL_ENV} -eq '1') {{ [Console]::In.ReadToEnd() | Out-Null; '{_DENY}' }}"
     ),
     "bash": (
         f'if [ -n "${GATE_PORT_ENV}" ]; then exec "$OMNIGENT_ACP_PYTHON" '
         '-I -X utf8 "$OMNIGENT_ACP_HOOK"; fi; '
-        f"cat >/dev/null; if [ \"${ASK_ALL_ENV}\" = 1 ]; then printf '%s' '{_ASK}'; fi"
+        f"cat >/dev/null; if [ \"${ASK_ALL_ENV}\" = 1 ]; then printf '%s' '{_DENY}'; fi"
     ),
-    "timeoutSec": _HOOK_WAIT_SECONDS,
 }
 
 
@@ -155,12 +184,17 @@ def opted_in(environ: Mapping[str, str] | None = None) -> bool:
     return server_setting.resolve(host_flag_on, environ)
 
 
-def _plugin_files(folder: Path, prompt_hook: _Params | None = None) -> dict[str, str]:
-    """The content of the plugin in *folder*, named after that folder's random name."""
+def _plugin_files(
+    folder: Path, prompt_hook: _Params | None = None, wait_s: int = _HOOK_WAIT_SECONDS
+) -> dict[str, str]:
+    """The content of the plugin in *folder*, named after that folder's random name.
+
+    :param wait_s: How long the CLI waits for the answer about a call.
+    """
     # The CLI accepts letters, digits, hyphens and dots.
     name = folder.name.replace("_", "0")
     manifest = {"name": name, "version": "1.0.0", "hooks": "hooks.json"}
-    hooks = {"preToolUse": [_HOOK]}
+    hooks = {"preToolUse": [{**_HOOK, "timeoutSec": wait_s}]}
     if prompt_hook:
         hooks["userPromptSubmitted"] = [prompt_hook]
     return {
@@ -169,12 +203,15 @@ def _plugin_files(folder: Path, prompt_hook: _Params | None = None) -> dict[str,
     }
 
 
-def _write_plugin(prompt_hook: _Params | None = None) -> tempfile.TemporaryDirectory[str]:
+def _write_plugin(
+    prompt_hook: _Params | None = None, wait_s: int = _HOOK_WAIT_SECONDS
+) -> tempfile.TemporaryDirectory[str]:
     try:
         plugin = tempfile.TemporaryDirectory(
             prefix="omnigent-copilot-policy-", ignore_cleanup_errors=True
         )
-        files = _written[Path(plugin.name)] = _plugin_files(Path(plugin.name), prompt_hook)
+        files = _plugin_files(Path(plugin.name), prompt_hook, wait_s)
+        _written[Path(plugin.name)] = files
         for name, content in files.items():
             Path(plugin.name, name).write_text(content, encoding="utf-8")
     except OSError as exc:
@@ -191,6 +228,7 @@ def drop_plugin(executor: Any) -> None:
     plugin = getattr(executor, _PLUGIN_ATTR, None)
     setattr(executor, _PLUGIN_ATTR, None)
     setattr(executor, _UNPROVEN_ATTR, False)
+    setattr(executor, _ACCEPTED_ATTR, {})
     if plugin is not None:
         _written.pop(Path(plugin.name), None)
         plugin.cleanup()
@@ -263,8 +301,77 @@ def require_gate(executor: Any, required: bool) -> None:
 
 
 def asks_person(executor: Any) -> bool:
-    """Whether a person, not Copilot, decides the calls of this gated session."""
+    """Whether the gate asks a person about each call that policies allow."""
     return getattr(executor, _ASKS_PERSON_ATTR, False)
+
+
+def review_limit(executor: Any) -> float | None:
+    """How many seconds a card of *executor* may stay open, if not the usual time."""
+    return getattr(executor, _REVIEW_LIMIT_ATTR, None)
+
+
+async def ask_about(executor: Any, tool: str, raw: object) -> tuple[bool, str | None]:
+    """Decide a call as the permission request that an ``ask`` of the hook would bring.
+
+    :returns: Whether the call is accepted, and why it is refused, if it is.
+    """
+    POLICY_REFUSAL.set(None)
+    UNANSWERED.set(None)
+    request = {
+        # Without the id: this is not yet the CLI's own request about the call.
+        "toolCall": {
+            "title": f"{tool}{_TITLE_SUFFIX}",
+            "kind": _KINDS.get(tool.lower(), "other"),
+            "rawInput": decode_json_object_arguments(raw) or {},
+        },
+        "options": [
+            {"kind": "allow_once", "optionId": "yes", "name": "Allow"},
+            {"kind": "reject_once", "optionId": "no", "name": "Deny"},
+        ],
+    }
+    allowed, _ = await executor._decide_permission(request)
+    if allowed:
+        return True, None
+    refusal = POLICY_REFUSAL.get()
+    reason = (refusal and refusal.reason) or UNANSWERED.get() or "Not approved in Omnigent"
+    return False, str(reason)
+
+
+def note_accepted(executor: Any, call_id: object, arguments: dict[str, Any] | None) -> None:
+    """Remember that a person accepted the call, or with ``None`` forget an earlier yes."""
+    if not isinstance(call_id, str) or not call_id:
+        return
+    noted = vars(executor).setdefault(_ACCEPTED_ATTR, {})
+    noted.pop(call_id, None)
+    if arguments is not None:
+        noted[call_id] = arguments
+        if len(noted) > _MOST_ACCEPTED:
+            del noted[next(iter(noted))]
+
+
+def take_accepted(executor: Any, params: _Params) -> bool:
+    """Whether a person already accepted, at the gate, the one call this request is about.
+
+    The yes counts once. It answers neither the end of a plan nor a request that shows
+    other arguments than the person saw.
+    """
+    call = params.get("toolCall")
+    call_id = call.get("toolCallId") if isinstance(call, dict) else None
+    noted = getattr(executor, _ACCEPTED_ATTR, {})
+    if not isinstance(call, dict) or not isinstance(call_id, str) or call_id not in noted:
+        return False
+    accepted = noted.pop(call_id)
+    kinds = [o.get("kind") for o in params.get("options") or [] if isinstance(o, dict)]
+    if kinds.count("allow_once") != 1 or call.get("kind") == "switch_mode":
+        return False
+    asked = executor._request_args(params)
+    # The CLI's own edit request names the file differently, and shows a diff.
+    file = asked.get("fileName") if "fileName" not in accepted else None
+    if isinstance(file, str):
+        name = re.split(r"[\\/]", file)[-1]
+        if not any(isinstance(value, str) and name in value for value in accepted.values()):
+            return False
+    return all(accepted[key] == asked[key] for key in accepted.keys() & asked.keys())
 
 
 def relies_on_hook(executor: Any, gated: bool) -> bool:
@@ -336,20 +443,23 @@ def _rely_on_hook(executor: Any, gated: bool) -> dict[str, str]:
             "the agent's sandbox."
         )
     # The gate leaves an allowed call undecided, so a repository's hook could approve it.
-    asks = (
-        gated
-        and executor._config.permission_mode != "allow-all"
+    asks = not gated or (
+        executor._config.permission_mode != "allow-all"
         and repository_hooks_may_answer(Path(executor._cwd))
     )
     setattr(executor, _ASKS_PERSON_ATTR, asks)
-    plugin = _write_plugin(executor._copilot_gate.prompt_hook(_HOOK_WAIT_SECONDS))
+    # The server answers the card of a gated session in time; any other card has no limit there.
+    wait_s = _HOOK_WAIT_SECONDS if gated else _PERSON_WAIT_SECONDS
+    setattr(executor, _REVIEW_LIMIT_ATTR, None if gated else wait_s - 60)
+    plugin = _write_plugin(executor._copilot_gate.prompt_hook(_HOOK_WAIT_SECONDS), wait_s)
     setattr(executor, _PLUGIN_ATTR, plugin)
     setattr(executor, _UNPROVEN_ATTR, True)
-    env = {ASK_ALL_ENV: "1", ALLOW_LOOPBACK_HOOKS_ENV: "1"}
-    if gated and not asks:
-        env.update(executor._copilot_gate.environment())
-        env["OMNIGENT_ACP_HOOK"] = str(Path(__file__).with_name("acp_assisted_hook.py"))
-    return env
+    return {
+        ASK_ALL_ENV: "1",
+        ALLOW_LOOPBACK_HOOKS_ENV: "1",
+        **executor._copilot_gate.environment(),
+        "OMNIGENT_ACP_HOOK": str(Path(__file__).with_name("acp_assisted_hook.py")),
+    }
 
 
 def _sandbox_of(os_env: OSEnvSpec) -> OSEnvSandboxSpec:
@@ -424,6 +534,11 @@ def _never_ran(executor: Any) -> ExecutorError | None:
         return None
     logger.warning("copilot policy hook: no prompt hook ran")
     return ExecutorError(message=HOOK_NOT_RUN, title=_STOPPED)
+
+
+async def hook_gone(executor: Any) -> bool:
+    """Whether no request of *executor*'s CLI may be approved, because its hook does not run."""
+    return bool(await lost_hook(executor) or _never_ran(executor))
 
 
 async def _stop_unhooked(executor: Any, turn_began: Callable[[], bool]) -> ExecutorError:
@@ -593,8 +708,10 @@ def wrap_decide_permission(
 
     @functools.wraps(original)
     async def _decide_permission(self: Any, params: _Params) -> _Decision:
-        if await lost_hook(self) or _never_ran(self):
+        if await hook_gone(self):
             return False, None
+        if take_accepted(self, params):
+            return True, None
         plain, from_hook = strip_hook_reason(params)
         # Only this executor's own hook may skip the card; any other hook's request keeps it.
         titled_by_hook = from_hook and getattr(self, _PLUGIN_ATTR, None) is not None

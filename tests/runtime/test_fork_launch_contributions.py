@@ -413,7 +413,7 @@ def test_the_acp_agent_env_composes_connection_privacy_and_hook(
     executor = AcpExecutor(AcpAgentConfig(command=command))
     executor._policy_evaluator = lambda *_: None  # type: ignore[assignment,return-value]
     # As the start of a Copilot CLI makes one.
-    executor._copilot_gate = SimpleNamespace(prompt_hook=lambda _timeout: None)
+    executor._copilot_gate = SimpleNamespace(environment=dict, prompt_hook=lambda _timeout: None)
     copilot = command.startswith("copilot")
     base = _upstream(AcpExecutor._build_spawn_env)(executor)
 
@@ -433,6 +433,7 @@ def test_the_acp_agent_env_composes_connection_privacy_and_hook(
     if copilot and hook_on:
         expected[hook.ASK_ALL_ENV] = "1"
         expected["COPILOT_HOOK_ALLOW_LOCALHOST"] = "1"
+        expected["OMNIGENT_ACP_HOOK"] = str(Path(hook.__file__).with_name("acp_assisted_hook.py"))
     if is_batch_file(executor._argv[0]):  # This machine has the agent as an npm shim.
         expected[NO_CWD_SEARCH] = "1"
     assert env == expected
@@ -481,7 +482,7 @@ def test_upstream_launch_keys_survive_the_acp_and_claude_native_stages(
     _host_shell(monkeypatch, tmp_path, windows=windows)
     executor = AcpExecutor(AcpAgentConfig(command="copilot --acp"))
     executor._policy_evaluator = lambda *_: None  # type: ignore[assignment,return-value]
-    executor._copilot_gate = SimpleNamespace(prompt_hook=lambda _timeout: None)
+    executor._copilot_gate = SimpleNamespace(environment=dict, prompt_hook=lambda _timeout: None)
 
     acp = lc.wrap_acp_spawn_env(lambda _self: dict(BUILT))(executor)
     claude = lc.wrap_claude_terminal_env(lambda *_: dict(BUILT))(None)

@@ -118,7 +118,7 @@ async def test_an_accepted_card_grants_this_call_alone() -> None:
     allowed, option = await session.ex._decide_permission(REQUEST)
     outcome = session.ex._permission_outcome(REQUEST, allow=allowed, option_id=option)
     assert outcome["outcome"] == {"outcome": "selected", "optionId": "once"}
-    assert await session.gate.decide(SHELL) == {"permissionDecision": "allow"}
+    assert await session.gate.decide(SHELL) is None
 
 
 @pytest.mark.parametrize(
@@ -132,10 +132,11 @@ async def test_an_accepted_card_grants_this_call_alone() -> None:
 )
 async def test_an_accepted_card_says_nothing_about_a_later_call(later: dict[str, Any]) -> None:
     session = Session("accept", own=False)
-    assert await session.gate.decide(SHELL) == {"permissionDecision": "allow"}
+    assert await session.gate.decide(SHELL) is None
     session.policy = ALLOW
     command = {"command": later["toolArgs"]["command"]}
-    request = {**REQUEST, "toolCall": {**REQUEST["toolCall"], "rawInput": command}}
+    asked = {"toolCallId": later["toolCallId"], "rawInput": command}
+    request = {**REQUEST, "toolCall": {**REQUEST["toolCall"], **asked}}
     assert await session.runs(later, request) is False
     assert session.cards == ["policy", "own"]
 
@@ -157,7 +158,7 @@ async def test_parallel_calls_that_look_the_same_each_need_their_yes() -> None:
 
     session.ex._policy_evaluator = one_by_one  # type: ignore[assignment]
     outputs = await asyncio.gather(*(session.gate.decide(SHELL) for _ in range(2)))
-    assert [output["permissionDecision"] for output in outputs if output] == ["allow", "deny"]
+    assert [(output or {}).get("permissionDecision") for output in outputs] == [None, "deny"]
 
 
 @pytest.mark.parametrize(
@@ -219,7 +220,7 @@ async def test_a_check_that_fails_approves_nothing(
 async def test_a_hook_lost_while_the_person_reads_the_card_approves_nothing(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """After an ``allow`` no permission request follows that would notice it."""
+    """Copilot may run the call without a permission request that would notice it."""
     session = Session("accept")
     looks = iter([None, hook._tampering_error()])
 
@@ -276,6 +277,6 @@ async def test_other_agents_keep_their_own_question() -> None:
 async def test_the_gate_answers_the_same_in_every_mode(mode: str) -> None:
     session = Session("accept", mode=mode)
     answer: Callable[..., Any] = session.gate.decide
-    assert await answer(SHELL) == {"permissionDecision": "allow"}
+    assert await answer(SHELL) is None
     session.policy = ALLOW
     assert await answer(SHELL) is None
