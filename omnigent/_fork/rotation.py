@@ -96,7 +96,7 @@ async def _rotate_root(
     if not await _retire_runner(module, root, app_state, conversation_store):
         return
     root = await asyncio.to_thread(conversation_store.get_conversation, root.id)
-    client, _root = await module.ensure_runner_connected(
+    client, root = await module.ensure_runner_connected(
         session_id=root.id,
         conv=root,
         app_state=app_state,
@@ -106,6 +106,16 @@ async def _rotate_root(
     if client is not None:
         # The caller moves it to the root's runner, also while the old one still answers.
         conv.runner_id = None
+        # Only a set-up session has an inbox, and the sub-agent's result needs its parent's.
+        await module._ensure_runner_session_initialized(
+            root.id,
+            root,
+            client,
+            conversation_store,
+            initializer=getattr(app_state, "runner_session_initializer", None),
+            suppress_recovery_turn=True,
+            trigger="connection_rotation",
+        )
 
 
 def _rotate_for_sub_agent(original: Any, module: Any) -> Any:
