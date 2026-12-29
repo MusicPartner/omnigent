@@ -15,9 +15,10 @@ export function startupSourceText(
   if (harness.startsWith("acp:") && startup.command_source === "config") {
     return `From the config file on ${hostName}.`;
   }
-  if (harness === COPILOT_CLI_ACP) return `Default command on ${hostName}.`;
+  // The terminal and the ACP agent of GitHub Copilot run the same program.
+  const program = harness === COPILOT_CLI_ACP ? "copilot" : harness.replace(/-native$/, "");
   return {
-    env: `From OMNIGENT_${harness.replace(/-native$/, "").toUpperCase()}_PATH on ${hostName}.`,
+    env: `From OMNIGENT_${program.toUpperCase()}_PATH on ${hostName}.`,
     config: `From harness.${harness} in ~/.omnigent/config.yaml on ${hostName}.`,
     default: `Default command on ${hostName}.`,
   }[startup.command_source];

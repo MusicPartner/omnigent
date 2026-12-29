@@ -32,6 +32,16 @@ describe("startupSourceText", () => {
     expect(text).toBe(`Default command on ${HOST}.`);
   });
 
+  it.each(["copilot-native", "acp:copilot-cli"])(
+    "names the variable of the program that %s runs",
+    (harness) => {
+      expect(startupSourceText(harness, HOST, startup({ command_source: "env" }))).toBe(
+        `From OMNIGENT_COPILOT_PATH on ${HOST}.`,
+      );
+      expect(startupSourceText(harness, HOST, startup({}))).toBe(`Default command on ${HOST}.`);
+    },
+  );
+
   it("keeps the native CLI wording for Claude and Codex", () => {
     expect(startupSourceText("claude-native", HOST, startup({ command_source: "env" }))).toBe(
       `From OMNIGENT_CLAUDE_PATH on ${HOST}.`,
