@@ -14,12 +14,15 @@ from __future__ import annotations
 import contextvars
 import dataclasses
 import functools
+import os
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from omnigent._fork.copilot_inventory import (
     COPILOT_FAMILY,
+    CopilotListingError,
     copilot_cli_executable,
     copilot_mcp_servers,
     user_plugins,
@@ -27,7 +30,7 @@ from omnigent._fork.copilot_inventory import (
 )
 from omnigent._fork.patches import Patch, register
 from omnigent.harness_entries import harness_entry
-from omnigent.inner.copilot_cli_agent import drives_copilot_cli
+from omnigent.inner.copilot_cli_agent import disable_server_args, drives_copilot_cli
 from omnigent.runtime.launch_contributions import (
     LaunchContribution,
     LaunchContributor,
@@ -42,13 +45,16 @@ if TYPE_CHECKING:
 
 # A host that reads Copilot's skills and probes its MCP servers.
 CAP_COPILOT_ASSETS = "copilot_assets"
-_DISABLE_FLAG = "--disable-mcp-server"
+# How long a probe reuses the CLI's listing.
+_LISTING_CACHE_S = 30.0
+# The listing and upstream's probe together; the server waits 15 s for the answer.
+PROBE_WITH_LISTING_S = 13.0
 
 # The skill that the running content request asks for, and the plugin skill's id.
 _wanted_skill: contextvars.ContextVar[tuple[str, str | None]] = contextvars.ContextVar(
     "copilot_wanted_skill"
 )
-# The listing a probe made off the event loop, for upstream's lookup on it.
+# Copilot's servers, for upstream's lookup while it switches or probes one of them.
 _listed_servers: contextvars.ContextVar[list[ConfiguredMcpServer] | None] = contextvars.ContextVar(
     "copilot_listed_mcp_servers", default=None
 )
@@ -162,30 +168,48 @@ def _require_copilot_assets(detail: str) -> Callable[..., Any]:
     return factory
 
 
-def _find_copilot_server(original: Callable[..., Any], module: Any) -> Any:
-    """Resolve a Copilot server, for the switch and the probe, from the CLI's listing."""
-
-    @functools.wraps(original)
-    def find_configured_server(
-        harness: str,
-        name: str,
-        plugin: str | None = None,
-        source_id: str | None = None,
-        *,
-        servers: list[ConfiguredMcpServer] | None = None,
-    ) -> ConfiguredMcpServer:
-        if harness != COPILOT_FAMILY:
-            return original(harness, name, plugin, source_id, servers=servers)
-        listed = _listed_servers.get()
-        # Copilot's names are unique across its sources; a source id is Claude's notion.
-        return original(harness, name, plugin, servers=_servers() if listed is None else listed)
-
-    return find_configured_server
-
-
 def _servers() -> list[ConfiguredMcpServer]:
     executable = copilot_cli_executable()
     return [] if executable is None else copilot_mcp_servers(executable)
+
+
+def _with_listed_servers(original: Callable[..., Any], module: Any) -> Any:
+    """Add Copilot's servers for a switch or a probe of Copilot, and for nothing else."""
+
+    @functools.wraps(original)
+    def configured_mcp_servers() -> list[ConfiguredMcpServer]:
+        return [*original(), *(_listed_servers.get() or ())]
+
+    return configured_mcp_servers
+
+
+def _switch_copilot_server(original: Callable[..., Any], module: Any) -> Any:
+    @functools.wraps(original)
+    def _handle_set_mcp_server_enabled(self: Any, frame: Any) -> Any:
+        if frame.harness != COPILOT_FAMILY:
+            return original(self, frame)
+        try:
+            token = _listed_servers.set(_servers())
+        except CopilotListingError as exc:
+            return module.HostSetMcpServerEnabledResultFrame(
+                frame.request_id, "failed", error=str(exc), error_code="io"
+            )
+        try:
+            # Copilot's names are unique across its sources; a source id is Claude's notion.
+            return original(self, dataclasses.replace(frame, source_id=None))
+        finally:
+            _listed_servers.reset(token)
+
+    return _handle_set_mcp_server_enabled
+
+
+def _servers_for_probe(tools: Any, name: str) -> list[ConfiguredMcpServer]:
+    """Copilot's servers, listed again when the last list is old or does not have *name*."""
+    expires, servers = vars(tools).get("_copilot_servers", (0.0, []))
+    if expires <= time.monotonic() or all(s.summary["name"] != name for s in servers):
+        servers = _servers()
+        tools._copilot_servers = (time.monotonic() + _LISTING_CACHE_S, servers)
+    return servers
 
 
 def _probe_copilot_servers(original: Callable[..., Any], module: Any) -> Any:
@@ -201,14 +225,36 @@ def _probe_copilot_servers(original: Callable[..., Any], module: Any) -> Any:
 
         if harness != COPILOT_FAMILY:
             return await original(self, harness, name, plugin, source_id)
-        # The listing starts the CLI, so it runs off the loop that upstream's lookup is on.
-        token = _listed_servers.set(await asyncio.to_thread(_servers))
         try:
-            return await original(self, harness, name, plugin, source_id)
-        finally:
-            _listed_servers.reset(token)
+            async with asyncio.timeout(PROBE_WITH_LISTING_S):
+                # The listing starts the CLI, so it runs off the event loop.
+                servers = await asyncio.to_thread(_servers_for_probe, self, name)
+                token = _listed_servers.set(servers)
+                try:
+                    return await original(self, harness, name, plugin)
+                finally:
+                    _listed_servers.reset(token)
+        except TimeoutError:
+            return module._result("timeout")
 
     return probe
+
+
+def _in_the_servers_folder(original: Callable[..., Any], module: Any) -> Any:
+    """Start a Copilot server in its ``cwd``, which can name a variable of the server's own."""
+
+    @functools.wraps(original)
+    def _effective_config(server: ConfiguredMcpServer) -> Any:
+        config, folder, transport = original(server)
+        cwd = server.config.get("cwd")
+        if server.summary["harness"] == COPILOT_FAMILY and cwd is not None:
+            if not isinstance(cwd, str):
+                raise ValueError("invalid working directory")
+            env = {**os.environ, **module._strings(server.config.get("env", {}))}
+            folder = folder / Path(module._expand(cwd, COPILOT_FAMILY, env)).expanduser()
+        return config, folder, transport
+
+    return _effective_config
 
 
 def _with_copilot_executors(original: dict[str, Any], module: Any) -> Any:
@@ -222,16 +268,26 @@ def _with_copilot_feature(original: dict[str, Any], module: Any) -> Any:
     return original
 
 
-def _allow_plugin_keys(original: Callable[..., Any], module: Any) -> Any:
-    """A Copilot plugin's server has a switch of its own, as Claude's has."""
+def _reserve_the_relay_name(original: Callable[..., Any], module: Any) -> Any:
+    """The CLI compares names without case, so any spelling would turn Omnigent's own off."""
 
     @functools.wraps(original)
     def _validate(key: Any) -> None:
-        if key.harness == COPILOT_FAMILY:
-            key = dataclasses.replace(key, plugin=None)
         original(key)
+        if key.harness == COPILOT_FAMILY and key.server.casefold() == "omnigent":
+            raise module.DisabledServerWriteError("reserved_name")
 
     return _validate
+
+
+def _name_is_the_key(original: Callable[..., Any], module: Any) -> Any:
+    """A Copilot server is known by its name alone, as a launch turns it off."""
+
+    @functools.wraps(original)
+    def __init__(self: Any, harness: Any, server: Any, plugin: Any = None, **more: Any) -> None:
+        original(self, harness, server, None if harness == COPILOT_FAMILY else plugin, **more)
+
+    return __init__
 
 
 def disabled_copilot_servers() -> list[str]:
@@ -244,10 +300,6 @@ def disabled_copilot_servers() -> list[str]:
     return sorted({key.server for key in read_disabled_servers() if key.harness == COPILOT_FAMILY})
 
 
-def disable_server_args() -> list[str]:
-    return [arg for name in disabled_copilot_servers() for arg in (_DISABLE_FLAG, name)]
-
-
 def _switch_off_acp_servers(original: Callable[..., Any], module: Any) -> Any:
     @functools.wraps(original)
     async def _start_process(self: Any) -> None:
@@ -255,7 +307,7 @@ def _switch_off_acp_servers(original: Callable[..., Any], module: Any) -> Any:
 
         # A restarted process keeps its arguments, so they are added once.
         if drives_copilot_cli(self) and not vars(self).get("_mcp_switches_added"):
-            self._argv += await asyncio.to_thread(disable_server_args)
+            self._argv += disable_server_args(await asyncio.to_thread(disabled_copilot_servers))
             self._mcp_switches_added = True
         await original(self)
 
@@ -277,7 +329,7 @@ def _terminal_contribution(request: LaunchRequest) -> LaunchContribution | None:
     # Only a terminal starts in this stage.
     if not _is_copilot(request.harness):
         return None
-    return LaunchContribution(args=tuple(disable_server_args()))
+    return LaunchContribution(args=tuple(disable_server_args(disabled_copilot_servers())))
 
 
 register_launch_contributor(
@@ -342,10 +394,17 @@ for _patch in (
     ),
     Patch(
         "omnigent.host.mcp_inventory",
-        "find_configured_server",
-        _find_copilot_server,
-        "44709705012c69d8",
-        "resolve a Copilot server from the CLI's listing",
+        "configured_mcp_servers",
+        _with_listed_servers,
+        "99b18ca01d8e996d",
+        "find a Copilot server that is switched or probed in the CLI's listing",
+    ),
+    Patch(
+        "omnigent.host.connect",
+        "HostProcess._handle_set_mcp_server_enabled",
+        _switch_copilot_server,
+        "3dc4887595d7d1e6",
+        "switch a Copilot server, unless the organization manages it",
     ),
     Patch(
         "omnigent.host.mcp_tools",
@@ -353,6 +412,13 @@ for _patch in (
         _probe_copilot_servers,
         "70a41543c18afd85",
         "list a Copilot server's tools without blocking the host's event loop",
+    ),
+    Patch(
+        "omnigent.host.mcp_tools",
+        "_effective_config",
+        _in_the_servers_folder,
+        "521d5268d303b75c",
+        "probe a Copilot server in the folder it is configured to run in",
     ),
     Patch(
         "omnigent.mcp_disabled_servers",
@@ -364,9 +430,16 @@ for _patch in (
     Patch(
         "omnigent.mcp_disabled_servers",
         "_validate",
-        _allow_plugin_keys,
+        _reserve_the_relay_name,
         "92e131170d98714a",
-        "keep the switch of a server that a Copilot plugin brings",
+        "keep Omnigent's own server on in Copilot, however its name is written",
+    ),
+    Patch(
+        "omnigent.mcp_disabled_servers",
+        "ServerKey.__init__",
+        _name_is_the_key,
+        None,
+        "keep one switch for each name of a Copilot server, with a plugin or without",
     ),
     Patch(
         "omnigent.server.feature_flags",

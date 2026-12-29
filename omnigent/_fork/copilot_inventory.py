@@ -159,7 +159,11 @@ def copilot_mcp_servers(executable: str) -> list[ConfiguredMcpServer]:
     Entries keep ``env``, headers, arguments and URLs on the host only; the summary
     carries the name, transport and the URL's host, as the other families do.
     """
-    from omnigent.host.mcp_inventory import ConfiguredMcpServer, _summary
+    from omnigent.host.mcp_inventory import (
+        OMNIGENT_RELAY_SERVER,
+        ConfiguredMcpServer,
+        _summary,
+    )
 
     data = _run_listing(executable, "mcp", "list")
     servers = data.get("mcpServers") if isinstance(data, dict) else None
@@ -169,9 +173,19 @@ def copilot_mcp_servers(executable: str) -> list[ConfiguredMcpServer]:
     for name, config in servers.items():
         if not isinstance(config, Mapping) or not _is_user_level(config):
             continue
+        if name.casefold() == OMNIGENT_RELAY_SERVER:
+            # The CLI turns a server off by its name in any case: this would be Omnigent's own.
+            continue
+        if config.get("type") == "local":
+            # Copilot's older word for the transport that upstream's probe knows as stdio.
+            config = {**config, "type": "stdio"}
         plugin = config.get("sourcePlugin")
         summary = _summary(
-            name, config, COPILOT_FAMILY, plugin if isinstance(plugin, str) and plugin else None
+            name,
+            config,
+            COPILOT_FAMILY,
+            plugin if isinstance(plugin, str) and plugin else None,
+            managed=config.get("source") == "managed",
         )
         # A plugin's server names its folder through the variables that Copilot sets for it.
         env = config.get("env")
