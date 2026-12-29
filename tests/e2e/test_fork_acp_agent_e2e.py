@@ -177,4 +177,6 @@ def test_no_copilot_setting_reaches_the_agent(stack: Stack) -> None:
     names = reply.partition("\nEnvironment: ")[2].split()
     assert "PATH" in names, reply
     assert [n for n in names if n.startswith("COPILOT_") or n == ASK_ALL_ENV] == []
-    assert [folder for folder in stack.copilot_folders if folder.exists()] == []
+    # The host's version check of an installed Copilot leaves an empty folder.
+    written = [path for folder in stack.copilot_folders for path in folder.rglob("*")]
+    assert [path for path in written if path.is_file()] == []
