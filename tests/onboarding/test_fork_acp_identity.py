@@ -18,7 +18,7 @@ from omnigent.host import frames
 from omnigent.inner.acp_copilot_policy_hook import drives_copilot_cli
 from omnigent.onboarding import (
     acp_auth,
-    fork_copilot_install,
+    copilot_cli_login,
     harness_install,
     harness_readiness,
     harness_report,
@@ -312,7 +312,11 @@ def host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         monkeypatch.setattr(
             f"omnigent.onboarding.{module}.resolve_cli_binary", lambda *_a, **_k: str(program)
         )
-    monkeypatch.setattr(fork_copilot_install, "offers_copilot_cli", lambda: True)
+    monkeypatch.setattr(copilot_cli_login, "copilot_program_login", lambda: "login")
+    monkeypatch.setattr(
+        "omnigent.onboarding.harness_install._harness_cli_version_string",
+        lambda *_a, **_kw: "1.0.129",
+    )
     return program
 
 

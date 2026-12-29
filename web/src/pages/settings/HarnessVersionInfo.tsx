@@ -26,9 +26,6 @@ const TONE_CLASS: Record<HarnessVersionRight["tone"], string> = {
   muted: "text-muted-foreground",
 };
 
-/** The command that updates a program Omnigent cannot update, by harness. */
-const UPDATE_COMMANDS: Partial<Record<string, string>> = { "acp:copilot-cli": "copilot update" };
-
 /**
  * Header control after the Machine selector: runs the latest-version check for the
  * selected host and states what is known. The text and the control keep their size
@@ -115,57 +112,44 @@ export function HarnessVersionWarning({ versions }: { versions: HarnessVersions 
 export function HarnessVersionFooter({
   version,
   entry,
-  statusless,
 }: {
   version: HarnessVersionView;
   entry: HarnessVersionEntry;
-  /** The card says what is wrong itself, so the version has no status of its own. */
-  statusless?: boolean;
 }) {
   const { row } = version;
   const status = harnessVersionStatus(row);
   const hasNotice = version.busy !== null || version.failure !== null;
-  // The card's status then says that the version is unread.
-  const unreadSaid = statusless && row.installed_version === null;
-  if (status === null || (unreadSaid && !row.can_update && !hasNotice)) return null;
+  if (status === null) return null;
   return (
     <SettingsItem entry={entry} className="mt-auto flex min-w-0 flex-col gap-2 text-xs">
       {/* At least the Update button's height, so a pill row and a text row are the same height. */}
       <div className="flex min-h-6 min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-        {!unreadSaid && (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <span
-                {...settingsControlProps(entry, "installed", {
-                  runtime: row.installed_version ?? "version unknown",
-                })}
-                tabIndex={0}
-                className="min-w-0 truncate tabular-nums text-muted-foreground"
-              >
-                {status.installed}
-              </span>
-            </TooltipTrigger>
-            <TooltipContent>{status.tooltip}</TooltipContent>
-          </Tooltip>
-        )}
-        <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1.5">
-          {!statusless && (
-            <RightStatus
-              right={status.right}
-              entry={entry}
-              name={
-                status.state === "newer"
-                  ? { runtime: row.latest_version ?? "", variant: "newer" }
-                  : { runtime: row.minimum_version !== null ? `${row.minimum_version}+` : "update" }
-              }
-            />
-          )}
-          {status.state === "newer" && !row.can_update && (
-            <span className="text-muted-foreground">
-              {UPDATE_COMMANDS[row.harness] !== undefined
-                ? `Run "${UPDATE_COMMANDS[row.harness]}" on this host`
-                : "Update manually on this host"}
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <span
+              {...settingsControlProps(entry, "installed", {
+                runtime: row.installed_version ?? "version unknown",
+              })}
+              tabIndex={0}
+              className="min-w-0 truncate tabular-nums text-muted-foreground"
+            >
+              {status.installed}
             </span>
+          </TooltipTrigger>
+          <TooltipContent>{status.tooltip}</TooltipContent>
+        </Tooltip>
+        <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1.5">
+          <RightStatus
+            right={status.right}
+            entry={entry}
+            name={
+              status.state === "newer"
+                ? { runtime: row.latest_version ?? "", variant: "newer" }
+                : { runtime: row.minimum_version !== null ? `${row.minimum_version}+` : "update" }
+            }
+          />
+          {status.state === "newer" && !row.can_update && (
+            <span className="text-muted-foreground">Update manually on this host</span>
           )}
           {row.can_update ? (
             <Tooltip>

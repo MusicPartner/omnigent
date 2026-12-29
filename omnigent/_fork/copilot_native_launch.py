@@ -34,7 +34,6 @@ if TYPE_CHECKING:
     from omnigent.model_routes import PreparedRoute
 
 HARNESS = "copilot-native"
-_NO_AUTO_UPDATE = "--no-auto-update"
 _SHARED_FOLDERS = ("COPILOT_HOME", "TEMP", "TMP")
 _replaced_capabilities: dict[str, object] = {}
 _preparations: list[Callable[[str, Any, Any], Awaitable[None]]] = []
@@ -113,19 +112,17 @@ replace_capabilities(elicitation=Elicitation.HOOK, workspace_trust_preanswered=T
 
 
 def _contribution(request: LaunchRequest) -> LaunchContribution | None:
-    """Keep Copilot's own questions on, and its installed program unchanged while it runs.
+    """Keep Copilot's own questions on.
 
     An inherited blanket approval would answer the questions, trust the folder and let a
-    repository switch hooks off. An update during a session replaces the program under every
-    other session. A sandbox drops most inherited names; the runner reads and writes the
-    folders in ``_SHARED_FOLDERS``, so Copilot must use the same ones.
+    repository switch hooks off. A sandbox drops most inherited names; the runner reads and
+    writes the folders in ``_SHARED_FOLDERS``, so Copilot must use the same ones.
     """
     if request.harness != HARNESS:
         return None
     return LaunchContribution(
         env={name: os.environ[name] for name in _SHARED_FOLDERS if os.environ.get(name)},
         env_unset=frozenset({"COPILOT_ALLOW_ALL", "COPILOT_ASSISTED_APPROVAL"}),
-        args=() if _NO_AUTO_UPDATE in request.args else (_NO_AUTO_UPDATE,),
     )
 
 

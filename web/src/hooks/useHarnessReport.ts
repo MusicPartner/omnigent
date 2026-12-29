@@ -4,6 +4,7 @@ import {
   fetchHarnessReport,
   latestCheckTime,
   reportIdForHarness,
+  reportRowFor,
   updateHarnessOnHost,
   type HarnessReportRow,
   type HarnessVersionView,
@@ -15,9 +16,9 @@ export function harnessReportQueryKey(hostId: string): readonly unknown[] {
 }
 
 /**
- * The host's harness version report. Fetched on demand only: `enabled` is false
- * while the `harness_install` feature is off, so no request is sent then. Latest
- * versions are requested only when `checkLatest` is set.
+ * The host's harness version report. Fetched on demand only, while `enabled`. Latest
+ * versions are requested only when `checkLatest` is set, which the server allows only
+ * with the `harness_install` feature.
  */
 export function useHarnessReport(hostId: string | null, enabled: boolean, checkLatest: boolean) {
   return useQuery({
@@ -30,22 +31,6 @@ export function useHarnessReport(hostId: string | null, enabled: boolean, checkL
     placeholderData: (previous, previousQuery) =>
       previousQuery?.queryKey[1] === hostId ? previous : undefined,
   });
-}
-
-/** The report's row for a settings harness slug, as that harness runs the program. */
-function reportRowFor(rows: HarnessReportRow[], harness: string): HarnessReportRow | undefined {
-  const found = rows.find((candidate) => candidate.harness === reportIdForHarness(harness));
-  // The Copilot terminal can run another version of the program than the row's ACP agent.
-  return harness === "copilot-native" && found?.terminal ? { ...found, ...found.terminal } : found;
-}
-
-/** The Copilot terminal's row, from the installed report the Harnesses page loads. */
-export function useCopilotTerminalRow(hostId: string, enabled: boolean) {
-  const report = useHarnessReport(hostId, enabled, false);
-  return {
-    row: reportRowFor(report.data?.harnesses ?? [], "copilot-native"),
-    loading: report.isLoading,
-  };
 }
 
 /** Update one harness on a host, then refresh that host's report. */

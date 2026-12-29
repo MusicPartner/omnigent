@@ -149,6 +149,7 @@ import { useHosts } from "@/hooks/useHosts";
 import { usePolicyRegistry } from "@/hooks/usePolicies";
 import { useHostWorktrees } from "@/hooks/useHostWorktrees";
 import { useServerInfo } from "@/lib/CapabilitiesContext";
+import { useConnectedHost } from "@/lib/pickerHarnessModels";
 import { useOfferedTriggerTypes } from "./azureDevOpsTrigger";
 import { McpRegistryPicker } from "@/components/McpRegistry";
 import { useMcpRegistryCatalog, useRegistrySignIn } from "@/hooks/useMcpRegistry";
@@ -1285,8 +1286,10 @@ function ScheduledTaskDialogContent({
   // Host whose `configured_harnesses` drives the picker's "needs setup" badges.
   // Before a host is picked (or for an older unpinned task), fall back to the
   // first ONLINE host so unconfigured agents show "needs setup" right away.
-  const badgeHost =
-    selectedHost ?? hostOptions.find((h) => h.status === "online") ?? hostOptions[0];
+  const badgeHost = useConnectedHost(
+    selectedHost ?? hostOptions.find((h) => h.status === "online") ?? hostOptions[0],
+    chosenProjectId,
+  );
   // Trigger messages fit what both the server and the pinned polling host deliver.
   const savedMessageMaxChars =
     editingTemplateTrigger && originalTargetSelected

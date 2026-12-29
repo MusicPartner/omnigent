@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock, Mock
 import httpx
 import pytest
 
-from omnigent._fork import copilot_native_hook_watch
+from omnigent._fork import copilot_native_hook_watch, copilot_native_policy
 from omnigent._fork.copilot_native_approvals import hooks_of
 from omnigent._fork.copilot_native_open_calls import no_question_can_come
 from omnigent.errors import OmnigentError
@@ -20,7 +20,7 @@ from omnigent.harnesses.claude_native import bridge as relay_bridge
 from omnigent.harnesses.copilot_native import bridge, main
 from omnigent.inner import datamodel
 from omnigent.inner.datamodel import TerminalEnvSpec
-from omnigent.onboarding import fork_copilot_native
+from omnigent.onboarding import harness_install
 from omnigent.runner.native import orchestration
 from omnigent.runner.resource_registry import SessionResourceRegistry
 from omnigent.runtime import launch_contributions
@@ -32,7 +32,8 @@ _ALLOW_LOCAL_HOOKS = "COPILOT_HOOK_ALLOW_LOCALHOST"
 def stub_copilot_version(monkeypatch: pytest.MonkeyPatch) -> Mock:
     """A GitHub Copilot new enough to send its tool calls to the hook."""
     version = Mock(return_value="1.0.119")
-    monkeypatch.setattr(fork_copilot_native, "terminal_version", version)
+    monkeypatch.setattr(copilot_native_policy, "_reported_version", version)
+    monkeypatch.setattr(harness_install, "harness_cli_binary", lambda _key: "copilot")
     return version
 
 
@@ -215,20 +216,21 @@ async def test_a_copilot_that_cannot_call_the_relay_is_refused(
     version.return_value = found
     await _refused(
         launch,
-        "copilot --no-auto-update update",
+        "copilot update",
         "1.0.119 or newer",
         problem=problem,
     )
 
 
 @pytest.mark.parametrize(
-    "arguments", [["--prefer-version", "1.0.81"], ["--prefer-version=1.0.81"]]
+    "arguments",
+    [["--prefer-version", "1.0.81"], ["--prefer-version=1.0.81"], ["--no-auto-update"]],
 )
 async def test_an_argument_that_picks_another_version_is_refused(
     launch: _Launch, arguments: list[str]
 ) -> None:
     launch.arguments = arguments
-    await _refused(launch, "--prefer-version")
+    await _refused(launch, arguments[0].partition("=")[0])
 
 
 @pytest.mark.parametrize("arguments", [["--deny-tool", "shell"], ["--deny-tool=shell(git push)"]])

@@ -321,10 +321,18 @@ async def test_harness_report_and_update_reject_a_host_without_the_capability(
     assert "__update_calls__" not in replies
 
 
-async def test_harness_report_and_update_are_hidden_when_flag_off(
+async def test_without_the_flag_only_the_reasons_can_be_read(
     install_app: tuple[FastAPI, HostRegistry, HostStore, SqlAlchemyConversationStore],  # noqa: F811
+    install_setup: tuple[
+        FastAPI,
+        HostRegistry,
+        ApplicationCommunicator,
+        dict[str, dict[str, Any]],
+        asyncio.Task[None],
+    ],
 ) -> None:
     _app, registry, host_store, conv_store = install_app
+    install_setup[3]["__report__"] = {"status": "ok", "harnesses": [_REPORT_ROW]}
     off_app = FastAPI()
     off_app.include_router(
         create_hosts_router(
@@ -337,7 +345,8 @@ async def test_harness_report_and_update_are_hidden_when_flag_off(
     )
     async with AsyncClient(transport=ASGITransport(app=off_app), base_url="http://test") as client:
         report = await client.get(f"/v1/hosts/{_HOST_ID}/harnesses/report")
+        latest = await client.get(f"/v1/hosts/{_HOST_ID}/harnesses/report?check_latest=true")
         update = await client.post(f"/v1/hosts/{_HOST_ID}/harnesses/claude/update", json={})
 
-    assert report.status_code == 404
-    assert update.status_code == 404
+    assert (report.status_code, report.json()["harnesses"]) == (200, [_REPORT_ROW])
+    assert (latest.status_code, update.status_code) == (404, 404)

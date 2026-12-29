@@ -1,8 +1,8 @@
 /** Fork feature: the names of the harnesses the fork names itself, by harness id. */
 
-/** The one without a terminal also has the "SDK" mark on its icon. */
+/** Both GitHub Copilot entries share a name; the kind mark on the icon tells them apart. */
 export const FORK_HARNESS_NAMES = {
-  "copilot-native": "GitHub Copilot in the terminal",
+  "copilot-native": "GitHub Copilot",
   copilot: "GitHub Copilot",
   "acp:copilot-cli": "Copilot ACP",
 } as const;

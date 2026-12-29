@@ -66,6 +66,48 @@ def wrap_workspace_relative_path(original: Callable[[str], str]) -> Callable[[st
     return wrapper
 
 
+def wrap_contained_realpath(
+    original: Callable[[str, str], str | None],
+) -> Callable[[str, str], str | None]:
+    """Return a drive or share root with its separator, as POSIX returns ``/``.
+
+    Upstream strips the trailing separator after its containment check. That turns
+    ``D:\\`` into ``D:``, which Windows reads as the current folder on that drive.
+    """
+
+    @functools.wraps(original)
+    def contained_realpath(candidate: str, prefix: str) -> str | None:
+        contained = original(candidate, prefix)
+        if contained and ntpath.splitdrive(contained)[0] == contained:
+            return contained + ntpath.sep
+        return contained
+
+    return contained_realpath
+
+
+def wrap_write_route(
+    original: Callable[[Any, str], tuple[str, Path | None]],
+) -> Callable[[Any, str], tuple[str, Path | None]]:
+    """Refuse a whole drive or share as the target of a write, edit or delete.
+
+    ``rm -rf /`` is refused by ``rm`` itself; ``rm -rf D:\\`` is not.
+
+    :raises InvalidPath: When the path resolves to a drive or share root.
+    """
+    from omnigent.entities.environment_filesystem import InvalidPath
+
+    @functools.wraps(original)
+    def _write_route(self: Any, path: str) -> tuple[str, Path | None]:
+        target, direct = original(self, path)
+        drive, root, tail = ntpath.splitroot(target)
+        # "...", " " and "::$INDEX_ALLOCATION" are other names for the root itself.
+        if drive and root and not tail.split(":")[0].strip(". "):
+            raise InvalidPath("Cannot change or delete the root of a drive or share")
+        return target, direct
+
+    return _write_route
+
+
 def wrap_validate_workspace(original: Callable[..., Any]) -> Callable[..., Any]:
     """Reject a Windows workspace the runner could not spawn with as its cwd."""
 

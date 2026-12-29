@@ -154,6 +154,18 @@ def _spa_static_get_response(original: Any, module: Any) -> Any:
     return _fixes().wrap_spa_static_get_response(original)
 
 
+def _contained_realpath(original: Any, module: Any) -> Any:
+    if sys.platform != "win32":
+        return passthrough(original)
+    return _fixes().wrap_contained_realpath(original)
+
+
+def _write_route(original: Any, module: Any) -> Any:
+    if sys.platform != "win32":
+        return passthrough(original)
+    return _fixes().wrap_write_route(original)
+
+
 _PATCHES = [
     (
         "omnigent.runtime.agent_cache",
@@ -357,6 +369,20 @@ _PATCHES = [
         _native_worktree_list,
         "48b1681801e52d70",
         "list worktree paths with native separators like created worktrees",
+    ),
+    (
+        "omnigent.inner.sandbox",
+        "contained_realpath",
+        _contained_realpath,
+        "f0085530c0e9dc6b",
+        "keep the separator of a drive or share root, without which D: is a current folder",
+    ),
+    (
+        "omnigent.runner.environment_filesystem",
+        "CallerProcessFilesystem._write_route",
+        _write_route,
+        "95ae841fcc9c0548",
+        "refuse to write to or delete a whole drive or share, as rm refuses /",
     ),
 ]
 

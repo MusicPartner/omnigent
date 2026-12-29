@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -14,7 +15,7 @@ from omnigent import _platform
 from omnigent._fork.acp_launch_settings import VALUE_NOT_SHOWN
 from omnigent.host import harness_startup as startup
 from omnigent.host.frames import CAP_HARNESS_STARTUP
-from omnigent.onboarding import acp_auth, copilot_auth
+from omnigent.onboarding import acp_auth, copilot_auth, fork_copilot_install
 from omnigent.server.routes import harness_startup as route
 
 HOST_ID = "0000000000000000000000000000beef"
@@ -63,7 +64,7 @@ def _configure_copilot_cli(config: dict[str, object], command: str, env_passthro
 def test_supported_harnesses_add_copilot_without_dropping_native():
     supported = startup.SUPPORTED_HARNESSES
     assert {"claude-native", "codex-native"} <= supported
-    assert {"copilot", "acp:copilot-cli"} <= supported
+    assert {"copilot", "copilot-native", "acp:copilot-cli"} <= supported
 
 
 def test_route_canonicalization_keeps_every_acp_slug():
@@ -117,6 +118,19 @@ def test_acp_configured_with_an_empty_argv_is_refused_like_any_acp_agent(copilot
         startup.describe_harness_startup("acp:copilot-cli")
 
 
+@pytest.mark.parametrize("harness", ["acp:copilot-cli", "copilot-native"])
+def test_unconfigured_reports_the_program_that_the_variable_names(
+    copilot_env, monkeypatch, harness
+):
+    exe = str(_write_executable(copilot_env.bin_dir / "other", "copilot"))
+    monkeypatch.setenv("OMNIGENT_COPILOT_PATH", exe)
+
+    result = startup.describe_harness_startup(harness)
+
+    assert (result.command, result.command_source) == (exe, "env")
+    assert os.path.normcase(result.resolved_path or "") == os.path.normcase(exe)
+
+
 def test_acp_unconfigured_reports_the_default_command(copilot_env):
     result = startup.describe_harness_startup("acp:copilot-cli")
 
@@ -124,10 +138,51 @@ def test_acp_unconfigured_reports_the_default_command(copilot_env):
     assert result.args == ["--acp"]
     assert result.command_source == "default"
     assert result.configured_command is None
-    assert result.configured_args is None
+    assert result.configured_args == []
     assert result.resolved_path is None
     assert result.environment is not None
     assert result.environment.variables == {}
+
+
+@pytest.mark.parametrize("harness", ["copilot-native", "native-copilot", "github-copilot-native"])
+def test_terminal_reports_the_program_that_its_start_runs(copilot_env, monkeypatch, harness):
+    from omnigent.harnesses.copilot_native.main import resolve_copilot_executable
+
+    _write_executable(copilot_env.bin_dir, "copilot")
+    monkeypatch.setenv("PATH", str(copilot_env.bin_dir))
+    monkeypatch.delenv("OMNIGENT_COPILOT_PATH", raising=False)
+
+    result = startup.describe_harness_startup(harness)
+
+    assert result.resolved_path == resolve_copilot_executable()
+    # The same answer as an unconfigured Claude Code or Codex gives.
+    assert result.model_dump(exclude={"resolved_path"}) == {
+        "command": "copilot",
+        "command_source": "default",
+        "arg_count": 0,
+        "args": [],
+        "configured_command": None,
+        "configured_args": [],
+        "environment": {"inherit": True, "variables": {}, "unset": []},
+    }
+
+
+def test_terminal_without_its_program_reports_no_resolved_path(copilot_env, monkeypatch):
+    monkeypatch.setenv("OMNIGENT_COPILOT_PATH", str(copilot_env.bin_dir / "missing"))
+
+    result = startup.describe_harness_startup("copilot-native")
+
+    assert (result.command_source, result.resolved_path) == ("env", None)
+
+
+def test_every_form_answers_with_the_fields_of_claude_code(copilot_env, monkeypatch):
+    monkeypatch.setattr(startup, "load_global_config", dict)
+    fields = startup.describe_harness_startup("claude-native").model_dump().keys()
+
+    for harness in ("copilot-native", "copilot", "acp:copilot-cli"):
+        assert startup.describe_harness_startup(harness).model_dump().keys() >= fields
+    _configure_copilot_cli(copilot_env.config, "copilot --acp")
+    assert startup.describe_harness_startup("acp:copilot-cli").model_dump().keys() >= fields
 
 
 def test_acp_missing_executable_reports_no_resolved_path(copilot_env):
@@ -150,8 +205,23 @@ def test_sdk_not_installed_reports_the_package_as_the_missing_command(copilot_en
     assert result.environment.inherit is True
 
 
-def test_sdk_default_reports_the_runtime_without_a_resolved_path(copilot_env, monkeypatch):
+def test_sdk_reports_the_runtime_that_it_downloaded(copilot_env, monkeypatch, tmp_path):
+    # The SDK is an optional extra, so a stand-in answers for its download.
+    download = SimpleNamespace(get_cached_cli_path=lambda: str(tmp_path / "copilot.exe"))
+    monkeypatch.setitem(sys.modules, "copilot", SimpleNamespace(_cli_download=download))
+    monkeypatch.setitem(sys.modules, "copilot._cli_download", download)
     monkeypatch.setattr(copilot_auth, "copilot_sdk_installed", lambda: True)
+    monkeypatch.setattr(fork_copilot_install, "copilot_sdk_is_installed", lambda: True)
+
+    result = startup.describe_harness_startup("copilot")
+
+    assert (result.command, result.command_source) == ("copilot", "default")
+    assert result.resolved_path == str(tmp_path / "copilot-runtime.exe")
+
+
+def test_sdk_before_its_download_reports_no_resolved_path(copilot_env, monkeypatch):
+    monkeypatch.setattr(copilot_auth, "copilot_sdk_installed", lambda: True)
+    monkeypatch.setattr(fork_copilot_install, "copilot_sdk_is_installed", lambda: False)
 
     result = startup.describe_harness_startup("copilot")
 
@@ -172,7 +242,7 @@ def test_sdk_runtime_override_reports_the_env_source(copilot_env, monkeypatch):
     assert os.path.normcase(result.resolved_path or "") == os.path.normcase(str(runtime))
 
 
-@pytest.mark.parametrize("harness", ["copilot-native", "acp", "acp:copilot"])
+@pytest.mark.parametrize("harness", ["acp", "acp:copilot"])
 def test_other_copilot_spellings_stay_unsupported(copilot_env, harness):
     with pytest.raises(ValueError):
         startup.describe_harness_startup(harness)
@@ -181,7 +251,12 @@ def test_other_copilot_spellings_stay_unsupported(copilot_env, harness):
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "harness,expected_command",
-    [("copilot", "microsoft-copilot-sdk"), ("acp:copilot-cli", "copilot")],
+    [
+        ("copilot", "microsoft-copilot-sdk"),
+        ("acp:copilot-cli", "copilot"),
+        ("copilot-native", "copilot"),
+        ("github-copilot-native", "copilot"),
+    ],
 )
 async def test_route_answers_200_for_copilot_harnesses(
     copilot_env, monkeypatch, harness, expected_command

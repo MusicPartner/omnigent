@@ -18,9 +18,9 @@ export interface HarnessReportRow {
   latest_checked_at?: string | null;
   status: HarnessReportStatus;
   can_update: boolean;
-  /** Why the host refuses an ACP agent's command; missing on older hosts. */
+  /** Why the host can't start it, in words for the person; missing on older hosts. */
   cannot_start?: string | null;
-  /** What the card of the program's terminal harness shows instead, when it differs. */
+  /** Sent by a host before the common version rule: what its Copilot terminal ran instead. */
   terminal?: Pick<HarnessReportRow, "installed_version" | "status" | "cannot_start"> | null;
 }
 
@@ -61,6 +61,35 @@ export interface HarnessVersionView {
 export function reportIdForHarness(harness: string): string {
   if (harness === "copilot-native") return "acp:copilot-cli";
   return harness.replace(/-native$/, "");
+}
+
+/** The report's row for a settings harness slug, as that harness runs the program. */
+export function reportRowFor(
+  rows: readonly HarnessReportRow[],
+  harness: string,
+): HarnessReportRow | undefined {
+  const found = rows.find((candidate) => candidate.harness === reportIdForHarness(harness));
+  return harness === "copilot-native" && found?.terminal ? { ...found, ...found.terminal } : found;
+}
+
+/** The readiness states a sentence of the host explains; a missing sign-in has its own text. */
+const REFUSED = new Set(["unconfigured", "binary-missing", "version-too-low", "cli-unresponsive"]);
+
+/** Whether the report can say more on *harness* in the state *reason*. */
+export function isExplained(harness: string, reason: string | null): boolean {
+  // Without a program of the host the Claude SDK runs its own, so the row is not about it.
+  if (harness === "claude-sdk" || !reason || !REFUSED.has(reason)) return false;
+  // Elsewhere this is a missing psmux or sign-in, which the row says nothing about.
+  return reason !== "unconfigured" || harness.startsWith("acp:");
+}
+
+/** Why the host can't start *harness*, when its state there says that it can't. */
+export function refusalOf(
+  harness: string,
+  reason: string | null,
+  row: HarnessReportRow | undefined,
+): string | null {
+  return isExplained(harness, reason) ? (row?.cannot_start ?? null) : null;
 }
 
 /** The footer state of one installed harness; `missing` harnesses have no footer. */

@@ -23,6 +23,7 @@ from omnigent.inner import acp_models
 from omnigent.inner.acp_executor import AcpAgentConfig, AcpExecutor
 from omnigent.inner.copilot_cli_agent import is_copilot_command
 from omnigent.onboarding import (
+    copilot_cli_login,
     fork_acp_readiness,
     fork_copilot_install,
     fork_harness_cli,
@@ -56,6 +57,7 @@ def bin_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("PATH", str(folder))
     monkeypatch.setenv("OMNIGENT_CONFIG_HOME", str(tmp_path))
     monkeypatch.setattr(_platform, "_cli_fallback_dirs", tuple)
+    monkeypatch.setattr(copilot_cli_login, "copilot_program_login", lambda: "login")
     monkeypatch.setattr(fork_acp_readiness, "_logged", set())
     connect._invalidate_quick_probe_cache()
     return folder
@@ -90,9 +92,8 @@ def _acp_map() -> dict[str, object]:
 
 
 def test_each_agent_is_ready_only_when_its_own_program_is_installed(
-    tmp_path: Path, bin_dir: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, bin_dir: Path
 ) -> None:
-    monkeypatch.setattr(fork_copilot_install, "offers_copilot_cli", lambda: False)
     program = _install(bin_dir, "example-agent")
     installed = ("example-agent --acp", f'"{program}" --acp', f"'{program}'")
     missing = ("other-agent --acp", f'"{program}x" --acp')
@@ -104,6 +105,7 @@ def test_each_agent_is_ready_only_when_its_own_program_is_installed(
         **{f"acp:agent-{i}": True for i in range(3)},
         **{f"acp:agent-{i}": "binary-missing" for i in range(3, 5)},
         "acp:agent-5": False,
+        "acp:copilot-cli": "binary-missing",
     }
     for harness, state in states.items():
         assert harness_readiness.harness_is_configured(harness) is (state is True)
@@ -126,9 +128,8 @@ def test_vscodes_launcher_is_not_the_program_of_any_agent(
 
 @pytest.mark.parametrize("installed", [False, True], ids=["missing", "installed"])
 def test_the_map_reports_the_built_in_agent_beside_a_configured_one(
-    tmp_path: Path, bin_dir: Path, monkeypatch: pytest.MonkeyPatch, installed: bool
+    tmp_path: Path, bin_dir: Path, installed: bool
 ) -> None:
-    monkeypatch.setattr(fork_copilot_install, "offers_copilot_cli", lambda: True)
     _install(bin_dir, "example-agent")
     if installed:
         _install(bin_dir, "copilot")
@@ -141,14 +142,17 @@ def test_the_map_reports_the_built_in_agent_beside_a_configured_one(
 
 
 @pytest.mark.parametrize("installed", [False, True], ids=["missing", "installed"])
-def test_the_periodic_check_starts_no_full_probe_and_no_program(
+def test_the_periodic_check_starts_no_full_probe_and_no_agent(
     tmp_path: Path, bin_dir: Path, monkeypatch: pytest.MonkeyPatch, installed: bool
 ) -> None:
     for name in ("example-agent", "copilot") if installed else ():
         _install(bin_dir, name)
-    monkeypatch.setattr(fork_copilot_install, "offers_copilot_cli", lambda: True)
     _configure(tmp_path, "example-agent --acp")
     started: list[object] = []
+    # Only the version of Copilot is asked for, as of every program with an oldest version.
+    monkeypatch.setattr(
+        harness_install, "_harness_cli_version_string", lambda *_a, **_kw: "1.0.129"
+    )
     monkeypatch.setattr(harness_install, "run_isolated", lambda args, **_kw: started.append(args))
     published = _acp_map()
     assert set(published.values()) == {installed or "binary-missing"}
@@ -161,9 +165,8 @@ def test_the_periodic_check_starts_no_full_probe_and_no_program(
 
 
 def test_an_unreadable_block_is_unconfigured_and_logged_once_per_change(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    monkeypatch.setattr(fork_copilot_install, "offers_copilot_cli", lambda: True)
     _configure(tmp_path, "example-agent", omnigent_mcp="yes")
 
     with caplog.at_level(logging.WARNING, logger=fork_acp_readiness.__name__):

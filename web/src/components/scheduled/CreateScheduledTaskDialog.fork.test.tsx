@@ -15,7 +15,14 @@ vi.mock("@/lib/projectsApi", async (importActual) => ({
   getProject: vi.fn(async () => ({
     id: "p_1",
     name: "Work",
-    config: { connections: { copilot: { source: "managed", connection_id: "c1", enforce: true } } },
+    config: {
+      connections: Object.fromEntries(
+        ["claude", "codex", "copilot"].map((family) => [
+          family,
+          { source: "managed", connection_id: "c1", enforce: true },
+        ]),
+      ),
+    },
   })),
 }));
 vi.mock("@/lib/connectionsApi", async (importActual) => ({
@@ -25,7 +32,7 @@ vi.mock("@/lib/connectionsApi", async (importActual) => ({
       id: "c1",
       name: "Team",
       scope: "personal",
-      harnesses: ["copilot"],
+      harnesses: ["claude", "codex", "copilot"],
       passthrough_families: [],
       models: [],
       effective_models: { copilot: [{ id: "team-model", display_name: "Team Model" }] },
@@ -34,7 +41,16 @@ vi.mock("@/lib/connectionsApi", async (importActual) => ({
 }));
 const mocks = vi.hoisted(() => ({
   agents: { data: [] },
-  hosts: { data: [{ host_id: "host_1", name: "laptop", status: "online" }] },
+  hosts: {
+    data: [
+      {
+        host_id: "host_1",
+        name: "laptop",
+        status: "online",
+        configured_harnesses: {} as Record<string, unknown>,
+      },
+    ],
+  },
   models: { data: [{ id: "auto", displayName: "auto" }] },
   projects: { data: [{ id: "p_1", name: "Work", icon: null }], isSuccess: true },
 }));
@@ -57,16 +73,22 @@ vi.mock("@/hooks/useConversations", async (importActual) => ({
   useProjects: () => mocks.projects,
   useSetConversationMuted: () => ({ mutateAsync: vi.fn() }),
 }));
-// Lists the model choices the dialog hands its agent picker.
+// Lists the model choices and the host's states that the dialog hands its agent picker.
 vi.mock("@/shell/NewChatDialog", () => ({
-  AgentHarnessPicker: ({ selectedConfigContent }: { selectedConfigContent?: ReactNode }) => {
+  AgentHarnessPicker: ({
+    host,
+    selectedConfigContent,
+  }: {
+    host?: { configured_harnesses?: object };
+    selectedConfigContent?: ReactNode;
+  }) => {
     const choices = isValidElement<{ models?: { choices: { key: string; label: string }[] } }>(
       selectedConfigContent,
     )
       ? (selectedConfigContent.props.models?.choices ?? [])
       : [];
     return (
-      <div role="listbox">
+      <div role="listbox" data-states={JSON.stringify(host?.configured_harnesses)}>
         {choices.map((choice) => (
           <div key={choice.key} role="option" aria-selected={false}>
             {choice.label}
@@ -79,6 +101,26 @@ vi.mock("@/shell/NewChatDialog", () => ({
 
 afterEach(cleanup);
 
+function renderInProject() {
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <CapabilitiesProvider
+        info={{ ...SERVER_INFO_OFFLINE_FALLBACK, scheduled_task_projects: true }}
+      >
+        <MemoryRouter>
+          <CreateScheduledTaskDialog
+            open
+            onOpenChange={vi.fn()}
+            initialProject={{ id: "p_1", name: "Work" }}
+          />
+        </MemoryRouter>
+      </CapabilitiesProvider>
+    </QueryClientProvider>,
+  );
+}
+
 describe("CreateScheduledTaskDialog project connection", () => {
   it("lists the connection's models, not the host's", async () => {
     mocks.agents.data = [
@@ -87,31 +129,31 @@ describe("CreateScheduledTaskDialog project connection", () => {
         harness: "copilot-native",
       }),
     ] as never[];
-    render(
-      <QueryClientProvider
-        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-      >
-        <CapabilitiesProvider
-          info={{
-            ...SERVER_INFO_OFFLINE_FALLBACK,
-            scheduled_task_projects: true,
-          }}
-        >
-          <MemoryRouter>
-            <CreateScheduledTaskDialog
-              open
-              onOpenChange={vi.fn()}
-              initialProject={{ id: "p_1", name: "Work" }}
-            />
-          </MemoryRouter>
-        </CapabilitiesProvider>
-      </QueryClientProvider>,
-    );
+    renderInProject();
 
     await waitFor(() => {
       const options = screen.queryAllByRole("option").map((option) => option.textContent);
       expect(options).toContain("Team Model");
       expect(options).not.toContain("auto");
     });
+  });
+
+  it.each([
+    ["claude", "claude-native", "claude-sdk"],
+    ["codex", "codex-native", "codex"],
+    ["copilot", "copilot-native", "copilot", "acp:copilot-cli"],
+  ])("needs no sign-in on the machine for what the %s connection serves", async (_, ...ids) => {
+    const states = (state: unknown) => Object.fromEntries(ids.map((id) => [id, state]));
+    // Another harness that is signed out, and an outdated program, stay as they are.
+    const others = { "cursor-native": "needs-auth", "pi-native": "version-too-low" };
+    mocks.hosts.data[0].configured_harnesses = { ...states("needs-auth"), ...others };
+    renderInProject();
+
+    await waitFor(() =>
+      expect(JSON.parse(screen.getByRole("listbox").dataset.states ?? "{}")).toEqual({
+        ...states(true),
+        ...others,
+      }),
+    );
   });
 });

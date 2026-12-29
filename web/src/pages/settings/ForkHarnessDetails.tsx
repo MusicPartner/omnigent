@@ -6,17 +6,16 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useSearchParams } from "@/lib/routing";
 import { useHarnessStartup, type HarnessStartup, type Host } from "@/hooks/useHosts";
 import type { InventoryHarness } from "@/hooks/useHarnessInventory";
-import { startupMissingExecutableText, startupSourceText } from "@/lib/harnessStartupSource";
+import { startupSourceText } from "@/lib/harnessStartupSource";
 import { ApiError } from "@/lib/sessionsApi";
 import { harnessRowEntries } from "./search/catalog/forkHarnessPages";
 import { INVENTORY_COUNT_SEPARATOR, INVENTORY_KIND_LABELS } from "./search/catalog/harnesses";
 import { settingsControlProps } from "./search/settingsControl";
 import { SettingsItem } from "./search/SettingsItem";
 import { useHarnessSetupSteps } from "@/lib/agentLabels";
-import { forkCredentialCopy } from "@/lib/forkCopilotAccount";
+import { forkCredentialCopy, isCopilotAccountHarness } from "@/lib/forkCopilotAccount";
 import { harnessAccountKey } from "@/lib/nativeHarnessModes";
 import type { HarnessRow } from "@/lib/harnessRows";
-import { terminalOutdated } from "@/lib/forkHarnessRows";
 import { harnessFixMode, type harnessStatus } from "@/lib/harnessFix";
 
 // Where a family's rows come from, shown above each of its lists.
@@ -226,7 +225,7 @@ export function CredentialPanel({
   const { credential } = harnessRowEntries(entry);
   const expired = credentialProblem && account?.expired === true;
   const description =
-    expired || !forkCopy ? (
+    expired || !forkCopy || (credentialProblem && isCopilotAccountHarness(entry.harness)) ? (
       nativeDescription
     ) : forkCopy.command && host ? (
       <>
@@ -235,12 +234,10 @@ export function CredentialPanel({
     ) : (
       forkCopy.description
     );
-  // A terminal that is too old is still signed in.
-  const signedIn = harnessReady || terminalOutdated(entry.harness, host);
-  const ready = signedIn && !missingExecutable;
+  const ready = harnessReady && !missingExecutable;
   // The page's status line or this card's title already says what is wrong with a sign-in.
-  const unsaid = !credentialProblem && !(signedIn && forkCopy?.status);
-  const showStatus = statusOffered && !missingExecutable && unsaid;
+  const unsaid = !credentialProblem && !(harnessReady && forkCopy?.status);
+  const showStatus = statusOffered && unsaid && !(harnessReady && missingExecutable);
   const warning = credentialProblem;
   const body = (
     <>
@@ -324,24 +321,18 @@ export function CredentialPanel({
   );
 }
 
-/** The launch settings' wording for one harness; its host's report fills in the last two. */
+/** The launch settings' wording for one harness; its host's report fills in the source. */
 export function startupText(
   harness: string,
   machine: string,
   acp: boolean | undefined,
   data: HarnessStartup | undefined,
 ) {
-  const update = acp ? `Update Omnigent on ${machine}` : `Update ${machine}`;
   return {
-    update,
-    missingClass: acp
-      ? "text-xs text-amber-700 dark:text-amber-300"
-      : "text-xs text-muted-foreground",
     hiddenArgs:
       acp && data?.session_mcp_servers != null
         ? " (values not shown)"
-        : `. ${update} to view values.`,
+        : `. Update ${machine} to view values.`,
     source: data && startupSourceText(harness, machine, data),
-    missing: data && startupMissingExecutableText(harness, data),
   };
 }

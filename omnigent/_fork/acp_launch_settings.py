@@ -53,8 +53,8 @@ def _startup_model(original: Any, module: Any) -> Any:
             if self.session_mcp_servers is None:
                 data.pop("session_mcp_servers", None)
             elif self.command_source == "config":
-                for key in ("args", "configured_args", "configured_command"):
-                    data.pop(key, None)
+                # Null, as an older host reports them: the page then shows only their number.
+                data |= dict.fromkeys(("args", "configured_args", "configured_command"))
             return data
 
     return HarnessStartup
@@ -86,6 +86,7 @@ def describe_acp_startup(
         command_source=source,
         arg_count=len(args),
         args=args if source == "default" else None,
+        configured_args=[] if source == "default" else None,
         environment=HarnessEnvironment(
             inherit=False,
             variables=dict.fromkeys(passthrough, VALUE_NOT_SHOWN),

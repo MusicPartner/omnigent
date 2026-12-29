@@ -60,7 +60,7 @@ def test_builtin_row_reports_command_and_passthrough_names_only(host):
     assert result.arg_count == 2
     assert result.command_source == "default"
     assert result.configured_command is None
-    assert result.configured_args is None
+    assert result.configured_args == []
     assert os.path.samefile(result.resolved_path, host.tool)
     assert result.environment == HarnessEnvironment(
         inherit=False, variables={"XAI_API_KEY": VALUE_NOT_SHOWN}, unset=[]
@@ -124,7 +124,7 @@ def test_values_never_appear_in_startup_frame(host):
     report = json.loads(dumped)["startup"]
     assert report["command"] == "grok"
     assert report["arg_count"] == 2
-    assert not {"args", "configured_command", "configured_args"}.intersection(report)
+    assert report["args"] is report["configured_command"] is report["configured_args"] is None
     builtin = describe_harness_startup("grok").model_dump_json()
 
     assert SECRET not in dumped

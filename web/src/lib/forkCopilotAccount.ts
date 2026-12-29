@@ -235,12 +235,10 @@ function accountSignInStatus(
   const providers = copilotProviders(account, harness);
   if (providers === null) return { text: "Sign-in not reported", tone: "neutral" };
   if (providers.some(isRefused)) return { text: "GitHub refused the token", tone: "warning" };
-  return providers.some((provider) => provider.id.startsWith(GITHUB_PREFIX))
-    ? null
-    : { text: "Not signed in to GitHub", tone: "neutral" };
+  return null;
 }
 
-/** A Copilot harness's status when its machine has no GitHub sign-in to report; `null` otherwise. */
+/** A Copilot harness's status when its host reports no accounts, or a refused token. */
 export function copilotSignInStatus(
   harness: string,
   account: HarnessAccount | undefined,
@@ -271,7 +269,7 @@ function signInCopy(
   if (accounts.some((account) => account.refused)) {
     return {
       description:
-        "GitHub refused the token stored in Omnigent's settings, which goes before Copilot's own login. To replace or remove it, open GitHub Copilot in",
+        "GitHub refused the token stored in Omnigent's settings, which goes before Copilot's own login. To replace or remove it, open GitHub Copilot (SDK) in",
       command: "omnigent setup",
     };
   }

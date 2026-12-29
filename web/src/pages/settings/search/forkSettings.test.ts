@@ -62,23 +62,18 @@ describe("the fork's settings in Settings search", () => {
     expect(found(query, {})).toContain(key);
   });
 
-  it("finds the Copilot harnesses' own pages", () => {
-    expect(found("GitHub Copilot (SDK)", {})).toContain("harness-copilot-detail");
+  it("finds Copilot ACP's own page", () => {
     expect(found("Copilot ACP", {})).toContain("harness-acp-copilot-cli-detail");
   });
 
-  it("finds the Copilot harnesses by hidden words and their kind", () => {
-    const pages = ["harness-copilot-detail", "harness-acp-copilot-cli-detail"];
+  it("finds the Copilot harnesses by hidden words", () => {
+    const pages = ["harness-copilot-native-detail", "harness-acp-copilot-cli-detail"];
     expect(found("Copilot CLI", {})).toEqual(expect.arrayContaining(pages));
-    expect(found("SDK", {})).toContain("harness-copilot-detail");
   });
 
   // Search shows ten rows.
   it.each([
-    [
-      "copilot",
-      [/^harness-copilot-native\b/, /^harness-acp-copilot-cli\b/, /^harness-copilot(?!-native)/],
-    ],
+    ["copilot", [/^harness-copilot-native\b/, /^harness-acp-copilot-cli\b/]],
     ["claude", [/^harness-claude-native\b/]],
     ["codex", [/^harness-codex-native\b/]],
   ])("shows every %s harness among the first ten results", (query, kinds) => {

@@ -19,8 +19,8 @@ _logger = logging.getLogger(__name__)
 
 STORED_TOKEN_HINT = (
     "This host has a GitHub token in Omnigent's own settings, which goes before `copilot login`. "
-    "Run `omnigent setup` on this host and open GitHub Copilot there to replace or remove it. "
-    "Without it, `copilot login` counts again."
+    "Run `omnigent setup` on this host and open GitHub Copilot (SDK) there to replace or remove "
+    "it. Without it, `copilot login` counts again."
 )
 _NOTE = "copilot-refused-token.json"
 # A refusal can end without a new token, for example when an organization allows Copilot again.

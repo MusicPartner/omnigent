@@ -12,6 +12,7 @@ import os
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -19,13 +20,18 @@ import pytest
 from omnigent._fork import confined_fs
 from omnigent.entities.environment_filesystem import (
     FilesystemEntry,
+    InvalidPath,
     PathUnreachable,
     ResourceError,
 )
-from omnigent.inner import os_env
+from omnigent.inner import os_env, sandbox
 from omnigent.inner.datamodel import OSEnvSandboxSpec, OSEnvSpec
 from omnigent.inner.sandbox import ReachableRoot
-from omnigent.runner.environment_filesystem import CallerProcessFilesystem, resolve_browse_target
+from omnigent.runner.environment_filesystem import (
+    CallerProcessFilesystem,
+    harness_config_write_refusal,
+    resolve_browse_target,
+)
 from omnigent.workspace_file_search import walk_search
 from omnigent.workspace_fs import WorkspaceReader, WorkspaceReaderError
 from tests._helpers.windows_reparse_points import convert_to_junction, short_name
@@ -293,3 +299,142 @@ def test_a_browse_path_is_authorized_where_it_really_leads(
         else:
             target = resolve_browse_target(absolute, [grant], unconfined=is_unconfined)
             assert target == (workspace / expected).resolve()
+
+
+def _tree(path: Path) -> ReachableRoot:
+    return ReachableRoot(path=path, access="write", origin="cwd", kind="tree")
+
+
+@pytest.fixture
+def drive(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The root of the drive tmp_path is on, while this process stands in a folder of it."""
+    monkeypatch.chdir(workspace)
+    return Path(workspace.resolve().anchor)
+
+
+@pytest.fixture
+def drive_runner(drive: Path) -> CallerProcessFilesystem:
+    """A confined runner whose workspace is the drive. It only resolves: it has no helper."""
+    environment: Any = SimpleNamespace(cwd=str(drive), sandbox=None)
+    return CallerProcessFilesystem(environment)
+
+
+@pytest.mark.parametrize("unconfined", [False, True])
+@pytest.mark.parametrize("suffix", ["", "..", "..\\..", "folder\\.."])
+def test_a_drive_root_is_not_the_current_folder_of_that_drive(
+    drive: Path, unconfined: bool, suffix: str
+) -> None:
+    grants = [] if unconfined else [_tree(drive)]
+
+    target = resolve_browse_target(f"{drive}{suffix}", grants, unconfined=unconfined)
+
+    assert str(target) == str(drive)
+    assert target.is_absolute()
+
+
+def test_a_share_root_keeps_its_separator(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sandbox.os.path, "realpath", os.path.normpath)
+    monkeypatch.setattr(sandbox, "has_unresolved_symlink", lambda path: False)
+    share = "\\\\server\\share\\"
+    prefix = sandbox.containment_prefix(share)
+
+    assert sandbox.contained_realpath(share, prefix) == share
+    assert sandbox.contained_realpath(share + "folder\\..", prefix) == share
+    assert sandbox.contained_realpath(share + "folder\\", prefix) == share + "folder"
+    assert sandbox.contained_realpath("\\\\server\\share2\\", prefix) is None
+
+
+def test_a_link_to_the_drive_root_leads_to_the_root(
+    workspace: Path, drive: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No real link: whatever cleans up tmp_path later must never find one to a drive."""
+    link, grant = str(workspace / "root"), _tree(workspace.resolve())
+    monkeypatch.setattr(sandbox.os.path, "realpath", {link: str(drive)}.__getitem__)
+
+    assert str(resolve_browse_target(link, [], unconfined=True)) == str(drive)
+    with pytest.raises(PathUnreachable):
+        resolve_browse_target(link, [grant], unconfined=False)
+
+
+def test_a_workspace_that_is_a_drive_is_not_left(
+    workspace: Path, drive: Path, drive_runner: CallerProcessFilesystem
+) -> None:
+    # A letter nothing is mounted on stands in for another drive.
+    other = next(f"{letter}:" for letter in "QRTUVWXY" if not os.path.exists(f"{letter}:\\"))
+    (workspace / "other").mkdir()
+    convert_to_junction(workspace / "other", Path(f"{other}\\folder"))
+    inside = workspace.resolve().relative_to(drive).as_posix()
+    escapes = [
+        "..\\folder",
+        f"{other}\\",
+        f"{other}/folder",
+        f"{other}folder",
+        f"{drive.drive}folder",
+        drive.drive,
+        "\\folder",
+        f"{drive}..\\{other}\\",
+        f"{drive}..\\{other}\\folder",
+        f"\\\\?\\{other}\\folder",
+        f"{inside}/other",
+        f"{inside}/other/data.json",
+        f"{workspace}\\other\\data.json",
+    ]
+
+    served = []
+    for path in escapes:
+        try:
+            served.append((path, drive_runner._resolve(path)))
+        except (InvalidPath, PathUnreachable):
+            continue
+    os.rmdir(workspace / "other")  # the link itself, so none to another drive stays behind
+
+    assert served == []
+    assert drive_runner._resolve("") == drive
+    assert drive_runner._resolve("file.txt") == drive / "file.txt"
+    assert drive_runner._resolve(f"{inside}/empty") == workspace.resolve() / "empty"
+
+
+@pytest.mark.parametrize("unconfined", [False, True])
+def test_a_change_may_target_a_file_below_a_drive_root_but_not_the_root(
+    drive: Path, drive_runner: CallerProcessFilesystem, unconfined: bool
+) -> None:
+    """Only the target is resolved here; nothing is written or deleted."""
+    drive_runner._unconfined = unconfined
+
+    for root in (str(drive), f"{drive}folder\\.."):
+        with pytest.raises(InvalidPath, match="root of a drive"):
+            drive_runner._write_route(root)
+    assert drive_runner._write_route(f"{drive}file.txt") == (f"{drive}file.txt", None)
+    assert drive_runner._write_route("file.txt") == ("file.txt", None)
+
+
+@pytest.mark.parametrize("name", ["...", " ", ". .", "::$INDEX_ALLOCATION"])
+def test_a_drive_root_under_another_name_is_no_target_for_a_change(
+    drive: Path, drive_runner: CallerProcessFilesystem, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """Windows resolves these to the root; a drive or share that does not answer cannot."""
+    with pytest.raises(InvalidPath, match="root of a drive"):
+        drive_runner._write_route(f"{drive}{name}")
+
+    monkeypatch.setattr(sandbox.os.path, "realpath", os.path.normpath)
+    with pytest.raises(InvalidPath, match="root of a drive"):
+        drive_runner._write_route(f"{drive}{name}")
+    assert drive_runner._write_route(f"{drive}.env") == (f"{drive}.env", None)
+
+
+def test_a_recursive_change_to_a_drive_workspace_looks_for_harness_files(
+    drive: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    walked = []
+
+    def walk(top: str) -> Iterator[tuple[str, list[str], list[str]]]:
+        walked.append(top)
+        yield str(drive / ".claude"), [], ["settings.json"]
+
+    monkeypatch.setattr(os, "walk", walk)
+
+    refusal = harness_config_write_refusal(drive, drive, "", follow_leaf=False, recursive=True)
+
+    assert walked == [str(drive)]
+    assert refusal is not None
+    assert refusal[0] == "harness_config"
