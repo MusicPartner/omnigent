@@ -20,8 +20,6 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from omnigent._platform import IS_WINDOWS
-
 _logger = logging.getLogger(__name__)
 
 COPILOT_HARNESS = "copilot"
@@ -291,28 +289,27 @@ async def _listing_in_time(harness: str) -> tuple[list[dict[str, object]] | None
 
 
 def wrap_handle_model_options(original: Callable[..., Awaitable[Any]]) -> Callable[..., Any]:
-    """Answer ``copilot`` model options from the account list on Windows hosts."""
+    """Answer ``copilot`` model options from the account list."""
 
     @functools.wraps(original)
     async def wrapper(self: Any, frame: Any) -> Any:
-        if IS_WINDOWS:
-            from omnigent.harness_aliases import canonicalize_harness
-            from omnigent.host.connect import HostModelOptionsResultFrame
+        from omnigent.harness_aliases import canonicalize_harness
+        from omnigent.host.connect import HostModelOptionsResultFrame
 
-            harness = canonicalize_harness(frame.harness) or frame.harness
-            if harness in (COPILOT_HARNESS, COPILOT_NATIVE_HARNESS):  # one account, one list
-                rows, error = await _listing_in_time(harness)
-                if rows:
-                    return HostModelOptionsResultFrame(
-                        request_id=frame.request_id,
-                        status="ok",
-                        models=rows,
-                        routable_models=[str(row["id"]) for row in rows],
-                    )
-                # Upstream would answer that model options are unsupported for Copilot.
-                return HostModelOptionsResultFrame(
-                    request_id=frame.request_id, status="failed", error=error or _NO_LIST
-                )
-        return await original(self, frame)
+        harness = canonicalize_harness(frame.harness) or frame.harness
+        if harness not in (COPILOT_HARNESS, COPILOT_NATIVE_HARNESS):  # one account, one list
+            return await original(self, frame)
+        rows, error = await _listing_in_time(harness)
+        if rows:
+            return HostModelOptionsResultFrame(
+                request_id=frame.request_id,
+                status="ok",
+                models=rows,
+                routable_models=[str(row["id"]) for row in rows],
+            )
+        # Upstream would answer that model options are unsupported for Copilot.
+        return HostModelOptionsResultFrame(
+            request_id=frame.request_id, status="failed", error=error or _NO_LIST
+        )
 
     return wrapper

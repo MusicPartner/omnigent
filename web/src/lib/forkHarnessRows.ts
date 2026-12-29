@@ -32,15 +32,25 @@ export const FORK_ACP_ALWAYS_IDS: readonly string[] = Object.keys(FORK_ACP_DISPL
 
 export const COPILOT_ACP_EFFORT_FAMILY = "copilot-acp";
 
-/** The active model's advertised choices; an unreported model has no picker. */
+const COPILOT_SDK_EFFORT_FAMILY = "copilot";
+
+/**
+ * The active model's advertised choices; an unreported model has no picker in an ACP chat. The
+ * Copilot SDK then keeps upstream's fixed list, which lacks the `max` that some models take.
+ */
 export function forkAcpEffortLevels(
   family: string | null | undefined,
   rows: readonly NativeModelOption[],
   model: string | null,
 ): readonly string[] | undefined {
-  if (family !== COPILOT_ACP_EFFORT_FAMILY) return undefined;
+  if (family !== COPILOT_ACP_EFFORT_FAMILY && family !== COPILOT_SDK_EFFORT_FAMILY) {
+    return undefined;
+  }
   const selected = model
     ? rows.find((row) => row.id === model || row.model === model)
     : rows.find((row) => row.isDefault);
-  return selected?.supportedReasoningEfforts?.map(({ reasoningEffort }) => reasoningEffort) ?? [];
+  const efforts = selected?.supportedReasoningEfforts?.map(
+    ({ reasoningEffort }) => reasoningEffort,
+  );
+  return efforts ?? (family === COPILOT_ACP_EFFORT_FAMILY ? [] : undefined);
 }

@@ -179,17 +179,23 @@ def test_session_options_follow_the_modes(
     assert (built["hooks"]["handlers"]["on_pre_tool_use"] is not original) is guarded
 
 
-def test_plan_exit_and_profiles_need_enrolment(enrolled, tmp_path) -> None:
+def test_plan_exit_and_shared_agents_need_enrolment(enrolled, tmp_path, monkeypatch) -> None:
+    """The person's own agents come in every session, those of the project when enrolled."""
     profiles = tmp_path / ".github" / "agents"
+    own = tmp_path / "home" / "agents"
     profiles.mkdir(parents=True)
+    monkeypatch.setenv("COPILOT_HOME", str(own.parent))
     enrolled(None)
     built = options()
     modes.apply_session_options(holder("manual"), built, str(tmp_path))
     assert built["interaction"] == {} and "agents" not in built
+    own.mkdir(parents=True)
+    modes.apply_session_options(holder("manual"), built, str(tmp_path))
+    assert built["agents"] == {"directories": [str(own)]}
     enrolled("plan")
     modes.apply_session_options(holder("manual"), built, str(tmp_path))
     assert "on_exit_plan_mode_request" in built["interaction"]
-    assert built["agents"] == {"directories": [str(profiles)]}
+    assert built["agents"] == {"directories": [str(profiles), str(own)]}
 
 
 def guarded_hook(action: str, reviewer):

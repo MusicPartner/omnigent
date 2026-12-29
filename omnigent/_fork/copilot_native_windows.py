@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import os
 import shutil
 import sys
 from collections.abc import Callable
@@ -175,6 +176,13 @@ def _installed_cli(original: Callable[..., Any], module: Any) -> Any:
 
     @functools.wraps(original)
     def resolve(*, env: Any = None, which: Any = which) -> str:
+        if env is None and not os.environ.get(module._COPILOT_PATH_ENV, "").strip():
+            from omnigent.config import load_effective_config
+            from omnigent.harness_startup_config import config_harness_path_override
+
+            # A project's config cannot name a program, so this is the person's own.
+            command = config_harness_path_override("copilot-native", load_effective_config())
+            env = {module._COPILOT_PATH_ENV: command} if command else None
         return original(env=env, which=which)
 
     return resolve

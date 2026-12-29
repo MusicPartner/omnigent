@@ -440,19 +440,21 @@ def _with_copilot_skills(
     return resolve_harness_skills
 
 
-def _with_copilot_terminal_skills(
+def _with_copilot_session_skills(
     original: Callable[[SkillSourceContext, str | None], list[SkillSpec]], module: object
 ) -> object:
-    """Add the folders that only Copilot reads, and name each skill as its terminal does."""
+    """Add the folders that only Copilot reads, and name each skill as Copilot does."""
 
     @functools.wraps(original)
     def resolve_harness_skills(ctx: SkillSourceContext, harness: str | None) -> list[SkillSpec]:
         from omnigent.harnesses.copilot_native.bridge import copilot_home
+        from omnigent.inner.copilot_hook_switch import switched_off_skills
         from omnigent.spec.parser import _discover_skills, skill_matches_names
         from omnigent.spec.repo_scope import repo_scope_dirs
 
         skills = original(ctx, harness)
-        if harness_entry(harness) != ("copilot", "terminal") or ctx.skills_filter == "none":
+        entry = harness_entry(harness)
+        if entry is None or entry[0] != "copilot" or ctx.skills_filter == "none":
             return skills
         # Copilot stops at the repository root; above it, anyone on the PC may own the folder.
         folders = [
@@ -472,7 +474,8 @@ def _with_copilot_terminal_skills(
         for skill in skills:
             name = skill.display_name or skill.name
             named.setdefault(name, dataclasses.replace(skill, name=name, display_name=None))
-        return list(named.values())
+        off = switched_off_skills()
+        return [skill for name, skill in named.items() if name not in off]
 
     return resolve_harness_skills
 
@@ -633,8 +636,8 @@ register(
     Patch(
         "omnigent.spec.skill_sources",
         "resolve_harness_skills",
-        _with_copilot_terminal_skills,
+        _with_copilot_session_skills,
         "8d5c7fce5e6ee96e",
-        "list the skills in the folders that only Copilot's terminal reads",
+        "list the skills in the folders that only Copilot reads",
     )
 )

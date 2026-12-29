@@ -53,7 +53,9 @@ def test_every_process_of_a_session_uses_the_same_user_folder(
     assert stable_user_id() == host_folder
 
 
-@pytest.mark.parametrize("name", ["OMNIGENT_COPILOT_PATH", "COPILOT_CUSTOM_INSTRUCTIONS_DIRS"])
+@pytest.mark.parametrize(
+    "name", ["COPILOT_HOME", "OMNIGENT_COPILOT_PATH", "COPILOT_CUSTOM_INSTRUCTIONS_DIRS"]
+)
 def test_a_runner_gets_the_persons_copilot_variables(name: str) -> None:
     from omnigent.host.connect import _build_runner_env
 

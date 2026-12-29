@@ -15,9 +15,14 @@ import { familyReadiness, inventoryQueries } from "./forkHarnessInventory";
  * Families the host inventory covers. Pi has no brand glyph, so onboarding import
  * keeps to `BRAND_HARNESSES`; Settings lists every family here.
  */
-export type InventoryHarness = BrandHarness | "pi" | "copilot";
+export type InventoryHarness = BrandHarness | "pi";
 
-export const INVENTORY_HARNESSES: readonly InventoryHarness[] = [...BRAND_HARNESSES, "pi"];
+// A host lists Copilot's rows only when asked for them, so a caller names that family itself.
+const DEFAULT_FAMILIES: readonly BrandHarness[] = BRAND_HARNESSES.filter(
+  (harness) => harness !== "copilot",
+);
+
+export const INVENTORY_HARNESSES: readonly InventoryHarness[] = [...DEFAULT_FAMILIES, "pi"];
 
 /** The native spelling each family reports readiness and skills under. */
 export const INVENTORY_HARNESS_IDS: Record<InventoryHarness, string> = {
@@ -163,7 +168,7 @@ async function fetchPlugins(
 /** Which of *families* the host has installed; all of them when readiness is unknown. */
 export function installedHarnesses(
   host: Host,
-  families: readonly InventoryHarness[] = BRAND_HARNESSES,
+  families: readonly InventoryHarness[] = DEFAULT_FAMILIES,
 ): InventoryHarness[] {
   const configured = host.configured_harnesses;
   if (!configured) return [...families];
@@ -246,11 +251,16 @@ export function useHostMcpServers(
   enabled = true,
   /** Re-read while this says so, judged from the servers last read (default: never). */
   refetchInterval: (servers: HostMcpServer[] | undefined) => number | false = () => false,
+  /** The family whose servers the caller shows; a host lists Copilot's only when asked. */
+  family: InventoryHarness | null = null,
 ) {
+  const { key, search } = inventoryQueries(family ? [family] : []);
   return useQuery({
-    queryKey: hostMcpServersQueryKey(hostId),
+    queryKey: [...hostMcpServersQueryKey(hostId), ...key],
     queryFn:
-      enabled && hostId !== null ? ({ signal }) => fetchMcpServers(hostId, signal) : skipToken,
+      enabled && hostId !== null
+        ? ({ signal }) => fetchMcpServers(hostId, signal, search)
+        : skipToken,
     staleTime: 30_000,
     refetchInterval: (query) => refetchInterval(query.state.data),
   });
@@ -285,7 +295,7 @@ interface HarnessInventoryOptions {
    * loading, for a host that's expected to connect shortly.
    */
   awaitConnection?: boolean;
-  /** Families to read; keep it a stable reference. Defaults to `BRAND_HARNESSES`. */
+  /** Families to read; keep it a stable reference. Defaults to the brands but Copilot. */
   families?: readonly InventoryHarness[];
 }
 
@@ -296,7 +306,7 @@ export function useHarnessInventory(
     enabled = true,
     awaitConnection = false,
     includePluginMetadata = false,
-    families = BRAND_HARNESSES,
+    families = DEFAULT_FAMILIES,
   }: HarnessInventoryOptions = {},
 ): HarnessInventory {
   const retry = awaitConnection ? retryWhileConnecting : false;

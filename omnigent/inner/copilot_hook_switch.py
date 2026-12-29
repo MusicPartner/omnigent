@@ -158,10 +158,35 @@ def repository_hooks_may_answer(workspace: Path) -> bool:
     )
 
 
-def project_skill_folders(workspace: Path) -> list[Path]:
-    """The folders with skills that Copilot reads in *workspace*, up to the repository root."""
-    folders = (up / name for up in _repository_folders(workspace) for name in _SKILL_FOLDERS)
-    return [folder for folder in folders if folder.is_dir()]
+def skill_folders(workspace: Path) -> list[Path]:
+    """The folders with skills that Copilot's CLI reads for a session in *workspace*.
+
+    The repository's up to its root come first, then the person's own.
+    """
+    from omnigent.harnesses.copilot_native.bridge import copilot_home
+
+    folders = [up / name for up in _repository_folders(workspace) for name in _SKILL_FOLDERS]
+    folders += [copilot_home() / "skills", Path.home() / ".agents" / "skills"]
+    return [folder for folder in dict.fromkeys(folders) if folder.is_dir()]
+
+
+def switched_off_skills() -> set[str]:
+    """The names of the skills that the person switched off in Copilot itself."""
+    return {
+        name
+        for path in person_settings_files()
+        for key, value in (_read(path) or {}).items()
+        if _plain(key) == "disabledskills" and isinstance(value, list)
+        for name in value
+        if isinstance(name, str)
+    }
+
+
+def person_agent_folder() -> Path:
+    """The folder of the person's own agent files."""
+    from omnigent.harnesses.copilot_native.bridge import copilot_home
+
+    return copilot_home() / "agents"
 
 
 def _person_hooks_may_answer() -> bool:
@@ -207,6 +232,7 @@ def _agent_files(workspace: Path) -> Iterator[Path]:
         # Not below these: a repository may name a folder as large as itself.
         for name in named:
             yield from (folder / name).glob("*.md", case_sensitive=False)
+    yield from person_agent_folder().rglob("*.md", case_sensitive=False)
 
 
 def _brings_hooks(path: Path) -> bool:

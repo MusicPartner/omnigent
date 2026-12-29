@@ -35,7 +35,7 @@ if TYPE_CHECKING:
 
 HARNESS = "copilot-native"
 _SHARED_FOLDERS = ("COPILOT_HOME", "TEMP", "TMP")
-_replaced_capabilities: dict[str, object] = {}
+_replaced_capabilities: dict[str, dict[str, object]] = {}
 _preparations: list[Callable[[str, Any, Any], Awaitable[None]]] = []
 
 
@@ -51,9 +51,9 @@ class NativeLaunch:
 current_launch: ContextVar[NativeLaunch] = ContextVar("copilot_native_launch")
 
 
-def replace_capabilities(**fields: object) -> None:
-    """Replace *fields* of the harness's declared ``HarnessCapabilities``."""
-    _replaced_capabilities.update(fields)
+def replace_capabilities(*, harness: str = HARNESS, **fields: object) -> None:
+    """Replace *fields* of the ``HarnessCapabilities`` that *harness* declares."""
+    _replaced_capabilities.setdefault(harness, {}).update(fields)
 
 
 def prepare_launch(step: Callable[[str, Any, Any], Awaitable[None]]) -> None:
@@ -223,8 +223,9 @@ def _harness_capabilities(original: Any, module: Any) -> Any:  # noqa: ARG001
     @functools.wraps(original)
     def capabilities() -> dict[str, Any]:
         rows = original()
-        if HARNESS in rows:
-            rows[HARNESS] = dataclasses.replace(rows[HARNESS], **_replaced_capabilities)
+        for harness, fields in _replaced_capabilities.items():
+            if harness in rows:
+                rows[harness] = dataclasses.replace(rows[harness], **fields)
         return rows
 
     return capabilities
@@ -254,6 +255,6 @@ register(
         "harness_capabilities",
         _harness_capabilities,
         "2b950510943fb88b",
-        "declare what the fork's features change about native Copilot",
+        "declare what the fork's features change about Copilot",
     )
 )

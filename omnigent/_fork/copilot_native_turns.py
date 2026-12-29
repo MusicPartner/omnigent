@@ -315,6 +315,8 @@ def _launch_config(original: Callable[..., Any], module: Any) -> Callable[..., A
         )
         if harness != HARNESS:
             return config
+        from omnigent.config import load_effective_config
+        from omnigent.harness_startup_config import resolve_harness_args
         from omnigent.harnesses.claude_native.main import (
             _fetch_all_session_items_for_claude_resume,
         )
@@ -331,6 +333,13 @@ def _launch_config(original: Callable[..., Any], module: Any) -> Callable[..., A
                 "GitHub Copilot was not started, because the session's arguments changed "
                 "meanwhile. Start the session again."
             )
+        # The host's own arguments come first, as for Claude Code, so the session's win.
+        args = resolve_harness_args(
+            HARNESS,
+            tuple(config.terminal_launch_args or ()),
+            cfg=load_effective_config(workspace=config.workspace),
+        )
+        config = replace(config, terminal_launch_args=args or None)
         own_id = bridge.copilot_session_id_for_conversation(session_id)
         if config.external_session_id not in (None, own_id):
             raise _not_supported(
@@ -341,7 +350,6 @@ def _launch_config(original: Callable[..., Any], module: Any) -> Callable[..., A
         events_file = bridge.copilot_events_file(own_id)
         pick = config.model_override or ""
         # Empty when a launch argument names another model.
-        args = config.terminal_launch_args or []
         from_pick = copilot_model_effort_args(args, model=pick, reasoning_effort=None)
         route = launching.route if launching is not None else None
         launched, offered = pick if from_pick else "", None

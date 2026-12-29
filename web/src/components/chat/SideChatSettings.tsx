@@ -110,7 +110,9 @@ export function SideChatSettings({
   const sessionOptions = catalogs.find((catalog) => catalog?.length) ?? [];
   const kind = modelPickerKindForConv(capabilities, sessionOptions, acpHarnessIds);
   const probeHarness =
-    kind === "codex" || kind === "claude" || kind === "devin" ? `${kind}-native` : null;
+    kind === "codex" || kind === "claude" || kind === "devin" || kind === "copilot"
+      ? `${kind}-native`
+      : null;
   const { data: hostOptions } = useHostModelOptions(
     session.hostId ?? parent?.hostId ?? null,
     probeHarness ?? "",

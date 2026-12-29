@@ -8,7 +8,7 @@ import type { Host } from "@/hooks/useHosts";
 const authenticatedFetchMock = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/identity", () => ({ authenticatedFetch: authenticatedFetchMock }));
 
-import { installedHarnesses, useHarnessInventory } from "./useHarnessInventory";
+import { installedHarnesses, useHarnessInventory, useHostMcpServers } from "./useHarnessInventory";
 
 const HOST: Host = {
   host_id: "host_1",
@@ -104,6 +104,19 @@ describe("the Copilot family", () => {
       { id: "copilot:docs", name: "docs", harness: "copilot", detail: undefined },
     ]);
     expect(result.current.context.plugins).toEqual([]);
+  });
+
+  it.each([
+    ["copilot", "/v1/hosts/host_1/mcp-servers?families=copilot"],
+    [undefined, "/v1/hosts/host_1/mcp-servers"],
+  ] as const)("asks for the servers of a chat with %s", async (family, url) => {
+    serve({ "/v1/hosts/host_1/mcp-servers": { mcp_servers: [] } });
+    const { result } = renderHook(
+      () => useHostMcpServers("host_1", true, undefined, ...(family ? [family] : [])),
+      { wrapper },
+    );
+    await waitFor(() => expect(result.current.data).toEqual([]));
+    expect(authenticatedFetchMock.mock.calls.map(([called]) => called)).toEqual([url]);
   });
 
   const PLUGIN = {

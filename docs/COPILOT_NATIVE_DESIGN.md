@@ -84,6 +84,6 @@ namespace (`copilot:<id>`).
   persistent trust config. If the pane layout changes the warm-up degrades to
   "first turn clicks through it" (the executor's `_ensure_ready` applies the
   same path before its first paste).
-- **`omnigent copilot` shorthand unchanged** — it still resolves to the SDK
-  harness (`harness: copilot`). The TUI wrap is `omnigent run --harness
-  copilot-native`.
+- **`omnigent copilot` starts the TUI wrap**, like `omnigent claude` and
+  `omnigent codex`. The SDK harness (`harness: copilot`) is
+  `omnigent run --harness copilot`.

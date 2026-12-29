@@ -227,10 +227,11 @@ register(
         "_RUNNER_ENV_ALLOWLIST",
         # The runner starts the same Copilot as the host's model list, with the person's folders.
         lambda original, _module: (
-            original | {"OMNIGENT_COPILOT_PATH", "COPILOT_CUSTOM_INSTRUCTIONS_DIRS"}
+            original
+            | {"COPILOT_HOME", "OMNIGENT_COPILOT_PATH", "COPILOT_CUSTOM_INSTRUCTIONS_DIRS"}
         ),
         None,
-        "forward the person's Copilot program and instruction folders to runners",
+        "forward the person's Copilot program, home and instruction folders to runners",
         layer=1,
     )
 )

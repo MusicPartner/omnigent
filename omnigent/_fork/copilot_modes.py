@@ -231,7 +231,9 @@ def apply_session_options(
     options: dict[str, Any],  # type: ignore[explicit-any]
     cwd: str,
 ) -> None:
-    """Add the permission mode and, when enrolled, plan exit and shared agent profiles."""
+    """Add the permission mode, the agent files and, when enrolled, plan exit."""
+    from omnigent.inner.copilot_hook_switch import person_agent_folder
+
     mode = applicable_permission(executor._sdk.permission_mode)
     if mode:
         options["permissions"]["mode"] = mode
@@ -241,12 +243,13 @@ def apply_session_options(
     if mode in ("assisted", "allow-all") or execution in ("plan", "autopilot"):
         handlers = options["hooks"]["handlers"]
         handlers["on_pre_tool_use"] = guard_hook(executor, handlers["on_pre_tool_use"])
-    if execution is None:
-        return
-    options["interaction"]["on_exit_plan_mode_request"] = plan_exit_handler(executor)
-    profiles = Path(cwd) / ".github" / "agents"
-    if profiles.is_dir():
-        options["agents"] = {"directories": [str(profiles)]}
+    # The CLI finds the person's agents by itself, the SDK does not.
+    profiles = [person_agent_folder()]
+    if execution is not None:
+        options["interaction"]["on_exit_plan_mode_request"] = plan_exit_handler(executor)
+        profiles.insert(0, Path(cwd) / ".github" / "agents")
+    if folders := [str(folder) for folder in profiles if folder.is_dir()]:
+        options["agents"] = {"directories": folders}
 
 
 async def _require_applied(session: Any, requested: str) -> None:  # type: ignore[explicit-any]

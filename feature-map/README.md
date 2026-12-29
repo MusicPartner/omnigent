@@ -270,7 +270,7 @@ map an area, remove it here in the same change.
   `omnigent start`, `omnigent stop`,
   `omnigent server`, `omnigent attach`, `omnigent resume`, `omnigent session`,
   `omnigent import`
-- Bundled agents and the Copilot harness: `omnigent polly`, `omnigent debby`,
+- Bundled agents and the Copilot terminal: `omnigent polly`, `omnigent debby`,
   `omnigent copilot`
 - Installing reusable agents: `omnigent agent`
 - Release flags of this host, and the check of the Windows programs it needs: `omnigent features`

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import itertools
 import logging
 import os
 import time
@@ -21,10 +22,13 @@ from typing import TYPE_CHECKING, Any, TypeAlias, cast
 from omnigent._fork.copilot_children import ChildEvents
 from omnigent.inner.copilot_hook_switch import (
     HOOK_NOT_RUN,
-    project_skill_folders,
     repository_hooks_may_answer,
+    skill_folders,
+    switched_off_skills,
 )
 from omnigent.inner.copilot_tool_hook import build_pre_tool_use_hook
+from omnigent.inner.executor import is_interruption_marker
+from omnigent.inner.native_attachments import FRAMEWORK_NOTICE_BLOCK_TYPE, framework_notices
 from omnigent.inner.secret_env import remove_env_prefix
 from omnigent.runtime.harnesses import _scaffold
 from omnigent.runtime.launch_contributions import agent_process_env
@@ -93,6 +97,8 @@ class CopilotSdk:
         self._hooks_run = False
         self.hooks_missing = False
         self._repository_may_answer = False
+        # What the server tells the model beside the prompt, until the prompt hook hands it over.
+        self._notices = ""
         self._port = tool_event_port(executor)
         self._bridged_tool_names: frozenset[str] = frozenset()
         self.pre_tool_use_hook = build_pre_tool_use_hook(
@@ -102,9 +108,33 @@ class CopilotSdk:
             self.repository_may_answer,
         )
 
-    async def prompt_hook(self, _hook_input: Any, _invocation: Any) -> None:  # type: ignore[explicit-any]
-        """Note that hooks run: the runtime waits for this one before it asks the model."""
+    async def prompt_hook(  # type: ignore[explicit-any]
+        self, _hook_input: Any, _invocation: Any
+    ) -> dict[str, str] | None:
+        """Note that hooks run, and give the model the server's notes beside the prompt.
+
+        The runtime waits for this hook before it asks the model.
+        """
         self._hooks_run = True
+        notices, self._notices = self._notices, ""
+        return {"additionalContext": notices} if notices else None
+
+    def take_messages(self, messages: list[Message]) -> list[Message]:
+        """The messages as the prompt replays them; the server's notes wait for the hook."""
+        turn = list(
+            itertools.takewhile(
+                lambda message: (
+                    message.get("role") == "user" and not is_interruption_marker(message)
+                ),
+                reversed(messages),
+            )
+        )
+        self._notices = "\n\n".join(
+            notice
+            for message in reversed(turn)
+            for notice in framework_notices(message.get("content"))
+        )
+        return with_file_text([message for message in messages if not _only_notices(message)])
 
     async def repository_may_answer(self) -> bool:
         """Whether a repository's hook could approve a call that needs a person or a review.
@@ -285,7 +315,7 @@ class CopilotSdk:
         system_message: SystemMessageConfig | None = (
             {"mode": "append", "content": system_prompt} if system_prompt else None
         )
-        skills = _project_skills(cwd, executor._skills_filter)
+        skills = _skill_options(cwd, executor._skills_filter)
         return {
             **({"skills": skills} if skills else {}),
             "model": model,
@@ -631,24 +661,25 @@ def _byok_model(model: str, provider: str, limits: Mapping[str, Any]) -> dict[st
     return entry
 
 
-def _project_skills(cwd: str, wanted: str | list[str]) -> dict[str, list[str]]:
-    """The SDK's options for the skills of the project in *cwd*, which it does not look for."""
+def _skill_options(cwd: str, wanted: str | list[str]) -> dict[str, list[str]]:
+    """The SDK's options for the skills that the CLI finds in *cwd* and the SDK does not."""
     from omnigent.spec.parser import _discover_skills, skill_matches_names
 
-    folders = project_skill_folders(Path(cwd)) if wanted not in ("none", []) else []
+    folders = skill_folders(Path(cwd)) if wanted not in ("none", []) else []
     if not folders:
         return {}
     options = {"directories": [str(folder) for folder in folders]}
+    disabled = switched_off_skills()
     if isinstance(wanted, list):
         found = (skill for folder in folders for skill in _discover_skills(folder, skipped=[]))
-        options["disabled_skills"] = sorted(
-            {
-                # Copilot takes the name in the file, not the one of its folder.
-                skill.display_name or skill.name
-                for skill in found
-                if not skill_matches_names(skill, wanted)
-            }
-        )
+        disabled |= {
+            # Copilot takes the name in the file, not the one of its folder.
+            skill.display_name or skill.name
+            for skill in found
+            if not skill_matches_names(skill, wanted)
+        }
+    if disabled:
+        options["disabled_skills"] = sorted(disabled)
     return options
 
 
@@ -658,11 +689,18 @@ def stop_as_note(message: Message) -> Message:
     A content filter in front of some models refuses the whole prompt when it holds the
     marker's own text.
     """
-    from omnigent.inner.executor import is_interruption_marker
-
     if isinstance(message, dict) and is_interruption_marker(message):
         return {**message, "role": "note", "content": _STOPPED_REQUEST_NOTE}
     return message
+
+
+def _only_notices(message: Message) -> bool:
+    content = message.get("content")
+    return bool(framework_notices(content)) and all(
+        part.get("type") == FRAMEWORK_NOTICE_BLOCK_TYPE
+        for part in content or ()
+        if isinstance(part, dict)
+    )
 
 
 def with_file_text(messages: list[Message]) -> list[Message]:
