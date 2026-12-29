@@ -2990,6 +2990,11 @@ it.each([
       if (path === "/v1/scheduled-tasks/factory-manager") return Promise.resolve(json(task));
       if (path === "/v1/scheduled-tasks/factory-manager/runs")
         return Promise.resolve(json({ runs: [] }));
+      // The editor reads the mode of the session that the watcher continues.
+      if (path === "/v1/sessions/manager-session")
+        return Promise.resolve(
+          json({ error: { code: "not_found", message: "Session not found" } }, 404),
+        );
       if (path === `/v1/projects/${"1".repeat(32)}/slack/links`) {
         server.requests.push(`GET ${path}`);
         // The server hides links of another owner's or an opted-out project.
