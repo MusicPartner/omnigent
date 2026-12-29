@@ -6713,6 +6713,60 @@ def _fine_loop_clock_for_millisecond_backoff_tests(
     monkeypatch.setattr(asyncio.BaseEventLoop, "time", lambda loop: time.perf_counter())
 
 
+# These expect the monotonic clock to show all of a 50 ms sleep. On Windows it moves in 15.6 ms
+# steps before Python 3.13 and can show 47.
+_SLEEP_BY_THE_CLOCK_TESTS = frozenset(
+    {
+        "tests/runner/test_app_sessions_native_events_options.py::"
+        "test_events_model_change_takes_its_baseline_after_a_slow_boot",
+    }
+)
+
+
+@pytest.fixture(autouse=True)
+def _sleep_until_the_clock_shows_it(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if sys.platform != "win32" or _base_nodeid(request) not in _SLEEP_BY_THE_CLOCK_TESTS:
+        return
+    sleep = time.sleep
+
+    def sleep_by_the_clock(seconds: float) -> None:
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            sleep(0.001)
+
+    monkeypatch.setattr(time, "sleep", sleep_by_the_clock)
+
+
+# These create a Codex session without replacing its terminal start. Where Codex and a terminal
+# multiplexer are installed, that starts the real program with the person's login.
+_NO_REAL_CODEX_TESTS = frozenset(
+    f"tests/runner/test_app_sessions_native_events_options.py::test_events_{name}"
+    for name in (
+        "clear_on_codex_native_types_clear_into_the_tui",
+        "compact_on_codex_native_returns_503_on_tmux_failure",
+        "compact_on_codex_native_returns_503_when_no_terminal",
+        "compact_on_codex_native_types_settles_then_submits",
+    )
+)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_codex_in_upstream_event_tests(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if _base_nodeid(request) not in _NO_REAL_CODEX_TESTS:
+        return
+
+    async def no_terminal(*_args: object, **_kwargs: object) -> None:
+        return None
+
+    monkeypatch.setattr(
+        "omnigent.runner.native.orchestration._auto_create_codex_terminal", no_terminal
+    )
+
+
 # These put a fake ``gh``, a shebang script, on PATH. Windows cannot start it by that name
 # and runs the real ``gh`` instead.
 _FAKE_GH_SCRIPT = "its fake gh is a shebang script; Windows would run the real gh"

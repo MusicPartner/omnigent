@@ -109,6 +109,8 @@ def test_acp_configured_hides_arguments_and_passthrough_values(copilot_env):
 def test_acp_configured_with_an_empty_argv_is_refused_like_any_acp_agent(copilot_env, monkeypatch):
     # Upstream's ACP description guards an empty argv; the fork must not index it.
     _configure_copilot_cli(copilot_env.config, "copilot --acp")
+    # A module that this imports for the first time would keep the stand-in below.
+    startup.describe_harness_startup("acp:copilot-cli")
     monkeypatch.setattr("omnigent.native.shell.split_command", lambda *_a, **_k: [])
 
     with pytest.raises(ValueError):
