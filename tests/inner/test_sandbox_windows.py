@@ -43,7 +43,7 @@ _REFUSED = (
 )
 
 
-@pytest.mark.parametrize("selector", [None, "", "auto"])
+@pytest.mark.parametrize("selector", [None, "", "auto", "native", "native-dev", "bat"])
 @pytest.mark.parametrize("snapshot", ["", "{}"], ids=["plain", "env"])
 def test_launcher_is_refused_unless_cmd_is_chosen(
     monkeypatch: pytest.MonkeyPatch,
@@ -66,11 +66,3 @@ def test_launcher_is_refused_unless_cmd_is_chosen(
             create()
     assert str(refusal.value) == _REFUSED
     assert not rendered.exists()
-
-
-@pytest.mark.windows_only(reason="upstream builds a WindowsPath before the launcher seam runs")
-def test_unknown_launcher_selector_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("OMNIGENT_WINDOWS_EXEC_LAUNCHER", "bat")
-    monkeypatch.setattr(os, "name", "nt")
-    with pytest.raises(OSError, match="unknown OMNIGENT_WINDOWS_EXEC_LAUNCHER"):
-        create_exec_launcher("target", _inactive_policy())

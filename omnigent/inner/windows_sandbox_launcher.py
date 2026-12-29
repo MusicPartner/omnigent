@@ -10,8 +10,6 @@ import tempfile
 from collections.abc import Callable
 
 _ENV_MARKER = "# omnigent-launcher-env-v1:"
-# Only ``cmd`` starts anything; the other known values are refused with the reason.
-_SELECTORS = frozenset({"", "auto", "cmd"})
 _CMD_REFUSED = (
     "This sandboxed program was not started: Windows would pass its arguments through "
     "cmd.exe. Set OMNIGENT_WINDOWS_EXEC_LAUNCHER=cmd only if you trust every argument."
@@ -42,10 +40,8 @@ def wrap_exec_launcher(create: Callable[..., str]) -> Callable[..., str]:
         # An environment snapshot is read back from the launcher file itself.
         if snapshot and not snapshot.startswith(_ENV_MARKER):
             return path
-        selector = os.environ.get("OMNIGENT_WINDOWS_EXEC_LAUNCHER", "")
-        if selector not in _SELECTORS:
-            raise OSError(f"Windows launcher: unknown OMNIGENT_WINDOWS_EXEC_LAUNCHER {selector!r}")
-        if selector != "cmd":
+        if os.environ.get("OMNIGENT_WINDOWS_EXEC_LAUNCHER") != "cmd":
+            # The file can hold the program's environment, with its keys.
             with contextlib.suppress(OSError):
                 os.unlink(path)
             raise OSError(_CMD_REFUSED)

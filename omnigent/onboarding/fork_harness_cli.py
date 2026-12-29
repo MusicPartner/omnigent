@@ -65,9 +65,13 @@ def wrap_harness_install_command(original: Callable[[str], list[str]], module: A
 
 
 def wrap_try_install_harness_cli(original: Callable[..., Any], module: Any):
-    """On Windows, skip the installer when the CLI is already usable (not for an update)."""
+    """On Windows, install neither a refused harness nor (but for an update) a usable CLI."""
 
     def try_install_harness_cli(key: str, **kwargs: Any) -> Any:
+        from omnigent.native.windows_harness_gate import harness_unavailable_reason
+
+        if reason := harness_unavailable_reason(key):
+            return module.HarnessInstallResult(False, reason)
         # An update (previous_version given) must run the installer on a working CLI.
         if _platform.IS_WINDOWS and kwargs.get("previous_version") is None:
             spec = module.harness_install_spec(key)

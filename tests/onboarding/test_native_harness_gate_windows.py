@@ -13,6 +13,7 @@ from click.testing import CliRunner
 import omnigent.cli_common as cli_common
 import omnigent.onboarding.harness_readiness as readiness
 from omnigent.native import windows_harness_gate as gate
+from omnigent.onboarding import harness_install
 
 
 @pytest.mark.parametrize("base", sorted(gate.WINDOWS_REFUSED_TERMINALS))
@@ -143,6 +144,34 @@ def _assert_refused(arguments: list[str], base: str) -> None:
     assert result.exit_code == 1
     reason = gate.harness_unavailable_reason(f"{base}-native", windows=True)
     assert reason is not None and reason in result.output
+
+
+@pytest.mark.parametrize("previous_version", [None, "1.0.0"], ids=["install", "update"])
+@pytest.mark.parametrize("key", ["devin", "opencode", "pi", "qwen"])
+def test_a_refused_harness_is_not_installed(
+    monkeypatch: pytest.MonkeyPatch, key: str, previous_version: str | None
+) -> None:
+    """OpenCode's installer would run ``bash -c``, which on Windows can open WSL."""
+    ran: list[Any] = []
+    monkeypatch.setattr(harness_install, "_run_installer", lambda *a, **_k: ran.append(a))
+    monkeypatch.setattr(gate, "IS_WINDOWS", True)
+
+    result = harness_install.try_install_harness_cli(key, previous_version=previous_version)
+
+    assert result == (False, gate.harness_unavailable_reason(key))
+    assert ran == []
+
+
+def test_an_old_pi_is_not_told_to_upgrade_where_no_pi_runs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from omnigent.harnesses.pi_native import main
+
+    monkeypatch.setattr(gate, "IS_WINDOWS", True)
+    main.check_pi_cli_version_floor((0, 0, 1))
+    monkeypatch.setattr(gate, "IS_WINDOWS", False)
+    with pytest.raises(main.PiNativeCliOutdatedError):
+        main.check_pi_cli_version_floor((0, 0, 1))
 
 
 @pytest.mark.parametrize("base", sorted(gate.WINDOWS_REFUSED_TERMINALS))
