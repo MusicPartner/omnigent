@@ -25,7 +25,6 @@ const setting = {
   pinned_source: null,
   pinned_key: null,
   applies: "new_sessions",
-  stricter_locally: false,
   host_summary: { total: 0, applies: 0, unsupported: 0, exceptions: [], exceptions_total: 0 },
 } as CentralSetting;
 

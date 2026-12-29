@@ -257,20 +257,21 @@ registry.register(
         ),
         default_value=True,
         allowed_values=(True,),
-        stricter_locally=True,
         applies=registry.APPLIES_NOW,
         host_delivered=True,
         env_var="OMNIGENT_SERVER_OUTBOUND_PRIVACY",
-        resolve=registry.resolve_stricter_or_local,
         order=10,
     )
 )
 
 
 def _add_frontend_features(server: ForkServer, features: dict[str, bool]) -> None:
-    # Stops the web's GitHub image requests.
-    value = server.central_settings.enforced_value("outbound_privacy", cached=True)
-    features["outbound_privacy"] = value is True
+    # Stops the web's GitHub image requests, also while the setting is not known yet.
+    central = server.central_settings
+    features["outbound_privacy"] = (
+        not central.known("outbound_privacy")
+        or central.enforced_value("outbound_privacy", cached=True) is True
+    )
 
 
 register_server_part(

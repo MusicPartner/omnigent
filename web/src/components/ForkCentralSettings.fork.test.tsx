@@ -25,7 +25,6 @@ const onlyOnSetting = boolSetting({
   title: "Check all tool calls",
   description: "Policies check every tool call.",
   allowed_values: [true],
-  stricter_locally: false,
   mode: "host_decides",
 });
 
@@ -34,7 +33,6 @@ const toggleSetting = boolSetting({
   title: "Example toggle",
   description: "A setting that can be on or off.",
   allowed_values: [true, false],
-  stricter_locally: false,
 });
 
 const listSetting = {
@@ -50,7 +48,6 @@ const listSetting = {
   pinned_source: null,
   pinned_key: null,
   applies: "new_sessions",
-  stricter_locally: false,
   host_summary: NO_HOSTS,
 } as CentralSetting;
 
@@ -319,19 +316,6 @@ describe("ForkCentralSettings", () => {
     mockSettings([boolSetting()]);
     render(<ForkCentralSettings />, { wrapper: MemoryRouter });
     expect(row("outbound_privacy").getByText(/^No hosts connected/)).toBeVisible();
-  });
-
-  it("says on an enforced setting's row that a host may turn it on but not off", () => {
-    const note = /A host can turn this on itself, but not off/;
-    mockSettings([boolSetting({ allowed_values: [true] }), onlyOnSetting]);
-    render(<ForkCentralSettings />, { wrapper: MemoryRouter });
-    expect(screen.queryByText(note)).toBeNull();
-
-    fireEvent.click(row("outbound_privacy").getByRole("radio", { name: "Enforced" }));
-    fireEvent.click(row("acp_policy_all_tools").getByRole("radio", { name: "Enforced" }));
-
-    expect(row("outbound_privacy").getByText(note)).toBeVisible();
-    expect(screen.getAllByText(note)).toHaveLength(1);
   });
 
   it("shows a save error inline in its row", () => {

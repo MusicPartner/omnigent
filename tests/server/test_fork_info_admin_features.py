@@ -84,3 +84,9 @@ def test_a_server_starts_while_its_settings_cannot_be_read(
     features: dict[str, bool] = {}
     server.add_frontend_features(features)
     assert features["azure_devops_server"] is False
+    # Not known counts as on: the web asks GitHub for no picture until the settings are read.
+    assert features["outbound_privacy"] is True
+    monkeypatch.setattr(CentralSettingsStore, "_load", lambda _store: {})
+    server.central_settings.enforced_value("outbound_privacy")
+    server.add_frontend_features(features)
+    assert features["outbound_privacy"] is False

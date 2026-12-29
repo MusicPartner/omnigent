@@ -96,7 +96,7 @@ _SEAMS: dict[str, Counter[str]] = {
         {"omnigent._fork.windows_browse_path": 1}
     ),
     # Central settings: each reads the server, host or runner value through one
-    # ``state.central_value`` or ``registry.effective_value`` call, not a copied rule.
+    # ``state.central_value`` call, not a copied rule.
     "git_providers/azure_devops_server_config.py": Counter({"omnigent._fork.central_settings": 1}),
     "inner/acp_policy_server_setting.py": Counter({"omnigent._fork.central_settings": 1}),
     # The Copilot SDK 2 session, a fork-owned collaborator of the executor; not an upstream file.

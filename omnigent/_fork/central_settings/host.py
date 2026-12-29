@@ -163,7 +163,7 @@ def forget_kept_values() -> None:
 def wrap_encode_frame(original: Any, hello_type: type) -> Any:
     """Forget the kept values as each connect's hello is encoded; the server sends them again.
 
-    A reconnect after the server turned a flag off gets no frame, so nothing stale applies.
+    A server that enforces nothing may send no frame, so nothing stale applies.
     The host names its server first, so the values are kept apart from another server's.
     """
 

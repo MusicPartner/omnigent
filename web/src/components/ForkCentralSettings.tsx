@@ -218,11 +218,6 @@ function CentralSettingRow({
           )}
         </div>
         <p className="text-sm text-muted-foreground">{setting.description}</p>
-        {setting.stricter_locally && centralSettingForcesOn(setting, draft.mode) && (
-          <p className="text-sm text-muted-foreground">
-            A host can turn this on itself, but not off.
-          </p>
-        )}
         {setting.pinned && (
           <p className="text-sm text-muted-foreground">
             {setting.pinned_source ?? "Set by the server configuration"}

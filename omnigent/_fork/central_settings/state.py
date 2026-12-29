@@ -212,6 +212,10 @@ class CentralSettings:
         self._warn_refused(setting, stored.mode, stored.value)
         return stored.value
 
+    def known(self, name: str) -> bool:
+        """Whether a *cached* answer for *name* rests on a pin or on rows that were read."""
+        return name in self._pins or self._store is None or self._store.cached() is not None
+
     async def load_for_launch(self) -> None:
         """Refresh the rows a launch frame needs, off the event loop, before it is encoded.
 

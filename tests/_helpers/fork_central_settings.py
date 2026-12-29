@@ -34,7 +34,6 @@ def _setting(
         env_var=f"OMNIGENT_SERVER_{name.upper()}",
         pin_config=("example", name),
         pin_env_var=f"OMNIGENT_PIN_{name.upper()}",
-        resolve=registry.resolve_enforced_or_local,
         order=order,
         **extra,
     )

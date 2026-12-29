@@ -38,7 +38,6 @@ interface CentralSettingFields {
   /** Why the enforced value is not used, as a sentence to show; null when it is used. */
   refusal?: string | null;
   applies: "new_sessions" | "now";
-  stricter_locally: boolean;
   host_summary: CentralSettingHostSummary;
 }
 

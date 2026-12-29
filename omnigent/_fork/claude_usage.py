@@ -310,7 +310,6 @@ registry.register(
         applies=registry.APPLIES_NEW_SESSIONS,
         capability=CAP_CLAUDE_USAGE,
         env_var="OMNIGENT_SERVER_CLAUDE_AUTO_COMPACT_WINDOW",
-        resolve=registry.resolve_enforced_or_local,
         order=60,
     )
 )
@@ -329,7 +328,6 @@ registry.register(
         applies=registry.APPLIES_NEW_SESSIONS,
         capability=CAP_CLAUDE_USAGE,
         env_var="OMNIGENT_SERVER_CLAUDE_CLIENT_LABEL",
-        resolve=registry.resolve_enforced_or_local,
         order=70,
     )
 )

@@ -270,7 +270,6 @@ function centralSettings(): CentralSetting[] {
     pinned_source: null,
     pinned_key: null,
     applies: "now",
-    stricter_locally: false,
     host_summary: { total: 120, applies: 120, unsupported: 0, exceptions: [], exceptions_total: 0 },
     ...typed[name],
   })) as CentralSetting[];

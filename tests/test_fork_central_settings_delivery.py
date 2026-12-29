@@ -189,7 +189,6 @@ def test_each_type_reaches_a_runner_through_the_launch_frame(
     state.configure_server(None)  # a runner process has no server view
     central = state.central_value(setting.name, env)
     assert central == setting.normalize(case.given)
-    assert registry.effective_value(setting.name, "local", central) == central
 
 
 def test_a_runner_ignores_malformed_values_of_each_type(monkeypatch: pytest.MonkeyPatch) -> None:
