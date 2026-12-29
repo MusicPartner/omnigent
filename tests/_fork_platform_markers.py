@@ -6830,6 +6830,8 @@ _REAL_HARNESS_TESTS = (
     "tests/inner/test_claude_sdk_windows_static_helper_session.py::",
     "tests/inner/test_claude_worker_containment.py::",
     "tests/inner/test_codex_brokered_auth_e2e.py::test_real_codex_",
+    "tests/inner/test_fork_claude_sdk_policy.py::"
+    "test_policies_decide_calls_to_a_persons_own_mcp_server",
     "tests/native/test_fork_codex_server_switches.py::",
     "tests/runner/test_windows_runner_shutdown.py::test_owned_native_codex_",
     "tests/terminals/test_real_claude_windows_capture.py::",
@@ -6862,7 +6864,12 @@ def _installed_harness(command: object, path: str | None) -> str | None:
     parts = [command] if isinstance(command, str | bytes | os.PathLike) else list(command)  # type: ignore[call-overload]
     texts = [os.fsdecode(part) for part in parts]
     # A terminal gets its program as one shell command line, a long or sandboxed one in a script.
-    texts += [Path(text).read_text() for text in " ".join(texts).split() if _is_script(text)]
+    # Its arguments can be undecodable bytes, which os.fsdecode keeps on Linux but not on Windows.
+    texts += [
+        Path(text).read_text(encoding="utf-8", errors="surrogateescape")
+        for text in " ".join(texts).split()
+        if _is_script(text)
+    ]
     lines = [_COMMAND_WORD.findall(text) for text in texts]
     # Elsewhere a bare "codex" can be any text, so there only a path counts.
     starts = lines if "new-session" in texts else lines[:1]

@@ -563,7 +563,9 @@ async def test_no_test_starts_the_installed_harness(
     installed_codex: Path, command: list[str]
 ) -> None:
     script = installed_codex.with_name("launch-x.sh")
-    script.write_text(f"exec '{installed_codex}' --remote ws://127.0.0.1:1\n", encoding="utf-8")
+    # An argument on Linux can hold bytes that are no text.
+    start = f"exec '{installed_codex}' --remote ws://127.0.0.1:1 'caf".encode()
+    script.write_bytes(start + b"\xe9'\n")
     places = {"{codex}": str(installed_codex), "{script}": str(script)}
     for place, found in places.items():
         command = [part.replace(place, found) for part in command]

@@ -3,6 +3,10 @@
 Windows PowerShell 5 and Notepad start a UTF-8 file with a byte order mark. Codex accepts it, but
 the TOML parsers do not. Omnigent gets the person's Codex folder and files at a few places; each
 of them now gives a path whose TOML text comes without the mark. The person's file stays as it is.
+
+TOML is always UTF-8. Several of upstream's readers of the private copy name no encoding, so
+Windows without UTF-8 mode read a letter such as "å" wrong, and the next start saved it so. They
+get the same path.
 """
 
 from __future__ import annotations
@@ -149,6 +153,23 @@ for _target, _attr, _factory, _fingerprint, _layer in (
             _fingerprint,
             "accept the byte order mark in the person's Codex configuration, as Codex does",
             layer=_layer,
+        )
+    )
+_SERVER, _BRIDGE = (f"omnigent.harnesses.codex_native.{name}" for name in ("app_server", "bridge"))
+for _target, _attr, _fingerprint in (
+    (_SERVER, "_materialize_codex_profile_for_start", "bb99214d5c124456"),
+    (_SERVER, "_sync_codex_developer_instructions", "a76ec5b9009f3bb7"),
+    (_BRIDGE, "read_codex_home_config_model", "6086395e7c1933a2"),
+    (_BRIDGE, "read_codex_home_config_effort", "467e8bdbcc59ea67"),
+    (_BRIDGE, "read_codex_config_developer_instructions_state_from_home", "3950deca1acd9f54"),
+):
+    register(
+        Patch(
+            _target,
+            _attr,
+            _takes_a_path,
+            _fingerprint,
+            "read the private Codex configuration as UTF-8, also without Python's UTF-8 mode",
         )
     )
 register(
