@@ -1,7 +1,7 @@
 """E2E: each Copilot card on Settings → Harnesses names one GitHub account and lists the rest.
 
-The terminal, the SDK and the ACP agent share one sign-in. A stubbed host reports one login in
-two places and a second login, so the real UI runs without a Copilot account.
+The terminal and the ACP agent have a card and share one sign-in. A stubbed host reports one login
+in two places and a second login, so the real UI runs without a Copilot account.
 """
 
 from __future__ import annotations
@@ -75,7 +75,8 @@ def _stub_host(page: Page) -> None:
     )
 
 
-@pytest.mark.parametrize("harness", _HARNESSES)
+# Like the Claude and Codex SDKs, the Copilot SDK has no card of its own.
+@pytest.mark.parametrize("harness", ["copilot-native", "acp:copilot-cli"])
 def test_copilot_card_names_one_account_and_lists_both(
     page: Page, live_server: str, harness: str
 ) -> None:

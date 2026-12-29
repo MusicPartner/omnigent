@@ -7633,7 +7633,6 @@ _WITHOUT_COPILOT_CLI_MODULES = frozenset(
     {
         "tests/onboarding/test_acp_auth.py",
         "tests/onboarding/test_acp_auth_fork.py",
-        "tests/onboarding/test_fork_copilot_install_p80.py",
         "tests/onboarding/test_harness_readiness.py",
         "tests/onboarding/test_native_harnesses_windows_unavailable.py",
         "tests/test_harness_readiness.py",
@@ -7645,14 +7644,21 @@ _WITHOUT_COPILOT_CLI_MODULES = frozenset(
 def _host_without_the_copilot_cli(
     request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    if _base_nodeid(request).split("::")[0] in _WITHOUT_COPILOT_CLI_MODULES:
+    module = _base_nodeid(request).split("::")[0]
+    if module in _WITHOUT_COPILOT_CLI_MODULES:
         from omnigent.onboarding import acp_auth, fork_acp_readiness, fork_copilot_install
 
         monkeypatch.setattr(fork_copilot_install, "fork_readiness", lambda states: states)
         if _base_nodeid(request).startswith("tests/onboarding/test_acp_auth.py::"):
             mentions = inspect.unwrap(acp_auth.acp_file_mentions_map)
             monkeypatch.setattr(acp_auth, "acp_file_mentions_map", mentions)
-        monkeypatch.setattr(fork_copilot_install, "copilot_cli_path", lambda path=None: None)
+        # This module says through ``shutil.which`` which programs there are.
+        stubs_which = module == "tests/onboarding/test_harness_readiness.py"
+        monkeypatch.setattr(
+            fork_copilot_install,
+            "copilot_cli_path",
+            lambda path=None: shutil.which("copilot") if stubs_which else None,
+        )
         monkeypatch.setattr(fork_acp_readiness, "acp_program", lambda command: command)
 
 
@@ -7716,6 +7722,12 @@ def _upstream_s_own_missing_cli(
 
         hint = inspect.unwrap(connect.harness_setup_hint)
         monkeypatch.setattr(connect, "harness_setup_hint", hint)
+    # The hint of a missing Claude Code names ``omni setup``, which runs the installer.
+    if _base_nodeid(request).endswith("::test_claude_setup_hint_names_the_native_installer"):
+        from omnigent.onboarding import harness_install
+
+        hint = inspect.unwrap(harness_install.harness_setup_hint)
+        monkeypatch.setattr(harness_install, "harness_setup_hint", hint)
 
 
 # Upstream pins the ``ask`` that Codex does not honour. The fork's answer is covered by
@@ -8411,6 +8423,40 @@ def _find_a_program_at_the_made_up_codex_path(
     monkeypatch.setattr(codex_windows, "prefer_native_codex_exe", lambda path, **_options: path)
 
 
+def _count_a_codex_that_cannot_start(
+    _module: types.ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The fork passes over a path that cannot start, and this stand-in never has to."""
+    monkeypatch.setattr("omnigent._platform.resolve_cli_binary", lambda binary, **_options: binary)
+
+
+def _give_a_launch_the_probe_budget_of_the_list(
+    module: types.ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The fork's launch waits less, so that it answers before the server stops waiting."""
+    from omnigent._fork import harness_state
+
+    budget = module.READINESS_CLI_PROBE_TIMEOUT_S
+    assert budget > harness_state.LAUNCH_PROBE_TIMEOUT_S
+    monkeypatch.setattr(harness_state, "LAUNCH_PROBE_TIMEOUT_S", budget)
+
+
+def _expect_file_mentions_of_the_built_in_copilot(
+    _module: types.ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every host also reports the built-in Copilot agent, with its program or without."""
+    read = httpx.Response.json
+
+    def without_the_built_in_agent(self: httpx.Response, **options: Any) -> Any:
+        body = read(self, **options)
+        for row in body.get("hosts", [body]):
+            if mentions := row.get("workspace_file_mentions"):
+                assert mentions.pop("acp:copilot-cli") is True
+        return body
+
+    monkeypatch.setattr(httpx.Response, "json", without_the_built_in_agent)
+
+
 # Upstream tests that pin what the fork changes on purpose on every platform: a file or one of
 # its tests, with the change it is told about and a text that the change relies on.
 _TOLD_ABOUT_THE_FORK: dict[
@@ -8445,6 +8491,25 @@ _TOLD_ABOUT_THE_FORK: dict[
     "tests/inner/test_codex_harness.py::test_executor_factory_reads_env_vars": (
         _find_a_program_at_the_made_up_codex_path,
         'monkeypatch.setenv("HARNESS_CODEX_PATH", "/usr/local/bin/codex")',
+    ),
+    "tests/inner/test_codex_harness.py::test_child_model_provider_matches_the_executor_route": (
+        _count_a_codex_that_cannot_start,
+        'codex.write_text("#!/bin/sh\\n")',
+    ),
+    "tests/runtime/test_provider_spawn_env.py::"
+    "test_codex_spec_databricks_auth_routes_via_synthesized_provider": (
+        _count_a_codex_that_cannot_start,
+        '"OMNIGENT_CODEX_PATH": "/bin/true"',
+    ),
+    "tests/host/test_connect.py::"
+    "test_handle_launch_bound_preflight_waits_only_the_readiness_probe_budget": (
+        _give_a_launch_the_probe_budget_of_the_list,
+        "assert probe_timeouts == [READINESS_CLI_PROBE_TIMEOUT_S]",
+    ),
+    "tests/e2e/test_acp_workspace_file_mentions_e2e.py::"
+    "test_host_advertises_and_updates_acp_workspace_file_mentions": (
+        _expect_file_mentions_of_the_built_in_copilot,
+        'assert list_row["workspace_file_mentions"] == expected_initial',
     ),
 }
 

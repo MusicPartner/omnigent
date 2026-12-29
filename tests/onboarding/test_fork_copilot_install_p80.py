@@ -39,6 +39,13 @@ def download_cli():
 """
 
 
+def _sdk_state(monkeypatch: pytest.MonkeyPatch) -> object:
+    """What a host whose Copilot SDK looked ready lists for it."""
+    # The list holds the Copilot CLI agent too, which depends on the programs of this machine.
+    monkeypatch.setattr(install, "acp_availability", lambda _harness: HARNESS_BINARY_MISSING)
+    return install.fork_readiness({"copilot": True})["copilot"]
+
+
 @pytest.mark.parametrize("sdk", ["stand-in", "installed"])
 @pytest.mark.parametrize(
     "prepare", [install.install_copilot_sdk_for_host, install.cache_copilot_runtime]
@@ -70,9 +77,9 @@ def test_cached_runtime_without_its_alias_is_missing_until_prepared(
     for name in (wrapper, "runtime.node", ".hostless-runtime-assets-v2"):
         (bundle / name).write_bytes(b"example")
 
-    assert install.fork_readiness({"copilot": True}) == {"copilot": HARNESS_BINARY_MISSING}
+    assert _sdk_state(monkeypatch) == HARNESS_BINARY_MISSING
     prepare()
-    assert install.fork_readiness({"copilot": True}) == {"copilot": True}
+    assert _sdk_state(monkeypatch) is True
     assert (bundle / cache.get_cli_binary_name()).read_bytes() == b"example"
 
 
@@ -118,9 +125,7 @@ def test_explicit_sdk_install(monkeypatch, case):
         "copilot._cli_download",
         SimpleNamespace(get_cached_cli_path=lambda: "example.exe" if cached else None),
     )
-    assert install.fork_readiness({"copilot": True}) == {
-        "copilot": True if cached else HARNESS_BINARY_MISSING
-    }
+    assert _sdk_state(monkeypatch) == (True if cached else HARNESS_BINARY_MISSING)
     from omnigent.host.connect import harness_cli_installed
 
     assert harness_cli_installed("copilot") is cached
