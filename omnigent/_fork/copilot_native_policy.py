@@ -165,13 +165,14 @@ def _with_working_hooks(
 
     # The launch of native Copilot always sets these.
     assert spec.command and isinstance(spec.os_env, OSEnvSpec) and spec.os_env.cwd
-    # Whatever stored the arguments, and whichever mode is chosen, every start comes by here.
-    if any(argument.partition("=")[0] == "--deny-tool" for argument in spec.args):
+    denies_tools = any(argument.partition("=")[0] == "--deny-tool" for argument in spec.args)
+    # Every start comes by here, whatever stored the arguments or the mode.
+    if denies_tools and (modes is None or modes.permission == "manual"):
         raise _refusal(
-            "GitHub Copilot's argument --deny-tool does not hold in this terminal: a yes on "
-            "Omnigent's approval card runs the tool anyway. Remove it from the session's "
-            "arguments and deny the tool in Omnigent's policies instead, then start the session "
-            "again."
+            "GitHub Copilot's argument --deny-tool does not hold with manual approval: a yes on "
+            "Omnigent's card runs the tool anyway. Deny the tool in Omnigent's policies instead. "
+            f"To remove a stored argument, run 'omnigent copilot --resume {session_id} "
+            "--no-color'; it replaces all stored arguments of the session."
         )
     version = _require_http_hooks(spec)
     bridge_dir = bridge.bridge_dir_for_session_id(session_id)
@@ -193,7 +194,7 @@ def _with_working_hooks(
     for path in filter(None, map(hook_switch_file, {workspace, workspace / (folder or "")})):
         raise _refusal(refuse(bridge_dir, path))
     watch_from(bridge_dir, workspace / (folder or ""))
-    hooks.launched(workspace / (folder or ""), modes)
+    hooks.launched(workspace / (folder or ""), modes, denies_tools=denies_tools)
     if modes is not None:
         spec = with_modes(spec, modes, version)
     return dataclasses.replace(
