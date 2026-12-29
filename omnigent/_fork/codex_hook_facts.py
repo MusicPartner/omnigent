@@ -67,12 +67,16 @@ from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from threading import Lock, Thread
 from types import SimpleNamespace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import quote, unquote
 from weakref import WeakValueDictionary
 
 from omnigent._fork import launch_notes
 from omnigent._fork.patches import Patch, register
+
+if TYPE_CHECKING:
+    from email.message import Message
+    from io import BufferedIOBase
 
 _logger = logging.getLogger(__name__)
 
@@ -112,17 +116,27 @@ class _Session:
     # The calls that the hook let run.
     let_run: Any = field(default_factory=_let_run)
 
-    def facts(self) -> dict[str, Any]:
+    def relay(self) -> dict[str, Any] | None:
+        """The address, key and session of the running relay, never from its file."""
         relay = _relays.get(_key(self.folder))
-        known = None
-        if relay is not None and not relay._closed.is_set():
-            info = relay._relay_info
-            if info.get("session_id"):
-                known = (info["url"], info["session_id"])
+        if relay is None or relay._closed.is_set() or not relay._relay_info.get("session_id"):
+            return None
+        return dict(relay._relay_info)
+
+    def facts(self) -> dict[str, Any]:
+        info = self.relay()
+        known = (info["url"], info["session_id"]) if info else None
         return {"session_id": self.session_id, "server_url": self.server_url, "relay": known}
+
+    def judge(self, headers: Message, body: BufferedIOBase) -> tuple[int, bytes]:  # noqa: ARG002
+        """Answer a posted event with a status and a body; Codex posts none."""
+        return 404, b""
 
 
 class _Answer(BaseHTTPRequestHandler):
+    # For a request that announces more than it sends; not for the answer of a judge.
+    timeout = 10
+
     def do_GET(self) -> None:
         secret, _, call = self.path.strip("/").partition("/")
         session = _sessions.get(secret)
@@ -131,8 +145,14 @@ class _Answer(BaseHTTPRequestHandler):
             return
         if call:
             session.let_run.add(unquote(call))
-        body = json.dumps(session.facts()).encode()
-        self.send_response(200)
+        self._send(200, json.dumps(session.facts()).encode())
+
+    def do_POST(self) -> None:
+        session = _sessions.get(self.path.strip("/"))
+        self._send(*(session.judge(self.headers, self.rfile) if session else (404, b"")))
+
+    def _send(self, status: int, body: bytes) -> None:
+        self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -144,17 +164,21 @@ class _Answer(BaseHTTPRequestHandler):
 
 def _address(session: _Session) -> str:
     """Answer for *session* from now on, instead of an earlier Codex of its folder."""
+    folder = _key(session.folder)
+    # The folder's next Codex gets the same address: the trust hash counts the whole command.
+    known = (s for s, earlier in list(_sessions.items()) if _key(earlier.folder) == folder)
+    return _answer_for(session, next(known, None) or secrets.token_urlsafe(32))
+
+
+def _answer_for(session: _Session, secret: str) -> str:
+    """Answer for *session* at the address that ends in *secret*, and return the address."""
     from omnigent.harnesses.claude_native.bridge import _start_bridge_http_server
 
     with _listener_lock:
         if not _listener:
             httpd, url = _start_bridge_http_server(_Answer)
-            Thread(target=httpd.serve_forever, name="codex-hook-facts", daemon=True).start()
+            Thread(target=httpd.serve_forever, name="hook-facts", daemon=True).start()
             _listener.append(url)
-        folder = _key(session.folder)
-        # The folder's next Codex gets the same address: the trust hash counts the whole command.
-        known = (secret for secret, earlier in _sessions.items() if _key(earlier.folder) == folder)
-        secret = next(known, None) or secrets.token_urlsafe(32)
         _sessions.pop(secret, None)
         _sessions[secret] = session
     return f"{_listener[0]}/{secret}"
@@ -439,7 +463,8 @@ def _session_at(url: str) -> tuple[str, _Session | None]:
     """The secret and the session of the app-server at *url*."""
     # The newest: an earlier Codex can have had the same address.
     for secret, session in reversed(list(_sessions.items())):
-        if url == (session.server.listen_url or f"unix://{session.server.socket_path}"):
+        server = session.server  # none for a Claude Code terminal
+        if server and url == (server.listen_url or f"unix://{server.socket_path}"):
             return secret, session
     return "", None
 
