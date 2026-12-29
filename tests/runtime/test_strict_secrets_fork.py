@@ -79,6 +79,18 @@ def test_a_spec_value_referencing_an_empty_variable_is_refused(
         ("api_key", "$WHOLE_KEY", False),
         ("url", "${PRIV2}/mcp", True),
         ("url", "https://user:PRIV1$PRIV2@mcp.example.com/mcp", False),
+        ("url", "https://${PRIV2}", True),
+        ("url", "https://${PRIV2}/mcp", True),
+        ("url", "https://${PRIV2}:PRIV1@mcp.example.com/mcp", False),
+        ("url", "https://user:${PRIV2}@mcp.example.com/mcp", False),
+        ("url", "https://mcp.example.com/${PRIV2}", False),
+        ("url", "https://${UNSET_HOST}/PRIV1$PRIV2", False),
+        ("Authorization", "Bearer ${PRIV2}", True),
+        ("Authorization", "Bearer $PRIV2", False),
+        ("Authorization", "Bearer PRIV1${PRIV2}", False),
+        ("Authorization", "Bearer ${PRIV2}PRIV1", False),
+        ("Authorization", "Bearer ${PRIV2}/PRIV1", False),
+        ("Authorization", "Bearer ${WHOLE_KEY}", False),
     ],
 )
 def test_an_unresolved_spec_value_shows_no_part_of_a_key(
