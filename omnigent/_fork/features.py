@@ -228,6 +228,7 @@ FEATURES: tuple[ForkFeature, ...] = (
             "web/src/lib/nativeCodingAgents.fork.test.ts",
             "web/src/lib/sessionCapabilities.p82.test.ts",
             "web/src/pages/settings/ForkHarnessAccountDetails.test.tsx",
+            "web/src/pages/settings/ForkHarnessFixDialog.tsx",
             "web/src/pages/settings/SettingsHarnessesCopilotPages.test.tsx",
             "web/src/shell/CopilotPermissionPickers.tsx",
             "web/src/shell/useCopilotPermission*",
