@@ -106,16 +106,46 @@ describe("the Copilot family", () => {
     expect(result.current.context.plugins).toEqual([]);
   });
 
-  it("opts into Copilot for the MCP list and asks for no plugin list", async () => {
-    serve({ "/v1/hosts/host_1/mcp-servers": { mcp_servers: [] } });
+  const PLUGIN = {
+    name: "review-kit",
+    marketplace: "example-market",
+    enabled: false,
+    skills: ["review"],
+  };
+  const MCP_ROWS = {
+    mcp_servers: [
+      { name: "docs", harness: "copilot", transport: "http", scope: "user", plugin: "from-rows" },
+    ],
+  };
+
+  it.each([
+    // The host's list replaces what the rows name.
+    [{ plugins: [{ ...PLUGIN, harness: "copilot" }] }, ["review-kit"], false, []],
+    [{ plugins: [] }, [], false, []],
+    // A host from before the list: the rows keep naming the plugins.
+    [501, ["from-rows"], true, []],
+    [502, [], false, ["plugins"]],
+  ] as const)("reads the Copilot plugin list: %j", async (answer, names, unsupported, failed) => {
+    serve({
+      "skills:copilot:~": { skills: [] },
+      "/v1/hosts/host_1/mcp-servers": MCP_ROWS,
+      "/v1/hosts/host_1/plugins": answer,
+    });
     const { result } = renderHook(
-      () => useHarnessInventory(COPILOT_CLI_HOST, { families: ["copilot"] }),
+      () =>
+        useHarnessInventory(COPILOT_CLI_HOST, {
+          families: ["copilot"],
+          includePluginMetadata: true,
+        }),
       { wrapper },
     );
     await waitFor(() => expect(result.current.status).toBe("ready"));
+    expect(result.current.context.plugins.map((plugin) => plugin.name)).toEqual(names);
+    expect(result.current.pluginsUnsupported).toBe(unsupported);
+    expect(result.current.unavailable).toEqual(failed);
     const urls = authenticatedFetchMock.mock.calls.map(([url]) => String(url));
     expect(urls).toContain("/v1/hosts/host_1/mcp-servers?families=copilot");
-    expect(urls.filter((url) => url.includes("/plugins"))).toEqual([]);
+    expect(urls).toContain("/v1/hosts/host_1/plugins?families=copilot");
   });
 
   it("shows the empty state, without errors, on a host that reports no Copilot rows", async () => {

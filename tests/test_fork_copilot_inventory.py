@@ -431,38 +431,245 @@ def test_probe_and_toggle_paths_never_start_the_copilot_cli(
             assert not names
 
 
-def test_a_plugins_request_that_still_names_families_lists_claude_plugins(
+def _write(path: Path, content: object) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = content if isinstance(content, str) else json.dumps(content)
+    path.write_text(text, encoding="utf-8")
+
+
+def _listed(name: str, marketplace: str, **extra: object) -> dict[str, object]:
+    """One row of ``copilot plugin list --json``."""
+    row = {"name": name, "enabled": True, "source": "installed", "marketplace": marketplace}
+    return {**row, "version": "1.0.0", **extra}
+
+
+def _installed_plugins(tmp_path: Path) -> dict[str, dict[str, object]]:
+    """Put plugins on disk as Copilot does, and return the listing row of each."""
+    installed = tmp_path / "home" / "installed-plugins"
+    market = installed / "example-market" / "market-plugin"
+    _write(market / ".claude-plugin" / "plugin.json", {"description": "From a marketplace"})
+    _write(
+        market / "skills" / "review" / "SKILL.md", "---\nname: review\ndescription: d\n---\nb\n"
+    )
+    _write(
+        market / ".mcp.json",
+        {
+            "mcpServers": {
+                "docs": {"url": "https://mcp.example.test/?key=example-query-secret"},
+                "unused": {"command": "tool", "enabled": False},
+            }
+        },
+    )
+    (market / "commands").mkdir()
+    # A direct install sits in a folder that only its manifest identifies.
+    folder = installed / "_direct" / "folder-0001"
+    _write(folder / "plugin.json", {"name": "folder-plugin", "description": "From a folder"})
+    _write(folder / "hooks.json", {})
+    # A local-directory marketplace loads its plugin where it is.
+    live = tmp_path / "market" / "live-plugin"
+    _write(live / ".plugin" / "plugin.json", {"mcpServers": {"inline": {"command": "tool"}}})
+    _write(live / ".github" / "mcp.json", {"mcpServers": {"github": {"command": "tool"}}})
+    # The Agent Plugins format wins over the other manifests and keeps its parts elsewhere.
+    agent = installed / "example-market" / "agent-plugin"
+    schema = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
+    _write(agent / "plugin.json", {"$schema": schema, "description": "x" * 2000})
+    _write(agent / ".plugin" / "plugin.json", {"description": "not read"})
+    _write(agent / "mcp.json", {"mcpServers": {"root": {"command": "tool"}}})
+    _write(agent / ".mcp.json", {"mcpServers": {"not-read": {"command": "tool"}}})
+    (agent / "com.github.copilot" / "commands").mkdir(parents=True)
+    broken = installed / "example-market" / "broken-plugin"
+    _write(broken / "plugin.json", "{not json")
+    _write(broken / ".mcp.json", "[" * 10)
+    return {
+        "market": _listed("market-plugin", "example-market"),
+        "folder": _listed("folder-plugin", "", enabled=False),
+        "live": _listed("live-plugin", "local-market", source="live", rootPath=str(live)),
+        "agent": _listed("agent-plugin", "example-market"),
+        "broken": _listed("broken-plugin", "example-market"),
+        "gone": _listed("gone-plugin", "example-market"),
+        "builtin": _listed("computer-use", "", source="builtin"),
+    }
+
+
+def _shown(
+    name: str,
+    marketplace: str,
+    description: str | None = None,
+    *,
+    enabled: bool = True,
+    skills: tuple[str, ...] = (),
+    mcp: tuple[str, ...] = (),
+    hooks: bool = False,
+    commands: bool = False,
+) -> tuple[object, ...]:
+    return (name, marketplace, description, enabled, [*skills], [*mcp], hooks, commands)
+
+
+_MARKET = _shown(
+    "market-plugin",
+    "example-market",
+    "From a marketplace",
+    skills=("review",),
+    mcp=("docs",),
+    commands=True,
+)
+_FOLDER = _shown("folder-plugin", "", "From a folder", enabled=False, hooks=True)
+
+
+@pytest.mark.parametrize(
+    ("listed", "limit", "expected"),
+    [
+        ([], 128, []),
+        (["market"], 128, [_MARKET]),
+        (["folder"], 128, [_FOLDER]),
+        (["live"], 128, [_shown("live-plugin", "local-market", mcp=("inline", "github"))]),
+        (
+            ["agent"],
+            128,
+            [_shown("agent-plugin", "example-market", "x" * 1000, mcp=("root",), commands=True)],
+        ),
+        (["broken"], 128, [_shown("broken-plugin", "example-market")]),
+        (["gone", "builtin"], 128, []),
+        (["market", "gone", "folder"], 128, [_MARKET, _FOLDER]),
+        (["market", "folder"], 1, [_MARKET]),
+    ],
+    ids=[
+        "none",
+        "marketplace",
+        "folder-and-disabled",
+        "local-marketplace",
+        "agent-plugins-format",
+        "broken-files",
+        "no-folder-and-builtin",
+        "several",
+        "capped",
+    ],
+)
+def test_copilot_plugins_are_read_as_upstream_lists_claude_ones(
+    cli,
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    listed: list[str],
+    limit: int,
+    expected: list[tuple[object, ...]],
 ) -> None:
-    from omnigent.host.frames import HostPluginsFrame, decode_host_frame
+    from omnigent.server.routes.plugins import PluginsResponse
+
+    monkeypatch.setenv("COPILOT_HOME", str(tmp_path / "home"))
+    monkeypatch.setattr("omnigent.host.plugins.MAX_PLUGINS", limit)
+    rows = _installed_plugins(tmp_path)
+    cli({("plugin", "list"): (0, json.dumps([rows[key] for key in listed]))})
+
+    plugins = PluginsResponse.model_validate(
+        {"plugins": inventory.copilot_plugin_rows(EXECUTABLE)}
+    ).plugins
+
+    assert [
+        (
+            plugin.name,
+            plugin.marketplace,
+            plugin.description,
+            plugin.enabled,
+            plugin.skills,
+            plugin.mcp_servers,
+            plugin.has_hooks,
+            plugin.has_commands,
+        )
+        for plugin in plugins
+    ] == expected
+    for plugin in plugins:
+        assert (plugin.harness, plugin.version) == ("copilot", "1.0.0")
+        assert [asset.name for asset in plugin.skill_entries or []] == plugin.skills
+        assert [asset.name for asset in plugin.mcp_entries or []] == plugin.mcp_servers
+    sent = json.dumps([plugin.model_dump() for plugin in plugins])
+    assert "example-query-secret" not in sent
+    assert tmp_path.name not in sent
+
+
+@pytest.mark.parametrize(
+    ("executable", "outcome", "status", "names"),
+    [
+        (EXECUTABLE, (0, json.dumps([_listed("folder-plugin", "")])), 200, ["folder-plugin"]),
+        (None, None, 200, []),
+        (EXECUTABLE, (1, ""), 502, None),
+        (EXECUTABLE, (0, "{}"), 502, None),
+        (EXECUTABLE, HANG, 502, None),
+    ],
+    ids=["listed", "no-cli", "failed", "wrong-shape", "deadline"],
+)
+async def test_the_plugins_route_asks_the_host_for_copilot_plugins(
+    plugins_app,  # noqa: F811
+    cli,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    executable: str | None,
+    outcome: Any,
+    status: int,
+    names: list[str] | None,
+) -> None:
     from tests.host.test_connect import _make_host_process
 
-    # An older server names the families that its page shows.
-    frame = decode_host_frame(
-        json.dumps({"kind": "host.plugins", "request_id": "old", "families": ["copilot"]})
-    )
-    assert isinstance(frame, HostPluginsFrame)
-    monkeypatch.setattr("omnigent.host.plugins.discover_plugins", lambda: [{"name": "claude"}])
-
-    result = _make_host_process()._handle_plugins(frame)
-
-    assert (result.status, result.plugins) == ("ok", [{"name": "claude"}])
-
-
-async def test_the_plugins_route_answers_a_page_that_names_families(
-    plugins_app,  # noqa: F811
-) -> None:
+    monkeypatch.setenv("COPILOT_HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(inventory, "COPILOT_LISTING_TIMEOUT_S", 0.05)
+    monkeypatch.setattr(inventory, "copilot_cli_executable", lambda: executable)
+    _installed_plugins(tmp_path)
+    cli({("plugin", "list"): outcome})
+    host = _make_host_process()
     app, registry, _ = plugins_app
-    conn = plugin_route._register(registry, plugin_route.CAP_PLUGINS)
+    conn = plugin_route._register(
+        registry, plugin_route.CAP_PLUGINS, inventory.CAP_COPILOT_PLUGINS
+    )
+
     async with plugin_route._client(app) as client:
         url = f"{plugin_route._URL}?families=copilot"
         task = asyncio.create_task(client.get(url, headers={"x-test-user": "owner"}))
         frame = await plugin_route.sent_to_host(conn, task)
-        answer = plugin_route.HostPluginsResultFrame(frame.request_id, "ok", plugins=[])
-        conn.pending_plugins[frame.request_id].set_result(answer)
+        conn.pending_plugins[frame.request_id].set_result(host._handle_plugins(frame))
         response = await task
 
-    assert (response.status_code, response.json()) == (200, {"plugins": []})
+    assert response.status_code == status
+    if names is not None:
+        assert [plugin["name"] for plugin in response.json()["plugins"]] == names
+
+
+async def test_an_older_host_is_not_asked_for_copilot_plugins(
+    plugins_app,  # noqa: F811
+) -> None:
+    """It lists Claude's whatever the request names, so the page must hear "update the host"."""
+    app, registry, _ = plugins_app
+    conn = plugin_route._register(registry, plugin_route.CAP_PLUGINS)
+
+    async with plugin_route._client(app) as client:
+        url = f"{plugin_route._URL}?families=copilot"
+        response = await client.get(url, headers={"x-test-user": "owner"})
+
+    assert response.status_code == 501
+    assert "update the host" in response.json()["detail"]
+    assert conn.outbound_queue.empty()
+
+
+@pytest.mark.parametrize("families", [None, ["claude"]])
+def test_a_plugins_request_without_copilot_lists_claude_plugins(
+    monkeypatch: pytest.MonkeyPatch, cli, families: list[str] | None
+) -> None:
+    from omnigent.host.frames import (
+        HOST_CAPABILITIES,
+        HostPluginsFrame,
+        decode_host_frame,
+        encode_host_frame,
+    )
+    from tests.host.test_connect import _make_host_process
+
+    assert inventory.CAP_COPILOT_PLUGINS in HOST_CAPABILITIES
+    fake = cli({})
+    monkeypatch.setattr("omnigent.host.plugins.discover_plugins", lambda: [{"name": "claude"}])
+    frame = decode_host_frame(encode_host_frame(HostPluginsFrame("plugins", families)))
+    assert isinstance(frame, HostPluginsFrame)
+
+    result = _make_host_process()._handle_plugins(frame)
+
+    assert (result.status, result.plugins) == ("ok", [{"name": "claude"}])
+    assert not [key for key, _ in fake.calls if key[0] == "plugin"]
 
 
 @pytest.mark.parametrize(

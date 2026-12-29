@@ -1,13 +1,13 @@
-"""Copilot CLI's user-level MCP servers and skills for the host inventory.
+"""Copilot CLI's user-level MCP servers, skills and plugins for the host inventory.
 
 The Copilot SDK and the Copilot CLI (``acp:copilot-cli``) keep configuration in
 ``$COPILOT_HOME`` (default ``~/.copilot``). The family asks the CLI for it with
-``mcp`` and ``skill`` ``list --json`` and reports it in the shapes the other
-families use. Builtin, project and workspace entries are left out: the CLI
+``mcp``, ``skill`` and ``plugin`` ``list --json`` and reports it in the shapes the
+other families use. Builtin, project and workspace entries are left out: the CLI
 ships them, or they belong to one checkout rather than to the user.
 
-A missing or failing CLI yields an empty family and a plain reason; it never
-fails the whole inventory.
+A missing or failing CLI never fails the whole inventory: the MCP and skill lists
+are empty with a plain reason, and the plugin list is upstream's error state.
 """
 
 # ruff: noqa: ARG001
@@ -23,7 +23,7 @@ import subprocess
 import tempfile
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
 
@@ -46,6 +46,24 @@ _logger = logging.getLogger(__name__)
 _T = TypeVar("_T")
 
 COPILOT_FAMILY = "copilot"
+# A host that lists Copilot's plugins; one without it would answer with Claude's.
+CAP_COPILOT_PLUGINS = "copilot_plugins"
+# The manifest locations Copilot accepts, in its lookup order.
+_PLUGIN_MANIFESTS = (
+    ".plugin/plugin.json",
+    "plugin.json",
+    ".github/plugin/plugin.json",
+    ".claude-plugin/plugin.json",
+)
+# A root ``plugin.json`` of the Agent Plugins format wins over them and keeps parts elsewhere:
+# (MCP files, hook paths, commands folder) by format.
+_AGENT_PLUGINS_SCHEMA = "https://agent-plugins.org/schemas/"
+_PLUGIN_LAYOUT = ((".mcp.json", ".github/mcp.json"), ("hooks", "hooks.json"), "commands")
+_AGENT_PLUGIN_LAYOUT = (
+    ("mcp.json",),
+    ("com.github.copilot/hooks",),
+    "com.github.copilot/commands",
+)
 # Each listing starts the CLI (about 1 s here).
 COPILOT_LISTING_TIMEOUT_S = 10.0
 # Copilot's own sources: shipped with the CLI, or tied to one workspace.
@@ -200,6 +218,120 @@ def copilot_skill_specs(executable: str, skills_filter: str | list[str]) -> list
     return out
 
 
+def _is_agent_plugin(manifest: Mapping[str, object]) -> bool:
+    return str(manifest.get("$schema")).startswith(_AGENT_PLUGINS_SCHEMA)
+
+
+def _plugin_manifest(directory: Path) -> dict[str, Any]:
+    """The manifest Copilot reads for the plugin in *directory*; empty when there is none."""
+    from omnigent.spec.skill_sources import _read_json
+
+    root = _read_json(directory / "plugin.json")
+    if root is not None and _is_agent_plugin(root):
+        return root
+    found = (_read_json(directory / relative) for relative in _PLUGIN_MANIFESTS)
+    return next((manifest for manifest in found if manifest is not None), {})
+
+
+def _plugin_directory(entry: Mapping[str, object], name: str, marketplace: str) -> Path | None:
+    """The folder Copilot loads one listed plugin from, or ``None`` when it is not there.
+
+    A plugin of a local-directory marketplace stays in its source folder, which the
+    listing names. Copilot copies every other one under ``installed-plugins``: by
+    marketplace, or, for one installed from a path or repository, into a folder of
+    ``_direct`` whose name only the manifest inside identifies.
+    """
+    from omnigent.harnesses.copilot_native.bridge import copilot_home
+
+    installed = copilot_home() / "installed-plugins"
+    root = entry.get("rootPath")
+    candidates: Iterable[Path]
+    if isinstance(root, str) and root:
+        candidates = [Path(root)]
+    elif marketplace:
+        candidates = [installed / marketplace / name]
+    else:
+        candidates = (
+            folder
+            for folder in sorted((installed / "_direct").glob("*"))
+            if _plugin_manifest(folder).get("name") == name
+        )
+    return next((folder for folder in candidates if folder.is_dir()), None)
+
+
+def copilot_plugin_rows(executable: str) -> list[dict[str, object]]:
+    """The user's Copilot plugins, with the fields and limits of upstream's plugin list."""
+    from omnigent.host.mcp_inventory import _servers_in, _summary
+    from omnigent.host.plugins import (
+        MAX_PLUGIN_DESCRIPTION,
+        MAX_PLUGIN_ITEMS,
+        MAX_PLUGIN_NAME,
+        MAX_PLUGINS,
+        _plugin_skills,
+        _text,
+    )
+    from omnigent.spec.skill_sources import _plugin_asset_id, _read_json
+
+    data = _run_listing(executable, "plugin", "list")
+    if not isinstance(data, list):
+        raise CopilotListingError("`copilot plugin list` returned unreadable output")
+    rows: list[dict[str, object]] = []
+    for entry in data:
+        if not isinstance(entry, dict) or not _is_user_level(entry):
+            continue
+        name, marketplace = entry.get("name"), entry.get("marketplace")
+        if not isinstance(name, str) or not name:
+            continue
+        marketplace = marketplace if isinstance(marketplace, str) else ""
+        directory = _plugin_directory(entry, name, marketplace)
+        if directory is None:
+            continue
+        key = f"{name}@{marketplace}"
+        manifest = _plugin_manifest(directory)
+        mcp_files, hook_paths, commands = (
+            _AGENT_PLUGIN_LAYOUT if _is_agent_plugin(manifest) else _PLUGIN_LAYOUT
+        )
+        servers = dict(_servers_in(manifest))
+        for relative in mcp_files:
+            servers.update(_servers_in(_read_json(directory / relative)))
+        server_names = [
+            server
+            for server, config in servers.items()
+            if _summary(server, config, COPILOT_FAMILY) is not None
+        ][:MAX_PLUGIN_ITEMS]
+        skills = _plugin_skills(key, directory)
+        rows.append(
+            {
+                "id": _plugin_asset_id(key, "plugin"),
+                "harness": COPILOT_FAMILY,
+                "name": _text(name, MAX_PLUGIN_NAME),
+                "marketplace": _text(marketplace, MAX_PLUGIN_NAME),
+                "version": _text(entry.get("version"), MAX_PLUGIN_NAME),
+                "description": _text(manifest.get("description"), MAX_PLUGIN_DESCRIPTION),
+                "enabled": entry.get("enabled") is True,
+                "skills": [_text(skill.name, MAX_PLUGIN_NAME) for _, skill in skills],
+                "skill_entries": [
+                    {"id": source_id, "name": _text(skill.name, MAX_PLUGIN_NAME)}
+                    for source_id, skill in skills
+                ],
+                "mcp_servers": [_text(server, MAX_PLUGIN_NAME) for server in server_names],
+                "mcp_entries": [
+                    {
+                        "id": _plugin_asset_id(key, "mcp", server),
+                        "name": _text(server, MAX_PLUGIN_NAME),
+                    }
+                    for server in server_names
+                ],
+                "has_hooks": any((directory / path).exists() for path in hook_paths)
+                or bool(manifest.get("hooks")),
+                "has_commands": (directory / commands).is_dir() or bool(manifest.get("commands")),
+            }
+        )
+        if len(rows) >= MAX_PLUGINS:
+            break
+    return rows
+
+
 def _listing_or_empty(what: str, read: Callable[[str], list[_T]]) -> list[_T]:
     """Read one family listing; an absent or failing CLI gives an empty list and a log line."""
     try:
@@ -321,13 +453,17 @@ def _with_copilot_terminal_skills(
     return resolve_harness_skills
 
 
+def _takes_families(module: Any) -> tuple[type, ...]:
+    return (module.HostMcpServersFrame, module.HostPluginsFrame)
+
+
 def _encode_families(original: Callable[[HostFrame], str], module: Any) -> Any:
     """Send the requested families; a request without them reads as upstream's."""
 
     @functools.wraps(original)
     def encode_host_frame(frame: HostFrame) -> str:
         text = original(frame)
-        if not isinstance(frame, module.HostMcpServersFrame) or frame.families is None:
+        if not isinstance(frame, _takes_families(module)) or frame.families is None:
             return text
         return json.dumps({**json.loads(text), "families": list(frame.families)})
 
@@ -338,13 +474,63 @@ def _decode_families(original: Callable[..., HostFrame], module: Any) -> Any:
     @functools.wraps(original)
     def decode(kind: object, msg: Mapping[str, Any]) -> HostFrame:
         frame = original(kind, msg)
-        if isinstance(frame, module.HostMcpServersFrame):
+        if isinstance(frame, _takes_families(module)):
             raw = msg.get("families")
             if isinstance(raw, list) and all(isinstance(item, str) for item in raw):
                 frame.families = list(raw)
         return frame
 
     return decode
+
+
+def _with_copilot_plugins(original: Callable[..., Any], module: Any) -> Any:
+    """Answer a request for Copilot's plugins with those alone; any other one is upstream's."""
+
+    @functools.wraps(original)
+    def _handle_plugins(self: Any, frame: Any) -> Any:
+        if frame.families is None or COPILOT_FAMILY not in frame.families:
+            return original(self, frame)
+        try:
+            executable = copilot_cli_executable()
+            rows = [] if executable is None else copilot_plugin_rows(executable)
+        except Exception as exc:  # noqa: BLE001 — any failure is upstream's error state
+            # A file's content must not reach the log: only our own reasons are plain text.
+            reason = exc if isinstance(exc, CopilotListingError) else type(exc).__name__
+            _logger.warning("Copilot plugins not listed: %s", reason)
+            return module.HostPluginsResultFrame(
+                request_id=frame.request_id, status="failed", error="plugin inventory failed"
+            )
+        return module.HostPluginsResultFrame(
+            request_id=frame.request_id, status="ok", plugins=rows
+        )
+
+    return _handle_plugins
+
+
+def _advertise_plugin_listing(capabilities: list[str], module: object) -> list[str]:
+    if CAP_COPILOT_PLUGINS not in capabilities:
+        capabilities.append(CAP_COPILOT_PLUGINS)
+    return capabilities
+
+
+def _require_plugin_listing(original: Callable[..., Any], module: Any) -> Any:
+    """Refuse a host that cannot list Copilot's plugins as upstream refuses an old one."""
+
+    @functools.wraps(original)
+    async def request_host_plugins(
+        *, host_registry: Any, host_conn: Any, families: list[str] | None = None
+    ) -> Any:
+        if (
+            families
+            and COPILOT_FAMILY in families
+            and CAP_COPILOT_PLUGINS not in host_conn.hello.capabilities
+        ):
+            raise module.HTTPException(
+                status_code=501, detail="update the host to see installed plugins"
+            )
+        return await original(host_registry=host_registry, host_conn=host_conn, families=families)
+
+    return request_host_plugins
 
 
 for _attr, _factory, _fingerprint in (
@@ -357,10 +543,38 @@ for _attr, _factory, _fingerprint in (
             _attr,
             _factory,
             _fingerprint,
-            "ask a host for the Copilot rows of its MCP server list",
+            "ask a host for the Copilot rows of its MCP server and plugin lists",
             layer=1,
         )
     )
+register(
+    Patch(
+        "omnigent.host.frames",
+        "HOST_CAPABILITIES",
+        _advertise_plugin_listing,
+        None,
+        "advertise that this host lists Copilot's plugins",
+        layer=2,
+    )
+)
+register(
+    Patch(
+        "omnigent.host.connect",
+        "HostProcess._handle_plugins",
+        _with_copilot_plugins,
+        "15f3a659e5ebec78",
+        "list the Copilot CLI's plugins when the request names Copilot",
+    )
+)
+register(
+    Patch(
+        "omnigent.server.routes.plugins",
+        "request_host_plugins",
+        _require_plugin_listing,
+        "edeab4148d904a41",
+        "refuse an older host instead of listing Claude's plugins under Copilot",
+    )
+)
 register(
     Patch(
         "omnigent.host.mcp_inventory",
