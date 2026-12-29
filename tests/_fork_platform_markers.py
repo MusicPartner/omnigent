@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import errno
 import functools
 import importlib
 import importlib.abc
+import itertools
 import json
 import os
 import re
@@ -6739,32 +6741,97 @@ def _sleep_until_the_clock_shows_it(
     monkeypatch.setattr(time, "sleep", sleep_by_the_clock)
 
 
-# These create a Codex session without replacing its terminal start. Where Codex and a terminal
-# multiplexer are installed, that starts the real program with the person's login.
-_NO_REAL_CODEX_TESTS = frozenset(
-    f"tests/runner/test_app_sessions_native_events_options.py::test_events_{name}"
-    for name in (
-        "clear_on_codex_native_types_clear_into_the_tui",
-        "compact_on_codex_native_returns_503_on_tmux_failure",
-        "compact_on_codex_native_returns_503_when_no_terminal",
-        "compact_on_codex_native_types_settles_then_submits",
-    )
+# Tests that start the installed Codex, Claude Code or Copilot on purpose. The ones outside the
+# end-to-end folders give Codex a home of their own, without the person's login.
+_REAL_HARNESS_TESTS = (
+    *_E2E_LANES,
+    "tests/codex_parity/",
+    "tests/e2e_live/",
+    "tests/harness_bench/",
+    "tests/integration/",
+    "tests/harnesses/codex_native/test_skill_discovery.py::test_installed_plugin_survives_marketplace_failure",
+    "tests/harnesses/codex_native/test_skill_discovery.py::test_menu_matches_codex_repo_skill_precedence",
+    "tests/inner/sandbox/test_harness_containment.py::"
+    "test_installed_codex_native_commands_remain_inside_outer_sandbox",
+    "tests/native/test_fork_codex_server_switches.py::",
+    "tests/test_mcp_disabled_servers_codex_config.py::test_real_codex_",
 )
+_HARNESS_PROGRAM = re.compile(
+    r"(?:^|[\\/])(?:codex|claude|copilot)(?:\.(?:exe|cmd|bat|ps1|js))?$", re.IGNORECASE
+)
+_COMMAND_WORD = re.compile(r"\"[^\"]*\"|'[^']*'|[^\s\"']+")
+_TEST_PROGRAM_ROOTS = tuple(
+    Path(root).resolve() for root in {tempfile.gettempdir(), os.environ["OMNIGENT_DATA_DIR"]}
+)
+_find_program = shutil.which  # Tests replace shutil.which.
 
 
-@pytest.fixture(autouse=True)
-def _no_real_codex_in_upstream_event_tests(
-    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    if _base_nodeid(request) not in _NO_REAL_CODEX_TESTS:
-        return
+class RealHarnessRefused(FileNotFoundError):
+    """A test tried to start the installed harness; the code under test sees it as missing."""
 
-    async def no_terminal(*_args: object, **_kwargs: object) -> None:
-        return None
 
-    monkeypatch.setattr(
-        "omnigent.runner.native.orchestration._auto_create_codex_terminal", no_terminal
+def _is_script(word: str) -> bool:
+    """Whether *word* is a script that ``omnigent.inner`` wrote to start a terminal's program."""
+    return Path(word).name.startswith(("launch-", "omnigent-sandbox-")) and os.path.isfile(word)
+
+
+def _installed_harness(command: object, path: str | None) -> str | None:
+    """The installed harness that *command* starts, itself or through a terminal or launcher.
+
+    A stand-in that a test wrote to its temporary folder is not one.
+    """
+    parts = [command] if isinstance(command, str | bytes | os.PathLike) else list(command)  # type: ignore[call-overload]
+    texts = [os.fsdecode(part) for part in parts]
+    # A terminal gets its program as one shell command line, a long or sandboxed one in a script.
+    texts += [Path(text).read_text() for text in " ".join(texts).split() if _is_script(text)]
+    lines = [_COMMAND_WORD.findall(text) for text in texts]
+    # Elsewhere a bare "codex" can be any text, so there only a path counts.
+    starts = lines if "new-session" in texts else lines[:1]
+    named = {line[0] for line in starts if line}
+    named |= {
+        word for line in lines for before, word in itertools.pairwise(line) if before == "exec"
+    }
+    for word in (*texts, *(word.strip("\"'") for line in lines for word in line)):
+        if not _HARNESS_PROGRAM.search(word) or not (word in named or os.path.dirname(word)):
+            continue
+        found = _find_program(word, path=path)
+        if found is not None and _is_installed(found):
+            return found
+    return None
+
+
+def _is_installed(found: str) -> bool:
+    """Whether *found* is a harness outside the tests' own folders."""
+    return any(
+        _HARNESS_PROGRAM.search(program.name)
+        and not any(program.is_relative_to(root) for root in _TEST_PROGRAM_ROOTS)
+        for program in (Path(os.path.abspath(found)), Path(found).resolve())
     )
+
+
+def _refuse_installed_harnesses() -> None:
+    """Keep every test from starting a harness with the person's login.
+
+    ``subprocess``, ``asyncio`` and the terminals all start their programs through ``Popen``.
+    A program that a test's own server process starts is not seen.
+    """
+    start = subprocess.Popen.__init__
+
+    @functools.wraps(start)
+    def __init__(self: subprocess.Popen, *args: object, **kwargs: object) -> None:
+        if not os.environ.get("PYTEST_CURRENT_TEST", "").startswith(_REAL_HARNESS_TESTS):
+            env = kwargs.get("env")
+            # Windows looks a bare name up on this process's own PATH, whatever env says.
+            path = env.get("PATH") if isinstance(env, dict) and os.name != "nt" else None
+            program = _installed_harness(args[0] if args else kwargs["args"], path)
+            if program is not None:
+                raise RealHarnessRefused(errno.ENOENT, "a test may not start it", program)
+        start(self, *args, **kwargs)  # type: ignore[arg-type]
+
+    subprocess.Popen.__init__ = __init__  # type: ignore[method-assign]
+
+
+_refuse_installed_harnesses()
 
 
 # These put a fake ``gh``, a shebang script, on PATH. Windows cannot start it by that name
