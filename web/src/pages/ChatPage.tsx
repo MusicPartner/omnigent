@@ -154,6 +154,7 @@ import { useTrueForAtMost } from "@/hooks/useTrueForAtMost";
 import {
   isNativeWrapper as isNativeWrapperLabel,
   nativeCodingAgentForHarness,
+  sessionWrapperLabel,
   WRAPPER_LABEL_KEY,
 } from "@/lib/nativeCodingAgents";
 import {
@@ -1379,7 +1380,7 @@ export function ChatPage() {
       costRoutingEligible={costRoutingEligible}
       subagentRoutingEligible={subagentRoutingEligible}
       subAgentLabel={subAgentLabel}
-      wrapperLabel={capabilitySource.labels[WRAPPER_LABEL_KEY] ?? null}
+      wrapperLabel={sessionWrapperLabel(capabilitySource.labels, capabilitySource.harness)}
     />
   );
 

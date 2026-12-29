@@ -63,6 +63,7 @@ const SubagentsGraphView = lazy(() =>
   import("./SubagentsGraphView").then((m) => ({ default: m.SubagentsGraphView })),
 );
 import {
+  ACP_SUBAGENT_ID_LABEL_KEY,
   nativeCodingAgentForSubagentWrapper,
   nativeCodingAgentForWrapper,
   WRAPPER_LABEL_KEY,
@@ -86,6 +87,11 @@ interface SubagentsPanelProps {
   rootSessionId: string;
 }
 
+interface HarnessAgent {
+  name: string;
+  harness: string | null;
+}
+
 type ViewMode = "list" | "graph";
 
 export function SubagentsPanel({ conversationId, rootSessionId }: SubagentsPanelProps) {
@@ -94,6 +100,9 @@ export function SubagentsPanel({ conversationId, rootSessionId }: SubagentsPanel
   const subAgentParents = useSubAgentParents(rootSessionId);
   // Loaded only with the session overview feature on.
   const costs = useAgentCosts(rootSessionId).data ?? undefined;
+  const { session: root } = useSession(rootSessionId);
+  // Without its name: a sub-agent of Polly on Copilot is Copilot's, not Polly's.
+  const rootAgent = root?.harness ? { name: "", harness: root.harness } : null;
   const [viewMode, setViewMode] = useState<ViewMode>("list");
   const [collapsedRows, setCollapsedRows] = useState<Record<string, boolean>>({});
   const toggleCollapsedRow = (id: string) => {
@@ -158,6 +167,7 @@ export function SubagentsPanel({ conversationId, rootSessionId }: SubagentsPanel
           <SubagentRow
             key={child.id}
             child={child}
+            parentAgent={rootAgent}
             depth={1}
             rootGuideContinues={index < children.length - 1}
             conversationId={conversationId}
@@ -264,11 +274,14 @@ export function iconForAgentType(tool: string | null): AgentRowIcon {
  * reads by the harness it runs on.
  *
  * @param child - One child-session summary from the poll or stream.
+ * @param parentAgent - The identity of the row above, which an ACP or Copilot
+ *   sub-agent runs inside of; its own summary names no harness.
  * @returns The agent identity used by the harness selector, or ``null``.
  */
 function harnessAgentForChild(
   child: ChildSessionInfo,
-): { name: string; harness: string | null } | null {
+  parentAgent: HarnessAgent | null,
+): HarnessAgent | null {
   const wrapper = child.labels?.[WRAPPER_LABEL_KEY];
   const nativeAgent =
     nativeCodingAgentForWrapper(wrapper) ?? nativeCodingAgentForSubagentWrapper(wrapper);
@@ -279,7 +292,7 @@ function harnessAgentForChild(
   if (child.tool === PI_AGENT_NAME) {
     return { name: "pi-native-ui", harness: "pi-native" };
   }
-  return null;
+  return child.labels?.[ACP_SUBAGENT_ID_LABEL_KEY] ? parentAgent : null;
 }
 
 const STATUS_AVATAR_CLASS: Record<AgentActivity, string> = {
@@ -480,6 +493,7 @@ function rowPaddingLeft(depth: number): number {
 
 function SubagentRow({
   child,
+  parentAgent,
   depth,
   rootGuideContinues,
   conversationId,
@@ -489,6 +503,7 @@ function SubagentRow({
   costs,
 }: {
   child: ChildSessionInfo;
+  parentAgent: HarnessAgent | null;
   /** Levels below the root, 1 = direct child of "main". */
   depth: number;
   /** Whether the root guide must continue to a later first-level sibling. */
@@ -504,7 +519,7 @@ function SubagentRow({
   const collapsed = collapsedRows[child.id] ?? false;
   const status = childStatus(child);
   const search = sessionNavigationSearch(useLocation().search);
-  const harnessAgent = harnessAgentForChild(child);
+  const harnessAgent = harnessAgentForChild(child, parentAgent);
   const RoleIcon = iconForAgentType(child.tool);
   const primary = childPrimaryLabel(child);
   const isActive = conversationId === child.id;
@@ -658,6 +673,7 @@ function SubagentRow({
           <SubagentRow
             key={grandchild.id}
             child={grandchild}
+            parentAgent={harnessAgent}
             depth={depth + 1}
             rootGuideContinues={rootGuideContinues}
             conversationId={conversationId}

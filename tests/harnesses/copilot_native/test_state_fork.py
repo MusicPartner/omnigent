@@ -597,6 +597,26 @@ def test_a_turn_ends_with_its_last_answer(mirror: _Mirror, shape: str) -> None:
     ]
 
 
+def test_thinking_comes_before_its_answer_and_the_cost_at_the_end(
+    mirror: _Mirror, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(f"{__name__}._summary", lambda event: event["data"])
+    _, answer = _says("done")
+    thinks = ("assistant.message", {**answer, "reasoningText": "Let me see"})
+    cost = ("session.usage_checkpoint", {"totalNanoAiu": 1_900_000_000})
+    recording = _turn("go", thinks, _TURN_END, ("session.usage_checkpoint", {}), cost)
+
+    _, running, thought, said, idle, spent = mirror.launch(recording)
+
+    assert (running["status"], idle["status"]) == ("running", "idle")
+    assert thought["item_type"] == "reasoning"
+    assert thought["item_data"]["content"] == [{"type": "reasoning_text", "text": "Let me see"}]
+    assert said["item_type"] == "message"
+    assert spent == {"cumulative_cost_usd": pytest.approx(0.019)}
+    mirror.restart_runner()
+    assert mirror.launch(recording) == []
+
+
 @pytest.mark.parametrize(
     ("wrote", "summary", "added"),
     [

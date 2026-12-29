@@ -940,6 +940,7 @@ class CopilotExecutor(Executor):
         usage_acc: dict[str, int] = {}
         children = self._sdk.child_events()
         usage_model: str | None = None
+        context_tokens: float = 0
         turn_error: str | None = None
         # A tool call between two assistant text blocks means they are distinct
         # narration segments (pre- vs post-tool); insert a paragraph break so
@@ -949,6 +950,7 @@ class CopilotExecutor(Executor):
 
         async def _drain(event: Any) -> AsyncIterator[ExecutorEvent]:  # type: ignore[explicit-any]
             nonlocal response_text, tool_calls, separate_next_text, usage_model, turn_error
+            nonlocal context_tokens
             etype = str(getattr(event, "type", ""))
             data = _event_data(event)
             if children.owns(event, etype):
@@ -1004,6 +1006,8 @@ class CopilotExecutor(Executor):
             elif etype.endswith("ASSISTANT_USAGE"):
                 usage_model = data.get("model") or usage_model
                 _accumulate_usage(usage_acc, data)
+                # The latest call's prompt and answer are what fills the window now.
+                context_tokens = (data.get("inputTokens") or 0) + (data.get("outputTokens") or 0)
             elif etype.endswith(("SESSION_ERROR", "MODEL_CALL_FAILURE")):
                 turn_error = str(
                     data.get("message") or data.get("errorMessage") or "copilot session error"
@@ -1101,6 +1105,8 @@ class CopilotExecutor(Executor):
 
         usage = _finalize_usage(usage_acc)
         if usage is not None:
+            usage["context_tokens"] = int(context_tokens)
+            usage["model"] = usage_model or model
             _notify_usage_from_dict(model=usage_model or model or "copilot", usage=usage)
         yield TurnComplete(response=final, usage=usage)
 

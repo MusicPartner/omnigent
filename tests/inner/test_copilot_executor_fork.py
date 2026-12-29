@@ -352,6 +352,28 @@ async def _run_aborted_turn(
     return [r for r in caplog.records if "copilot-sdk turn" in r.getMessage()]
 
 
+async def test_the_context_ring_gets_the_last_call_and_not_the_sum(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = [(1000, 50), (1200, 30)]
+    script = [
+        _ev("ASSISTANT_USAGE", model="m1", inputTokens=sent, outputTokens=got)
+        for sent, got in calls
+    ]
+    _install_fake_copilot(monkeypatch, [script])
+    ex = CopilotExecutor(github_token="fixture-token")
+    events = [event async for event in ex.run_turn([_user("hi", "conv1")], [], "")]
+    [done] = [event for event in events if isinstance(event, TurnComplete)]
+    assert done.usage == {
+        "input_tokens": 2200,
+        "output_tokens": 80,
+        "total_tokens": 2280,
+        "context_tokens": 1230,
+        "model": "m1",
+    }
+    await ex.close()
+
+
 @pytest.mark.parametrize("before_abort", ["interrupt", "refuse"])
 async def test_user_abort_is_logged_at_info_without_traceback(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, before_abort: str

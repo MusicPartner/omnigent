@@ -8457,6 +8457,22 @@ def _expect_file_mentions_of_the_built_in_copilot(
     monkeypatch.setattr(httpx.Response, "json", without_the_built_in_agent)
 
 
+def _leave_out_what_fills_copilots_context_ring(
+    module: types.ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A Copilot turn's usage also names the model and the tokens in its context."""
+    run = module.CopilotExecutor.run_turn
+
+    async def run_turn(self: Any, *args: Any, **kwargs: Any) -> Any:
+        async for event in run(self, *args, **kwargs):
+            if isinstance(event, module.TurnComplete) and event.usage:
+                assert event.usage.pop("context_tokens") > 0
+                assert event.usage.pop("model") == "claude-haiku-4.5"
+            yield event
+
+    monkeypatch.setattr(module.CopilotExecutor, "run_turn", run_turn)
+
+
 # Upstream tests that pin what the fork changes on purpose on every platform: a file or one of
 # its tests, with the change it is told about and a text that the change relies on.
 _TOLD_ABOUT_THE_FORK: dict[
@@ -8510,6 +8526,15 @@ _TOLD_ABOUT_THE_FORK: dict[
     "test_host_advertises_and_updates_acp_workspace_file_mentions": (
         _expect_file_mentions_of_the_built_in_copilot,
         'assert list_row["workspace_file_mentions"] == expected_initial',
+    ),
+    "tests/inner/test_copilot_executor.py::test_run_turn_streams_text_reasoning_and_usage": (
+        _leave_out_what_fills_copilots_context_ring,
+        "assert completes[0].usage == {",
+    ),
+    "tests/inner/test_copilot_executor.py::"
+    "test_run_turn_usage_accumulates_cache_read_write_through_events": (
+        _leave_out_what_fills_copilots_context_ring,
+        "assert completes and completes[0].usage == {",
     ),
 }
 
