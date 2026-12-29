@@ -11,7 +11,6 @@ from omnigent._fork.patches import Patch, passthrough, register, replaces_upstre
 
 _PLATFORM = "omnigent._platform"
 _CODEX_EXECUTOR = "omnigent.inner.codex_executor"
-_PI_AUTH = "omnigent.harnesses.pi_native.auth_command"
 _WORKSPACE_RUNNER = "omnigent.host.workspace_git.runner"
 
 
@@ -134,12 +133,6 @@ def _provider_overrides(original: Any, module: Any) -> Any:
     return windows_codex_auth.wrap_provider_codex_config_overrides(original)
 
 
-def _pi_auth_command(original: Any, module: Any) -> Any:
-    from omnigent.harnesses.pi_native import windows_auth_command
-
-    return windows_auth_command.wrap_auth_command(original)
-
-
 def _codex_bridge_state_lock(original: Any, module: Any) -> Any:
     from omnigent.harnesses.codex_native import windows_bridge_lock
 
@@ -219,13 +212,6 @@ for _module, _attr, _factory, _fingerprint, _why in (
         _provider_overrides,
         "cfdc6973968340d5",
         "run the provider auth command without sh -c",
-    ),
-    (
-        _PI_AUTH,
-        "wrap_auth_command",
-        _pi_auth_command,
-        "92f7d363d07501e2",
-        "quote the Pi auth helper line for cmd",
     ),
     (
         "omnigent.host.git_worktree",

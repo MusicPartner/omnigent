@@ -3894,12 +3894,6 @@ if sys.platform == "win32":
             "xfail",
             "times out on a slow Windows shell shutdown about once in ten runs",
         ),
-        MarkerEntry(
-            "tests/inner/test_pi_executor_windows.py::"
-            "test_gateway_bridge_authenticates_and_cancels_helper_on_shutdown",
-            "xfail",
-            "helper cancellation races a slow Windows process shutdown in some runs",
-        ),
     )
 
 
@@ -4102,16 +4096,12 @@ MARKER_ENTRIES = (
 )
 
 
-# test_pi_executor.py: the Windows variants live in test_pi_executor_windows.py
 _PI_UPSTREAM = "tests/inner/test_pi_executor.py::"
-_PI_WINDOWS_VARIANT = (
-    "runs a POSIX shell helper or symlink; the Windows variant lives in "
-    "tests/inner/test_pi_executor_windows.py"
-)
+_PI_POSIX_HELPER = "runs a POSIX shell helper or symlink; Windows does not start Pi"
 MARKER_ENTRIES = (
     *MARKER_ENTRIES,
     *(
-        MarkerEntry(f"{_PI_UPSTREAM}{name}", "posix_only", _PI_WINDOWS_VARIANT)
+        MarkerEntry(f"{_PI_UPSTREAM}{name}", "posix_only", _PI_POSIX_HELPER)
         for name in (
             "test_gateway_bridge_authenticates_and_cancels_helper_on_shutdown",
             "test_gateway_close_reaps_a_refresh_no_request_awaits",
@@ -7946,5 +7936,141 @@ MARKER_ENTRIES = (
         "test_consume_ignores_a_handoff_left_by_an_earlier_cli",
         "test_any_daemon_launch_removes_expired_handoffs_of_other_sessions",
         "test_consume_ignores_a_malformed_handoff",
+    ),
+)
+
+
+# Windows refuses Pi, Qwen Code and the OpenCode terminal (native/windows_harness_gate.py);
+# tests/onboarding/test_native_harness_gate_windows.py checks the refusal.
+_REFUSED_HARNESS = "expects a harness that Windows refuses to be found, ready or launched"
+_REFUSED_HARNESS_CODE = "runs POSIX code of a harness that Windows refuses"
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    *_posix_only(
+        "tests/test_harness_readiness.py::",
+        _REFUSED_HARNESS,
+        "test_pi_harnesses_gate_on_pi_cli",
+        "test_configured_harness_map_exposes_pi_native",
+        "test_configured_harness_map_pi_installed_no_provider_needs_auth",
+        "test_configured_harness_map_pi_installed_with_provider_ready",
+    ),
+    *_posix_only(
+        "tests/onboarding/test_harness_readiness.py::",
+        _REFUSED_HARNESS,
+        "test_cli_harness_configured_only_when_binary_installed[pi]",
+        "test_opencode_ready_without_provider_credentials",
+        "test_opencode_ready_via_bedrock_profile_without_stored_login",
+        "test_opencode_ready_via_aws_credential_env_without_stored_login",
+        "test_auth_aware_native_harness_launch_gate_stays_binary_only",
+    ),
+    *_posix_only(
+        "tests/test_native_wrappers_shared.py::",
+        _REFUSED_HARNESS,
+        "test_run_native_requires_a_server[pi]",
+        "test_run_native_checks_tmux_before_anything_else[pi]",
+        "test_run_native_generates_spec_and_delegates[pi]",
+        "test_run_native_accepts_the_deprecated_args_alias[pi]",
+    ),
+    *_posix_only(
+        "tests/",
+        _REFUSED_HARNESS_CODE,
+        "harnesses/pi_native/test_pi_native_credentials.py::"
+        "test_run_auth_command_undecodable_output_is_a_failed_mint",
+        "harnesses/pi_native/test_pi_native_credentials.py::"
+        "test_inline_databricks_gateway_failed_token_mint_keeps_the_provider",
+        "inner/test_pi_claude_plugins.py::"
+        "test_unusable_metadata_is_skipped_without_blocking[package-symlink]",
+        "inner/test_pi_executor.py::test_models_json_attributes_only_unity_gateway_providers",
+        "inner/test_pi_mcp.py::test_missing_pi_config_gets_host_servers_from_every_harness",
+        "inner/test_pi_prompt_context.py::test_real_pi_adds_workspace_context_after_inline_prompt",
+        "spec/test_pi_skill_sources.py::"
+        "test_real_pi_resource_probe_discovers_sources_precedence_exclusions_and_packages",
+        "spec/test_pi_skill_sources.py::"
+        "test_real_pi_resource_probe_reports_invalid_settings_and_unreadable_skills_as_warnings",
+        "spec/test_pi_skill_sources.py::"
+        "test_real_pi_resource_probe_honors_relative_pi_coding_agent_dir",
+        "test_pi_native_model_scope.py::test_installed_resolver_contract",
+        "runner/test_opencode_launch_config.py::"
+        "test_cold_boot_agents_md_ends_with_the_session_instructions",
+        "test_opencode_native_provider.py",
+        "test_opencode_native_policy_headers_file.py::PolicyRelayOnlyTest::"
+        "test_switch_removes_a_headers_file_from_an_earlier_launch",
+        "test_opencode_native_policy_headers_file.py::PolicyHeadersFileTest::"
+        "test_no_headers_removes_an_earlier_file",
+        "test_opencode_native_policy_headers_file.py::PolicyHeadersFileTest::"
+        "test_rewrite_replaces_the_previous_headers",
+    ),
+)
+
+
+# Upstream files and tests that use a refused harness as an example of any harness.
+_APP_NATIVE = "tests/runner/test_app_sessions_native_"
+_REFUSED_HARNESS_AS_EXAMPLE = frozenset(
+    {
+        "tests/runner/test_agent_start_gate_deny_capable_policy.py",
+        "tests/host/test_connect.py::test_handle_launch_refuses_unconfigured_harness",
+        *(
+            f"tests/onboarding/test_harness_install.py::{name}"
+            for name in (
+                "test_missing_harness_cli_lets_a_slow_kimi_through_sub_agent_dispatch",
+                "test_antigravity_native_aliases_require_agy_cli",
+                "test_setup_hint_defaults_to_omnigent_setup",
+                "test_missing_harness_cli_present_returns_none",
+                "test_missing_harness_cli_absent_returns_spec",
+            )
+        ),
+        f"{_APP_NATIVE}terminals_autocreate.py::"
+        "test_first_launch_and_relaunch_read_the_latest_session_instructions",
+        f"{_APP_NATIVE}terminals_autocreate.py::"
+        "test_native_launch_arms_resolve_agent_spec_for_terminal",
+        f"{_APP_NATIVE}terminals_runtime.py::test_create_session_threads_workspace_to_pi_cwd",
+        f"{_APP_NATIVE}terminals_runtime.py::"
+        "test_create_session_threads_runner_workspace_to_pi_cwd_when_session_workspace_missing",
+        *(
+            f"{_APP_NATIVE}workflow_init.py::{name}"
+            for name in (
+                "test_launch_adapters_forward_expected_kwarg_subset",
+                "test_launch_native_terminal_creates_when_absent",
+                "test_launch_native_terminal_force_recreate_tears_down_existing",
+                "test_launch_native_terminal_publishes_start_error_on_failure",
+                "test_launch_native_terminal_publishes_model_outside_allowlist_without_stack",
+                "test_launch_native_terminal_resolves_spec_lazily_only_on_create",
+                "test_launch_native_terminal_build_context_enriches_only_on_create",
+                "test_launch_native_terminal_reraise_propagates_without_error_event",
+                "test_create_session_spawns_the_snapshot_harness_override",
+                "test_message_turn_resolves_the_recorded_harness_override",
+            )
+        ),
+    }
+)
+
+
+@pytest.fixture(autouse=True)
+def _start_the_example_harness_on_windows(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    test = _base_nodeid(request)
+    if sys.platform == "win32" and _REFUSED_HARNESS_AS_EXAMPLE & {test, test.split("::")[0]}:
+        from omnigent.native import windows_harness_gate
+
+        monkeypatch.setattr(windows_harness_gate, "IS_WINDOWS", False)
+
+
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    *_posix_only(
+        "tests/spaces/test_space_preview.py::",
+        "starts the preview with `python -I`, which ignores the UTF-8 mode that an agent's "
+        "shell inherits from the Windows host",
+        "test_a_setup_error_is_one_clear_message_with_exit_2",
+        "test_a_malformed_failure_rule_is_refused_before_any_browser_work",
+        "test_an_empty_render_matrix_is_refused_before_any_browser_work",
+    ),
+    *_posix_only(
+        "tests/harnesses/claude_native/test_claude_native_diagnostics_integration.py::",
+        "Claude's debug log is not captured on Windows",
+        "test_shared_and_cli_launch_arguments_opt_in_to_owned_debug_file[shared-true]",
+        "test_shared_and_cli_launch_arguments_opt_in_to_owned_debug_file[cli-true]",
+        "test_cli_launch_failure_drains_diagnostics_and_preserves_original_error",
     ),
 )

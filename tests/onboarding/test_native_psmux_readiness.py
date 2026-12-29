@@ -43,7 +43,7 @@ def test_psmux_present_native_harness_uses_normal_probes(harness, monkeypatch):
 
     canonical = readiness._canonical_harness(harness)
     # Load-buffer bridges stay unavailable on Windows until a live check passes.
-    expected = gate.native_harness_unavailable_reason(canonical, windows=True) is None
+    expected = gate.harness_unavailable_reason(canonical, windows=True) is None
     assert readiness.harness_is_configured(harness) is expected
     assert readiness._harness_availability(canonical) is expected
 
@@ -56,10 +56,13 @@ def test_psmux_presence_does_not_bypass_auth_or_binary_failures(reason, monkeypa
 
 
 @pytest.mark.parametrize(
-    "windows,present,native_ready",
-    [(True, True, True), (True, False, False), (False, True, True)],
+    "windows,present,native_ready,probe_count",
+    # On Windows each of the two terminal spellings has an entry of its own.
+    [(True, True, True, 3), (True, False, False, 1), (False, True, True, 1)],
 )
-def test_codex_spellings_probe_the_program_once(windows, present, native_ready, monkeypatch):
+def test_codex_spellings_share_their_probes(
+    windows, present, native_ready, probe_count, monkeypatch
+):
     import omnigent.harnesses.codex_native.main as codex
 
     probes = []
@@ -76,7 +79,7 @@ def test_codex_spellings_probe_the_program_once(windows, present, native_ready, 
 
     result = readiness.configured_harness_map()
 
-    assert len(probes) == 1
+    assert len(probes) == probe_count
     assert result["codex"] is True
     assert result["codex-native"] is result["native-codex"] is native_ready
 

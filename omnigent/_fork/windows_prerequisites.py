@@ -46,8 +46,8 @@ def _tmux_dependency_problem(original: Any, module: Any) -> Any:
         if not psmux.needs_attention:
             return None
         return (
-            f"psmux is {psmux.state} — native Claude/Codex need psmux {psmux.minimum} "
-            f"or newer ({psmux.hint})."
+            "The terminals of Claude Code, Codex and GitHub Copilot need psmux "
+            f"{psmux.minimum} or newer; it is {psmux.state} ({psmux.hint})."
         )
 
     return _tmux_dependency_problem

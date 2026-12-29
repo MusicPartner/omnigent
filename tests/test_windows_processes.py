@@ -17,11 +17,7 @@ import pytest
 from omnigent import _platform, windows_path_fixes
 from omnigent import windows_interactive_shells as windows_shells
 from omnigent.harnesses.codex_native import windows_bridge_lock
-from omnigent.harnesses.pi_native import auth_command as pi_auth_command
-from omnigent.harnesses.pi_native import credentials as pi_credentials
-from omnigent.harnesses.pi_native import windows_auth_command
 from omnigent.inner import codex_executor, pi_windows_auth, windows_codex_auth
-from omnigent.inner.qwen_executor import QwenExecutor
 from omnigent.models import model_catalog
 from omnigent.windows_exec import NO_CWD_SEARCH
 
@@ -151,19 +147,6 @@ def _mint_for_model_listing(command: str) -> str:
     return model_catalog._resolve_bearer_token(provider)
 
 
-def _mint_for_pi_catalog(command: str) -> str:
-    return pi_credentials._run_auth_command(command) or ""
-
-
-def _mint_for_qwen(command: str) -> str:
-    executor = QwenExecutor(
-        qwen_path="qwen",
-        gateway_base_url="https://api.example.test/v1",
-        gateway_auth_command=command,
-    )
-    return asyncio.run(executor._resolve_gateway_env())["OPENAI_API_KEY"]
-
-
 @windows_only
 @pytest.mark.parametrize(
     "mint",
@@ -172,8 +155,6 @@ def _mint_for_qwen(command: str) -> str:
         _mint_as_codex,
         _mint_for_bedrock,
         _mint_for_model_listing,
-        _mint_for_pi_catalog,
-        _mint_for_qwen,
     ],
 )
 def test_an_auth_command_ignores_a_program_in_the_workspace(
@@ -267,25 +248,6 @@ def test_bridge_state_lock_serializes_on_windows(windows: None, tmp_path: Path) 
     holder.join(5)
     contender.join(5)
     assert acquired_second.is_set()
-
-
-@windows_only
-def test_pi_auth_command_line_runs_under_cmd(tmp_path: Path) -> None:
-    helper = tmp_path / "dir with space" / "print_args.py"
-    helper.parent.mkdir()
-    helper.write_text("import sys; sys.stdout.write('|'.join(sys.argv[1:]))", encoding="utf-8")
-    config = tmp_path / "auth config.json"
-
-    def upstream() -> str:
-        return "!" + shlex.join([sys.executable, str(helper), str(config)])
-
-    line = windows_auth_command.wrap_auth_command(upstream)()
-    assert "'" not in line
-    assert _run_in_cmd(line[1:]) == str(config)
-
-
-def test_pi_patch_is_registered() -> None:
-    assert hasattr(pi_auth_command.wrap_auth_command, "__fork_original__")
 
 
 def test_unhashable_shell_entries_are_ignored(windows: None) -> None:

@@ -10,14 +10,10 @@ import tempfile
 from collections.abc import Callable
 
 _ENV_MARKER = "# omnigent-launcher-env-v1:"
-# Only ``cmd`` starts anything; the other known values are refused with the reason.
-_SELECTORS = frozenset({"", "auto", "native", "native-dev", "cmd"})
 _CMD_REFUSED = (
-    "Windows launcher: the native exec launcher is unavailable and the .cmd launcher "
-    "forwards arguments through cmd.exe, which would interpret metacharacters. Set "
-    "OMNIGENT_WINDOWS_EXEC_LAUNCHER=cmd only if every forwarded argument is trusted"
+    "This sandboxed program was not started: Windows would pass its arguments through "
+    "cmd.exe. Set OMNIGENT_WINDOWS_EXEC_LAUNCHER=cmd only if you trust every argument."
 )
-_NO_SIGNED_LAUNCHER = " (Windows launcher: native asset release signing/review gate is unresolved)"
 
 
 def wrap_exec_launcher(create: Callable[..., str]) -> Callable[..., str]:
@@ -44,13 +40,11 @@ def wrap_exec_launcher(create: Callable[..., str]) -> Callable[..., str]:
         # An environment snapshot is read back from the launcher file itself.
         if snapshot and not snapshot.startswith(_ENV_MARKER):
             return path
-        selector = os.environ.get("OMNIGENT_WINDOWS_EXEC_LAUNCHER", "")
-        if selector not in _SELECTORS:
-            raise OSError(f"Windows launcher: unknown OMNIGENT_WINDOWS_EXEC_LAUNCHER {selector!r}")
-        if selector != "cmd":
+        if os.environ.get("OMNIGENT_WINDOWS_EXEC_LAUNCHER") != "cmd":
+            # The file can hold the program's environment, with its keys.
             with contextlib.suppress(OSError):
                 os.unlink(path)
-            raise OSError(_CMD_REFUSED if snapshot else _CMD_REFUSED + _NO_SIGNED_LAUNCHER)
+            raise OSError(_CMD_REFUSED)
         fd, cmd_path = tempfile.mkstemp(prefix="omnigent-sandbox-", suffix=".cmd")
         if snapshot:
             inline = inline.replace(repr(path), repr(cmd_path))

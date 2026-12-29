@@ -125,6 +125,7 @@ def test_the_fork_registers_its_contributors_in_today_s_nesting_order() -> None:
     process, native = LaunchStage.AGENT_PROCESS, LaunchStage.NATIVE_LAUNCH
     session = LaunchStage.NATIVE_SESSION
     assert [(item.id, item.order, item.stages) for item in launch_contributors()] == [
+        ("windows-refused-harness", 0, {start}),
         ("copilot-native", 50, {session}),
         ("copilot-native-instructions", 60, {session}),
         ("copilot-native-attachments", 61, {session}),

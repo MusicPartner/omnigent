@@ -122,8 +122,6 @@ _LEAF_LIMITS = {
     "harnesses/claude_native/status.py": 1,
     "harnesses/codex_native/app_server.py": 2,
     "harnesses/codex_native/main.py": 1,
-    "harnesses/hermes_native/bridge.py": 1,
-    "harnesses/opencode_native/main.py": 1,
     "host/connect.py": 1,
     "host/local_server.py": 1,
     "inner/_proc.py": 1,
@@ -131,12 +129,9 @@ _LEAF_LIMITS = {
     "inner/codex_executor.py": 1,
     "inner/codex_native_executor.py": 1,
     "inner/copilot_executor.py": 3,
-    "inner/goose_executor.py": 1,
     "inner/openai_agents_sdk_executor.py": 1,
-    "inner/pi_claude_plugins.py": 1,
-    # One of these is upstream's own import of its windows_jobobject_sandbox.
-    "inner/pi_executor.py": 3,
-    "inner/pi_mcp.py": 1,
+    # Upstream's own import of its windows_jobobject_sandbox.
+    "inner/pi_executor.py": 1,
     "inner/sandbox.py": 1,
     "inner/terminal.py": 1,
     "native/native_bridge_common.py": 1,
@@ -161,10 +156,8 @@ _LEAF_LIMITS = {
     "spec/parser.py": 1,
     "spec/skill_sources.py": 1,
     "spec/validator.py": 1,
-    "stores/artifact_store/local.py": 1,
     "stores/credential_store/secret_cipher.py": 1,
     "terminals/program_status.py": 2,
-    "terminals/ws_common.py": 1,
 }
 
 

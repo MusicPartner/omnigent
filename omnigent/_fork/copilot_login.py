@@ -38,7 +38,7 @@ register(
         "omnigent.onboarding.harness_readiness",
         "_harness_availability",
         _copilot_cli_login_readiness,
-        "e839936ce133c95c",
+        "68278c96b6b52b3a",
         "count a `copilot login` session as a Copilot credential when no token resolves",
     )
 )
