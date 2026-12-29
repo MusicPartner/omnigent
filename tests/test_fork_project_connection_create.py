@@ -405,6 +405,14 @@ _OUTSIDE = {"project_id": None}
         # Neither starts a run, so a person's own automation elsewhere stays where it is.
         pytest.param(_FILED, _OUTSIDE, {"state": "paused"}, None, id="pauses-outside"),
         pytest.param(_FILED, _OUTSIDE, {"name": "x"}, None, id="renames-outside"),
+        pytest.param(_FILED, _OUTSIDE, {"reasoning_effort": "low"}, None, id="effort-outside"),
+        pytest.param(
+            _FILED,
+            _OUTSIDE,
+            {"reasoning_effort": "low", "state": "active"},
+            _REQUIRES,
+            id="resumes-outside-with-an-effort",
+        ),
         pytest.param(
             _FILED,
             _OUTSIDE,
@@ -424,7 +432,7 @@ _OUTSIDE = {"project_id": None}
         pytest.param(
             {**_FILED, f"/v1/scheduled-tasks/{_TASK_ID}": 500},
             {},
-            {"name": "x"},
+            {"state": "active"},
             "could not check",
             id="unread-task",
         ),
