@@ -6544,6 +6544,17 @@ MARKER_ENTRIES = (
     ),
 )
 
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    MarkerEntry(
+        "tests/server/integration/test_session_orchestration.py::"
+        "test_a_persons_own_session_can_start_in_a_mode_that_skips_approval",
+        "skip",
+        "the fork refuses a session that skips permission checks "
+        "(covered by tests/server/test_fork_unattended.py)",
+    ),
+)
+
 # These upstream tests count database reads or list the labels a fork drops. A session's
 # project connection adds its own, which the project connection tests cover, so the rest of
 # each test runs as if no session could have a connection.
