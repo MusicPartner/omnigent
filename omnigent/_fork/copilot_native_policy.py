@@ -165,6 +165,14 @@ def _with_working_hooks(
 
     # The launch of native Copilot always sets these.
     assert spec.command and isinstance(spec.os_env, OSEnvSpec) and spec.os_env.cwd
+    # Whatever stored the arguments, and whichever mode is chosen, every start comes by here.
+    if any(argument.partition("=")[0] == "--deny-tool" for argument in spec.args):
+        raise _refusal(
+            "GitHub Copilot's argument --deny-tool does not hold in this terminal: a yes on "
+            "Omnigent's approval card runs the tool anyway. Remove it from the session's "
+            "arguments and deny the tool in Omnigent's policies instead, then start the session "
+            "again."
+        )
     version = _require_http_hooks(spec)
     bridge_dir = bridge.bridge_dir_for_session_id(session_id)
     hooks = hooks_of(bridge_dir)
