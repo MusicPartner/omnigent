@@ -25,7 +25,7 @@ from omnigent.inner.acp_copilot_policy_hook import (
     note_accepted,
     note_prompt_hook,
     review_limit,
-    take_accepted,
+    was_accepted,
 )
 from omnigent.inner.codex_sdk_policy_hook import CodexPolicyGate
 from omnigent.runtime.tool_events import PolicyCard
@@ -56,15 +56,14 @@ class AssistedGate(CodexPolicyGate):
             "timeoutSec": timeout_s,
         }
 
-    async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        first = await reader.read(1)
-        if first == b"P":  # POST: the prompt hook. The tool hook sends JSON.
+    async def _serve(
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, begun: bytes = b""
+    ) -> None:
+        first = begun or await reader.read(1)
+        if first == b"P":  # POST: the prompt hook. The tool hook sends a length first.
             await self._answer_prompt_hook(reader, writer)
             return
-        request = asyncio.StreamReader()
-        request.feed_data(first + await reader.read())
-        request.feed_eof()
-        await super()._serve(request, writer)
+        await super()._serve(reader, writer, first)
 
     async def _answer_prompt_hook(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
@@ -225,7 +224,7 @@ def reject_once(executor: AcpExecutor | type[AcpExecutor], params: dict) -> dict
 async def reject_residual(executor: AcpExecutor, request: dict) -> None:
     """Answer a request the CLI's judge deferred to a human: only a yes already given counts."""
     params = request.get("params") or {}
-    if await hook_gone(executor) or not take_accepted(executor, params):
+    if await hook_gone(executor) or not was_accepted(executor, params):
         result = reject_once(executor, params)
     else:
         result = executor._permission_outcome(params, allow=True)

@@ -225,12 +225,26 @@ async def _accept(copilot: Copilot, call_id: str = "c1") -> None:
     copilot.cards.clear()
 
 
-async def test_the_yes_answers_one_request(start: _Start) -> None:
+async def test_the_yes_answers_every_request_of_its_call(start: _Start) -> None:
+    """For a call outside the workspace Copilot asks for the path, then for the call."""
     copilot = start()
     await _accept(copilot)
+    checked = len(copilot.names)
+    assert await copilot.request("c1", "powershell", {"path": "/elsewhere"}) is True
     assert await copilot.request("c1", *SHELL) is True
-    assert copilot.cards == []
-    assert await copilot.request("c1", *SHELL) is False
+    assert copilot.cards == [] and len(copilot.names) == checked
+
+
+async def test_two_calls_at_once_keep_their_own_yes(start: _Start) -> None:
+    copilot = start()
+    await _accept(copilot, "c1")
+    copilot.person = True
+    await _accept(copilot, "c2")
+    copilot.policy = DENY
+    assert await copilot.runs(*SHELL, call_id="c2") is False
+    copilot.policy = ALLOW
+    assert await copilot.request("c2", *SHELL) is False
+    assert await copilot.request("c1", *SHELL) is True
 
 
 @pytest.mark.parametrize(
@@ -265,7 +279,7 @@ async def test_the_yes_does_not_answer_the_end_of_a_plan(start: _Start) -> None:
         "toolCall": {"toolCallId": "c1", "kind": "switch_mode", "title": "Ready?"},
         "options": OPTIONS,
     }
-    assert hook.take_accepted(copilot.ex, params) is False
+    assert hook.was_accepted(copilot.ex, params) is False
 
 
 async def test_a_hook_that_is_gone_ends_the_yes(start: _Start) -> None:

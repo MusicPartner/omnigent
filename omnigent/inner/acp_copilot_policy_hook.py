@@ -17,7 +17,7 @@ launch, because the CLI loads only one of two plugins with the same name.
 
 The hook answers ``deny`` or nothing. The CLI takes an ``allow``, and a yes to an ``ask``, as
 the last word: it then skips the rules by which a person forbids it a tool. So the gate notes
-a person's yes, the CLI applies its rules, and the note answers the request that may follow.
+a person's yes, the CLI applies its rules, and the note answers the requests that may follow.
 
 A session also gets the plugin, whatever the setting, where hooks of the repository or of the
 person's Copilot folder could approve a call before a person is asked.
@@ -349,18 +349,19 @@ def note_accepted(executor: Any, call_id: object, arguments: dict[str, Any] | No
             del noted[next(iter(noted))]
 
 
-def take_accepted(executor: Any, params: _Params) -> bool:
+def was_accepted(executor: Any, params: _Params) -> bool:
     """Whether a person already accepted, at the gate, the one call this request is about.
 
-    The yes counts once. It answers neither the end of a plan nor a request that shows
-    other arguments than the person saw.
+    A call outside the workspace brings two requests, for its path and for itself, so the yes
+    stays until the hook sees a new call with that id. It answers neither the end of a plan nor
+    a request that shows other arguments than the person saw.
     """
     call = params.get("toolCall")
     call_id = call.get("toolCallId") if isinstance(call, dict) else None
     noted = getattr(executor, _ACCEPTED_ATTR, {})
     if not isinstance(call, dict) or not isinstance(call_id, str) or call_id not in noted:
         return False
-    accepted = noted.pop(call_id)
+    accepted = noted[call_id]
     kinds = [o.get("kind") for o in params.get("options") or [] if isinstance(o, dict)]
     if kinds.count("allow_once") != 1 or call.get("kind") == "switch_mode":
         return False
@@ -710,7 +711,7 @@ def wrap_decide_permission(
     async def _decide_permission(self: Any, params: _Params) -> _Decision:
         if await hook_gone(self):
             return False, None
-        if take_accepted(self, params):
+        if was_accepted(self, params):
             return True, None
         plain, from_hook = strip_hook_reason(params)
         # Only this executor's own hook may skip the card; any other hook's request keeps it.
