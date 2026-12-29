@@ -112,7 +112,7 @@ register(
         "omnigent.runner.resource_registry",
         "SessionResourceRegistry.note_external_session_status",
         _after_a_turn,
-        "58edc93d9aa1a53e",
+        "7e34c0fd41186449",
         "store the notes about a session's start once its first turn has ended",
     )
 )
