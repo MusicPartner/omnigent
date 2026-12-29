@@ -34,7 +34,12 @@ import { authenticatedFetch } from "@/lib/identity";
 import { isRetryableRequestError } from "@/lib/queryRetry";
 import { listDirectoryViaWorkspaceApi, searchFilesViaWorkspaceApi } from "@/lib/workspaceApi";
 import { isTempConvId } from "@/lib/tempConversationId";
-import { isAbsoluteHostPath, isHostRoot } from "@/hooks/useHostWorktrees";
+import {
+  isAbsoluteHostPath,
+  isHostRoot,
+  isWindowsHostPath,
+  pathInWorktree,
+} from "@/hooks/useHostWorktrees";
 import {
   isWindowsAbsolutePath,
   resolveWindowsChatPath,
@@ -785,6 +790,7 @@ export function relativizeToWorkspace(
 ): string {
   if (!browsed) return "";
   if (!workspaceRoot) return browsed;
+  if (isWindowsHostPath(workspaceRoot)) return pathInWorktree(workspaceRoot, browsed) ?? browsed;
   const root = workspaceRoot.replace(/\/$/, "");
   if (browsed === root) return "";
   // The separator guard keeps a sibling like "/work/project-old" from being
