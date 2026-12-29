@@ -190,7 +190,7 @@ register(
         "configured_harness_map",
         _configured_map,
         "f65ba8eda3db5e8b",
-        "name the harnesses that Windows cannot run, so no screen offers them",
+        "mark the harnesses that Windows cannot run, so every screen says why",
         # Above acp_readiness (0) and copilot_harness_install (1).
         layer=2,
     )
@@ -229,6 +229,8 @@ for _attr, _harness, _fingerprint in (
     ("_manage_cursor_native_harness", "cursor-native", "e486fc491e8faf72"),
     ("_manage_goose_harness", "goose", "367292aaff51e7db"),
     ("_manage_kimi_harness", "kimi", "c092dbdba9930dbb"),
+    ("_manage_devin_harness", "devin-native", "e5cefb945f47ad28"),
+    ("_manage_kiro_harness", "kiro-native", "0072d41eef57328d"),
 ):
     _why = "say why Windows cannot run a harness instead of offering its install"
     _step = functools.partial(_setup_step, harness=_harness)

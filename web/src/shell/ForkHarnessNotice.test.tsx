@@ -363,14 +363,41 @@ it("says it beside Set up when a picked harness stops working", async () => {
   expect(screen.getByTestId("new-chat-landing-harness-setup")).toBeInTheDocument();
 });
 
+const REFUSED = "Pi is not available on Windows yet. Choose another agent.";
+
 it.each([
-  ["lists", {}, true],
-  ["leaves out", { "unavailable:pi-native": true }, false],
-])("%s a harness in the picker by what the host can run", (_name, extra, listed) => {
+  ["needs setup", {}, "Pi isn't configured on laptop"],
+  [
+    "not supported on Windows",
+    { "unavailable:pi": true, "unavailable:pi-native": true },
+    `Not supported on Windows. On laptop: ${REFUSED}`,
+  ],
+])("lists a harness that can't start as %s", async (label, extra, tooltip) => {
   reportFor("pi-native", { cannot_start: null });
   setHost({ ...READY, "pi-native": false, ...extra } as Host["configured_harnesses"]);
-  open(SPARE);
+  open(SPARE, true);
   openPicker();
 
-  expect(screen.queryByTestId("new-chat-landing-agent-pi-native") !== null).toBe(listed);
+  expect(screen.getByTestId("new-chat-landing-agent-pi-native")).toHaveAttribute(
+    "aria-disabled",
+    "true",
+  );
+  const mark = screen.getByTestId("new-chat-landing-agent-warning-pi-native");
+  expect(mark).toHaveAccessibleName(label);
+  fireEvent.focus(mark);
+  await waitFor(() => expect(screen.getByRole("tooltip")).toHaveTextContent(tooltip));
+});
+
+it("offers no setup for a picked harness that the host's system can't run", async () => {
+  setHost({ ...READY, "pi-native": true });
+  const { rerender } = open(SPARE, true);
+  openPicker();
+  fireEvent.click(screen.getByTestId("new-chat-landing-agent-pi-native"));
+
+  const refused = { "pi-native": false, "unavailable:pi": true, "unavailable:pi-native": true };
+  setHost({ ...READY, ...refused });
+  rerender(newChat(true));
+
+  await waitFor(() => expect(warning()).toHaveTextContent(REFUSED));
+  expect(screen.queryByTestId("new-chat-landing-harness-setup")).toBeNull();
 });

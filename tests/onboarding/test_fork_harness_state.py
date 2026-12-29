@@ -573,7 +573,7 @@ def test_the_update_button_runs_the_program_s_own_update_and_checks_it(
         assert "GitHub Copilot 1.0.118 is too old" in (result.reason or "")
 
 
-def test_the_host_names_the_harnesses_windows_cannot_run(
+def test_the_host_marks_the_harnesses_windows_cannot_run(
     host: Host, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from omnigent.native import windows_harness_gate as gate

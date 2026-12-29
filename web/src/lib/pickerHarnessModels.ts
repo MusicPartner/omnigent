@@ -209,6 +209,26 @@ export function useConnectedHost(
   }, [host, served]);
 }
 
+/**
+ * *preferred* and the entries that New Chat may start in its place: of the same kind, so never
+ * an ACP agent for a terminal, and ready. One that the host doesn't report is not.
+ */
+export function useReplacements<Entry extends { harness?: string | null }>(
+  entries: readonly Entry[],
+  preferred: string | null | undefined,
+  host: Host | null | undefined,
+): Entry[] {
+  return useMemo(() => {
+    const isAcp = (harness: string | null | undefined) => harness?.startsWith("acp:") ?? false;
+    return entries.filter(
+      ({ harness }) =>
+        harness === preferred ||
+        (isAcp(harness) === isAcp(preferred) &&
+          harnessUnavailableReasonOnHost(harness, host) === null),
+    );
+  }, [entries, preferred, host]);
+}
+
 /** Whether a host can list a harness's models: it is online and nothing lasting blocks the CLI. */
 export function hostListsModels(host: Host | undefined, harness: string | null): boolean {
   if (host?.status !== "online") return false;
