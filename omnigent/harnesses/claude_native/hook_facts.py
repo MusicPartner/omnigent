@@ -19,12 +19,7 @@ from typing import Any
 
 from omnigent._fork.codex_hook_facts import _ask_the_launcher
 
-KEEP_HOOKS = "config-change"
 _NO_LAUNCHER = "The program that started Claude Code does not answer; start the session again."
-_KEPT = (
-    "Omnigent keeps the settings this session started with, because the file with its own "
-    "settings was changed. Start the session again to use new settings."
-)
 
 
 def believe(address: str) -> None:
@@ -71,39 +66,19 @@ def believe(address: str) -> None:
     native_policy_hook.read_relay_policy_config = relay
 
 
-def _keep_hooks(address: str) -> dict[str, str]:
-    """Refuse new settings while Omnigent's own, which keep hooks on, are not in their file.
-
-    Claude Code reads that file again together with any other, and lets ``disableAllHooks`` of
-    the person's or the project's settings count once it is not switched off there.
-    """
-    try:
-        text = Path(_ask_the_launcher(address)["settings"]).read_text(encoding="utf-8")
-        if json.loads(text)["disableAllHooks"] is False:
-            return {}
-    except Exception:  # noqa: BLE001 - Claude Code takes new settings when this hook fails
-        pass
-    return {"decision": "block", "reason": _KEPT}
-
-
 def main(argv: list[str]) -> int:
     """Run one of Omnigent's hooks; the last of *argv* names the address to ask."""
-    *arguments, option = argv
-    address = option.partition("=")[2]
-    if arguments[0] == KEEP_HOOKS:
-        sys.stdout.write(json.dumps(_keep_hooks(address)))
-        return 0
-
     from omnigent.harnesses.claude_native import hook
     from omnigent.native.native_policy_hook import fail_closed_hook_output
 
+    *arguments, option = argv
     event = "PreToolUse"
     try:
         raw = sys.stdin.read()
         sys.stdin = io.StringIO(raw)
         event = json.loads(raw).get("hook_event_name", event)
         with contextlib.redirect_stdout(io.StringIO()) as answer:
-            believe(address)
+            believe(option.partition("=")[2])
             code = hook.main(arguments)
         sys.stdout.write(answer.getvalue())
         return code

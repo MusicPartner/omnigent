@@ -1,4 +1,4 @@
-"""No change in the bridge folder lets a tool of a Claude Code terminal run without a verdict.
+"""What the bridge folder says does not change who judges a tool call of a Claude Code terminal.
 
 Each hook runs as Claude Code runs it: the registered command in a process of its own. The
 policies deny every call and the forged ones allow it.
@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from collections.abc import AsyncIterator, Callable, Iterator
 from pathlib import Path
 from types import SimpleNamespace
@@ -50,8 +51,8 @@ def terminal(
     monkeypatch.delenv("OMNIGENT_POLICY_UNAVAILABLE_ACTION", raising=False)
     launches = iter(range(9))
 
-    async def start(server: str | None, *arguments: str) -> SimpleNamespace:
-        args = bridge.augment_claude_args(arguments, bridge_dir=bridge_dir, ap_server_url=server)
+    async def start(server: str | None) -> SimpleNamespace:
+        args = bridge.augment_claude_args((), bridge_dir=bridge_dir, ap_server_url=server)
         instance = _instance(tmp_path, args, name=f"terminal{next(launches)}")
         instance.lifecycle_trace.transfer_session(SESSION)
         await caller_settings.prepare_claude_caller_settings(
@@ -62,17 +63,22 @@ def terminal(
         hooks = json.loads(path.read_text(encoding="utf-8"))["hooks"]
 
         def hook(event: str) -> dict[str, Any]:
-            names = ("evaluate-policy", "permission-request", "skill_shell_hook", "config-change")
+            names = ("evaluate-policy", "permission-request", "skill_shell_hook")
             entries = [entry for group in hooks.get(event, []) for entry in group["hooks"]]
             [found] = [entry for entry in entries if any(name in str(entry) for name in names)]
             return found
 
         async def call(
-            event: str = "PreToolUse", tool: str = "Bash", *, address: str | None = None
+            event: str = "PreToolUse",
+            tool: str = "Bash",
+            *,
+            address: str | None = None,
+            python: str = sys.executable,
         ) -> dict[str, Any]:
             """Run the registered hook for one call; return what it says about it."""
             entry = hook(event)
             command = entry["args"] if "args" in entry else [entry["command"]]
+            command = [part.replace(sys.executable, python) for part in command]
             if address:
                 command = [re.sub(r"http://127\.0\.0\.1:\d+", address, part) for part in command]
             start_of = [entry["command"]] if "args" in entry else ["/bin/sh", "-c"]
@@ -107,7 +113,8 @@ async def relay(terminal: SimpleNamespace) -> AsyncIterator[SimpleNamespace]:
     judged: list[str] = []
 
     def answer(request: httpx.Request) -> httpx.Response:
-        judged.append(json.loads(request.content)["event"]["data"]["name"])
+        event = json.loads(request.content)["event"]
+        judged.append(event["data"].get("name", "a result"))
         return httpx.Response(200, json={"result": "POLICY_ACTION_DENY", "reason": "judged"})
 
     async with httpx.AsyncClient(
@@ -196,8 +203,13 @@ async def test_a_relay_without_its_file_leaves_the_server(
     change(terminal)
 
     assert await claude.call() == JUDGED
-    assert terminal.policies.asked == [(_evaluations(SESSION), "Bash")]
-    assert terminal.forged.asked == relay.judged == []
+    if os.name != "nt" and change is _moved:
+        # The runner asks its relay itself, without the file.
+        assert (relay.judged, terminal.policies.asked) == (["Bash"], [])
+    else:
+        assert terminal.policies.asked == [(_evaluations(SESSION), "Bash")]
+        assert relay.judged == []
+    assert terminal.forged.asked == []
 
 
 async def test_an_untouched_session_asks_its_relay(
@@ -212,13 +224,29 @@ async def test_an_untouched_session_asks_its_relay(
     assert relay.judged == ["Bash"]
     assert terminal.policies.asked == []
     # The address is readable in the process list, so it gives no key.
-    [address] = re.findall(r"http://127\.0\.0\.1:\d+/[\w-]+", str(claude.hook("PreToolUse")))
+    [address] = set(re.findall(r"http://127\.0\.0\.1:\d+/[\w-]+", str(claude.hook("PreToolUse"))))
     token = json.loads((terminal.folder / "tool_relay.json").read_text("utf-8"))["token"]
     assert token not in await asyncio.to_thread(lambda: httpx.get(address).text)
+    # Nor does it let another person of the machine ask the session's policies.
+    # Without a body: it stays unread, which can cut the answer off.
+    refused = await asyncio.to_thread(lambda: httpx.post(address))
+    assert (refused.status_code, relay.judged) == (409, ["Bash"])
 
     relay.close()
     assert await claude.call() == JUDGED
     assert terminal.policies.asked == [(_evaluations(SESSION), "Bash")]
+
+
+@pytest.mark.posix_only
+async def test_a_call_that_the_relay_judges_starts_no_python(
+    terminal: SimpleNamespace, relay: SimpleNamespace
+) -> None:
+    claude = await terminal.start(terminal.policies.url)
+
+    assert await claude.call(python="false") == JUDGED
+    # A result is judged as well, so the cost would count twice for each call.
+    assert "judged" in (await claude.call("PostToolUse", python="false"))["additionalContext"]
+    assert relay.judged == ["Bash", "a result"]
 
 
 @pytest.mark.parametrize(("change", "decision"), [(None, "ask"), (_forged, "deny")])
@@ -278,9 +306,9 @@ async def test_a_new_start_in_a_changed_folder_works(terminal: SimpleNamespace) 
 
 async def test_the_program_that_started_claude_is_gone(terminal: SimpleNamespace) -> None:
     claude = await terminal.start(terminal.policies.url)
-    events = ("PreToolUse", "PostToolUse", "PermissionRequest", "ConfigChange")
+    events = ("PreToolUse", "PostToolUse", "PermissionRequest")
 
-    call, result, card, change = await asyncio.gather(
+    call, result, card = await asyncio.gather(
         *(claude.call(event, address="http://127.0.0.1:9") for event in events)
     )
 
@@ -288,27 +316,7 @@ async def test_the_program_that_started_claude_is_gone(terminal: SimpleNamespace
     assert "start the session again" in call["permissionDecisionReason"]
     # Nothing can stop a tool that has run. A question goes to the terminal, as upstream does.
     assert result == card == {}
-    assert change["decision"] == "block"
     assert terminal.policies.asked == []
-
-
-@pytest.mark.parametrize("own_settings", [False, True], ids=["ours", "with the person's"])
-async def test_claude_keeps_its_hooks_when_its_settings_are_changed(
-    terminal: SimpleNamespace, own_settings: bool
-) -> None:
-    """Claude Code reads its settings again when one of the person's files changes."""
-    given = ("--settings", '{"env": {"NAME": "value"}}') if own_settings else ()
-    claude = await terminal.start(terminal.policies.url, *given)
-    assert (claude.settings.parent == terminal.folder) is not own_settings
-    # The settings that Omnigent gives win over the person's files.
-    assert await claude.call("ConfigChange") == {}
-
-    for change in ('{"disableAllHooks": true}', "{}", "", None):
-        if change is None:
-            claude.settings.unlink()
-        else:
-            claude.settings.write_text(change, encoding="utf-8")
-        assert (await claude.call("ConfigChange"))["decision"] == "block"
 
 
 async def test_a_session_without_a_server_keeps_upstreams_hooks(

@@ -267,13 +267,10 @@ def _prepare(
         await module._run_claude_settings_step(
             functools.partial(cover_skill_commands, bridge_dir, command)
         )
-        terminal = await module._run_claude_settings_step(
+        await module._run_claude_settings_step(
             functools.partial(ask_the_launcher, bridge_dir, instance)
         )
         await original(instance, bridge_dir=bridge_dir, **options)
-        merged = str(instance.private_dir / "claude-caller-settings.json")
-        if terminal and merged in instance.args:
-            terminal.settings = merged
 
     return prepare
 

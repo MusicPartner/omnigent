@@ -67,12 +67,16 @@ from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from threading import Lock, Thread
 from types import SimpleNamespace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import quote, unquote
 from weakref import WeakValueDictionary
 
 from omnigent._fork import launch_notes
 from omnigent._fork.patches import Patch, register
+
+if TYPE_CHECKING:
+    from email.message import Message
+    from io import BufferedIOBase
 
 _logger = logging.getLogger(__name__)
 
@@ -124,6 +128,10 @@ class _Session:
         known = (info["url"], info["session_id"]) if info else None
         return {"session_id": self.session_id, "server_url": self.server_url, "relay": known}
 
+    def judge(self, headers: Message, body: BufferedIOBase) -> tuple[int, bytes]:  # noqa: ARG002
+        """Answer a posted event with a status and a body; Codex posts none."""
+        return 404, b""
+
 
 class _Answer(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
@@ -134,8 +142,14 @@ class _Answer(BaseHTTPRequestHandler):
             return
         if call:
             session.let_run.add(unquote(call))
-        body = json.dumps(session.facts()).encode()
-        self.send_response(200)
+        self._send(200, json.dumps(session.facts()).encode())
+
+    def do_POST(self) -> None:
+        session = _sessions.get(self.path.strip("/"))
+        self._send(*(session.judge(self.headers, self.rfile) if session else (404, b"")))
+
+    def _send(self, status: int, body: bytes) -> None:
+        self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
