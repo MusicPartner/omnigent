@@ -79,11 +79,19 @@ def claude_privacy_env(env: Mapping[str, str]) -> dict[str, str]:
 
 
 def wrap_is_disabled(original: Callable[[], bool]) -> Callable[[], bool]:
-    """Report telemetry as opted out, so ``emit`` drops events and the host hello says so."""
+    """Report telemetry as opted out, so ``emit`` drops events and the host hello says so.
+
+    Like upstream's, it never raises: a setting that cannot be read counts as opted out.
+    """
 
     @functools.wraps(original)
     def is_disabled() -> bool:
-        return True if outbound_privacy_enabled() else original()
+        if original():
+            return True
+        try:
+            return outbound_privacy_enabled()
+        except Exception:  # noqa: BLE001 - upstream's contract
+            return True
 
     return is_disabled
 

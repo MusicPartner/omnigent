@@ -45,6 +45,16 @@ def test_it_is_off_by_default_and_read_on_each_call(monkeypatch: pytest.MonkeyPa
         assert outbound_privacy.outbound_privacy_enabled() is enabled
 
 
+def test_telemetry_counts_as_opted_out_while_the_setting_cannot_be_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def unreadable() -> bool:
+        raise RuntimeError("database is unreachable")
+
+    monkeypatch.setattr(outbound_privacy, "outbound_privacy_enabled", unreadable)
+    assert outbound_privacy.wrap_is_disabled(lambda: False)() is True
+
+
 @dataclass
 class _ProbeEvent:
     """A minimal telemetry event; its fields are not used by these tests."""

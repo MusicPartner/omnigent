@@ -29,6 +29,21 @@ async def test_info_reports_the_fork_web_flags_off_by_default(client: httpx.Asyn
     assert await server_may_have_connections(client) is True
 
 
+@pytest.mark.asyncio
+async def test_info_reports_outbound_privacy_while_the_server_enforces_it(
+    client: httpx.AsyncClient, db_uri: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    central = state.server_view()
+    assert central is not None
+    monkeypatch.setattr(central, "_store", CentralSettingsStore(db_uri))
+    for mode, reported in (("enforced", True), ("host_decides", False)):
+        central.set_value(
+            "outbound_privacy", mode=mode, value=True, actor=None, require_admin=False
+        )
+        features = (await client.get("/v1/info")).json()["features"]
+        assert features["outbound_privacy"] is reported
+
+
 @pytest.mark.parametrize(
     ("hosts", "offered"),
     [(["devops.example.com/tfs"], True), (["dev.azure.com"], False), (None, False)],
