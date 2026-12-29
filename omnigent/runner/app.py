@@ -43,8 +43,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import TypeAdapter, ValidationError
 
 from omnigent._fork.copilot_sdk import complete_child
-from omnigent._fork.copilot_session_report import FRAME as SESSION_REPORT_FRAME
-from omnigent._fork.copilot_session_report import post_session_report
+from omnigent._fork.copilot_session_report import SESSION_REPORT_FRAME, post_session_report
 from omnigent._fork.project_connection_title import resolve_title_harness
 from omnigent._fork.repl_terminal_log import log_repl_create_failure
 from omnigent._platform import IS_WINDOWS

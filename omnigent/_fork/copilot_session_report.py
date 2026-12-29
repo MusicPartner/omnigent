@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 
 _logger = logging.getLogger(__name__)
 
-FRAME = "harness.session_report"
+SESSION_REPORT_FRAME = "harness.session_report"
 _READ_TIMEOUT_S = 5.0
 _POST_TIMEOUT_S = 10.0
 # So that the longest list still fits what the server takes in all, 256 KiB.

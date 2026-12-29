@@ -117,21 +117,24 @@ def _write_permission() -> Any:
 
 
 @pytest.mark.parametrize(
-    ("mode", "repository_hook", "request_of", "offered"),
+    ("mode", "repository_hook", "agent", "request_of", "offered"),
     [
-        ("manual", False, lambda: _shell_permission("ls", "call-1"), {"shell", "PowerShell"}),
-        ("", False, _mcp_permission, {"files/read"}),
-        ("manual", False, _unsandboxed, set()),
-        ("manual", False, _write_permission, set()),
-        ("manual", True, lambda: _shell_permission("ls", "call-1"), set()),
-        ("auto", False, lambda: _shell_permission("ls", "call-1"), set()),
+        ("manual", False, {}, lambda: _shell_permission("ls", "call-1"), {"shell", "PowerShell"}),
+        ("", False, {}, _mcp_permission, {"files/read"}),
+        # A sub-agent's file can bring its own server of that name.
+        ("", False, {"agentId": "a1"}, _mcp_permission, set()),
+        ("manual", False, {}, _unsandboxed, set()),
+        ("manual", False, {}, _write_permission, set()),
+        ("manual", True, {}, lambda: _shell_permission("ls", "call-1"), set()),
+        ("auto", False, {}, lambda: _shell_permission("ls", "call-1"), set()),
     ],
-    ids=["shell", "mcp", "outside-sandbox", "file", "repository-hook", "assisted"],
+    ids=["shell", "mcp", "sub-agent", "outside-sandbox", "file", "repository-hook", "assisted"],
 )
 async def test_which_calls_can_be_allowed_for_the_session(
     monkeypatch: pytest.MonkeyPatch,
     mode: str,
     repository_hook: bool,
+    agent: dict[str, str],
     request_of: Any,
     offered: set[str],
 ) -> None:
@@ -154,6 +157,7 @@ async def test_which_calls_can_be_allowed_for_the_session(
     monkeypatch.setattr(executor._sdk, "repository_may_answer", may_answer)
     executor._elicitation_handler = plain
     executor._sdk._port.offer_session_rule = offer
+    await executor._sdk.pre_tool_use_hook({**_hook_input("any", {}, "call-1"), **agent}, {})
     decision = await executor._on_permission_request(request_of(), {})
 
     assert decision.kind == "approve-once"

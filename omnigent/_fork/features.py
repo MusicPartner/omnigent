@@ -127,6 +127,7 @@ _TOPIC_OWNERS = {
     "copilot_native_instructions": "copilot",
     "copilot_native_turns": "copilot",
     "copilot_native_title": "copilot",
+    "copilot_credits": "copilot",
     "copilot_native_attachments": "copilot",
 }
 TOPICS = {f"omnigent._fork.{name}": owner for name, owner in _TOPIC_OWNERS.items()}
@@ -206,6 +207,7 @@ FEATURES: tuple[ForkFeature, ...] = (
             "omnigent/_fork/acp_copilot_file_mentions.py",
             "omnigent/_fork/copilot_*.py",
             "omnigent/_fork/harness_startup_copilot.py",
+            "omnigent/_fork/tool_history.py",
             "omnigent/inner/copilot_cli_modes.py",
             "omnigent/inner/copilot_models.py",
             "omnigent/inner/copilot_provider.py",

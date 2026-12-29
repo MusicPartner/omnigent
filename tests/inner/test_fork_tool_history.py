@@ -6,8 +6,8 @@ from typing import Any
 
 import pytest
 
-from omnigent._fork import copilot_history
-from omnigent._fork.copilot_history import with_tool_details
+from omnigent._fork import tool_history
+from omnigent._fork.tool_history import with_tool_details
 from omnigent.inner.acp_executor import AcpAgentConfig, AcpExecutor
 from omnigent.inner.copilot_executor import CopilotExecutor, _build_copilot_prompt
 from omnigent.inner.copilot_sdk_session import with_file_text
@@ -49,7 +49,7 @@ def test_the_text_of_a_new_session_holds_what_the_tools_did(harness: str) -> Non
 def test_the_oldest_tool_details_give_way_and_the_words_stay(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(copilot_history, "_MAX_TOOL_BYTES", 10)
+    monkeypatch.setattr(tool_history, "_MAX_TOOL_BYTES", 10)
     result = {"role": "tool_result"}
     messages = [
         {"role": "user", "content": "a long question that counts for nothing"},

@@ -9,11 +9,13 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 
 from omnigent import _platform
 from omnigent.inner import copilot_harness
 from omnigent.inner.windows_tool_dialect import WindowsShellDialect
+from omnigent.runner.policy_proxy import _evaluate_policy_via_omnigent
 from omnigent.runtime import tool_events
 from omnigent.runtime.harnesses._executor_adapter import ExecutorAdapter
 from omnigent.runtime.tool_events import (
@@ -348,6 +350,45 @@ async def test_a_policy_against_a_result_tells_the_model(
         ((phase, data),) = evaluator.seen
         assert phase == "PHASE_TOOL_RESULT" and data["result"] == "a.txt"
         assert data["request_data"] == {"name": "shell", "arguments": {"command": "ls"}}
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "told"),
+    [
+        (503, {}, None),
+        (200, {"result": "POLICY_ACTION_DENY", "reason": "why"}, "[Policy violation] why"),
+    ],
+    ids=["outage", "refusal"],
+)
+async def test_an_outage_of_the_policy_check_is_not_told_as_a_violation(
+    status: int, body: dict[str, str], told: str | None
+) -> None:
+    posted: list[dict[str, Any]] = []
+
+    def harness(request: httpx.Request) -> httpx.Response:
+        posted.append(json.loads(request.content))
+        return httpx.Response(200, json={})
+
+    async def evaluate(phase: str, data: dict[str, Any]) -> object:
+        answers = httpx.MockTransport(lambda _request: httpx.Response(status, json=body))
+        async with (
+            httpx.AsyncClient(transport=answers, base_url="http://server.example") as server,
+            httpx.AsyncClient(
+                transport=httpx.MockTransport(harness), base_url="http://harness.example"
+            ) as client,
+        ):
+            await _evaluate_policy_via_omnigent(
+                server_client=server,
+                harness_client=client,
+                conversation_id="conv_1",
+                evaluation_id="poleval_1",
+                phase=phase,
+                data=data,
+            )
+        return SimpleNamespace(action=posted[-1]["action"], reason=posted[-1].get("reason"))
+
+    call = PolicyToolCall("shell", {"command": "ls"})
+    assert await _port(evaluate).post_tool(call, {"tool_response": "a.txt"}) == told
 
 
 async def test_a_tool_allowed_for_the_session_is_not_asked_about_but_still_judged(

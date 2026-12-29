@@ -450,7 +450,7 @@ def _post_usage(
         cost = getattr(usage, "cost_usd", None)
         if cost is not None:
             # A total of the whole session, which says nothing about its tokens.
-            data = {"cumulative_cost_usd": cost}
+            data = {"cumulative_cost_usd": cost, "cost_covers_subagents": True}
             response = await wait_out_rate_limits(
                 lambda: client.post(
                     f"/v1/sessions/{session_id}/events",

@@ -52,6 +52,8 @@ from omnigent.inner.copilot_tool_hook import (
     NEVER_ASKED,
     REPOSITORY_ASK,
     hook_policy_input,
+    leaves_sandbox,
+    remembered_tool,
     tool_arguments,
 )
 from omnigent.native import native_policy_hook
@@ -280,10 +282,16 @@ class CopilotHooks:
         self.ran = False
         # Calls Copilot need not ask about: a person approved them, or they are our own tools.
         self._approved: _Calls[dict[str, Any]] = _Calls(_REMEMBER_S)
-        # The tools a person said not to ask about again, as Copilot's question names them, and
-        # the calls that the policies let run since: only for such a call the choice counts.
+        # The tools a person said not to ask about again in this conversation, as Copilot's
+        # question names them, and the calls that the policies let run since: only for such a
+        # call the choice counts.
         self._session_rules: set[str] = set()
+        self._conversation: object = None
         self._allowed: _Calls[dict[str, Any]] = _Calls(_REMEMBER_S)
+        # Digests of the calls that are asked about each time. Copilot's question names neither
+        # the agent nor a wish to leave the sandbox, so every equal call is asked about as well,
+        # whichever of the two came first.
+        self._always_asked: set[str] = set()
         # Our own tools whose verdict the server need not repeat, by their name in the relay.
         self._checked: _Calls[dict[str, Any]] = _Calls(_REMEMBER_S)
         # Our own tools that ran, so the server has checked their results. Only a digest is
@@ -318,7 +326,7 @@ class CopilotHooks:
         self._folders = {folder}
         self._repository_may_answer = False
         self._cwd = str(folder)
-        self._session_rules.clear()
+        self._session_rules = set()
         self._judged.clear()
 
     def write_plugin(self, files: dict[Path, bytes]) -> None:
@@ -343,6 +351,11 @@ class CopilotHooks:
         self.ran = True
         wait = _Wait(self.relay, functools.partial(_readable, connection))
         self._cwd = payload.get("cwd") or self._cwd
+        if "agentId" not in payload and payload.get("sessionId") != self._conversation:
+            # After /clear, /new, /resume or a fork. A new set, because a card of the former
+            # conversation can still be open and adds its answer to the old one.
+            self._conversation = payload.get("sessionId")
+            self._session_rules = set()
         if event == _PROMPT:
             # A repository's hook can make Copilot ask before it calls ours.
             if isinstance(payload.get("sessionId"), str):
@@ -430,6 +443,9 @@ class CopilotHooks:
         if not own:
             # A tool that only reads asks for a path outside the workspace without another hook.
             self._leftovers.expect(self._events_file(payload))
+            of_other_server = "agentId" in payload and tool.lower() not in _SHELL_TOOLS
+            if of_other_server or leaves_sandbox(arguments):
+                self._always_asked.add(_question_digest(tool, arguments))
             if verdict.get("approved") is not True:
                 if tool not in _NOT_ASKED and self._repository_could_approve(payload, Path(cwd)):
                     return dict(REPOSITORY_ASK)
@@ -550,11 +566,12 @@ class CopilotHooks:
             return {}
         if self._denies_tools:
             return {"behavior": "deny", "message": _NO_CARD}
-        rule = self._session_rule(payload["toolName"])
         judged = self._allowed.take(lambda name, args: same_call(name, args, payload))
-        if judged and rule in self._session_rules:
+        rule = self._session_rule(payload["toolName"], *judged) if judged else None
+        rules = self._session_rules
+        if rule in rules:
             return dict(_ALLOW)
-        if judged and rule:
+        if rule:
             body["remember_tool"] = rule
         own = self._checked.take(lambda name, args: same_call(OWN_PREFIX + name, args, payload))
         self._on_a_card.append(payload)
@@ -565,23 +582,24 @@ class CopilotHooks:
         answer = copilot_decision(verdict)
         if not answer:
             raise _EndedError(_NOT_APPROVED)
-        if judged and rule and answer == _ALLOW and _says_remember(verdict):
-            self._session_rules.add(rule)
+        if rule and answer == _ALLOW and _says_remember(verdict):
+            rules.add(rule)
         if own and answer == _ALLOW:
             # The person's answer took longer than the verdict was remembered.
             self._checked.add(*own)
         return answer
 
-    def _session_rule(self, asked: str) -> str | None:
-        """Return the tool that "don't ask again" may cover: a shell, or one of an MCP server.
+    def _session_rule(self, asked: str, tool: str, arguments: dict[str, Any]) -> str | None:
+        """Return the tool that "don't ask again" may cover for a call that policies let run.
 
-        A file is asked about each time, and in assisted mode Copilot's review wants a person for
-        just this call. A sub-agent's file can bring a server with our name.
+        :param asked: The tool as Copilot's question names it, e.g. ``"files/read"``.
         """
-        if self.modes is not None and self.modes.permission != "manual":
-            return None
         of_server = "/" in asked and not asked.startswith(f"{OWN_PREFIX[:-1]}/")
-        return asked if of_server or asked.lower() in _SHELL_TOOLS else None
+        kind = "mcp" if of_server else "shell" if asked.lower() in _SHELL_TOOLS else None
+        if _question_digest(tool, arguments) in self._always_asked:
+            return None
+        mode = self.modes.permission if self.modes else ""
+        return remembered_tool(kind, asked, arguments, mode=mode, of_sub_agent=False)
 
     def _waits_for_a_person(self, tool: str, arguments: dict[str, Any]) -> bool:
         return any(same_call(tool, arguments, payload) for payload in tuple(self._on_a_card))
@@ -803,6 +821,13 @@ def _json_object(response: httpx.Response) -> dict[str, Any] | None:
         if isinstance(content, dict):
             return content
     return None
+
+
+def _question_digest(tool: str, arguments: dict[str, Any]) -> str:
+    """Identify a call by what Copilot's question shows of it: of a shell call, the command."""
+    if tool.lower() in _SHELL_TOOLS:
+        return call_digest("shell", arguments.get("command"))
+    return call_digest(tool, arguments)
 
 
 def _says_remember(verdict: dict[str, Any] | None) -> bool:

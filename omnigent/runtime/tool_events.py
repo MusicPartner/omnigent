@@ -406,10 +406,10 @@ class BridgePort:
         )
 
     async def post_tool(self, call: PolicyToolCall, outcome: Mapping[str, object]) -> str | None:
-        """Show policies what a finished call gave; the text for the model when one objects.
+        """Show policies what a finished call gave; a warning for the model when one objects.
 
-        The call has run, so nothing is blocked and a failed check changes nothing, as with
-        Claude Code's result hook.
+        As with Claude Code's result hook, the model gets the warning beside the result, which
+        is not withheld, and nothing when the check itself failed.
 
         :param outcome: ``{"tool_response": ...}``, or ``{"error": ...}`` of a call that failed.
         """
@@ -426,10 +426,9 @@ class BridgePort:
         if request is None or evaluate is None:
             return None
         event = request["event"]
+        data = {**event["data"], "request_data": event["request_data"], "fail_open": True}
         try:
-            verdict = await evaluate(
-                event["type"], {**event["data"], "request_data": event["request_data"]}
-            )
+            verdict = await evaluate(event["type"], data)
         except Exception:
             logger.exception("policy evaluation of a result failed: tool=%s", call.name)
             return None
@@ -472,7 +471,8 @@ class BridgePort:
             )
             return PermissionDecision("approve_once")
         ask = reviewer or getattr(self._executor, "_elicitation_handler", None)
-        # Only where policies let the call run and no organization wants a person to see it.
+        # Only where policies let the call run and the agent reports no managed setting that wants
+        # a person to approve it.
         rule = event.session_rule
         if rule and policy.action == "allow" and not event.managed_approval:
             if rule in self.session_rules:

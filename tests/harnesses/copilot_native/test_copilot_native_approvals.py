@@ -789,6 +789,69 @@ def test_which_calls_can_be_allowed_for_the_session(
         assert _asked_for(server) == [offered]
 
 
+_BYPASS = {**_CALL, "toolArgs": {**_COMMAND, "requestSandboxBypass": True}}
+_MCP_CALL = {**_CALL, "toolName": "files-read", "toolArgs": {"id": 7}}
+_MCP_QUESTION = {**_QUESTION, "toolName": "files/read", "toolInput": {"id": 7}}
+_OF_A_SUB_AGENT = {**_MCP_CALL, "sessionId": "a1", **_SUB_AGENT}
+
+
+@pytest.mark.parametrize(
+    ("allowed", "calls", "question"),
+    [
+        pytest.param(_CALL, [_BYPASS], _QUESTION, id="outside-the-sandbox"),
+        pytest.param(_CALL, [_CALL, _BYPASS], _QUESTION, id="sandboxed-try-first"),
+        pytest.param(_CALL, [_BYPASS, _CALL], _QUESTION, id="sandboxed-try-last"),
+        pytest.param(_MCP_CALL, [_OF_A_SUB_AGENT], _MCP_QUESTION, id="sub-agents-server"),
+        pytest.param(_MCP_CALL, [_MCP_CALL, _OF_A_SUB_AGENT], _MCP_QUESTION, id="after-ours"),
+        pytest.param(_MCP_CALL, [_OF_A_SUB_AGENT, _MCP_CALL], _MCP_QUESTION, id="before-ours"),
+    ],
+)
+def test_what_the_choice_for_the_session_does_not_cover_is_asked(
+    server: _Server,
+    plugin: dict[str, dict[str, Any]],
+    allowed: dict[str, Any],
+    calls: list[dict[str, Any]],
+    question: dict[str, Any],
+) -> None:
+    _answer_with_remember(server)
+    _hook(plugin, "preToolUse", allowed)
+    _hook(plugin, "permissionRequest", question)
+    assert _asked_for(server) == [question["toolName"]]
+
+    for number, call in enumerate(calls):
+        _hook(plugin, "preToolUse", {**call, "toolCallId": f"next_{number}"})
+    # Each question is shown, and offers nothing to remember.
+    for _call in calls:
+        _hook(plugin, "permissionRequest", question)
+    assert _asked_for(server) == [None] * len(calls)
+
+
+def test_the_choice_for_the_session_ends_with_the_conversation(
+    server: _Server, plugin: dict[str, dict[str, Any]]
+) -> None:
+    def asked_in(conversation: str) -> list[Any]:
+        _hook(plugin, "preToolUse", {**_CALL, "sessionId": conversation})
+        _hook(plugin, "permissionRequest", {**_QUESTION, "sessionId": conversation})
+        return _asked_for(server)
+
+    _answer_with_remember(server)
+    assert asked_in("copilot-1") == ["powershell"]
+    assert asked_in("copilot-1") == []
+    # /clear, /new and a fork begin another conversation, and /resume goes back to one.
+    assert asked_in("copilot-2") == ["powershell"]
+    assert asked_in("copilot-1") == ["powershell"]
+
+    # A card that was open when the conversation changed does not count for the next one.
+    def answer_after_clear(_body: dict[str, Any]) -> _Answer:
+        _hook(plugin, "userPromptSubmitted", {"sessionId": "copilot-4", "cwd": "/repo"})
+        return 200, _card(behavior="allow", remember=True)
+
+    server.answers["permission-request"] = answer_after_clear
+    assert asked_in("copilot-3") == ["powershell"]
+    _answer_with_remember(server)
+    assert asked_in("copilot-4") == ["powershell"]
+
+
 def test_an_approval_lasts_only_seconds(monkeypatch: pytest.MonkeyPatch) -> None:
     now = 100.0
     monkeypatch.setattr(hooks.time, "monotonic", lambda: now)

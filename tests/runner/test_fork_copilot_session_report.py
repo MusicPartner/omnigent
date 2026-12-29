@@ -11,7 +11,7 @@ import pytest
 
 from omnigent._fork import patches
 from omnigent._fork.copilot_session_report import (
-    FRAME,
+    SESSION_REPORT_FRAME,
     SessionReport,
     SessionReportFrame,
     acp_report,
@@ -141,7 +141,7 @@ def test_the_adapter_puts_a_report_on_the_runners_frame() -> None:
     adapter: Any = object.__new__(ExecutorAdapter)
     adapter._translate_event(SessionReport(title="Fix it"), SimpleNamespace(emit=sent.append))
     assert sent == [SessionReportFrame(title="Fix it")]
-    assert sent[0].type == FRAME
+    assert sent[0].type == SESSION_REPORT_FRAME
 
 
 async def test_a_report_goes_to_the_routes_that_hold_it_and_a_failure_stays_here() -> None:

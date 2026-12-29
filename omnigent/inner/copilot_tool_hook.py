@@ -126,8 +126,39 @@ def build_pre_tool_use_hook(
     return on_pre_tool_use
 
 
+def leaves_sandbox(arguments: Mapping[str, object]) -> bool:
+    """Whether the model asks to run the call outside the sandbox (``requestSandboxBypass``)."""
+    return any(value and "sandbox" in key.lower() for key, value in arguments.items())
+
+
+def remembered_tool(
+    kind: str | None,
+    name: str,
+    arguments: Mapping[str, object],
+    *,
+    mode: str,
+    of_sub_agent: bool,
+) -> str | None:
+    """The tool that "don't ask again" may cover for this call, ``None`` when it is always asked.
+
+    That is a shell, or one tool of an MCP server. A file, a path or an address is asked about
+    each time, and so is a call that leaves the sandbox. In assisted mode Copilot's review wants
+    a person for just this call. A sub-agent's file can bring its own server of the same name.
+
+    :param kind: Copilot's kind of the permission request, e.g. ``"shell"`` or ``"mcp"``.
+    :param name: The tool, for an MCP tool with its server, e.g. ``"files/read"``.
+    """
+    if mode not in ("", "manual") or leaves_sandbox(arguments):
+        return None
+    return name if kind == "shell" or (kind == "mcp" and not of_sub_agent) else None
+
+
 async def result_answer(port: BridgePort, payload: Mapping[str, Any]) -> dict[str, str] | None:  # type: ignore[explicit-any]
-    """Answer Copilot's hook about a call that ended; ``None`` when no policy objects to it."""
+    """Answer Copilot's hook about a call that ended; ``None`` when no policy objects to it.
+
+    The model gets a warning beside the result, as from Claude Code's hook. The result itself
+    is not withheld.
+    """
     call = PolicyToolCall(*hook_policy_input(payload["toolName"], payload.get("toolArgs")))
     outcome = (
         {"error": payload["error"]}

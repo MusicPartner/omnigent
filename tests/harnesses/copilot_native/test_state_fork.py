@@ -612,7 +612,7 @@ def test_thinking_comes_before_its_answer_and_the_cost_at_the_end(
     assert thought["item_type"] == "reasoning"
     assert thought["item_data"]["content"] == [{"type": "reasoning_text", "text": "Let me see"}]
     assert said["item_type"] == "message"
-    assert spent == {"cumulative_cost_usd": pytest.approx(0.019)}
+    assert spent == {"cumulative_cost_usd": pytest.approx(0.019), "cost_covers_subagents": True}
     mirror.restart_runner()
     assert mirror.launch(recording) == []
 

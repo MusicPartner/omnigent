@@ -24,7 +24,11 @@ from omnigent.inner.copilot_hook_switch import (
     project_skill_folders,
     repository_hooks_may_answer,
 )
-from omnigent.inner.copilot_tool_hook import build_pre_tool_use_hook, result_answer
+from omnigent.inner.copilot_tool_hook import (
+    build_pre_tool_use_hook,
+    remembered_tool,
+    result_answer,
+)
 from omnigent.inner.secret_env import remove_env_prefix
 from omnigent.runtime.harnesses import _scaffold
 from omnigent.runtime.launch_contributions import agent_process_env
@@ -96,7 +100,9 @@ class CopilotSdk:
         self._looking = asyncio.Lock()
         self._port = tool_event_port(executor)
         self._bridged_tool_names: frozenset[str] = frozenset()
-        self.pre_tool_use_hook = build_pre_tool_use_hook(
+        # A permission request names the call, but not the sub-agent that makes it.
+        self._sub_agent_calls: set[object] = set()
+        self._judge_call = build_pre_tool_use_hook(
             lambda: executor._policy_evaluator,
             lambda: self._bridged_tool_names,
             self._port.evaluated,
@@ -107,6 +113,12 @@ class CopilotSdk:
         """Note that hooks run: the runtime waits for this one before it asks the model."""
         self._hooks_run = True
 
+    async def pre_tool_use_hook(self, hook_input: Any, invocation: Any) -> dict[str, str] | None:  # type: ignore[explicit-any]
+        """Show policies a call before it runs, and note whether a sub-agent makes it."""
+        if isinstance(hook_input, dict) and "agentId" in hook_input:
+            self._sub_agent_calls.add(hook_input.get("toolCallId"))
+        return await self._judge_call(hook_input, invocation)
+
     async def tool_result_hook(self, hook_input: Any, _invocation: Any) -> dict[str, str] | None:  # type: ignore[explicit-any]
         """Show policies a finished call; the server judged the result of a bridged tool."""
         if hook_input["toolName"] in self._bridged_tool_names:
@@ -114,19 +126,23 @@ class CopilotSdk:
         return await result_answer(self._port, hook_input)
 
     async def _session_rule(self, request: PermissionRequest, name: str) -> str | None:
-        """The tool that "don't ask again" may cover: a shell or a tool of an MCP server.
+        """The tool that "don't ask again" may cover for this call.
 
-        A file, a path or an address is asked about each time, and so is a command that leaves
-        the sandbox. A repository's hook can change a call after the policies judged it, and in
-        assisted mode Copilot's review wants a person for just this call.
+        A repository's hook can change a call after the policies judged it.
         """
-        if self.permission_mode not in ("", "manual") or await self.repository_may_answer():
+        if await self.repository_may_answer():
             return None
         kind = getattr(request, "kind", None)
-        if kind == "shell" and not getattr(request, "request_sandbox_bypass", None):
-            return name
         # Two servers can have a tool of the same name.
-        return f"{getattr(request, 'server_name', '')}/{name}" if kind == "mcp" else None
+        server = f"{getattr(request, 'server_name', '')}/" if kind == "mcp" else ""
+        bypass = getattr(request, "request_sandbox_bypass", None)
+        return remembered_tool(
+            kind,
+            server + name,
+            {"requestSandboxBypass": bypass},
+            mode=self.permission_mode,
+            of_sub_agent=getattr(request, "tool_call_id", None) in self._sub_agent_calls,
+        )
 
     async def repository_may_answer(self) -> bool:
         """Whether a repository's hook could approve a call that needs a person or a review.
@@ -698,7 +714,7 @@ def with_file_text(messages: list[Message]) -> list[Message]:
     Attached files and tool calls go into the message text, as the ACP path does; images
     stay as they are.
     """
-    from omnigent._fork.copilot_history import with_tool_details
+    from omnigent._fork.tool_history import with_tool_details
     from omnigent.inner.acp_executor import AcpExecutor
 
     folded: list[Message] = []
