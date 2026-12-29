@@ -1,8 +1,7 @@
 """Built-in Azure DevOps access policy for MCP tools, ``git`` and ``az repos`` (fork).
 
 One factory, :func:`azure_devops_policy`, gates three surfaces, on Azure DevOps Services
-(``dev.azure.com``, ``*.visualstudio.com``) and on the Server hosts configured for the
-``azure_devops_server`` feature:
+(``dev.azure.com``, ``*.visualstudio.com``) and on the configured Server hosts:
 
 - **MCP tools** of the configured Azure DevOps MCP servers (``mcp_servers``). Servers name
   their tools differently, so the arguments decide first: comment text, a vote, PR fields
@@ -32,8 +31,7 @@ Server) or ``project/repo``, which matches that repository in any organization o
 collection. A URL entry matches only a call that names its organization: ``az repos`` without
 ``--org`` and MCP calls use a default organization the policy cannot see, so they ask. A call
 must name the project to match; most MCP calls rely on the server's default project, so
-their writes ask. The policy abstains while the ``azure_devops_server``
-feature is off.
+their writes ask.
 
 A proxy tool (``proxy_tools``, default ``run_tool``, ``call_tool`` and ``execute_tool``) that a
 gateway MCP server exposes to run another tool by name is judged by that inner tool and its
@@ -51,7 +49,6 @@ from typing import Any
 
 from omnigent.git_providers import EnvInstances
 from omnigent.git_providers.azure_devops import parse_azure_devops_remote
-from omnigent.git_providers.azure_devops_server import server_support_enabled
 from omnigent.policies.builtins._shell import (
     MAX_SHELL_NESTING,
     SHELL_TOOLS,
@@ -778,8 +775,8 @@ def azure_devops_policy(
             command = arguments.get("command")
             if not isinstance(command, str) or not _GATED_COMMAND.search(command):
                 return None
-            return check_shell(command) if server_support_enabled() else None
-        if not raw_tool.lower().startswith(prefixes) or not server_support_enabled():
+            return check_shell(command)
+        if not raw_tool.lower().startswith(prefixes):
             return None
         return check_mcp(raw_tool, arguments)
 

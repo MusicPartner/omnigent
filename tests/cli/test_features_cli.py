@@ -85,7 +85,7 @@ def test_listing_reports_owner_default_source_and_runner_effect(
     assert rows["runner_pool"].effective is True
     assert rows["runner_pool"].sources == ("process environment",)
     assert rows["claude_osc_status"].effective is False
-    assert rows["acp_policy_all_tools"].effective is False
+    assert rows["pi_claude_plugins"].effective is False
     assert rows["usage_page"].effective is None  # web-owned: no host effect
 
     payload = json.loads(invoke("--json").output)
@@ -119,15 +119,15 @@ def test_set_rejects_unknown_name_and_lists_runner_flags(windows_store: dict[str
     result = invoke("set", "runner_pool,typo_flag")
     assert result.exit_code != 0
     assert "typo_flag" in result.output
-    assert "acp_policy_all_tools" in result.output
+    assert "pi_claude_plugins" in result.output
     assert FEATURES_ENV_VAR not in windows_store
 
 
 def test_set_keeps_disable_and_replaces_prior_entry(windows_store: dict[str, str]) -> None:
     windows_store[FEATURES_ENV_VAR] = "runner_pool,usage_page"
-    result = invoke("set", "-runner_pool,acp_policy_all_tools")
+    result = invoke("set", "-runner_pool,pi_claude_plugins")
     assert result.exit_code == 0, result.output
-    assert windows_store[FEATURES_ENV_VAR] == "usage_page,-runner_pool,acp_policy_all_tools"
+    assert windows_store[FEATURES_ENV_VAR] == "usage_page,-runner_pool,pi_claude_plugins"
     assert "Restart the host" in result.output
 
 
@@ -144,8 +144,8 @@ def test_set_warns_for_server_owned_flag_but_writes(windows_store: dict[str, str
 def test_unset_removes_both_forms_and_deletes_empty_variable(
     windows_store: dict[str, str],
 ) -> None:
-    windows_store[FEATURES_ENV_VAR] = "runner_pool,-acp_policy_all_tools"
-    assert invoke("unset", "-runner_pool,acp_policy_all_tools").exit_code == 0
+    windows_store[FEATURES_ENV_VAR] = "runner_pool,-pi_claude_plugins"
+    assert invoke("unset", "-runner_pool,pi_claude_plugins").exit_code == 0
     assert FEATURES_ENV_VAR not in windows_store
 
 

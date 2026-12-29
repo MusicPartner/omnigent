@@ -238,7 +238,6 @@ FEATURES: tuple[ForkFeature, ...] = (
         id="policy_parity",
         title="Policy and question support across harnesses",
         upstream_pr=True,
-        flags=("acp_policy_all_tools",),
         paths=(
             "omnigent/_fork/acp_copilot_policy.py",
             "omnigent/_fork/acp_question.py",
@@ -312,7 +311,6 @@ FEATURES: tuple[ForkFeature, ...] = (
         id="azure_devops",
         title="Azure DevOps Server",
         upstream_pr=True,
-        flags=("azure_devops_server",),
         paths=(
             "omnigent/_fork/azure_devops_*.py",
             "omnigent/git_providers/azure_devops_server.py",

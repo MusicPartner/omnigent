@@ -22,6 +22,7 @@ from omnigent.inner import acp_assisted as assisted
 from omnigent.inner import acp_copilot_policy_hook as hook
 from omnigent.inner import copilot_cli_modes, sandbox
 from omnigent.inner.acp_executor import AcpAgentConfig, AcpExecutor
+from omnigent.inner.acp_policy_server_setting import STAMP_ENV_VAR
 from omnigent.inner.copilot_hook_switch import HOOK_NOT_RUN
 from omnigent.inner.datamodel import OSEnvSandboxSpec, OSEnvSpec
 from omnigent.inner.executor import (
@@ -121,17 +122,16 @@ def test_the_agent_of_an_executor_is_known_or_the_launch_fails() -> None:
 
 
 @pytest.mark.parametrize(
-    ("value", "expected"),
+    ("environ", "expected"),
     [
-        ("acp_policy_all_tools", True),
-        (" usage_page , acp_policy_all_tools ", True),
-        ("acp_policy_all_tools,-acp_policy_all_tools", False),
-        ("usage_page", False),
-        ("", False),
+        ({STAMP_ENV_VAR: "1"}, True),
+        ({STAMP_ENV_VAR: "0"}, False),
+        ({"OMNIGENT_FEATURES": "acp_policy_all_tools"}, False),
+        ({}, False),
     ],
 )
-def test_opted_in_reads_the_release_feature(value: str, expected: bool) -> None:
-    assert hook.opted_in({"OMNIGENT_FEATURES": value}) is expected
+def test_opted_in_follows_the_servers_value_alone(environ: dict[str, str], expected: bool) -> None:
+    assert hook.opted_in(environ) is expected
 
 
 def test_opted_in_ignores_the_removed_variable() -> None:
@@ -183,10 +183,10 @@ def test_strip_hook_reason_falls_back_to_the_kind() -> None:
 @pytest.mark.parametrize(
     ("opt_in", "command", "evaluator", "expected"),
     [
-        ("acp_policy_all_tools", "copilot --acp", True, "1"),
-        ("", "copilot --acp", True, None),
-        ("acp_policy_all_tools", "goose acp", True, None),
-        ("", "copilot --acp", False, None),
+        ("1", "copilot --acp", True, "1"),
+        ("0", "copilot --acp", True, None),
+        ("1", "goose acp", True, None),
+        ("0", "copilot --acp", False, None),
     ],
 )
 def test_spawn_env_asks_only_for_an_opted_in_copilot_with_policies(
@@ -199,7 +199,7 @@ def test_spawn_env_asks_only_for_an_opted_in_copilot_with_policies(
 ) -> None:
     home = tmp_path / "home"
     monkeypatch.setenv("COPILOT_HOME", str(home))
-    monkeypatch.setenv("OMNIGENT_FEATURES", opt_in)
+    monkeypatch.setenv(STAMP_ENV_VAR, opt_in)
     ex = _with_gate(AcpExecutor(AcpAgentConfig(command=command), cwd=str(tmp_path)))
     if evaluator:
         ex._policy_evaluator = lambda *_: None  # type: ignore[assignment,return-value]
@@ -215,7 +215,7 @@ def test_spawn_env_asks_only_for_an_opted_in_copilot_with_policies(
 def _opted_in_executor(
     monkeypatch: pytest.MonkeyPatch, workspace: Path, command: str = "copilot --acp", **kwargs: Any
 ) -> AcpExecutor:
-    monkeypatch.setenv("OMNIGENT_FEATURES", "acp_policy_all_tools")
+    monkeypatch.setenv(STAMP_ENV_VAR, "1")
     ex = AcpExecutor(AcpAgentConfig(command=command), cwd=str(workspace), **kwargs)
     ex._policy_evaluator = lambda *_: None  # type: ignore[assignment,return-value]
     return _with_gate(ex)
@@ -240,12 +240,12 @@ async def test_each_launch_loads_its_own_plugin_after_the_persons_until_the_clos
     assert len(names) == 2
     assert folders[0] != folders[1] and not folders[0].exists()
 
-    monkeypatch.setenv("OMNIGENT_FEATURES", "")
+    monkeypatch.setenv(STAMP_ENV_VAR, "0")
     env = ex._build_spawn_env()
     assert hook.ASK_ALL_ENV not in env and ex._sandbox_launch(tuple(env))[1] == ["--acp", *own]
     assert not folders[1].exists()
 
-    monkeypatch.setenv("OMNIGENT_FEATURES", "acp_policy_all_tools")
+    monkeypatch.setenv(STAMP_ENV_VAR, "1")
     last = Path(ex._sandbox_launch(tuple(ex._build_spawn_env()))[1][-1])
     await ex.close()
     assert not last.exists()
@@ -332,7 +332,7 @@ async def test_a_copilot_too_old_for_the_hook_is_refused_at_launch(
     monkeypatch.setenv("COPILOT_HOME", str(tmp_path / "home"))
     ex = _opted_in_executor(monkeypatch, tmp_path)
     if not relies:
-        monkeypatch.setenv("OMNIGENT_FEATURES", "")
+        monkeypatch.setenv(STAMP_ENV_VAR, "0")
     monkeypatch.setattr(copilot_cli_modes.subprocess, "run", run)
     started: list[AcpExecutor] = []
 
@@ -365,7 +365,7 @@ def test_a_launch_that_cannot_have_the_hook_is_refused(
         ex._build_spawn_env()
 
 
-@pytest.mark.parametrize("opt_in", ["acp_policy_all_tools", ""])
+@pytest.mark.parametrize("opt_in", ["1", "0"])
 def test_an_older_releases_hook_file_stays_for_its_sessions_and_silent_in_ours(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, opt_in: str
 ) -> None:
@@ -377,7 +377,7 @@ def test_an_older_releases_hook_file_stays_for_its_sessions_and_silent_in_ours(
         file.write_text("{}", encoding="utf-8")
     monkeypatch.setenv("COPILOT_HOME", str(home))
     ex = _opted_in_executor(monkeypatch, tmp_path)
-    monkeypatch.setenv("OMNIGENT_FEATURES", opt_in)
+    monkeypatch.setenv(STAMP_ENV_VAR, opt_in)
     env = ex._build_spawn_env()
     assert sorted((home / "hooks").iterdir()) == files
     # What the old file answers to; set, each call would be asked or checked twice.

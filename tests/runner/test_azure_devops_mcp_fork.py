@@ -77,10 +77,9 @@ def envelope(value: object) -> dict[str, Any]:
 
 @pytest.fixture(autouse=True)
 def server_host(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    """Configure one Server host and turn the ``azure_devops_server`` feature on."""
+    """Configure one Server host."""
     monkeypatch.setattr(metadata, "entry_points", lambda **_: ())
     monkeypatch.setenv(HOSTS_ENV, "devops.example.com")
-    monkeypatch.setenv("OMNIGENT_FEATURES", "azure_devops_server")
     reset_for_tests()
     yield
     reset_for_tests()
@@ -209,8 +208,8 @@ def test_a_github_call_stays_with_github() -> None:
     )
 
 
-def test_flag_off_keeps_todays_behaviour(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("OMNIGENT_FEATURES")
+def test_without_a_configured_server_upstream_answers(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(HOSTS_ENV)
     reset_for_tests()
     change = {"repositoryId": "Repo", "pullRequestId": 7, "status": "completed"}
     assert extract_prs("ado__update_pull_request", change, server_pr()) == ([], False)

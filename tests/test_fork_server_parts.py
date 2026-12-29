@@ -15,6 +15,7 @@ def test_registered_parts_mount_in_the_order_the_app_relies_on() -> None:
     assert [part.id for part in server_app._ordered_parts()] == [
         "connection state",
         "central settings",
+        "azure devops server",
         "project connections",
         "host agents",
         "acp agent names",

@@ -5,9 +5,7 @@ read-only command or a file read never reaches ``session/request_permission`` an
 policies such as ``max_tool_calls_per_session`` miss it. ACP has no pre-tool hook,
 but an ``ask`` from one of the CLI's ``preToolUse`` hooks turns the call into a
 permission request. A session gets such a hook when the server enabled
-``acp_policy.all_tools`` (see :mod:`omnigent.inner.acp_policy_server_setting`); a runner
-started by an older server falls back to the host's
-``OMNIGENT_FEATURES=acp_policy_all_tools``.
+``acp_policy.all_tools`` (see :mod:`omnigent.inner.acp_policy_server_setting`).
 
 The hook is a plugin in a private folder of this process, named with ``--plugin-dir``.
 Plugin hooks run after the user's and the repository's, so policies see a command as those
@@ -91,7 +89,6 @@ from omnigent.runtime.launch_contributions import (
     env_replacement,
 )
 from omnigent.runtime.tool_events import ToolCallEvent, tool_event_port
-from omnigent.server.feature_flags import Feature, resolve_feature_flags
 
 logger = logging.getLogger(__name__)
 
@@ -149,9 +146,8 @@ class HookUnavailableError(RuntimeError):
 
 
 def opted_in(environ: Mapping[str, str] | None = None) -> bool:
-    """Whether every tool call goes to policies: the server's value, else the host's flag."""
-    host_flag_on = resolve_feature_flags(environ).enabled(Feature.ACP_POLICY_ALL_TOOLS)
-    return server_setting.resolve(host_flag_on, environ)
+    """Whether the server sends every tool call to policies."""
+    return server_setting.stamped_value(environ) is True
 
 
 def _plugin_files(folder: Path, prompt_hook: _Params | None = None) -> dict[str, str]:

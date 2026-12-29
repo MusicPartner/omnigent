@@ -60,10 +60,9 @@ class FakeKeyring(KeyringBackend):
 
 @pytest.fixture
 def store(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeKeyring]:
-    """A fake keyring, the feature on, one listed Server, and no other ambient credential."""
+    """A fake keyring, one listed Server, and no other ambient credential."""
     monkeypatch.setattr(metadata, "entry_points", lambda **_: ())
     monkeypatch.setenv("OMNIGENT_GIT_PROVIDER_AZURE_DEVOPS_HOSTS", "devops.example.com/tfs")
-    monkeypatch.setenv("OMNIGENT_FEATURES", "azure_devops_server")
     monkeypatch.delenv(STAMP_ENV_VAR, raising=False)
     monkeypatch.delenv("AZURE_DEVOPS_EXT_PAT", raising=False)
     # Never read a token file or run az on the test machine.
@@ -135,10 +134,10 @@ def test_server_pats_go_only_to_their_origin_or_a_host_this_machine_lists(
     assert provider._token(SERVER_REPO) == AzureToken("tfs-pat", "pat")
 
 
-def test_the_store_is_not_read_while_the_feature_is_off(
+def test_the_store_is_not_read_without_a_configured_server(
     store: FakeKeyring, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("OMNIGENT_FEATURES", "-azure_devops_server")
+    monkeypatch.delenv("OMNIGENT_GIT_PROVIDER_AZURE_DEVOPS_HOSTS")
     monkeypatch.setenv("AZURE_DEVOPS_EXT_PAT", "env")
     store.set_password(DEFAULT, USERNAME, "default-pat")
     assert provider._token(SERVICES_REPO) == AzureToken("env", "pat")

@@ -24,10 +24,9 @@ _WRITABLE = {"write_repos": [_SERVICES, "Proj/Repo"]}
 
 @pytest.fixture(autouse=True)
 def server_host(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    """Configure one Server host and turn the ``azure_devops_server`` feature on."""
+    """Configure one Server host."""
     monkeypatch.setattr(metadata, "entry_points", lambda **_: ())
     monkeypatch.setenv("OMNIGENT_GIT_PROVIDER_AZURE_DEVOPS_HOSTS", "devops.example.com")
-    monkeypatch.setenv("OMNIGENT_FEATURES", "azure_devops_server")
     reset_for_tests()
     yield
     reset_for_tests()
@@ -413,11 +412,11 @@ def test_windows_shell_forms_are_inspected() -> None:
     assert _result("PowerShell", {"command": command}, **_WRITABLE) == "DENY"
 
 
-def test_flag_off_abstains(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("OMNIGENT_FEATURES")
+def test_services_are_judged_without_a_configured_server(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("OMNIGENT_GIT_PROVIDER_AZURE_DEVOPS_HOSTS")
     reset_for_tests()
-    assert _shell(f"git push --force {_SERVICES} feature") == "ALLOW"
-    assert _result("ado__create_pull_request", {"repositoryId": "Repo", "title": "T"}) == "ALLOW"
+    assert _shell(f"git push --force {_SERVICES} feature") == "DENY"
+    assert _result("ado__create_pull_request", {"repositoryId": "Repo", "title": "T"}) == "ASK"
 
 
 def test_registered_with_valid_parameters() -> None:

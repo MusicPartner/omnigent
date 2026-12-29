@@ -19,7 +19,6 @@ from omnigent.runtime.launch_contributions import (
     LaunchStage,
     register_launch_contributor,
 )
-from omnigent.server.feature_flags import Feature
 
 _EXECUTOR = "omnigent.inner.acp_executor"
 
@@ -129,7 +128,6 @@ registry.register(
         description=(
             "Policies check every tool call of Copilot ACP, not only those it asks you to approve."
         ),
-        feature=Feature.ACP_POLICY_ALL_TOOLS,
         default_value=False,
         allowed_values=(True, False),
         applies=registry.APPLIES_NEW_SESSIONS,

@@ -10,24 +10,11 @@ runner's environment (``OMNIGENT_SERVER_AZURE_DEVOPS_SERVER``). Standard library
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
 
 from omnigent._fork.central_settings import state
 
 HOSTS_ENV_VAR = "OMNIGENT_GIT_PROVIDER_AZURE_DEVOPS_HOSTS"
 STAMP_ENV_VAR = "OMNIGENT_SERVER_AZURE_DEVOPS_SERVER"
-
-
-@dataclass(frozen=True)
-class ServerStamp:
-    """The enforced Azure DevOps Server settings as a process sees them.
-
-    :ivar enabled: Whether the list applies; the server sends a list only when it applies.
-    :ivar entries: Host entries, ``host[:port][/prefix][@api-version]``.
-    """
-
-    enabled: bool
-    entries: tuple[str, ...]
 
 
 def split_entries(value: object) -> tuple[str, ...]:
@@ -42,13 +29,10 @@ def split_entries(value: object) -> tuple[str, ...]:
     return tuple(dict.fromkeys(entry for entry in cleaned if entry))
 
 
-def server_stamp(environ: Mapping[str, str] | None = None) -> ServerStamp | None:
-    """The enforced host list this process applies, or ``None`` when hosts decide.
+def server_stamp(environ: Mapping[str, str] | None = None) -> tuple[str, ...]:
+    """The enforced host entries this process applies; none when hosts decide.
 
     On the server this is the enforced value; on a runner, the stamp in its environment; on a
     host, the list the server pushed to it.
     """
-    entries = state.central_value("azure_devops_server", environ)
-    if not entries:
-        return None
-    return ServerStamp(True, tuple(entries))
+    return tuple(state.central_value("azure_devops_server", environ) or ())

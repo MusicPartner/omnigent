@@ -2,18 +2,18 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+from typing import Any
+
 import httpx
 import pytest
 from fastapi import FastAPI
 
+from omnigent._fork import server_app
+from omnigent._fork.central_settings import state
 from omnigent._fork.project_connection_runner import server_may_have_connections
-from omnigent.server.feature_flags import Feature, resolve_feature_flags
-
-_FORK_WEB_FEATURES = (
-    Feature.ACP_POLICY_ALL_TOOLS,
-    Feature.AZURE_DEVOPS_SERVER,
-    Feature.OUTBOUND_PRIVACY,
-)
+from omnigent.server.feature_flags import resolve_feature_flags
+from omnigent.stores.central_settings_store import CentralSettingsStore
 
 
 @pytest.mark.asyncio
@@ -22,8 +22,7 @@ async def test_info_reports_the_fork_web_flags_off_by_default(client: httpx.Asyn
 
     assert resp.status_code == 200
     features = resp.json()["features"]
-    for feature in _FORK_WEB_FEATURES:
-        assert features[feature.value] is False
+    assert features["outbound_privacy"] is features["azure_devops_server"] is False
     # Always on: a runner or web client of an earlier build still asks.
     assert features["unattended_sessions"] is features["project_connections"] is True
     assert await server_may_have_connections(client) is True
@@ -39,3 +38,23 @@ async def test_info_reports_outbound_privacy_on_live(
 
     assert features["outbound_privacy"] is True
     assert features["azure_devops_server"] is False
+
+
+@pytest.mark.parametrize(
+    ("hosts", "offered"),
+    [(["devops.example.com/tfs"], True), (["dev.azure.com"], False), (None, False)],
+)
+def test_a_server_that_just_started_offers_azure_devops_while_it_names_a_server_host(
+    db_uri: str, monkeypatch: pytest.MonkeyPatch, hosts: list[str] | None, offered: bool
+) -> None:
+    monkeypatch.setattr(state, "_server", None)
+    monkeypatch.delenv("OMNIGENT_GIT_PROVIDER_AZURE_DEVOPS_HOSTS", raising=False)
+    if hosts is not None:
+        CentralSettingsStore(db_uri).write(
+            "azure_devops_server", mode="enforced", value=hosts, actor=None, require_admin=False
+        )
+    accounts: Any = SimpleNamespace(storage_location=db_uri)
+    server = server_app.prepare({}, resolve_feature_flags({}), accounts, {})
+    features: dict[str, bool] = {}
+    server.add_frontend_features(features, server.feature_flags)
+    assert features["azure_devops_server"] is offered

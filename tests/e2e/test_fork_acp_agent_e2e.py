@@ -95,10 +95,15 @@ def stack(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Stack]:
     command = shlex.join([sys.executable, fork_acp_agent.__file__])
     agents = [{"name": "Fake Agent", "command": command}]
     (host_config / "config.yaml").write_text(yaml.safe_dump({"acp": {"agents": agents}}))
+    # A Copilot agent on this host would get the policy hook.
+    pins = server_config / "server.yaml"
+    pins.write_text(yaml.safe_dump({"acp_policy": {"all_tools": True}}))
     copilot_home = root / "copilot-home"
     with (
         server_runner(
-            root / "stack", server_env={"OMNIGENT_CONFIG_HOME": str(server_config)}
+            root / "stack",
+            server_env={"OMNIGENT_CONFIG_HOME": str(server_config)},
+            server_args=("--config", str(pins)),
         ) as processes,
         httpx.Client(base_url=processes.base_url, trust_env=False, timeout=60) as client,
     ):
@@ -106,8 +111,6 @@ def stack(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Stack]:
             env={
                 "OMNIGENT_CONFIG_HOME": str(host_config),
                 "USERPROFILE": str(processes.runner_home),
-                # A Copilot agent on this host would get the policy hook.
-                "OMNIGENT_FEATURES": "acp_policy_all_tools",
                 "COPILOT_HOME": str(copilot_home),
                 "COPILOT_GITHUB_TOKEN": "unused-test-token",
                 "COPILOT_PROVIDER_API_KEY": "unused-test-key",

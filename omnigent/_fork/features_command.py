@@ -11,6 +11,8 @@ from omnigent._fork.patches import Patch, register
 # Still named in the settings of servers and hosts, which must start all the same.
 RETIRED_FLAGS = frozenset(
     {
+        "acp_policy_all_tools",
+        "azure_devops_server",
         "connection_attribution_headers",
         "credentials_fail_closed",
         "project_connections",

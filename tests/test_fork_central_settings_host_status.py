@@ -92,7 +92,9 @@ class TestHostStatus:
 
     def test_a_setting_from_a_later_release_asks_for_a_newer_client(self) -> None:
         first = [
-            setting.capability for setting in registry.settings() if setting.feature is not None
+            setting.capability
+            for setting in registry.settings()
+            if setting.capability != _LATER.capability
         ]
         row = host_status(_LATER, "h1", "Alpha", first, "0.25.0")
         assert row.status == UNSUPPORTED

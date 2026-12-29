@@ -115,7 +115,7 @@ one, which reviews the pull request and drafts comments for you to post.
 
 **Set it up from the Azure DevOps template**
 
-This template appears when the `azure_devops_server` feature is on, and it
+This template appears when the server names an Azure DevOps Server host, and it
 needs an Azure DevOps MCP server connected in **Settings > MCP**. Without one,
 the session falls back to the Azure CLI with the `azure-devops` extension.
 

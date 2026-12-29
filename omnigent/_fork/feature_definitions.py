@@ -19,29 +19,8 @@ def fork_feature_definitions() -> tuple[FeatureDefinition, ...]:
 
     return (
         FeatureDefinition(
-            feature=Feature.ACP_POLICY_ALL_TOOLS,
-            description=(
-                "Send every Copilot ACP tool call to TOOL_CALL policies when the server "
-                "config sets acp_policy.all_tools"
-            ),
-            owner="runner",
-            review_by_release="0.28.0",
-            frontend_visible=False,
-        ),
-        FeatureDefinition(
             feature=Feature.RUNNER_POOL,
             description="Keep pre-started idle runner processes on a Windows host",
-            owner="runner",
-            review_by_release="0.28.0",
-            frontend_visible=False,
-        ),
-        FeatureDefinition(
-            feature=Feature.AZURE_DEVOPS_SERVER,
-            description=(
-                "Recognize on-premises Azure DevOps Server hosts listed in "
-                "OMNIGENT_GIT_PROVIDER_AZURE_DEVOPS_HOSTS or the server config "
-                "azure_devops.server_hosts"
-            ),
             owner="runner",
             review_by_release="0.28.0",
             frontend_visible=False,

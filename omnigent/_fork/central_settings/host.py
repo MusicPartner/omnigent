@@ -62,15 +62,7 @@ def decode_frame_object(msg: dict[str, Any]) -> HostCentralSettingsFrame:
 
 
 def push_to_host(central: state.CentralSettings, conn: Any) -> None:
-    """Send *conn* the current values when its host advertises the capability.
-
-    Sends nothing while no setting that hosts take is available, so a deployment that never
-    turned one on adds no frames.
-    """
-    if not any(
-        each.host_delivered and central.setting_enabled(each) for each in registry.settings()
-    ):
-        return
+    """Send *conn* the current values when its host advertises the capability."""
     if registry.CAP_CENTRAL_SETTINGS not in conn.hello.capabilities:
         return
     conn.enqueue(encode_frame(HostCentralSettingsFrame(central.host_values())))
@@ -94,6 +86,9 @@ def _build_settings(
         if permission_store is not None
         else None
     )
+    if store is not None:
+        # /v1/info answers from the rows in memory, so a server that just started has them.
+        store.read_all()
     return state.build_central_settings(
         config=config, environ=os.environ, store=store, feature_enabled=feature_flags.enabled
     )

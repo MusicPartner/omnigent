@@ -111,7 +111,7 @@ def test_a_launch_frame_carries_nothing_while_every_feature_is_off(
     register_only(monkeypatch, *flagged_settings())
     store = _Store({"outbound_privacy": _row(ENFORCED, True)})
     state.build_central_settings(
-        config={"acp_policy": {"all_tools": True}},
+        config={},
         environ={},
         store=store,  # type: ignore[arg-type]
         feature_enabled=lambda feature: False,
@@ -130,13 +130,7 @@ def test_a_launch_frame_carries_each_enforced_value_in_its_wire_form() -> None:
             "azure_devops_server": _row(ENFORCED, ["devops.example.com/tfs"]),
             "claude_client_label": _row(HOST_DECIDES, "cli"),
         },
-        features=frozenset(
-            {
-                Feature.OUTBOUND_PRIVACY,
-                Feature.ACP_POLICY_ALL_TOOLS,
-                Feature.AZURE_DEVOPS_SERVER,
-            }
-        ),
+        features=frozenset({Feature.OUTBOUND_PRIVACY}),
     )
     payload = _launch_payload()
     runner_settings.add_to_launch_payload(payload)
@@ -507,17 +501,6 @@ def test_a_host_is_pushed_the_values_only_when_it_advertises_the_capability() ->
     assert json.loads(capable.sent[0])["settings"] == {"outbound_privacy": True}
 
 
-def test_nothing_is_pushed_while_every_feature_is_off() -> None:
-    central = _serve({"outbound_privacy": _row(ENFORCED, True)}, features=frozenset())
-    sent: list[str] = []
-    conn = SimpleNamespace(
-        hello=SimpleNamespace(capabilities=[registry.CAP_CENTRAL_SETTINGS]),
-        enqueue=sent.append,
-    )
-    host.push_to_host(central, conn)
-    assert sent == []
-
-
 # readers follow the central value
 
 
@@ -553,15 +536,6 @@ def test_the_server_applies_its_own_privacy_value_with_its_feature_on() -> None:
     assert outbound_privacy_enabled() is True
 
 
-def test_the_copilot_policy_follows_the_stamp_over_the_host_flag(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv(ACP_ENV, "0")
-    assert acp_setting.resolve(host_flag_on=True) is False
-    monkeypatch.delenv(ACP_ENV)
-    assert acp_setting.resolve(host_flag_on=True) is True
-
-
 # the Azure DevOps Server list in the host process
 
 
@@ -589,7 +563,7 @@ def test_the_host_info_op_reports_a_server_remote_as_azure_devops_once_it_holds_
     assert pr_info(str(repository)).get("provider") != "azure_devops"
 
     state.apply_host_values({"azure_devops_server": ("devops.example.com",)})
-    assert ado_config.server_stamp() is not None
+    assert ado_config.server_stamp() == ("devops.example.com",)
     assert pr_info(str(repository))["provider"] == "azure_devops"
 
 

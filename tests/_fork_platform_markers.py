@@ -6555,6 +6555,17 @@ MARKER_ENTRIES = (
     ),
 )
 
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    MarkerEntry(
+        "tests/git_providers/test_azure_devops_descriptor.py::"
+        "test_configured_hosts_are_not_claimed",
+        "skip",
+        "the fork supports Azure DevOps Server "
+        "(covered by tests/git_providers/test_azure_devops_descriptor_fork.py)",
+    ),
+)
+
 # These upstream tests count database reads or list the labels a fork drops. A session's
 # project connection adds its own, which the project connection tests cover, so the rest of
 # each test runs as if no session could have a connection.

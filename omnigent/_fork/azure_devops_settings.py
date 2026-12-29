@@ -11,7 +11,7 @@ from omnigent._fork.central_settings.registry import (
     register,
 )
 from omnigent._fork.central_settings.value_types import StringList
-from omnigent.server.feature_flags import Feature
+from omnigent._fork.server_app import ForkServer, ServerPart, register_server_part
 
 # Host capability: the host stamps the server's hosts into the runners it launches.
 CAP_AZURE_DEVOPS_SERVER = "azure_devops_server_config"
@@ -51,7 +51,6 @@ register(
             "Your organization's own Azure DevOps Server addresses. They are added to each "
             "host's own list."
         ),
-        feature=Feature.AZURE_DEVOPS_SERVER,
         value_type=_ServerHosts(),
         modes=MODES,
         default_value=(),
@@ -66,4 +65,17 @@ register(
         resolve=_resolve_union,
         order=30,
     )
+)
+
+
+def _add_frontend_features(server: ForkServer, features: dict[str, bool]) -> None:
+    from omnigent.git_providers.azure_devops_server import parse_server_entry
+
+    # The web offers the Azure DevOps trigger only while this server names a Server host.
+    hosts = server.central_settings.enforced_value("azure_devops_server", cached=True) or ()
+    features["azure_devops_server"] = any(parse_server_entry(host) for host in hosts)
+
+
+register_server_part(
+    ServerPart("azure devops server", 35, add_frontend_features=_add_frontend_features)
 )
