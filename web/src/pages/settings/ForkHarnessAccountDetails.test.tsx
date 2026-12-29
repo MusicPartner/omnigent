@@ -918,17 +918,22 @@ it("shows no version on the terminal's card when an older host sends Copilot ACP
   expect(card("acp:copilot-cli").getByText("Installed 1.0.129")).toBeTruthy();
 });
 
-it("leaves out the harnesses that a host says it can't run", () => {
-  const listed = { "claude-native": true, pi: false, "pi-native": false };
-  hosts = [host({ configured_harnesses: listed })];
+it("says which harnesses the host's system can't run, without a button that must fail", () => {
+  const listed = { "claude-native": true, cursor: true, "cursor-native": false };
+  hosts = [host({ configured_harnesses: { ...listed, "unavailable:cursor-native": true } })];
+  versions = { "cursor-native": versionView("cursor", "Cursor", { can_update: true }) };
   renderAt("/settings/harnesses");
-  const pi = () => screen.queryByTestId(/^harness-card-pi/);
-  expect(pi()).not.toBeNull();
+
+  const reason = "The Cursor terminal is not available on Windows yet. Choose another agent.";
+  const card = screen.getByTestId("harness-card-cursor-native");
+  expect(within(card).getByText("Not supported on Windows")).toBeTruthy();
+  expect(card).toHaveTextContent(`Can’t start: ${reason}`);
+  expect(within(card).queryByRole("button")).toBeNull();
+  expect(card.closest("a")).toBeNull();
   cleanup();
 
-  const refused = { "unavailable:pi": true, "unavailable:pi-native": true };
-  hosts = [host({ configured_harnesses: { ...listed, ...refused } })];
-  renderAt("/settings/harnesses");
-  expect(pi()).toBeNull();
-  expect(screen.getByTestId("harness-card-claude-native")).toBeTruthy();
+  renderAt("/settings/harnesses/cursor-native");
+  expect(screen.getByText("Not supported on Windows")).toBeTruthy();
+  expect(screen.getByText(new RegExp(reason))).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /set up|install|update/i })).toBeNull();
 });

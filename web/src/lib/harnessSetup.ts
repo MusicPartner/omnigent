@@ -11,6 +11,7 @@
 import { isAutoHarness, type SetupStepWire } from "@/lib/agentLabels";
 import type { Host } from "@/hooks/useHosts";
 import { isFeatureEnabled, type ServerInfo } from "@/lib/capabilities";
+import { unavailableOnHost } from "@/lib/forkUnavailableHarnesses";
 import { canonicalNativeHarness } from "@/lib/nativeHarnessModes";
 
 /** Whether a step is satisfied, still needed, or not locally determinable. */
@@ -53,6 +54,7 @@ export type HarnessReadinessReason =
   | "unconfigured"
   | "version-too-low"
   | "tmux-unavailable"
+  | "not-supported"
   | "readiness-error";
 
 export interface HarnessReadinessExplanation {
@@ -137,6 +139,9 @@ export function harnessReadinessOnHost(
     return harnessReadinessResult("available", "readiness-unknown", false, null);
   }
 
+  if (unavailableOnHost(harness, host)) {
+    return harnessReadinessResult("unavailable", "not-supported", true, null);
+  }
   const availability = configured[harness];
   if (availability === true) {
     return harnessReadinessResult("available", "ready", false, null);
@@ -267,6 +272,7 @@ export function harnessUnavailableReasonOnHost(
   host: Host | undefined | null,
 ): string | null {
   if (!harness || !host?.configured_harnesses) return null;
+  if (unavailableOnHost(harness, host)) return "not-supported";
   const availability = host.configured_harnesses[harness];
   if (availability === false) {
     if (isCodexHarness(harness)) return "binary-missing";
@@ -329,6 +335,7 @@ export function harnessUnconfiguredOnHost(
  * flag-off path renders byte-for-byte the original text.
  */
 export function harnessWarningBadgeText(reason: string | null, collapsed = false): string {
+  if (reason === "not-supported") return "not supported on Windows";
   if (collapsed) return "needs setup";
   if (reason === "binary-missing") return "binary missing";
   if (reason === "needs-auth") return "needs auth";

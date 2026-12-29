@@ -75,15 +75,17 @@ def harness_unavailable_reason(harness: str, *, windows: bool | None = None) -> 
     return f"{subject} is not available on Windows yet. Choose another agent."
 
 
-def no_form_runs(harness: str) -> bool:
-    """Whether Windows refuses every form of *harness*, with and without a terminal.
+def no_form_reason(harness: str) -> str | None:
+    """Return why Windows runs *harness* neither with nor without a terminal, else ``None``.
 
     :param harness: A name without ``-native``, e.g. ``"kiro"``, which only has a terminal.
     """
     from omnigent.harness_plugins import harness_modules
 
     forms = {harness, f"{harness}-native"} & harness_modules().keys()
-    return bool(forms) and all(map(harness_unavailable_reason, forms))
+    if forms and all(map(harness_unavailable_reason, forms)):
+        return harness_unavailable_reason(f"{harness}-native")
+    return None
 
 
 # Install commands that need a Unix shell or Homebrew.
@@ -189,7 +191,7 @@ def wrap_create_check(original: Callable[..., Any]) -> Callable[..., Any]:
 
 
 def wrap_configured_map(original: Callable[[], dict[str, Any]]) -> Callable[[], dict[str, Any]]:
-    """Name each harness Windows cannot run, for ``web/src/lib/forkUnavailableHarnesses.ts``."""
+    """Mark each harness Windows cannot run, for ``web/src/lib/forkUnavailableHarnesses.ts``."""
 
     @functools.wraps(original)
     def configured_harness_map() -> dict[str, Any]:

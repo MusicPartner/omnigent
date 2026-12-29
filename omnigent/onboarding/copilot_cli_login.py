@@ -199,14 +199,14 @@ def _short(state: HarnessAvailability) -> str | None:
 def named_setup_rows(rows: list[SetupRow]) -> list[SetupRow]:
     """The setup overview with the common names, states and sentences of the harnesses.
 
-    On Windows, a harness that cannot run there in any form is left out, and no row names an
-    install command that needs another system.
+    On Windows, the row of a harness that cannot run there in any form says so, and no row names
+    an install command that needs another system.
     """
     from rich.markup import escape
 
     from omnigent.native.windows_harness_gate import (
         harness_unavailable_reason,
-        no_form_runs,
+        no_form_reason,
         windows_install_hint,
     )
     from omnigent.onboarding.fork_acp_readiness import acp_start
@@ -216,7 +216,8 @@ def named_setup_rows(rows: list[SetupRow]) -> list[SetupRow]:
     listed = {key.removeprefix(_ACP_ROW) for key, *_ in rows if key.startswith(_ACP_ROW)}
     shown: list[SetupRow] = []
     for key, name, status, kind, hint in rows:
-        if no_form_runs(key.removeprefix("\x00")):
+        if refusal := no_form_reason(key.removeprefix("\x00")):
+            shown.append((key, name, "Not supported on Windows", "missing", refusal))
             continue
         if key == CURSOR_KEY and harness_unavailable_reason("cursor-native"):
             shown.append((key, name, *_cursor_sdk_state()))

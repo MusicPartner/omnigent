@@ -1,6 +1,7 @@
 import { createContext, type ReactNode, useContext, useMemo } from "react";
 import { useAcpHarnessIds, useHarnessLabels } from "@/lib/agentLabels";
 import { Link } from "@/lib/routing";
+import { TriangleAlertIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { Host } from "@/hooks/useHosts";
 
@@ -23,7 +24,6 @@ import {
   isCopilotAccountHarness,
   type SignInStatus,
 } from "@/lib/forkCopilotAccount";
-import { unavailableOnHost } from "@/lib/forkUnavailableHarnesses";
 import { HarnessSentence, sentenceText, useHarnessRefusal } from "@/shell/ForkHarnessNotice";
 
 // The Harnesses page takes it from here with the rest of its rows.
@@ -58,6 +58,14 @@ export function forkStatusText(
 ) {
   if (rowUnreported(entry, host)) {
     return <span className="text-xs text-muted-foreground">Not reported by this host</span>;
+  }
+  if (status.reason === "not-supported") {
+    return (
+      <span className="flex w-fit items-center gap-1 text-xs text-amber-600 dark:text-amber-500">
+        <TriangleAlertIcon className="size-3.5" aria-hidden />
+        Not supported on Windows
+      </span>
+    );
   }
   // The terminal Copilot is a native row with the same account line as the other two.
   const copilot = isCopilotAccountHarness(entry.harness);
@@ -116,7 +124,7 @@ export function useCardVersion(row: HarnessRow): HarnessVersionView | null {
 }
 
 export function HarnessGrid({
-  rows: all,
+  rows,
   host,
   versions,
   children,
@@ -127,7 +135,6 @@ export function HarnessGrid({
   children: (row: HarnessRow) => ReactNode;
 }) {
   const className = cn("grid grid-cols-1 gap-3 @[520px]:grid-cols-2", !host && "opacity-50");
-  const rows = all.filter((row) => !unavailableOnHost(row.harness, host));
   const acp = rows.filter((row) => row.kind === "acp");
   return (
     <VersionsContext.Provider value={versions}>
@@ -180,8 +187,10 @@ export function HarnessCardFrame({
   const unread = isCustomAcpAgent(entry.harness) && version?.row.installed_version === null;
   // An older host can report the version of Copilot ACP for its too old Copilot terminal.
   const another = status.reason === "version-too-low" && version?.row.status === "ok";
+  // An update would not make a harness start that its system can't run.
+  const refused = status.reason === "not-supported";
   const footer =
-    version && !unread && !another && !rowUnreported(entry, host) ? (
+    version && !unread && !another && !refused && !rowUnreported(entry, host) ? (
       <HarnessVersionFooter version={version} entry={versionEntry} />
     ) : null;
   const className =

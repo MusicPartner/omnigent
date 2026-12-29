@@ -198,7 +198,6 @@ import {
   skillInvocationPrefix,
   supportsNativeShellInput,
 } from "@/lib/harnessSetup";
-import { unavailableOnHost, useReplacements } from "@/lib/forkUnavailableHarnesses";
 import { HarnessSentence, setupAgent, withHarnessSentence } from "./ForkHarnessNotice";
 
 // Re-exported for tests that import the readiness helpers from this module.
@@ -503,6 +502,7 @@ import {
   nativeCatalogDefaultModel,
   useConnectedHost,
   usePickerHarnessModels,
+  useReplacements,
 } from "@/lib/pickerHarnessModels";
 import { pathBasename, windowsDriveWorkspaceKey } from "@/lib/windowsPathLinks";
 
@@ -1101,7 +1101,7 @@ function HarnessSetupNotice({
       data-testid="new-chat-landing-harness-warning"
     >
       <TriangleAlertIcon className="size-3.5 shrink-0" />
-      {featureEnabled && reason !== "cli-unresponsive" ? (
+      {featureEnabled && reason !== "cli-unresponsive" && reason !== "not-supported" ? (
         <>
           <span>
             <HarnessSentence harness={harness} host={host}>
@@ -1730,7 +1730,6 @@ export function AgentHarnessPicker({
       const readiness = harnessReadinessOnHost(agent.harness, host);
       const unavailable = !readiness.selectable && readiness.fallbackRelevant;
       if (!selected && hideUnconfigured && unavailable) continue;
-      if (!selected && unavailableOnHost(agent.harness, host)) continue;
       // Readiness runs first, so this records only hides that removed an offered row.
       if (isHiddenEntry(agent)) {
         hidOffered = true;
@@ -1777,7 +1776,6 @@ export function AgentHarnessPicker({
     const harnessIds = new Set(harnessEntries.map((agent) => agent.id));
     return curatedEntries.filter((agent) => {
       if (isHiddenEntry(agent)) return false;
-      if (agent.id !== effectiveAgentId && unavailableOnHost(agent.harness, host)) return false;
       if (agent.id === effectiveAgentId || !hideUnconfigured || !harnessIds.has(agent.id)) {
         return true;
       }
@@ -5084,6 +5082,8 @@ function NewChatLandingContent({
                       </span>
                     ),
                     checked: id === activeSdk,
+                    disabled:
+                      harnessUnavailableReasonOnHost(id, harnessWarningHost) === "not-supported",
                     onSelect: () =>
                       handleSetPickedHarness(
                         id === selectedAgent.harness ? null : id,

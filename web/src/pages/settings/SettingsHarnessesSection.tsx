@@ -773,7 +773,7 @@ function HarnessDetail({
   const status = harnessStatus(entry.harness, host);
   const credentialProblem = isCredentialProblem(status.reason);
   const mode = harnessFixMode(status.reason);
-  const canFix = canSetup && !!host && !host.sandbox_provider;
+  const canFix = canSetup && !!host && !host.sandbox_provider && status.reason !== "not-supported";
   const details = Details.useDetails(entry, host, status, canFix, canSetup, credentialProblem);
   const { acp, missingExecutable } = details;
   const gateway = host?.gateway_inference?.[entry.harness] === true;
