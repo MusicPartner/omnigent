@@ -42,6 +42,7 @@ from fastapi import FastAPI, Query, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import TypeAdapter, ValidationError
 
+from omnigent._fork.background_commands import BackgroundCommands
 from omnigent._fork.copilot_commands import clears_into_new_session, compact_terminal
 from omnigent._fork.copilot_mode_report import MODE_FRAME, post_mode
 from omnigent._fork.copilot_native_clear import name_new_chat, release_terminal
@@ -2895,6 +2896,9 @@ def create_runner_app(
         background_reports.report(session_id, running)
 
     resource_registry.set_session_background_publisher(_publish_session_background)
+    background_commands = BackgroundCommands(
+        server_client, process_manager, _publish_session_background
+    )
 
     def _format_terminal_command_for_failure(event: TerminalExitEvent) -> str:
         if event.command is None:
@@ -10370,7 +10374,8 @@ def create_runner_app(
         if body_type == "run_in_background":
             if _session_harness_name(conversation_id) == "claude-native":
                 return await _handle_claude_native_run_in_background(conversation_id)
-            return Response(status_code=204)
+            harness = _session_harness_name(conversation_id)
+            return await background_commands.move(conversation_id, harness)
 
         if body_type == "codex_approval_mode_change":
             harness = _session_harness_name(conversation_id)

@@ -44,6 +44,8 @@ _SEAMS: dict[str, Counter[str]] = {
     # posts the mode that Copilot reports.
     "runner/app.py": Counter(
         {
+            # Its parts are closures: the harness processes, the server client and the flag.
+            "omnigent._fork.background_commands": 1,
             "omnigent._fork.copilot_commands": 1,
             "omnigent._fork.copilot_mode_report": 1,
             "omnigent._fork.copilot_native_clear": 1,

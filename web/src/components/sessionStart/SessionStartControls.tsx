@@ -49,6 +49,7 @@ import { RecentWorkspaceList } from "@/shell/RecentWorkspaceList";
 import { SandboxRepositoryPicker } from "@/shell/SandboxRepositoryPicker";
 import { basename, isNavigablePath } from "@/shell/WorkspacePicker";
 import { WorkspacePickerDialog } from "@/shell/WorkspacePickerDialog";
+import { StartPermissionPickers } from "./ForkStartPermission";
 import type { SessionStart } from "./SessionStartFields";
 
 const isCloudHost = (host: Host) =>
@@ -530,6 +531,7 @@ export function SessionStartPickers({
       {agent !== undefined && (
         <PermissionPicker agent={agent} config={config} testIdPrefix={testIdPrefix} />
       )}
+      <StartPermissionPickers permission={start.permission} testIdPrefix={testIdPrefix} />
       <AgentPicker
         start={start}
         config={agent === undefined ? null : config}

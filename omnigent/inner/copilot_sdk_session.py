@@ -646,7 +646,7 @@ class CopilotSdk:
         choices = [str(choice) for choice in request.get("choices") or []]
         handler = self._executor._ask_question_handler
         if handler is None or not question:
-            return _user_input_answer(_ASK_USER_UNAVAILABLE, freeform=True)
+            return _no_user_input(_ASK_USER_UNAVAILABLE)
         if not choices:
             return await self._ask_free_text(question)
         outcome = await handler(
@@ -664,9 +664,7 @@ class CopilotSdk:
         answer = answers.get(question) if isinstance(answers, dict) else None
         if isinstance(answer, str) and answer:
             return _user_input_answer(answer, freeform=answer not in choices)
-        return _user_input_answer(
-            outcome if isinstance(outcome, str) else _ASK_USER_UNAVAILABLE, freeform=True
-        )
+        return _no_user_input(outcome if isinstance(outcome, str) else _ASK_USER_UNAVAILABLE)
 
     async def on_elicitation_request(
         self,
@@ -717,13 +715,13 @@ class CopilotSdk:
             )
         )
         if result is not None and result.action == "decline":
-            return _user_input_answer(_ASK_USER_DISMISSED, freeform=True)
+            return _no_user_input(_ASK_USER_DISMISSED)
         if result is not None and (reason := unwatched_answer(result)):
-            return _user_input_answer(reason, freeform=True)
+            return _no_user_input(reason)
         answer = (result.content or {}).get(question) if result and result.content else None
         if result is not None and result.action == "accept" and isinstance(answer, str) and answer:
             return _user_input_answer(answer, freeform=True)
-        return _user_input_answer(_ASK_USER_UNAVAILABLE, freeform=True)
+        return _no_user_input(_ASK_USER_UNAVAILABLE)
 
     async def _show_form(
         self, params: ElicitationRequestParams, *, kind: str = ""
@@ -750,6 +748,15 @@ def _tool_names(tools: list[ToolSpec]) -> frozenset[str]:
 def _user_input_answer(answer: str, *, freeform: bool) -> dict[str, object]:
     """Build the SDK ``UserInputResponse`` for *answer*."""
     return {"answer": answer, "wasFreeform": freeform}
+
+
+def _no_user_input(reason: str) -> dict[str, object]:
+    """Tell Copilot why nobody answered.
+
+    Copilot stores every reply as "User responded: ...", so ``web/src/lib/copilotQuestion.ts``
+    knows a missing answer by this opening.
+    """
+    return _user_input_answer(f"No answer: {reason}", freeform=True)
 
 
 def _with_byok_provider(

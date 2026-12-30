@@ -194,6 +194,7 @@ import {
 } from "@/lib/composerMentions";
 import { clearsIntoNewSession, readsTheChat, takesLoopTimers } from "@/lib/forkCopilotCommands";
 import { copilotTerminalEffort, forCopilot, isCopilotSession } from "@/lib/forkCopilotModes";
+import { noBackgroundMoveReason } from "@/lib/forkCopilotCommandsBackground";
 import { COMPACTS_WITHOUT_TEXT, copilotCompactRoute } from "@/lib/forkCopilotCommandsCompact";
 import { COPILOT_GOAL_NOTE, startCopilotGoal } from "@/lib/forkCopilotCommandsGoal";
 import { useChildSessions } from "@/hooks/useChildSessions";
@@ -3467,6 +3468,7 @@ function ComposerImpl(
   useRunInBackgroundPaletteCommand({
     conversationId: composerSessionId,
     available: runInBackgroundAvailable,
+    reason: isWorking ? noBackgroundMoveReason(sessionHarness, sessionAgent?.harness) : undefined,
   });
   const showLoop =
     composerSessionId !== null &&

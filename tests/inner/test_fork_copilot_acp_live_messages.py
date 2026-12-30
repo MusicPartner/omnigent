@@ -1,0 +1,222 @@
+"""A message that a person sends while an ACP agent, such as Copilot's CLI, works on a turn."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from omnigent._fork import copilot_acp_live_messages as live
+from omnigent._fork import patches
+from omnigent.inner.acp_executor import AcpAgentConfig, AcpExecutor
+from omnigent.inner.executor import ExecutorEvent, InjectionDeliveryAmbiguous, TurnComplete
+from omnigent.inner.native_attachments import FRAMEWORK_NOTICE_BLOCK_TYPE
+from omnigent.runtime.harnesses._executor_adapter import _extract_injection_content
+
+patches.install()
+
+_TEXT = {"type": "input_text", "text": "Also the logout"}
+_IMAGE = {"type": "input_image", "image_url": "data:image/png;base64,AAAA"}
+_NOTICE = {"type": FRAMEWORK_NOTICE_BLOCK_TYPE, "context": "Sent by another person."}
+
+
+class _Agent:
+    """An ACP agent whose prompt stays open until the test ends it."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, *, steers: bool = True) -> None:
+        config = AcpAgentConfig(command="example --acp", omnigent_mcp=False)
+        self.executor = AcpExecutor(config)
+        self.stdout = asyncio.StreamReader()
+        self.steers = steers
+        self.outcome: dict[str, object] | None = {"result": {"outcome": "injected"}}
+        self.steered: list[dict[str, Any]] = []
+        self.prompt: asyncio.Future[int] = asyncio.get_running_loop().create_future()
+        process = SimpleNamespace(returncode=None, stdout=self.stdout)
+        monkeypatch.setattr(self.executor, "_proc", process)
+        monkeypatch.setattr(self.executor, "_send", self._answer)
+
+    def _say(self, **message: object) -> None:
+        self.stdout.feed_data(json.dumps({"jsonrpc": "2.0", **message}).encode() + b"\n")
+
+    async def _answer(self, request: dict[str, Any]) -> None:
+        method, answer = request["method"], {"result": {"sessionId": "s"}}
+        if method == "initialize" and self.steers:
+            answer = {"result": {"_meta": {"steering": {"supported": True}}}}
+        elif method == "session/prompt":
+            self.prompt.set_result(request["id"])
+            return
+        elif method == "_session/steering":
+            self.steered.append(request["params"])
+            if self.outcome is None:
+                return
+            answer = self.outcome
+        elif method == "session/cancel":
+            return
+        self._say(id=request["id"], **answer)
+
+    async def _pass_on(self) -> None:
+        """One turn's messages, as the harness passes them to the executor."""
+        while True:
+            content, taken = await self.messages.get()
+            keep = self.executor.preserves_message_content_blocks()
+            sent = [{"type": "message", "role": "user", "content": content}]
+            content = _extract_injection_content(sent, preserve_content_blocks=keep)
+            try:
+                taken.set_result(
+                    bool(content) and await self.executor.enqueue_session_message("key", content)
+                )
+            except InjectionDeliveryAmbiguous as exc:
+                taken.set_exception(exc)
+
+    def open(self) -> None:
+        """Begin a turn whose prompt is not out yet."""
+        self.messages: asyncio.Queue[tuple[Any, asyncio.Future[bool]]] = asyncio.Queue()
+        self.watcher = asyncio.create_task(self._pass_on())
+
+    async def begin(self) -> None:
+        self.open()
+        await self.send_prompt()
+
+    async def send_prompt(self) -> None:
+        async def turn() -> list[ExecutorEvent]:
+            messages = [{"role": "user", "content": "Fix the login"}]
+            return [event async for event in self.executor.run_turn(messages, [], "")]
+
+        self.prompt = asyncio.get_running_loop().create_future()
+        self.reader = asyncio.create_task(self.executor._read_stdout())
+        self.turn = asyncio.create_task(turn())
+        await asyncio.wait_for(asyncio.shield(self.prompt), 5)
+
+    async def end(self) -> None:
+        self._say(id=self.prompt.result(), result={"stopReason": "end_turn"})
+        events = await asyncio.wait_for(self.turn, 5)
+        assert not await self.message("Too late")
+        self.reader.cancel()
+        self.watcher.cancel()
+        assert [type(event) for event in events] == [TurnComplete]
+
+    async def message(self, content: Any) -> bool:
+        taken: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
+        self.messages.put_nowait((content, taken))
+        return await taken
+
+
+async def test_a_message_joins_the_running_turn_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    agent = _Agent(monkeypatch)
+    await agent.begin()
+
+    assert agent.executor.supports_live_message_queue()
+    assert await agent.message("Also the logout")
+    assert await agent.message([{**_TEXT, "text": "And the tests"}])
+
+    assert [params["prompt"][0]["text"] for params in agent.steered] == [
+        "Also the logout",
+        "And the tests",
+    ]
+    assert agent.steered[0]["sessionId"] == "s"
+    # An agent that would start a turn of its own must not: nobody would read it.
+    assert agent.steered[0]["_meta"] == {"steering": {"idleBehavior": "promptRequired"}}
+    await agent.end()
+
+
+@pytest.mark.parametrize("early", ["Use the old form", [_IMAGE]], ids=["text", "image"])
+async def test_no_message_overtakes_one_that_came_before_the_prompt(
+    monkeypatch: pytest.MonkeyPatch, early: Any
+) -> None:
+    agent = _Agent(monkeypatch)
+    for _ in range(2):
+        agent.open()
+        assert not await agent.message(early)
+        await agent.send_prompt()
+        assert not await agent.message("No, the new one")
+        await agent.end()
+    assert agent.steered == []
+
+
+@pytest.mark.parametrize(
+    "content",
+    ["/compact", " \u200b/plan it", [_TEXT, _IMAGE], [_TEXT, _NOTICE], "  "],
+    ids=["command", "hidden-command", "image", "sender", "nothing"],
+)
+async def test_what_the_running_turn_cannot_take_waits_and_so_does_all_behind_it(
+    monkeypatch: pytest.MonkeyPatch, content: Any
+) -> None:
+    agent = _Agent(monkeypatch)
+    # A turn's own input keeps the shape it has upstream.
+    assert not agent.executor.preserves_message_content_blocks()
+    await agent.begin()
+    assert agent.executor.preserves_message_content_blocks()
+
+    assert not await agent.message(content)
+    assert not await agent.message("Behind it")
+    assert agent.steered == []
+
+    await agent.end()
+    await agent.begin()
+    assert await agent.message("In the next turn")
+    await agent.end()
+
+
+@pytest.mark.parametrize(
+    "outcome",
+    [
+        {"result": {"outcome": "promptRequired", "reason": "noRunningTurn"}},
+        {"error": {"code": -32601, "message": "Method not found"}},
+    ],
+    ids=["turn-just-ended", "refused"],
+)
+async def test_a_message_that_the_agent_does_not_take_comes_with_the_next_turn(
+    monkeypatch: pytest.MonkeyPatch, outcome: dict[str, object]
+) -> None:
+    agent = _Agent(monkeypatch)
+    agent.outcome = outcome
+    await agent.begin()
+    assert not await agent.message("Also the logout")
+    await agent.end()
+
+
+async def test_an_agent_that_does_not_steer_and_a_stopped_turn_get_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    other = _Agent(monkeypatch, steers=False)
+    await other.begin()
+    assert not await other.message("Also the logout")
+    await other.end()
+
+    stopped = _Agent(monkeypatch)
+    await stopped.begin()
+    assert await stopped.executor.interrupt_session("key")
+    assert not await stopped.message("Something else")
+    await stopped.end()
+    assert other.steered == stopped.steered == []
+
+
+async def test_a_message_without_an_answer_is_not_sent_twice(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(live, "_ANSWER_S", 0.01)
+    agent = _Agent(monkeypatch)
+    agent.outcome = None
+    await agent.begin()
+    with pytest.raises(InjectionDeliveryAmbiguous):
+        await agent.message("Also the logout")
+    await agent.end()
+
+
+async def test_a_message_that_dies_with_the_agent_comes_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    agent = _Agent(monkeypatch)
+    agent.outcome = None
+    await agent.begin()
+    sending = asyncio.create_task(agent.message("Also the logout"))
+    while not agent.steered:
+        await asyncio.sleep(0)
+    agent.stdout.feed_eof()
+    assert not await asyncio.wait_for(sending, 5)
+    agent.turn.cancel()
+    agent.watcher.cancel()
+    await asyncio.gather(agent.turn, agent.reader, return_exceptions=True)

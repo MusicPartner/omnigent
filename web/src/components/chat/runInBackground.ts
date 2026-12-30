@@ -7,9 +7,10 @@ import { toast } from "sonner";
 
 import type { ComposerKeyboardEvent } from "@/components/composer/engine/composerInput";
 import type { ServerInfo } from "@/lib/capabilities";
+import { copilotMovesToBackground } from "@/lib/forkCopilotCommandsBackground";
 import { runInBackground } from "@/lib/sessionsApi";
 import { useQuickPickPaletteCommands } from "@/shell/screenCommands/useQuickPickPaletteCommands";
-import { HIDDEN, type PaletteCommand } from "@/store/paletteCommands";
+import { HIDDEN, type PaletteCommand, unavailableBecause } from "@/store/paletteCommands";
 
 export const RUN_IN_BACKGROUND_LABEL = "Run in background";
 const RUN_IN_BACKGROUND_EVENT = "run_in_background";
@@ -30,7 +31,7 @@ export function canRunInBackground({
   info: ServerInfo | "loading";
 }): boolean {
   return (
-    harness === "claude-native" &&
+    (harness === "claude-native" || copilotMovesToBackground(harness)) &&
     working &&
     !readOnly &&
     info !== "loading" &&
@@ -59,9 +60,12 @@ export async function requestRunInBackground(sessionId: string): Promise<void> {
 export function useRunInBackgroundPaletteCommand({
   conversationId,
   available,
+  reason,
 }: {
   conversationId: string | null;
   available: boolean;
+  /** Why this harness cannot do it, shown while it works; without one the command is hidden. */
+  reason?: string;
 }): void {
   const commands = useMemo<PaletteCommand[]>(
     () =>
@@ -74,11 +78,11 @@ export function useRunInBackgroundPaletteCommand({
               icon: SendToBackIcon,
               keywords: ["background", "task", "shell", "command", "detach", "ctrl+b"],
               shortcut: "response.runInBackground",
-              availability: available ? undefined : HIDDEN,
+              availability: available ? undefined : reason ? unavailableBecause(reason) : HIDDEN,
               run: () => void requestRunInBackground(conversationId),
             },
           ],
-    [conversationId, available],
+    [conversationId, available, reason],
   );
   useQuickPickPaletteCommands(
     `conversation-run-in-background:${conversationId}`,

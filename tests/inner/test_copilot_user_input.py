@@ -76,7 +76,8 @@ async def test_a_dismissed_question_returns_the_reason_to_the_model() -> None:
 
     response = await executor._sdk.on_user_input_request(_REQUEST, _INVOCATION)
 
-    assert response["answer"] == "The user dismissed the question without answering."
+    # The web shows no answered card for a reply that opens like this.
+    assert response["answer"] == "No answer: The user dismissed the question without answering."
 
 
 @pytest.mark.parametrize(
@@ -101,8 +102,8 @@ async def test_a_question_the_form_cannot_show_tells_the_model_to_ask_in_chat(
     ("result", "answer"),
     [
         ({"action": "accept", "content": {"Free text?": "do it"}}, "do it"),
-        ({"action": "decline"}, "dismissed the question"),
-        ({"action": "cancel"}, "normal chat message"),
+        ({"action": "decline"}, "No answer: The user dismissed the question"),
+        ({"action": "cancel"}, "No answer: The user could not be asked"),
         ({"action": "accept"}, "normal chat message"),
     ],
     ids=["typed", "dismissed", "no-turn", "client-without-the-form"],

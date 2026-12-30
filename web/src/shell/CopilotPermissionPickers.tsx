@@ -11,12 +11,14 @@ export function CopilotPermissionPickers({
   project,
   loading,
   interactiveWhileLoading,
+  testIdPrefix = "new-chat-landing",
 }: {
   permission: NonNullable<ReturnType<typeof useCopilotPermission>>;
   /** For a new project, which gives its roles one mode: the modes to pick it from. */
   project?: Pick<PickerProps, "options" | "onSelect" | "disabled">;
-  loading: PickerProps["loading"];
-  interactiveWhileLoading: PickerProps["interactiveWhileLoading"];
+  loading?: PickerProps["loading"];
+  interactiveWhileLoading?: PickerProps["interactiveWhileLoading"];
+  testIdPrefix?: string;
 }) {
   if (project) {
     const picked = project.options.find((option) => option.value === permission.mode);
@@ -28,7 +30,7 @@ export function CopilotPermissionPickers({
         selectedValue={permission.mode}
         loading={loading}
         interactiveWhileLoading={interactiveWhileLoading}
-        testIdPrefix="new-chat-landing"
+        testIdPrefix={testIdPrefix}
       />
     );
   }
@@ -38,7 +40,7 @@ export function CopilotPermissionPickers({
         {...permission.picker}
         loading={loading}
         interactiveWhileLoading={interactiveWhileLoading}
-        testIdPrefix="new-chat-landing"
+        testIdPrefix={testIdPrefix}
       />
       {permission.executionPicker && (
         <ComposerPermissionPicker
@@ -46,7 +48,7 @@ export function CopilotPermissionPickers({
           icon={RouteIcon}
           loading={loading}
           interactiveWhileLoading={interactiveWhileLoading}
-          testIdPrefix="new-chat-landing-execution"
+          testIdPrefix={`${testIdPrefix}-execution`}
         />
       )}
     </>

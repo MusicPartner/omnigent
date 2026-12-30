@@ -561,6 +561,8 @@ export async function createSession(
     terminalLaunchArgs?: string[];
     modelOverride?: string;
     reasoningEffort?: string;
+    /** The permission and execution mode of an agent that takes them as fields. */
+    modeFields?: { permission_mode?: string; execution_mode?: string };
   } = {},
 ): Promise<Session> {
   const body: {
@@ -584,7 +586,7 @@ export async function createSession(
     terminal_launch_args?: string[];
     model_override?: string;
     reasoning_effort?: string;
-  } = { agent_id: agentId, initial_items: initialItems };
+  } = { agent_id: agentId, initial_items: initialItems, ...options.modeFields };
   if (options.workflowId !== undefined) body.workflow_id = options.workflowId;
   if (options.projectId !== undefined) {
     body.project_id = options.projectId;

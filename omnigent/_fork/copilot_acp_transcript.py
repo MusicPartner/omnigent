@@ -35,7 +35,7 @@ def card_name(update: dict[str, Any]) -> str | None:
 def _handle_session_update(
     original: Callable[..., list[Any]], module: ModuleType
 ) -> Callable[..., list[Any]]:
-    from omnigent._fork.copilot_session_report import acp_report
+    from omnigent._fork.copilot_session_report import SessionReport, acp_report
     from omnigent.inner.copilot_cli_agent import drives_copilot_cli
 
     @functools.wraps(original)
@@ -58,6 +58,13 @@ def _handle_session_update(
             used = update.get("used")
             if isinstance(used, int) and used > 0:
                 setattr(self, _CONTEXT_TOKENS_ATTR, used)
+        elif (
+            kind == module._UPDATE_TOOL_CALL_UPDATE
+            and update.get("status") in ("completed", "failed")
+            and drives_copilot_cli(self)
+        ):
+            # The call may have left a command running, or ended one.
+            return [*events, SessionReport(commands=True)]
         elif report := acp_report(update):
             return [*events, report]
         return events

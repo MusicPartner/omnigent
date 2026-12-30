@@ -61,7 +61,7 @@ import {
   isTerminalCommandItem,
   terminalCommandSubmission,
 } from "./conversationItems";
-import { COPILOT_QUESTION_TOOL, answeredCopilotQuestion } from "./copilotQuestion";
+import { answeredCopilotQuestion } from "./copilotQuestion";
 import { nativePolicyNameForAgentName } from "./nativeCodingAgents";
 import { routingExtrasFromWire } from "./routingDecision";
 import { isClaudeAgentMessageContent, taskNotificationMarkerContent } from "./systemMessage";
@@ -180,11 +180,12 @@ function answeredElicitationBlock(
   output: string | undefined,
 ): ElicitationBlock | null {
   if (output === undefined) return null;
-  if (item.name === COPILOT_QUESTION_TOOL) {
-    const answered = answeredCopilotQuestion(args, output);
-    if (answered === null) return null;
+  const answered = answeredCopilotQuestion(item.name, args, output);
+  if (answered !== null) {
+    const shell = elicitationShell(item);
     return {
-      ...elicitationShell(item),
+      ...shell,
+      policyName: answered.policyName ?? shell.policyName,
       askUserQuestion: { questions: answered.questions },
       response: { action: "accept", content: answered.answers },
     };

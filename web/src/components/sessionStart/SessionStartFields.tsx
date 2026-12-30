@@ -62,6 +62,8 @@ import { WorkspacePathField } from "@/shell/WorkspacePathField";
 import { WorkspacePickerDialog } from "@/shell/WorkspacePickerDialog";
 import { setPendingInitialPrompt } from "@/store/chatStore";
 
+import { StartPermissionFields, useStartPermission } from "./ForkStartPermission";
+
 /** A labelled field of a session-start form. */
 export function SessionStartField({
   label,
@@ -120,6 +122,7 @@ function storedSettings(value: unknown): ForkRunConfigValue {
     terminalLaunchArgs:
       Array.isArray(args) && args.every((arg) => typeof arg === "string") ? args : undefined,
     codexBypassSandbox: value.codexBypassSandbox === true ? true : undefined,
+    permissionMode: asString(value.permissionMode),
   };
 }
 
@@ -366,6 +369,7 @@ export function useSessionStart(scope: string) {
   const harness = agent
     ? (nativeCodingAgentForAvailableAgent(agent)?.harness ?? agent.harness ?? null)
     : null;
+  const permission = useStartPermission(harness, rememberedSettings.permissionMode);
   const sandboxModelsOffered =
     sandboxSelected &&
     (capabilities?.inference_models === true || capabilities?.default_models === true);
@@ -434,6 +438,7 @@ export function useSessionStart(scope: string) {
           : undefined,
         modelOverride,
         reasoningEffort,
+        modeFields: permission?.createFields,
       });
       // Otherwise the session page sends it as the first message once the session is ready.
       if (request.sendsTextOnOpen && !serverSendsText)
@@ -447,7 +452,10 @@ export function useSessionStart(scope: string) {
             : choices.workspaces,
         repos: sandboxSelected ? sandboxRepos : choices.repos,
         agentId: agent.id,
-        settings: { ...choices.settings, [agent.id]: runConfig },
+        settings: {
+          ...choices.settings,
+          [agent.id]: { ...runConfig, permissionMode: permission?.mode },
+        },
       });
       if (sandboxSelected) {
         // The session page drops a picked model or effort the new sandbox doesn't offer.
@@ -516,6 +524,7 @@ export function useSessionStart(scope: string) {
     /** Where the agent's model list comes from; a model picked from another's starts over. */
     modelCatalogKey: sandboxSelected ? `sandbox:${sandboxProvider ?? ""}` : (hostId ?? ""),
     setRunConfig,
+    permission,
   };
 }
 
@@ -578,6 +587,7 @@ export function SessionStartFields({
     rememberedSettings,
     sandboxModels,
     setRunConfig,
+    permission,
   } = start;
   return (
     <>
@@ -757,6 +767,7 @@ export function SessionStartFields({
           onChange={setRunConfig}
         />
       )}
+      <StartPermissionFields permission={permission} testIdPrefix={testIdPrefix} />
     </>
   );
 }

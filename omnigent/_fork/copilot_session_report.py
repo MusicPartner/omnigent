@@ -31,10 +31,14 @@ _STATUSES = {"in_progress": "in_progress", "completed": "completed", "done": "co
 
 @dataclass
 class SessionReport(ExecutorEvent):
-    """The agent's whole to-do list, or its title for the session; ``None`` is unchanged."""
+    """The agent's whole to-do list, or its title for the session; ``None`` is unchanged.
+
+    :param commands: Whether the commands that it leaves running may have changed.
+    """
 
     todos: list[dict[str, str]] | None = None
     title: str | None = None
+    commands: bool = False
 
 
 class SessionReportFrame(_SSEEventBase):
@@ -43,6 +47,7 @@ class SessionReportFrame(_SSEEventBase):
     type: Literal["harness.session_report"] = "harness.session_report"
     todos: list[dict[str, str]] | None = None
     title: str | None = None
+    commands: bool = False
 
 
 def _todos(rows: Iterable[tuple[object, object]]) -> list[dict[str, str]]:
@@ -64,6 +69,8 @@ async def sdk_report(session: Any, kind: str, data: Mapping[str, Any]) -> Sessio
     """What one Copilot SDK event says about the session, ``None`` for any other event."""
     if kind.endswith("SESSION_TITLE_CHANGED"):
         return _title(data.get("title"))
+    if kind.endswith("SESSION_BACKGROUND_TASKS_CHANGED"):
+        return SessionReport(commands=True)
     if not kind.endswith("SESSION_TODOS_CHANGED"):
         return None
     try:
@@ -100,8 +107,11 @@ async def post_session_report(
     """
     import httpx
 
+    from omnigent._fork.background_commands import runner_commands
     from omnigent.util.http_retry import wait_out_rate_limits
 
+    if report.get("commands") and (commands := runner_commands()):
+        commands.watch(session_id)
     posts: list[tuple[str, dict[str, Any]]] = []
     if report.get("todos") is not None:
         data = {"todos": report["todos"]}

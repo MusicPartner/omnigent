@@ -1,13 +1,30 @@
-// The answered `ask_user` question of native GitHub Copilot, rebuilt from its stored tool call.
-// The counterpart of `omnigent/_fork/copilot_native_questions.py`, which writes the result.
+// The answered question of GitHub Copilot or an ACP agent, rebuilt from its stored tool call.
+// The counterparts that write the results: `omnigent/_fork/copilot_native_questions.py`
+// (terminal), `omnigent/inner/copilot_sdk_session.py` (SDK), `inner/acp_question_tool.py` (ACP).
 
 import type { ClaudeQuestion } from "./askUserQuestion";
 
-export const COPILOT_QUESTION_TOOL = "ask_user";
+const COPILOT_TOOL = "ask_user";
+// Omnigent's own tool, with the server name that an ACP agent may put before it.
+const ACP_TOOL = /(?:^|[-_])ask_user_question$/;
+// Copilot's CLI joins server and tool with a hyphen; other agents have other forms.
+const COPILOT_ACP_TOOL = "omnigent-ask_user_question";
 
 const ANSWERED = "The user answered this question in Omnigent. This is the answer, not a refusal: ";
+// Omnigent's reasons for a missing answer: "No answer: " opens each, but not in older chats.
+const NO_ANSWER =
+  "No answer: |The user dismissed the question without|The user could not be asked this question in|The user's client could not show these options|AskUserQuestion |Nobody is watching this session, so";
+// Copilot's words around an answer.
+const SDK_ANSWER = new RegExp(`^User (?:selected|responded): (?!${NO_ANSWER})([\\s\\S]+)$`);
 
 type Json = Record<string, unknown>;
+
+interface AnsweredQuestion {
+  questions: ClaudeQuestion[];
+  answers: Json;
+  /** Names Copilot on the card; without it the card names the session's own agent. */
+  policyName?: string;
+}
 
 function record(source: unknown): Json | null {
   let value = source;
@@ -32,14 +49,15 @@ function labelOf(field: Json, value: unknown): string {
   return String(record(choice)?.title ?? value);
 }
 
-/** The questions of the card and the answers by question, or `null` without a readable answer. */
-export function answeredCopilotQuestion(
-  args: Json,
-  output: string,
-): { questions: ClaudeQuestion[]; answers: Json } | null {
+function answeredByCopilot(args: Json, output: string): AnsweredQuestion | null {
   const at = output.indexOf(ANSWERED);
+  const said = SDK_ANSWER.exec(output)?.[1];
   const values =
-    at === -1 ? null : record(output.slice(at + ANSWERED.length, output.lastIndexOf("}") + 1));
+    at !== -1
+      ? record(output.slice(at + ANSWERED.length, output.lastIndexOf("}") + 1))
+      : said === undefined
+        ? null
+        : { answer: said };
   const isForm = "requestedSchema" in args;
   const properties = isForm
     ? record(record(args.requestedSchema)?.properties)
@@ -62,5 +80,38 @@ export function answeredCopilotQuestion(
       ? value.map((entry) => labelOf(field, entry))
       : labelOf(field, value);
   }
-  return Object.keys(answers).length > 0 ? { questions, answers } : null;
+  return { questions, answers };
+}
+
+function answeredOverAcp(args: Json, output: string): AnsweredQuestion | null {
+  const answers = record(record(output)?.answers);
+  if (answers === null || !Array.isArray(args.questions)) return null;
+  // The live card leaves out a question without options (`server/ask_user_question.py`).
+  const questions = args.questions.flatMap((entry): ClaudeQuestion[] => {
+    const { question, options, multiSelect } = record(entry) ?? {};
+    return typeof question === "string" && question && Array.isArray(options) && options.length > 0
+      ? [{ question, options: [], multiSelect: multiSelect === true }]
+      : [];
+  });
+  return { questions, answers };
+}
+
+/** The questions of the card and the answers by question, or `null` without a readable answer. */
+export function answeredCopilotQuestion(
+  tool: string,
+  args: Json,
+  output: string,
+): AnsweredQuestion | null {
+  const answered =
+    tool === COPILOT_TOOL
+      ? answeredByCopilot(args, output)
+      : ACP_TOOL.test(tool)
+        ? answeredOverAcp(args, output)
+        : null;
+  if (answered === null || !answered.questions.some((q) => q.question in answered.answers)) {
+    return null;
+  }
+  return tool === COPILOT_TOOL || tool === COPILOT_ACP_TOOL
+    ? { ...answered, policyName: "copilot_native_permission" }
+    : answered;
 }
