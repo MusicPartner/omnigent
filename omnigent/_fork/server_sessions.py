@@ -54,14 +54,17 @@ register(
 
 # Until then the message still waits for its runner.
 _NOT_ACCEPTED = frozenset({"server_queued", "forward_requested"})
+# A terminal records a message well within this time. The runner renews an entry while it holds
+# the message back or a turn runs.
+_ECHO_S = 30.0
 
 
 def _has_pending(original: Callable[[str], bool], module: Any) -> Callable[[str], bool]:
-    """Do not wait for the echo of a terminal's own command, such as ``/context``.
+    """Do not wait long for the echo of a terminal's own command, such as ``/context``.
 
     The terminal's program may never record it as a message, and the entry then held up
-    ``/clear``, ``/rewind`` and the session list for ten minutes. While the command works, the
-    session's status says so.
+    ``/clear``, ``/rewind`` and the session list for ten minutes. The text does not say whether
+    it is a command: a path or a skill begins with a slash too, so the time decides.
     """
 
     @functools.wraps(original)
@@ -69,14 +72,15 @@ def _has_pending(original: Callable[[str], bool], module: Any) -> Callable[[str]
         if not original(conversation_id):
             return False
         with module._lock:
-            entries = module._pending.get(conversation_id, {})
+            now, entries = module._now(), module._pending.get(conversation_id, {})
             return any(
                 not entry.interrupted
                 and (
                     entry.last_delivery_stage in _NOT_ACCEPTED
+                    or now - entry.created_at <= _ECHO_S
                     or not module._is_command_entry(entry, claude_commands=False)
                 )
-                for _, entry in module._active_entries(entries, module._now())
+                for _, entry in module._active_entries(entries, now)
             )
 
     return has_pending
