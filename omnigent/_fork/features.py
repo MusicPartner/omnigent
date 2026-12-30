@@ -458,7 +458,7 @@ FEATURES: tuple[ForkFeature, ...] = (
             "web/src/shell/ProjectSettingsDialog.connections.test.tsx",
             "web/src/shell/connectionsSettingsNav*",
         ),
-        depends=("copilot", "windows"),
+        depends=("copilot",),
     ),
     ForkFeature(
         id="claude_usage",
@@ -540,10 +540,11 @@ FEATURES: tuple[ForkFeature, ...] = (
             "omnigent/inner/copilot_cli_agent.py",
             "omnigent/model_routes.py",
             "omnigent/runtime/launch_contributions.py",
-            # Platform leaves that import no feature: every feature quotes, locks, spawns and
-            # writes private files through them, on Windows and elsewhere.
+            # Platform leaves that import no feature: every feature quotes, locks, links, spawns
+            # and writes private files through them, on Windows and elsewhere.
             "omnigent/inner/codex_windows_env.py",
             "omnigent/inner/secret_env.py",
+            "omnigent/inner/windows_links.py",
             "omnigent/inner/windows_private_path.py",
             "omnigent/native/shell.py",
             "omnigent/native/windows_python.py",
