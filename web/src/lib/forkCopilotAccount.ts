@@ -26,6 +26,8 @@ export const COPILOT_LOGIN_COMMAND = "copilot login";
 const USED_BY_SESSIONS = "used by sessions";
 // A token `omnigent setup` stored: sessions take it first.
 const SETUP_TOKEN_ID = "github:setup-token";
+// The sign-in of the GitHub CLI: sessions take it while Copilot has none of its own.
+const GITHUB_CLI_ID = "github:gh-cli";
 // The host's note on a marked row that sessions without a terminal don't take.
 const NOT_WITHOUT_TERMINAL = "not without a terminal";
 // The host's note on a marked token that GitHub lately refused.
@@ -43,7 +45,7 @@ export interface CopilotAccount {
   /** `null` where no source records it, as for a token. */
   login: string | null;
   token: "environment" | "setup" | null;
-  /** The host's name for a token from omnigent's settings. */
+  /** The host's name for a sign-in without a login that is not from the environment. */
   title?: string;
   /** The host marked it as the one its sessions sign in with. */
   used: boolean;
@@ -152,6 +154,7 @@ function signInOf(provider: HarnessAccountProvider) {
   if (provider.id === SETUP_TOKEN_ID) {
     return { ...signIn, token: "setup" as const, title: provider.label, rank: 0 };
   }
+  if (provider.id === GITHUB_CLI_ID) return { ...signIn, title: provider.label, rank: 2 };
   if (source.startsWith("credential-store:")) return { ...signIn, rank: 0 };
   if (source.startsWith("env:")) return { ...signIn, token: "environment" as const, rank: 1 };
   return { ...signIn, signInFile: true, rank: 2 };
@@ -165,10 +168,10 @@ export function copilotAccounts(providers: readonly HarnessAccountProvider[]): C
     .sort((a, b) => Number(b.used) - Number(a.used) || a.rank - b.rank);
   const accounts: CopilotAccount[] = [];
   // GitHub logins ignore case. Sign-ins without one that read the same are one row.
-  const keyOf = ({ login, token }: Pick<CopilotAccount, "login" | "token">) =>
-    login?.toLowerCase() ?? ` ${token}`;
+  const keyOf = ({ login, token, title }: Pick<CopilotAccount, "login" | "token" | "title">) =>
+    login?.toLowerCase() ?? ` ${token ?? title}`;
   for (const { login, used, refused, token, title, signInFile } of signIns) {
-    const key = keyOf({ login, token });
+    const key = keyOf({ login, token, title });
     const known = accounts.find((account) => keyOf(account) === key);
     if (known) known.signInFile ||= signInFile;
     else accounts.push({ login, token, title, used, signInFile, ...(refused && { refused }) });
@@ -180,7 +183,7 @@ export function copilotAccounts(providers: readonly HarnessAccountProvider[]): C
     }
   }
   // A sign-in file without a login is not one more account beside the others.
-  const identified = accounts.filter((account) => account.login !== null || account.token !== null);
+  const identified = accounts.filter(({ login, token, title }) => login ?? token ?? title);
   return identified.length > 0 ? identified : accounts;
 }
 
@@ -341,10 +344,11 @@ export function copilotSignInStatus(
 // Several accounts are listed below the sentence, which then names none of them.
 function signInSentence(accounts: readonly CopilotAccount[]): string {
   if (accounts.length > 1) return "Signed in to GitHub:";
-  const [{ login, token }] = accounts;
+  const [{ login, token, title }] = accounts;
   if (login) return `Signed in to GitHub as ${login}.`;
   if (token === "environment") return "Signed in to GitHub with a token from the environment.";
-  return token ? "Signed in to GitHub with a token." : "Signed in to GitHub.";
+  if (token) return "Signed in to GitHub with a token.";
+  return title ? "Signed in to GitHub with the GitHub CLI." : "Signed in to GitHub.";
 }
 
 // The page puts the command behind the sentence, then "on" and the machine.

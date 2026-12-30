@@ -37,6 +37,8 @@ def _own_copilot_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """No test reads the settings of the person running the tests."""
     monkeypatch.setenv("COPILOT_HOME", str(tmp_path / "copilot-home"))
     monkeypatch.setenv("OMNIGENT_CONFIG_HOME", str(tmp_path / "omnigent-home"))
+    monkeypatch.setenv("GH_CONFIG_DIR", str(tmp_path / "gh"))
+    monkeypatch.setattr(probe, "which", lambda name: name)
 
 
 def _used(providers: list[dict[str, str]]) -> list[str]:
@@ -738,6 +740,10 @@ def test_the_host_sends_the_rows_the_web_reads(
         _last_used(tmp_path, last_used)
     if settings := case.get("settings"):
         _copilot_setting(tmp_path, **settings)
+    if host := case.get("githubCli"):
+        (tmp_path / "gh").mkdir()
+        hosts = f"{host}:\n    oauth_token: {SECRET_TOKEN}\n    user: octo-cat\n"
+        (tmp_path / "gh" / "hosts.yml").write_text(hosts, encoding="utf-8")
     environ = {"XDG_CONFIG_HOME": str(xdg), **case.get("environ", {})}
     targets = [f"https://github.com:{login}.copilot-cli" for login in case["storeLogins"]]
 
@@ -749,3 +755,13 @@ def test_the_host_sends_the_rows_the_web_reads(
     )
 
     assert account["providers"] == case["rows"]
+
+
+def test_the_github_cli_counts_only_while_it_is_installed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "gh").mkdir()
+    (tmp_path / "gh" / "hosts.yml").write_text("github.com:\n    user: octo-cat\n", "utf-8")
+    assert _used(_account(environ={}, home=tmp_path)["providers"]) == ["github:gh-cli"]
+    monkeypatch.setattr(probe, "which", lambda name: None)
+    assert _account(environ={}, home=tmp_path)["providers"] == []

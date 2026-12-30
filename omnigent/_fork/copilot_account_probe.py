@@ -9,8 +9,9 @@ there; the value is dropped.
 
 The row a session signs in with is marked as used: a token from omnigent's ``copilot:``
 settings, else a token variable that reaches the runner, else the github.com login the CLI
-used last, if no enterprise host is set. No other row is marked. The first one is a row of its
-own, which says how it is stored, never the reference or the token.
+used last, if no enterprise host is set, else the sign-in of the GitHub CLI, which has a row only
+then. No other row is marked. The first one is a row of its own, which says how it is stored,
+never the reference or the token.
 
 Sessions without a terminal use none of them with a model provider as the backend: the marked
 row then says it is not used without a terminal.
@@ -29,6 +30,7 @@ import re
 import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
+from shutil import which
 from typing import Any, cast
 from urllib.parse import urlsplit
 
@@ -253,6 +255,19 @@ def _on_github_com(session_env: Mapping[str, str]) -> bool:
     return not host or _host_of(host) == "github.com"
 
 
+def _github_cli_row() -> dict[str, str] | None:
+    """The row of a github.com sign-in of the GitHub CLI, from the hosts in its own file."""
+    from omnigent.git_providers.github import _gh_signed_in_hosts
+
+    if which("gh") is None or "github.com" not in _gh_signed_in_hosts():
+        return None
+    return {
+        "id": "github:gh-cli",
+        "label": "GitHub sign-in (GitHub CLI)",
+        "auth_type": f"GitHub CLI, {_NOT_PASSTHROUGH}",
+    }
+
+
 def _signs_in_without_a_terminal() -> bool:
     """Whether sessions without a terminal use a GitHub sign-in, as far as anybody can tell."""
     from omnigent.onboarding.copilot_auth import (
@@ -314,7 +329,8 @@ def copilot_account(
     used: dict[str, str] | None = None
     # Without a token, the Copilot CLI signs in as the account it used last.
     last_used = (copilot_cli_login_user("github.com") or "").casefold()
-    for login in sorted(_store_logins(lister), key=lambda name: name.casefold() != last_used):
+    logins = _store_logins(lister)
+    for login in sorted(logins, key=lambda name: name.casefold() != last_used):
         row = {
             "id": f"{_STORE_ID}{login}",
             "label": f"GitHub account {_clip(login)}",
@@ -333,6 +349,10 @@ def copilot_account(
     if setup := _setup_row(session_env, variable):
         used = setup
         rows.append(used)
+    # Sessions take it only while Copilot has no sign-in of its own.
+    if used is None and not logins and _on_github_com(session_env):
+        if used := _github_cli_row():
+            rows.append(used)
     if used is not None:
         used["auth_type"] += f", {_USED_BY_SESSIONS}"
         if _setup_token_was_refused(session_env):
