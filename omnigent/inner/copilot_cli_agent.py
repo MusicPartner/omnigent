@@ -6,6 +6,7 @@ them imports another for it.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Iterable
 from typing import Any
 
@@ -25,6 +26,12 @@ def is_copilot_command(command: str) -> bool:
 def disable_server_args(names: Iterable[str]) -> list[str]:
     """The arguments that start the Copilot CLI without the MCP servers *names*."""
     return [arg for name in names for arg in ("--disable-mcp-server", name)]
+
+
+def keep_copilot_home(env: dict[str, str]) -> None:
+    """Let the CLI started with *env* use the login and settings that Omnigent reads here."""
+    if home := os.environ.get("COPILOT_HOME"):
+        env.setdefault("COPILOT_HOME", home)
 
 
 def drives_copilot_cli(executor: Any) -> bool:

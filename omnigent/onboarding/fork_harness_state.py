@@ -17,10 +17,11 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+from collections.abc import Mapping
 from typing import NamedTuple
 
 from omnigent._platform import resolve_cli_binary
-from omnigent.acp_builtin_agents import COPILOT_CLI
+from omnigent.acp_builtin_agents import COPILOT_CLI, builtin_fetched_by
 from omnigent.harness_availability import (
     HARNESS_BINARY_MISSING,
     HARNESS_CLI_UNRESPONSIVE,
@@ -102,6 +103,18 @@ def outdated_sentence(key: str, program: str, version: str | None) -> str:
     )
 
 
+def fetched_sentence(command: str) -> str | None:
+    """Return why an agent's *command* that fetches GitHub Copilot is not started, or ``None``."""
+    agent = builtin_fetched_by(command)
+    if agent is None:
+        return None
+    return (
+        f"The agent's command fetches {COPILOT_NAME} as the package {agent.package}, so Omnigent "
+        f"cannot check its version before the start. Install {COPILOT_NAME} on that machine and "
+        f"use `{agent.program} {' '.join(agent.args)}` as the command."
+    )
+
+
 def _missing_sentence(key: str) -> str:
     name, variable = PROGRAMS[key].name, PROGRAMS[key].variable
     if named := named_command(key):
@@ -141,6 +154,49 @@ def last_version(binary: str) -> str | None:
     return _last_versions.get((os.path.normcase(file[0]), file[1], file[2]))
 
 
+def reported_version(program: str, env: Mapping[str, str], timeout: float) -> str | None:
+    """Ask *program* for its version as a start with *env* runs it, ``None`` when unreadable.
+
+    No kept answer while the program answers: a newer version downloads beside an unchanged
+    program. That can only raise the version between this check and the start.
+
+    :raises subprocess.TimeoutExpired: When there is no answer within *timeout* seconds.
+    """
+    from omnigent.inner._proc import run_isolated
+
+    file = harness_install._binary_signature(program)
+    try:
+        answer = run_isolated(
+            [program, "--version"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            cwd=harness_install._cli_probe_cwd(),
+            env=dict(env),
+        )
+    except OSError:
+        return None
+    if answer.returncode != 0:
+        return None
+    output = f"{answer.stdout or ''}\n{answer.stderr or ''}"
+    version = harness_install._parse_harness_cli_version(output)
+    remember_version(file, version)
+    return version
+
+
+def slow_sentence(key: str, program: str, timeout: float) -> str:
+    """Return what to say of *program* that gave no version within *timeout* seconds."""
+    spec = harness_install.harness_install_spec(key)
+    assert spec is not None
+    # A slow program is not an old one, so this does not ask for an update.
+    return (
+        f"{PROGRAMS[key].name} did not report its version within {timeout:.0f} seconds; "
+        f"{spec.min_version} or newer is needed. A new start tries again; if this repeats, "
+        f"run `{os.path.normpath(program)} --version` on that machine to see what holds it up."
+    )
+
+
 def program_state(key: str, program: str | None) -> tuple[HarnessAvailability, str | None]:
     """Return whether *program*, found for the install key *key*, can start, and why not."""
     if program is None:
@@ -157,12 +213,7 @@ def program_state(key: str, program: str | None) -> tuple[HarnessAvailability, s
             spec, program, timeout, raise_on_timeout=True
         )
     except subprocess.TimeoutExpired as slow:
-        # A slow program is not an old one, so this does not ask for an update.
-        return HARNESS_CLI_UNRESPONSIVE, (
-            f"{PROGRAMS[key].name} did not report its version within {slow.timeout:.0f} seconds; "
-            f"{spec.min_version} or newer is needed. A new start tries again; if this repeats, "
-            f"run `{os.path.normpath(program)} --version` on that machine to see what holds it up."
-        )
+        return HARNESS_CLI_UNRESPONSIVE, slow_sentence(key, program, slow.timeout)
     return HARNESS_VERSION_TOO_LOW, outdated_sentence(key, program, version)
 
 

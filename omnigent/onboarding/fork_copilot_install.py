@@ -69,7 +69,6 @@ COPILOT_NATIVE_HARNESSES = frozenset(
 
 _COPILOT_CLI_BINARY = COPILOT_CLI.program
 _COPILOT_CLI_WINGET_ID = "GitHub.Copilot"
-_COPILOT_CLI_NPM_PACKAGE = "@github/copilot"
 # Both subprocesses must finish inside the server's 420 s reply window.
 _WEB_INSTALL_TIMEOUT_S = 300.0
 _WEB_RUNTIME_TIMEOUT_S = 100.0
@@ -151,7 +150,7 @@ def copilot_cli_install_spec() -> HarnessInstallSpec:
     return HarnessInstallSpec(
         COPILOT_NAME,
         _COPILOT_CLI_BINARY,
-        package=_COPILOT_CLI_NPM_PACKAGE,
+        package=COPILOT_CLI.package,
         min_version=COPILOT_MIN_VERSION,
     )
 

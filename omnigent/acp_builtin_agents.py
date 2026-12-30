@@ -12,6 +12,8 @@ The rule, for every agent in :data:`BUILTIN_ACP_AGENTS`:
   state) finds the variant by its id.
 - An entry *named* after the built-in that starts its program sets up the built-in entry
   itself, as it always did.
+- A command that has a package runner fetch the built-in's npm package starts its program too,
+  as a variant. It is refused before a start: its version cannot be asked without the download.
 - Any other ACP agent is generic and keeps the id of its name. It cannot use a built-in's id.
 
 The host alone knows the command, so it alone assigns ids
@@ -31,6 +33,7 @@ _STARTED_BY_WINDOWS = (".exe", ".cmd", ".bat")
 # A command that starts with a drive or a network share is a Windows host's, wherever it is read.
 _WINDOWS_PATH = re.compile(r"\s*[\"']?(?:[a-z]:[\\/]|\\\\)", re.IGNORECASE)
 VARIANT_SEPARATOR = "--"
+_PACKAGE_RUNNERS = ("npx", "npm", "pnpx", "pnpm", "yarn", "bunx", "bun")
 # Not a harness id: in a host's readiness map it says that ``acp`` is ready only through a
 # built-in agent, and that the host's config lists none.
 NO_CONFIGURED_AGENT_KEY = "no-configured-agent:acp"
@@ -49,21 +52,30 @@ class BuiltinAcpAgent(NamedTuple):
     :ivar slug: The id after ``acp:``, e.g. ``"copilot-cli"``.
     :ivar program: The program's name without a folder or extension, e.g. ``"copilot"``.
     :ivar args: The arguments the built-in entry starts it with, e.g. ``("--acp",)``.
+    :ivar package: The npm package that brings the program, e.g. ``"@github/copilot"``.
     :ivar default_args: Arguments that only repeat a default, e.g. ``("--stdio",)``.
     """
 
     slug: str
     program: str
     args: tuple[str, ...]
+    package: str
     default_args: tuple[str, ...] = ()
 
     def is_started_by(self, args: tuple[str, ...]) -> bool:
         """Whether *args* start the program to the same effect as the built-in entry."""
         return tuple(arg for arg in args if arg not in self.default_args) == self.args
 
+    def is_fetched_by(self, args: tuple[str, ...]) -> bool:
+        """Whether *args* name the package, as in ``-y @github/copilot@1.0.129 --acp``."""
+        named = re.compile(rf"(.*[=:])?{re.escape(self.package)}(@.*)?", re.IGNORECASE)
+        return any(named.fullmatch(arg.strip("\"'")) for arg in args)
+
 
 # ``--no-auto-update`` is not a default: the CLI then runs another version than the built-in.
-COPILOT_CLI = BuiltinAcpAgent("copilot-cli", "copilot", ("--acp",), ("--stdio",))
+COPILOT_CLI = BuiltinAcpAgent(
+    "copilot-cli", "copilot", ("--acp",), "@github/copilot", ("--stdio",)
+)
 BUILTIN_ACP_AGENTS = (COPILOT_CLI,)
 
 
@@ -72,11 +84,8 @@ def is_acp_slug(slug: str) -> bool:
     return len(slug) <= MAX_ACP_SLUG_LENGTH and _SLUG_PATTERN.fullmatch(slug) is not None
 
 
-def builtin_started_by(command: str) -> tuple[BuiltinAcpAgent, tuple[str, ...]] | None:
-    """Return the built-in agent whose program *command* starts, and the command's arguments.
-
-    :param command: A command line, e.g. ``'"C:/Program Files/gh/copilot.cmd" --acp'``.
-    """
+def _program_and_args(command: str) -> tuple[str, tuple[str, ...]] | None:
+    """Return the name of the program in *command*, without folder or extension, and the rest."""
     try:
         windows = _platform.IS_WINDOWS or _WINDOWS_PATH.match(command) is not None
         argv = split_command(command, windows=windows)
@@ -87,8 +96,29 @@ def builtin_started_by(command: str) -> tuple[BuiltinAcpAgent, tuple[str, ...]] 
     name = argv[0].strip("\"'").replace("\\", "/").rsplit("/", 1)[-1].lower()
     for extension in _STARTED_BY_WINDOWS:
         name = name.removesuffix(extension)
+    return name, tuple(argv[1:])
+
+
+def builtin_fetched_by(command: str) -> BuiltinAcpAgent | None:
+    """Return the built-in agent whose package *command* has a package runner fetch and start.
+
+    :param command: A command line, e.g. ``"npx @github/copilot@1.0.129 --acp"``.
+    """
+    name, args = _program_and_args(command) or ("", ())
+    if name not in _PACKAGE_RUNNERS:
+        return None
+    return next((agent for agent in BUILTIN_ACP_AGENTS if agent.is_fetched_by(args)), None)
+
+
+def builtin_started_by(command: str) -> tuple[BuiltinAcpAgent, tuple[str, ...]] | None:
+    """Return the built-in agent whose program *command* starts, and the command's arguments.
+
+    :param command: A command line, e.g. ``'"C:/Program Files/gh/copilot.cmd" --acp'``.
+    """
+    name, args = _program_and_args(command) or ("", ())
     agent = next((agent for agent in BUILTIN_ACP_AGENTS if agent.program == name), None)
-    return (agent, tuple(argv[1:])) if agent else None
+    agent = agent or builtin_fetched_by(command)
+    return (agent, args) if agent else None
 
 
 def builtin_acp_harness(harness: str | None) -> str | None:

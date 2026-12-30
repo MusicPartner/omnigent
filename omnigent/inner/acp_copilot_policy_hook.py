@@ -65,7 +65,7 @@ from typing import Any
 from omnigent.inner import _proc
 from omnigent.inner import acp_policy_server_setting as server_setting
 from omnigent.inner.copilot_cli_agent import drives_copilot_cli as drives_copilot_cli
-from omnigent.inner.copilot_cli_agent import is_copilot_command
+from omnigent.inner.copilot_cli_agent import is_copilot_command, keep_copilot_home
 from omnigent.inner.copilot_hook_switch import (
     ALLOW_LOOPBACK_HOOKS_ENV,
     HOOK_NOT_RUN,
@@ -471,9 +471,7 @@ def spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
         return None
     before = request.env or {}
     env = dict(before)
-    # The CLI must use the login and settings that Omnigent reads on this host.
-    if home := os.environ.get("COPILOT_HOME"):
-        env.setdefault("COPILOT_HOME", home)
+    keep_copilot_home(env)
     if not getattr(executor, "only_lists_models", False):
         drop_plugin(executor)
         note_spawn_env(executor, None)

@@ -593,7 +593,8 @@ def test_the_start_of_a_copilot_program_gives_the_verdict_of_the_list(
         refusal = str(exc)
     acp_refusal = None
     try:
-        copilot_cli_modes.check_program(str(program))
+        command = f'"{program.as_posix()}" --acp'
+        copilot_cli_modes.check_program(AcpExecutor(AcpAgentConfig(command=command)))
     except HookUnavailableError as exc:
         acp_refusal = str(exc)
 
@@ -623,6 +624,51 @@ async def test_an_old_copilot_that_an_agent_file_names_is_refused_by_its_start(
         await copilot_cli_modes.wrap_start(started)(
             AcpExecutor(AcpAgentConfig(command=command, permission_mode=mode))
         )
+
+    started.assert_not_awaited()
+
+
+@pytest.mark.parametrize("declared", [False, True])
+async def test_the_acp_start_asks_copilot_with_the_environment_it_starts_it_with(
+    host: Host, monkeypatch: pytest.MonkeyPatch, declared: bool
+) -> None:
+    """A variable of the host can choose another build; the start hands on only declared ones."""
+    program = host.install("copilot", _answer("copilot", "1.0.129"))
+    monkeypatch.setenv("COPILOT_CLI_DIST_DIR", "newer-build")
+    monkeypatch.setenv("COPILOT_HOME", "home")
+    asked: list[dict[str, str]] = []
+
+    def run(argv: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
+        asked.append(options["env"])
+        host.answers[str(program)] = _answer(
+            "copilot", "1.0.129" if "COPILOT_CLI_DIST_DIR" in options["env"] else "1.0.128"
+        )
+        return host.run(argv, **options)
+
+    monkeypatch.setattr("omnigent.inner._proc.run_isolated", run)
+    passed = ("COPILOT_CLI_DIST_DIR",) if declared else ()
+    config = AcpAgentConfig(command=f'"{program.as_posix()}" --acp', env_passthrough=passed)
+
+    if declared:
+        copilot_cli_modes.check_program(AcpExecutor(config))
+    else:
+        with pytest.raises(HookUnavailableError, match=r"1\.0\.128 is too old"):
+            copilot_cli_modes.check_program(AcpExecutor(config))
+
+    assert [env["COPILOT_HOME"] for env in asked] == ["home"]
+
+
+@pytest.mark.parametrize("lists_models", [False, True])
+async def test_a_copilot_that_a_package_runner_fetches_is_not_started(
+    host: Host, lists_models: bool
+) -> None:
+    host.install("npx", None)
+    executor = AcpExecutor(AcpAgentConfig(command="npx -y @github/copilot@1.0.81 --acp"))
+    executor.only_lists_models = lists_models  # type: ignore[attr-defined]
+    started = AsyncMock()
+
+    with pytest.raises(HookUnavailableError, match="use `copilot --acp` as the command"):
+        await copilot_cli_modes.wrap_start(started)(executor)
 
     started.assert_not_awaited()
 

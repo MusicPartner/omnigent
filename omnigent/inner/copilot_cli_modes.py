@@ -10,9 +10,11 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import inspect
 import logging
 import re
 import shutil
+import subprocess
 from collections.abc import AsyncGenerator, Callable
 from typing import Any
 
@@ -31,7 +33,7 @@ from omnigent.inner.acp_copilot_policy_hook import (
     asks_person,
     require_gate,
 )
-from omnigent.inner.copilot_cli_agent import is_copilot_command
+from omnigent.inner.copilot_cli_agent import is_copilot_command, keep_copilot_home
 from omnigent.inner.executor import ExecutorError, ExecutorEvent, TurnComplete
 from omnigent.runtime.launch_contributions import LaunchContribution, LaunchRequest
 
@@ -60,11 +62,20 @@ def gated(executor: Any) -> bool:
     return mode is not None and (mode != "manual" or execution_mode() in ("plan", "autopilot"))
 
 
-def check_program(program: str, *args: str) -> None:
+def check_program(executor: Any) -> None:
     """Refuse a Copilot below the minimum: the host does not see one that an agent file names."""
+    from omnigent.harness_versions import STATUS_OK, classify_harness_version
     from omnigent.onboarding.fork_copilot_install import other_version_refusal
-    from omnigent.onboarding.fork_harness_state import COPILOT_CLI_KEY, program_state
+    from omnigent.onboarding.fork_harness_minimums import COPILOT_MIN_VERSION
+    from omnigent.onboarding.fork_harness_state import (
+        COPILOT_CLI_KEY,
+        outdated_sentence,
+        reported_version,
+        slow_sentence,
+    )
+    from omnigent.onboarding.harness_install import READINESS_CLI_PROBE_TIMEOUT_S
 
+    program, *args = executor._argv
     if reason := other_version_refusal(args):
         raise HookUnavailableError(reason)
     if shutil.which(program) is None:
@@ -72,9 +83,18 @@ def check_program(program: str, *args: str) -> None:
             f"GitHub Copilot was not found: the agent's command names {program}. Correct the "
             "command or install GitHub Copilot on that machine."
         )
-    state, reason = program_state(COPILOT_CLI_KEY, program)
-    if state is not True:
-        raise HookUnavailableError(reason or "")
+    # As the start builds it, without what the launch adds: that holds keys, and no version.
+    env = inspect.unwrap(type(executor)._build_spawn_env)(executor)
+    keep_copilot_home(env)
+    try:
+        version = reported_version(program, env, READINESS_CLI_PROBE_TIMEOUT_S)
+    except subprocess.TimeoutExpired as slow:
+        raise HookUnavailableError(slow_sentence(COPILOT_CLI_KEY, program, slow.timeout)) from None
+    status = classify_harness_version(
+        binary_present=True, installed=version, minimum=COPILOT_MIN_VERSION, latest=None
+    )
+    if status != STATUS_OK:
+        raise HookUnavailableError(outdated_sentence(COPILOT_CLI_KEY, program, version))
 
 
 def spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
@@ -92,6 +112,8 @@ def spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
 def wrap_start(original: Callable) -> Callable:
     @functools.wraps(original)
     async def start(self: Any) -> None:
+        from omnigent.onboarding.fork_harness_state import fetched_sentence
+
         if selected(self) is not None:
             if any(
                 arg.startswith(("--allow-all", "--yolo", "--allow-tool", "--assisted-approval"))
@@ -103,8 +125,10 @@ def wrap_start(original: Callable) -> Callable:
                 )
         if not is_copilot_command(self._config.command):
             return await original(self)
+        if reason := fetched_sentence(self._config.command):
+            raise HookUnavailableError(reason)
         if not getattr(self, "only_lists_models", False):
-            await asyncio.to_thread(check_program, *self._argv)
+            await asyncio.to_thread(check_program, self)
         # For every Copilot CLI: the policy plugin's prompt hook posts to the gate.
         return await acp_assisted.start_behind_gate(self, original)
 

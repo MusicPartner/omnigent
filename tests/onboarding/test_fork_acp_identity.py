@@ -73,6 +73,7 @@ def test_the_built_ins_command_is_the_built_in_under_any_name(command: str) -> N
         # Other arguments: a second entry in the built-in's family, under the person's name.
         ([("Review", "copilot --acp --model x")], ["copilot-cli--review"]),
         ([("Copilot CLI fast", "copilot --acp -s")], ["copilot-cli--copilot-cli-fast"]),
+        ([("Fetched", "npx -y @github/copilot --acp")], ["copilot-cli--fetched"]),
         # The CLI then runs another version than the built-in entry.
         ([("Pinned", "copilot --acp --no-auto-update")], ["copilot-cli--pinned"]),
         # The entry named after the built-in sets it up, so a plain one is not the same.
