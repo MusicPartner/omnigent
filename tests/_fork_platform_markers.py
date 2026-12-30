@@ -6553,7 +6553,7 @@ MARKER_ENTRIES = (
         "tests/onboarding/test_harness_install.py::"
         "test_versioned_specs_declare_bounds[anthropic-2.1.161-None]",
         "skip",
-        "deliberate on every OS: the fork raises the oldest supported Claude Code to 2.1.332 "
+        "deliberate on every OS: the fork raises the oldest supported Claude Code to 2.1.333 "
         "(covered by tests/harnesses/claude_native/test_claude_skill_shell.py)",
     ),
 )
@@ -7787,7 +7787,7 @@ def _cold_resume_stand_in_answers_its_version(
 
     def start_with_version(root: Path, **options: object) -> object:
         stub = root / "bin" / "claude"
-        answer = 'if [ "$1" = "--version" ]; then echo "2.1.332 (Claude Code)"; exit 0; fi\n'
+        answer = 'if [ "$1" = "--version" ]; then echo "2.1.333 (Claude Code)"; exit 0; fi\n'
         shebang, script = stub.read_text().split("\n", 1)
         stub.write_text(f"{shebang}\n{answer}{script}")
         return start(root, **options)
@@ -7807,10 +7807,10 @@ _STAND_IN_VERSION = re.compile(r"\d+\.\d+\.\d+(?= \(Claude Code\))")
 
 def _reporting_the_minimum(stand_in: str | Callable[[Path], None]) -> object:
     """Return *stand_in* answering ``--version`` with the oldest Claude Code the fork starts."""
-    from omnigent._fork.claude_skill_shell import _FIRST_VERSION
+    from omnigent.onboarding.fork_harness_minimums import CLAUDE_CODE_MIN_VERSION
 
     if isinstance(stand_in, str):
-        return _STAND_IN_VERSION.sub(_FIRST_VERSION, stand_in)
+        return _STAND_IN_VERSION.sub(CLAUDE_CODE_MIN_VERSION, stand_in)
 
     def write(path: Path) -> None:
         stand_in(path)
@@ -8442,10 +8442,10 @@ def _accept_the_claude_code_of_upstream(
     module: types.ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Its ``claude`` is older than the fork starts, and the test reads that version back."""
-    from omnigent._fork import claude_skill_shell
+    from omnigent._fork import harness_state
 
     minimum = module.hi._HARNESS_INSTALL[module.ANTHROPIC_FAMILY].min_version
-    monkeypatch.setattr(claude_skill_shell, "_FIRST_VERSION", minimum)
+    monkeypatch.setattr(harness_state, "CLAUDE_CODE_MIN_VERSION", minimum)
 
 
 def _publish_claude_idle_without_the_hold(
@@ -8455,6 +8455,15 @@ def _publish_claude_idle_without_the_hold(
     from omnigent._fork.claude_native_turn_end import ClaudeIdleHold
 
     monkeypatch.setattr(ClaudeIdleHold, "holds", lambda *_args: False)
+
+
+def _have_no_claude_code_on_the_host(
+    module: types.ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It means a host without a CLI; the fork holds a ``claude`` of the host to a minimum."""
+    from omnigent.onboarding import harness_install
+
+    monkeypatch.setattr(harness_install, "harness_cli_binary", lambda _key: None)
 
 
 def _find_a_program_at_the_made_up_codex_path(
@@ -8621,6 +8630,10 @@ _TOLD_ABOUT_THE_FORK: dict[
         _accept_the_claude_code_of_upstream,
         'print("2.1.268 (Claude Code)")',
     ),
+    "tests/test_harness_readiness.py::test_sdk_and_unknown_harnesses_still_fail_open": (
+        _have_no_claude_code_on_the_host,
+        "even with no CLI installed",
+    ),
     "tests/runner/test_resource_registry.py::"
     "test_stop_leaving_only_a_background_shell_settles_a_working_report": (
         _publish_claude_idle_without_the_hold,
@@ -8701,3 +8714,20 @@ def _tell_upstream_tests_about_the_fork(
     told = _TOLD_ABOUT_THE_FORK.get(nodeid) or _TOLD_ABOUT_THE_FORK.get(nodeid.split("::")[0])
     if told is not None:
         told[0](request.module, monkeypatch)
+
+
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    *(
+        MarkerEntry(
+            f"tests/onboarding/test_harness_install.py::{name}",
+            "skip",
+            "deliberate on every OS: the fork raises the oldest supported Codex "
+            "(covered by tests/onboarding/test_fork_harness_minimums.py)",
+        )
+        for name in (
+            "test_versioned_specs_declare_bounds[openai-0.137.0-None]",
+            "test_the_codex_launch_floor_accepts_the_ci_pinned_cli",
+        )
+    ),
+)

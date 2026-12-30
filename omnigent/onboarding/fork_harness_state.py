@@ -1,6 +1,7 @@
 """Which program a primary harness runs, whether it can start, and the sentence that says why not.
 
-One rule for Claude Code, Codex and GitHub Copilot, with and without a terminal:
+One rule for Claude Code, Codex and GitHub Copilot, with and without a terminal. A Claude SDK
+without a program of the host, and a Copilot SDK without ``COPILOT_CLI_PATH``, run their own:
 
 - the program is the one its start runs: the one its variable names, else the one on ``PATH``
   or in an install folder;
@@ -18,6 +19,7 @@ import shutil
 import subprocess
 from typing import NamedTuple
 
+from omnigent._platform import resolve_cli_binary
 from omnigent.acp_builtin_agents import COPILOT_CLI
 from omnigent.harness_availability import (
     HARNESS_BINARY_MISSING,
@@ -25,12 +27,15 @@ from omnigent.harness_availability import (
     HARNESS_VERSION_TOO_LOW,
     HarnessAvailability,
 )
-from omnigent.harness_startup_config import resolve_harness_path
+from omnigent.harness_startup_config import config_harness_path_override, resolve_harness_path
 from omnigent.onboarding import harness_install
 from omnigent.onboarding.fork_copilot_names import COPILOT_NAME, COPILOT_SDK_NAME
 from omnigent.onboarding.provider_config import ANTHROPIC_FAMILY, OPENAI_FAMILY
 
 COPILOT_CLI_KEY = f"acp:{COPILOT_CLI.slug}"
+# The states in which a start is refused: the program is too old, or nobody can tell.
+VERSION_STATES = (HARNESS_VERSION_TOO_LOW, HARNESS_CLI_UNRESPONSIVE)
+_State = tuple[HarnessAvailability, str | None]
 
 
 class _Program(NamedTuple):
@@ -134,8 +139,9 @@ def program_state(key: str, program: str | None) -> tuple[HarnessAvailability, s
     except subprocess.TimeoutExpired as slow:
         # A slow program is not an old one, so this does not ask for an update.
         return HARNESS_CLI_UNRESPONSIVE, (
-            f"{PROGRAMS[key].name} did not report its version within {slow.timeout:.0f} seconds. "
-            f"Run `{os.path.normpath(program)} --version` on that machine to see what holds it up."
+            f"{PROGRAMS[key].name} did not report its version within {slow.timeout:.0f} seconds; "
+            f"{spec.min_version} or newer is needed. Run `{os.path.normpath(program)} --version` "
+            "on that machine to see what holds it up."
         )
     return HARNESS_VERSION_TOO_LOW, outdated_sentence(key, program, version)
 
@@ -156,37 +162,111 @@ def key_state(key: str) -> tuple[HarnessAvailability, str | None]:
         )
     if key in PROGRAMS:
         return program_state(key, harness_install.harness_cli_binary(key))
-    if key == harness_install.COPILOT_KEY and not harness_install.harness_cli_installed(key):
-        # It runs the program that comes with it, so an installed one is never too old for it.
-        return HARNESS_BINARY_MISSING, (
-            f"{COPILOT_SDK_NAME} is not installed; it brings its own program. Run `{_setup()}` "
-            "on that machine to install it."
-        )
+    if key == harness_install.COPILOT_KEY:
+        if not harness_install.harness_cli_installed(key):
+            return HARNESS_BINARY_MISSING, (
+                f"{COPILOT_SDK_NAME} is not installed; it brings its own program. Run "
+                f"`{_setup()}` on that machine to install it."
+            )
+        # The program that comes with the SDK is never too old; one that replaces it can be.
+        named = os.environ.get("COPILOT_CLI_PATH", "").strip()
+        if named and os.path.isfile(named):
+            return program_state(COPILOT_CLI_KEY, named)
     return True, None
 
 
-def harness_sentence(harness: str | None) -> str | None:
-    """Return why this host cannot start *harness*, or ``None``.
+def _current(harness: str | None) -> str | None:
+    """Return *harness* in the spelling that the common registry lists."""
+    former = {
+        "native-claude": "claude-native",
+        "native-codex": "codex-native",
+        "claude_sdk": "claude-sdk",
+    }
+    return former.get(harness or "", harness)
 
-    ``None`` also stands for a harness outside the common rule. The Claude SDK never gets a
-    sentence: without a program of the host it runs the one that comes with it.
+
+def configured_program(harness: str) -> str | None:
+    """Return the Claude Code or Codex that the config names for *harness*, if it exists.
+
+    The Claude SDK starts none that only the config names.
     """
+    from omnigent.config import load_effective_config
+    from omnigent.harness_entries import harness_entry
+    from omnigent.onboarding.harness_readiness import native_harness_terminal_supported
+
+    harness = _current(harness) or harness
+    entry = harness_entry(harness)
+    if entry is None or entry.program not in ("claude", "codex") or harness == "claude-sdk":
+        return None
+    if entry.kind == "terminal" and not native_harness_terminal_supported(harness):
+        return None
+    named = config_harness_path_override(harness, load_effective_config())
+    return resolve_cli_binary(named) if named and named != entry.program else None
+
+
+def configured_program_state(harness: str) -> _State | None:
+    """Return the state of *harness* when the config names its program, else ``None``."""
+    from omnigent.harness_entries import harness_entry
+
+    harness = _current(harness) or harness
+    program = configured_program(harness)
+    entry = harness_entry(harness)
+    if program is None or entry is None:
+        return None
+    key = next(k for k, p in PROGRAMS.items() if p.harness == entry.program)
+    state, sentence = program_state(key, program)
+    if state is True:
+        # The Codex terminal shows this program; its app server is the usual one.
+        return key_state(key) if harness == "codex-native" else (state, sentence)
+    if key == OPENAI_FAMILY:
+        sentence = (
+            f"{sentence} It is the one that `harness.{harness}.command` in config.yaml names."
+        )
+    return state, sentence
+
+
+def harness_state(harness: str | None) -> _State:
+    """Return whether this host can start *harness*, and why not.
+
+    ``(True, None)`` also stands for a harness outside the common rule.
+    """
+    from omnigent.config import load_effective_config
     from omnigent.harness_entries import harness_entry
     from omnigent.onboarding.fork_acp_readiness import acp_start
     from omnigent.onboarding.harness_readiness import native_harness_terminal_supported
 
-    # The older spellings of two terminals, which the common registry does not list.
-    former = {"native-claude": "claude-native", "native-codex": "codex-native"}
-    harness = former.get(harness or "", harness)
+    harness = _current(harness)
     entry = harness_entry(harness)
     if harness is None or entry is None:
-        return None
+        return True, None
     if entry.kind == "acp":
-        return acp_start(harness).reason
+        start = acp_start(harness)
+        return start.state, start.reason
     if entry == ("copilot", "headless"):
-        return key_state(harness_install.COPILOT_KEY)[1]
+        return key_state(harness_install.COPILOT_KEY)
     # Without tmux or psmux that comes first, and upstream's hint names it.
-    no_terminal = entry.kind == "terminal" and not native_harness_terminal_supported(harness)
-    if no_terminal or entry == ("claude", "headless"):
-        return None
-    return key_state(next(k for k, p in PROGRAMS.items() if p.harness == entry.program))[1]
+    if entry.kind == "terminal" and not native_harness_terminal_supported(harness):
+        return True, None
+    # Copilot's own check judges another program that only the terminal's config names.
+    if entry == ("copilot", "terminal") and not resolve_harness_path("copilot"):
+        named = config_harness_path_override("copilot-native", load_effective_config())
+        if named not in (None, COPILOT_CLI.program):
+            return True, None
+    if configured := configured_program_state(harness):
+        return configured
+    key = next(k for k, p in PROGRAMS.items() if p.harness == entry.program)
+    # Without a program of the host the Claude SDK runs the one that comes with it.
+    if entry == ("claude", "headless") and harness_install.harness_cli_binary(key) is None:
+        return True, None
+    return key_state(key)
+
+
+def harness_sentence(harness: str | None) -> str | None:
+    """Return why this host cannot start *harness*, or ``None``."""
+    return harness_state(harness)[1]
+
+
+def version_refusal(harness: str | None) -> str | None:
+    """Return why the version of its program forbids a start of *harness*, or ``None``."""
+    state, sentence = harness_state(harness)
+    return sentence if state in VERSION_STATES else None

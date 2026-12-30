@@ -306,19 +306,20 @@ it("lists GitHub Copilot in the main group with Claude Code and Codex", () => {
 
 it.each([
   ["claude-native", null],
-  ["claude-sdk", "never"],
+  ["claude-sdk", "version only"],
   ["codex-native", null],
   ["codex", null],
   ["copilot-native", null],
   ["copilot", null],
   ["acp:copilot-cli", null],
-])("takes the sentence of %s from the state that it explains", (harness, never) => {
+])("takes the sentence of %s from the state that it explains", (harness, only) => {
   const row = harnessReportRow({ cannot_start: SENTENCE });
   const said = (reason: string | null) => refusalOf(harness, reason, row);
 
-  for (const reason of ["binary-missing", "version-too-low", "cli-unresponsive"]) {
-    // The Claude SDK brings its own program, so the row of Claude Code is not about it.
-    expect(said(reason)).toBe(never ? null : SENTENCE);
+  // The Claude SDK brings its own program, so only an old one of the host is about it.
+  expect(said("binary-missing")).toBe(only ? null : SENTENCE);
+  for (const reason of ["version-too-low", "cli-unresponsive"]) {
+    expect(said(reason)).toBe(SENTENCE);
   }
   // Not set up: a missing sign-in or psmux, except for an ACP agent's command.
   expect(said("unconfigured")).toBe(harness.startsWith("acp:") ? SENTENCE : null);

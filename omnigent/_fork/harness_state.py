@@ -15,6 +15,9 @@ import subprocess
 from typing import Any
 
 from omnigent._fork.patches import Patch, register, replaces_upstream
+from omnigent.harness_availability import HARNESS_BINARY_MISSING, HARNESS_TMUX_UNAVAILABLE
+from omnigent.harness_install_spec import HarnessInstallSpec
+from omnigent.onboarding.fork_harness_minimums import CLAUDE_CODE_MIN_VERSION, CODEX_MIN_VERSION
 
 _INSTALL = "omnigent.onboarding.harness_install"
 
@@ -102,20 +105,90 @@ def _setup_hint(original: Any, _module: Any) -> Any:
     return harness_setup_hint
 
 
-def _missing_cli(original: Any, module: Any) -> Any:
+def _missing_cli(original: Any, _module: Any) -> Any:
     @functools.wraps(original)
     def missing_harness_cli(harness: str, timeout: float | None = None) -> Any:
-        from omnigent.onboarding.fork_harness_state import PROGRAMS, harness_sentence
+        from omnigent.onboarding.fork_harness_state import (
+            configured_program_state,
+            version_refusal,
+        )
 
-        spec = original(harness, timeout)
-        key = module._all_harness_name_to_key().get(harness)
-        if spec is None or key not in PROGRAMS or not module.harness_cli_binary(key):
-            return spec
+        if (configured := configured_program_state(harness)) and configured[0] is True:
+            return None
+        if (sentence := version_refusal(harness)) is None:
+            return original(harness, timeout)
         # A sub-agent's refusal quotes how to install the program; this one is there, but old.
-        hint = (harness_sentence(harness) or "").removesuffix(".")
-        return dataclasses.replace(spec, package=None, install_hint=hint or spec.install_hint)
+        return HarnessInstallSpec(harness, harness, None, install_hint=sentence.removesuffix("."))
 
     return missing_harness_cli
+
+
+def _is_configured(original: Any, _module: Any) -> Any:
+    @functools.wraps(original)
+    def harness_is_configured(harness: str) -> bool:
+        from omnigent.onboarding.fork_harness_state import (
+            configured_program_state,
+            version_refusal,
+        )
+
+        # Upstream judges the program on PATH, also when the config names another one.
+        if (configured := configured_program_state(harness)) is not None:
+            return configured[0] is True
+        # Upstream launches unverified when a program is slow, and never looks for the SDKs.
+        return version_refusal(harness) is None and original(harness)
+
+    return harness_is_configured
+
+
+def _availability(original: Any, _module: Any) -> Any:
+    @functools.wraps(original)
+    def _harness_availability(canonical: str) -> Any:
+        from omnigent.onboarding.fork_harness_state import VERSION_STATES, harness_state
+
+        state = original(canonical)
+        # Upstream reports only the credentials of the two SDKs.
+        if canonical in ("claude-sdk", "copilot"):
+            found = harness_state(canonical)[0]
+            return found if found in VERSION_STATES else state
+        return state
+
+    return _harness_availability
+
+
+def _configured_map(original: Any, _module: Any) -> Any:
+    @functools.wraps(original)
+    def configured_harness_map() -> dict[str, Any]:
+        from omnigent.onboarding.fork_harness_state import (
+            VERSION_STATES,
+            configured_program_state,
+        )
+
+        listed = original()
+        replaced = (*VERSION_STATES, HARNESS_BINARY_MISSING, False)
+        for harness, state in listed.items():
+            # A missing terminal multiplexer keeps precedence.
+            if state == HARNESS_TMUX_UNAVAILABLE:
+                continue
+            found = configured_program_state(harness)
+            if found and (found[0] is not True or state in replaced):
+                listed[harness] = found[0]
+        return listed
+
+    return configured_harness_map
+
+
+def _install_specs(original: Any, module: Any) -> Any:
+    @functools.wraps(original)
+    def _all_harness_install() -> dict[str, HarnessInstallSpec]:
+        specs = original()
+        for key, minimum in (
+            (module.ANTHROPIC_FAMILY, CLAUDE_CODE_MIN_VERSION),
+            (module.OPENAI_FAMILY, CODEX_MIN_VERSION),
+        ):
+            specs = {**specs, key: dataclasses.replace(specs[key], min_version=minimum)}
+        return specs
+
+    return _all_harness_install
 
 
 def _parse_version(original: Any, _module: Any) -> Any:
@@ -198,6 +271,50 @@ register(
         "tell an agent whose sub-agent needs a newer program how to update it",
         # Above the check of acp_readiness.
         layer=1,
+    )
+)
+register(
+    Patch(
+        _INSTALL,
+        "_all_harness_install",
+        _install_specs,
+        "bb91af5520623931",
+        "raise the oldest supported Claude Code and Codex",
+        # Above the specs that copilot_harness_install adds.
+        layer=1,
+    )
+)
+register(
+    Patch(
+        "omnigent.onboarding.harness_readiness",
+        "harness_is_configured",
+        _is_configured,
+        "979d741ab8bc4909",
+        "refuse a start on a program that is too old or whose version nobody can read",
+        # Above the answers of acp_readiness and copilot_harness_install.
+        layer=2,
+    )
+)
+register(
+    Patch(
+        "omnigent.onboarding.harness_readiness",
+        "_harness_availability",
+        _availability,
+        "68278c96b6b52b3a",
+        "report an SDK whose program of the host is too old",
+        # Above the sign-in that copilot_login adds.
+        layer=1,
+    )
+)
+register(
+    Patch(
+        "omnigent.onboarding.harness_readiness",
+        "configured_harness_map",
+        _configured_map,
+        "f65ba8eda3db5e8b",
+        "list the state of the Claude Code or Codex that the config names",
+        # Above the entries that copilot_harness_install adds.
+        layer=3,
     )
 )
 register(

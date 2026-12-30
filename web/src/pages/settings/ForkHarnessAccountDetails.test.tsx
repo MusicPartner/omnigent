@@ -826,10 +826,8 @@ describe.each([
     };
     renderAt("/settings/harnesses");
 
-    // A program that answers late is started all the same.
-    const refused = state === "cli-unresponsive" ? "" : "Can’t start: ";
     const line = cell().getByText(/is too old/);
-    expect(line.textContent).toBe(`${refused}${shownAs(TOO_OLD)}`);
+    expect(line.textContent).toBe(`Can’t start: ${shownAs(TOO_OLD)}`);
     if (word) expect(cell().getByText(word)).toBeTruthy();
     expect(cell().queryByText("Configured")).toBeNull();
     cleanup();

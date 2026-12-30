@@ -189,7 +189,7 @@ def _with_working_hooks(
             f"To remove a stored argument, run 'omnigent copilot --resume {session_id} "
             "--no-color'; it replaces all stored arguments of the session."
         )
-    version = _require_http_hooks(spec)
+    _require_http_hooks(spec)
     bridge_dir = bridge.bridge_dir_for_session_id(session_id)
     hooks = hooks_of(bridge_dir)
     if hooks is None or not _relay_answers(hooks.relay):
@@ -211,7 +211,7 @@ def _with_working_hooks(
     watch_from(bridge_dir, workspace / (folder or ""))
     hooks.launched(workspace / (folder or ""), modes, denies_tools=denies_tools)
     if modes is not None:
-        spec = with_modes(spec, modes, version)
+        spec = with_modes(spec, modes)
     return dataclasses.replace(
         spec,
         # A resumed session would otherwise open in the folder it was last in, unchecked.
@@ -221,8 +221,8 @@ def _with_working_hooks(
     )
 
 
-def _require_http_hooks(spec: TerminalEnvSpec) -> str:
-    """Return the version of Copilot; raise when it cannot send its tool calls to the relay."""
+def _require_http_hooks(spec: TerminalEnvSpec) -> None:
+    """Raise when this Copilot is older than the minimum, or its version cannot be read."""
     from omnigent.harness_versions import STATUS_OK, classify_harness_version
     from omnigent.onboarding.fork_copilot_install import copilot_cli_install_spec
     from omnigent.onboarding.fork_harness_state import COPILOT_CLI_KEY, outdated_sentence
@@ -251,7 +251,6 @@ def _require_http_hooks(spec: TerminalEnvSpec) -> str:
     )
     if version is None or status != STATUS_OK:
         raise _refusal(outdated_sentence(COPILOT_CLI_KEY, spec.command, version))
-    return version
 
 
 def _reported_version(spec: TerminalEnvSpec) -> str | None:

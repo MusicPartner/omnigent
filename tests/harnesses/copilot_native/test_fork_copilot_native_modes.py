@@ -84,17 +84,9 @@ def test_only_the_servers_enrolment_gives_a_mode(
 @pytest.mark.parametrize("execution", EXECUTION_MODES)
 def test_the_mode_is_the_first_input_of_every_start(permission: str, execution: str) -> None:
     spec = TerminalEnvSpec(command="copilot", args=["--resume", "s1"])
-    started = native_modes.with_modes(spec, Modes(permission, execution), "1.0.129-0")
+    started = native_modes.with_modes(spec, Modes(permission, execution))
     start = "plan" if execution == "plan" else "interactive"
     assert started.args == ["--resume", "s1", "--mode", start, "-i", f"/permissions {permission}"]
-
-
-def test_a_copilot_that_does_not_know_the_modes_is_refused_except_for_manual_review() -> None:
-    spec = TerminalEnvSpec(command="copilot", args=[])
-    assert native_modes.with_modes(spec, Modes(), "1.0.128") is spec
-    for modes in (Modes("assisted"), Modes("allow-all"), Modes("manual", "plan")):
-        with pytest.raises(OmnigentError, match=r"1\.0\.128 does not know .* 1\.0\.129 or newer"):
-            native_modes.with_modes(spec, modes, "1.0.128")
 
 
 @pytest.mark.parametrize(
@@ -107,7 +99,7 @@ def test_a_copilot_that_does_not_know_the_modes_is_refused_except_for_manual_rev
 def test_an_argument_that_gets_around_the_mode_is_refused(argument: str) -> None:
     spec = TerminalEnvSpec(command="copilot", args=["--model", "m1", argument])
     with pytest.raises(OmnigentError, match=f"{argument} cannot be combined with the permission"):
-        native_modes.with_modes(spec, Modes(), "1.0.129")
+        native_modes.with_modes(spec, Modes())
 
 
 class _Screen:

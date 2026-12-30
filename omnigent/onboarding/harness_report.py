@@ -41,9 +41,11 @@ from omnigent.onboarding.fork_acp_readiness import (
     starts_another_program,
 )
 from omnigent.onboarding.fork_harness_state import (
+    configured_program,
     is_usual_program,
     key_state,
     named_command,
+    program_state,
 )
 from omnigent.onboarding.harness_install import (
     _UI_INSTALLABLE_HARNESS_TO_KEY,
@@ -173,7 +175,15 @@ def _probe_harness(key: str, spec: HarnessInstallSpec) -> _ProbedHarness:
     program_key = builtin_acp_harness(key)
     # The installer cannot reach a Claude Code or Codex that a variable names.
     reached = not named_command(key)
-    if not key.startswith(ACP_PREFIX):
+    # The Claude Code terminal starts this one, which the installer does not reach either.
+    configured = (
+        configured_program("claude-native") if key == harness_install.ANTHROPIC_FAMILY else None
+    )
+    if configured:
+        reached = False
+        _, cannot_start = program_state(key, configured)
+        binary_present, installed = _program_version(spec, configured)
+    elif not key.startswith(ACP_PREFIX):
         _, cannot_start = key_state(key)
         binary_present, installed = harness_cli_version_probe(key)
     else:

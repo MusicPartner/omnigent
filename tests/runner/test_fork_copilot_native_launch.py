@@ -278,7 +278,6 @@ def _chosen(permission: str, execution: str) -> dict[str, str]:
 async def test_every_launch_starts_in_the_mode_the_server_has_now(
     start: Callable[..., Any], monkeypatch: pytest.MonkeyPatch, execution: str
 ) -> None:
-    stub_copilot_version(monkeypatch).return_value = "1.0.129"
     folder = bridge.bridge_dir_for_session_id(SESSION)
     # The second launch resumes a session whose loose mode was switched off meanwhile.
     for permission in ("allow-all", "manual"):
@@ -296,7 +295,6 @@ async def test_a_denial_of_copilots_own_is_refused_only_with_manual_approval(
     start: Callable[..., Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Copilot keeps to it as long as no card of ours can answer for it."""
-    stub_copilot_version(monkeypatch).return_value = "1.0.129"
     denial = ["--deny-tool", "shell"]
     for permission in ("assisted", "allow-all"):
         spec = await start(labels=_chosen(permission, "agent"), launch_args=denial)
@@ -304,14 +302,6 @@ async def test_a_denial_of_copilots_own_is_refused_only_with_manual_approval(
     # The last start is that of a session whose loose mode was switched off meanwhile.
     with pytest.raises(OmnigentError, match="--deny-tool does not hold with manual approval"):
         await start(labels=_chosen("manual", "agent"), launch_args=denial)
-
-
-async def test_a_mode_the_installed_copilot_does_not_know_is_refused(
-    start: Callable[..., Any],
-) -> None:
-    with pytest.raises(OmnigentError, match=r"1\.0\.119 does not know .* allow-all"):
-        await start(labels=_chosen("allow-all", "agent"))
-    assert "--mode" not in (await start(labels=_chosen("manual", "agent"))).args
 
 
 @pytest.mark.parametrize("confirmed", [True, False])
