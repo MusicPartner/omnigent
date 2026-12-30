@@ -328,7 +328,14 @@ async def test_a_person_gets_one_card_and_the_answer_holds(
         policy.raise_for_status()
     output, cards, ran = await _call(policy_client, monkeypatch, session_id, call, accept)
     [card] = cards
-    assert "GitHub Copilot wants to run sys_os_shell" in card
+    # What the page shows, and the name that a terminal shows.
+    params = json.loads(card)["params"]
+    text = (
+        "GitHub Copilot wants to run sys_os_shell('echo hello'). Manual mode needs your approval."
+    )
+    assert params["message"].split("; ")[-1] == text
+    assert asks_too or params["policy_name"] == "copilot_sdk_permission"
+    assert "__" not in card
     assert ran == accept
     assert ("it ran" in output) is accept
     assert accept or "denied by user" in output
@@ -343,6 +350,7 @@ async def test_a_run_that_nobody_watches_is_refused_at_once(
     monkeypatch.setattr(unattended, "_person_streams", {})
     output, cards, ran = await _call(policy_client, monkeypatch, session_id, _SHELL, True)
     assert (cards, ran) == ([], 0)
+    assert POLICY not in output
     assert "GitHub Copilot wants to run sys_os_shell('echo hello'). Manual mode needs" in output
 
 

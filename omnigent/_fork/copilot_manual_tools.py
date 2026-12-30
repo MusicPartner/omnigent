@@ -8,9 +8,10 @@ Copilot in a terminal and over ACP shows its own card for every MCP tool, so the
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 import json
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from types import ModuleType
 from typing import TYPE_CHECKING, Any
 
@@ -20,9 +21,11 @@ from omnigent._fork.patches import Patch, register
 if TYPE_CHECKING:
     from omnigent.entities import Conversation
     from omnigent.policies.schema import PolicyEvent, PolicyResponse
+    from omnigent.policies.types import PolicyResult
     from omnigent.spec.types import FunctionPolicySpec
 
-POLICY = "__ask_before_own_tools_in_manual"
+# A terminal shows this name; Copilot's own cards without a terminal have it too.
+POLICY = "copilot_sdk_permission"
 _TERMINAL = frozenset({"sys_terminal_launch", "sys_terminal_send"})
 # ``sys_watch_set`` also runs a command; upstream's review of scheduled work asks before it.
 # A new session doesn't take the Manual mode, so its own shell may not ask.
@@ -36,6 +39,7 @@ ASK_TOOLS = _TERMINAL | {
 # The argument that a card quotes: the first of these that the call has.
 _QUOTED = ("command", "path", "agent_id", "config_path", "dest_filename")
 _ASYNC = "sys_call_async"
+_START = "GitHub Copilot wants to run "
 
 
 def ask_before_own_tools(event: PolicyEvent) -> PolicyResponse:
@@ -60,8 +64,7 @@ def ask_before_own_tools(event: PolicyEvent) -> PolicyResponse:
     # An unwatched run gives the agent this text as the refusal, so it is no question.
     return {
         "result": "ASK",
-        "reason": f"GitHub Copilot wants to run {tool}({preview!r}). "
-        "Manual mode needs your approval.",
+        "reason": f"{_START}{tool}({preview!r}). Manual mode needs your approval.",
     }
 
 
@@ -149,6 +152,34 @@ def _with_guard(
     return required
 
 
+def _without_the_name(
+    original: Callable[..., Awaitable[PolicyResult]], _module: ModuleType
+) -> Callable[..., Awaitable[PolicyResult]]:
+    """Leave this guard's name out of the text, where the engine puts each policy's name first.
+
+    A person reads the text on the card, or in the chat when nobody watches, and set no policy.
+    """
+
+    @functools.wraps(original)
+    async def evaluate(*args: Any, **kwargs: Any) -> PolicyResult:
+        result = await original(*args, **kwargs)
+        if POLICY not in (result.deciding_policies or ()):
+            return result
+        reason = str(result.reason).replace(f"{POLICY}: {_START}", _START)
+        return dataclasses.replace(result, reason=reason)
+
+    return evaluate
+
+
+register(
+    Patch(
+        "omnigent.runtime.policies.engine",
+        "PolicyEngine._evaluate_composed",
+        _without_the_name,
+        "6a78f22bea5d316a",
+        "the card of Copilot's Manual mode has no internal name",
+    )
+)
 register(
     Patch(
         "omnigent.runtime.policies.builder",
