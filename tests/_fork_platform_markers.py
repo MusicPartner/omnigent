@@ -8490,6 +8490,22 @@ def _count_the_launch_hooks_of_claude_and_codex(
     monkeypatch.setattr(module, "HARNESS_EXECUTORS", upstream)
 
 
+def _leave_out_what_fills_copilots_context_ring(
+    module: types.ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A Copilot turn's usage also names the model and the tokens in its context."""
+    run = module.CopilotExecutor.run_turn
+
+    async def run_turn(self: Any, *args: Any, **kwargs: Any) -> Any:
+        async for event in run(self, *args, **kwargs):
+            if isinstance(event, module.TurnComplete) and event.usage:
+                assert event.usage.pop("context_tokens") > 0
+                assert event.usage.pop("model") == "claude-haiku-4.5"
+            yield event
+
+    monkeypatch.setattr(module.CopilotExecutor, "run_turn", run_turn)
+
+
 # Upstream tests that pin what the fork changes on purpose on every platform: a file or one of
 # its tests, with the change it is told about and a text that the change relies on.
 _TOLD_ABOUT_THE_FORK: dict[
@@ -8557,6 +8573,15 @@ _TOLD_ABOUT_THE_FORK: dict[
     "test_every_supported_executor_has_exactly_one_launch_hook": (
         _count_the_launch_hooks_of_claude_and_codex,
         "assert calls == Counter(dict.fromkeys(listed, 1))",
+    ),
+    "tests/inner/test_copilot_executor.py::test_run_turn_streams_text_reasoning_and_usage": (
+        _leave_out_what_fills_copilots_context_ring,
+        "assert completes[0].usage == {",
+    ),
+    "tests/inner/test_copilot_executor.py::"
+    "test_run_turn_usage_accumulates_cache_read_write_through_events": (
+        _leave_out_what_fills_copilots_context_ring,
+        "assert completes and completes[0].usage == {",
     ),
 }
 

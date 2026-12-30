@@ -43,6 +43,8 @@ _SEAMS: dict[str, Counter[str]] = {
     "runner/app.py": Counter(
         {
             "omnigent._fork.copilot_sdk": 1,
+            # An agent's to-do list and title: only the stream loop sees the harness's frame.
+            "omnigent._fork.copilot_session_report": 1,
             # The title request is a closure: only it has the runner's server client.
             "omnigent._fork.project_connection_title": 1,
             "omnigent._fork.repl_terminal_log": 1,
@@ -103,8 +105,13 @@ _SEAMS: dict[str, Counter[str]] = {
             "omnigent._fork.copilot_children": 1,
             "omnigent._fork.copilot_modes": 3,
             "omnigent._fork.copilot_routes": 2,
+            "omnigent._fork.tool_history": 1,
         }
     ),
+    # Tool calls in the replayed history: one call in the middle of ``run_turn``.
+    "inner/acp_executor.py": Counter({"omnigent._fork.tool_history": 1}),
+    # The SDK's to-do and title events: one branch in the middle of ``run_turn``.
+    "inner/copilot_executor.py": Counter({"omnigent._fork.copilot_session_report": 1}),
     # One seam for everything the fork adds to the app: state, routes and host events.
     "server/app.py": Counter({"omnigent._fork.server_app": 1}),
     "server/fork_acp_policy_host_gate.py": Counter({"omnigent._fork.central_settings": 1}),

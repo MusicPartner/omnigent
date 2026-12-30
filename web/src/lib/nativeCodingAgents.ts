@@ -1,6 +1,8 @@
 import type { AvailableAgent } from "@/hooks/useAvailableAgents";
 
 export const WRAPPER_LABEL_KEY = "omnigent.wrapper";
+/** Marks the row of a sub-agent that runs inside an ACP agent's or Copilot's own session. */
+export const ACP_SUBAGENT_ID_LABEL_KEY = "omnigent.acp.subagent_id";
 export const UI_MODE_LABEL_KEY = "omnigent.ui";
 export const UI_MODE_TERMINAL_VALUE = "terminal";
 
@@ -189,6 +191,7 @@ export const NATIVE_CODING_AGENTS = [
     agentName: "copilot-native-ui",
     harness: "copilot-native",
     wrapperLabel: "copilot-native-ui",
+    subagentWrapperLabel: "copilot-native-ui-subagent",
     displayName: "GitHub Copilot",
     iconKind: "copilot",
     sortRank: 29,
@@ -434,6 +437,19 @@ export function nativeCodingAgentForSubagentWrapper(
   wrapper: string | null | undefined,
 ): NativeCodingAgentSpec | undefined {
   return wrapper == null ? undefined : BY_SUBAGENT_WRAPPER.get(wrapper);
+}
+
+/**
+ * A session's wrapper label. The server puts none on an ACP or Copilot sub-agent, whose
+ * `harness` is its parent's; for a native parent that names the sub-agent wrapper.
+ */
+export function sessionWrapperLabel(
+  labels: Record<string, string | null> | null | undefined,
+  harness: string | null | undefined,
+): string | null {
+  const wrapper = labels?.[WRAPPER_LABEL_KEY];
+  if (wrapper || !labels?.[ACP_SUBAGENT_ID_LABEL_KEY]) return wrapper ?? null;
+  return nativeCodingAgentForHarness(harness)?.subagentWrapperLabel ?? null;
 }
 
 export function nativeCodingAgentForAvailableAgent(

@@ -56,6 +56,42 @@ function renderStreamed(params: Record<string, unknown>) {
   );
 }
 
+describe("ApprovalCard — a plan of GitHub Copilot", () => {
+  it.each(["copilot_native_plan", "copilot_sdk_plan"])(
+    "shows the plan of %s and auto mode as not available",
+    (policyName) => {
+      renderStreamed({
+        policy_name: policyName,
+        message: "GitHub Copilot finished its plan.",
+        exit_plan_mode: { plan: "- first step" },
+      });
+
+      expect(screen.getByText("Plan review")).toBeInTheDocument();
+      expect(screen.getByText("GitHub Copilot finished its plan.")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /use auto mode/i })).toBeDisabled();
+      expect(screen.getByText(/auto mode is not available here/i)).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "Yes, keep the current permission mode" }),
+      ).toBeEnabled();
+      expect(screen.queryByText(/manually approve edits/i)).toBeNull();
+      expect(screen.getByRole("button", { name: /reject with feedback/i })).toBeEnabled();
+    },
+  );
+
+  it("keeps auto mode where the server offers it", () => {
+    renderStreamed({
+      policy_name: "claude_native_permission",
+      exit_plan_mode: { plan: "- first step" },
+      allow_all_edits: true,
+    });
+
+    expect(screen.getByText("Claude finished planning and wants to proceed.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /use auto mode/i })).toBeEnabled();
+    expect(screen.queryByText(/auto mode is not available here/i)).toBeNull();
+    expect(screen.getByRole("button", { name: "Yes, manually approve edits" })).toBeEnabled();
+  });
+});
+
 describe("ApprovalCard — a preview the server cut", () => {
   it.each([
     ["a powershell call", cutCall("powershell", { command: COMMAND })],

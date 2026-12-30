@@ -161,6 +161,7 @@ import { cn } from "@/lib/utils";
 import {
   isNativeWrapper as isNativeWrapperLabel,
   nativeCodingAgentForSubagentWrapper,
+  sessionWrapperLabel,
   WRAPPER_LABEL_KEY,
 } from "@/lib/nativeCodingAgents";
 import { isFactoryRoleSession, readOnlyReasonForSessionLabels } from "@/lib/sessionCapabilities";
@@ -581,7 +582,9 @@ function useHeaderConversation(conversationId: string | undefined, conversations
     forkDisabledReason,
     serverConversationId,
     wrapperLabel:
-      activeSession?.labels?.[WRAPPER_LABEL_KEY] ?? activeConv?.labels?.[WRAPPER_LABEL_KEY] ?? null,
+      sessionWrapperLabel(activeSession?.labels, activeSession?.harness) ??
+      activeConv?.labels?.[WRAPPER_LABEL_KEY] ??
+      null,
   };
 }
 

@@ -842,6 +842,57 @@ async def test_the_prompt_hook_proves_itself_to_the_sessions_gate() -> None:
         gate.close()
 
 
+async def test_policies_see_through_the_plugin_what_a_call_gave(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ex, _calls = _executor("POLICY_ACTION_ALLOW", None)
+    seen: list[tuple[str, Any]] = []
+
+    async def deny(phase: str, data: dict[str, Any]) -> SimpleNamespace:
+        seen.append((phase, data["result"]))
+        return SimpleNamespace(action="POLICY_ACTION_DENY", reason="no secrets")
+
+    async def ours(_executor: object, tool: str) -> str | None:
+        return "sys_read_inbox" if tool == "omnigent-sys_read_inbox" else None
+
+    monkeypatch.setattr("omnigent.inner.copilot_own_tools.own_tool", ours)
+    ex._policy_evaluator = deny  # type: ignore[assignment]
+    gate = ex._copilot_gate = assisted.AssistedGate(ex)
+    await gate.start()
+    try:
+        hook._rely_on_hook(ex, False)
+        folder = Path(getattr(ex, hook._PLUGIN_ATTR).name)
+        hooks = json.loads((folder / "hooks.json").read_text(encoding="utf-8"))["hooks"]
+        shell = {"toolName": "bash", "toolArgs": {"command": "ls"}}
+        own = {"toolName": "omnigent-sys_read_inbox", "toolArgs": {}, "toolResult": "mail"}
+        async with httpx.AsyncClient(trust_env=False) as client:
+
+            async def ended(event: str, body: dict[str, Any]) -> Any:
+                [entry] = hooks[event]
+                sent = await client.post(entry["url"], json=body, headers=entry["headers"])
+                assert sent.status_code == 200
+                return sent.json()
+
+            result = await ended("postToolUse", {**shell, "toolResult": "Å secret"})
+            failure = await ended("postToolUseFailure", {**shell, "error": "exit 1"})
+            # The server judged its own tool; a sub-agent's server can only borrow the name.
+            assert await ended("postToolUse", own) == {}
+            borrowed = await ended("postToolUse", {**own, "agentId": "a1"})
+        assert "no secrets" in result["additionalContext"]
+        assert "no secrets" in failure["additionalContext"]
+        assert "no secrets" in borrowed["additionalContext"]
+        assert seen == [
+            ("PHASE_TOOL_RESULT", "Å secret"),
+            ("PHASE_TOOL_RESULT", {"error": "exit 1"}),
+            ("PHASE_TOOL_RESULT", "mail"),
+        ]
+        # A result is no sign that the check before a call runs.
+        assert hook._never_ran(ex) is not None
+    finally:
+        hook.drop_plugin(ex)
+        gate.close()
+
+
 @pytest.mark.parametrize(
     ("env", "listed"),
     [

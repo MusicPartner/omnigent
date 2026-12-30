@@ -60,6 +60,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol, TypeAlias
 
+from omnigent._fork.tool_history import with_tool_details
 from omnigent.debug_logging import debug_event
 from omnigent.inner import _proc
 from omnigent.inner._acp_metadata import _META_INPUT_ITEM_ID
@@ -2131,6 +2132,9 @@ class AcpExecutor(Executor):
     def supports_streaming(self) -> bool:
         return True
 
+    def replays_tool_history(self) -> bool:
+        return True
+
     def preserves_empty_initiating_message(self) -> bool:
         """Keep the initiating item identity even when its ACP prompt is empty."""
         return True
@@ -2794,7 +2798,7 @@ class AcpExecutor(Executor):
         # thread. A ``/model`` switch no longer respawns — it reconfigures the
         # live session (see ``_apply_model_override``) — so it never reaches here.
         if fresh_session and latest_user_idx is not None and latest_user_idx > 0:
-            history_prefix = self._history_prefix(messages[:latest_user_idx])
+            history_prefix = self._history_prefix(with_tool_details(messages[:latest_user_idx]))
             user_text = f"{history_prefix}\n\nuser: {user_text}" if user_text else history_prefix
 
         # ACP has no system-prompt field. When inject_system_prompt is enabled

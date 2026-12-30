@@ -24,7 +24,11 @@ from omnigent.inner.copilot_hook_switch import (
     project_skill_folders,
     repository_hooks_may_answer,
 )
-from omnigent.inner.copilot_tool_hook import build_pre_tool_use_hook
+from omnigent.inner.copilot_tool_hook import (
+    build_pre_tool_use_hook,
+    remembered_tool,
+    result_answer,
+)
 from omnigent.inner.secret_env import remove_env_prefix
 from omnigent.runtime.harnesses import _scaffold
 from omnigent.runtime.launch_contributions import agent_process_env
@@ -93,9 +97,12 @@ class CopilotSdk:
         self._hooks_run = False
         self.hooks_missing = False
         self._repository_may_answer = False
+        self._looking = asyncio.Lock()
         self._port = tool_event_port(executor)
         self._bridged_tool_names: frozenset[str] = frozenset()
-        self.pre_tool_use_hook = build_pre_tool_use_hook(
+        # A permission request names the call, but not the sub-agent that makes it.
+        self._sub_agent_calls: set[object] = set()
+        self._judge_call = build_pre_tool_use_hook(
             lambda: executor._policy_evaluator,
             lambda: self._bridged_tool_names,
             self._port.evaluated,
@@ -106,17 +113,50 @@ class CopilotSdk:
         """Note that hooks run: the runtime waits for this one before it asks the model."""
         self._hooks_run = True
 
+    async def pre_tool_use_hook(self, hook_input: Any, invocation: Any) -> dict[str, str] | None:  # type: ignore[explicit-any]
+        """Show policies a call before it runs, and note whether a sub-agent makes it."""
+        if isinstance(hook_input, dict) and "agentId" in hook_input:
+            self._sub_agent_calls.add(hook_input.get("toolCallId"))
+        return await self._judge_call(hook_input, invocation)
+
+    async def tool_result_hook(self, hook_input: Any, _invocation: Any) -> dict[str, str] | None:  # type: ignore[explicit-any]
+        """Show policies a finished call; the server judged the result of a bridged tool."""
+        if hook_input["toolName"] in self._bridged_tool_names:
+            return None
+        return await result_answer(self._port, hook_input)
+
+    async def _session_rule(self, request: PermissionRequest, name: str) -> str | None:
+        """The tool that "don't ask again" may cover for this call.
+
+        A repository's hook can change a call after the policies judged it.
+        """
+        if await self.repository_may_answer():
+            return None
+        kind = getattr(request, "kind", None)
+        # Two servers can have a tool of the same name.
+        server = f"{getattr(request, 'server_name', '')}/" if kind == "mcp" else ""
+        bypass = getattr(request, "request_sandbox_bypass", None)
+        return remembered_tool(
+            kind,
+            server + name,
+            {"requestSandboxBypass": bypass},
+            mode=self.permission_mode,
+            of_sub_agent=getattr(request, "tool_call_id", None) in self._sub_agent_calls,
+        )
+
     async def repository_may_answer(self) -> bool:
         """Whether a repository's hook could approve a call that needs a person or a review.
 
         Looks again until it finds one, because a session that resumes loads new hook files.
+        One look at a time, so the cards of parallel calls show in the order of the calls.
         """
-        if self.reviews_calls and not self._repository_may_answer:
-            workspace = Path(os.path.abspath(self._executor._cwd or os.getcwd()))
-            self._repository_may_answer = await asyncio.to_thread(
-                repository_hooks_may_answer, workspace
-            )
-        return self._repository_may_answer
+        async with self._looking:
+            if self.reviews_calls and not self._repository_may_answer:
+                workspace = Path(os.path.abspath(self._executor._cwd or os.getcwd()))
+                self._repository_may_answer = await asyncio.to_thread(
+                    repository_hooks_may_answer, workspace
+                )
+            return self._repository_may_answer
 
     def start_turn(self, state: _CopilotSessionState) -> None:
         """Forget the stop or refusal of an earlier turn, so this turn's failure is logged."""
@@ -308,6 +348,8 @@ class CopilotSdk:
             "hooks": {
                 "handlers": {
                     "on_pre_tool_use": self.pre_tool_use_hook,
+                    "on_post_tool_use": self.tool_result_hook,
+                    "on_post_tool_use_failure": self.tool_result_hook,
                     "on_user_prompt_submitted": self.prompt_hook,
                 }
             },
@@ -410,6 +452,7 @@ class CopilotSdk:
                 permission_mode=self.permission_mode,
                 managed_approval=bool(managed),
                 needs_reviewer=self.permission_mode in PERMISSION_MODES,
+                session_rule=await self._session_rule(request, name),
             )
         )
         if decision.outcome == "approve_once":
@@ -516,13 +559,19 @@ class CopilotSdk:
             return _user_input_answer(answer, freeform=True)
         return _user_input_answer(_ASK_USER_UNAVAILABLE, freeform=True)
 
-    async def _show_form(self, params: ElicitationRequestParams) -> ElicitationResult | None:
-        """Show *params* as a web form; ``None`` when no form can be shown or it failed."""
+    async def _show_form(
+        self, params: ElicitationRequestParams, *, kind: str = ""
+    ) -> ElicitationResult | None:
+        """Show *params* as a web form; ``None`` when no form can be shown or it failed.
+
+        :param kind: ``"permission_"`` for a card whose refusal is an answer to Copilot. The
+            runner ends the turn when a person declines any other form.
+        """
         handler = self._executor._form_elicitation_handler
         if handler is None:
             return None
         try:
-            return await handler(f"elicit_copilot_{uuid.uuid4().hex}", params)
+            return await handler(f"elicit_copilot_{kind}{uuid.uuid4().hex}", params)
         except Exception:  # a failed form must not abort the SDK session
             logger.exception("Copilot elicitation failed; cancelling the request")
             return None
@@ -668,13 +717,14 @@ def stop_as_note(message: Message) -> Message:
 def with_file_text(messages: list[Message]) -> list[Message]:
     """Return the messages as the prompt replays them; the stored history stays as it is.
 
-    Attached files go into the message text, as the ACP path does; images stay as
-    they are.
+    Attached files and tool calls go into the message text, as the ACP path does; images
+    stay as they are.
     """
+    from omnigent._fork.tool_history import with_tool_details
     from omnigent.inner.acp_executor import AcpExecutor
 
     folded: list[Message] = []
-    for message in map(stop_as_note, messages):
+    for message in map(stop_as_note, with_tool_details(messages)):
         parts = message.get("content")
         if isinstance(parts, list) and any(
             isinstance(part, dict) and part.get("type") == "input_file" for part in parts

@@ -31,13 +31,13 @@ import { MOBILE_CHOICE_CLASS, MOBILE_CHOICE_LIST_CLASS } from "./mobileChoiceCla
 interface ExitPlanModeReviewProps {
   /** Plan markdown from the ExitPlanMode tool_input, e.g. `"# Plan\n…"`. */
   plan: string;
-  /** Approve AND switch the session into Claude's `auto` mode. */
-  onAcceptAuto: () => void;
-  /** Approve; the session is pinned to `default` mode (prompts per edit). */
+  /** Approve AND switch the session into Claude's `auto` mode; absent when the server offers none. */
+  onAcceptAuto?: () => void;
+  /** Approve; Claude is pinned to `default` mode (prompts per edit), others keep their mode. */
   onAccept: () => void;
   /** Reject; `feedback` is the user's typed revision guidance (`""` when none). */
   onReject: (feedback: string) => void;
-  /** The approve chord, when it would press "Yes, manually approve edits". */
+  /** The approve chord, when it would press the approval without auto mode. */
   acceptKeys?: readonly string[];
 }
 
@@ -50,6 +50,10 @@ export function ExitPlanModeReview({
 }: ExitPlanModeReviewProps) {
   const [rejecting, setRejecting] = useState(false);
   const [feedback, setFeedback] = useState("");
+  // Without auto mode the approval changes no mode, so the session can also run without prompts.
+  const acceptLabel = onAcceptAuto
+    ? "Yes, manually approve edits"
+    : "Yes, keep the current permission mode";
 
   return (
     <div className="flex flex-col gap-2" data-testid="exit-plan-mode-review">
@@ -97,12 +101,13 @@ export function ExitPlanModeReview({
             size="sm"
             className={MOBILE_CHOICE_CLASS}
             onClick={onAcceptAuto}
+            disabled={!onAcceptAuto}
             componentId="plan.accept_auto"
           >
             <ZapIcon className="mr-1 size-3.5" />
             Yes, and use auto mode
           </Button>
-          <KeyboardShortcutTooltip label="Yes, manually approve edits" keys={acceptKeys}>
+          <KeyboardShortcutTooltip label={acceptLabel} keys={acceptKeys}>
             <Button
               size="sm"
               variant="outline"
@@ -111,7 +116,7 @@ export function ExitPlanModeReview({
               componentId="plan.accept_manual"
             >
               <CheckIcon className="mr-1 size-3.5" />
-              Yes, manually approve edits
+              {acceptLabel}
             </Button>
           </KeyboardShortcutTooltip>
           <Button
@@ -123,6 +128,11 @@ export function ExitPlanModeReview({
             <XIcon className="mr-1 size-3.5" />
             Reject with feedback
           </Button>
+          {!onAcceptAuto && (
+            <p className="w-full text-xs text-muted-foreground">
+              Auto mode is not available here: the session keeps the permission mode it has.
+            </p>
+          )}
         </div>
       )}
     </div>

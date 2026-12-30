@@ -202,28 +202,53 @@ def guard_hook(
     return guarded
 
 
+PLAN_REFUSED = "The user did not approve the plan. Ask what to change and end the turn."
+
+
 def plan_exit_handler(
     executor: CopilotExecutor,
 ) -> Callable[..., Awaitable[ExitPlanModeResult]]:
-    """Ask the user to approve a finished plan through the normal approval card."""
+    """Ask the user to approve a finished plan on the web's plan card."""
 
     async def handle(request: ExitPlanModeRequest, _context: dict[str, str]) -> ExitPlanModeResult:
-        reviewer = executor._elicitation_handler
+        from omnigent.inner.unwatched_answer import unwatched_answer
+        from omnigent.server.schemas import ElicitationRequestParams
+
         # Autopilot would lift the permission mode the user chose, so it is never picked.
         actions = [a for a in request.get("actions", []) if "autopilot" not in a]
         action = "interactive" if "interactive" in actions else next(iter(actions), None)
-        if reviewer is None or action is None:
+        if executor._form_elicitation_handler is None or action is None:
             return {"approved": False, "feedback": "The plan could not be approved here."}
-        summary: dict[str, object] = {
-            "summary": request.get("summary", ""),
-            "plan": request.get("planContent", ""),
-        }
-        approved = await reviewer("exit_plan_mode", summary)
-        if not approved:
-            return {"approved": False, "feedback": "The plan was not approved."}
-        return {"approved": True, "selectedAction": action}
+        summary = request.get("summary", "")
+        result = await executor._sdk._show_form(
+            ElicitationRequestParams(
+                mode="form",
+                message="GitHub Copilot finished its plan and asks to begin with the work.",
+                # Not ``tool_call``: "approve always" must never approve a plan.
+                phase="pre_tool_use",
+                policy_name="copilot_sdk_plan",
+                content_preview=summary,
+                exit_plan_mode={"plan": request.get("planContent") or summary},
+            ),
+            kind="permission_",
+        )
+        if result is not None and result.action == "accept":
+            return {"approved": True, "selectedAction": action}
+        answer = result and (unwatched_answer(result) or plan_feedback(result.content))
+        return {"approved": False, "feedback": answer or PLAN_REFUSED}
 
     return handle
+
+
+def plan_feedback(content: object) -> str | None:
+    """What the agent hears about a plan that a person sent back with *content*'s feedback."""
+    feedback = content.get("feedback") if isinstance(content, dict) else None
+    if not isinstance(feedback, str) or not feedback.strip():
+        return None
+    return (
+        "The user did not approve the plan yet. Change the plan as they ask, and present it "
+        f"again: {feedback.strip()}"
+    )
 
 
 def apply_session_options(

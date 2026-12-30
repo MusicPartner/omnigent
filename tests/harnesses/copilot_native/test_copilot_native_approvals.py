@@ -81,7 +81,7 @@ def _policy(result: str, **fields: object) -> bytes:
     return json.dumps({"result": f"POLICY_ACTION_{result}", **fields}).encode()
 
 
-def _card(**decision: str) -> bytes:
+def _card(**decision: str | bool) -> bytes:
     return json.dumps({"hookSpecificOutput": {"decision": decision}}).encode()
 
 
@@ -714,6 +714,144 @@ def test_a_changed_or_unapproved_call_is_asked(
     assert _hook(plugin, "permissionRequest", changed) == asked
 
 
+def _answer_with_remember(server: _Server) -> None:
+    server.answers["permission-request"] = (200, _card(behavior="allow", remember=True))
+
+
+def _asked_for(server: _Server) -> list[Any]:
+    """What each card since the last look offered to remember."""
+    offered = [
+        body.get("remember_tool")
+        for route, _login, body in server.requests
+        if route == "permission-request"
+    ]
+    server.requests.clear()
+    return offered
+
+
+def test_a_tool_allowed_for_the_session_is_not_asked_about_but_still_judged(
+    server: _Server, relay: Any, plugin: dict[str, dict[str, Any]], tmp_path: Path
+) -> None:
+    allowed = {"behavior": "allow"}
+    _answer_with_remember(server)
+    # Without the policies' verdict on the call nothing is offered, and so nothing remembered.
+    assert _hook(plugin, "permissionRequest", _QUESTION) == allowed
+    assert _asked_for(server) == [None]
+    _hook(plugin, "preToolUse", _CALL)
+    assert _hook(plugin, "permissionRequest", _QUESTION) == allowed
+    assert _asked_for(server) == ["powershell"]
+
+    other = {"command": "Get-Date"}
+    _hook(plugin, "preToolUse", {**_CALL, "toolArgs": other})
+    assert server.routes() == ["policies/evaluate"]
+    assert _hook(plugin, "permissionRequest", {**_QUESTION, "toolInput": other}) == allowed
+    assert _asked_for(server) == []
+    # A hook in an agent file changed the command after the policies saw it.
+    _hook(plugin, "preToolUse", _CALL)
+    changed = {**_QUESTION, "toolInput": {"command": "TWO"}}
+    _hook(plugin, "permissionRequest", changed)
+    assert _asked_for(server) == [None]
+    server.answers["policies/evaluate"] = (200, _policy("DENY", reason="no"))
+    assert _hook(plugin, "preToolUse", _CALL)["permissionDecision"] == "deny"
+
+    server.answers["policies/evaluate"] = (200, _policy("ALLOW"))
+    hooks_of(relay._bridge_dir).launched(tmp_path, None)
+    server.requests.clear()
+    _hook(plugin, "preToolUse", _CALL)
+    _hook(plugin, "permissionRequest", _QUESTION)
+    assert _asked_for(server) == ["powershell"]
+
+
+@pytest.mark.parametrize(
+    ("tool", "asked", "mode", "offered"),
+    [
+        ("files-read", "files/read", None, "files/read"),
+        ("files-read", "files/read", "manual", "files/read"),
+        ("files-read", "files/read", "assisted", None),
+        ("create", "create", None, None),
+    ],
+)
+def test_which_calls_can_be_allowed_for_the_session(
+    server: _Server,
+    relay: Any,
+    plugin: dict[str, dict[str, Any]],
+    tool: str,
+    asked: str,
+    mode: str | None,
+    offered: str | None,
+) -> None:
+    hooks_of(relay._bridge_dir).modes = Modes(mode) if mode else None
+    arguments = {"path": "a.txt"}
+    for _again in range(2):
+        _hook(plugin, "preToolUse", {**_CALL, "toolName": tool, "toolArgs": arguments})
+        question = {**_QUESTION, "toolName": asked, "toolInput": arguments}
+        assert _hook(plugin, "permissionRequest", question)["behavior"] == "deny"
+        assert _asked_for(server) == [offered]
+
+
+_BYPASS = {**_CALL, "toolArgs": {**_COMMAND, "requestSandboxBypass": True}}
+_MCP_CALL = {**_CALL, "toolName": "files-read", "toolArgs": {"id": 7}}
+_MCP_QUESTION = {**_QUESTION, "toolName": "files/read", "toolInput": {"id": 7}}
+_OF_A_SUB_AGENT = {**_MCP_CALL, "sessionId": "a1", **_SUB_AGENT}
+
+
+@pytest.mark.parametrize(
+    ("allowed", "calls", "question"),
+    [
+        pytest.param(_CALL, [_BYPASS], _QUESTION, id="outside-the-sandbox"),
+        pytest.param(_CALL, [_CALL, _BYPASS], _QUESTION, id="sandboxed-try-first"),
+        pytest.param(_CALL, [_BYPASS, _CALL], _QUESTION, id="sandboxed-try-last"),
+        pytest.param(_MCP_CALL, [_OF_A_SUB_AGENT], _MCP_QUESTION, id="sub-agents-server"),
+        pytest.param(_MCP_CALL, [_MCP_CALL, _OF_A_SUB_AGENT], _MCP_QUESTION, id="after-ours"),
+        pytest.param(_MCP_CALL, [_OF_A_SUB_AGENT, _MCP_CALL], _MCP_QUESTION, id="before-ours"),
+    ],
+)
+def test_what_the_choice_for_the_session_does_not_cover_is_asked(
+    server: _Server,
+    plugin: dict[str, dict[str, Any]],
+    allowed: dict[str, Any],
+    calls: list[dict[str, Any]],
+    question: dict[str, Any],
+) -> None:
+    _answer_with_remember(server)
+    _hook(plugin, "preToolUse", allowed)
+    _hook(plugin, "permissionRequest", question)
+    assert _asked_for(server) == [question["toolName"]]
+
+    for number, call in enumerate(calls):
+        _hook(plugin, "preToolUse", {**call, "toolCallId": f"next_{number}"})
+    # Each question is shown, and offers nothing to remember.
+    for _call in calls:
+        _hook(plugin, "permissionRequest", question)
+    assert _asked_for(server) == [None] * len(calls)
+
+
+def test_the_choice_for_the_session_ends_with_the_conversation(
+    server: _Server, plugin: dict[str, dict[str, Any]]
+) -> None:
+    def asked_in(conversation: str) -> list[Any]:
+        _hook(plugin, "preToolUse", {**_CALL, "sessionId": conversation})
+        _hook(plugin, "permissionRequest", {**_QUESTION, "sessionId": conversation})
+        return _asked_for(server)
+
+    _answer_with_remember(server)
+    assert asked_in("copilot-1") == ["powershell"]
+    assert asked_in("copilot-1") == []
+    # /clear, /new and a fork begin another conversation, and /resume goes back to one.
+    assert asked_in("copilot-2") == ["powershell"]
+    assert asked_in("copilot-1") == ["powershell"]
+
+    # A card that was open when the conversation changed does not count for the next one.
+    def answer_after_clear(_body: dict[str, Any]) -> _Answer:
+        _hook(plugin, "userPromptSubmitted", {"sessionId": "copilot-4", "cwd": "/repo"})
+        return 200, _card(behavior="allow", remember=True)
+
+    server.answers["permission-request"] = answer_after_clear
+    assert asked_in("copilot-3") == ["powershell"]
+    _answer_with_remember(server)
+    assert asked_in("copilot-4") == ["powershell"]
+
+
 def test_an_approval_lasts_only_seconds(monkeypatch: pytest.MonkeyPatch) -> None:
     now = 100.0
     monkeypatch.setattr(hooks.time, "monotonic", lambda: now)
@@ -1019,7 +1157,8 @@ def test_in_autopilot_copilot_answers_its_own_question(
     ("answer", "refusal"),
     [
         ({"action": "accept"}, None),
-        ({"action": "decline"}, "The user did not approve the plan"),
+        ({"action": "decline"}, "Ask what to change and end the turn"),
+        ({"action": "decline", "content": {"feedback": "Zuerst Ä"}}, "present it again: Zuerst Ä"),
         (None, "Nobody answered, so the plan is not approved"),
     ],
 )
@@ -1028,7 +1167,7 @@ def test_a_finished_plan_becomes_a_card(
     relay: Any,
     plugin: dict[str, dict[str, Any]],
     monkeypatch: pytest.MonkeyPatch,
-    answer: dict[str, str] | None,
+    answer: dict[str, object] | None,
     refusal: str | None,
 ) -> None:
     accepted = Mock()
@@ -1041,6 +1180,8 @@ def test_a_finished_plan_becomes_a_card(
     plan["toolArgs"] = {"summary": "- Schritt Å", **wanted}
     output = _hook(plugin, "preToolUse", plan)
     assert server.requests[-1][2]["content_preview"] == "- Schritt Å"
+    assert server.requests[-1][2]["exit_plan_mode"] == {"plan": "- Schritt Å"}
+    assert "summary of the plan, not the full plan" in server.requests[-1][2]["message"]
     assert accepted.called is (refusal is None)
     if refusal is None:
         # Its own entry in the record of open calls does not hold the key back.

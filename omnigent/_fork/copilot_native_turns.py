@@ -432,7 +432,10 @@ def _post_usage(
     original: Callable[..., Awaitable[None]],
     module: Any,
 ) -> Callable[..., Awaitable[None]]:
-    """Show the model that answered, and say so when it is not the one the web chose."""
+    """Show the model that answered, and say so when it is not the one the web chose.
+
+    Also posts the session's cost, which Copilot records apart from the tokens.
+    """
     import asyncio
 
     import httpx
@@ -444,6 +447,19 @@ def _post_usage(
 
     @functools.wraps(original)
     async def post(client: httpx.AsyncClient, *, session_id: str, state: Any, usage: Any) -> None:
+        cost = getattr(usage, "cost_usd", None)
+        if cost is not None:
+            # A total of the whole session, which says nothing about its tokens.
+            data = {"cumulative_cost_usd": cost, "cost_covers_subagents": True}
+            response = await wait_out_rate_limits(
+                lambda: client.post(
+                    f"/v1/sessions/{session_id}/events",
+                    json={"type": "external_session_usage", "data": data},
+                ),
+                budget_s=module._POST_TIMEOUT_S,
+            )
+            response.raise_for_status()
+            return
         await original(client, session_id=session_id, state=state, usage=usage)
         launch = _read_launch(bridge.bridge_dir_for_session_id(session_id))
         if launch is None or not usage.model or shown.get(session_id) == (launch, usage.model):
