@@ -54,8 +54,8 @@ def _saved_off() -> frozenset[str] | None:
     )
 
 
-def _plugin_servers() -> dict[str, set[str]]:
-    """The page's names of the servers that plugins bring, by Copilot's own names."""
+def _plugin_servers() -> dict[str, set[str]] | None:
+    """The page's names of Copilot's servers by its own names, ``None`` when it lists none now."""
     from omnigent._fork.copilot_inventory import (
         CopilotListingError,
         copilot_cli_executable,
@@ -67,7 +67,7 @@ def _plugin_servers() -> dict[str, set[str]]:
         servers = copilot_mcp_servers(copilot_cli_executable() or "copilot")
     except (CopilotListingError, OSError):
         _logger.warning("could not list the plugins' MCP servers", exc_info=True)
-        return shown
+        return None
     for server in servers:
         name, plugin = server.summary["name"], server.summary.get("plugin")
         shown.setdefault(name, set()).add(f"plugin:{plugin}:{name}" if plugin else name)
@@ -92,7 +92,9 @@ class _Controls:
         # Servers that this runner has shown as off or switched: the page's own list has no
         # project servers, so they would be gone once they are on.
         self._known: dict[str, set[str]] = {}
-        self._plugins: dict[str, set[str]] | None = None
+        self._plugins: dict[str, set[str]] = {}
+        # The servers that were off at that listing; it starts a program, so not each time.
+        self._listed_off: frozenset[str] = frozenset()
 
     def _is_copilot(self, session_id: str) -> bool:
         return self._claude._session_harness_name(session_id) == _HARNESS
@@ -148,20 +150,23 @@ class _Controls:
             return JSONResponse(
                 {"running": True, "servers": [], "status_unavailable": True, **refused}
             )
-        if saved and self._plugins is None:
-            self._plugins = await asyncio.to_thread(_plugin_servers)
+        if not saved <= self._listed_off:
+            plugins = await asyncio.to_thread(_plugin_servers)
+            if plugins is not None:
+                self._plugins, self._listed_off = plugins, saved
         off = frozenset(
             shown
             for name in saved
             if name.casefold() != OMNIGENT_RELAY_SERVER
-            for shown in (self._plugins or {}).get(name, {name})
+            for shown in self._plugins.get(name, {name})
         )
         known = self._known.setdefault(session_id, set())
         try:
             response = _snapshot_response(off, known, reconnect_error=reconnect_error)
         except LiveMcpInventoryTooLarge:
             return _oversized_inventory_response()
-        known.update(off)
+        if saved <= self._listed_off:  # else a plugin's server may have its bare name here
+            known.update(off)
         return response
 
     async def _switch(self, session_id: str, shown_name: str, action: str) -> Response | None:

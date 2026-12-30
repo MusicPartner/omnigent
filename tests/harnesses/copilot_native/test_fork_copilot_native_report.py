@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import time
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -121,9 +122,12 @@ async def _reporting(
         task.cancel()
 
 
-@pytest.mark.parametrize("failure", [503, 429])
+@pytest.mark.parametrize(
+    ("failure", "wait_s"),
+    [(httpx.Response(503), 0), (httpx.Response(429, headers={"Retry-After": "1"}), 1)],
+)
 async def test_the_page_is_told_each_change_once(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: int
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: httpx.Response, wait_s: float
 ) -> None:
     events_file = tmp_path / "events.jsonl"
 
@@ -140,8 +144,10 @@ async def test_the_page_is_told_each_change_once(
 
     monkeypatch.setattr(held_posts, "_gate", RateLimitGate(base_s=0.001))
     # The first answer is a failure, so the same report goes again.
-    async with _reporting(events_file, monkeypatch, httpx.Response(failure)) as sent:
+    began = time.monotonic()
+    async with _reporting(events_file, monkeypatch, failure) as sent:
         await poll_until_async(lambda: len(sent) == 2)
+        assert time.monotonic() - began >= wait_s
         events_file.write_text(
             _record("session.start", reasoningEffort="low") + _execution("plan"), encoding="utf-8"
         )

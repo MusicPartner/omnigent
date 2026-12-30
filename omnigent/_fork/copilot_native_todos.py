@@ -17,6 +17,8 @@ from typing import Any
 _logger = logging.getLogger(__name__)
 
 _LOOK_S = 1.0
+# After a post that failed, which can be refused each time.
+_RETRY_S = 10.0
 # For the statements of one call, which Copilot itself stops after a minute.
 _QUERY_S = 1.0
 _MAX_VALUE_BYTES = 1_000_000
@@ -126,6 +128,7 @@ async def report_todos(module: Any, connection: Mapping[str, Any], recording: Pa
     shown: list[dict[str, str]] | None = None
     todos = shown
     while True:
+        wait_s = _LOOK_S
         try:
             if await asyncio.to_thread(recorded.read_on, recording):
                 rows = await asyncio.to_thread(recorded.rows)
@@ -144,4 +147,5 @@ async def report_todos(module: Any, connection: Mapping[str, Any], recording: Pa
                     shown = todos
         except Exception:
             _logger.warning("copilot-native: could not report the to-do list", exc_info=True)
-        await asyncio.sleep(_LOOK_S)
+            wait_s = _RETRY_S
+        await asyncio.sleep(wait_s)

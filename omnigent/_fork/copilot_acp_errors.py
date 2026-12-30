@@ -42,12 +42,15 @@ def _initialize(original: Callable[..., None], module: ModuleType) -> Callable[.
             self.servers = LiveServers()
 
         def _put(self, item: dict[str, Any]) -> None:
-            super()._put(item)
             kind, data = session_event(item) or ("", {})
+            if kind in MCP_EVENTS:
+                # Not kept: a reader can put back what it took, and an old state would count again.
+                if self.servers.take(kind, data):
+                    super()._put(self.servers.startup_update())
+                return
+            super()._put(item)
             if kind == _ERROR_EVENT:
                 self.error = str(data.get("message") or "GitHub Copilot reported an error.")
-            elif kind in MCP_EVENTS and self.servers.take(kind, data):
-                super()._put(self.servers.startup_update())
 
     @functools.wraps(original)
     def init(self: Any, *args: Any, **kwargs: Any) -> None:

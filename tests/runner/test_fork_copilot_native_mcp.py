@@ -30,6 +30,14 @@ class _Terminal:
         self.typed: list[str] = []
         self.alive = self.idle = self.admitted = self.saves = True
         self.error: Exception | None = None
+        # What ``copilot mcp list`` answers; unreadable when it is empty.
+        listed = {"type": "http", "url": "https://mcp.example.test", "sourcePlugin": "tools"}
+        self.listing: dict[str, Any] = {"mcpServers": {"search": {"source": "plugin", **listed}}}
+        self.listings = 0
+
+    def list_servers(self, *_command: str) -> dict[str, Any]:
+        self.listings += 1
+        return self.listing
 
     async def is_alive(self) -> bool:
         return self.alive
@@ -58,11 +66,7 @@ def terminal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Terminal:
     monkeypatch.setattr(native_mcp, "_is_idle", lambda _session: terminal.idle)
     monkeypatch.setattr(native_mcp, "_SAVED_WITHIN_S", 0.05)
     monkeypatch.setattr(native_mcp, "_LOOK_S", 0.01)
-    listed = {"type": "http", "url": "https://mcp.example.test", "sourcePlugin": "tools"}
-    monkeypatch.setattr(
-        "omnigent._fork.copilot_inventory._run_listing",
-        lambda *_command: {"mcpServers": {"search": {"source": "plugin", **listed}}},
-    )
+    monkeypatch.setattr("omnigent._fork.copilot_inventory._run_listing", terminal.list_servers)
     monkeypatch.setattr("omnigent._fork.copilot_assets.disabled_copilot_servers", lambda: ["wiki"])
     return terminal
 
@@ -125,6 +129,22 @@ async def test_the_panel_lists_and_switches_the_servers_that_copilot_saved_as_of
     status, _ = await call("enabled", name="plugin:tools:search", enabled=True)
     assert status == 200
     assert terminal.typed == ["/mcp disable docs", "/mcp enable search"]
+
+
+async def test_copilot_lists_its_servers_again_after_a_failure_or_for_another_server(
+    terminal: _Terminal, call: Callable[..., Any]
+) -> None:
+    listing, terminal.listing = terminal.listing, {}
+    assert await call() == (200, _shown(search="disabled"))
+    terminal.listing = listing
+    assert await call() == (200, _shown(plugin__tools__search="disabled"))
+
+    listing["mcpServers"]["later"] = listing["mcpServers"]["search"]
+    terminal.settings.write_text(json.dumps({"disabledMcpServers": ["search", "later"]}))
+    both = _shown(plugin__tools__later="disabled", plugin__tools__search="disabled")
+    for _ in range(2):
+        assert await call() == (200, both)
+    assert terminal.listings == 3
 
 
 @pytest.mark.parametrize(

@@ -1107,6 +1107,8 @@ def test_which_reads_leave_the_folder(
         ("grep", {"pattern": "x", "path": "src", "glob": "o?t/*"}, True),
         ("rg", {"pattern": "x", "paths": ["docs", "src"], "glob": "[o]ut/*"}, True),
         ("view", {"path": "src/out/a.txt"}, True),
+        # Its link leads to ``src``, which has the link out.
+        ("glob", {"pattern": "lib/**/*.py"}, True),
         # Its only link stays in the folder.
         ("glob", {"pattern": "docs/**/*.md"}, False),
         ("glob", {"pattern": "*.md", "path": "docs"}, False),
@@ -1118,9 +1120,10 @@ def test_a_wildcard_over_a_link_leaves_the_folder(
     tmp_path: Path, tool: str, arguments: dict[str, Any], leaves: bool
 ) -> None:
     folder = tmp_path / "work"
-    for name in ("work/src", "work/docs/deep", "elsewhere"):
+    for name in ("work/src", "work/docs/deep", "work/lib", "elsewhere"):
         (tmp_path / name).mkdir(parents=True)
     _link(folder / "src" / "out", tmp_path / "elsewhere")
+    _link(folder / "lib" / "again", folder / "src")
     _link(folder / "docs" / "deep" / "own", folder / "docs")
     assert hooks._leaves_folder(tool, arguments, folder, folder) is leaves
 

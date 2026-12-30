@@ -9,6 +9,7 @@ the CLI answers without a model and which count for this session only.
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from typing import TYPE_CHECKING, Any
@@ -35,6 +36,7 @@ _STARTUPS = {
 _RECONNECT_TIMEOUT_S = 30.0
 _BUSY = "GitHub Copilot is working on a turn. Try again once the session is idle."
 _SWITCHED_OFF = "This server is switched off."
+_LEFT_OFF = "The last reconnect stopped this server and could not start it again."
 
 
 class LiveServers:
@@ -51,9 +53,24 @@ class LiveServers:
         self.turn = asyncio.Lock()
         self.started = False
         self._servers: dict[str, LiveMcpServerStatus] | None = None
+        self._left_off: set[str] = set()
 
     def forget(self) -> None:
         self._servers = None
+        self._left_off.clear()
+
+    def _is_off(self, name: str) -> bool:
+        server = (self._servers or {}).get(name)
+        return server is not None and server.status == "disabled"
+
+    def restart_ended(self, name: str) -> None:
+        """Remember a server that the restart switched off and not on again."""
+        if self._is_off(name):
+            self._left_off.add(name)
+
+    def switched_off(self, name: str) -> bool:
+        """Whether a person switched the server off, and not a restart that failed."""
+        return self._is_off(name) and name not in self._left_off
 
     def _starts(self) -> bool:
         return any(each.status == "pending" for each in (self._servers or {}).values())
@@ -74,6 +91,7 @@ class LiveServers:
         """Note what one event says, and return whether it is about a start."""
         started = self._starts()
         self._note(kind, data)
+        self._left_off = {name for name in self._left_off if self._is_off(name)}
         started = started or self._starts()
         self.started = self.started or started
         return started
@@ -110,11 +128,19 @@ class LiveServers:
     def listed(self) -> list[LiveMcpServerStatus]:
         """The servers for the page, which says "Not loaded" for one that is left out.
 
+        One that a restart left off is shown as failed, so that the page offers Reconnect.
+
         :raises TimeoutError: The CLI has not reported them.
         """
         if self._servers is None:
             raise TimeoutError("GitHub Copilot has not reported its MCP servers")
-        return [each for each in self._servers.values() if each.status != "not_configured"]
+        return [
+            dataclasses.replace(each, status="failed", error=_LEFT_OFF)
+            if name in self._left_off
+            else each
+            for name, each in self._servers.items()
+            if each.status != "not_configured"
+        ]
 
     def find(self, shown_name: str) -> str:
         """The CLI's name of the server that the page calls *shown_name*."""
@@ -143,26 +169,32 @@ async def _restart(executor: Any, module: Any, shown_name: str) -> None:
     servers: LiveServers = executor._queue.servers
     name = servers.find(shown_name)
     # A restart would start a server that the person switched off, also since the start.
-    if servers.state(name).status == "disabled" or name in await asyncio.to_thread(
-        disabled_copilot_servers
-    ):
+    if servers.switched_off(name) or name in await asyncio.to_thread(disabled_copilot_servers):
         raise LiveMcpReconnectRefused(_SWITCHED_OFF)
     try:
         validate_mcp_server_name(name)
     except McpServerNameInvalid as exc:
         raise LiveMcpReconnectRefused(str(exc)) from exc
-    for command, wrong in (
-        ("disable", {"connected", "failed", "needs-auth", "pending"}),
-        ("enable", {"disabled", "failed"}),
-    ):
+
+    async def refusal(command: str, *wrong: str) -> str | None:
         said = await _command_reply(
             executor, module.AcpExecutor._rpc, executor._session_id, f"/mcp {command} {name}"
         )
         server = servers.state(name)
-        if server.status in wrong:
-            raise LiveMcpReconnectRefused(
-                server.error or said.strip() or f"It is {server.status}."
-            )
+        if server.status not in wrong:
+            return None
+        return server.error or said.strip() or f"It is {server.status}."
+
+    try:
+        stays_on = await refusal("disable", "connected", "failed", "needs-auth", "pending")
+    finally:
+        # In any case: a command that failed can have switched the server off.
+        try:
+            stays_off = await refusal("enable", "disabled", "failed")
+        finally:
+            servers.restart_ended(name)
+    if refused := stays_off or stays_on:
+        raise LiveMcpReconnectRefused(refused)
 
 
 def _supports(_original: None, module: Any) -> Callable[..., bool]:

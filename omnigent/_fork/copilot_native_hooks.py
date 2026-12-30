@@ -317,6 +317,7 @@ def _a_link_leads_out(folder: Path, inside: Path) -> bool:
     """
     until = time.monotonic() + _LINKS_LOOK_S
     folders = [str(folder)]
+    linked: set[str] = set()
     while folders:
         try:
             with os.scandir(folders.pop()) as entries:
@@ -326,10 +327,15 @@ def _a_link_leads_out(folder: Path, inside: Path) -> bool:
                     if entry.is_symlink() or entry.is_junction():
                         # Read first: to look up a network path would sign in to its server.
                         target = os.readlink(entry.path).removeprefix("\\\\?\\")
-                        if target.startswith(("\\\\", "//", "UNC\\")) or not Path(
-                            os.path.realpath(entry.path)
-                        ).is_relative_to(inside):
+                        if target.startswith(("\\\\", "//", "UNC\\")):
                             return True
+                        target = os.path.realpath(entry.path)
+                        if not Path(target).is_relative_to(inside):
+                            return True
+                        # The folder it leads to can have a link out of its own.
+                        if target not in linked:
+                            linked.add(target)
+                            folders.append(target)
                     elif entry.is_dir(follow_symlinks=False):
                         folders.append(entry.path)
         except (FileNotFoundError, NotADirectoryError, PermissionError):

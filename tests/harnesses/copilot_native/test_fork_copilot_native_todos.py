@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from pathlib import Path
 from typing import Any
 
@@ -131,12 +132,15 @@ async def test_the_web_gets_each_change_once_and_again_after_a_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     sent: list[Any] = []
+    times: list[float] = []
 
     def answer(request: httpx.Request) -> httpx.Response:
         sent.append((request.url.path, json.loads(request.content)))
+        times.append(time.monotonic())
         return httpx.Response(500 if len(sent) == 1 else 202, json={})
 
     monkeypatch.setattr(copilot_native_todos, "_LOOK_S", 0.005)
+    monkeypatch.setattr(copilot_native_todos, "_RETRY_S", 0.3)
     monkeypatch.setattr(
         "omnigent.cli_auth.open_server_client",
         lambda base_url, **_: httpx.AsyncClient(
@@ -164,3 +168,5 @@ async def test_the_web_gets_each_change_once_and_again_after_a_failure(
 
     listed = event(("Read", "pending"), ("Test it", "pending"))
     assert sent == [listed, listed, event()]
+    # A list that the server refuses is not sent with every look.
+    assert times[1] - times[0] > 0.2

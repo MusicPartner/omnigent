@@ -15,6 +15,7 @@ import pytest
 
 from omnigent._fork import patches
 from omnigent._fork.copilot_session_report import SessionReport
+from omnigent.inner.acp_copilot_policy_hook import HookUnavailableError
 from omnigent.inner.acp_executor import AcpAgentConfig, AcpExecutor
 from omnigent.inner.executor import (
     LiveMcpHarnessNotRunning,
@@ -50,6 +51,7 @@ class _Cli:
 
     :ivar on_new: Its events right after ``session/new``.
     :ivar on_prompt: Its events for a prompt, by the prompt's text.
+    :ivar rejects: The prompts that it answers with an error.
     :ivar answers: Cleared while it works on a prompt.
     """
 
@@ -58,6 +60,7 @@ class _Cli:
         self.stdout = asyncio.StreamReader()
         self.on_new: list[dict[str, Any]] = []
         self.on_prompt: dict[str, list[dict[str, Any]]] = {}
+        self.rejects: set[str] = set()
         self.prompts: list[str] = []
         self.answers = asyncio.Event()
         self.answers.set()
@@ -78,7 +81,10 @@ class _Cli:
         for event in events:
             params = {"sessionId": "s", **event}
             self._say(method="github.com/copilot/sessionEvent", params=params)
-        self._say(id=request["id"], result=result)
+        if request["method"] == "session/prompt" and text in self.rejects:
+            self._say(id=request["id"], error={"code": -32603, "message": "Internal error"})
+        else:
+            self._say(id=request["id"], result=result)
 
     async def turn(self) -> list[Any]:
         messages = [{"role": "user", "content": "Hi"}]
@@ -135,6 +141,45 @@ async def test_the_panel_reads_and_reconnects_the_servers_of_a_running_cli(cli: 
 
 
 _RESTART = ("disable", "enable")
+
+
+async def test_a_server_that_a_failed_reconnect_left_off_can_be_reconnected(cli: _Cli) -> None:
+    async def docs() -> LiveMcpServerStatus:
+        return (await cli.executor.live_mcp_statuses("chat"))[0]
+
+    both = [{"name": name, "status": "connected"} for name in ("docs", "mail")]
+    cli.on_prompt = {"Hi": [_loaded(*both)]}
+    for name in ("docs", "mail"):
+        cli.on_prompt[f"/mcp disable {name}"] = [_changed(name, "disabled")]
+        cli.on_prompt[f"/mcp enable {name}"] = [_changed(name, "connected")]
+    await cli.turn()
+    await cli.executor.reconnect_live_mcp_server("chat", "docs")
+    cli.prompts.clear()
+
+    del cli.on_prompt["/mcp enable docs"]
+    cli.rejects = {f"/mcp {do} docs" for do in _RESTART}
+    with pytest.raises(HookUnavailableError):
+        await cli.executor.reconnect_live_mcp_server("chat", "docs")
+    # Switched on again also after the command that switches it off has failed.
+    assert cli.prompts == [f"/mcp {do} docs" for do in _RESTART]
+    # What the CLI said earlier does not count again with the next command.
+    await cli.executor.reconnect_live_mcp_server("chat", "mail")
+    # The page offers Reconnect for a failed server only, and each turn lists it as off.
+    assert (await docs()).status == "failed"
+    off = [_loaded({"name": "docs", "status": "disabled"})]
+    cli.on_prompt = {"Hi": off, "/mcp enable docs": [_changed("docs", "connected")]}
+    await cli.turn()
+    assert (await docs()).status == "failed"
+
+    cli.rejects.clear()
+    await cli.executor.reconnect_live_mcp_server("chat", "docs")
+    assert (await docs()).status == "connected"
+
+    # The person switches it off now.
+    await cli.turn()
+    assert (await docs()).status == "disabled"
+    with pytest.raises(LiveMcpReconnectRefused, match="switched off"):
+        await cli.executor.reconnect_live_mcp_server("chat", "docs")
 
 
 async def test_a_name_that_would_be_more_than_one_word_is_never_sent(cli: _Cli) -> None:

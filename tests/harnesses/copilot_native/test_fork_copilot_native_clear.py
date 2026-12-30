@@ -6,6 +6,7 @@ import asyncio
 import functools
 import json
 import os
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -134,11 +135,13 @@ async def test_a_server_that_takes_no_more_requests_has_not_refused(
     follower: _Follower, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(held_posts, "_gate", RateLimitGate(base_s=0.001, max_s=0.001))
-    limited = [httpx.Response(429)] * (clear._REFUSALS + 1)
-    follower.answers = [*limited, _DONE]
+    limited = [httpx.Response(429)] * clear._REFUSALS
+    follower.answers = [*limited, httpx.Response(429, headers={"Retry-After": "1"}), _DONE]
     follower.writes_in(follower.new)
-    await asyncio.wait_for(follower.follow(), 5)
-    assert (len(follower.sent), follower.told) == (len(limited) + 1, [])
+    began = time.monotonic()
+    await asyncio.wait_for(follower.follow(), 10)
+    assert (len(follower.sent), follower.told) == (len(limited) + 2, [])
+    assert time.monotonic() - began >= 1
 
 
 async def test_a_person_reads_why_a_chat_stays_behind_and_the_next_clear_is_tried(
