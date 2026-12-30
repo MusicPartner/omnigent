@@ -456,24 +456,24 @@ def _post_usage(
 
     import httpx
 
-    from omnigent._fork.held_posts import post_held
+    from omnigent._fork.held_posts import HeldClient
     from omnigent.harnesses.copilot_native import bridge
 
     shown: dict[str, tuple[_Launch, str]] = {}
 
     @functools.wraps(original)
     async def post(client: httpx.AsyncClient, *, session_id: str, state: Any, usage: Any) -> None:
+        async def send(kind: str, data: dict[str, Any]) -> None:
+            response = await HeldClient(client).post(
+                f"/v1/sessions/{session_id}/events", json={"type": kind, "data": data}
+            )
+            response.raise_for_status()
+
         cost = getattr(usage, "cost_usd", None)
         if cost is not None:
             # A total of the whole session, which says nothing about its tokens.
             data = {"cumulative_cost_usd": cost, "cost_covers_subagents": True}
-            response = await post_held(
-                lambda: client.post(
-                    f"/v1/sessions/{session_id}/events",
-                    json={"type": "external_session_usage", "data": data},
-                ),
-            )
-            response.raise_for_status()
+            await send("external_session_usage", data)
             return
         await original(client, session_id=session_id, state=state, usage=usage)
         launch = _read_launch(bridge.bridge_dir_for_session_id(session_id))
@@ -481,13 +481,7 @@ def _post_usage(
             return
         current = await asyncio.to_thread(_current, launch)
         try:
-            response = await post_held(
-                lambda: client.post(
-                    f"/v1/sessions/{session_id}/events",
-                    json={"type": "external_model_change", "data": {"model": usage.model}},
-                ),
-            )
-            response.raise_for_status()
+            await send("external_model_change", {"model": usage.model})
             # An answer can be mirrored after the switch that followed it.
             answered = current["newModel"].endswith(usage.model)
             if launch.pick and answered and not _changes_to(current, launch.pick):

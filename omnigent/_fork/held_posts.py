@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from typing import TYPE_CHECKING, Any
 
 from omnigent.util.http_retry import RateLimitGate
@@ -50,6 +50,18 @@ async def post_held(send: Callable[[], Awaitable[httpx.Response]]) -> httpx.Resp
             if response.status_code < 400:
                 _gate.reset()
             return response
+
+
+def server_client(module: Any, connection: Mapping[str, Any]) -> Any:
+    """Open a client for *connection*, what the forwarder *module* was started with."""
+    from omnigent.cli_auth import open_server_client
+
+    return open_server_client(
+        connection["base_url"],
+        headers=connection["headers"],
+        auth=connection.get("auth"),
+        timeout=module._POST_TIMEOUT_S,
+    )
 
 
 class HeldClient:

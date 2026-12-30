@@ -240,15 +240,10 @@ async def followed(
     """
     import asyncio
 
-    from omnigent.cli_auth import open_server_client
+    from omnigent._fork.held_posts import server_client
 
     async def post(status: str, response_id: str) -> None:
-        async with open_server_client(
-            connection["base_url"],
-            headers=connection["headers"],
-            auth=connection.get("auth"),
-            timeout=module._POST_TIMEOUT_S,
-        ) as client:
+        async with server_client(module, connection) as client:
             await module._post_external_session_status(
                 client,
                 session_id=connection["session_id"],

@@ -33,7 +33,7 @@ _WITHOUT_AN_OWNER = (
     "inner/copilot_native_harness.py"
 )
 # Private names taken from another module of the same feature; lower it when some go.
-_PRIVATE_NAMES_WITHIN_A_FEATURE = 77
+_PRIVATE_NAMES_WITHIN_A_FEATURE = 75
 
 
 def _nodes() -> Iterator[tuple[str, ast.AST]]:

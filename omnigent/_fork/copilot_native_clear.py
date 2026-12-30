@@ -129,8 +129,7 @@ async def continue_elsewhere(
     """
     from omnigent._fork.copilot_import import belongs_to_a_chat
     from omnigent._fork.copilot_native_hook_watch import CONTINUED_FILE
-    from omnigent._fork.held_posts import held_s, is_limited
-    from omnigent.cli_auth import open_server_client
+    from omnigent._fork.held_posts import held_s, is_limited, server_client
 
     seen: Path | None = None
     refused: Path | None = None
@@ -157,12 +156,7 @@ async def continue_elsewhere(
                 continue
             wait_s = _RETRY_S
             session.leaving = True
-            async with open_server_client(
-                connection["base_url"],
-                headers=connection["headers"],
-                auth=connection.get("auth"),
-                timeout=module._POST_TIMEOUT_S,
-            ) as client:
+            async with server_client(module, connection) as client:
                 answer = await client.post(
                     f"/v1/sessions/{connection['session_id']}/events",
                     json={"type": "clear", "data": {}},
