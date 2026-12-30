@@ -131,31 +131,6 @@ def leaves_sandbox(arguments: Mapping[str, object]) -> bool:
     return any(value and "sandbox" in key.lower() for key, value in arguments.items())
 
 
-def same_request(
-    tool: str,
-    arguments: dict[str, Any],  # type: ignore[explicit-any]
-    request: Mapping[str, object],
-    cwd: str,
-) -> bool:
-    """Whether the SDK's permission *request* is about *tool* with *arguments*; in doubt not."""
-    from omnigent._fork.copilot_native_calls import same_call
-
-    kind = request.get("kind")
-    if kind in ("read", "url"):
-        key = "path" if kind == "read" else "url"
-        return _KIND_BY_TOOL.get(tool) == kind and arguments.get(key) == request.get(key)
-    if kind == "shell":
-        asked, given = "shell", {"command": request.get("fullCommandText")}
-    elif kind == "write":
-        asked, given = "edit", {"file_path": request.get("fileName"), "diff": request.get("diff")}
-    elif kind == "mcp":
-        asked = f"{request.get('serverName')}/{request.get('toolName')}"
-        given = request.get("args") or {}
-    else:
-        return False
-    return same_call(tool, arguments, {"toolName": asked, "toolInput": given, "cwd": cwd})
-
-
 def remembered_tool(
     kind: str | None,
     name: str,

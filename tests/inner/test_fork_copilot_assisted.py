@@ -6,8 +6,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from omnigent._fork.copilot_native_calls import same_request
 from omnigent.inner.copilot_executor import CopilotExecutor
-from omnigent.inner.copilot_tool_hook import same_request
 from tests.inner.test_copilot_executor import _install_fake_copilot, _user
 from tests.inner.test_copilot_executor_hook import (
     _hook_input,

@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any, TypeAlias, cast
 from omnigent._fork.copilot_children import ChildEvents
 from omnigent._fork.copilot_commands import compact_sdk_session, is_compact
 from omnigent._fork.copilot_live_messages import LiveMessages
+from omnigent._fork.copilot_native_calls import same_request
 from omnigent.inner.copilot_hook_switch import (
     HOOK_NOT_RUN,
     repository_hooks_may_answer,
@@ -33,7 +34,6 @@ from omnigent.inner.copilot_tool_hook import (
     leaves_sandbox,
     remembered_tool,
     result_answer,
-    same_request,
     tool_arguments,
 )
 from omnigent.inner.executor import is_interruption_marker
