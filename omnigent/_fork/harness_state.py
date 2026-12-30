@@ -122,11 +122,16 @@ def _missing_cli(original: Any, _module: Any) -> Any:
         )
 
         # A sub-agent's start, too, counts what a slow program said before.
-        token = None if _LAUNCH.get() else _LAUNCH.set(_Launch())
+        launch = None if _LAUNCH.get() else _Launch()
+        token = _LAUNCH.set(launch) if launch else None
         try:
             if (configured := configured_program_state(harness)) and configured[0] is True:
                 return None
             if (sentence := version_refusal(harness)) is None:
+                # No program with a minimum was asked: upstream probes with its own limit.
+                if launch and token and not launch.answers:
+                    _LAUNCH.reset(token)
+                    token = None
                 return original(harness, timeout)
         finally:
             if token:
