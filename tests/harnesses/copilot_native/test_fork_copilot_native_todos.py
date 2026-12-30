@@ -95,6 +95,12 @@ def test_the_list_is_what_the_recorded_calls_made_of_it(
         "SELECT randomblob(900000000)",
         "CREATE TABLE big AS WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n)"
         " SELECT randomblob(900000) FROM n",
+        # Temporary tables count for no limit of pages.
+        "CREATE TEMP TABLE big (x)",
+        "CREATE TABLE temp.big (x)",
+        "CREATE TEMP VIEW big AS SELECT 1",
+        "CREATE TEMP TRIGGER big AFTER DELETE ON todos BEGIN SELECT 1; END",
+        "CREATE VIRTUAL TABLE temp.big USING fts5(x)",
     ],
 )
 def test_a_recorded_statement_reaches_no_file_and_ends(
@@ -109,6 +115,42 @@ def test_a_recorded_statement_reaches_no_file_and_ends(
     assert "did not run again" in caplog.text
     assert todos.rows() == _LISTED
     assert not file.exists()
+
+
+def test_a_recorded_statement_takes_no_memory_for_a_large_sort(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(copilot_native_todos, "_QUERY_S", 60.0)
+    monkeypatch.setattr(copilot_native_todos, "_REPLAY_S", 60.0, raising=False)
+    caplog.set_level("INFO", copilot_native_todos.__name__)
+    recording = tmp_path / "events.jsonl"
+    sort = (
+        "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n LIMIT 300)"
+        " SELECT count(*) FROM (SELECT randomblob(900000) AS b FROM n ORDER BY b LIMIT 1000)"
+    )
+    _write(recording, _call("1", _ADD) + _call("2", sort))
+    todos = RecordedTodos()
+    todos.read_on(recording)
+    assert "did not run again" in caplog.text
+    assert todos.rows() == _LISTED
+
+
+def test_all_calls_of_a_recording_share_one_limit_of_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(copilot_native_todos, "_QUERY_S", 0.2)
+    monkeypatch.setattr(copilot_native_todos, "_REPLAY_S", 0.5, raising=False)
+    recording = tmp_path / "events.jsonl"
+    endless = (
+        "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n) SELECT max(x) FROM n"
+    )
+    _write(recording, _call("1", _ADD) + "".join(_call(f"e{i}", endless) for i in range(20)))
+    todos = RecordedTodos()
+    began = time.monotonic()
+    todos.read_on(recording)
+    assert time.monotonic() - began < 2
+    # The web keeps the list it shows.
+    assert todos.rows() is None
 
 
 def test_a_call_counts_once_also_after_a_withdrawn_turn(tmp_path: Path) -> None:

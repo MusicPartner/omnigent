@@ -128,6 +128,20 @@ def _restart_notice_in_content(original: Callable[..., Any], module: Any) -> Any
     return apply
 
 
+def _end_of_delivery(original: Callable[..., Any], module: Any) -> Any:
+    @functools.wraps(original)
+    async def observe(
+        self: Any, session_id: str, harness: str | None, event: dict[str, Any], **options: Any
+    ) -> None:
+        if harness == TERMINAL:
+            from omnigent._fork.copilot_native_notices import note_delivery
+
+            note_delivery(session_id, event)
+        await original(self, session_id, harness, event, **options)
+
+    return observe
+
+
 def _start_folder(original: Callable[[Any], Any], module: Any) -> Any:
     """Name the folder that a Copilot terminal on this computer started in."""
 
@@ -200,6 +214,13 @@ for _patch in (
         _restart_notice_in_content,
         "c24b377d4cc645ee",
         "tell Copilot beside the message, where its prompt hook reads it",
+    ),
+    Patch(
+        "omnigent.runtime.host_restart",
+        "HostRestartNotices.observe",
+        _end_of_delivery,
+        "707f046487a05633",
+        "forget who wrote a message that did not reach Copilot's terminal",
     ),
     Patch(
         "omnigent.server.message_sender",

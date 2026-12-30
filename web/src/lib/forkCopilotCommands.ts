@@ -34,7 +34,7 @@ export function copilotTerminalMcpNote(
   canToggle: boolean,
 ): string | undefined {
   return harness === "copilot-native" && canToggle && answer?.can_toggle
-    ? "Enable and Disable run GitHub Copilot’s /mcp in this session’s terminal and are saved for every folder."
+    ? "Enable and Disable run GitHub Copilot’s /mcp in this session’s terminal. The choice holds for all folders, not only for this session."
     : undefined;
 }
 

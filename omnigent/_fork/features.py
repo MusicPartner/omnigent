@@ -94,6 +94,7 @@ _TOPIC_OWNERS = {
     "copilot_live_mcp": "copilot",
     "copilot_acp_live_mcp": "copilot",
     "copilot_native_mcp": "copilot",
+    "copilot_mcp_errors": "copilot",
     "copilot_import": "copilot",
     "copilot_account": "copilot",
     "process_logging_quiet_http": "upstream_fixes",

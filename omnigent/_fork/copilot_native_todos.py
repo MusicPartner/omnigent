@@ -7,12 +7,15 @@ once more in a private database in memory. They can reach no file from there.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import sqlite3
 import time
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
+
+import psutil
 
 _logger = logging.getLogger(__name__)
 
@@ -21,9 +24,25 @@ _LOOK_S = 1.0
 _RETRY_S = 10.0
 # For the statements of one call, which Copilot itself stops after a minute.
 _QUERY_S = 1.0
+# For all calls of a recording together.
+_REPLAY_S = 10.0
 _MAX_VALUE_BYTES = 1_000_000
 _MAX_PAGES = 4096  # 16 MiB
-_DENIED = frozenset({sqlite3.SQLITE_ATTACH, sqlite3.SQLITE_DETACH, sqlite3.SQLITE_PRAGMA})
+# What one call may take beside its tables, for example to sort.
+_MAX_WORK_BYTES = 64 << 20
+_LOOK_AFTER_STEPS = 250
+# The limit of pages does not count temporary tables, which stay in memory as well.
+_DENIED = frozenset(
+    {
+        sqlite3.SQLITE_ATTACH,
+        sqlite3.SQLITE_DETACH,
+        sqlite3.SQLITE_PRAGMA,
+        sqlite3.SQLITE_CREATE_TEMP_INDEX,
+        sqlite3.SQLITE_CREATE_TEMP_TABLE,
+        sqlite3.SQLITE_CREATE_TEMP_TRIGGER,
+        sqlite3.SQLITE_CREATE_TEMP_VIEW,
+    }
+)
 # As Copilot creates them in each session.
 _TABLES = """
 CREATE TABLE todos (
@@ -36,6 +55,12 @@ CREATE TABLE todo_deps (
 """
 
 
+def _judge(action: int, _a: object, _b: object, database: str | None, _trigger: object) -> int:
+    # ``CREATE TABLE temp.x`` counts as the creation of an ordinary table.
+    is_temporary = action == sqlite3.SQLITE_CREATE_TABLE and database == "temp"
+    return sqlite3.SQLITE_DENY if is_temporary or action in _DENIED else sqlite3.SQLITE_OK
+
+
 class RecordedTodos:
     """The to-do table after the ``sql`` calls that one recording has."""
 
@@ -45,11 +70,12 @@ class RecordedTodos:
         self._database.execute(f"PRAGMA max_page_count = {_MAX_PAGES}")
         self._database.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, _MAX_VALUE_BYTES)
         self._database.executescript(_TABLES)
-        self._database.set_authorizer(
-            lambda action, *_: sqlite3.SQLITE_DENY if action in _DENIED else sqlite3.SQLITE_OK
-        )
+        self._database.set_authorizer(_judge)
+        self._process = psutil.Process()
+        self._left_s = _REPLAY_S
         self._deadline = 0.0
-        self._database.set_progress_handler(lambda: time.monotonic() > self._deadline, 1000)
+        self._most_bytes = 0
+        self._database.set_progress_handler(self._is_too_much, _LOOK_AFTER_STEPS)
         self._read_to = 0
         # The statements of calls without a result yet, and the calls that are applied.
         self._open: dict[str, str] = {}
@@ -93,21 +119,46 @@ class RecordedTodos:
                 self._applied.add(call)
                 self._run(query)
 
-    def _run(self, query: str) -> None:
-        self._deadline = time.monotonic() + _QUERY_S
+    def _is_too_much(self) -> bool:
+        return (
+            time.monotonic() > self._deadline or self._process.memory_info().rss > self._most_bytes
+        )
+
+    @contextlib.contextmanager
+    def _limited(self) -> Iterator[None]:
+        """Limit the time and memory of the statements that run inside."""
+        began = time.monotonic()
+        self._deadline = began + min(_QUERY_S, self._left_s)
+        self._most_bytes = self._process.memory_info().rss + _MAX_WORK_BYTES
         try:
-            self._database.executescript(query)
+            yield
+        finally:
+            self._left_s -= time.monotonic() - began
+            if self._left_s <= 0:
+                _logger.warning("the to-do list stays as it is: its sql calls take too long")
+
+    def _run(self, query: str) -> None:
+        if self._left_s <= 0:
+            return
+        try:
+            with self._limited():
+                self._database.executescript(query)
         except (sqlite3.Error, ValueError) as error:
             _logger.info("a recorded sql call did not run again: %s", type(error).__name__)
 
     def rows(self) -> list[tuple[object, object]] | None:
-        """Text and status of each to-do, ``None`` when the agent changed the table's form."""
-        self._deadline = time.monotonic() + _QUERY_S
+        """Text and status of each to-do.
+
+        ``None`` when the agent changed the table's form, or its calls no longer run here.
+        """
+        if self._left_s <= 0:
+            return None
         try:
-            return self._database.execute(
-                "SELECT coalesce(nullif(title, ''), description), status FROM todos"
-                " ORDER BY created_at, rowid"
-            ).fetchall()
+            with self._limited():
+                return self._database.execute(
+                    "SELECT coalesce(nullif(title, ''), description), status FROM todos"
+                    " ORDER BY created_at, rowid"
+                ).fetchall()
         except sqlite3.Error:
             return None
 

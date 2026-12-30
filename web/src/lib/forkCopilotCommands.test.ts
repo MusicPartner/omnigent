@@ -57,7 +57,7 @@ it.each([
 ] as const)("%s says what Enable and Disable do: %s", (harness, canToggle, shown) => {
   const answer = { live: true, can_toggle: true, servers: [] };
   const note = copilotTerminalMcpNote(harness, answer, canToggle);
-  expect(note?.includes("GitHub Copilot’s /mcp") ?? false).toBe(shown);
+  expect(note?.includes("holds for all folders") ?? false).toBe(shown);
   expect(copilotTerminalMcpNote(harness, null, canToggle)).toBeUndefined();
 });
 

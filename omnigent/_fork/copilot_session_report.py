@@ -163,4 +163,10 @@ async def post_session_report(
 
 
 def _startup_body(servers: Mapping[str, Any]) -> dict[str, Any]:
-    return {"type": "external_mcp_startup", "data": {"servers": dict(servers)}}
+    from omnigent._fork.copilot_mcp_errors import without_secrets
+
+    shown = {
+        name: {**each, "error": without_secrets(each["error"])} if each["error"] else each
+        for name, each in servers.items()
+    }
+    return {"type": "external_mcp_startup", "data": {"servers": shown}}

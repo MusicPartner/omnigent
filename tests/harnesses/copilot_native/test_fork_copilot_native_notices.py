@@ -30,6 +30,7 @@ from tests.harnesses.copilot_native.test_copilot_native_approvals import (  # no
 ACP = "acp"
 TERMINAL = "copilot-native"
 ADA = sender_notice("ada@example.com")
+BOB = sender_notice("bob@example.com")
 
 
 @pytest.fixture(autouse=True)
@@ -88,6 +89,57 @@ async def _restarted(folder: Path, harness: str) -> HostRestartNotices:
 def _body(text: str, *notes: str) -> dict[str, Any]:
     blocks = [{"type": "input_text", "text": text}, *map(framework_text_notice_block, notes)]
     return {"content": [{"type": "message", "role": "user", "content": blocks}]}
+
+
+_FAILED = {"type": "response.failed", "response": {"status": "failed"}}
+_CANCELLED = {"type": "response.cancelled", "response": {"status": "cancelled"}}
+_COMPLETED = {"type": "response.completed", "response": {"status": "completed"}}
+
+
+async def _send(notices: HostRestartNotices, body: dict[str, Any], end: Any) -> None:
+    """Send *body* as the runner does, whose turn ends with the event *end*."""
+    _, carried = await notices.apply(_SESSION, TERMINAL, body)
+    if carried is not None and end is not None:
+        await notices.observe(_SESSION, TERMINAL, end, carried_notice=carried)
+
+
+@pytest.mark.parametrize(
+    ("end", "then", "told"),
+    [
+        # Copilot has it, in its queue: the prompt comes later.
+        (_COMPLETED, None, True),
+        (_FAILED, None, False),
+        (_CANCELLED, None, False),
+        # The turn broke off without an event, and the next message is not Bob's.
+        (None, "send", False),
+        # Bob's message was in the queue, which a Stop and a new Copilot empty.
+        (_COMPLETED, "stop", False),
+        (_COMPLETED, "launch", False),
+        # Bob's message still waits there when the next one is sent.
+        (_COMPLETED, "send", True),
+    ],
+)
+async def test_a_yes_gets_the_name_of_an_earlier_one_only_if_that_one_arrived(
+    tmp_path: Path,
+    bridge_dir: Path,  # noqa: F811
+    plugin: dict[str, dict[str, Any]],  # noqa: F811
+    end: dict[str, Any] | None,
+    then: str | None,
+    told: bool,
+) -> None:
+    hooks = hooks_of(bridge_dir)
+    assert hooks is not None
+    notices = HostRestartNotices(tmp_path / "marks", host_id="host", boot_id="now")
+    await _send(notices, _body("yes", BOB), end)
+    if then == "send":
+        await _send(notices, _body("yes"), _COMPLETED)
+    elif then == "stop":
+        (bridge_dir / "stop").write_text("pressed", encoding="utf-8")
+    elif then == "launch":
+        hooks.launched(tmp_path, None)
+    answer = {"additionalContext": BOB} if told else {}
+    assert _hook(plugin, "userPromptSubmitted", _prompt("yes")) == answer
+    assert _hook(plugin, "userPromptSubmitted", _prompt("yes")) == {}
 
 
 async def test_the_prompt_hook_hands_over_the_sender_and_the_restart(

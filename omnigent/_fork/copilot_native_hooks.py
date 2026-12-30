@@ -412,6 +412,8 @@ class CopilotHooks:
         self._cwd = str(folder)
         self._session_rules = set()
         self._judged.clear()
+        # The former Copilot's queue is gone.
+        self.prompt_notes.forget(delivered=True)
 
     def write_plugin(self, files: dict[Path, bytes]) -> None:
         """Write the plugin that sends Copilot's hooks here."""
