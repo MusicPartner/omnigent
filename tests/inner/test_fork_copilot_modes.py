@@ -463,6 +463,40 @@ def installed_runtime(monkeypatch: pytest.MonkeyPatch, session) -> None:
     )
 
 
+@pytest.mark.parametrize("execution", ["plan", "agent"])
+async def test_the_tools_that_write_files_are_back_once_the_plan_is_approved(
+    monkeypatch: pytest.MonkeyPatch, enrolled, execution: str
+) -> None:
+    """In Plan the model saved its plan with them, and the person got a card for it."""
+    enrolled(execution)
+    state = _install_fake_copilot(monkeypatch, [[], [], []])
+    session = runtime("manual")
+    installed_runtime(monkeypatch, session)
+    names = ("sys_os_read", "sys_os_write", "sys_os_edit", "sys_os_shell")
+    tools = [{"name": name, "description": "", "parameters": {}} for name in names]
+    executor = CopilotExecutor(github_token="fixture-token")
+    try:
+        for text in ("plan it", "change it"):
+            _ = [event async for event in executor.run_turn([_user(text)], tools, "")]
+        if execution == "plan":
+            executor._sdk.execution = "agent"  # as the runtime reports it after an approval
+        _ = [event async for event in executor.run_turn([_user("go on")], tools, "")]
+    finally:
+        await executor.close()
+
+    def given(options: dict[str, Any]) -> tuple[str, ...]:
+        return tuple(tool.name for tool in options["tools"]["definitions"])
+
+    [created] = map(given, state["create_kwargs"])
+    resumed = [given(options) for _, options in state["resume_calls"]]
+    if execution == "plan":
+        assert (created, resumed) == (("sys_os_read", "sys_os_shell"), [names])
+    else:
+        assert (created, resumed) == (names, [])
+    # The resume must not put the chat back into Plan.
+    assert session.state["execution"] is SessionMode.INTERACTIVE
+
+
 @pytest.mark.parametrize(
     "mode,execution", [("assisted", "agent"), ("manual", "autopilot"), ("allow-all", "plan")]
 )

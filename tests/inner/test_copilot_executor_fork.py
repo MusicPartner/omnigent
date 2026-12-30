@@ -92,6 +92,91 @@ async def test_send_user_image_as_inline_attachment(
         assert received == [("sdk-session-1", image), ("sdk-session-1", None)]
 
 
+class _Refusal(Exception):
+    """Shaped as the SDK's ``JsonRpcError``."""
+
+    def __init__(self, status: int, where: str | None = None) -> None:
+        super().__init__(f"JSON-RPC Error -32603: {status} could not parse image")
+        self.data = {"errorType": "query", "statusCode": status, "providerErrorParam": where}
+
+
+def _pictures(text: str, *names: str) -> Message:
+    message = _user(text)
+    message["content"] = [
+        {"type": "input_text", "text": text},
+        *(
+            {
+                "type": "input_image",
+                "filename": name,
+                "image_url": f"data:image/png;base64,{name[0].upper() * 4}",
+            }
+            for name in names
+        ),
+    ]
+    return message
+
+
+@pytest.mark.parametrize(
+    ("status", "where", "kept", "said"),
+    [
+        (400, None, "", 'one of the 2 pictures "a.png", "b.png"'),
+        (400, "input[1].content[4].image_url", "A", 'refused the picture "b.png"'),
+        (400, "messages.[1].content.[2].image_url", "B", 'refused the picture "a.png"'),
+        (400, "input[1].content[9].image_url", "", "one of the 2 pictures"),
+        # The request itself was wrong, or the model was not there.
+        (400, "tools[0]", "AB", None),
+        (429, None, "AB", None),
+        (500, None, "AB", None),
+    ],
+)
+async def test_a_refused_picture_is_left_out_of_the_next_turns(
+    monkeypatch: pytest.MonkeyPatch, status: int, where: str | None, kept: str, said: str | None
+) -> None:
+    """A new session replays the chat's pictures, so a bad one failed every turn."""
+    state = _install_fake_copilot(monkeypatch, [[_ev("ASSISTANT_MESSAGE", content="done")]] * 2)
+    send = _FakeSession.send_and_wait
+    errors: list[Exception] = [_Refusal(status, where)]
+    sent: list[list[str]] = []
+
+    async def send_with_pictures(session, prompt, *, timeout, attachments=None):
+        sent.append([picture["data"][0] for picture in attachments or []])
+        if errors:
+            raise errors.pop()
+        return await send(session, prompt, timeout=timeout)
+
+    monkeypatch.setattr(_FakeSession, "send_and_wait", send_with_pictures)
+    chat = [_pictures("look", "a.png", "b.png")]
+    executor = CopilotExecutor(github_token="fixture-token")
+    try:
+        [failed] = [event async for event in executor.run_turn(list(chat), [], "")]
+        chat.append(_user("and now?"))
+        events = [event async for event in executor.run_turn(list(chat), [], "")]
+        chat.append(_pictures("", "a.png"))
+        _ = [event async for event in executor.run_turn(list(chat), [], "")]
+    finally:
+        await executor.close()
+
+    assert isinstance(failed, ExecutorError) and isinstance(events[-1], TurnComplete)
+    assert (said or "could not parse image") in failed.message
+    assert ("left out of this chat" in failed.message) is (said is not None)
+    assert sent == [["A", "B"], list(kept), ["A"] if "A" in kept else []]
+    replayed, again = state["sent"]
+    for name in ("a.png", "b.png"):
+        note = f'[the picture "{name}" is left out, because the model refused it]'
+        assert (note in replayed) is (name[0].upper() not in kept)
+    assert bool(again) is ("A" not in kept)
+
+
+async def test_an_error_without_a_picture_stays_as_it_is(monkeypatch: pytest.MonkeyPatch) -> None:
+    _install_fake_copilot(monkeypatch, [[]], send_exc=_Refusal(400))
+    executor = CopilotExecutor(github_token="fixture-token")
+    try:
+        [failed] = [event async for event in executor.run_turn([_user("hi")], [], "")]
+    finally:
+        await executor.close()
+    assert failed.message.endswith("400 could not parse image")
+
+
 async def test_a_changed_tool_set_keeps_the_session(monkeypatch: pytest.MonkeyPatch) -> None:
     """The browser tools come and go with the web viewer; the conversation must stay."""
     answers = [[_ev("ASSISTANT_MESSAGE", content=text)] for text in ("one", "two", "three")]
