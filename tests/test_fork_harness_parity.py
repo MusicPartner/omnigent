@@ -171,13 +171,6 @@ _REASONS: tuple[tuple[str, str, str], ...] = (
         "server.context_breakdown:_SIZED_NATIVE_HISTORY_HARNESSES",
         "open: as Codex, /context does not size the history",
     ),
-    (
-        TERMINAL,
-        "server.project_text_refresh:PUSH_HARNESSES",
-        "open: a running session gets a project's new text at its next start",
-    ),
-    (TERMINAL, "runtime.host_restart:_NOTICE_HARNESSES", "open: no channel for a notice yet"),
-    (TERMINAL, "server.message_sender:_NOTICE_HARNESSES", "open: no channel for a notice yet"),
     (TERMINAL, "_fork.unattended:_POPUP_HARNESSES", "open: S32, no question in the terminal"),
     (TERMINAL, "web forkHarness.ts:isNativeHarness", "open: WEB-26, the fork dialog"),
     (SDK, "server.smart_routing:*", _ROUTING),

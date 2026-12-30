@@ -120,7 +120,7 @@ for _attr, _factory, _fingerprint, _why in (
     (
         "AcpExecutor.run_turn",
         _run_turn,
-        "2823c1194d0d5761",
+        "fe78cd5a7807d006",
         "fail a Copilot CLI turn that ended after an error event",
     ),
 ):

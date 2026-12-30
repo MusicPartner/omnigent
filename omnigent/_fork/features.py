@@ -130,6 +130,7 @@ _TOPIC_OWNERS = {
     "copilot_native_approvals": "copilot",
     "copilot_native_policy": "copilot",
     "copilot_native_instructions": "copilot",
+    "copilot_own_memory": "copilot",
     "copilot_native_turns": "copilot",
     "copilot_native_title": "copilot",
     "copilot_credits": "copilot",

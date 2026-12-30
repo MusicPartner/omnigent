@@ -460,7 +460,7 @@ for _patch in (
         "omnigent.inner.copilot_sdk_session",
         "CopilotSdk._session_options",
         _switch_off_sdk_servers,
-        "bb00364267d6872d",
+        "d1e17afa15c6b146",
         "start a Copilot SDK session without the MCP servers turned off",
     ),
 ):

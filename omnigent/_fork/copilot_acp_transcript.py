@@ -17,6 +17,7 @@ from omnigent._fork.patches import Patch, register
 _EXECUTOR = "omnigent.inner.acp_executor"
 # Executor attribute: the tokens in the context window, as the CLI reported them this turn.
 _CONTEXT_TOKENS_ATTR = "_omnigent_context_tokens"
+_WARNING = "Warning: "
 
 
 def card_name(update: dict[str, Any]) -> str | None:
@@ -32,10 +33,26 @@ def card_name(update: dict[str, Any]) -> str | None:
     return "write" if kind == "edit" and whole_file else kind
 
 
+def warning_notice(update: dict[str, Any]) -> str | None:
+    """The warning of the CLI itself that came as a piece of the reply, or ``None``.
+
+    The model's text has a message id. A command's answer has none either, so the prefix counts.
+    """
+    content = update.get("content")
+    text = content.get("text") if isinstance(content, dict) else None
+    if update.get("messageId") or not isinstance(text, str) or not text.startswith(_WARNING):
+        return None
+    return text.removeprefix(_WARNING).strip() or None
+
+
 def _handle_session_update(
     original: Callable[..., list[Any]], module: ModuleType
 ) -> Callable[..., list[Any]]:
-    from omnigent._fork.copilot_session_report import acp_report
+    from omnigent._fork.copilot_session_report import (
+        SessionReport,
+        acp_report,
+        warning_text,
+    )
     from omnigent.inner.copilot_cli_agent import drives_copilot_cli
 
     @functools.wraps(original)
@@ -58,6 +75,12 @@ def _handle_session_update(
             used = update.get("used")
             if isinstance(used, int) and used > 0:
                 setattr(self, _CONTEXT_TOKENS_ATTR, used)
+        elif (
+            kind == module._UPDATE_AGENT_MESSAGE_CHUNK
+            and drives_copilot_cli(self)
+            and (notice := warning_notice(update))
+        ):
+            return [SessionReport(notice=warning_text(notice))]
         elif report := acp_report(update):
             return [*events, report]
         return events

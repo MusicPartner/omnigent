@@ -400,8 +400,19 @@ def _launch_config(original: Callable[..., Any], module: Any) -> Callable[..., A
     return launch_config
 
 
-def _event_to_item(original: Callable[..., Any], module: Any) -> Callable[..., Any]:  # noqa: ARG001
-    """Mirror only what the person wrote, without the history in front of it."""
+def _notice(module: Any, uuid: str, code: str, message: str) -> Any:
+    """A notice in the chat, which is no part of the reply."""
+    return module._MirrorItem(
+        uuid=uuid,
+        item_type="error",
+        item_data={"source": "execution", "code": code, "level": "info", "message": message},
+        response_id=f"copilot:{uuid}",
+    )
+
+
+def _event_to_item(original: Callable[..., Any], module: Any) -> Callable[..., Any]:
+    """Mirror only what the person wrote, without the history in front, and Copilot's warnings."""
+    from omnigent._fork.copilot_session_report import WARNING_CODE, warning_text
     from omnigent.harnesses.cursor_native.bridge import FORK_HISTORY_OPEN_TAG
     from omnigent.harnesses.cursor_native.forwarder import _FORK_HISTORY_RE
 
@@ -409,6 +420,11 @@ def _event_to_item(original: Callable[..., Any], module: Any) -> Callable[..., A
     def event_to_item(event: dict[str, Any], agent_name: str) -> Any:
         data = event.get("data")
         content = data.get("content") if isinstance(data, dict) else None
+        if event.get("type") == "session.warning" and not event.get("agentId"):
+            uuid = event.get("id")
+            message = warning_text(data.get("message")) if isinstance(data, dict) else None
+            shown = isinstance(uuid, str) and uuid and message
+            return _notice(module, uuid, WARNING_CODE, message) if shown else None
         if (
             event.get("type") == "user.message"
             and isinstance(data, dict)
@@ -427,21 +443,12 @@ def _other_model_notice(module: Any, uuid: str, current: str, launch: _Launch) -
     pick = launch.pick
     on_connection = launch.offered is not None
     remedy = "restart the session" if on_connection else f"enter /model {pick} in the terminal"
-    return module._MirrorItem(
-        uuid=uuid,
-        item_type="error",
-        item_data={
-            "source": "execution",
-            "code": _NOT_APPLIED,
-            "level": "info",
-            "message": (
-                f"GitHub Copilot is using {current}, not {pick}, which is chosen in the web: "
-                f"either its model was set in the terminal, or it did not accept {pick}. To use "
-                f"{pick}, {remedy}."
-            ),
-        },
-        response_id=f"copilot:{uuid}",
+    message = (
+        f"GitHub Copilot is using {current}, not {pick}, which is chosen in the web: "
+        f"either its model was set in the terminal, or it did not accept {pick}. To use "
+        f"{pick}, {remedy}."
     )
+    return _notice(module, uuid, _NOT_APPLIED, message)
 
 
 def _post_usage(

@@ -83,7 +83,7 @@ def _translate_child(original: Callable, module: Any) -> Callable:
         from omnigent._fork.copilot_session_report import SessionReport, SessionReportFrame
 
         if isinstance(event, SessionReport):
-            ctx.emit(SessionReportFrame(todos=event.todos, title=event.title))
+            ctx.emit(SessionReportFrame(todos=event.todos, title=event.title, notice=event.notice))
             return None
         return original(self, event, ctx)
 

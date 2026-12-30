@@ -12,6 +12,7 @@ import pytest
 from omnigent._fork import patches
 from omnigent._fork.copilot_session_report import (
     SESSION_REPORT_FRAME,
+    WARNING_CODE,
     SessionReport,
     SessionReportFrame,
     acp_report,
@@ -82,6 +83,12 @@ async def test_a_list_too_long_for_the_server_is_cut_and_not_lost() -> None:
         ),
         ("SESSION_TITLE_CHANGED", {"title": " "}, None),
         ("ASSISTANT_USAGE", {"title": "x"}, None),
+        (
+            "SESSION_WARNING",
+            {"message": "No connectors.", "warningType": "mcp"},
+            SessionReport(notice="GitHub Copilot warns: No connectors."),
+        ),
+        ("SESSION_WARNING", {"warningType": "mcp"}, None),
     ],
 )
 async def test_other_events_and_a_failed_read_report_nothing(
@@ -139,8 +146,10 @@ async def test_a_title_that_copilot_writes_leaves_the_sdk_turn(
 def test_the_adapter_puts_a_report_on_the_runners_frame() -> None:
     sent: list[Any] = []
     adapter: Any = object.__new__(ExecutorAdapter)
-    adapter._translate_event(SessionReport(title="Fix it"), SimpleNamespace(emit=sent.append))
-    assert sent == [SessionReportFrame(title="Fix it")]
+    adapter._translate_event(
+        SessionReport(title="Fix it", notice="Hm"), SimpleNamespace(emit=sent.append)
+    )
+    assert sent == [SessionReportFrame(title="Fix it", notice="Hm")]
     assert sent[0].type == SESSION_REPORT_FRAME
 
 
@@ -158,11 +167,16 @@ async def test_a_report_goes_to_the_routes_that_hold_it_and_a_failure_stays_here
         await post_session_report(
             client, session_id="conv_1", report={"todos": todos, "title": "Fix\nthe build"}
         )
-        await post_session_report(client, session_id="conv_1", report={"todos": [], "title": None})
+        await post_session_report(
+            client, session_id="conv_1", report={"todos": [], "notice": "Hm"}
+        )
     events = "/v1/sessions/conv_1/events"
+    item = {"source": "execution", "code": WARNING_CODE, "message": "Hm", "level": "info"}
+    note = {"item_type": "error", "item_data": item, "source_id": f"note:{WARNING_CODE}:Hm"}
     assert seen == [
         (events, {"type": "external_session_todos", "data": {"todos": todos}}),
         # Never the route of a rename by a person, which replaces a chosen title.
         ("/v1/sessions/conv_1/auto-title", {"title": "Fix the build"}),
+        (events, {"type": "external_conversation_item", "data": note}),
         (events, {"type": "external_session_todos", "data": {"todos": []}}),
     ]

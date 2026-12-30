@@ -37,6 +37,7 @@ from omnigent._fork.copilot_native_modes import (
     loosened_since,
     recorded_modes,
 )
+from omnigent._fork.copilot_native_notices import PromptNotes
 from omnigent._fork.copilot_native_open_calls import answering
 from omnigent._fork.copilot_native_questions import ASK_USER_TOOL, ask_person
 from omnigent._fork.copilot_native_review import (
@@ -311,6 +312,8 @@ class CopilotHooks:
         self._loop = loop
         self._client = client
         self._url = f"/v1/sessions/{urllib.parse.quote(session_id, safe='')}"
+        #: What the model is told beside the next prompts.
+        self.prompt_notes = PromptNotes(session_id)
         #: Whether Copilot has called a hook since its terminal started.
         self.ran = False
         # Calls Copilot need not ask about: a person approved them, or they are our own tools.
@@ -396,7 +399,11 @@ class CopilotHooks:
             # A repository's hook can make Copilot ask before it calls ours.
             if isinstance(payload.get("sessionId"), str):
                 self._leftovers.expect(self._events_file(payload), begins_turn=True)
-            return {}
+            prompt = payload.get("prompt")
+            if "agentId" in payload or not isinstance(prompt, str):
+                return {}
+            notes = self.prompt_notes.take(prompt)
+            return {"additionalContext": notes} if notes else {}
         try:
             try:
                 self._keep_plugin()

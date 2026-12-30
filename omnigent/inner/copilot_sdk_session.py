@@ -23,6 +23,7 @@ from omnigent._fork.copilot_children import ChildEvents
 from omnigent._fork.copilot_commands import compact_sdk_session, is_compact
 from omnigent._fork.copilot_live_messages import LiveMessages
 from omnigent._fork.copilot_native_calls import same_request
+from omnigent._fork.copilot_own_memory import has_omnigent_memory
 from omnigent.inner.copilot_hook_switch import (
     HOOK_NOT_RUN,
     repository_hooks_may_answer,
@@ -414,6 +415,12 @@ class CopilotSdk:
                 }
             },
             "inference": {"reasoning_effort": reasoning_effort or None},
+            # Two memories would hold separate notes; without Omnigent's, Copilot decides.
+            **(
+                {"state": {"memory": {"enabled": False}}}
+                if has_omnigent_memory(self._bridged_tool_names)
+                else {}
+            ),
         }
 
     async def discard_startup(self, session_key: str, state: _CopilotSessionState) -> bool:
