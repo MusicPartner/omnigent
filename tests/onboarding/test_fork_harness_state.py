@@ -637,6 +637,33 @@ def test_a_slow_start_does_not_ask_for_an_update(host: Host) -> None:
     assert "update" not in (_sentences("copilot-native")[0] or "").lower()
 
 
+@pytest.mark.parametrize("known", ["good", "old", "replaced"])
+@pytest.mark.parametrize("harness", ["claude-native", "codex-native", "copilot-native"])
+def test_a_slow_program_is_judged_by_what_the_same_file_said_before(
+    host: Host, harness: str, known: str
+) -> None:
+    program = str(HARNESSES[harness][1])
+    _name, minimum, below, _update = PROGRAMS[program]
+    path = host.install(program, _answer(program, below if known == "old" else minimum))
+    _state(harness)  # A list of the host reads the version.
+    host.answers[str(path)] = None
+    if known == "replaced":
+        path.write_bytes(b"another program")
+    harness_install.invalidate_harness_probe_caches()
+
+    spec = harness_install.missing_harness_cli(harness)
+    refusal = None if spec is None else spec.install_hint
+    if harness == "copilot-native":
+        try:
+            copilot_native_policy._require_http_hooks(TerminalEnvSpec(command=str(path)))
+            assert refusal is None
+        except OmnigentError as exc:
+            assert refusal is not None, exc
+
+    words = {"good": None, "old": "is too old", "replaced": "did not report its version"}[known]
+    assert refusal is None if words is None else words in (refusal or "")
+
+
 def test_a_start_reads_the_version_again_behind_an_unchanged_program(host: Host) -> None:
     """The list may keep an answer for a while; the check that guards the policies may not."""
     program = host.install("copilot", _answer("copilot", "1.0.129"))

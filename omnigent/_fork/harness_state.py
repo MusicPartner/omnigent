@@ -62,16 +62,24 @@ def _version_string(original: Any, module: Any) -> Any:
         *,
         raise_on_timeout: bool = False,
     ) -> str | None:
+        from omnigent.onboarding.fork_harness_state import last_version, remember_version
+
+        def read(limit: float, *, raise_on_timeout: bool) -> str | None:
+            file = module._binary_signature(binary)
+            version = original(spec, binary, limit, raise_on_timeout=raise_on_timeout)
+            remember_version(file, version)
+            return version
+
         launch = _LAUNCH.get()
         answers = launch.answers if launch else None
         if answers is None:
-            return original(spec, binary, timeout, raise_on_timeout=raise_on_timeout)
+            return read(timeout, raise_on_timeout=raise_on_timeout)
         if binary not in answers:
-            limit = min(timeout, LAUNCH_PROBE_TIMEOUT_S)
             try:
-                answers[binary] = original(spec, binary, limit, raise_on_timeout=True)
+                answers[binary] = read(min(timeout, LAUNCH_PROBE_TIMEOUT_S), raise_on_timeout=True)
             except subprocess.TimeoutExpired as slow:
-                answers[binary] = slow
+                # A start counts what the same file said before.
+                answers[binary] = last_version(binary) or slow
         answer = answers[binary]
         if not isinstance(answer, subprocess.TimeoutExpired):
             return answer
@@ -113,10 +121,16 @@ def _missing_cli(original: Any, _module: Any) -> Any:
             version_refusal,
         )
 
-        if (configured := configured_program_state(harness)) and configured[0] is True:
-            return None
-        if (sentence := version_refusal(harness)) is None:
-            return original(harness, timeout)
+        # A sub-agent's start, too, counts what a slow program said before.
+        token = None if _LAUNCH.get() else _LAUNCH.set(_Launch())
+        try:
+            if (configured := configured_program_state(harness)) and configured[0] is True:
+                return None
+            if (sentence := version_refusal(harness)) is None:
+                return original(harness, timeout)
+        finally:
+            if token:
+                _LAUNCH.reset(token)
         # A sub-agent's refusal quotes how to install the program; this one is there, but old.
         return HarnessInstallSpec(harness, harness, None, install_hint=sentence.removesuffix("."))
 

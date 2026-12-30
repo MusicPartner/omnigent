@@ -121,6 +121,26 @@ def _setup() -> str:
     return f"{cli_invocation(name='omni')} setup"
 
 
+# What each program file said last, by path, time of change and size. A start counts it when the
+# program is too slow to answer again.
+_last_versions: dict[tuple[str, int, int], str] = {}
+
+
+def remember_version(file: tuple[str, int, int] | None, version: str | None) -> None:
+    """Keep the *version* that the program *file* reported."""
+    if file and version:
+        # One program can be spelled with other letter case or slashes on Windows.
+        _last_versions[os.path.normcase(file[0]), file[1], file[2]] = version
+
+
+def last_version(binary: str) -> str | None:
+    """Return what *binary* reported before, if the file is still the same."""
+    file = harness_install._binary_signature(binary)
+    if file is None:
+        return None
+    return _last_versions.get((os.path.normcase(file[0]), file[1], file[2]))
+
+
 def program_state(key: str, program: str | None) -> tuple[HarnessAvailability, str | None]:
     """Return whether *program*, found for the install key *key*, can start, and why not."""
     if program is None:
@@ -140,8 +160,8 @@ def program_state(key: str, program: str | None) -> tuple[HarnessAvailability, s
         # A slow program is not an old one, so this does not ask for an update.
         return HARNESS_CLI_UNRESPONSIVE, (
             f"{PROGRAMS[key].name} did not report its version within {slow.timeout:.0f} seconds; "
-            f"{spec.min_version} or newer is needed. Run `{os.path.normpath(program)} --version` "
-            "on that machine to see what holds it up."
+            f"{spec.min_version} or newer is needed. A new start tries again; if this repeats, "
+            f"run `{os.path.normpath(program)} --version` on that machine to see what holds it up."
         )
     return HARNESS_VERSION_TOO_LOW, outdated_sentence(key, program, version)
 
