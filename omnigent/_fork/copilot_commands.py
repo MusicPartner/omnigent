@@ -10,6 +10,7 @@ from typing import Any
 from fastapi.responses import JSONResponse, Response
 
 from omnigent.harness_aliases import canonicalize_harness
+from omnigent.native._native_supersession import supersession_notice_text
 
 logger = logging.getLogger(__name__)
 
@@ -35,9 +36,20 @@ def clears_into_new_session(harness: str | None) -> bool:
 
 
 def recording_to_resume(release_body: str) -> str | None:
-    """The recording that the new session resumes, from the runner's answer to ``clear``."""
+    """The recording that the new session resumes, from the runner's answer to ``clear``.
+
+    Empty when Copilot's terminal went on to a conversation without a message.
+    """
     recording = json.loads(release_body).get("external_session_id") if release_body else None
-    return recording if isinstance(recording, str) and recording else None
+    return recording if isinstance(recording, str) else None
+
+
+def left_in_terminal_notice(new_session_id: str) -> str:
+    """The last words of a chat whose terminal went on to another conversation."""
+    return supersession_notice_text(
+        new_session_id,
+        outcome="This conversation was ended in the terminal, by `/new`, `/clear` or `/resume`.",
+    )
 
 
 async def compact_terminal(session_id: str) -> Response:

@@ -28,17 +28,6 @@ _RETRY_S = 5.0
 # A refusal can be a turn that just began; so many in a row are the server's answer.
 _REFUSALS = 3
 
-# Recordings that a session continues whose chat has nothing of them yet.
-_unposted: set[Path] = set()
-
-
-def take_unposted(events_file: Path) -> bool:
-    """Whether the mirror that starts now must post all of *events_file*, asked once."""
-    if events_file not in _unposted:
-        return False
-    _unposted.remove(events_file)
-    return True
-
 
 async def end_idle_terminal(session_id: str) -> Response | None:
     """End the session's terminal; return a refusal while a turn runs."""
@@ -66,20 +55,24 @@ async def end_idle_terminal(session_id: str) -> Response | None:
 async def release_terminal(session_id: str) -> Response:
     """End the terminal of a session that continues in a new one, unless a turn runs.
 
-    The answer names the recording that the new session resumes, when Copilot left the
-    session's own and has written a message since.
+    When Copilot left the session's own recording, the answer names the one that the new session
+    resumes, empty before its first message. Only that session may then open it.
     """
+    from omnigent._fork.copilot_import import release_recording
     from omnigent._fork.copilot_native_status import _sessions
 
     session = _sessions.get(session_id)
     recording = session.elsewhere() if session is not None else None
     if refusal := await end_idle_terminal(session_id):
         return refusal
-    events_file = recording / "events.jsonl" if recording is not None else None
-    if events_file is None or not await asyncio.to_thread(events_file.exists):
+    if recording is None:
         return Response(status_code=200)
-    _unposted.add(events_file)
-    return JSONResponse({"external_session_id": events_file.parent.name})
+    name = ""
+    if await asyncio.to_thread((recording / "events.jsonl").exists):
+        name = recording.name
+        if not await asyncio.to_thread(release_recording, name, session_id):
+            return Response(status_code=200)
+    return JSONResponse({"external_session_id": name})
 
 
 async def name_new_chat(source_id: str, session_id: str) -> Response:
@@ -130,6 +123,7 @@ async def continue_elsewhere(
     :param connection: What the mirror was started with.
     :param tell: Shows a person why the chat stays behind.
     """
+    from omnigent._fork.copilot_import import belongs_to_a_chat
     from omnigent._fork.copilot_native_hook_watch import CONTINUED_FILE
     from omnigent.cli_auth import open_server_client
 
@@ -145,9 +139,16 @@ async def continue_elsewhere(
             if seen != before:
                 refusals, refused = 0, None
             # The second look: Copilot may only be on its way from one recording to the other.
-            if seen in (None, refused) or seen != before or session.works():
+            if seen is None or seen == refused or seen != before or session.works():
                 continue
             if not session.has_terminal() or not await asyncio.to_thread(_can_leave, session):
+                continue
+            if await asyncio.to_thread(belongs_to_a_chat, seen.name):
+                refused = seen
+                await tell(
+                    "GitHub Copilot opened a conversation in its terminal that belongs to another "
+                    "chat, so this chat does not show it. Continue in that chat."
+                )
                 continue
             wait_s = _RETRY_S
             async with open_server_client(

@@ -36,7 +36,7 @@ async def _session(
         executor={"config": {"harness": form, **placed.pop("config", {})}},
         **placed,
     )
-    before = {LABEL: form, MODE: "assisted", EXECUTION: "agent", SEEN_MODE: "manual"}
+    before = {LABEL: form, MODE: "assisted", EXECUTION: "agent", SEEN_MODE: "assisted"}
     store.set_labels(session_id, before)
     return session_id, before
 
@@ -84,6 +84,20 @@ async def test_the_next_start_runs_in_the_mode_a_person_picks(
     assert _labels(store, session_id) == labels
     assert published == [(session_id, mode)]
     assert (answer.json()["labels"][MODE], answer.json()["labels"][EXECUTION]) == stored
+
+
+async def test_plan_does_not_bring_back_a_review_the_person_left_in_the_terminal(
+    client: httpx.AsyncClient, db_uri: str, live_runner: LiveRunner
+) -> None:
+    store = SqlAlchemyConversationStore(db_uri)
+    session_id, _ = await _session(client, store, "copilot-native")
+    store.set_labels(session_id, {SEEN_MODE: "manual"})
+
+    answer = await client.patch(f"/v1/sessions/{session_id}", json={"permission_mode": "plan"})
+
+    assert answer.status_code == 200, answer.text
+    planned = {LABEL: "copilot-native", MODE: "manual", EXECUTION: "plan"}
+    assert _labels(store, session_id) == planned
 
 
 @pytest.mark.parametrize("runner_answer", [204, 409, 500, None])
@@ -337,13 +351,15 @@ async def test_the_sdk_and_acp_report_that_a_plan_was_left(
         assert _labels(store, session_id) == before | {SEEN_MODE: seen}
 
 
-@pytest.mark.parametrize("wrapper", [COPILOT_NATIVE_WRAPPER_VALUE, "claude-code-native-ui"])
+# A custom agent on the terminal has no wrapper label.
+@pytest.mark.parametrize("wrapper", [COPILOT_NATIVE_WRAPPER_VALUE, None, "claude-code-native-ui"])
 async def test_a_mode_changed_in_the_terminal_is_shown_and_gives_no_right(
-    client: httpx.AsyncClient, db_uri: str, live_runner: LiveRunner, wrapper: str
+    client: httpx.AsyncClient, db_uri: str, live_runner: LiveRunner, wrapper: str | None
 ) -> None:
     store = SqlAlchemyConversationStore(db_uri)
     session_id, before = await _session(client, store, "copilot-native")
-    store.set_labels(session_id, {WRAPPER_LABEL_KEY: wrapper})
+    if wrapper:
+        store.set_labels(session_id, {WRAPPER_LABEL_KEY: wrapper})
 
     async def report(mode: str, effort: str | None) -> httpx.Response:
         data = {"permission_mode": mode, "reasoning_effort": effort}
@@ -353,7 +369,7 @@ async def test_a_mode_changed_in_the_terminal_is_shown_and_gives_no_right(
         )
 
     first = await report("allow-all", "high")
-    if wrapper != COPILOT_NATIVE_WRAPPER_VALUE:
+    if wrapper == "claude-code-native-ui":
         assert first.status_code == 400, first.text  # Claude Code has no such mode
         return
     assert first.is_success, first.text

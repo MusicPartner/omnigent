@@ -20,7 +20,7 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from omnigent._fork.copilot_import import is_import_of
+from omnigent._fork.copilot_import import claim_recording, is_import_of
 from omnigent._fork.copilot_native_attachments import with_earlier_files
 from omnigent._fork.copilot_native_launch import (
     HARNESS,
@@ -345,6 +345,7 @@ def _launch_config(original: Callable[..., Any], module: Any) -> Callable[..., A
         own_id = (
             config.external_session_id
             if imported
+            or claim_recording(session_id, config.external_session_id, config.fork_source_id)
             else bridge.copilot_session_id_for_conversation(session_id)
         )
         if config.external_session_id not in (None, own_id):

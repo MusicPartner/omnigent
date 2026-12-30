@@ -62,7 +62,7 @@ async def test_the_work_continues_in_a_new_session_with_the_same_mode(
     assert {key: continued.labels.get(key) for key in mode} == mode
 
 
-@pytest.mark.parametrize("recording", [None, "5f0c6f0e-6a51-4d1b-9f5e-0f6f4c1f7c11"])
+@pytest.mark.parametrize("recording", [None, "", "5f0c6f0e-6a51-4d1b-9f5e-0f6f4c1f7c11"])
 async def test_a_cleared_terminal_resumes_what_copilot_wrote_since(
     client: httpx.AsyncClient,
     db_uri: str,
@@ -90,8 +90,13 @@ async def test_a_cleared_terminal_resumes_what_copilot_wrote_since(
     assert answer.status_code in (200, 202), answer.text
     new_id = answer.json()["session_id"]
     assert live_runner.superseded == [(source_id, new_id, "clear")]
+    said = message_texts(store, source_id)[-1]
+    assert ("ended by `/clear`" in said, "`/new`" in said) == (
+        recording is None,
+        recording is not None,
+    )
     # The runner starts the terminal at once, so the id must be there before.
-    assert at_start == [recording]
+    assert at_start == [recording or None]
     # The runner tells `omnigent copilot`, which showed the old terminal, where to go on.
     told = {"type": "clear", "continued_from": source_id}
     assert live_runner.posts[-1] == (f"/v1/sessions/{new_id}/events", told)

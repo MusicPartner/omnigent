@@ -116,7 +116,7 @@ def _sdk_executor(token: str = TOKEN, connection: object = None) -> Any:
     return SimpleNamespace(
         _github_token=token,
         _managed_provider=connection,
-        _sdk=SimpleNamespace(hooks_missing=False),
+        _sdk=SimpleNamespace(hooks_missing=False, execution="", permission_mode=""),
     )
 
 

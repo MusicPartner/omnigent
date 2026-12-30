@@ -453,6 +453,7 @@ async def running_mode_labels(
     """The review labels of the mode a person picks in a running chat, ``None`` without Copilot."""
     import asyncio
 
+    from omnigent._fork.copilot_running_mode import SEEN_MODE
     from omnigent.errors import ErrorCode, OmnigentError
 
     agent = await asyncio.to_thread(agent_store.get, conv.agent_id) if conv.agent_id else None
@@ -481,9 +482,13 @@ async def running_mode_labels(
         labels = {LABEL: form, MODE: permission, EXECUTION: AUTOPILOT}
         return _chosen_labels(request, spec, labels, role=False)
     labels = _chosen_labels(request, spec, mode_labels(form, mode), role=True)
-    if mode == "plan" and conv.labels.get(MODE) == "assisted":
+    if (
+        mode == "plan"
+        and conv.labels.get(MODE) == "assisted"
+        and conv.labels.get(SEEN_MODE) != "manual"
+    ):
         # The approved plan goes on with the review the chat had, unless the agent's file has
-        # become stricter since.
+        # become stricter since or the person chose Manual in the terminal.
         reviewed = {**labels, MODE: "assisted"}
         with contextlib.suppress(OmnigentError):
             _keep_spec_mode(spec, reviewed)

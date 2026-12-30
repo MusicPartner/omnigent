@@ -307,10 +307,12 @@ def _keep_reported_mode(original: Callable[..., Any], _module: object) -> Callab
         from omnigent.server.routes._sessions import helpers
         from omnigent.util.reasoning_effort import COPILOT_NATIVE_EFFORTS
 
-        # The label names the SDK and ACP, which report only for a session with a stored mode.
-        if conv.labels.get(WRAPPER_LABEL_KEY) != COPILOT_NATIVE_WRAPPER_VALUE and conv.labels.get(
-            LABEL
-        ) not in (_FORMS["copilot"], _FORMS["acp"]):
+        # The label names the form, also of a custom agent, whose terminal has no wrapper label.
+        form, wrapper = conv.labels.get(LABEL), conv.labels.get(WRAPPER_LABEL_KEY)
+        if wrapper != COPILOT_NATIVE_WRAPPER_VALUE and not (
+            form in (_FORMS["copilot"], _FORMS["acp"])
+            or (form == _FORMS["copilot-native"] and wrapper is None)
+        ):
             await original(session_id, conv, body, store)
             return
         mode, effort = body.data.get("permission_mode"), body.data.get("reasoning_effort")

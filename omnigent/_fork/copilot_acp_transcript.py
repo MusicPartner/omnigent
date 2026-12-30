@@ -42,7 +42,12 @@ def _handle_session_update(
     def handle(self: Any, update: dict[str, Any]) -> list[Any]:
         events = original(self, update)
         kind = update.get("sessionUpdate")
-        if kind == module._UPDATE_TOOL_CALL and (name := card_name(update)):
+        # Another agent's calls keep the title they have upstream.
+        if (
+            kind == module._UPDATE_TOOL_CALL
+            and drives_copilot_cli(self)
+            and (name := card_name(update))
+        ):
             for event in events:
                 # Omnigent's own tools keep the name their second card is matched by.
                 if isinstance(event, module.ToolCallRequest) and event.metadata.get(

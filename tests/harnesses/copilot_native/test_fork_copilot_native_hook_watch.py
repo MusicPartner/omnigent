@@ -293,7 +293,11 @@ async def test_after_new_the_newest_recording_with_the_lock_counts(
     assert looks_at(newest=second) == first
     (second / "inuse.42.lock").touch()
     assert looks_at(newest=second) == second
-    # /resume goes back to the first one.
+    # /resume goes back to the first one, whose lock stayed. The next message shows it.
+    log = first / "events.jsonl"
+    log.touch()
+    after = (second / "inuse.42.lock").stat().st_mtime + 1
+    os.utime(log, (after, after))
     assert looks_at(newest=first) == first
     # Its new folder is watched from then on, whichever of them is written.
     file = _write(tmp_path / "other", _OFF)
