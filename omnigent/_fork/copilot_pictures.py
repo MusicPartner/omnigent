@@ -48,11 +48,17 @@ def damaged_picture(block: Mapping[str, object]) -> str | None:
 
 
 def reference_line(block: Mapping[str, object], bridge_dir: Path) -> str:
-    """The line that a terminal gets for *block*: its path, or that it is left out."""
-    from omnigent.inner.native_attachments import attachment_reference_line
+    """The line that a terminal gets for *block*: its path, or that it could not be loaded.
 
-    if (name := damaged_picture(block)) is not None:
-        return _LINE.format(name=name)
+    The mirror, the server and the page take out both, so the bubble matches the sent message.
+    """
+    from omnigent.inner.native_attachments import (
+        attachment_reference_line,
+        unresolved_attachment_marker,
+    )
+
+    if damaged_picture(block) is not None:
+        return unresolved_attachment_marker(block)
     return attachment_reference_line(block, bridge_dir)
 
 
@@ -87,27 +93,41 @@ def _without_damaged(messages: list[Any]) -> tuple[list[Any], list[str]]:
     return messages, []
 
 
-def _leave_out_damaged(original: Callable[..., Any], _module: Any) -> Callable[..., Any]:
+def _leave_out_damaged(
+    original: Callable[..., Any], _module: Any, *, replace: bool = True
+) -> Callable[..., Any]:
+    """Tell the person of the damaged pictures of a turn.
+
+    :param replace: Put the line in the place of the picture. A terminal's executor does not
+        need it, as it writes its own with :func:`reference_line`.
+    """
+
     @functools.wraps(original)
     async def run_turn(
         self: Any, messages: list[Any], *args: Any, **kwargs: Any
     ) -> AsyncIterator[Any]:
         from omnigent._fork.copilot_session_report import SessionReport
 
-        messages, names = _without_damaged(messages)
+        without, names = _without_damaged(messages)
         if names:
             yield SessionReport(notice=damaged_notice(names), notice_about=uuid.uuid4().hex)
-        async for event in original(self, messages, *args, **kwargs):
+        async for event in original(self, without if replace else messages, *args, **kwargs):
             yield event
 
     return run_turn
 
 
-for _module, _attr, _fingerprint in (
-    ("omnigent.inner.acp_executor", "AcpExecutor.run_turn", "fe78cd5a7807d006"),
+for _module, _attr, _factory, _fingerprint in (
+    (
+        "omnigent.inner.acp_executor",
+        "AcpExecutor.run_turn",
+        _leave_out_damaged,
+        "fe78cd5a7807d006",
+    ),
     (
         "omnigent.inner.copilot_native_executor",
         "CopilotNativeExecutor.run_turn",
+        functools.partial(_leave_out_damaged, replace=False),
         "0b6bcdb7971aa95c",
     ),
 ):
@@ -115,7 +135,7 @@ for _module, _attr, _fingerprint in (
         Patch(
             _module,
             _attr,
-            _leave_out_damaged,
+            _factory,
             _fingerprint,
             "send no picture that cannot be decoded, which the agent would keep sending",
             layer=3,

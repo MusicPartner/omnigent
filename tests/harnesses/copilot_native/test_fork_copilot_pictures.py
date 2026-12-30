@@ -13,8 +13,10 @@ from PIL import Image
 from PIL.PngImagePlugin import PngInfo
 
 from omnigent._fork import copilot_pictures, patches
+from omnigent.harnesses.copilot_native import forwarder
 from omnigent.inner import copilot_native_executor
 from omnigent.inner.native_attachments import attachment_cache_dir
+from omnigent.runtime import pending_inputs
 
 
 def _png(damaged: bool = False) -> str:
@@ -48,6 +50,7 @@ def _picture(name: str, uri: str) -> dict[str, Any]:
 
 
 _LEFT_OUT = '[The picture "broken.png" is damaged, so it is left out]'
+_NOT_LOADED = "[Attachment broken.png could not be loaded]"
 _TOLD = (
     'The picture "broken.png" is damaged, so it is left out.'
     " Send your message again, or attach the picture in another format."
@@ -84,12 +87,12 @@ def test_the_terminal_gets_the_line_in_place_of_the_path(tmp_path: Path) -> None
         {"type": "input_text", "text": "look"},
     ]
     left_out, path, text = copilot_native_executor._content_to_text(blocks, tmp_path).split("\n\n")
-    assert (left_out, text) == (_LEFT_OUT, "look")
+    assert (left_out, text) == (_NOT_LOADED, "look")
     assert path.startswith("[Attached: ") and path.endswith("fine.png]")
     assert [file.name for file in attachment_cache_dir(tmp_path).iterdir()] == ["fine.png"]
 
 
-async def test_the_terminals_executor_tells_the_person(
+async def test_the_terminals_message_is_matched_and_the_person_is_told(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     patches.install()
@@ -103,10 +106,18 @@ async def test_the_terminals_executor_tells_the_person(
     monkeypatch.setattr(executor, "_ensure_ready", AsyncMock())
     content = [_picture("broken.png", _png(damaged=True)), {"type": "input_text", "text": "look"}]
 
+    pending_inputs.reset_for_tests()
+    sent = pending_inputs.record("conv_1", content)
+
     events = [e async for e in executor.run_turn([{"role": "user", "content": content}], [], "")]
 
     assert events[0].notice == _TOLD
-    assert typed == [f"{_LEFT_OUT}\n\nlook"]
+    assert typed == [f"{_NOT_LOADED}\n\nlook"]
+    # What the mirror makes of Copilot's record of it.
+    record = {"type": "user.message", "id": "m1", "data": {"content": typed[0]}}
+    bubble = forwarder._event_to_item(record, "copilot").item_data["content"][0]["text"]
+    assert bubble == "look"
+    assert pending_inputs.resolve_matching_text("conv_1", bubble).matched.pending_id == sent
 
 
 async def test_an_acp_agent_gets_the_line_and_the_person_the_note() -> None:

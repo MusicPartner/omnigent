@@ -18,7 +18,7 @@ from omnigent.harnesses.cursor_native.bridge import FORK_HISTORY_OPEN_TAG
 from omnigent.inner.native_attachments import framework_notices
 
 # What the executor types in front of a person's text, without white space.
-_IN_FRONT = ("[Attach", "[Thepicture", FORK_HISTORY_OPEN_TAG)
+_IN_FRONT = ("[Attach", FORK_HISTORY_OPEN_TAG)
 _MAX_WAITING = 8
 
 _Applied = tuple[dict[str, Any], str | None]

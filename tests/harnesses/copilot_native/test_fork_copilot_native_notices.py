@@ -52,7 +52,6 @@ def _prompt(text: str, **fields: Any) -> dict[str, Any]:
         ("!important:\nship  it", f"{PLAIN_TEXT_MARK}!important: ship it", True),
         ("ship it", "[Attached: /files/a.png]\n\nship it", True),
         ("", "[Attachment a.png could not be loaded]", True),
-        ("ship it", '[The picture "a.png" is damaged, so it is left out]\n\nship it', True),
         ("ship it", wrap_fork_preamble("You: hello", "ship it"), True),
         # Typed in the terminal while the web message is on its way.
         ("ship it", "do not ship it", False),
