@@ -63,7 +63,13 @@ HINT = (
 )
 BASELINE = Path(__file__).with_name("server_call_retry_baseline.json")
 CANONICAL_MODULES = frozenset(
-    {"omnigent.util.http_retry", "omnigent.sdk_rate_limit", "omnigent.server_rejection"}
+    {
+        "omnigent.util.http_retry",
+        "omnigent.sdk_rate_limit",
+        "omnigent.server_rejection",
+        # One ``RateLimitGate`` for all posts of a runner.
+        "omnigent._fork.held_posts",
+    }
 )
 SCANNED_ROOTS = ("omnigent/", "sdks/python-client/omnigent_client/")
 # Server-side code calls runners and other servers, not the server's client API.

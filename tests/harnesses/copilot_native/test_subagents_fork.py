@@ -24,10 +24,11 @@ import pytest
 
 from omnigent import cli_auth, harness_plugins
 from omnigent._fork import copilot_native_subagents as subagents
-from omnigent._fork import copilot_running_mode
+from omnigent._fork import copilot_running_mode, held_posts
 from omnigent.harnesses.copilot_native import forwarder
 from omnigent.runner import subagent_work
 from omnigent.runner.resource_registry import SessionResourceRegistry
+from omnigent.util.http_retry import RateLimitGate
 from tests._helpers.polling import poll_until_async
 from tests.harnesses.copilot_native.test_state_fork import (
     _recording,
@@ -449,3 +450,15 @@ def test_the_harness_declares_its_sub_agents() -> None:
     assert harness_plugins.harness_capabilities()["copilot-native"].subagents
     (agent,) = [row for row in harness_plugins.native_agents() if row.harness == "copilot-native"]
     assert agent.subagent_wrapper_label == "copilot-native-ui-subagent"
+
+
+def test_a_rate_limit_loses_no_record_of_a_sub_agent(
+    session: _Session, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(held_posts, "_gate", RateLimitGate(base_s=0.001))
+    answers = {"conv_1": [429, 429], _ONE: [0, 429], _TWO: [429]}
+    session.refuse = lambda session_id: (answers[session_id] or [0]).pop(0)
+    with caplog.at_level(logging.WARNING, subagents.__name__):
+        posted = session.launch(_RECORDS)
+    assert {agent_id: posted[agent_id] for agent_id in _POSTS} == _POSTS
+    assert [record for record in caplog.records if record.name == subagents.__name__] == []

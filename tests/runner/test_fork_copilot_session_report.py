@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from types import SimpleNamespace
 from typing import Any
@@ -151,6 +152,34 @@ def test_the_adapter_puts_a_report_on_the_runners_frame() -> None:
     )
     assert sent == [SessionReportFrame(title="Fix it", notice="Hm")]
     assert sent[0].type == SESSION_REPORT_FRAME
+
+
+async def test_the_page_forgets_servers_whose_start_never_ended(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("omnigent._fork.copilot_session_report._STARTUP_ENDS_S", 0.05)
+    seen: list[Any] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(request.content))
+        return httpx.Response(202)
+
+    failed = {"broken": {"status": "failed", "error": "no such program"}}
+    servers = {**failed, "docs": {"status": "starting", "error": None}}
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(respond), base_url="http://server.invalid"
+    ) as client:
+        # The second report comes before the first one's end, and replaces it.
+        for _ in range(2):
+            await post_session_report(client, session_id="c", report={"mcp_startup": servers})
+        async with asyncio.timeout(5):
+            while len(seen) < 3:
+                await asyncio.sleep(0.01)
+        await asyncio.sleep(0.1)
+    assert seen == [
+        {"type": "external_mcp_startup", "data": {"servers": shown}}
+        for shown in (servers, servers, failed)
+    ]
 
 
 async def test_a_report_goes_to_the_routes_that_hold_it_and_a_failure_stays_here() -> None:

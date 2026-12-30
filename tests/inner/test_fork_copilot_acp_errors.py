@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from omnigent._fork.copilot_acp_live_mcp import MCP_EVENTS
 from omnigent.inner.acp_executor import AcpAgentConfig, AcpExecutor
 from omnigent.inner.executor import ExecutorError, ExecutorEvent, TextChunk, TurnComplete
 
@@ -96,11 +97,11 @@ async def test_only_an_error_event_of_copilots_main_agent_fails_the_turn(
 @pytest.mark.parametrize(
     ("command", "meta"),
     [
-        ("copilot --acp", {"github.com/copilot": {"events": ["session.error"]}}),
+        ("copilot --acp", {"github.com/copilot": {"events": ["session.error", *MCP_EVENTS]}}),
         ("example --acp", None),
     ],
 )
-async def test_only_copilot_is_asked_for_error_events(
+async def test_only_copilot_is_asked_for_its_own_events(
     monkeypatch: pytest.MonkeyPatch, command: str, meta: object
 ) -> None:
     agent = _Agent(monkeypatch, command)

@@ -59,8 +59,8 @@ from pathlib import Path
 
 import httpx
 
+from omnigent._fork.held_posts import post_held
 from omnigent.inner.native_attachments import ATTACHMENT_MARKER_STRIP_PATTERN
-from omnigent.util.http_retry import wait_out_rate_limits
 
 _logger = logging.getLogger(__name__)
 
@@ -493,7 +493,7 @@ async def _post_conversation_item(
     client: httpx.AsyncClient, *, session_id: str, item: _MirrorItem
 ) -> None:
     """POST one mirrored item as an ``external_conversation_item`` event."""
-    resp = await wait_out_rate_limits(
+    resp = await post_held(
         lambda: client.post(
             f"/v1/sessions/{session_id}/events",
             json={
@@ -505,7 +505,6 @@ async def _post_conversation_item(
                 },
             },
         ),
-        budget_s=_POST_TIMEOUT_S,
     )
     resp.raise_for_status()
 
@@ -520,12 +519,11 @@ async def _post_external_session_status(
     }
     if terminal.output is not None:
         data["output"] = terminal.output
-    resp = await wait_out_rate_limits(
+    resp = await post_held(
         lambda: client.post(
             f"/v1/sessions/{session_id}/events",
             json={"type": "external_session_status", "data": data},
         ),
-        budget_s=_POST_TIMEOUT_S,
     )
     resp.raise_for_status()
 
@@ -534,12 +532,11 @@ async def _post_external_compaction_status(
     client: httpx.AsyncClient, *, session_id: str, status: str
 ) -> None:
     """POST one ``external_compaction_status`` event; the server republishes the SSE."""
-    resp = await wait_out_rate_limits(
+    resp = await post_held(
         lambda: client.post(
             f"/v1/sessions/{session_id}/events",
             json={"type": "external_compaction_status", "data": {"status": status}},
         ),
-        budget_s=_POST_TIMEOUT_S,
     )
     resp.raise_for_status()
 
@@ -559,12 +556,11 @@ async def _post_external_session_usage(
         data["context_window"] = usage.context_window
     if usage.model:
         data["model"] = usage.model
-    resp = await wait_out_rate_limits(
+    resp = await post_held(
         lambda: client.post(
             f"/v1/sessions/{session_id}/events",
             json={"type": "external_session_usage", "data": data},
         ),
-        budget_s=_POST_TIMEOUT_S,
     )
     resp.raise_for_status()
 

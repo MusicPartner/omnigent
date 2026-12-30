@@ -1097,6 +1097,43 @@ def test_which_reads_leave_the_folder(
     assert hooks._leaves_folder(tool, arguments, tmp_path / "work", tmp_path)
 
 
+@pytest.mark.parametrize(
+    ("tool", "arguments", "leaves"),
+    [
+        ("glob", {"pattern": "**/*.py"}, True),
+        ("glob", {"pattern": "src/ou*/*"}, True),
+        ("glob", {"pattern": "o*/*", "path": "src"}, True),
+        ("glob", {"pattern": "out/a.txt", "path": "src"}, True),
+        ("grep", {"pattern": "x", "path": "src", "glob": "o?t/*"}, True),
+        ("rg", {"pattern": "x", "paths": ["docs", "src"], "glob": "[o]ut/*"}, True),
+        ("view", {"path": "src/out/a.txt"}, True),
+        # Its only link stays in the folder.
+        ("glob", {"pattern": "docs/**/*.md"}, False),
+        ("glob", {"pattern": "*.md", "path": "docs"}, False),
+        ("glob", {"pattern": "missing/*.md"}, False),
+        ("grep", {"pattern": "src/o*"}, False),
+    ],
+)
+def test_a_wildcard_over_a_link_leaves_the_folder(
+    tmp_path: Path, tool: str, arguments: dict[str, Any], leaves: bool
+) -> None:
+    folder = tmp_path / "work"
+    for name in ("work/src", "work/docs/deep", "elsewhere"):
+        (tmp_path / name).mkdir(parents=True)
+    _link(folder / "src" / "out", tmp_path / "elsewhere")
+    _link(folder / "docs" / "deep" / "own", folder / "docs")
+    assert hooks._leaves_folder(tool, arguments, folder, folder) is leaves
+
+
+def test_a_folder_too_large_to_look_through_counts_as_one_with_a_link_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "a.py").touch()
+    assert not hooks._leaves_folder("glob", {"pattern": "*.py"}, tmp_path, tmp_path)
+    monkeypatch.setattr(hooks, "_LINKS_LOOK_S", -1.0)
+    assert hooks._leaves_folder("glob", {"pattern": "*.py"}, tmp_path, tmp_path)
+
+
 def test_a_network_path_is_not_looked_up_before_the_question(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

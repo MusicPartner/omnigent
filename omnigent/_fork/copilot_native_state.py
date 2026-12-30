@@ -453,6 +453,7 @@ def wrap_forward_copilot_events_to_session(
         from omnigent._fork.copilot_native_clear import continue_elsewhere
         from omnigent._fork.copilot_native_hook_watch import keep_policies
         from omnigent._fork.copilot_native_status import followed
+        from omnigent._fork.copilot_native_todos import report_todos
         from omnigent._fork.copilot_running_mode import report_terminal
 
         if not (bridge_dir / module._STATE_FILE).exists():
@@ -461,6 +462,7 @@ def wrap_forward_copilot_events_to_session(
         tell = functools.partial(_tell_the_end, module, rest, events_file)
         watch = asyncio.create_task(keep_policies(bridge_dir, events_file.parent, tell))
         report = asyncio.create_task(report_terminal(module, rest, bridge_dir, events_file))
+        todos = asyncio.create_task(report_todos(module, rest, events_file))
         try:
             async with followed(module, rest, bridge_dir, events_file) as session:
                 move = asyncio.create_task(continue_elsewhere(module, rest, session, tell))
@@ -471,6 +473,7 @@ def wrap_forward_copilot_events_to_session(
         finally:
             watch.cancel()
             report.cancel()
+            todos.cancel()
 
     return forward
 

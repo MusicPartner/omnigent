@@ -31,7 +31,7 @@ def reads_the_chat(harness: str | None) -> bool:
 
 
 def clears_into_new_session(harness: str | None) -> bool:
-    """Whether ``/clear`` continues a session on *harness* in a new one that the server makes."""
+    """Whether ``/clear`` and ``/rewind`` continue a session on *harness* in a new one."""
     return reads_the_chat(harness) or canonicalize_harness(harness) == "copilot-native"
 
 

@@ -12,11 +12,12 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from omnigent._fork import copilot_import
+from omnigent._fork import copilot_import, held_posts
 from omnigent._fork import copilot_native_clear as clear
 from omnigent._fork import copilot_native_hook_watch as hook_watch
 from omnigent._fork import copilot_native_status as status
 from omnigent.harnesses.copilot_native import bridge, forwarder
+from omnigent.util.http_retry import RateLimitGate
 from tests._helpers.polling import poll_until_async
 
 _RESTS = f"╻{'▄' * 40}\n┃\n╹{'▀' * 40}\n Interactive · / commands   gpt-4.1\n"
@@ -127,6 +128,17 @@ async def test_a_refusal_that_passes_is_not_told(follower: _Follower) -> None:
     follower.writes_in(follower.new)
     await asyncio.wait_for(follower.follow(), 5)
     assert (len(follower.sent), follower.told) == (4, [])
+
+
+async def test_a_server_that_takes_no_more_requests_has_not_refused(
+    follower: _Follower, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(held_posts, "_gate", RateLimitGate(base_s=0.001, max_s=0.001))
+    limited = [httpx.Response(429)] * (clear._REFUSALS + 1)
+    follower.answers = [*limited, _DONE]
+    follower.writes_in(follower.new)
+    await asyncio.wait_for(follower.follow(), 5)
+    assert (len(follower.sent), follower.told) == (len(limited) + 1, [])
 
 
 async def test_a_person_reads_why_a_chat_stays_behind_and_the_next_clear_is_tried(

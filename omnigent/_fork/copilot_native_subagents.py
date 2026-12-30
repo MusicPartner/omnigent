@@ -15,7 +15,7 @@ from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from omnigent._fork.copilot_native_launch import HARNESS, replace_capabilities
 from omnigent._fork.copilot_native_state import _add_usage, _follow, _lines, _read_bytes, _Turn
@@ -278,12 +278,13 @@ class _Subagents:
         """The child's session id; the server returns the same one for the same sub-agent."""
         import asyncio
 
+        from omnigent._fork.held_posts import HeldClient
         from omnigent.runner.acp_subagent_sessions import _mint_acp_subagent_child
 
         assert self.client is not None
         minted: asyncio.Future[str] = asyncio.get_running_loop().create_future()
         await _mint_acp_subagent_child(
-            self.client,
+            cast("httpx.AsyncClient", HeldClient(self.client)),
             parent_id=self._session_id,
             child_key=child.agent_id,
             title=child.title,

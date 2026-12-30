@@ -92,6 +92,8 @@ _TOPIC_OWNERS = {
     "copilot_harness_lists": "copilot",
     "copilot_command": "copilot",
     "copilot_live_mcp": "copilot",
+    "copilot_acp_live_mcp": "copilot",
+    "copilot_native_mcp": "copilot",
     "copilot_import": "copilot",
     "copilot_account": "copilot",
     "process_logging_quiet_http": "upstream_fixes",
@@ -525,6 +527,8 @@ FEATURES: tuple[ForkFeature, ...] = (
             "omnigent/_fork/feature_definitions.py",
             "omnigent/_fork/features.py",
             "omnigent/_fork/features_command.py",
+            # Posts of a runner that wait out the server's limit; it imports no feature.
+            "omnigent/_fork/held_posts.py",
             "omnigent/_fork/launch_stages.py",
             "omnigent/_fork/patches.py",
             "omnigent/_fork/server_app.py",

@@ -148,7 +148,8 @@ _REASONS: tuple[tuple[str, str, str], ...] = (
         "a fork gets the history as text: Copilot's recording is not rebuilt",
     ),
     (TERMINAL, "web forkHarness.ts:NATIVE_REBUILD_HARNESSES", "in PREAMBLE_FORK_HARNESSES"),
-    (SDK, "server.routes.sessions.routes_core:_REWIND_HARNESSES", "reads_the_chat answers"),
+    (SDK, "server.routes.sessions.routes_core:_REWIND_HARNESSES", "clears_into_new_session"),
+    (TERMINAL, "server.routes.sessions.routes_core:_REWIND_HARNESSES", "clears_into_new_session"),
     (SDK, "web ChatPage.tsx:LOOP_HARNESSES", "takesLoopTimers answers"),
     (TERMINAL, "web ChatPage.tsx:LOOP_HARNESSES", "takesLoopTimers answers"),
     (TERMINAL, "web nativeHarnessModes.ts:PERMISSION_MODE_CONCEPTS", "forCopilot answers"),
@@ -158,11 +159,6 @@ _REASONS: tuple[tuple[str, str, str], ...] = (
         "its mode is read from Copilot's own labels",
     ),
     # Open.
-    (
-        TERMINAL,
-        "server.routes.sessions.routes_core:_REWIND_HARNESSES",
-        "open: no /rewind in the terminal, Copilot's recording is not cut at a prompt",
-    ),
     (SDK, "runner.background_titles.service:_BACKGROUND_TITLE_MODELS", _NO_TITLE),
     (TERMINAL, "runner.background_titles.service:_BACKGROUND_TITLE_MODELS", _NO_TITLE),
     (SDK, "runner.app:_TERMINAL_DISPLAY_NAMES", "open: as Codex, a start error says `copilot`"),

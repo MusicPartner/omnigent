@@ -5,8 +5,8 @@ The session itself lives in :mod:`omnigent.inner.copilot_sdk_session`.
 
 from __future__ import annotations
 
+import dataclasses
 import functools
-import logging
 from collections.abc import Callable
 from typing import Any
 
@@ -19,7 +19,8 @@ from omnigent.runtime.launch_contributions import (
     register_launch_contributor,
 )
 
-logger = logging.getLogger("omnigent.inner.copilot_executor")
+# How long the end of a turn waits for a sub-agent's model, effort and cost.
+_CHILD_REPORT_S = 60.0
 
 
 def _permission_mode_contribution(request: LaunchRequest) -> LaunchContribution | None:
@@ -83,7 +84,7 @@ def _translate_child(original: Callable, module: Any) -> Callable:
         from omnigent._fork.copilot_session_report import SessionReport, SessionReportFrame
 
         if isinstance(event, SessionReport):
-            ctx.emit(SessionReportFrame(todos=event.todos, title=event.title, notice=event.notice))
+            ctx.emit(SessionReportFrame(**dataclasses.asdict(event)))
             return None
         return original(self, event, ctx)
 
@@ -99,9 +100,7 @@ async def complete_child(client, *, completion, **kwargs) -> None:
     future = kwargs["child_id_future"]
     if not future.done() or future.cancelled() or future.exception() is not None:
         return
-    import httpx
-
-    from omnigent.util.http_retry import wait_out_rate_limits
+    from omnigent._fork.held_posts import post_latest
 
     reports = {}
     model = completion.get("model")
@@ -119,13 +118,12 @@ async def complete_child(client, *, completion, **kwargs) -> None:
             reports["external_session_usage"] = {**counters, "model": model}
     for kind, data in reports.items():
         body = {"type": kind, "data": data}
-        try:
-            response = await wait_out_rate_limits(
-                lambda body=body: client.post(f"/v1/sessions/{future.result()}/events", json=body)
-            )
-            response.raise_for_status()
-        except httpx.HTTPError:
-            logger.warning("Failed to post %s for child %s", kind, future.result(), exc_info=True)
+        await post_latest(
+            future.result(),
+            kind,
+            lambda body=body: client.post(f"/v1/sessions/{future.result()}/events", json=body),
+            budget_s=_CHILD_REPORT_S,
+        )
 
 
 register(

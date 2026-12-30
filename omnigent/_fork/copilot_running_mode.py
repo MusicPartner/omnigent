@@ -287,6 +287,7 @@ async def report_terminal(
 
     from omnigent._fork.copilot_native_approvals import hooks_of
     from omnigent._fork.copilot_native_hook_watch import _watches
+    from omnigent._fork.held_posts import HeldClient
     from omnigent.cli_auth import open_server_client
 
     watch = _watches.get(bridge_dir)
@@ -316,7 +317,7 @@ async def report_terminal(
                     auth=connection.get("auth"),
                     timeout=module._POST_TIMEOUT_S,
                 ) as client:
-                    answer = await client.post(
+                    answer = await HeldClient(client).post(
                         f"/v1/sessions/{connection['session_id']}/events",
                         json={"type": "external_permission_mode_change", "data": now},
                     )

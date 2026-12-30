@@ -11,7 +11,6 @@ import pytest
 from omnigent._fork.copilot_native_approvals import hooks_of
 from omnigent._fork.copilot_native_notices import PromptNotes
 from omnigent._fork.copilot_native_state import PLAIN_TEXT_MARK
-from omnigent.harnesses.copilot_native import forwarder
 from omnigent.harnesses.cursor_native.bridge import wrap_fork_preamble
 from omnigent.inner.native_attachments import framework_notices, framework_text_notice_block
 from omnigent.runner import session_instructions
@@ -148,27 +147,3 @@ def test_a_changed_project_text_comes_with_the_next_prompt_once(
         answer = _hook(plugin, "userPromptSubmitted", _prompt("three"))
         assert answer["additionalContext"].endswith(f"{shown}{'' if text else '.'}")
         assert _hook(plugin, "userPromptSubmitted", _prompt("four")) == {}
-
-
-@pytest.mark.parametrize(
-    ("record", "shown"),
-    [
-        ({"data": {"message": "No connectors."}}, "GitHub Copilot warns: No connectors."),
-        ({"data": {"message": "No connectors."}, "agentId": "helper"}, None),
-        ({"data": {"message": " "}}, None),
-        ({}, None),
-    ],
-)
-def test_a_warning_in_the_recording_is_a_notice_in_the_chat(
-    record: dict[str, Any], shown: str | None
-) -> None:
-    event = {"type": "session.warning", "id": "w1", **record}
-    item = forwarder._event_to_item(event, "copilot")
-    if shown is None:
-        assert item is None
-        return
-    assert item is not None and item.item_type == "error"
-    assert item.item_data["level"] == "info"
-    assert item.item_data["message"] == shown
-    # The answer that is being written stays the turn's answer.
-    assert forwarder._assistant_text_after_action("the answer", item) == "the answer"

@@ -74,7 +74,7 @@ register(
         "omnigent.harnesses.copilot_native.forwarder",
         "_post_external_session_status",
         _refused_token_in_a_terminal,
-        "5259ef1ad2cbd98f",
+        "5b42bd3aa857d2eb",
         "tell how to replace a stored GitHub token that GitHub refuses in the terminal",
     )
 )

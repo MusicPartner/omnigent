@@ -6,7 +6,6 @@ reach the server, so the harness process hands the mode over on a frame that the
 
 from __future__ import annotations
 
-import logging
 from collections.abc import AsyncGenerator, Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
@@ -18,7 +17,6 @@ from omnigent.server.schemas import _SSEEventBase
 if TYPE_CHECKING:
     import httpx
 
-_logger = logging.getLogger(__name__)
 
 MODE_FRAME = "harness.permission_mode"
 _POST_TIMEOUT_S = 10.0
@@ -74,18 +72,14 @@ async def with_mode_reports(
 
 async def post_mode(client: httpx.AsyncClient, session_id: str, mode: object) -> None:
     """Tell the server the mode. Best effort: a failure is logged, never raised into the turn."""
-    import httpx
-
-    from omnigent.util.http_retry import wait_out_rate_limits
+    from omnigent._fork.held_posts import post_latest
 
     body = {"type": "external_permission_mode_change", "data": {"permission_mode": mode}}
-    try:
-        response = await wait_out_rate_limits(
-            lambda: client.post(
-                f"/v1/sessions/{session_id}/events", json=body, timeout=_POST_TIMEOUT_S
-            ),
-            budget_s=_POST_TIMEOUT_S,
-        )
-        response.raise_for_status()
-    except httpx.HTTPError as exc:
-        _logger.warning("the mode of session %s was not stored: %s", session_id, exc)
+    await post_latest(
+        session_id,
+        "mode",
+        lambda: client.post(
+            f"/v1/sessions/{session_id}/events", json=body, timeout=_POST_TIMEOUT_S
+        ),
+        budget_s=_POST_TIMEOUT_S,
+    )

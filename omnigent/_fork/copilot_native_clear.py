@@ -129,6 +129,7 @@ async def continue_elsewhere(
     """
     from omnigent._fork.copilot_import import belongs_to_a_chat
     from omnigent._fork.copilot_native_hook_watch import CONTINUED_FILE
+    from omnigent._fork.held_posts import held_s, is_limited
     from omnigent.cli_auth import open_server_client
 
     seen: Path | None = None
@@ -136,7 +137,7 @@ async def continue_elsewhere(
     refusals = 0
     wait_s = _LOOK_S
     while True:
-        await asyncio.sleep(wait_s)
+        await asyncio.sleep(max(wait_s, held_s()))
         wait_s = _LOOK_S
         try:
             before, seen = seen, session.elsewhere()
@@ -170,6 +171,8 @@ async def continue_elsewhere(
                 return
             if session.log is not None:  # nobody need wait for the new chat
                 (session.log[1] / CONTINUED_FILE).unlink(missing_ok=True)
+            if is_limited(answer):
+                continue
             refusals += answer.is_client_error
             if refusals >= _REFUSALS:
                 refused = seen
