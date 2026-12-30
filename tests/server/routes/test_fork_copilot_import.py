@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 from contextlib import nullcontext
@@ -259,6 +260,45 @@ async def test_a_terminal_opens_only_the_conversation_that_was_imported_into_it(
     with says:
         config = await _launch(session_id, session)
         assert config.external_session_id == names
+
+
+_LEFT, _NEXT = "c" * 32, "d" * 32
+
+
+def _continues(source: str, names: str = _CHAT) -> dict[str, Any]:
+    return {"labels": {"omnigent.fork.source_id": source}, "external_session_id": names}
+
+
+async def test_only_the_first_chat_that_goes_on_opens_what_a_terminal_left() -> None:
+    _record(_CHAT, _RECORDS)
+    not_its_own = functools.partial(pytest.raises, OmnigentError, match="not its own")
+    with not_its_own():  # no terminal went on to it
+        await _launch(_NEXT, _continues(_LEFT))
+    assert copilot_import.release_recording(_CHAT, _LEFT)
+    with not_its_own():  # it continues another chat, or none
+        await _launch("e" * 32, _continues("b" * 32))
+    with not_its_own():
+        await _launch("e" * 32, {"labels": {}, "external_session_id": _CHAT})
+    with not_its_own():
+        await _launch(_NEXT, _continues(_LEFT, _OTHER))
+
+    # Also after the runner or the host starts again: nothing of it is only in memory.
+    for _ in range(2):
+        assert (await _launch(_NEXT, _continues(_LEFT))).external_session_id == _CHAT
+    # Two chats made from the same one, and one made from the chat that has it.
+    for source in (_LEFT, _NEXT):
+        with not_its_own():
+            await _launch("e" * 32, _continues(source))
+    assert not copilot_import.release_recording(_CHAT, _NEXT)
+    assert copilot_import.recorded_id(_NEXT) == _CHAT
+    assert local.list_recent_local_session_ids("copilot", limit=5) == ()  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("name", ["../" + _CHAT, _CHAT.upper(), "not-an-id", ""])
+def test_only_an_id_of_copilot_can_be_released_or_claimed(name: str, tmp_path: Path) -> None:
+    assert not copilot_import.release_recording(name, _LEFT)
+    assert not copilot_import.claim_recording(_NEXT, name, _LEFT)
+    assert not (tmp_path / "data").exists()
 
 
 @pytest.mark.parametrize("on_its_computer", [True, False])

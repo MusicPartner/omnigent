@@ -10,11 +10,10 @@ from typing import Any
 
 import pytest
 
+from omnigent._fork import copilot_import, copilot_native_status
 from omnigent._fork import copilot_native_hook_watch as hook_watch
-from omnigent._fork import copilot_native_status
 from omnigent._fork.copilot_commands import recording_to_resume
 from omnigent._fork.copilot_mode_report import MODE_FRAME
-from omnigent._fork.copilot_native_clear import take_unposted
 from omnigent._fork.unattended import EXECUTION, LABEL, MODE
 from omnigent.harnesses.copilot_native import bridge
 from omnigent.runner import app as runner_app
@@ -132,18 +131,25 @@ async def test_clear_releases_a_client_that_reads_the_chat_again(
 
 
 @pytest.mark.parametrize(
-    ("elsewhere", "written", "busy"),
+    ("elsewhere", "written", "busy", "taken"),
     [
         # /clear from the web: Copilot still writes the session's own recording.
-        (False, False, False),
+        (False, False, False, False),
         # /clear in the terminal, before and after the first message behind it.
-        (True, False, False),
-        (True, True, False),
-        (False, False, True),
+        (True, False, False, False),
+        (True, True, False, False),
+        # /resume in the terminal, to what another chat goes on with.
+        (True, True, False, True),
+        (False, False, True, False),
     ],
 )
 async def test_clear_ends_the_terminal_and_names_what_copilot_wrote_since(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, elsewhere: bool, written: bool, busy: bool
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    elsewhere: bool,
+    written: bool,
+    busy: bool,
+    taken: bool,
 ) -> None:
     running = [True]
 
@@ -151,8 +157,9 @@ async def test_clear_ends_the_terminal_and_names_what_copilot_wrote_since(
         running.clear()
 
     monkeypatch.setattr(bridge, "_BRIDGE_ROOT", tmp_path / "bridge")
+    monkeypatch.setenv("OMNIGENT_DATA_DIR", str(tmp_path / "data"))
     app, _ = await _build_app_for_spec(_harness_spec("copilot-native"))
-    own, new = tmp_path / "own", tmp_path / "new"
+    own, new = tmp_path / "own", tmp_path / str(uuid.uuid4())
     for folder in (own, new):
         folder.mkdir()
     if written:
@@ -161,6 +168,9 @@ async def test_clear_ends_the_terminal_and_names_what_copilot_wrote_since(
         session_id = await _create(client)
         bridge_dir = bridge.bridge_dir_for_session_id(session_id)
         bridge_dir.mkdir(parents=True, exist_ok=True)
+        if taken:
+            assert copilot_import.release_recording(new.name, "conv_before")
+            assert copilot_import.claim_recording("conv_other", new.name, "conv_before")
         session = copilot_native_status._Session(log=(own / "events.jsonl", bridge_dir))
         if busy:
             session.begin()
@@ -186,9 +196,10 @@ async def test_clear_ends_the_terminal_and_names_what_copilot_wrote_since(
 
     assert answer.status_code == (409 if busy else 200), answer.text
     assert bool(running) is busy
-    assert recording_to_resume(answer.text) == ("new" if written else None)
-    # The new session's mirror posts the whole recording, once.
-    assert [take_unposted(new / "events.jsonl") for _ in range(2)] == [written, False]
+    released = written and not taken
+    before_a_message = "" if elsewhere and not written else None
+    assert recording_to_resume(answer.text) == (new.name if released else before_a_message)
+    assert copilot_import.claim_recording("conv_new", new.name, session_id) is released
 
 
 async def test_the_runner_posts_the_mode_that_copilot_reports_in_a_turn() -> None:
