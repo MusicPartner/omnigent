@@ -31,8 +31,6 @@ COPILOT_STARTUP_HARNESSES = frozenset(
 )
 
 _DEFAULT_ACP_ARGV = (COPILOT_CLI.program, *COPILOT_CLI.args)
-# The SDK package's name; reported as the command while the SDK is not installed.
-_SDK_DISTRIBUTION = "microsoft-copilot-sdk"
 _SDK_RUNTIME_ENV = "COPILOT_CLI_PATH"
 _SDK_RUNTIME_NAME = "copilot-runtime"
 
@@ -86,9 +84,11 @@ def _sdk_startup(env: Mapping[str, str], path: str) -> HarnessStartup:
     the default has no resolved executable before that.
     """
     from omnigent.onboarding.copilot_auth import copilot_sdk_installed
+    from omnigent.onboarding.copilot_sdk_distribution import COPILOT_SDK_DISTRIBUTION
 
     if not copilot_sdk_installed():
-        return _inherited_startup(_SDK_DISTRIBUTION, None, "default")
+        # The package's name stands for the command that is not there.
+        return _inherited_startup(COPILOT_SDK_DISTRIBUTION, None, "default")
     override = env.get(_SDK_RUNTIME_ENV, "").strip()
     if override:
         return _inherited_startup(override, resolve_executable(override, path), "env")

@@ -1,7 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   CENTRAL_SETTINGS_PATH,
-  centralSettingErrorMessage,
   centralSettingHostsPath,
   withSavedCentralSetting,
   type CentralSetting,
@@ -9,6 +8,7 @@ import {
   type CentralSettingHostQuery,
   type CentralSettingUpdate,
 } from "@/lib/forkCentralSettings";
+import { apiErrorFromResponse } from "@/lib/apiError";
 import { authenticatedFetch } from "@/lib/identity";
 import { useServerInfo } from "@/lib/CapabilitiesContext";
 import { isFeatureEnabled } from "@/lib/capabilities";
@@ -76,10 +76,7 @@ export function useSaveCentralSetting() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(update),
       });
-      if (!res.ok) {
-        const body: unknown = await res.json().catch(() => null);
-        throw new Error(centralSettingErrorMessage(res.status, body));
-      }
+      if (!res.ok) throw await apiErrorFromResponse(res);
       return (await res.json()) as CentralSetting;
     },
     onSuccess: (saved) => {

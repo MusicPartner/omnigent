@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import sys
 import types
+from importlib.machinery import ModuleSpec
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -13,7 +14,7 @@ import pytest
 import omnigent.onboarding.copilot_auth as copilot_auth
 from omnigent.host.connect import HostModelOptionsFrame
 from omnigent.inner import copilot_models
-from omnigent.onboarding import copilot_cli_login
+from omnigent.onboarding import copilot_cli_login, copilot_sdk_distribution
 from tests.host.test_connect import _cleanup_host, _make_host_process
 
 
@@ -41,6 +42,13 @@ class _FakeClient:
         self.stopped = True
 
 
+def _installed(monkeypatch: pytest.MonkeyPatch, **versions: str) -> None:
+    """Let only the SDK packages *versions* be installed, by name with ``_`` for ``-``."""
+    monkeypatch.setattr(
+        copilot_sdk_distribution, "dist_version", lambda name: versions.get(name.replace("-", "_"))
+    )
+
+
 @pytest.fixture(autouse=True)
 def _fake_sdk(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     _FakeClient.instances = []
@@ -51,11 +59,13 @@ def _fake_sdk(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     _FakeClient.hang = False
     _FakeClient.fail = False
     module = types.ModuleType("copilot")
+    module.__spec__ = ModuleSpec("copilot", None)
     module.CopilotClient = _FakeClient  # type: ignore[attr-defined]
     module.RuntimeConnection = SimpleNamespace(  # type: ignore[attr-defined]
         for_spawned_stdio=lambda **options: options
     )
     monkeypatch.setitem(sys.modules, "copilot", module)
+    _installed(monkeypatch, microsoft_copilot_sdk="2.0.0")
     monkeypatch.setattr(copilot_models, "_recent_failures", {})
     monkeypatch.setenv("OMNIGENT_DATA_DIR", str(tmp_path / "data"))
     for var in ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "COPILOT_GH_HOST"):
@@ -103,8 +113,7 @@ async def test_failure_and_timeout_return_none(monkeypatch: pytest.MonkeyPatch) 
 async def test_missing_sdk_returns_none_without_a_warning(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    monkeypatch.delitem(sys.modules, "copilot")
-    monkeypatch.setattr(copilot_models.importlib.util, "find_spec", lambda _name: None)
+    _installed(monkeypatch)
 
     assert await _listed_rows() is None
     assert "unavailable" not in caplog.text
@@ -241,8 +250,9 @@ async def test_handler_serves_the_same_rows_for_copilot_native() -> None:
     _cleanup_host(host)
 
 
+@pytest.mark.parametrize("left", [{}, {"github_copilot_sdk": "1.0.0"}], ids=["none", "sdk-1"])
 async def test_without_the_sdk_the_cli_lists_the_models_of_copilot_native_only(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, left: dict[str, str]
 ) -> None:
     from omnigent.harnesses.copilot_native import main as copilot_native
     from omnigent.inner import acp_models
@@ -260,8 +270,7 @@ async def test_without_the_sdk_the_cli_lists_the_models_of_copilot_native_only(
         users.append(user)
         return [{"id": "gpt-5-mini", "model": "gpt-5-mini", "displayName": "GPT-5 mini"}]
 
-    monkeypatch.delitem(sys.modules, "copilot")
-    monkeypatch.setattr(copilot_models.importlib.util, "find_spec", lambda _name: None)
+    _installed(monkeypatch, **left)
     monkeypatch.setattr(acp_models, "acp_model_rows", cli_rows)
     monkeypatch.setattr(copilot_native, "resolve_copilot_executable", lambda: name)
     host = _make_host_process()
@@ -319,8 +328,7 @@ async def test_without_the_sdk_copilot_native_says_why_it_has_no_models(
     async def no_rows(_harness: str, config: object, **_options: object) -> None:
         probed.append(config)
 
-    monkeypatch.delitem(sys.modules, "copilot")
-    monkeypatch.setattr(copilot_models.importlib.util, "find_spec", lambda _name: None)
+    _installed(monkeypatch)
     monkeypatch.setattr(acp_models, "acp_model_rows", no_rows)
     monkeypatch.setattr(copilot_native, "resolve_copilot_executable", resolve)
     host = _make_host_process()

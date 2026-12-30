@@ -4,7 +4,6 @@ import { boolSetting } from "@/test/forkSettingFixtures";
 import {
   centralSettingDirty,
   centralSettingDraft,
-  centralSettingErrorMessage,
   centralSettingForcesOn,
   centralSettingHostFilterCount,
   centralSettingHostLabel,
@@ -315,32 +314,6 @@ describe("withSavedCentralSetting", () => {
     const second = listSetting({ name: "second" });
     const saved = boolSetting({ name: "first", mode: "enforced", value: true });
     expect(withSavedCentralSetting([first, second], saved)).toEqual([saved, second]);
-  });
-});
-
-describe("centralSettingErrorMessage", () => {
-  it("prefers the server's error message", () => {
-    expect(
-      centralSettingErrorMessage(409, { error: { message: "Pinned by the deployment." } }),
-    ).toBe("Pinned by the deployment.");
-  });
-
-  it("accepts a plain detail string", () => {
-    expect(centralSettingErrorMessage(422, { detail: "Entries must be hostnames." })).toBe(
-      "Entries must be hostnames.",
-    );
-  });
-
-  it("falls back to a message for the status when the body has none", () => {
-    expect(centralSettingErrorMessage(409, null)).toBe(
-      "This setting is pinned by the server configuration.",
-    );
-    expect(centralSettingErrorMessage(422, { detail: [{ msg: "bad" }] })).toBe(
-      "The value is not valid for this setting.",
-    );
-    expect(centralSettingErrorMessage(500, undefined)).toBe(
-      "Could not save the setting (HTTP 500).",
-    );
   });
 });
 

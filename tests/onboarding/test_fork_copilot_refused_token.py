@@ -254,7 +254,7 @@ async def test_the_model_list_names_the_way_out_and_clears_the_note(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     mark = refused.stored_token_mark()
-    monkeypatch.setattr(copilot_models, "_sdk_installed", lambda: True)
+    monkeypatch.setattr("omnigent.onboarding.copilot_auth.copilot_sdk_installed", lambda: True)
     monkeypatch.setattr(copilot_models, "_recent_failures", {})
     monkeypatch.setattr(copilot_models, "FAILURE_RETRY_AFTER_S", 0.0)
 
