@@ -1128,7 +1128,12 @@ async def refuse_unwatched_question(
     """
     import asyncio
 
+    from omnigent._fork.card_deadline import note_question
     from omnigent.server.routes._sessions.common import _session_active_response_cache
+
+    if registers_later:
+        # The worker's own cards have the note already.
+        await note_question(session_id, event)
 
     elicitation_id = event.get("elicitation_id")
     if not isinstance(elicitation_id, str):

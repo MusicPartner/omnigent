@@ -1954,9 +1954,12 @@ def _copilot_sdk2_surface_for_the_fake_sdk(
     )
 
 
-_CARD_TEXT_TEST = (
-    "tests/server/integration/test_sessions_elicitation_resolve_url.py"
-    "::test_child_policy_elicitation_bubbles_to_parent_stream"
+_CARD_TEXT_TESTS = tuple(
+    f"tests/server/integration/test_sessions_elicitation_resolve_url.py::{name}"
+    for name in (
+        "test_child_policy_elicitation_bubbles_to_parent_stream",
+        "test_child_mcp_elicitation_bubbles_to_parent_stream",
+    )
 )
 
 
@@ -1964,8 +1967,8 @@ _CARD_TEXT_TEST = (
 def _card_without_the_forks_line(
     request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Upstream's test compares a card's whole text: without a ceiling the fork adds no line."""
-    if request.node.nodeid == _CARD_TEXT_TEST:
+    """Upstream's tests compare a card's whole text: without a ceiling the fork adds no line."""
+    if request.node.nodeid in _CARD_TEXT_TESTS:
         monkeypatch.setattr("omnigent.runtime.harnesses._scaffold._TURN_ABSOLUTE_TIMEOUT_S", 0.0)
 
 
