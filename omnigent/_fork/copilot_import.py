@@ -4,6 +4,10 @@ Copilot records each chat in ``session-state/<id>/events.jsonl`` under its home 
 server gives an imported chat a session id made from the id of its source, and nobody can choose
 or change a session id. So that id proves which recording a session may open; its labels, which
 everyone who may edit the session can write, do not.
+
+A chat that a terminal went on to, as with ``/new``, has a session id of its own. There the
+runner that ran the terminal notes the recording on this computer, and only the first session
+that starts on it, as the one that continues the terminal's session, may ever open it.
 """
 
 from __future__ import annotations
@@ -53,7 +57,14 @@ def recorded_id(session_id: str) -> str:
     own = bridge.copilot_session_id_for_conversation(session_id)
     if bridge.copilot_session_recording_exists(own):
         return own
-    return next((name for name in _recorded_ids() if is_import_of(session_id, name)), own)
+    return next(
+        (
+            name
+            for name in _recorded_ids()
+            if is_import_of(session_id, name) or claimed_by(name) == session_id
+        ),
+        own,
+    )
 
 
 def _uuid(name: str) -> uuid.UUID | None:
@@ -72,6 +83,62 @@ def _recorded_ids() -> list[str]:
         return [entry.name for entry in (bridge.copilot_home() / "session-state").iterdir()]
     except FileNotFoundError:
         return []
+
+
+def _released_folder() -> Path:
+    from omnigent.native.native_bridge_common import native_bridge_data_dir
+
+    return native_bridge_data_dir() / "copilot-released"
+
+
+def claimed_by(copilot_id: str) -> str | None:
+    """The session that a released recording belongs to; ``None`` while it is free."""
+    try:
+        return (_released_folder() / f"{copilot_id}.claim").read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+
+
+def release_recording(copilot_id: str, session_id: str) -> bool:
+    """Let one session that continues *session_id* open what its terminal wrote.
+
+    ``False`` for a recording that another session has already.
+    """
+    if _uuid(copilot_id) is None or claimed_by(copilot_id) is not None:
+        return False
+    folder = _released_folder()
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / copilot_id).write_text(session_id, encoding="utf-8")
+    return True
+
+
+def claim_recording(session_id: str, copilot_id: str | None, continues: str | None) -> bool:
+    """Whether *session_id* may open the released recording; the first one keeps it.
+
+    :param continues: The session that *session_id* was made from.
+    """
+    if copilot_id is None or _uuid(copilot_id) is None:
+        return False
+    if (owner := claimed_by(copilot_id)) is not None:
+        return owner == session_id
+    from omnigent.harnesses.copilot_native import bridge, forwarder
+
+    folder = _released_folder()
+    try:
+        if not continues or (folder / copilot_id).read_text(encoding="utf-8") != continues:
+            return False
+        # The chat has nothing of the recording yet. A position behind a record that it does not
+        # hold makes the mirror post all of it, also when the runner restarts before that.
+        forwarder._write_state(
+            bridge.bridge_dir_for_session_id(session_id),
+            forwarder._ForwardState(seen_uuids=[copilot_id]),
+        )
+        with (folder / f"{copilot_id}.claim").open("x", encoding="utf-8") as claim:
+            claim.write(session_id)
+    except (FileNotFoundError, FileExistsError):
+        return False
+    note_opened(copilot_id)
+    return True
 
 
 def _opened_folder() -> Path:

@@ -35,7 +35,7 @@ from starlette.requests import HTTPConnection
 from starlette.websockets import WebSocketState
 
 from omnigent._fork import unattended
-from omnigent._fork.copilot_commands import reads_the_chat
+from omnigent._fork.copilot_commands import left_in_terminal_notice, reads_the_chat
 from omnigent._fork.copilot_running_mode import RUNNING_MODES, change_mode
 from omnigent._fork.project_connection_create import bind_upload_connection
 from omnigent._fork.project_connection_fork import connect_fork
@@ -8010,7 +8010,7 @@ def register_core_routes(
                         **fork_options,
                     )
                     assert fork is not None
-                    if recording is not None:
+                    if recording:
                         await asyncio.to_thread(
                             conversation_store.set_external_session_id, fork.id, recording
                         )
@@ -8194,6 +8194,7 @@ def register_core_routes(
 
                 # Best-effort, as for native supersession: the fork already holds the
                 # work, so a lost notice must not strand it unreturned.
+                said = notice if recording is None else left_in_terminal_notice
                 try:
                     await _persist_external_conversation_item(
                         source.id,
@@ -8205,7 +8206,7 @@ def register_core_routes(
                                 "item_data": {
                                     "role": "assistant",
                                     "agent": fork.agent_name or "assistant",
-                                    "content": [{"type": "output_text", "text": notice(fork.id)}],
+                                    "content": [{"type": "output_text", "text": said(fork.id)}],
                                 },
                             },
                         ),
