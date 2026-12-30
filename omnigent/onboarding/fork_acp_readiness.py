@@ -65,6 +65,17 @@ def read_acp_agents() -> dict[str, acp_auth.AcpAgentEntry] | None:
         return None
 
 
+def _bad_entry() -> str:
+    """Name the entry and setting that make the block unreadable, as Settings does."""
+    from omnigent.onboarding.fork_acp_agents import AcpAgentRefused, listed_acp_agents
+
+    try:
+        listed_acp_agents()
+    except AcpAgentRefused as refused:
+        return str(refused)
+    return "the ACP agents in that host's config cannot be read"
+
+
 def which_program(name: str, path: str | None = None) -> str | None:
     """Look *name* up on ``PATH``, or on *path*.
 
@@ -141,7 +152,7 @@ def acp_start(harness: str) -> AcpStart:
 
     agents = read_acp_agents()
     if agents is None:
-        return AcpStart(False, reason="the ACP agents in that host's config cannot be read")
+        return AcpStart(False, reason=_bad_entry())
     slug = harness.removeprefix(ACP_PREFIX)
     built_in = harness_install.harness_install_spec(harness)
     # Also a built-in agent without an entry, and an id an entry had before.

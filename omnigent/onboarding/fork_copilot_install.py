@@ -267,8 +267,8 @@ def _uses_the_cli_sign_in(entry: AcpAgentEntry) -> bool:
 
 def fork_readiness(harnesses: dict[str, Any]) -> dict[str, Any]:
     """Report the Copilot CLI agent, a missing sign-in of the CLI, and missing runtimes."""
-    from omnigent.onboarding.acp_auth import acp_agents
     from omnigent.onboarding.copilot_cli_login import copilot_program_login
+    from omnigent.onboarding.fork_acp_readiness import read_acp_agents
 
     ready = acp_availability(COPILOT_CLI_KEY)
     harnesses = {**harnesses, COPILOT_CLI_KEY: ready}
@@ -277,7 +277,8 @@ def fork_readiness(harnesses: dict[str, Any]) -> dict[str, Any]:
         # An agent that names no ACP agent starts the first one in the config, if any. The
         # host's quick check would take a False for a program that may have come.
         harnesses[NO_CONFIGURED_AGENT_KEY] = True
-    own = {f"acp:{agent.slug}": _uses_the_cli_sign_in(agent) for agent in acp_agents()}
+    agents = read_acp_agents() or {}
+    own = {harness: _uses_the_cli_sign_in(agent) for harness, agent in agents.items()}
     signs_in = {**dict.fromkeys(COPILOT_NATIVE_HARNESSES, True), COPILOT_CLI_KEY: True, **own}
     # As for the other terminals, a missing sign-in is said before a missing tmux.
     runs = [
