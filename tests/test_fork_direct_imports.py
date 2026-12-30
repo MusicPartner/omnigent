@@ -183,9 +183,7 @@ _LEAF_LIMITS = {
     "server/routes/hosts.py": 1,
     "server/routes/sessions/routes_hooks.py": 1,
     "session_create_cli.py": 1,
-    "spec/parser.py": 1,
     "spec/skill_sources.py": 1,
-    "spec/validator.py": 1,
     "stores/credential_store/secret_cipher.py": 1,
     "terminals/program_status.py": 2,
 }

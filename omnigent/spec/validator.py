@@ -506,6 +506,14 @@ def _validate_compaction(spec: AgentSpec, result: ValidationResult) -> None:
         )
 
 
+# Set of sandbox backends that hard-enforce network isolation
+# (and therefore can host an L7 egress proxy). Mirrors the loader's
+# allow-list in ``omnigent/inner/loader.py``. ``none`` is excluded
+# — it doesn't install a namespace or SBPL, so egress rules would be
+# inert decoration on the policy.
+_EGRESS_CAPABLE_BACKENDS = frozenset({"linux_bwrap", "darwin_seatbelt"})
+
+
 def _validate_os_env(spec: AgentSpec, result: ValidationResult) -> None:
     """
     Validate the agent's ``os_env`` block, focused on sandbox combos
@@ -546,13 +554,6 @@ def _validate_os_env(spec: AgentSpec, result: ValidationResult) -> None:
     egress_rules = (
         list(getattr(sandbox, "egress_rules", None) or []) if sandbox is not None else []
     )
-    from omnigent.inner.sandbox_capabilities import (
-        egress_capable_backends,
-        sandbox_egress_policy_error,
-        sandbox_network_deny_error,
-    )
-
-    allow_network = bool(getattr(sandbox, "allow_network", True)) if sandbox is not None else True
     git_ssh = list(getattr(sandbox, "git_ssh", None) or []) if sandbox is not None else []
     tcp_egress = list(getattr(sandbox, "tcp_egress", None) or []) if sandbox is not None else []
 
@@ -570,21 +571,25 @@ def _validate_os_env(spec: AgentSpec, result: ValidationResult) -> None:
             "sandbox.type=none does not create a scratch tmpdir",
         )
 
-    if not allow_network:
-        network_error = sandbox_network_deny_error(sandbox_type)
-        if network_error is not None:
-            result.add("os_env.sandbox.allow_network", network_error)
-
-    if egress_rules:
-        egress_error = sandbox_egress_policy_error(sandbox_type)
-        if egress_error is not None:
-            result.add("os_env.sandbox.egress_rules", egress_error)
-    if git_ssh and sandbox_type not in egress_capable_backends():
+    if egress_rules and sandbox_type not in _EGRESS_CAPABLE_BACKENDS:
+        result.add(
+            "os_env.sandbox.egress_rules",
+            "os_env.sandbox.egress_rules requires sandbox.type=linux_bwrap "
+            "(Linux) or sandbox.type=darwin_seatbelt (macOS) for hard "
+            "enforcement of the network allow-list. "
+            f"Got sandbox.type={sandbox_type!r}; the rules would be "
+            "inert decoration on the policy and the agent would have "
+            "unrestricted network access despite the YAML declaring otherwise. "
+            "Fix: set os_env.sandbox.type to linux_bwrap on Linux or "
+            "darwin_seatbelt on macOS; do not use sandbox.type=none with "
+            "egress_rules.",
+        )
+    if git_ssh and sandbox_type not in _EGRESS_CAPABLE_BACKENDS:
         result.add(
             "os_env.sandbox.git_ssh",
             "git_ssh requires linux_bwrap or darwin_seatbelt for hard network enforcement",
         )
-    if tcp_egress and sandbox_type not in egress_capable_backends():
+    if tcp_egress and sandbox_type not in _EGRESS_CAPABLE_BACKENDS:
         result.add(
             "os_env.sandbox.tcp_egress",
             "tcp_egress requires linux_bwrap or darwin_seatbelt for hard network enforcement",

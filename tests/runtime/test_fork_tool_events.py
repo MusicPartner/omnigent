@@ -7,7 +7,6 @@ import itertools
 import json
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -628,7 +627,7 @@ async def test_the_terminal_shows_the_whole_call_as_plain_text(carried: bool) ->
     host = SimpleNamespace(output=out.print)
     state = SimpleNamespace(
         is_pre_approved=lambda *_: False,
-        wait_for_prompt=AsyncMock(return_value=None),
+        pending=False,
         begin=lambda *_, **__: asyncio.sleep(0, True),
     )
     fmt = SimpleNamespace(warning="yellow", muted="dim", accent="cyan")

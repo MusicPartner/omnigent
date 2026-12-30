@@ -36,6 +36,18 @@ def _jobobject_resolve(original: Any, module: Any) -> Any:
     return windows_sandbox_policy.wrap_resolve(original)
 
 
+def _parse_sandbox(original: Any, module: Any) -> Any:
+    from omnigent.inner import windows_sandbox_policy
+
+    return windows_sandbox_policy.wrap_parse_sandbox(original, module)
+
+
+def _validate_os_env(original: Any, module: Any) -> Any:
+    from omnigent.inner import windows_sandbox_policy
+
+    return windows_sandbox_policy.wrap_validate_os_env(original)
+
+
 @replaces_upstream
 def _jobobject_post_spawn(original: Any, module: Any) -> Any:
     @functools.wraps(original)
@@ -139,6 +151,24 @@ register(
         _jobobject_resolve,
         "53e7297f6bf05194",
         "refuse network, egress and credential-proxy policy a Job Object cannot enforce",
+    )
+)
+register(
+    Patch(
+        "omnigent.spec.parser",
+        "_parse_os_env_sandbox",
+        _parse_sandbox,
+        "f06d484fc7db71cf",
+        "refuse a network deny that the sandbox backend cannot enforce",
+    )
+)
+register(
+    Patch(
+        "omnigent.spec.validator",
+        "_validate_os_env",
+        _validate_os_env,
+        "764cbb8d569b1f5a",
+        "refuse a network deny that the sandbox backend cannot enforce",
     )
 )
 register(
