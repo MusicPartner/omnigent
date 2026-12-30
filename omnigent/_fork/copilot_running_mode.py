@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any
 
 from omnigent._fork.copilot_modes import EXECUTION, EXECUTION_MODES, LABEL, MODE, PERMISSION_MODES
 from omnigent._fork.copilot_native_modes import _RECORDED_PERMISSION, Modes
-from omnigent._fork.copilot_started_modes import MODES, session_mode
+from omnigent._fork.copilot_started_modes import MODES
 from omnigent._fork.patches import Patch, register
 
 if TYPE_CHECKING:
@@ -32,9 +32,11 @@ if TYPE_CHECKING:
 
 _logger = logging.getLogger(__name__)
 
+# A goal's mode: Autopilot with the permission mode the chat has.
+AUTOPILOT = "autopilot"
 # What a running chat can change to. Allow all is chosen when a chat starts, as Claude Code's
 # bypass is.
-RUNNING_MODES = tuple(mode for mode in MODES if mode != "allow-all")
+RUNNING_MODES = (*(mode for mode in MODES if mode != "allow-all"), AUTOPILOT)
 # What Copilot's terminal reported last, for the page only.
 SEEN_MODE = "omnigent.copilot_terminal_mode"
 SEEN_EFFORT = "omnigent.copilot_terminal_effort"
@@ -57,6 +59,7 @@ async def change_mode(
     The new mode is stored first, so nothing can start in the old one in between. A refusal
     puts the old one back.
     """
+    from omnigent._fork.copilot_mode_report import shown_mode
     from omnigent.errors import ErrorCode, OmnigentError
     from omnigent.server.routes._sessions import helpers, orchestration
 
@@ -67,8 +70,6 @@ async def change_mode(
     ):
         raise OmnigentError(_BUSY, code=ErrorCode.CONFLICT)
     before = {key: conv.labels.get(key) for key in (*labels, *SEEN_LABEL_KEYS)}
-    mode = session_mode(labels)
-    assert mode is not None
     # Held, with no await since the checks: a message meanwhile would reach the old client.
     with orchestration._mark_session_moving(conv.id), _mark_changing(conv.id):
         await _write(store, conv.id, {**labels, SEEN_MODE: None, SEEN_EFFORT: None})
@@ -95,7 +96,7 @@ async def change_mode(
         except BaseException:
             await _write(store, conv.id, before)
             raise
-    helpers._publish_permission_mode(conv.id, mode)
+    helpers._publish_permission_mode(conv.id, shown_mode(labels[MODE], labels[EXECUTION]))
 
 
 # The chats whose mode is being changed. They count as moving, so that no message starts.

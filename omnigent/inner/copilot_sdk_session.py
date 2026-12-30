@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any, TypeAlias, cast
 
 from omnigent._fork.copilot_children import ChildEvents
 from omnigent._fork.copilot_commands import compact_sdk_session, is_compact
+from omnigent._fork.copilot_live_messages import LiveMessages
 from omnigent.inner.copilot_hook_switch import (
     HOOK_NOT_RUN,
     repository_hooks_may_answer,
@@ -52,7 +53,7 @@ if TYPE_CHECKING:
     from copilot.session import Attachment, PermissionInvocation
 
     from omnigent.inner.copilot_executor import CopilotExecutor, _CopilotSessionState
-    from omnigent.inner.executor import Message, ToolSpec
+    from omnigent.inner.executor import EnqueuedContent, Message, ToolSpec
     from omnigent.server.schemas import ElicitationRequestParams, ElicitationResult
 
 logger = logging.getLogger("omnigent.inner.copilot_executor")
@@ -106,6 +107,10 @@ class CopilotSdk:
         # Whether the runtime has called the prompt hook, and whether a turn began without it.
         self._hooks_run = False
         self.hooks_missing = False
+        # Takes messages during a turn; ``None`` between turns.
+        self._live: LiveMessages | None = None
+        # Whether a message waits for the next turn, and whether each one does in this session.
+        self._live_waits = self._live_untraceable = False
         self._repository_may_answer = False
         self._looking = asyncio.Lock()
         # What the server tells the model beside the prompt, until the prompt hook hands it over.
@@ -146,6 +151,7 @@ class CopilotSdk:
                 reversed(messages),
             )
         )
+        self._live_waits = self._live_untraceable
         self._notices = "\n\n".join(
             notice
             for message in reversed(turn)
@@ -431,8 +437,7 @@ class CopilotSdk:
     ) -> object:
         """Send *prompt*, bounded only by the runtime's absolute turn ceiling.
 
-        A session's first turn is aborted when it begins without the prompt hook: an
-        organization that allows only its own hooks would let tool calls skip the policies.
+        The turn stays open until the messages that a person sends meanwhile are answered.
         """
         ceiling_s = _scaffold._TURN_ABSOLUTE_TIMEOUT_S
         timeout_s = (ceiling_s if ceiling_s > 0 else _NO_CEILING_S) + _SEND_TIMEOUT_MARGIN_S
@@ -441,6 +446,78 @@ class CopilotSdk:
         options: dict[str, Any] = {"timeout": timeout_s}  # type: ignore[explicit-any]
         if attachments:
             options["attachments"] = attachments
+        live = self._live = LiveMessages(session, lambda: self.execution == "autopilot")
+        try:
+            answer = await self._send_with_hooks(session, prompt, options)
+            states = self._executor._session_states
+            answered = await live.answered(
+                lambda: any(s.session is session for s in states.values())
+            )
+            return answer if answered else None  # ``None`` lets the turn report the error
+        finally:
+            live.close()
+            self._live_untraceable |= live.untraceable
+            if self._live is live:
+                self._live = None
+
+    async def send_live(self, session_key: str, content: EnqueuedContent) -> bool:
+        """Send a message into the running turn; ``False`` leaves it for the next one.
+
+        Behind a message that waits for the next turn, every later one waits too. The next turn
+        explains a refusal by a policy or of a mode command to the person.
+        """
+        self._live_waits = self._live_waits or not await self._try_live(session_key, content)
+        return not self._live_waits
+
+    async def _try_live(self, session_key: str, content: EnqueuedContent) -> bool:
+        from omnigent._fork.copilot_modes import starts_with_mode_command
+        from omnigent.inner.copilot_executor import _latest_user_text
+
+        live, state = self._live, self._executor._session_states.get(session_key)
+        # Until a hook has run, nothing shows that this session's tool calls meet the policies.
+        if live is None or state is None or live.session is not state.session:
+            return False
+        messages = with_file_text([{"role": "user", "content": content}])
+        prompt = _latest_user_text(messages)
+        images = image_attachments(messages, cold=False)
+        if not self._hooks_run or not (prompt or images):
+            return False
+        if is_compact(prompt) or starts_with_mode_command(prompt):
+            return False
+        if evaluate := self._executor._policy_evaluator:
+            request: dict[str, object] = {
+                "model": state.model or "auto",
+                "messages_count": 1,
+                "last_user_message": prompt[:500],
+            }
+            verdict = await evaluate("PHASE_LLM_REQUEST", request)
+            if getattr(verdict, "action", "") == "POLICY_ACTION_DENY":
+                return False
+        if self._live is not live:
+            return False
+        # For the prompt hook, which hands them to the model beside the message.
+        before = self._notices
+        self._notices = with_these = "\n\n".join(
+            filter(None, (before, *framework_notices(content)))
+        )
+        if await live.send(prompt, images):
+            return True
+        # The refused message comes again with its notes; a hook may have taken the others.
+        if self._notices == with_these:
+            self._notices = before
+        return False
+
+    async def _send_with_hooks(
+        self,
+        session: Any,  # type: ignore[explicit-any]
+        prompt: str,
+        options: dict[str, Any],  # type: ignore[explicit-any]
+    ) -> object:
+        """Send *prompt* and wait for its answer.
+
+        A session's first turn is aborted when it begins without the prompt hook: an
+        organization that allows only its own hooks would let tool calls skip the policies.
+        """
         if self._hooks_run:
             return await session.send_and_wait(prompt, **options)
         missing = asyncio.Event()
@@ -829,6 +906,10 @@ def with_file_text(messages: list[Message]) -> list[Message]:
             text = {"type": "input_text", "text": AcpExecutor._text_from_blocks(parts)}
             images = [p for p in parts if isinstance(p, dict) and p.get("type") == "input_image"]
             message = {**message, "content": [text, *images]}
+        elif isinstance(parts, list) and all(
+            isinstance(part, dict) and isinstance(part.get("text"), str) for part in parts
+        ):
+            message = {**message, "content": "\n".join(part["text"] for part in parts)}
         folded.append(message)
     return folded
 

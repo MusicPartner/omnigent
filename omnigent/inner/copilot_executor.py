@@ -88,6 +88,7 @@ from .copilot_sdk_session import _with_byok_provider
 from .datamodel import OSEnvSpec
 from .executor import (
     CompactionComplete,
+    EnqueuedContent,
     Executor,
     ExecutorConfig,
     ExecutorError,
@@ -581,9 +582,14 @@ class CopilotExecutor(Executor):
         return True
 
     def supports_live_message_queue(self) -> bool:
-        # The SDK exposes no confirmed mid-turn steer wired here, so a message
-        # can't be injected into a running turn.
-        return False
+        return True
+
+    def preserves_message_content_blocks(self) -> bool:
+        # An image sent during a turn is lost without its block.
+        return True
+
+    async def enqueue_session_message(self, session_key: str, content: EnqueuedContent) -> bool:
+        return await self._sdk.send_live(session_key, content)
 
     def _session_key(self, messages: list[Message]) -> str:
         if messages:
@@ -1012,6 +1018,8 @@ class CopilotExecutor(Executor):
                     error=error,
                     metadata={"call_id": call_id},
                 )
+            elif etype.endswith("USER_MESSAGE"):
+                separate_next_text = True  # the answer to a message sent during the turn
             elif etype.endswith("ASSISTANT_USAGE"):
                 usage_model = data.get("model") or usage_model
                 _accumulate_usage(usage_acc, data)

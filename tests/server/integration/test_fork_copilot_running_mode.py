@@ -12,6 +12,7 @@ from omnigent._fork.unattended import EXECUTION, LABEL, MODE
 from omnigent._wrapper_labels import COPILOT_NATIVE_WRAPPER_VALUE, WRAPPER_LABEL_KEY
 from omnigent.server.routes._sessions import helpers, orchestration
 from omnigent.server.routes.scheduled_task_permissions import request_from_agent
+from omnigent.stores.conversation_store import ROLE_APPROVAL_REQUIRED_LABEL_KEY
 from omnigent.stores.conversation_store.sqlalchemy_store import SqlAlchemyConversationStore
 from tests.server.helpers import create_test_agent
 from tests.server.integration._session_continuation import (
@@ -86,12 +87,13 @@ async def test_the_next_start_runs_in_the_mode_a_person_picks(
     assert (answer.json()["labels"][MODE], answer.json()["labels"][EXECUTION]) == stored
 
 
+@pytest.mark.parametrize("seen", ["manual", "manual+autopilot"])
 async def test_plan_does_not_bring_back_a_review_the_person_left_in_the_terminal(
-    client: httpx.AsyncClient, db_uri: str, live_runner: LiveRunner
+    client: httpx.AsyncClient, db_uri: str, live_runner: LiveRunner, seen: str
 ) -> None:
     store = SqlAlchemyConversationStore(db_uri)
     session_id, _ = await _session(client, store, "copilot-native")
-    store.set_labels(session_id, {SEEN_MODE: "manual"})
+    store.set_labels(session_id, {SEEN_MODE: seen})
 
     answer = await client.patch(f"/v1/sessions/{session_id}", json={"permission_mode": "plan"})
 
@@ -214,6 +216,70 @@ async def test_plan_keeps_only_a_review_that_the_agent_allows(
 
     assert answer.status_code == 200, answer.text
     assert _labels(store, session_id) == {LABEL: "copilot", MODE: stored, EXECUTION: "plan"}
+
+
+_ALLOW_ALL = {MODE: "allow-all", SEEN_MODE: "allow-all"}
+_ROLE = {ROLE_APPROVAL_REQUIRED_LABEL_KEY: "1"}
+
+
+@pytest.mark.parametrize(
+    ("form", "chosen", "own", "from_agent", "permission", "refusal"),
+    [
+        ("copilot", {MODE: "manual"}, {}, False, "manual", None),
+        ("copilot-native", {SEEN_MODE: "plan"}, {}, False, "assisted", None),
+        # A person chose Allow all when the chat started; the goal does not add it.
+        ("copilot-native", _ALLOW_ALL, {}, False, "allow-all", None),
+        ("acp:copilot-cli", _ALLOW_ALL, {}, False, "allow-all", None),
+        # The person chose less in the terminal since.
+        ("copilot-native", {SEEN_MODE: "manual"}, {}, False, "manual", None),
+        ("copilot-native", {SEEN_MODE: "manual+autopilot"}, {}, False, "manual", None),
+        ("copilot-native", {MODE: "allow-all"}, {}, False, "assisted", None),
+        ("acp:copilot-cli", {}, {}, False, None, "only with the permission mode Allow"),
+        ("copilot", {}, {}, True, None, "is for a person to choose"),
+        # The agent's file has become stricter since the chat started.
+        ("copilot", {}, {"permission_mode": "manual"}, False, None, "doesn't allow"),
+        *((form, _ROLE, {}, False, None, "Factory role") for form in _FORMS),
+        ("copilot-native", _ROLE | _ALLOW_ALL, {}, False, None, "Factory role"),
+    ],
+)
+async def test_a_goal_works_in_autopilot_with_the_review_the_chat_has(
+    client: httpx.AsyncClient,
+    db_uri: str,
+    live_runner: LiveRunner,
+    monkeypatch: pytest.MonkeyPatch,
+    form: str,
+    chosen: dict[str, str],
+    own: dict[str, str],
+    from_agent: bool,
+    permission: str | None,
+    refusal: str | None,
+) -> None:
+    store = SqlAlchemyConversationStore(db_uri)
+    session_id, before = await _session(client, store, form, config=own)
+    store.set_labels(session_id, chosen)
+    published: list[tuple[str, str]] = []
+    monkeypatch.setattr(helpers, "_publish_permission_mode", lambda *a: published.append(a))
+    if from_agent:
+        monkeypatch.setattr(
+            f"{request_from_agent.__module__}.request_from_agent", lambda _request: True
+        )
+
+    answer = await client.patch(
+        f"/v1/sessions/{session_id}", json={"permission_mode": "autopilot"}
+    )
+
+    if refusal is not None:
+        assert answer.status_code == 400 and refusal in answer.text, answer.text
+        assert (_asked(live_runner), published) == ([], [])
+        expected = before | chosen
+        expected.pop(ROLE_APPROVAL_REQUIRED_LABEL_KEY, None)
+        assert _labels(store, session_id) == expected
+        return
+    assert answer.status_code == 200, answer.text
+    labels = {LABEL: form, MODE: permission, EXECUTION: "autopilot"}
+    assert _asked(live_runner) == [{"type": "permission_mode_change", "labels": labels}]
+    assert _labels(store, session_id) == labels
+    assert published == [(session_id, f"{permission}+autopilot")]
 
 
 @pytest.mark.parametrize(

@@ -78,7 +78,14 @@ _GUARDED = {
 }
 
 
-def _is_guarded_command(text: str, shortest: int = 3) -> bool:
+def _guarded(harness: str | None) -> Set[str]:
+    """The guarded commands of a session on *harness*."""
+    # An ACP session does not always name its agent, so each one counts as Copilot here.
+    copilot = (harness or "").partition(":")[0] in ("copilot", "copilot-native", "acp")
+    return _GUARDED | {"goal"} if copilot else _GUARDED  # its /goal starts autopilot
+
+
+def _is_guarded_command(text: str, shortest: int = 3, guarded: Set[str] = _GUARDED) -> bool:
     """Whether *text* starts with a guarded command, as a terminal reads it.
 
     The menu of a terminal ignores separators, and Enter picks its first match, so a shortened
@@ -90,7 +97,7 @@ def _is_guarded_command(text: str, shortest: int = 3) -> bool:
         return False
     name = re.sub(r"[^a-z0-9]", "", typed[1])
     shortened = not typed[2] and len(name) >= shortest
-    return name in _GUARDED or (shortened and any(full.startswith(name) for full in _GUARDED))
+    return name in guarded or (shortened and any(full.startswith(name) for full in guarded))
 
 
 def _visible(message: str) -> str:
@@ -100,10 +107,11 @@ def _visible(message: str) -> str:
     ).lstrip()
 
 
-def as_text(message: str) -> str:
+def as_text(message: str, harness: str | None = None) -> str:
     """*message*, with a line in front when it starts with ``!`` or a guarded command."""
     visible = _visible(message)
-    return _PREFIX + message if visible[:1] == "!" or _is_guarded_command(visible) else message
+    guarded = visible[:1] == "!" or _is_guarded_command(visible, guarded=_guarded(harness))
+    return _PREFIX + message if guarded else message
 
 
 def _may_be_command(message: str) -> bool:
@@ -119,7 +127,7 @@ def for_terminal(message: str, harness: str | None, skills: Set[str]) -> str:
     :param skills: The names of the skills that the session has.
     """
     if (harness and harness not in _HARMLESS) or not _may_be_command(message):
-        return as_text(message)
+        return as_text(message, harness)
     typed = re.match(r"\s*/(\S+)\s*(\S?)", message)
     name, arguments = typed.groups() if typed else ("", "")
     harmless = _HARMLESS[harness] if harness else set.intersection(*_HARMLESS.values())
@@ -127,7 +135,8 @@ def for_terminal(message: str, harness: str | None, skills: Set[str]) -> str:
         return message
     # A skill file can be newer than the skills that the program has loaded. Its name must then
     # not be taken for a command.
-    if name not in skills or _is_guarded_command(message.lstrip(), shortest=1):
+    guarded = _guarded(harness or "copilot")
+    if name not in skills or _is_guarded_command(message.lstrip(), 1, guarded):
         return _PREFIX + message
     return message if harness == "claude-native" or arguments else message.rstrip() + _NO_ARGUMENTS
 
@@ -169,13 +178,13 @@ async def _skills(client: httpx.AsyncClient, session_id: str) -> set[str]:
     return {name for name in names if isinstance(name, str)}
 
 
-def _note(message: str, sent: str, skills: Set[str]) -> str | None:
+def _note(message: str, sent: str, harness: str | None, skills: Set[str]) -> str | None:
     """What the agent that wrote *message* has to know when its command became text."""
     if not sent.startswith(_PREFIX) or not _may_be_command(message):
         return None
     why = (
         "it is not a skill there, or not a command that an agent may use"
-        if skills or as_text(message) == sent
+        if skills or as_text(message, harness) == sent
         else "no skills were found there, or no list of them could be read"
     )
     command = _visible(message).split()[0][:80]
@@ -211,7 +220,9 @@ def _child_message(
         ]
         response = await original(server_client, session_id, content=blocks, created_by=created_by)
         if (notes := _notes.get()) is not None and response.status_code < 400:
-            found = (_note(text, for_terminal(text, harness, skills), skills) for text in texts)
+            found = (
+                _note(text, for_terminal(text, harness, skills), harness, skills) for text in texts
+            )
             notes.extend(note for note in found if note)
         return response
 
@@ -302,7 +313,7 @@ def _task_prompt(
                 safe = for_terminal(sent, harness, skills)
                 if safe != sent and await _is_stored(server_client, args):
                     safe = sent
-                note = _note(sent, safe, skills)
+                note = _note(sent, safe, harness, skills)
                 if safe.startswith(_PREFIX):
                     arguments = json.dumps({**args, "prompt": _PREFIX + prompt})
                 elif safe != sent:

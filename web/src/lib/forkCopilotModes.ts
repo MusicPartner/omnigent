@@ -99,6 +99,7 @@ export function permissionModeFromSession(session: SessionLike | null | undefine
 
 /** What the page calls the mode of a running chat, e.g. "Assisted · Autopilot". */
 export function copilotRunningModeLabel(mode: string): string {
+  if (mode === "autopilot") return "Autopilot"; // asked for by a goal, and not yet confirmed
   const permission = mode.replace(AUTOPILOT, "");
   const label =
     COPILOT_PERMISSION_MODES.find(({ value }) => value === permission)?.label ?? permission;

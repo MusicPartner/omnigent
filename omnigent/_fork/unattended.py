@@ -19,7 +19,12 @@ from omnigent._fork.copilot_modes import (
     MODE,
     PERMISSION_MODES,
 )
-from omnigent._fork.copilot_running_mode import RUNNING_MODES, SEEN_LABEL_KEYS
+from omnigent._fork.copilot_running_mode import (
+    AUTOPILOT,
+    RUNNING_MODES,
+    SEEN_LABEL_KEYS,
+    SEEN_MODE,
+)
 from omnigent._fork.copilot_started_modes import (
     FREEDOM,
     MODES,
@@ -388,7 +393,7 @@ async def fork_mode_labels(
             f"permission_mode of a fork must be one of {list(MODES)}, on a GitHub Copilot agent",
             code=ErrorCode.INVALID_INPUT,
         )
-    return _chosen_labels(request, form, spec, mode, role=role)
+    return _chosen_labels(request, spec, mode_labels(form, mode), role=role)
 
 
 async def _form_and_spec(
@@ -428,18 +433,17 @@ async def _form_and_spec(
 
 
 def _chosen_labels(
-    request: Request, form: str, spec: AgentSpec, mode: str, *, role: bool
+    request: Request, spec: AgentSpec, labels: dict[str, str], *, role: bool
 ) -> dict[str, str]:
-    """The review labels of *mode* when a person may choose it for an agent with *spec*."""
+    """The review *labels* when a person may choose them for an agent with *spec*."""
     from omnigent.errors import ErrorCode, OmnigentError
     from omnigent.server.routes.scheduled_task_permissions import request_from_agent
 
-    if request_from_agent(request) or (role and mode == "allow-all"):
+    if request_from_agent(request) or (role and labels[MODE] == "allow-all"):
         raise OmnigentError(
             "This permission mode is for a person to choose, and not for a Factory role",
             code=ErrorCode.INVALID_INPUT,
         )
-    labels = mode_labels(form, mode)
     _keep_spec_mode(spec, labels)
     return labels
 
@@ -454,8 +458,8 @@ async def running_mode_labels(
     """The review labels of the mode a person picks in a running chat, ``None`` without Copilot."""
     import asyncio
 
-    from omnigent._fork.copilot_running_mode import SEEN_MODE
     from omnigent.errors import ErrorCode, OmnigentError
+    from omnigent.factory.role_launch import role_requires_approval
 
     agent = await asyncio.to_thread(agent_store.get, conv.agent_id) if conv.agent_id else None
     if agent is None:
@@ -471,12 +475,28 @@ async def running_mode_labels(
             f"{list(RUNNING_MODES)}. Choose another one when you start or fork a chat.",
             code=ErrorCode.INVALID_INPUT,
         )
-    labels = _chosen_labels(request, form, spec, mode, role=True)
-    if (
-        mode == "plan"
-        and conv.labels.get(MODE) == "assisted"
-        and conv.labels.get(SEEN_MODE) != "manual"
-    ):
+    # What the person chose in the terminal since, where Plan does not hide it.
+    seen = conv.labels.get(SEEN_MODE, "").removesuffix("+autopilot")
+    if mode == AUTOPILOT:
+        if role_requires_approval(conv.labels):
+            raise OmnigentError(
+                "A goal runs in Autopilot, which is not for a Factory role",
+                code=ErrorCode.INVALID_INPUT,
+            )
+        # The chat keeps its permission mode, also an Allow all that a person started it with.
+        permission = conv.labels.get(MODE) or PERMISSION_MODES[0]
+        if seen in PERMISSION_MODES:
+            permission = min(permission, seen, key=PERMISSION_MODES.index)
+        if _AUTOPILOT_PERMISSION.get(form, permission) != permission:
+            raise OmnigentError(
+                "Copilot ACP runs Autopilot, which a goal needs, only with the permission mode "
+                "Allow all. Choose Allow all when you start or fork a chat.",
+                code=ErrorCode.INVALID_INPUT,
+            )
+        labels = {LABEL: form, MODE: permission, EXECUTION: AUTOPILOT}
+        return _chosen_labels(request, spec, labels, role=False)
+    labels = _chosen_labels(request, spec, mode_labels(form, mode), role=True)
+    if mode == "plan" and conv.labels.get(MODE) == "assisted" and seen != "manual":
         # The approved plan goes on with the review the chat had, unless the agent's file has
         # become stricter since or the person chose Manual in the terminal.
         reviewed = {**labels, MODE: "assisted"}

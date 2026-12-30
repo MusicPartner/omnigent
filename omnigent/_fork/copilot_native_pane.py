@@ -413,6 +413,11 @@ def _mark_delivery(original: Callable[..., Any], module: Any) -> Any:
                 "Your message was not sent: /autopilot asks a question that only GitHub Copilot's "
                 "terminal shows. Type it there, or choose Autopilot for a new session."
             )
+        if prompt_head(content).split()[:1] == ["/goal"]:
+            raise RuntimeError(
+                "Your message was not sent: /goal turns Autopilot on. Set the goal with Goal in "
+                "the chat's + menu, or type it in GitHub Copilot's terminal."
+            )
         if _NOT_FOR_THE_MODEL.match(content):
             content = PLAIN_TEXT_MARK + content
         _delivery.content, _delivery.bridge_dir = content, bridge_dir

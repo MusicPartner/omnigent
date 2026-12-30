@@ -74,7 +74,9 @@ def prompt_head(text: str) -> str:
 
 def starts_with_mode_command(text: str) -> bool:
     """Whether *text* starts with a slash command that changes the modes."""
-    return prompt_head(text).startswith(MODE_COMMANDS)
+    head = prompt_head(text)
+    # /goal turns autopilot on. By the whole word, as a skill can be called /goal-review.
+    return head.startswith(MODE_COMMANDS) or head.split()[:1] == ["/goal"]
 
 
 def starts_with_slash(text: str) -> bool:

@@ -15,8 +15,10 @@ export interface CommandGoalDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   readOnly: boolean;
-  onStartGoal: (condition: string) => void;
+  /** A returned promise keeps the dialog open; it resolves to why the goal was refused, or null. */
+  onStartGoal: (condition: string) => void | Promise<string | null>;
   backendLabel?: string;
+  note?: string;
 }
 
 /** Start a vendor goal by sending its native slash command as the next turn. */
@@ -26,6 +28,7 @@ export function CommandGoalDialog({
   readOnly,
   onStartGoal,
   backendLabel = "The agent",
+  note,
 }: CommandGoalDialogProps) {
   const [condition, setCondition] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -44,7 +47,11 @@ export function CommandGoalDialog({
       setError("Goal condition cannot be empty.");
       return;
     }
-    onStartGoal(trimmed);
+    const started = onStartGoal(trimmed);
+    if (started instanceof Promise) {
+      void started.then((refused) => (refused ? setError(refused) : onOpenChange(false)));
+      return;
+    }
     onOpenChange(false);
   };
 
@@ -59,7 +66,7 @@ export function CommandGoalDialog({
             </DialogTitle>
             <DialogDescription>
               {backendLabel} keeps working until this condition is met. Progress and completion
-              appear in the conversation.
+              appear in the conversation.{note && ` ${note}`}
             </DialogDescription>
           </DialogHeader>
 
