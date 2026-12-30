@@ -39,10 +39,9 @@ export function resolveWindowsChatPath(
   return { path: rel ?? path, trusted: true };
 }
 
-/** The directory listing that holds `path`, keeping a drive root as `C:/`. */
-export function windowsParentLocation(path: string): string {
-  const parent = path.slice(0, path.lastIndexOf("/"));
-  return /^[A-Za-z]:$/.test(parent) ? `${parent}/` : parent;
+/** A directory to list, with the drive root `C:` (the parent of `C:/a.ts`) as `C:/`. */
+export function windowsListingLocation(directory: string): string {
+  return /^[A-Za-z]:$/.test(directory) ? `${directory}/` : directory;
 }
 
 /** Comparison key for a Windows drive path: lowercase, forward slashes, no trailing slash. Null otherwise. */

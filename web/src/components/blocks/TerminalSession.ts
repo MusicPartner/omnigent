@@ -701,7 +701,7 @@ export class TerminalSession implements DraftTerminal {
   /** Drops xterm's replies to the queries tmux answers, once the runner lists them. */
   private queryReplies: { dispose: () => void } | null = null;
   private readonly codexPalette: CodexTerminalPalette | null;
-  private readonly colorScheme: CopilotColorScheme | null;
+  private colorScheme: CopilotColorScheme | null = null;
   private readonly onClipboardRequest?: TerminalClipboardListener;
   /** Whether this visible, interactive attach may write the local clipboard. */
   private clipboardEnabled: boolean;
@@ -769,7 +769,6 @@ export class TerminalSession implements DraftTerminal {
     adaptCodexPalette = false,
     onFileLink?: TerminalFileLinkListener,
     surfaceColors?: TerminalSurfaceColors,
-    attach?: { terminalId: string; readOnly: boolean },
   ) {
     this.container = container;
     this.codexPalette = adaptCodexPalette ? new CodexTerminalPalette() : null;
@@ -800,7 +799,6 @@ export class TerminalSession implements DraftTerminal {
     // Control mode forwards raw pane output. Consume pane OSC 52 so clipboard
     // writes can only arrive through validated tmux `clipboard-write` frames.
     this.osc52Dispose = this.term.parser.registerOscHandler(52, () => true);
-    this.colorScheme = copilotColorScheme(this.term, attach, isDark, (s) => this.sendInput(s));
     this.fit = new FitAddon();
     this.term.loadAddon(this.fit);
     this.search = new SearchAddon({ highlightLimit: TERMINAL_FIND_LIMIT });
@@ -1042,6 +1040,11 @@ export class TerminalSession implements DraftTerminal {
   setTheme(isDark: boolean, surfaceColors?: TerminalSurfaceColors): void {
     this.term.options.theme = this.theme(isDark, surfaceColors);
     this.colorScheme?.setDark(isDark);
+  }
+
+  /** Tell the native Copilot terminal the web's mode. Call it before the socket opens. */
+  reportColorScheme(isDark: boolean): void {
+    this.colorScheme = copilotColorScheme(this.term, isDark, (input) => this.sendInput(input));
   }
 
   private theme(isDark: boolean, surfaceColors?: TerminalSurfaceColors): ITheme {

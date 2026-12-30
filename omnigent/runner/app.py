@@ -10176,7 +10176,8 @@ def create_runner_app(
                 resource_registry.note_terminal_control_request(conversation_id, "stop_session")
                 _cancel_claude_prompt_waiter(conversation_id)
                 _harness = _session_harness_name(conversation_id)
-                # Pane teardown can strand a turn still waiting to deliver its message.
+                # Killing Claude's pane fails a turn still waiting to deliver into it;
+                # mark that turn interrupted first so it ends cancelled, not failed.
                 _cancels_turn = (
                     _harness == "claude-native" or (IS_WINDOWS and _harness == "codex-native")
                 ) and isinstance(_active_turns.get(conversation_id), asyncio.Task)
@@ -10334,6 +10335,11 @@ def create_runner_app(
 
         if body_type == "permission_mode_change":
             harness = _session_harness_name(conversation_id)
+            if harness in ("copilot", "acp", "copilot-native"):
+                _session_init_envelopes.pop(conversation_id, None)  # it holds the old mode
+                return await restart_in_mode(
+                    conversation_id, harness, body.get("labels"), _handle_claude_sdk_clear
+                )
             if harness in ("claude-native", "devin-native"):
                 mode = body.get("permission_mode") if isinstance(body, dict) else None
                 if mode is not None and not isinstance(mode, str):
@@ -10353,11 +10359,6 @@ def create_runner_app(
                     conversation_id,
                     mode,
                     body.get("extended_tui_timeout") is True,
-                )
-            if harness in ("copilot", "acp", "copilot-native"):
-                _session_init_envelopes.pop(conversation_id, None)  # it holds the old mode
-                return await restart_in_mode(
-                    conversation_id, harness, body.get("labels"), _handle_claude_sdk_clear
                 )
             return Response(status_code=204)
 

@@ -4451,8 +4451,11 @@ class _CodexAppServerSession:
                 params["developerInstructions"] = system_prompt
             if tools:
                 params["dynamicTools"] = _dynamic_tool_specs(tools)
+            # Without this feature a default-mode thread prints its questions as text.
+            params["config"] = {"features.default_mode_request_user_input": True}
             if tools or self._disable_native_tools:
                 tool_config: CodexParams = {
+                    **params["config"],
                     "features.unified_exec": False,
                 }
                 if self._supports_direct_tool_namespaces:
@@ -4461,8 +4464,6 @@ class _CodexAppServerSession:
                 if self._disable_native_tools:
                     tool_config["features.shell_tool"] = False
                 params["config"] = tool_config
-            # Without this feature a default-mode thread prints its questions as text.
-            params.setdefault("config", {})["features.default_mode_request_user_input"] = True
             response = await self._request("thread/start", params)
             thread = response.get("result", {}).get("thread", {})
             raw_thread_id = thread.get("id")

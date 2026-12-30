@@ -235,11 +235,8 @@ def launch_args_contain(args: Sequence[str], needle: Sequence[str]) -> bool:
 
 
 # Harnesses whose launch settings are read with the CLI's own parsing, so a session
-# they start can take their creator's mode. Copilot keeps its mode as labels, and no other
-# ACP agent has one.
-_INHERITED_MODE_HARNESSES = frozenset(
-    {"claude-native", "codex-native", "copilot-native", "copilot", "acp"}
-)
+# they start can take their creator's mode.
+_INHERITED_MODE_HARNESSES = frozenset({"claude-native", "codex-native"})
 
 
 # Codex's built-in permission profiles, as the sandbox each one selects.

@@ -193,6 +193,7 @@ FEATURES: tuple[ForkFeature, ...] = (
             "omnigent/terminals/psmux.py",
             "omnigent/workspace_runner_required.py",
             "web/src/components/ai-elements/windowsImages.fork.test.tsx",
+            "web/src/hooks/useWorkspaceChangedFiles.fork.test.tsx",
             "web/src/lib/forkTerminalPathWord*",
             "web/src/lib/forkUnavailableHarnesses.ts",
             "web/src/lib/terminalFilesApi.fork.test.ts",

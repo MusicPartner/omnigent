@@ -18,7 +18,7 @@ import {
   uncBrowseSegment,
   windowsDriveSpelling,
   windowsDriveWorkspaceKey,
-  windowsParentLocation,
+  windowsListingLocation,
 } from "./windowsPathLinks";
 
 describe("pathBasename", () => {
@@ -166,10 +166,15 @@ describe("relativizeToWorkspace with Windows workspaces", () => {
   });
 });
 
-describe("windowsParentLocation", () => {
-  it("returns the parent directory and keeps a drive root as C:/", () => {
-    expect(windowsParentLocation("C:/repo/src/app.py")).toBe("C:/repo/src");
-    expect(windowsParentLocation("C:/app.py")).toBe("C:/");
+describe("windowsListingLocation", () => {
+  it.each([
+    ["C:", "C:/"],
+    ["C:/repo/src", "C:/repo/src"],
+    ["//server/share", "//server/share"],
+    ["src", "src"],
+    ["", ""],
+  ])("lists %j as %j", (directory, expected) => {
+    expect(windowsListingLocation(directory)).toBe(expected);
   });
 });
 

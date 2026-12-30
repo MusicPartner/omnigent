@@ -745,9 +745,11 @@ export function TerminalView({
           terminalId === "terminal_codex_main",
           notifyFileLink,
           terminalColorsRef.current,
-          { terminalId, readOnly },
         );
         sessionRef.current = terminalSession;
+        if (terminalId === "terminal_copilot_main" && !readOnly) {
+          terminalSession.reportColorScheme(isDarkRef.current);
+        }
         // Relay-connected with a direct URL on offer: negotiate the
         // loopback upgrade in the background. In Chrome this is what
         // raises the Local Network Access prompt; the probe socket

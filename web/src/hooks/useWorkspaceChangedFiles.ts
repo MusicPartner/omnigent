@@ -44,7 +44,7 @@ import {
   isWindowsAbsolutePath,
   resolveWindowsChatPath,
   uncBrowseSegment,
-  windowsParentLocation,
+  windowsListingLocation,
 } from "@/lib/windowsPathLinks";
 import { useChatStore } from "@/store/chatStore";
 
@@ -1146,8 +1146,9 @@ const FILE_EXISTENCE_SCAN_LIMIT = 10_000;
 
 async function fetchDirEntriesTolerant(
   conversationId: string,
-  dirPath: string,
+  parentDir: string,
 ): Promise<DirListingPage | null> {
+  const dirPath = windowsListingLocation(parentDir);
   // An empty dirPath is the workspace root — its listing lives at the bare
   // ``/filesystem`` endpoint, not ``/filesystem/`` (a root-level file like
   // ``foo.md`` resolves to a "" parent). A leading slash marks a
@@ -1253,17 +1254,13 @@ export function useWorkspaceFileExists(
   // Parent of a root-level file (no slash) is "" — the workspace root
   // listing. For an absolute candidate the parent keeps its leading slash
   // ("/etc/hosts" → "/etc", "/foo" → "/") so the fetch routes via base=host.
-  const posixParentDir = candidate
+  const parentDir = candidate
     ? candidate.startsWith("/")
       ? candidate.slice(0, candidate.lastIndexOf("/")) || "/"
       : candidate.includes("/")
         ? candidate.slice(0, candidate.lastIndexOf("/"))
         : ""
     : null;
-  const parentDir =
-    candidate && isWindowsAbsolutePath(candidate)
-      ? windowsParentLocation(candidate)
-      : posixParentDir;
   const queryClient = useQueryClient();
   const queryKey = ["workspace-dir-listing", conversationId, parentDir];
   const query = useQuery({

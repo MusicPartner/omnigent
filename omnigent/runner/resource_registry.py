@@ -2092,10 +2092,6 @@ class SessionResourceRegistry:
                     _publish_status_if_current, status, blocked_on, None, observation
                 )
 
-        from omnigent._fork.claude_native_turn_end import ClaudeIdleHold
-
-        idle_hold = ClaudeIdleHold(self, session_id, loop, resource_role, _publish_status)
-
         def _ended_with_shells(status: str) -> bool:
             return status == "idle" and getattr(status_poller, "idle_with_shells", False)
 
@@ -2121,6 +2117,10 @@ class SessionResourceRegistry:
                 )
 
             loop.call_soon_threadsafe(publish)
+
+        from omnigent._fork.claude_native_turn_end import ClaudeIdleHold
+
+        idle_hold = ClaudeIdleHold(self, session_id, loop, resource_role, _publish_status)
 
         def _structured_status_active() -> bool:
             # Explicit Claude state owns the indicator; pane changes still drive

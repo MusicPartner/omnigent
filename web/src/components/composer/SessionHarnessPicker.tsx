@@ -353,7 +353,6 @@ export const SessionHarnessPicker = memo(function SessionHarnessPicker({
   ): ComposerConfigSection => ({
     testId: "composer-agent-efforts",
     header: modelPickerKind === "pi" ? "Thinking level" : "Effort",
-    leading: effortNote(modelPickerKind),
     choices: levels.map((effort) => ({
       key: effort,
       label: formatStatusEffortLabel(effort) ?? effort,
@@ -363,6 +362,7 @@ export const SessionHarnessPicker = memo(function SessionHarnessPicker({
       testId: `composer-agent-effort-${effort}`,
       data: { "data-effort-level": effort },
     })),
+    leading: effortNote(modelPickerKind),
   });
   const effortSection =
     showEffort && availableEfforts.length > 0

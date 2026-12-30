@@ -968,10 +968,10 @@ export function ApprovalCard({
               {formattedPreview}
             </pre>
           )}
-          {cutNote}
           {fileEditDiff && fileEdit && (
             <FileEditApproval diff={fileEditDiff} toolInput={fileEdit.toolInput} />
           )}
+          {cutNote}
           {sendFailure && !readOnly && (
             // The native retry below is the only retry control; it sends the same delivery again.
             <p data-testid="approval-send-failure" className="text-sm text-destructive">
