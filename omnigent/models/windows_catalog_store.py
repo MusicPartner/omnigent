@@ -11,16 +11,14 @@ once a minute.
 
 from __future__ import annotations
 
-import contextlib
 import functools
 import json
-import os
 import time
-import uuid
 from collections.abc import Callable
 from typing import Any
 
 from omnigent._platform import IS_WINDOWS
+from omnigent.windows_file_locks import write_text_atomically
 
 EMPTY_CATALOG_RECHECK_S = 60.0
 
@@ -62,18 +60,10 @@ def wrap_write_catalog(module: Any, original: Callable[..., None]) -> Callable[.
             "written_at": time.time(),
             "models": rows,
         }
-        tmp_path = path.parent / f".{path.name}.{uuid.uuid4().hex}.tmp"
         try:
             path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            handle = module.os.open(tmp_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-            try:
-                with os.fdopen(handle, "w", encoding="utf-8") as tmp:
-                    json.dump(payload, tmp, separators=(",", ":"))
-                os.replace(tmp_path, path)
-            except BaseException:
-                with contextlib.suppress(OSError):
-                    os.unlink(tmp_path)
-                raise
+            # One try: whoever asked for the models waits for it, and the next probe writes again.
+            write_text_atomically(path, json.dumps(payload, separators=(",", ":")), attempts=1)
         except OSError:
             module._logger.warning(
                 "could not persist the %s model catalog", harness, exc_info=True

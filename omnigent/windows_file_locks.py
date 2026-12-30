@@ -6,8 +6,8 @@ import contextlib
 import functools
 import json
 import os
-import tempfile
 import time
+import uuid
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, TypeVar
@@ -96,26 +96,30 @@ def wrap_retry_on_sharing_violation(
 
 def write_json_with_retry(path: Path, payload: Any) -> None:
     """Atomically write ``payload`` as JSON, retrying a replace another process blocks."""
-    temporary: str | None = None
+    write_text_atomically(path, json.dumps(payload, indent=2))
+
+
+def write_text_atomically(path: Path, text: str, *, attempts: int = _REPLACE_ATTEMPTS) -> None:
+    """Write *text* to a file only this user can read, then put it in the place of *path*.
+
+    The temporary file is created once. ``tempfile`` tries name after name, practically
+    forever, in a folder where Windows denies this user new files.
+
+    :param attempts: How often to try the replace while another process holds *path* open.
+    :raises OSError: When the folder takes no new file or *path* stays blocked.
+    """
+    temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+    handle = os.open(temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     try:
-        with tempfile.NamedTemporaryFile(
-            "w",
-            encoding="utf-8",
-            dir=path.parent,
-            prefix=f".{path.name}.",
-            suffix=".tmp",
-            delete=False,
-        ) as handle:
-            temporary = handle.name
-            json.dump(payload, handle, indent=2)
-            handle.flush()
-            os.fsync(handle.fileno())
-        replace_with_retry(temporary, path)
-        temporary = None
-    finally:
-        if temporary is not None:
-            with contextlib.suppress(OSError):
-                Path(temporary).unlink(missing_ok=True)
+        with os.fdopen(handle, "w", encoding="utf-8") as file:
+            file.write(text)
+            file.flush()
+            os.fsync(file.fileno())
+        _retry_permission_error(lambda: os.replace(temporary, path), attempts)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            temporary.unlink()
+        raise
 
 
 def wrap_atomic_write_user_json(original: Callable[..., None]) -> Callable[..., None]:
