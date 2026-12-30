@@ -2393,7 +2393,7 @@ MARKER_ENTRIES = (
         f"{_CODEX_HOOKS}test_router_hooks_settings_registers_the_pretooluse_gate",
         "posix_only",
         "expects the bridge path unquoted and with the OS separator; the Windows hook command "
-        "quotes a forward-slash path (test_codex_hooks_generation_fork.py)",
+        "quotes a forward-slash path (test_router_hooks_windows.py)",
     ),
 )
 

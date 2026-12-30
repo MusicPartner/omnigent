@@ -541,7 +541,9 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
-          uv build --out-dir dist
+          # From the checkout: a wheel built from the sdist has no .git to read its commit from.
+          uv build --sdist --out-dir dist
+          uv build --wheel --out-dir dist
           uv run --no-project --with build python scripts/build_subpackages.py --out-dir dist omnigent-client omnigent-ui-sdk
           Get-ChildItem dist
 

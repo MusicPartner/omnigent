@@ -15,7 +15,7 @@ from omnigent.inner.executor import Executor, TurnComplete
 from omnigent.policies.types import FAIL_CLOSED_PHASES
 from omnigent.runtime.harnesses._executor_adapter import ExecutorAdapter
 from omnigent.runtime.harnesses._scaffold import TurnContext
-from omnigent.runtime.tool_events import QUESTION_TOOL_INSTRUCTION, install_port, tool_event_port
+from omnigent.runtime.tool_events import QUESTION_TOOL_INSTRUCTION, install_port
 from omnigent.server.schemas import CreateResponseRequest, ElicitationResult
 
 
@@ -82,5 +82,5 @@ async def test_a_codex_turn_gets_the_question_card_and_its_instruction(
     request = CreateResponseRequest(model="agent", input="hi", instructions="Be brief.")
     await adapter.run_turn(request, ctx)
 
-    assert tool_event_port(executor).question_bridge == adapter._stable_ask_question_handler
+    assert executor._form_elicitation_handler == adapter._stable_form_elicitation_handler
     assert prompts == [f"Be brief.\n\n{QUESTION_TOOL_INSTRUCTION}"]
