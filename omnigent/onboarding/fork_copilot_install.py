@@ -244,14 +244,21 @@ def configured_copilot_cli_agent() -> AcpAgentEntry | None:
 def _uses_the_cli_sign_in(entry: AcpAgentEntry) -> bool:
     """Whether *entry* starts the Copilot CLI with no model provider or token of its own.
 
-    The entry names variables, and only one with a value on this host reaches the CLI.
+    The entry names variables, and only one that a runner gets with a value reaches the CLI.
     """
+    from omnigent._fork.acp_launch_settings import runner_env
     from omnigent.onboarding.copilot_auth import COPILOT_TOKEN_ENV_VARS
 
     start = builtin_started_by(entry.command)
     if start is None or start[0] is not COPILOT_CLI:
         return False
-    given = [name.upper() for name in entry.env_passthrough if os.environ.get(name)]
+    env = runner_env()
+    # Windows variable names ignore case, and the copy of the environment holds them in capitals.
+    given = [
+        name.upper()
+        for name in entry.env_passthrough
+        if env.get(name.upper() if os.name == "nt" else name)
+    ]
     return not any(
         name in COPILOT_TOKEN_ENV_VARS or name.startswith(_OWN_PROVIDER_VARIABLES)
         for name in given

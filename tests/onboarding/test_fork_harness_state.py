@@ -253,6 +253,8 @@ def test_a_missing_sign_in_is_not_said_to_be_a_missing_program(
         ({"env_passthrough": ["COPILOT_PROVIDER_BASE_URL"]}, True),
         ({"env_passthrough": ["COPILOT_PROVIDERS_CONFIG"]}, True),
         ({"env_passthrough": ["GH_TOKEN"]}, True),
+        # Set on the host, but not passed to a runner.
+        ({"env_passthrough": ["COPILOT_PROVIDER_BEARER_TOKEN"]}, "needs-auth"),
         # Named, but without a value on this host.
         ({"env_passthrough": ["COPILOT_PROVIDER_API_KEY"]}, "needs-auth"),
         ({"env_passthrough": ["HTTPS_PROXY"]}, "needs-auth"),
@@ -273,6 +275,11 @@ def test_a_copilot_entry_needs_the_sign_in_unless_it_has_its_own_provider_or_tok
     _sign_in(monkeypatch, False)
     for name in ("COPILOT_PROVIDER_BASE_URL", "COPILOT_PROVIDERS_CONFIG", "GH_TOKEN"):
         monkeypatch.setenv(name, "set")
+    monkeypatch.setenv(
+        "OMNIGENT_RUNNER_ENV_PASSTHROUGH",
+        "COPILOT_PROVIDER_BASE_URL,COPILOT_PROVIDERS_CONFIG,COPILOT_PROVIDER_API_KEY,GH_TOKEN",
+    )
+    monkeypatch.setenv("COPILOT_PROVIDER_BEARER_TOKEN", "set")
     monkeypatch.setenv("HTTPS_PROXY", "http://proxy.example.com")
     monkeypatch.delenv("COPILOT_PROVIDER_API_KEY", raising=False)
     # An entry with the built-in agent's own name keeps its id.
