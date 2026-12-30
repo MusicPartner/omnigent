@@ -144,6 +144,7 @@ def test_the_fork_registers_its_contributors_in_today_s_nesting_order() -> None:
         ("copilot-servers-note", 63, {start}),
         ("copilot-own-memory", 65, {session}),
         ("copilot-permission-mode", 100, {spawn}),
+        ("copilot-acp-skills", 110, {spawn}),
         ("managed-connection", 200, {spawn, session}),
         ("copilot-cli-route", 250, {process, session}),
         ("privacy", 300, {spawn, process, native, session}),

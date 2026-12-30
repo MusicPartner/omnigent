@@ -446,6 +446,7 @@ async def test_only_a_chat_of_copilot_gets_them_over_acp(
     monkeypatch.setattr(
         "omnigent._fork.copilot_assets.disabled_copilot_servers", lambda *_: ["Mail"]
     )
+    monkeypatch.setattr("omnigent.inner.copilot_cli_modes.check_program", lambda *_argv: None)
     monkeypatch.setattr(asyncio, "create_subprocess_exec", AsyncMock(side_effect=OSError("no")))
     started = _acp(repo)
     with pytest.raises(OSError, match="no"):
