@@ -108,6 +108,8 @@ class CopilotSdk:
         self.hooks_missing = False
         # Takes messages during a turn; ``None`` between turns.
         self._live: LiveMessages | None = None
+        # Whether a message waits for the next turn, and whether each one does in this session.
+        self._live_waits = self._live_untraceable = False
         self._repository_may_answer = False
         self._looking = asyncio.Lock()
         # What the server tells the model beside the prompt, until the prompt hook hands it over.
@@ -146,6 +148,7 @@ class CopilotSdk:
                 reversed(messages),
             )
         )
+        self._live_waits = self._live_untraceable
         self._notices = "\n\n".join(
             notice
             for message in reversed(turn)
@@ -435,22 +438,30 @@ class CopilotSdk:
         options: dict[str, Any] = {"timeout": timeout_s}  # type: ignore[explicit-any]
         if attachments:
             options["attachments"] = attachments
-        live = self._live = LiveMessages(session)
+        live = self._live = LiveMessages(session, lambda: self.execution == "autopilot")
         try:
             answer = await self._send_with_hooks(session, prompt, options)
             states = self._executor._session_states
-            await live.answered(lambda: any(s.session is session for s in states.values()))
-            return answer
+            answered = await live.answered(
+                lambda: any(s.session is session for s in states.values())
+            )
+            return answer if answered else None  # ``None`` lets the turn report the error
         finally:
             live.close()
+            self._live_untraceable |= live.untraceable
             if self._live is live:
                 self._live = None
 
     async def send_live(self, session_key: str, content: EnqueuedContent) -> bool:
         """Send a message into the running turn; ``False`` leaves it for the next one.
 
-        The next turn explains a refusal by a policy or of a mode command to the person.
+        Behind a message that waits for the next turn, every later one waits too. The next turn
+        explains a refusal by a policy or of a mode command to the person.
         """
+        self._live_waits = self._live_waits or not await self._try_live(session_key, content)
+        return not self._live_waits
+
+    async def _try_live(self, session_key: str, content: EnqueuedContent) -> bool:
         from omnigent._fork.copilot_modes import starts_with_mode_command
         from omnigent.inner.copilot_executor import _latest_user_text
 
@@ -477,8 +488,16 @@ class CopilotSdk:
         if self._live is not live:
             return False
         # For the prompt hook, which hands them to the model beside the message.
-        self._notices = "\n\n".join(filter(None, (self._notices, *framework_notices(content))))
-        return await live.send(prompt, images)
+        before = self._notices
+        self._notices = with_these = "\n\n".join(
+            filter(None, (before, *framework_notices(content)))
+        )
+        if await live.send(prompt, images):
+            return True
+        # The refused message comes again with its notes; a hook may have taken the others.
+        if self._notices == with_these:
+            self._notices = before
+        return False
 
     async def _send_with_hooks(
         self,

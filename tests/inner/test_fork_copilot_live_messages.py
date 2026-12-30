@@ -52,12 +52,13 @@ class _Chat:
         self.events: list[Any] = []
         chat = self
 
-        async def send_and_wait(session: _FakeSession, _prompt: str, **_: Any) -> None:
+        async def send_and_wait(session: _FakeSession, _prompt: str, **_: Any) -> _FakeEvent:
             chat.session = session
             if chat.hooks_run:
                 await chat.executor._sdk.prompt_hook(None, None)
             chat.started.set()
             await chat.prompt_answered.wait()
+            return _FakeEvent("ASSISTANT_MESSAGE", {"content": "first"})
 
         async def send(_session: _FakeSession, prompt: str, **options: Any) -> str:
             chat.sent.append((prompt, options))
@@ -93,11 +94,14 @@ def _says(text: str) -> tuple[str, dict[str, Any]]:
 
 _TAKEN_UP = ("USER_MESSAGE", {"messageId": "m1"})
 _IDLE: tuple[str, dict[str, Any]] = ("SESSION_IDLE", {})
+# While a background shell of the turn still runs, Copilot reports only this.
+_ASSISTANT_IDLE: tuple[str, dict[str, Any]] = ("ASSISTANT_IDLE", {})
 
 
+@pytest.mark.parametrize("idle", [_IDLE, _ASSISTANT_IDLE])
 @pytest.mark.parametrize("late", [False, True])
 async def test_the_turn_stays_open_until_the_message_is_answered(
-    monkeypatch: pytest.MonkeyPatch, late: bool
+    monkeypatch: pytest.MonkeyPatch, late: bool, idle: tuple[str, dict[str, Any]]
 ) -> None:
     """Copilot takes it up in the turn, or in a run of its own when the turn was nearly over."""
     chat = _Chat(monkeypatch)
@@ -107,11 +111,11 @@ async def test_the_turn_stays_open_until_the_message_is_answered(
     assert await chat.executor.enqueue_session_message("conv1", "and this") is True
 
     if late:
-        chat.report(_IDLE)
+        chat.report(idle)
         chat.prompt_answered.set()
         done, _ = await asyncio.wait({chat.turn}, timeout=0.05)
         assert not done
-    chat.report(_TAKEN_UP, _says("second"), _IDLE)
+    chat.report(_TAKEN_UP, _says("second"), idle)
     chat.prompt_answered.set()
 
     assert await chat.end() == "first\n\nsecond"
@@ -161,6 +165,9 @@ async def test_a_message_the_turn_may_not_take_waits_for_the_next_one(
     content = "" if why == "no text" else text.get(why, "and this")
     assert await chat.executor.enqueue_session_message("conv1", content) is False
 
+    # A later message waits too, so that they arrive in the order they were sent.
+    await chat.executor._sdk.prompt_hook(None, None)
+    assert await chat.executor.enqueue_session_message("conv1", "and that") is False
     assert chat.sent == []
     assert ("secret" in asked) is (why == "policy")
     chat.prompt_answered.set()
@@ -200,6 +207,20 @@ async def test_the_notes_of_the_server_go_to_the_hook_and_not_into_the_message(
     await chat.end()
 
 
+async def test_the_notes_of_a_refused_message_do_not_go_to_the_next_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    chat = _Chat(monkeypatch)
+    chat.reply = _JsonRpcError("no")
+    await chat.begin()
+    note = {"type": FRAMEWORK_NOTICE_BLOCK_TYPE, "context": "Sent by another person."}
+    content = [note, {"type": "input_text", "text": "and this"}]
+    assert await chat.executor.enqueue_session_message("conv1", content) is False
+    assert await chat.executor._sdk.prompt_hook(None, None) is None
+    chat.prompt_answered.set()
+    await chat.end()
+
+
 async def test_a_stop_ends_the_wait_for_the_answer(monkeypatch: pytest.MonkeyPatch) -> None:
     chat = _Chat(monkeypatch)
     await chat.begin()
@@ -211,19 +232,51 @@ async def test_a_stop_ends_the_wait_for_the_answer(monkeypatch: pytest.MonkeyPat
     assert isinstance(chat.events[-1], ExecutorError)
 
 
-@pytest.mark.parametrize("failed", [False, True])
-async def test_a_message_without_an_answer_does_not_hold_the_turn(
-    monkeypatch: pytest.MonkeyPatch, failed: bool
+@pytest.mark.parametrize(
+    ("then", "said"),
+    [
+        ([_TAKEN_UP, ("SESSION_ERROR", {"message": "no quota"})], "no quota"),
+        ([], "send the message again"),
+    ],
+)
+async def test_a_message_without_an_answer_ends_the_turn_with_the_reason(
+    monkeypatch: pytest.MonkeyPatch, then: list[tuple[str, dict[str, Any]]], said: str
 ) -> None:
     chat = _Chat(monkeypatch)
-    monkeypatch.setattr(copilot_live_messages, "_TAKE_UP_S", 60.0 if failed else 0.0)
+    monkeypatch.setattr(copilot_live_messages, "_TAKE_UP_S", 60.0 if then else 0.0)
     await chat.begin()
     await chat.executor.enqueue_session_message("conv1", "and this")
-    if failed:
-        chat.report(_TAKEN_UP, ("SESSION_ERROR", {"message": "no quota"}))
+    chat.report(_IDLE)
+    chat.prompt_answered.set()
+    await asyncio.sleep(0)
+    chat.report(*then)
+    await asyncio.wait_for(chat.turn, 5)
+    assert isinstance(chat.events[-1], ExecutorError)
+    assert said in chat.events[-1].message
+
+    # Copilot named no message as taken up: from now on each one waits for the next turn.
+    chat.started.clear()
+    chat.prompt_answered.clear()
+    await chat.begin()
+    accepted = await chat.executor.enqueue_session_message("conv1", "and this")
+    assert accepted is bool(then)
+    chat.report(_TAKEN_UP, _IDLE)
     chat.prompt_answered.set()
     await chat.end()
-    assert isinstance(chat.events[-1], ExecutorError if failed else TurnComplete)
+    assert isinstance(chat.events[-1], TurnComplete)
+
+
+async def test_autopilot_answers_until_it_stops(monkeypatch: pytest.MonkeyPatch) -> None:
+    chat = _Chat(monkeypatch)
+    chat.executor._sdk.execution = "autopilot"
+    await chat.begin()
+    await chat.executor.enqueue_session_message("conv1", "and this")
+    chat.prompt_answered.set()
+    chat.report(_TAKEN_UP, _ASSISTANT_IDLE, ("SESSION_IDLE", {"mode": "autopilot"}))
+    done, _ = await asyncio.wait({chat.turn}, timeout=0.05)
+    assert not done
+    chat.report(_says("second"), ("SESSION_AUTOPILOT_STOPPED", {}))
+    assert await chat.end() == "second"
 
 
 async def test_the_executor_says_what_it_takes() -> None:
