@@ -15,7 +15,7 @@ import secrets
 from collections.abc import Callable
 from typing import Any
 
-from omnigent.inner.codex_sdk_policy_hook import _OWNER_ATTR
+from omnigent.inner.codex_sdk_policy_hook import OWNER_ATTR
 from omnigent.inner.unwatched_answer import UnwatchedAnswer, unwatched_answer
 
 logger = logging.getLogger(__name__)
@@ -55,7 +55,7 @@ async def ask_person(owner: object, params: dict[str, Any]) -> dict[str, Any] | 
 async def answer_user_input(session: Any, message: dict[str, Any]) -> None:
     """Reply to one ``item/tool/requestUserInput`` request, always, so Codex never waits."""
     params = message.get("params") or {}
-    result = await ask_person(getattr(session, _OWNER_ATTR, None), params)
+    result = await ask_person(getattr(session, OWNER_ATTR, None), params)
     if isinstance(result, UnwatchedAnswer):
         # Codex takes nothing but answers, so the model reads the reason as one.
         told = {"answers": [str(result)]}

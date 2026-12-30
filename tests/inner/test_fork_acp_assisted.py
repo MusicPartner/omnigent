@@ -37,29 +37,6 @@ def executor(mode: str = "assisted") -> AcpExecutor:
 
 
 @pytest.mark.parametrize(
-    "version,accepted",
-    [
-        ("1.0.104", False),
-        ("unknown", False),
-        ("1.0.128", False),
-        ("1.0.129", True),
-        ("1.0.130-2", True),
-    ],
-)
-def test_version_floor(version: str, accepted: bool, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        cli_modes.subprocess,
-        "run",
-        lambda *a, **kw: SimpleNamespace(stdout=f"GitHub Copilot CLI {version}.\n"),
-    )
-    if accepted:
-        cli_modes.check_version("copilot")
-    else:
-        with pytest.raises(hook.HookUnavailableError, match=r"1\.0\.129"):
-            cli_modes.check_version("copilot")
-
-
-@pytest.mark.parametrize(
     ("name", "text", "repair"),
     [
         (switch._FILES[0], switch._ON, 'Remove "disableAllHooks"'),
@@ -483,7 +460,7 @@ async def copilot(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     prompts = tmp_path / "prompts.jsonl"
     monkeypatch.setattr(cli_modes, "is_copilot_command", lambda _command: True)
     monkeypatch.setattr(hook, "is_copilot_command", lambda _command: True)
-    monkeypatch.setattr(cli_modes, "check_version", lambda _binary: None)
+    monkeypatch.setattr(cli_modes, "check_program", lambda *_argv: None)
     monkeypatch.setattr(hook, "opted_in", lambda _environ=None: False)
     monkeypatch.setenv("COPILOT_HOME", str(tmp_path / "copilot-home"))
     created: list[AcpExecutor] = []
@@ -812,7 +789,7 @@ async def test_manual_session_in_a_non_agent_mode_gets_the_gate(
     monkeypatch.setenv("HARNESS_COPILOT_EXECUTION_MODE", execution)
     monkeypatch.setenv("COPILOT_HOME", str(tmp_path))
     monkeypatch.setattr(hook, "opted_in", lambda _: False)
-    monkeypatch.setattr(cli_modes, "check_version", lambda _binary: None)
+    monkeypatch.setattr(cli_modes, "check_program", lambda *_argv: None)
     ex = executor("manual")
     ex._policy_evaluator = AsyncMock()
     started = AsyncMock()
@@ -883,18 +860,6 @@ async def test_a_spec_manual_session_keeps_its_old_checks(
     ex._argv.append("--yolo")
     with pytest.raises(hook.HookUnavailableError, match="already sets a permission mode"):
         await ex._start_process()
-
-
-async def test_a_spec_manual_session_has_no_version_floor(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.delenv("HARNESS_COPILOT_EXECUTION_MODE")
-    checked = AsyncMock()
-    monkeypatch.setattr(cli_modes, "check_version", checked)
-    started = AsyncMock()
-    await cli_modes.wrap_start(started)(executor("manual"))
-    started.assert_awaited_once()
-    checked.assert_not_called()
 
 
 @pytest.mark.parametrize(

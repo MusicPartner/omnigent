@@ -13,13 +13,11 @@ _BORROWED = {
     ("_fork.copilot_native_calls", "inner.copilot_tool_hook", "_KIND_BY_TOOL"),
     ("_fork.copilot_native_calls", "inner.copilot_tool_hook", "_SHELL_TOOLS"),
     ("_fork.copilot_native_hooks", "inner.copilot_tool_hook", "_SHELL_TOOLS"),
-    ("_fork.copilot_native_windows", "native.windows_mux_shim", "_ModuleProxy"),
 }
 # The version of a program comes from ``onboarding/harness_install.py``.
 _ASKS_FOR_A_VERSION = {
     # The terminal's own environment can start another version than the host's.
     "_fork.copilot_native_policy",
-    "inner.copilot_cli_modes",
 }
 # ``write_text_atomically`` replaces a file in one step, also while another process reads it.
 _REPLACES_A_FILE = {
@@ -35,7 +33,7 @@ _WITHOUT_AN_OWNER = (
     "inner/copilot_native_harness.py"
 )
 # Private names taken from another module of the same feature; lower it when some go.
-_PRIVATE_NAMES_WITHIN_A_FEATURE = 91
+_PRIVATE_NAMES_WITHIN_A_FEATURE = 77
 
 
 def _nodes() -> Iterator[tuple[str, ast.AST]]:

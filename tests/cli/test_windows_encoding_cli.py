@@ -210,7 +210,7 @@ def test_secret_files_are_owner_only_and_fail_closed(
         def write_file(self, path: Path, data: bytes) -> None:
             raise OSError("access check failed")
 
-    monkeypatch.setattr(windows_auth_tokens, "_owner_acl", FailingAcl)
+    monkeypatch.setattr(windows_auth_tokens, "owner_only_acl", FailingAcl)
     with pytest.raises(OSError, match="owner-only"):
         onboarding_secrets._write_secrets_file({"anthropic": "replacement"})
     assert onboarding_secrets._read_secrets_file() == {"anthropic": f"sk-{SWEDISH}"}
@@ -254,7 +254,7 @@ def test_restricting_a_shared_cookie_secret_warns_once_or_fails_clearly(
     if obstacle == "read-only":
         cookie_file.chmod(0o444)
     if obstacle == "no access lists":
-        monkeypatch.setattr(windows_auth_tokens, "_owner_acl", NoAccessLists)
+        monkeypatch.setattr(windows_auth_tokens, "owner_only_acl", NoAccessLists)
     with (
         cookie_file.open("rb") if obstacle == "held open" else contextlib.nullcontext(),
         pytest.raises(OSError, match="owner-only") as failure,

@@ -17,7 +17,7 @@ from omnigent.harnesses.codex_native.async_question import (
 )
 from omnigent.inner.codex_executor import _CodexAppServerSession
 from omnigent.inner.codex_sdk_async_question import AsyncQuestions
-from omnigent.inner.codex_sdk_policy_hook import _OWNER_ATTR
+from omnigent.inner.codex_sdk_policy_hook import OWNER_ATTR
 from tests.inner.test_codex_sdk_question import _Owner
 
 # Recorded shape of an async question's ``item/completed`` frame.
@@ -105,7 +105,7 @@ async def test_other_items_ask_nothing_and_a_question_without_choices_takes_text
 async def test_for_session_reads_the_owner_the_policy_hook_attached() -> None:
     owner = _Owner({"Pick one": "Alpha"})
     session = _CodexAppServerSession(codex_path="codex", cwd=".", env={}, tool_executor=None)
-    setattr(session, _OWNER_ATTR, owner)
+    setattr(session, OWNER_ATTR, owner)
     questions = AsyncQuestions.for_session(session)
     questions.observe(ASYNC_FRAME)
     assert len(await questions.collect()) == 1
@@ -117,7 +117,7 @@ def _session(owner: _Owner, request: AsyncMock) -> _CodexAppServerSession:
     session._proc = _FakeProcess()
     session.thread_id = "thread-1"
     session._request = request
-    setattr(session, _OWNER_ATTR, owner)
+    setattr(session, OWNER_ATTR, owner)
     return session
 
 

@@ -16,7 +16,7 @@ async def _retire_runner(module: Any, conv: Any, app_state: Any, conversation_st
 
     from omnigent.server.connection_session_sweep import (
         STALE_RUNNER_LABEL,
-        _end_runner,
+        end_runner,
         runner_rests,
     )
 
@@ -31,7 +31,7 @@ async def _retire_runner(module: Any, conv: Any, app_state: Any, conversation_st
         await asyncio.to_thread(conversation_store.clear_runner_id, conv.id, expected_binding=conv)
     except ValueError:
         return True  # Another dispatch replaced the binding. Reload it.
-    await _end_runner(conv, app_state.host_registry)
+    await end_runner(conv, app_state.host_registry)
     await asyncio.to_thread(
         conversation_store.replace_label_if,
         conv.id,

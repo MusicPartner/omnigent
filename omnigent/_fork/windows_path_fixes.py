@@ -108,7 +108,7 @@ def _agent_cache_extract(original: Any, module: Any) -> Any:
     return windows_resolve.wrap_extract_and_cache(original)
 
 
-def _workspace_relative_path(original: Any, module: Any) -> Any:
+def workspace_relative_path(original: Any, module: Any) -> Any:
     if sys.platform != "win32":
         return passthrough(original)
     return _fixes().wrap_workspace_relative_path(original)
@@ -296,28 +296,28 @@ _PATCHES = [
     (
         "omnigent.workspace_fs",
         "_validate_path",
-        _workspace_relative_path,
+        workspace_relative_path,
         "a179a3c2101f6225",
         _HOST_WORKSPACE_PATH_REASON,
     ),
     (
         "omnigent.host.workspace_search",
         "_validate_path",
-        _workspace_relative_path,
+        workspace_relative_path,
         "a179a3c2101f6225",
         _HOST_WORKSPACE_PATH_REASON,
     ),
     (
         "omnigent.host.workspace_text_priority",
         "_validate_path",
-        _workspace_relative_path,
+        workspace_relative_path,
         "a179a3c2101f6225",
         _HOST_WORKSPACE_PATH_REASON,
     ),
     (
         "omnigent.host.workspace_git.working_copy",
         "_validate_path",
-        _workspace_relative_path,
+        workspace_relative_path,
         "a179a3c2101f6225",
         _HOST_WORKSPACE_PATH_REASON,
     ),

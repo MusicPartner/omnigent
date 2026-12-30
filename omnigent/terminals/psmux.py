@@ -35,7 +35,7 @@ from omnigent.inner.terminal import (
 )
 from omnigent.native import owner_claim
 from omnigent.native.mux import MUX_CONNECT_WAITS_S, mux_not_reached, psmux_on_path
-from omnigent.native.mux import _psmux_on_path_cached as _psmux_on_path_cached
+from omnigent.native.mux import psmux_on_path_cached as psmux_on_path_cached
 
 logger = logging.getLogger(__name__)
 

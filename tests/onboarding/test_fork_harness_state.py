@@ -11,6 +11,7 @@ import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
+from unittest.mock import AsyncMock
 
 import click
 import pytest
@@ -22,6 +23,9 @@ from omnigent.errors import OmnigentError
 from omnigent.host import connect
 from omnigent.host.frames import HostLaunchRunnerFrame
 from omnigent.host.identity import HostIdentity
+from omnigent.inner import copilot_cli_modes
+from omnigent.inner.acp_copilot_policy_hook import HookUnavailableError
+from omnigent.inner.acp_executor import AcpAgentConfig, AcpExecutor
 from omnigent.inner.datamodel import TerminalEnvSpec
 from omnigent.onboarding import (
     copilot_auth,
@@ -535,7 +539,7 @@ def test_an_acp_entry_with_its_own_path_is_judged_and_updated_by_that_path(
         "silent",
     ],
 )
-def test_the_start_of_a_copilot_terminal_gives_the_verdict_of_the_list(
+def test_the_start_of_a_copilot_program_gives_the_verdict_of_the_list(
     host: Host, output: str, too_old: str | None
 ) -> None:
     program = host.install("copilot", output)
@@ -545,14 +549,72 @@ def test_the_start_of_a_copilot_terminal_gives_the_verdict_of_the_list(
         copilot_native_policy._require_http_hooks(TerminalEnvSpec(command=str(program)))
     except OmnigentError as exc:
         refusal = str(exc)
+    acp_refusal = None
+    try:
+        copilot_cli_modes.check_program(str(program))
+    except HookUnavailableError as exc:
+        acp_refusal = str(exc)
 
     if too_old is None:
-        assert (_state("copilot-native"), refusal) == (True, None)
+        assert (_state("copilot-native"), refusal, acp_refusal) == (True, None, None)
         return
     assert _state("copilot-native") == "version-too-low"
     reported, _hint = _sentences("copilot-native")
     assert refusal is not None and reported is not None
     assert too_old in reported and reported.removesuffix(".") in refusal
+    assert acp_refusal == reported
+
+
+@pytest.mark.parametrize("mode", ["manual", "assisted"])
+async def test_an_old_copilot_that_an_agent_file_names_is_refused_by_its_start(
+    host: Host, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    """The host's check sees only the id ``acp`` of such an agent, not its command."""
+    monkeypatch.delenv("HARNESS_COPILOT_EXECUTION_MODE", raising=False)
+    program = host.install("copilot", _answer("copilot", "1.0.128"))
+    assert not harness_readiness.harness_is_configured("acp:copilot-cli")
+    assert harness_install.missing_harness_cli("acp") is None
+    command = f'"{program.as_posix()}" --acp'
+    started = AsyncMock()
+
+    with pytest.raises(HookUnavailableError, match=r"1\.0\.128 is too old; 1\.0\.129 or newer"):
+        await copilot_cli_modes.wrap_start(started)(
+            AcpExecutor(AcpAgentConfig(command=command, permission_mode=mode))
+        )
+
+    started.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "argument", ["--prefer-version 1.0.81", "--prefer-version=1.0.81", "--no-auto-update"]
+)
+async def test_an_argument_that_can_start_another_copilot_is_refused_in_both_forms(
+    host: Host, argument: str
+) -> None:
+    program = host.install("copilot", _answer("copilot", "1.0.129"))
+    executor = AcpExecutor(AcpAgentConfig(command=f'"{program.as_posix()}" --acp {argument}'))
+    started = AsyncMock()
+
+    with pytest.raises(OmnigentError) as terminal:
+        copilot_native_policy._require_http_hooks(
+            TerminalEnvSpec(command=str(program), args=argument.split())
+        )
+    with pytest.raises(HookUnavailableError) as acp:
+        await copilot_cli_modes.wrap_start(started)(executor)
+
+    started.assert_not_awaited()
+    assert f"argument {argument.replace('=', ' ').split()[0]} can start another" in str(acp.value)
+    assert str(acp.value) in str(terminal.value)
+
+
+async def test_a_copilot_that_is_not_there_is_not_called_old(host: Host) -> None:
+    missing = (host.folder / "gone" / "copilot").as_posix()
+    executor = AcpExecutor(AcpAgentConfig(command=f'"{missing}" --acp'))
+
+    with pytest.raises(HookUnavailableError, match="GitHub Copilot was not found") as refused:
+        await copilot_cli_modes.wrap_start(AsyncMock())(executor)
+
+    assert "gone" in str(refused.value) and "newer" not in str(refused.value)
 
 
 def test_a_program_that_fails_has_no_version_whatever_it_prints(host: Host) -> None:

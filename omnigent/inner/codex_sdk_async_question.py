@@ -18,7 +18,7 @@ import asyncio
 from typing import TYPE_CHECKING, Any
 
 from omnigent.errors import HarnessTransportClosedError
-from omnigent.inner.codex_sdk_policy_hook import _OWNER_ATTR
+from omnigent.inner.codex_sdk_policy_hook import OWNER_ATTR
 from omnigent.inner.codex_sdk_question import ask_person
 from omnigent.inner.unwatched_answer import UnwatchedAnswer
 
@@ -56,7 +56,7 @@ class AsyncQuestions:
     @classmethod
     def for_session(cls, session: object) -> AsyncQuestions:
         """Build the bridge for *session*'s owning executor."""
-        return cls(getattr(session, _OWNER_ATTR, None))
+        return cls(getattr(session, OWNER_ATTR, None))
 
     def observe(self, params: dict[str, Any]) -> None:
         """Start a card for each new async question in ``item/completed`` *params*."""

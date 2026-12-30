@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from omnigent._fork.codex_hook_facts import _ask_the_launcher
+from omnigent._fork.codex_hook_facts import ask_the_launcher
 
 _NO_LAUNCHER = "The program that started Claude Code does not answer; start the session again."
 
@@ -27,7 +27,7 @@ def believe(address: str) -> None:
     from omnigent.harnesses.claude_native import hook
     from omnigent.native import native_policy_hook
 
-    facts = _ask_the_launcher(address)
+    facts = ask_the_launcher(address)
     session_id, server_url, known = facts["session_id"], facts["server_url"], facts["relay"]
     if not session_id:
         raise ValueError("the terminal belongs to no session")

@@ -15,7 +15,7 @@ import re
 from collections.abc import AsyncIterator
 from typing import Any
 
-from omnigent.onboarding.copilot_cli_login import _TOKEN_LIKE, redact_token_text
+from omnigent.onboarding.copilot_cli_login import TOKEN_LIKE, redact_token_text
 from omnigent.onboarding.harness_login import CodexDeviceLogin
 
 _BY_HAND = "Run `copilot login` in a terminal on this machine instead."
@@ -45,7 +45,7 @@ class _NoSecrets(logging.Filter):
         text = record.getMessage()
         if record.exc_info:
             text += "\n" + logging.Formatter().formatException(record.exc_info)
-        clean = _USER_CODE.sub("[redacted]", _TOKEN_LIKE.sub("[redacted]", text))
+        clean = _USER_CODE.sub("[redacted]", TOKEN_LIKE.sub("[redacted]", text))
         if clean != text:
             record.msg, record.args = clean, ()
             record.exc_info = record.exc_text = None

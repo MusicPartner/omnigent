@@ -31,7 +31,7 @@ from omnigent.stores.host_store import HostStore
 
 # The report reads local versions and cached latest versions; a stalled host
 # should fail the request well before a full install would.
-_HARNESS_REPORT_TIMEOUT_S = 60.0
+HARNESS_REPORT_TIMEOUT_S = 60.0
 # Task-name prefix marking an in-flight harness update in ``inflight_installs``,
 # so the install route can tell an update apart from an install.
 HARNESS_UPDATE_TASK_PREFIX = "harness-update:"
@@ -66,7 +66,7 @@ async def _proxy_harness_report(
         request_id=request_id,
         pending=host_conn.pending_harness_reports,
         frame=HostHarnessReportFrame(request_id=request_id, check_latest=check_latest),
-        timeout_s=_HARNESS_REPORT_TIMEOUT_S,
+        timeout_s=HARNESS_REPORT_TIMEOUT_S,
         action="send its harness report",
     )
 
@@ -305,7 +305,7 @@ def register_harness_routes(
             request_id=request_id,
             pending=conn.pending_harness_reports,
             frame=HostAcpAgentsFrame(request_id, action, agent),
-            timeout_s=_HARNESS_REPORT_TIMEOUT_S,
+            timeout_s=HARNESS_REPORT_TIMEOUT_S,
             action="answer the ACP agent request",
         )
         if result.get("status") != "ok":

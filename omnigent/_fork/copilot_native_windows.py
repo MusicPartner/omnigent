@@ -204,9 +204,9 @@ def _targeted_paste(original: Callable[..., Any], module: Any) -> Any:
 def _utf8_pane(original: Any, module: Any) -> Any:  # noqa: ARG001
     if sys.platform != "win32":
         return original
-    from omnigent.native.windows_mux_shim import _ModuleProxy
+    from omnigent.native.windows_mux_shim import ModuleProxy
 
-    return _ModuleProxy(
+    return ModuleProxy(
         original, {"run": functools.partial(original.run, encoding="utf-8", errors="replace")}
     )
 

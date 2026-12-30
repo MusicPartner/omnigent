@@ -18,7 +18,7 @@ from omnigent.native.mux import run_reaching_mux, terminal_mux_program
 _NESTED_SESSION_ENV = "PSMUX_SESSION"
 
 
-class _ModuleProxy:
+class ModuleProxy:
     """Delegate every attribute to the real module except the explicit overrides."""
 
     def __init__(self, real: Any, overrides: dict[str, Any]) -> None:
@@ -59,7 +59,7 @@ def proxy_asyncio(real_asyncio: Any, flag: Callable[[], bool]) -> Any:
         process = await asyncio.create_subprocess_exec(program, *args[1:], **kwargs)
         return _ConsoleAttach(process, (program, *args[1:]), modes)
 
-    return _ModuleProxy(real_asyncio, {"create_subprocess_exec": create_subprocess_exec})
+    return ModuleProxy(real_asyncio, {"create_subprocess_exec": create_subprocess_exec})
 
 
 _CONSOLE = ("CONIN$", "CONOUT$")
@@ -190,7 +190,7 @@ def proxy_subprocess(real_subprocess: Any, flag: Callable[[], bool]) -> Any:
             return real_run(*call_args, **kwargs)
         return run_reaching_mux(lambda: real_run(*call_args, **kwargs))
 
-    return _ModuleProxy(real_subprocess, {"run": run})
+    return ModuleProxy(real_subprocess, {"run": run})
 
 
 def proxy_shutil(real_shutil: Any, flag: Callable[[], bool]) -> Any:
@@ -205,4 +205,4 @@ def proxy_shutil(real_shutil: Any, flag: Callable[[], bool]) -> Any:
 
         return shutil.which(_mux_name(cmd, flag), *args, **kwargs)
 
-    return _ModuleProxy(real_shutil, {"which": which})
+    return ModuleProxy(real_shutil, {"which": which})

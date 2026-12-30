@@ -318,7 +318,7 @@ def _clear_routing(
     conversation_store.set_labels(conversation.id, {PROJECT_CONNECTION_NOTE_LABEL_KEY: note})
 
 
-async def _end_runner(conversation: Conversation, host_registry: Any) -> bool:
+async def end_runner(conversation: Conversation, host_registry: Any) -> bool:
     """Stop the host runner behind *conversation*; ``False`` when it has none to stop."""
     if not (conversation.host_id and conversation.runner_id and host_registry):
         return False
@@ -417,7 +417,7 @@ async def apply_connection_change(
 
     async def end(conversation: Conversation, stop: bool) -> bool:
         try:
-            ended = await _end_runner(conversation, host_registry)
+            ended = await end_runner(conversation, host_registry)
         except Exception:
             _logger.warning(
                 "Could not end the runner of session %s", conversation.id, exc_info=True

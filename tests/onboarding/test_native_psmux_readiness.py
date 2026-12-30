@@ -15,7 +15,7 @@ from omnigent.terminals import psmux
 def test_native_terminal_supported(windows, present, expected, monkeypatch):
     monkeypatch.setattr(psmux, "IS_WINDOWS", windows)
     # The support check reads the cached PATH lookup, not shutil.which.
-    psmux._psmux_on_path_cached.cache_clear()
+    psmux.psmux_on_path_cached.cache_clear()
     monkeypatch.setattr(psmux, "psmux_on_path", lambda: "psmux.exe" if present else None)
     assert psmux.native_terminal_supported() is expected
 

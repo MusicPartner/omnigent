@@ -30,8 +30,8 @@ from omnigent.project_connections import (
     MANAGED_CONNECTION_LABEL_KEY,
     PROJECT_CONNECTION_LABEL_KEY,
     ProjectConnectionError,
-    _load_settings_value,
     ambient_credentials_to_strip,
+    load_settings_value,
     merge_claude_settings,
     split_routing_label,
     split_selector_args,
@@ -189,7 +189,7 @@ class ClaudeLaunchPlan(_ConnectionLaunchPlan):
         if len(values) > 1:
             from omnigent.harnesses.claude_native.bridge import _write_json_file
 
-            merged = merge_claude_settings(_load_settings_value(values[-1]), values[:-1])
+            merged = merge_claude_settings(load_settings_value(values[-1]), values[:-1])
             try:
                 _write_json_file(Path(values[-1]), merged)
             except OSError as exc:
