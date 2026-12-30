@@ -282,7 +282,7 @@ register(
         "omnigent.inner.copilot_executor",
         "CopilotExecutor.run_turn",
         _refuse_mode_commands,
-        "640e651510c1ecee",
+        "3ea8a04ce127d22d",
         "a turn cannot change the session's permission or execution mode",
     )
 )

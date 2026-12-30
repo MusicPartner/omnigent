@@ -111,6 +111,54 @@ def test_copilots_cached_tokens_are_not_billed_as_new_input_too(
     assert usage.get("total_tokens") == total.get("totalTokens")
 
 
+def _reported(sent: int, out: int, read: int, written: int, *, apart: int = 0) -> dict[str, Any]:
+    counts = {"inputTokens": sent, "outputTokens": out, "totalTokens": sent + out + apart}
+    return {"usage": {**counts, "cachedReadTokens": read, "cachedWriteTokens": written}}
+
+
+def _counted(executor: AcpExecutor, result: dict[str, Any]) -> tuple[int, ...]:
+    usage = executor._usage_with_active_model(result)
+    assert usage is not None
+    cached = usage["cache_read_input_tokens"], usage["cache_creation_input_tokens"]
+    return (usage["input_tokens"], usage["output_tokens"], *cached)
+
+
+def test_each_token_of_a_copilot_session_is_counted_in_one_turn_and_once() -> None:
+    executor = _executor()
+    executor._session_id = "first"
+    # As Copilot 1.0.129 sent them; the model reported 60, 51 and 11 + 13 new tokens.
+    turns = [(32060, 7, 0, 32000), (64439, 15, 32328, 32000), (130163, 29, 96828, 33200)]
+    counted = [_counted(executor, _reported(*turn)) for turn in turns]
+    assert counted == [(60, 7, 0, 32000), (51, 8, 32328, 0), (24, 14, 64500, 1200)]
+    # A command such as /compact repeats the total.
+    assert _counted(executor, _reported(*turns[-1])) == (0, 0, 0, 0)
+    # A report without the cached counts does not start them again at zero.
+    without = {"inputTokens": 131163, "outputTokens": 30, "totalTokens": 131193}
+    usage = executor._usage_with_active_model({"usage": without})
+    assert usage == {"input_tokens": 1000, "output_tokens": 1, "total_tokens": 1001}
+    assert _counted(executor, _reported(164163, 40, 128828, 33200)) == (1000, 10, 32000, 0)
+    # The total of another session starts at zero, also when it is the larger one.
+    executor._session_id = "second"
+    assert _counted(executor, _reported(140000, 40, 100000, 34000)) == (6000, 40, 100000, 34000)
+    # The same session loaded by a new process starts at zero too.
+    executor._proc = Mock(returncode=None)
+    assert _counted(executor, _reported(150000, 50, 110000, 35000)) == (5000, 50, 110000, 35000)
+
+
+def test_a_copilot_that_reports_each_turn_or_cached_tokens_apart_is_counted_once_too() -> None:
+    executor = _executor()
+    assert _counted(executor, _reported(32060, 7, 0, 32000)) == (60, 7, 0, 32000)
+    assert _counted(executor, _reported(32379, 8, 32328, 0)) == (51, 8, 32328, 0)
+    apart = _reported(60, 7, 900, 100, apart=1000)
+    assert _counted(_executor(), apart) == (60, 7, 900, 100)
+
+
+def test_the_counts_of_another_agent_stay_as_it_sent_them() -> None:
+    executor = _executor("some-agent")
+    for _ in range(2):
+        assert _counted(executor, _reported(1000, 50, 900, 10)) == (1000, 50, 900, 10)
+
+
 _WARNS = "Warning: Connected Connectors could not be loaded; existing tools stay available."
 
 

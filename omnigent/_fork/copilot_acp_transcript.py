@@ -18,6 +18,15 @@ from omnigent._fork.patches import Patch, register
 _EXECUTOR = "omnigent.inner.acp_executor"
 # Executor attribute: the tokens in the context window, as the CLI reported them this turn.
 _CONTEXT_TOKENS_ATTR = "_omnigent_context_tokens"
+# Executor attribute: the session and the token counts of its last report.
+_COUNTED_ATTR = "_omnigent_counted_tokens"
+_TOKEN_COUNTS = (
+    "input_tokens",
+    "output_tokens",
+    "total_tokens",
+    "cache_read_input_tokens",
+    "cache_creation_input_tokens",
+)
 _WARNING = "Warning: "
 
 
@@ -98,16 +107,35 @@ def _handle_session_update(
     return handle
 
 
-def _take_cache_reads_out_of_input(usage: dict[str, Any]) -> None:
+def _usage_of_this_turn(self: Any, usage: dict[str, Any]) -> None:
+    """Take what earlier turns used out of *usage*.
+
+    Copilot reports a running total. It starts again at zero with each session it opens or
+    loads, and a count below the last one shows a version that reports each turn by itself.
+    """
+    reported = {key: usage[key] for key in _TOKEN_COUNTS if key in usage}
+    session = (self._proc, self._session_id)
+    counted_session, counted = self.__dict__.get(_COUNTED_ATTR, (None, {}))
+    if session == counted_session and all(
+        count >= counted.get(key, 0) for key, count in reported.items()
+    ):
+        usage.update({key: count - counted.get(key, 0) for key, count in reported.items()})
+        # A count that this report leaves out goes on from its last known value.
+        reported = {**counted, **reported}
+    setattr(self, _COUNTED_ATTR, (session, reported))
+
+
+def _take_cached_out_of_input(usage: dict[str, Any]) -> None:
     """Leave only new input in ``input_tokens``, as the cost calculation expects.
 
-    Copilot's other two forms count cached reads as input. A total that holds them on top of
-    the input shows a version that does not.
+    Copilot counts tokens read from and written to the cache as input. What its total holds on
+    top of input and output shows a version that does not.
     """
-    cached = usage.get("cache_read_input_tokens", 0)
+    cached = usage.get("cache_read_input_tokens", 0) + usage.get("cache_creation_input_tokens", 0)
     sent = usage.get("input_tokens", 0)
-    if cached and usage.get("total_tokens", 0) < sent + usage.get("output_tokens", 0) + cached:
-        usage["input_tokens"] = max(sent - cached, 0)
+    apart = max(usage.get("total_tokens", 0) - sent - usage.get("output_tokens", 0), 0)
+    if cached > apart:
+        usage["input_tokens"] = max(sent - (cached - apart), 0)
 
 
 def _usage_with_active_model(original: Callable[..., Any], module: ModuleType) -> Any:  # noqa: ARG001
@@ -117,7 +145,8 @@ def _usage_with_active_model(original: Callable[..., Any], module: ModuleType) -
     def usage_of(self: Any, result: dict[str, Any]) -> dict[str, Any] | None:
         usage = original(self, result)
         if usage is not None and drives_copilot_cli(self):
-            _take_cache_reads_out_of_input(usage)
+            _usage_of_this_turn(self, usage)
+            _take_cached_out_of_input(usage)
         used = self.__dict__.pop(_CONTEXT_TOKENS_ATTR, None)
         if used is None:
             return usage
@@ -145,6 +174,6 @@ register(
         "AcpExecutor._usage_with_active_model",
         _usage_with_active_model,
         "08e264390b99d1e4",
-        "fill the context ring of a Copilot ACP session",
+        "count each token of a Copilot ACP session once, and fill its context ring",
     )
 )
