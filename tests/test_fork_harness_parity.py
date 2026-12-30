@@ -97,7 +97,7 @@ _OWN_SIGN_IN = "Copilot signs in to GitHub, not to a model provider"
 _NO_TITLE = "open: no small model writes titles, so a chat keeps its first message as title"
 _TYPES = "a type only: HARNESS_EXECUTORS holds the harnesses and has Copilot"
 _ROUTING = "open: S20, WEB-30, no routing of turns or sub-agents to or from Copilot"
-_SIGN_IN = "open: S10, S11, WEB-20 to WEB-22, Settings names `copilot login` for the terminal"
+_SIGN_IN = "open: S11, Settings stores no token for Copilot yet: `omni setup` does"
 
 # (harness form, place, reason). ``module:*`` stands for every list of a module.
 _REASONS: tuple[tuple[str, str, str], ...] = (
@@ -149,7 +149,21 @@ _REASONS: tuple[tuple[str, str, str], ...] = (
         "a fork gets the history as text: Copilot's recording is not rebuilt",
     ),
     (TERMINAL, "web forkHarness.ts:NATIVE_REBUILD_HARNESSES", "in PREAMBLE_FORK_HARNESSES"),
+    (SDK, "server.routes.sessions.routes_core:_REWIND_HARNESSES", "reads_the_chat answers"),
+    (SDK, "web ChatPage.tsx:LOOP_HARNESSES", "takesLoopTimers answers"),
+    (TERMINAL, "web ChatPage.tsx:LOOP_HARNESSES", "takesLoopTimers answers"),
+    (TERMINAL, "web nativeHarnessModes.ts:PERMISSION_MODE_CONCEPTS", "forCopilot answers"),
+    (
+        TERMINAL,
+        "server.scheduled.harness_settings:_REPORTED_PERMISSION_MODE_LABEL_KEYS",
+        "its mode is read from Copilot's own labels",
+    ),
     # Open.
+    (
+        TERMINAL,
+        "server.routes.sessions.routes_core:_REWIND_HARNESSES",
+        "open: no /rewind in the terminal, Copilot's recording is not cut at a prompt",
+    ),
     (SDK, "runner.background_titles.service:_BACKGROUND_TITLE_MODELS", _NO_TITLE),
     (TERMINAL, "runner.background_titles.service:_BACKGROUND_TITLE_MODELS", _NO_TITLE),
     (SDK, "runner.app:_TERMINAL_DISPLAY_NAMES", "open: as Codex, a start error says `copilot`"),
@@ -176,28 +190,6 @@ _REASONS: tuple[tuple[str, str, str], ...] = (
     (TERMINAL, "web CostRoutingControl.tsx:SUBAGENT_ROUTING_HARNESSES", _ROUTING),
     (SDK, "answer credential", _SIGN_IN),
     (TERMINAL, "answer credential", _SIGN_IN),
-    (SDK, "answer account", _SIGN_IN),
-    (TERMINAL, "answer account", _SIGN_IN),
-)
-# Rows that another branch closes: they may be gone already. Remove each once it is.
-_CLOSING: tuple[tuple[str, str, str], ...] = tuple(
-    (form, place, "modes and commands of Copilot: package parity-control")
-    for form, place in (
-        (TERMINAL, "capability factory_role_mode"),
-        (TERMINAL, "factory.role_launch:AUTOMATIC_REVIEW_PERMISSION_MODES"),
-        (TERMINAL, "factory.role_launch:PERMISSION_LAUNCH_ARGS"),
-        (TERMINAL, "factory.role_launch:_DEFAULT_MODES"),
-        (TERMINAL, "native.permission_modes:MANUAL_REVIEW_PERMISSION_MODES"),
-        (TERMINAL, "native.permission_modes:PERMISSION_MODE_CONCEPTS"),
-        (TERMINAL, "server.scheduled.harness_settings:_INHERITED_MODE_HARNESSES"),
-        (TERMINAL, "server.scheduled.harness_settings:_REPORTED_PERMISSION_MODE_LABEL_KEYS"),
-        (TERMINAL, "server.routes.sessions.routes_core:_REWIND_HARNESSES"),
-        (SDK, "server.routes.sessions.routes_core:_REWIND_HARNESSES"),
-        (TERMINAL, "web ChatPage.tsx:LOOP_HARNESSES"),
-        (SDK, "web ChatPage.tsx:LOOP_HARNESSES"),
-        (TERMINAL, "web nativeHarnessModes.ts:NEW_AUTOMATION_PERMISSION_MODES"),
-        (TERMINAL, "web nativeHarnessModes.ts:PERMISSION_MODE_CONCEPTS"),
-    )
 )
 
 
@@ -302,12 +294,11 @@ def _answer_gaps() -> Iterator[tuple[str, str]]:
 def test_a_harness_list_names_copilot_or_says_why_not() -> None:
     gaps = {*_python_gaps(), *_web_gaps(), *_capability_gaps(), *_answer_gaps()}
     explained = {(form, place) for form, place, _reason in _REASONS}
-    closing = {(form, place) for form, place, _reason in _CLOSING}
     whole = {(form, place) for form, place in explained if place.endswith(":*")}
     covered = {gap: (gap[0], f"{gap[1].rpartition(':')[0]}:*") for gap in gaps}
     gaps = {covered[gap] if covered[gap] in whole else gap for gap in gaps}
 
-    assert sorted(gaps - explained - closing) == [], "add Copilot there, or a reason to _REASONS"
+    assert sorted(gaps - explained) == [], "add Copilot there, or a reason to _REASONS"
     assert sorted(explained - gaps) == [], "Copilot is there now: remove these rows of _REASONS"
 
 

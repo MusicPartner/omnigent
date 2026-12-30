@@ -28,7 +28,7 @@ import threading
 import time
 import uuid
 from collections import OrderedDict
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
@@ -1476,6 +1476,16 @@ class _ActiveHarnessLogin:
     vendor_login_id: str | None = None
     cancel_requested: asyncio.Event = dataclass_field(default_factory=asyncio.Event)
     teardown_complete: asyncio.Event = dataclass_field(default_factory=asyncio.Event)
+
+
+def _login_session_type(harness: str | None) -> type[CodexLoginSession] | None:
+    """The sign-in with a one-time code that *harness* has, if any."""
+    return CodexLoginSession if harness == "codex" else None
+
+
+def _logout_of(harness: str | None) -> Callable[[], Awaitable[None]] | None:
+    """What signs *harness* out on this host, if anything does."""
+    return {"codex": codex_logout, "claude": claude_logout}.get(harness or "")
 
 
 def _host_frame_failure_context(raw: str) -> _HostFrameFailureContext:
@@ -4054,7 +4064,8 @@ class HostProcess:
     ) -> HostHarnessLoginResultFrame:
         """Start Codex device login and retain its app-server until completion."""
         harness = harness_account_key(frame.harness)
-        if harness != "codex":
+        session_type = _login_session_type(harness)
+        if harness is None or session_type is None:
             return HostHarnessLoginResultFrame(
                 request_id=frame.request_id,
                 status="failed",
@@ -4066,9 +4077,9 @@ class HostProcess:
                 request_id=frame.request_id,
                 status="busy",
                 login_id=active.login_id,
-                error="a codex login is already active",
+                error=f"a {harness} login is already active",
             )
-        session = CodexLoginSession()
+        session = session_type()
         task = cast("asyncio.Task[object]", asyncio.current_task())
         active = _ActiveHarnessLogin(
             login_id=frame.login_id,
@@ -4111,7 +4122,7 @@ class HostProcess:
                 request_id=frame.request_id,
                 status="failed",
                 login_id=frame.login_id,
-                error=f"could not start codex login: {exc}",
+                error=f"could not start {harness} login: {exc}",
             )
         finally:
             cancel_wait.cancel()
@@ -4265,7 +4276,8 @@ class HostProcess:
     ) -> HostHarnessLogoutResultFrame:
         """Log Codex or Claude out, then return freshly probed account state."""
         harness = harness_account_key(frame.harness)
-        if harness not in {"codex", "claude"}:
+        logout = _logout_of(harness)
+        if logout is None:
             return HostHarnessLogoutResultFrame(
                 request_id=frame.request_id,
                 status="failed",
@@ -4273,10 +4285,7 @@ class HostProcess:
             )
         self._owned_subprocess_ops += 1
         try:
-            if harness == "codex":
-                await codex_logout()
-            else:
-                await claude_logout()
+            await logout()
         except Exception as exc:  # noqa: BLE001 - vendor failures become protocol errors
             return HostHarnessLogoutResultFrame(
                 request_id=frame.request_id,

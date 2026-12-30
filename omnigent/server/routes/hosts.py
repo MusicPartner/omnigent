@@ -163,6 +163,8 @@ _INSTALL_HARNESS_TIMEOUT_S = 420.0
 _REFRESH_HARNESSES_TIMEOUT_S = 30.0
 _HARNESS_ACCOUNTS_REFRESH_TIMEOUT_S = 30.0
 _HARNESS_ACCOUNTS_CACHE_S = 60.0
+_DEVICE_LOGIN_HARNESSES = frozenset({"codex"})
+_LOGOUT_HARNESSES = frozenset({"codex", "claude"})
 _HARNESS_LOGIN_START_TIMEOUT_S = 30.0
 _HARNESS_LOGIN_CANCEL_TIMEOUT_S = 10.0
 _HARNESS_LOGOUT_TIMEOUT_S = 30.0
@@ -2168,7 +2170,7 @@ def create_hosts_router(
         """Start a Codex device-code login on a connected host."""
         require_harness_install()
         harness_key = harness_account_key(harness)
-        if harness_key != "codex":
+        if harness_key is None or harness_key not in _DEVICE_LOGIN_HARNESSES:
             raise HTTPException(status_code=400, detail="device login is supported only for codex")
         harness = harness_key
         _host, conn = await _connected_owned_host(
@@ -2379,7 +2381,7 @@ def create_hosts_router(
         """Log Codex or Claude out and return freshly probed account state."""
         require_harness_install()
         harness_key = harness_account_key(harness)
-        if harness_key not in {"codex", "claude"}:
+        if harness_key is None or harness_key not in _LOGOUT_HARNESSES:
             raise HTTPException(
                 status_code=400, detail="logout is supported only for codex and claude"
             )

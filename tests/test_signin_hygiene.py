@@ -55,6 +55,20 @@ def test_vendor_signin_url_rejects_unknown_harness() -> None:
     assert not is_vendor_signin_url("claude", "https://auth.openai.com/device")
 
 
+@pytest.mark.parametrize(
+    ("url", "allowed"),
+    [
+        ("https://github.com/login/device", True),
+        ("https://tenant.ghe.com/login/device", True),
+        ("http://github.com/login/device", False),
+        ("https://github.com.evil.example/login/device", False),
+        ("https://auth.openai.com/codex/device", False),
+    ],
+)
+def test_copilot_signs_in_on_github_only(url: str, allowed: bool) -> None:
+    assert is_vendor_signin_url("copilot", url) is allowed
+
+
 def test_login_flow_expires_after_five_minutes() -> None:
     assert HARNESS_LOGIN_TIMEOUT_S == 300.0
     assert connect.HARNESS_LOGIN_COMPLETION_TIMEOUT_S == HARNESS_LOGIN_TIMEOUT_S
@@ -122,6 +136,7 @@ def test_logout_guard_ignores_servers_without_a_session_cookie() -> None:
 
 _SECRET_NAMES = {"user_code", "userCode", "secret", "api_key", "token", "verification_url"}
 _LOGGING_FILES = (
+    "onboarding/copilot_account_change.py",
     "onboarding/harness_login.py",
     "host/connect.py",
     "server/routes/hosts.py",
