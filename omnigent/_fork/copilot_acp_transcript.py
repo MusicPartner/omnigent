@@ -8,6 +8,7 @@ by the executor's own record of the call, which keeps what the agent sent.
 from __future__ import annotations
 
 import functools
+import os
 from collections.abc import Callable
 from types import ModuleType
 from typing import Any
@@ -26,7 +27,9 @@ def card_name(update: dict[str, Any]) -> str | None:
     if not isinstance(raw, dict):
         return None
     if kind == "execute":
-        return "bash" if isinstance(raw.get("command"), str) else None
+        # The shell that the CLI runs, and names in its own record of the call.
+        shell = "powershell" if os.name == "nt" else "bash"
+        return shell if isinstance(raw.get("command"), str) else None
     if kind not in ("read", "edit") or not isinstance(raw.get("filePath", raw.get("path")), str):
         return None
     whole_file = isinstance(raw.get("content", raw.get("file_text")), str)
@@ -102,7 +105,11 @@ def _usage_with_active_model(original: Callable[..., Any], module: ModuleType) -
         used = self.__dict__.pop(_CONTEXT_TOKENS_ATTR, None)
         if used is None:
             return usage
-        return {"model": self._active_model, **(usage or {}), "context_tokens": used}
+        usage = {"model": self._active_model, **(usage or {}), "context_tokens": used}
+        # The CLI's own size of the window, which the server takes over the catalog's.
+        if window := self._context_window:
+            usage["context_window"] = window
+        return usage
 
     return usage_of
 

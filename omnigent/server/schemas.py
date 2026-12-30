@@ -1203,6 +1203,8 @@ class Usage(BaseModel):
     cache_creation_input_tokens: int = 0
     model: str | None = None
     cost_usd: float | None = None
+    #: The window that the harness's own program reports, which wins over the catalog's.
+    context_window: SkipJsonSchema[int | None] = None
 
 
 class ErrorDetail(BaseModel):

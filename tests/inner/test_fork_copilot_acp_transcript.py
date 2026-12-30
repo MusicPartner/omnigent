@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from typing import Any
 from unittest.mock import Mock
 
@@ -24,10 +25,14 @@ def _announce(executor: AcpExecutor, kind: str, raw: object) -> ToolCallRequest:
     return event
 
 
+# The name of the CLI's own shell, which its record of the call has.
+_SHELL = "powershell" if os.name == "nt" else "bash"
+
+
 @pytest.mark.parametrize(
     ("kind", "raw", "shown"),
     [
-        ("execute", {"command": "ls"}, "bash"),
+        ("execute", {"command": "ls"}, _SHELL),
         ("execute", {"command": ["ls"]}, "Look around"),
         ("read", {"path": "a.txt"}, "read"),
         ("read", {"filePath": "a.txt"}, "read"),
@@ -67,9 +72,9 @@ def test_omnigents_own_tool_keeps_its_name() -> None:
         (
             "copilot --acp",
             {"usage": {"inputTokens": 7}},
-            {"input_tokens": 7, "context_tokens": 900, "model": None},
+            {"input_tokens": 7, "context_tokens": 900, "context_window": 64000, "model": None},
         ),
-        ("copilot --acp", {}, {"context_tokens": 900, "model": None}),
+        ("copilot --acp", {}, {"context_tokens": 900, "context_window": 64000, "model": None}),
         ("some-agent", {}, None),
     ],
 )

@@ -80,6 +80,7 @@ async def with_earlier_files(
     """
     import asyncio
 
+    from omnigent._fork import copilot_pictures
     from omnigent.inner import native_attachments
 
     lines: dict[str, None] = {}
@@ -98,9 +99,7 @@ async def with_earlier_files(
                     block, session_id=session_id, client=client
                 )
                 block = resolved[0] if resolved else block
-            line = await asyncio.to_thread(
-                native_attachments.attachment_reference_line, block, bridge_dir
-            )
+            line = await asyncio.to_thread(copilot_pictures.reference_line, block, bridge_dir)
             lines[line] = None
     if not lines:
         return items

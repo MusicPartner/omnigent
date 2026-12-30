@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from omnigent._fork import copilot_native_status
 from omnigent._fork.copilot_native_approvals import hooks_of
 from omnigent._fork.copilot_native_notices import PromptNotes
 from omnigent._fork.copilot_native_state import PLAIN_TEXT_MARK
@@ -164,6 +165,25 @@ async def test_the_prompt_hook_hands_over_the_sender_and_the_restart(
     done = {"type": "response.completed", "response": {"status": "completed"}}
     await notices.observe(_SESSION, TERMINAL, done, carried_notice=carried)
     assert notices.instructions(_SESSION) == ()
+
+
+@pytest.mark.usefixtures("bridge_dir")
+async def test_nobody_is_named_for_a_message_sent_during_a_turn(
+    tmp_path: Path,
+    bridge_dir: Path,  # noqa: F811
+    plugin: dict[str, dict[str, Any]],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert hooks_of(bridge_dir) is not None
+    events = tmp_path / "events.jsonl"
+    session = copilot_native_status._Session(log=(events, bridge_dir))
+    monkeypatch.setitem(copilot_native_status._sessions, _SESSION, session)
+    monkeypatch.setitem(copilot_native_status._open_turns, events, "copilot:turn")
+    notices = HostRestartNotices(tmp_path / "marks", host_id="host", boot_id="now")
+
+    # Bob's "yes" waits in Copilot's queue and is deleted there; the next "yes" is typed.
+    await _send(notices, _body("yes", BOB), _COMPLETED)
+    assert _hook(plugin, "userPromptSubmitted", _prompt("yes")) == {}
 
 
 @pytest.mark.usefixtures("bridge_dir")

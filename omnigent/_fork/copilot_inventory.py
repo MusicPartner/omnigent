@@ -14,6 +14,7 @@ are empty with a plain reason, and the plugin list is upstream's error state.
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import functools
 import json
@@ -25,6 +26,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextvars import ContextVar
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
 
@@ -501,37 +503,141 @@ def _with_copilot_skills(
     return resolve_harness_skills
 
 
+def _copilot_folder_skills(ctx: SkillSourceContext, *, typed_only: bool) -> list[SkillSpec]:
+    """The skills of the folders that a Copilot session loads, named as Copilot does.
+
+    :param typed_only: Without those that are for the model alone, as the slash menu is.
+    """
+    from omnigent.inner.copilot_hook_switch import skill_folders, switched_off_skills
+    from omnigent.spec.parser import _discover_skills, skill_matches_names
+
+    if ctx.skills_filter in ("none", []) or not ctx.roots:
+        return []
+    wanted = ctx.skills_filter if isinstance(ctx.skills_filter, list) else None
+    # The first root is the folder of the session. All forms read the same folders: the CLI by
+    # itself, and the SDK gets them as its option.
+    named: dict[str, SkillSpec] = {}
+    for folder in skill_folders(ctx.roots[0]):
+        for skill in _discover_skills(folder, skipped=[]):
+            if typed_only and not skill.user_invocable:
+                continue
+            if wanted is None or skill_matches_names(skill, wanted):
+                # Copilot takes the name in the file, not the one of its folder.
+                name = skill.display_name or skill.name
+                named.setdefault(name, dataclasses.replace(skill, name=name, display_name=None))
+    off = switched_off_skills()
+    return [skill for name, skill in named.items() if name not in off]
+
+
 def _with_copilot_session_skills(
     original: Callable[[SkillSourceContext, str | None], list[SkillSpec]], module: object
 ) -> object:
-    """List the skills of the folders that a Copilot session loads, named as Copilot does."""
+    """List the skills of a Copilot session's folders in place of the generic walk."""
 
     @functools.wraps(original)
     def resolve_harness_skills(ctx: SkillSourceContext, harness: str | None) -> list[SkillSpec]:
-        from omnigent.inner.copilot_hook_switch import skill_folders, switched_off_skills
-        from omnigent.spec.parser import _discover_skills, skill_matches_names
-
         entry = harness_entry(harness)
         if entry is None or entry[0] != "copilot":
             return original(ctx, harness)
-        if ctx.skills_filter in ("none", []) or not ctx.roots:
-            return []
-        wanted = ctx.skills_filter if isinstance(ctx.skills_filter, list) else None
-        # The first root is the folder of the session. All forms read the same folders: the CLI
-        # by itself, and the SDK gets them as its option.
-        named: dict[str, SkillSpec] = {}
-        for folder in skill_folders(ctx.roots[0]):
-            for skill in _discover_skills(folder, skipped=[]):
-                if skill.user_invocable and (wanted is None or skill_matches_names(skill, wanted)):
-                    # Copilot takes the name in the file, not the one of its folder.
-                    name = skill.display_name or skill.name
-                    named.setdefault(
-                        name, dataclasses.replace(skill, name=name, display_name=None)
-                    )
-        off = switched_off_skills()
-        return [skill for name, skill in named.items() if name not in off]
+        return _copilot_folder_skills(ctx, typed_only=True)
 
     return resolve_harness_skills
+
+
+# The harness of the session whose skill tools are built: the agent file can name another one.
+_SKILL_HARNESS: ContextVar[str | None] = ContextVar("copilot_skill_harness", default=None)
+
+
+def _in_the_sessions_harness(original: Callable[..., Any], module: Any) -> Any:
+    @functools.wraps(original)
+    async def execute_tool(**kwargs: Any) -> str:
+        if kwargs.get("tool_name") not in ("load_skill", "read_skill_file"):
+            return await original(**kwargs)
+        token = _SKILL_HARNESS.set(kwargs.get("effective_harness"))
+        try:
+            return await original(**kwargs)
+        finally:
+            _SKILL_HARNESS.reset(token)
+
+    return execute_tool
+
+
+def _of_the_declared_harness(original: Callable[[Any], None], module: object) -> Any:
+    @functools.wraps(original)
+    def register_skill_tools(self: Any) -> None:
+        executor = self._spec.executor
+        declared = executor.config.get("harness") or executor.type
+        token = _SKILL_HARNESS.set(_SKILL_HARNESS.get() or declared)
+        try:
+            original(self)
+        finally:
+            _SKILL_HARNESS.reset(token)
+
+    return register_skill_tools
+
+
+def _with_the_clis_skills(original: Callable[..., None], module: object) -> Any:
+    """Give ``load_skill`` of a Copilot session the skills that Copilot loads, not Claude's."""
+
+    @functools.wraps(original)
+    def initialize(
+        self: Any,
+        skills: list[SkillSpec],
+        agent_root: Path | None = None,
+        skills_filter: str | list[str] = "all",
+        **kwargs: Any,
+    ) -> None:
+        harness = _SKILL_HARNESS.get()
+        entry = harness_entry(harness)
+        if entry is not None and entry[0] == "copilot":
+            from omnigent.spec.skill_sources import skill_source_context_from_env
+
+            # As upstream: a runner can outlive its working directory.
+            with contextlib.suppress(OSError):
+                ctx = skill_source_context_from_env(
+                    roots=(agent_root or Path.cwd(),),
+                    harness=harness,
+                    skills_filter=skills_filter,
+                )
+                bundled = {skill.name for skill in skills}
+                found = _copilot_folder_skills(ctx, typed_only=False)
+                skills = [*skills, *(skill for skill in found if skill.name not in bundled)]
+                skills_filter = "none"  # the host's search is done
+        original(self, skills, agent_root, skills_filter, **kwargs)
+
+    return initialize
+
+
+for _module, _attr, _factory, _fingerprint in (
+    (
+        "omnigent.runner.tool_dispatch",
+        "execute_tool",
+        _in_the_sessions_harness,
+        "461de93b186eb177",
+    ),
+    (
+        "omnigent.tools.manager",
+        "ToolManager._register_skill_tools",
+        _of_the_declared_harness,
+        "c0d1f4317825d3cb",
+    ),
+    (
+        "omnigent.tools.builtins.load_skill",
+        "LoadSkillTool.__init__",
+        _with_the_clis_skills,
+        "9ca21bbef2cbba06",
+    ),
+):
+    register(
+        Patch(
+            _module,
+            _attr,
+            _factory,
+            _fingerprint,
+            "let load_skill find the skills that Copilot loads for the session",
+            layer=3,
+        )
+    )
 
 
 def _takes_families(module: Any) -> tuple[type, ...]:

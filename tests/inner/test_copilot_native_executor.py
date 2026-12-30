@@ -39,7 +39,7 @@ def test_content_to_text_materializes_attachment(tmp_path: Path) -> None:
     # dir and referenced by path (so copilot can open it), not inlined as base64.
     png = (
         "data:image/png;base64,"
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQABpfZFQAAAAABJRU5ErkJggg=="
     )
     out = cne._content_to_text(
         [{"type": "input_image", "image_url": png}, {"type": "text", "text": "look"}],

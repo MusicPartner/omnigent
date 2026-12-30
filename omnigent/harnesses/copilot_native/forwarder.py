@@ -207,6 +207,8 @@ class _CompactionStatus:
 
     uuid: str
     status: str
+    #: The summary of a compaction that the chat keeps a record of.
+    summary: str | None = None
 
 
 def _tool_event_to_item(
@@ -392,18 +394,23 @@ def _session_error_text(data: object) -> str:
 def _event_to_compaction(event: dict[str, object]) -> _CompactionStatus | None:
     """Convert a ``session.compaction_*`` event to a compaction status edge."""
     event_type = event.get("type")
+    data = event.get("data")
+    data = data if isinstance(data, dict) else {}
     if event_type == "session.compaction_start":
         status = "in_progress"
     elif event_type == "session.compaction_complete":
-        data = event.get("data")
-        success = data.get("success") if isinstance(data, dict) else None
-        status = "completed" if success is True else "failed"
+        status = "completed" if data.get("success") is True else "failed"
     else:
         return None
     uuid = event.get("id")
     if not isinstance(uuid, str) or not uuid:
         return None
-    return _CompactionStatus(uuid=uuid, status=status)
+    summary = None
+    if status == "completed" and not event.get("agentId"):  # not a sub-agent's own history
+        written = data.get("summaryContent")
+        written = written.strip() if isinstance(written, str) else ""
+        summary = written or "[GitHub Copilot compaction — context was compacted in the terminal]"
+    return _CompactionStatus(uuid=uuid, status=status, summary=summary)
 
 
 _ForwardAction = _MirrorItem | _TerminalStatus | _CompactionStatus | _UsageRecord
@@ -541,6 +548,29 @@ async def _post_external_compaction_status(
     resp.raise_for_status()
 
 
+async def _post_compaction_item(
+    client: httpx.AsyncClient, *, session_id: str, summary: str
+) -> None:
+    """Store a compaction, which the chat shows as a line and reads on from, as Codex's."""
+    listed = await client.get(
+        f"/v1/sessions/{session_id}/items", params={"limit": 1, "order": "desc"}
+    )
+    listed.raise_for_status()
+    items = listed.json().get("data", [])
+    data = {
+        "summary": summary,
+        "last_item_id": items[0]["id"] if items else f"compact_boundary_{session_id}",
+        "model": "unknown",
+        "token_count": 0,
+    }
+    resp = await post_held(
+        lambda: client.post(
+            f"/v1/sessions/{session_id}/events", json={"type": "compaction", "data": data}
+        ),
+    )
+    resp.raise_for_status()
+
+
 async def _post_external_session_usage(
     client: httpx.AsyncClient, *, session_id: str, state: _ForwardState, usage: _UsageRecord
 ) -> None:
@@ -592,6 +622,16 @@ async def _deliver_forward_actions(
             await _post_external_compaction_status(
                 client, session_id=session_id, status=action.status
             )
+            if action.summary:
+                # As Codex: a compaction that is not stored is logged and holds up no record.
+                try:
+                    await _post_compaction_item(
+                        client, session_id=session_id, summary=action.summary
+                    )
+                except (httpx.HTTPError, ValueError):
+                    _logger.warning(
+                        "compaction of session %s was not stored", session_id, exc_info=True
+                    )
         seen[action.uuid] = None
         state.seen_uuids = list(seen)
         state.last_assistant_text = _assistant_text_after_action(state.last_assistant_text, action)

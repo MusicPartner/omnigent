@@ -53,6 +53,10 @@ class SessionReport(ExecutorEvent):
     commands: bool = False
     notice: str | None = None
     mcp_startup: dict[str, dict[str, str | None]] | None = None
+    #: The size of the context window, as the program reports it.
+    context_window: int | None = None
+    #: What makes the notice one of its own; without it an equal notice is stored once.
+    notice_about: str | None = None
 
 
 class SessionReportFrame(_SSEEventBase):
@@ -64,13 +68,19 @@ class SessionReportFrame(_SSEEventBase):
     commands: bool = False
     notice: str | None = None
     mcp_startup: dict[str, dict[str, str | None]] | None = None
+    context_window: int | None = None
+    notice_about: str | None = None
 
 
 def warning_text(message: object) -> str | None:
     """What the chat says about a warning of Copilot's program, ``None`` without a message."""
+    from omnigent._fork.copilot_mcp_errors import without_secrets
+    from omnigent.process_logging import redact_log_text
+
     if not isinstance(message, str) or not message.strip():
         return None
-    return f"GitHub Copilot warns: {message.strip()}"
+    # A warning can quote an address or a command line with a key in it.
+    return f"GitHub Copilot warns: {redact_log_text(without_secrets(message.strip()))}"
 
 
 def _todos(rows: Iterable[tuple[object, object]]) -> list[dict[str, str]]:
@@ -92,6 +102,10 @@ async def sdk_report(session: Any, kind: str, data: Mapping[str, Any]) -> Sessio
     """What one Copilot SDK event says about the session, ``None`` for any other event."""
     if kind.endswith("SESSION_TITLE_CHANGED"):
         return _title(data.get("title"))
+    if kind.endswith("SESSION_USAGE_INFO"):
+        limit = data.get("tokenLimit")
+        known = isinstance(limit, (int, float)) and limit > 0
+        return SessionReport(context_window=int(limit)) if known else None
     if kind.endswith("SESSION_BACKGROUND_TASKS_CHANGED"):
         return SessionReport(commands=True)
     if kind.endswith("SESSION_WARNING"):
@@ -141,7 +155,8 @@ async def post_session_report(
     if report.get("commands") and (commands := runner_commands()):
         commands.watch(session_id)
     if notice := report.get("notice"):
-        await post_note(client, session_id, code=WARNING_CODE, note=notice, about=notice)
+        about = report.get("notice_about") or notice
+        await post_note(client, session_id, code=WARNING_CODE, note=notice, about=about)
     posts: list[tuple[str, str, dict[str, Any]]] = []
     if report.get("todos") is not None:
         data = {"todos": report["todos"]}
