@@ -52,7 +52,7 @@ def bridge_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
 @pytest.fixture
 def claude_version(monkeypatch: pytest.MonkeyPatch) -> dict[str, str | None]:
     """What ``claude --version`` reports."""
-    reported: dict[str, str | None] = {"version": "2.1.332"}
+    reported: dict[str, str | None] = {"version": "2.1.333"}
     monkeypatch.setattr(
         "omnigent._platform.resolve_cli_binary", lambda command, **_options: command
     )
@@ -347,7 +347,7 @@ def claude_on_the_host(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.parametrize(
     ("version", "supported"),
-    [("2.1.161", False), ("2.1.331", False), ("2.1.332", True), ("2.1.358", True), (None, False)],
+    [("2.1.161", False), ("2.1.332", False), ("2.1.333", True), ("2.1.358", True), (None, False)],
     ids=["old-minimum", "one-below", "minimum", "above", "unread"],
 )
 @pytest.mark.usefixtures("claude_on_the_host")
@@ -359,18 +359,18 @@ def test_the_host_starts_no_claude_code_older_than_the_minimum(
         "anthropic", harness_install.harness_install_spec("anthropic")
     )
 
-    assert row.minimum_version == "2.1.332"
+    assert row.minimum_version == "2.1.333"
     assert row.updatable is True
     assert harness_readiness.harness_is_configured("claude-native") is supported
     assert (harness_install.missing_harness_cli("claude-native") is None) is supported
     assert harness_install.harness_cli_installed("anthropic") is supported
-    assert harness_install.harness_cli_version("anthropic") == (version, ">=2.1.332")
+    assert harness_install.harness_cli_version("anthropic") == (version, ">=2.1.333")
     for harness in ("claude-native", "native-claude"):
         hint = harness_install.harness_setup_hint(harness)
         if supported:
             assert "claude update" not in hint
         else:
-            assert hint.endswith("2.1.332 or newer is needed. Run `claude update`")
+            assert hint.endswith("2.1.333 or newer is needed. Run `claude update`")
             assert (version or "did not report its version") in hint
 
 
@@ -387,7 +387,7 @@ def test_a_sub_agents_refusal_names_both_versions_and_the_update(
     # ``sys_session_send`` quotes the hint only when there is no npm package.
     assert spec.package is None
     assert spec.install_hint == (
-        f"Claude Code {found}; 2.1.332 or newer is needed. Run `claude update`"
+        f"Claude Code {found}; 2.1.333 or newer is needed. Run `claude update`"
     )
 
 
@@ -425,14 +425,15 @@ def test_setup_goes_on_to_the_credentials_without_the_update(
 
     cli_config._manage_harness_providers("anthropic")
 
-    assert "2.1.331" in titles[0] and "2.1.332 or newer" in titles[0]
+    assert "2.1.331" in titles[0] and "2.1.333 or newer" in titles[0]
     assert len(titles) == (2 if continues else 1)
     assert installs == (["anthropic"] if choice == 0 else [])
 
 
+@pytest.mark.parametrize("harness", ["claude-native", "claude-sdk"])
 @pytest.mark.usefixtures("claude_on_the_host")
-def test_a_claude_code_too_slow_to_say_its_version_is_not_refused(
-    monkeypatch: pytest.MonkeyPatch, claude_version: dict[str, str | None]
+def test_a_claude_code_too_slow_to_say_its_version_is_refused(
+    monkeypatch: pytest.MonkeyPatch, claude_version: dict[str, str | None], harness: str
 ) -> None:
     def times_out(*_args: object, raise_on_timeout: bool = False, **_options: object) -> None:
         if raise_on_timeout:
@@ -440,19 +441,25 @@ def test_a_claude_code_too_slow_to_say_its_version_is_not_refused(
 
     monkeypatch.setattr(harness_install, "_harness_cli_version_string", times_out)
 
-    assert harness_readiness.harness_is_configured("claude-native")
-    assert harness_install.missing_harness_cli("claude-native") is None
+    assert harness_readiness.harness_is_configured(harness) is False
+    spec = harness_install.missing_harness_cli(harness)
+    assert spec is not None
+    assert "within 10 seconds; 2.1.333 or newer is needed" in (spec.install_hint or "")
 
 
 @pytest.mark.usefixtures("claude_on_the_host")
-def test_the_claude_sdk_is_not_held_to_the_terminals_minimum(
-    claude_version: dict[str, str | None],
+def test_the_claude_sdk_is_held_to_the_minimum_of_the_hosts_claude_code(
+    monkeypatch: pytest.MonkeyPatch, claude_version: dict[str, str | None]
 ) -> None:
     claude_version["version"] = "2.1.161"
+    assert harness_readiness.harness_is_configured("claude-sdk") is False
+    assert harness_readiness._harness_availability("claude-sdk") == "version-too-low"
+    assert "2.1.161 is too old" in harness_install.harness_setup_hint("claude-sdk")
 
+    # Without one on the host it runs the Claude Code that comes with it.
+    monkeypatch.setattr(harness_install, "harness_cli_binary", lambda _key: None)
     assert harness_readiness.harness_is_configured("claude-sdk") is True
     assert harness_install.missing_harness_cli("claude-sdk") is None
-    assert "claude update" not in harness_install.harness_setup_hint("claude-sdk")
 
 
 @pytest.mark.usefixtures("claude_on_the_host")

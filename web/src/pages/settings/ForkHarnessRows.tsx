@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 import type { Host } from "@/hooks/useHosts";
 
 import { harnessAccountKey } from "@/lib/nativeHarnessModes";
-import { harnessStatus } from "@/lib/harnessFix";
+import type { harnessStatus } from "@/lib/harnessFix";
 import { FORK_HARNESS_DESCRIPTIONS, hiddenSearchWords } from "./search/catalog/forkHarnessMembers";
 import { harnessRowEntries } from "./search/catalog/forkHarnessPages";
 import { AcpAgentsSection } from "./ForkAcpAgentForm";
@@ -144,15 +144,13 @@ export function HarnessGrid({
   );
 }
 
-/** Why the host can't start a card's harness, or what slows it down. */
+/** Why the host can't start a card's harness. */
 export function CardSentence({ entry, host }: Pick<StatusRow, "entry" | "host">) {
   const refusal = useHarnessRefusal(entry.harness, host);
   if (!host || !refusal) return null;
-  // A program that answers late is started all the same.
-  const slow = harnessStatus(entry.harness, host).reason === "cli-unresponsive";
   return (
     <p className="text-xs text-muted-foreground">
-      {!slow && "Can’t start: "}
+      {"Can’t start: "}
       {sentenceText(refusal)}
     </p>
   );

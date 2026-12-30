@@ -47,6 +47,7 @@ from omnigent.onboarding.copilot_sdk_distribution import (
 )
 from omnigent.onboarding.fork_acp_readiness import acp_availability, which_program
 from omnigent.onboarding.fork_copilot_names import COPILOT_ACP_NAME, COPILOT_NAME, COPILOT_SDK_NAME
+from omnigent.onboarding.fork_harness_minimums import COPILOT_MIN_VERSION
 
 if TYPE_CHECKING:
     from omnigent.onboarding.acp_auth import AcpAgentEntry
@@ -66,8 +67,6 @@ COPILOT_NATIVE_HARNESSES = frozenset(
 )
 
 _COPILOT_CLI_BINARY = COPILOT_CLI.program
-# The first version that runs a plugin's hooks in a folder that is not trusted.
-_COPILOT_CLI_MIN_VERSION = "1.0.119"
 _COPILOT_CLI_WINGET_ID = "GitHub.Copilot"
 _COPILOT_CLI_NPM_PACKAGE = "@github/copilot"
 # Both subprocesses must finish inside the server's 420 s reply window.
@@ -132,7 +131,7 @@ def copilot_cli_install_spec() -> HarnessInstallSpec:
             COPILOT_NAME,
             _COPILOT_CLI_BINARY,
             package=None,
-            min_version=_COPILOT_CLI_MIN_VERSION,
+            min_version=COPILOT_MIN_VERSION,
             install_command=tuple(winget_argv("install", _COPILOT_CLI_WINGET_ID)),
             install_hint=f"winget install {_COPILOT_CLI_WINGET_ID}",
         )
@@ -140,7 +139,7 @@ def copilot_cli_install_spec() -> HarnessInstallSpec:
         COPILOT_NAME,
         _COPILOT_CLI_BINARY,
         package=_COPILOT_CLI_NPM_PACKAGE,
-        min_version=_COPILOT_CLI_MIN_VERSION,
+        min_version=COPILOT_MIN_VERSION,
     )
 
 

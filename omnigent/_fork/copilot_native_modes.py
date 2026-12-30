@@ -73,16 +73,8 @@ def chosen_modes(labels: Mapping[str, str]) -> Modes | None:
     return Modes(permission, execution if execution in EXECUTION_MODES else EXECUTION_MODES[0])
 
 
-def with_modes(spec: TerminalEnvSpec, modes: Modes, version: str) -> TerminalEnvSpec:
-    """Return *spec* so that Copilot starts in *modes*; raise when it cannot.
-
-    A Copilot without these modes still starts for manual review: the relay asks for each call.
-    """
-    from packaging.version import Version
-
-    from omnigent.inner.copilot_cli_modes import _MIN_VERSION
-    from omnigent.onboarding.fork_harness_state import COPILOT_CLI_KEY, update_step
-
+def with_modes(spec: TerminalEnvSpec, modes: Modes) -> TerminalEnvSpec:
+    """Return *spec* so that Copilot starts in *modes*; raise when it cannot."""
     # The "=" tells "--mode" from "--model".
     conflicts = (arg for arg in spec.args if f"{arg}=".startswith(_OTHER_MODE + _OTHER_INPUT))
     if conflict := next(conflicts, None):
@@ -91,15 +83,6 @@ def with_modes(spec: TerminalEnvSpec, modes: Modes, version: str) -> TerminalEnv
             "chosen for this session. Remove it, then start the session again."
         )
     assert spec.command
-    if Version(version.partition("-")[0]).release < _MIN_VERSION:
-        if modes == Modes():
-            return spec
-        needed = ".".join(map(str, _MIN_VERSION))
-        raise _not_supported(
-            f"GitHub Copilot {version} does not know the permission mode {modes.permission} with "
-            f"the execution mode {modes.execution}; {needed} or newer is needed. "
-            f"{update_step(COPILOT_CLI_KEY, spec.command)}, then start the session again."
-        )
     start = "plan" if modes.execution == "plan" else "interactive"
     first_input = f"/permissions {modes.permission}"
     return dataclasses.replace(spec, args=[*spec.args, "--mode", start, "-i", first_input])

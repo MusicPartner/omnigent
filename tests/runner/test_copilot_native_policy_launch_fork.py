@@ -31,7 +31,7 @@ _ALLOW_LOCAL_HOOKS = "COPILOT_HOOK_ALLOW_LOCALHOST"
 
 def stub_copilot_version(monkeypatch: pytest.MonkeyPatch) -> Mock:
     """A GitHub Copilot new enough to send its tool calls to the hook."""
-    version = Mock(return_value="1.0.119")
+    version = Mock(return_value="1.0.129")
     monkeypatch.setattr(copilot_native_policy, "_reported_version", version)
     monkeypatch.setattr(harness_install, "harness_cli_binary", lambda _key: "copilot")
     return version
@@ -205,10 +205,10 @@ async def test_a_relay_that_does_not_answer_is_refused(
     ("found", "problem"),
     [
         ("1.0.34", "1.0.34 is too old"),
-        ("1.0.118", "1.0.118 is too old"),
+        ("1.0.128", "1.0.128 is too old"),
         (None, "did not report its version"),
     ],
-    ids=["1.0.34", "1.0.118", "None"],
+    ids=["1.0.34", "1.0.128", "None"],
 )
 async def test_a_copilot_that_cannot_call_the_relay_is_refused(
     launch: _Launch, version: Mock, found: str | None, problem: str
@@ -217,7 +217,7 @@ async def test_a_copilot_that_cannot_call_the_relay_is_refused(
     await _refused(
         launch,
         "copilot update",
-        "1.0.119 or newer",
+        "1.0.129 or newer",
         problem=problem,
     )
 

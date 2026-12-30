@@ -77,8 +77,11 @@ const REFUSED = new Set(["unconfigured", "binary-missing", "version-too-low", "c
 
 /** Whether the report can say more on *harness* in the state *reason*. */
 export function isExplained(harness: string, reason: string | null): boolean {
-  // Without a program of the host the Claude SDK runs its own, so the row is not about it.
-  if (harness === "claude-sdk" || !reason || !REFUSED.has(reason)) return false;
+  if (!reason || !REFUSED.has(reason)) return false;
+  // Without a program of the host the Claude SDK runs its own: only a version is about the row.
+  if (harness === "claude-sdk") {
+    return reason === "version-too-low" || reason === "cli-unresponsive";
+  }
   // Elsewhere this is a missing psmux or sign-in, which the row says nothing about.
   return reason !== "unconfigured" || harness.startsWith("acp:");
 }
