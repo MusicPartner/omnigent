@@ -8616,7 +8616,7 @@ def _give_copilot_no_restart_notice(
 def _leave_out_what_fills_copilots_context_ring(
     module: types.ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A Copilot turn also reports its model and context, and cached reads are not new input."""
+    """A Copilot turn also reports its model and context, and cached tokens are not new input."""
     run = module.CopilotExecutor.run_turn
 
     async def run_turn(self: Any, *args: Any, **kwargs: Any) -> Any:
@@ -8624,7 +8624,8 @@ def _leave_out_what_fills_copilots_context_ring(
             if isinstance(event, module.TurnComplete) and event.usage:
                 assert event.usage.pop("context_tokens") > 0
                 assert event.usage.pop("model") == "claude-haiku-4.5"
-                event.usage["input_tokens"] += event.usage.get("cache_read_input_tokens", 0)
+                counts = event.usage
+                counts["input_tokens"] = counts["total_tokens"] - counts["output_tokens"]
             yield event
 
     monkeypatch.setattr(module.CopilotExecutor, "run_turn", run_turn)

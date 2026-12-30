@@ -568,22 +568,47 @@ async def test_the_context_ring_gets_the_last_call_and_not_the_sum(
     await ex.close()
 
 
-@pytest.mark.parametrize(("sent", "read", "billed"), [(1000, 900, 100), (10, 40, 0)])
+@pytest.mark.parametrize(
+    ("calls", "billed", "read", "written"),
+    [
+        # Input, cache reads and cache writes of each model call, as Copilot 1.0.129 records them.
+        ([(32060, 0, 32000)], 60, 0, 32000),
+        ([(32379, 32328, 0)], 51, 32328, 0),
+        ([(32511, 32000, 500), (33213, 32500, 700)], 24, 64500, 1200),
+        ([(10, 40, 0)], 0, 40, 0),
+    ],
+)
 async def test_cached_tokens_are_not_billed_as_new_input_too(
-    monkeypatch: pytest.MonkeyPatch, sent: int, read: int, billed: int
+    monkeypatch: pytest.MonkeyPatch,
+    calls: list[tuple[int, int, int]],
+    billed: int,
+    read: int,
+    written: int,
 ) -> None:
-    """Copilot counts cached reads as input; the cost has a price of its own for them."""
-    call = {"model": "m1", "inputTokens": sent, "outputTokens": 50, "cacheReadTokens": read}
-    _install_fake_copilot(monkeypatch, [[_ev("ASSISTANT_USAGE", **call)]])
+    """Copilot counts cached tokens as input; the cost has prices of its own for them."""
+    script = [
+        _ev(
+            "ASSISTANT_USAGE",
+            model="m1",
+            inputTokens=sent,
+            outputTokens=5,
+            cacheReadTokens=from_cache,
+            cacheWriteTokens=to_cache,
+        )
+        for sent, from_cache, to_cache in calls
+    ]
+    _install_fake_copilot(monkeypatch, [script])
     ex = CopilotExecutor(github_token="fixture-token")
     events = [event async for event in ex.run_turn([_user("hi", "conv1")], [], "")]
     [done] = [event for event in events if isinstance(event, TurnComplete)]
+    sent = sum(call[0] for call in calls)
     assert done.usage == {
         "input_tokens": billed,
         "cache_read_input_tokens": read,
-        "output_tokens": 50,
-        "total_tokens": sent + 50,
-        "context_tokens": sent + 50,
+        "cache_creation_input_tokens": written,
+        "output_tokens": 5 * len(calls),
+        "total_tokens": sent + 5 * len(calls),
+        "context_tokens": calls[-1][0] + 5,
         "model": "m1",
     }
     await ex.close()
