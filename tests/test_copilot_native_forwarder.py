@@ -8,11 +8,16 @@ Covers the pure mapping layer (:func:`_event_to_item`, :func:`_event_to_terminal
 
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 from pathlib import Path
+from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 
+from omnigent._fork import copilot_running_mode, held_posts
 from omnigent.harnesses.copilot_native.forwarder import (
     _CompactionStatus,
     _deliver_forward_actions,
@@ -24,7 +29,10 @@ from omnigent.harnesses.copilot_native.forwarder import (
     _UsageRecord,
     _write_state,
     clear_copilot_bridge_state,
+    forward_copilot_events_to_session,
 )
+from omnigent.util import http_retry
+from tests._helpers.polling import poll_until_async
 
 
 def _event(event_type: str, data: dict, event_id: str) -> dict:
@@ -376,3 +384,70 @@ def test_state_round_trip_and_clear(tmp_path: Path) -> None:
     assert loaded.last_assistant_text == "hi"
     clear_copilot_bridge_state(tmp_path)
     assert _read_state(tmp_path).offset == 0
+
+
+async def test_a_rate_limit_holds_every_post_and_loses_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A proxy asks for a minute: one post meets it, and the rest follow once and in order."""
+    now = 0.0
+    posts: list[tuple[float, str]] = []
+
+    async def wait(seconds: float) -> None:
+        nonlocal now
+        now += seconds
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        event = json.loads(request.content)
+        posts.append((now, event["data"].get("item_type") or event["data"]["status"]))
+        if len(posts) == 1:
+            return httpx.Response(429, headers={"Retry-After": "60"})
+        return httpx.Response(202, json={})
+
+    monkeypatch.setattr(http_retry, "_clock", lambda: now)
+    monkeypatch.setattr(held_posts, "_sleep", wait)
+    monkeypatch.setattr(held_posts, "_gate", http_retry.RateLimitGate())
+    # The mode reporter has a client of its own.
+    monkeypatch.setattr(copilot_running_mode, "report_terminal", AsyncMock())
+    monkeypatch.setattr(
+        "omnigent.cli_auth.open_server_client",
+        lambda base_url, **_: httpx.AsyncClient(
+            base_url=base_url, transport=httpx.MockTransport(answer)
+        ),
+    )
+    events_file = tmp_path / "events.jsonl"
+    events_file.touch()
+    with caplog.at_level(logging.WARNING):
+        mirror = asyncio.create_task(
+            forward_copilot_events_to_session(
+                base_url="http://server.invalid",
+                headers={},
+                session_id="conv_1",
+                bridge_dir=tmp_path / "bridge",
+                agent_name="copilot-native-ui",
+                events_file=events_file,
+                poll_interval_s=0.01,
+            )
+        )
+        await poll_until_async(lambda: (tmp_path / "bridge").exists())
+        _write_lines(
+            events_file,
+            [
+                _event("user.message", {"content": "fix it"}, "u1"),
+                _event("assistant.message", {"content": "Done."}, "a1"),
+                _event("assistant.turn_end", {"turnId": "0"}, "e1"),
+            ],
+        )
+        try:
+            await poll_until_async(lambda: posts[-1:] == [(now, "idle")])
+            await asyncio.sleep(0.05)
+        finally:
+            mirror.cancel()
+    assert [at for at, _ in posts].count(0.0) == 1
+    assert min(at for at, _ in posts[1:]) >= 60
+    # The refused post goes again, then the others.
+    assert posts[0][1] == posts[1][1]
+    kinds = [kind for _, kind in posts[1:]]
+    assert [kind for kind in kinds if kind != "running"] == ["message", "message", "idle"]
+    assert [record.message for record in caplog.records if "forwarder" in record.message] == []
+    assert len([r for r in caplog.records if r.name == held_posts.__name__]) == 1

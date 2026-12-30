@@ -11127,7 +11127,8 @@ async def _dispatch_session_event_to_runner_impl(
                 ),
                 input_delivery=input_delivery,
                 agent_revision=agent_revision,
-                name_sender=sender_context and native_harness == "claude-native",
+                name_sender=sender_context
+                and native_harness in {"claude-native", "copilot-native"},
                 sender=created_by,
                 user_authored=user_authored,
                 native_shell_authorized=native_shell_authorized,

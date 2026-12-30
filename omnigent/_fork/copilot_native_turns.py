@@ -456,8 +456,8 @@ def _post_usage(
 
     import httpx
 
+    from omnigent._fork.held_posts import post_held
     from omnigent.harnesses.copilot_native import bridge
-    from omnigent.util.http_retry import wait_out_rate_limits
 
     shown: dict[str, tuple[_Launch, str]] = {}
 
@@ -467,12 +467,11 @@ def _post_usage(
         if cost is not None:
             # A total of the whole session, which says nothing about its tokens.
             data = {"cumulative_cost_usd": cost, "cost_covers_subagents": True}
-            response = await wait_out_rate_limits(
+            response = await post_held(
                 lambda: client.post(
                     f"/v1/sessions/{session_id}/events",
                     json={"type": "external_session_usage", "data": data},
                 ),
-                budget_s=module._POST_TIMEOUT_S,
             )
             response.raise_for_status()
             return
@@ -482,12 +481,11 @@ def _post_usage(
             return
         current = await asyncio.to_thread(_current, launch)
         try:
-            response = await wait_out_rate_limits(
+            response = await post_held(
                 lambda: client.post(
                     f"/v1/sessions/{session_id}/events",
                     json={"type": "external_model_change", "data": {"model": usage.model}},
                 ),
-                budget_s=module._POST_TIMEOUT_S,
             )
             response.raise_for_status()
             # An answer can be mirrored after the switch that followed it.
@@ -574,7 +572,7 @@ register(
         "omnigent.harnesses.copilot_native.forwarder",
         "_post_external_session_usage",
         _post_usage,
-        "81c87db4efdc14b9",
+        "1ab381ca06a27703",
         "show the model that answered",
     )
 )

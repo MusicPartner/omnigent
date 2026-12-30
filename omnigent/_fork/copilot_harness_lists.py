@@ -14,11 +14,13 @@ from collections.abc import Callable, Set
 from types import SimpleNamespace
 from typing import Any
 
+from omnigent._fork.copilot_native_launch import HARNESS as TERMINAL
 from omnigent._fork.copilot_native_launch import replace_capabilities
 from omnigent._fork.patches import Patch, register
 
 HARNESS = "copilot"
 _NATIVE = "copilot-native"
+ACP = "acp"
 _CLI = "omnigent.cli"
 _MODES = "omnigent.native.permission_modes"
 # Copilot has no option for a permission mode, so its first input sets it.
@@ -69,6 +71,15 @@ def _with_chat_readers(original: frozenset[str], _module: Any) -> frozenset[str]
     from omnigent._fork.copilot_commands import READS_THE_CHAT
 
     return _RewindHarnesses(original | READS_THE_CHAT)
+
+
+def _with_the_terminal(original: frozenset[str], _module: Any) -> frozenset[str]:
+    return original | {TERMINAL}
+
+
+def _with_every_form(original: frozenset[str], _module: Any) -> frozenset[str]:
+    """Add Copilot's SDK and terminal, and ``acp``, which is every ACP agent."""
+    return original | {HARNESS, TERMINAL, ACP}
 
 
 def signed_in() -> bool:
@@ -139,11 +150,34 @@ def _restart_notice_in_content(original: Callable[..., Any], module: Any) -> Any
 
     @functools.wraps(original)
     async def apply(self: Any, session_id: str, harness: str | None, body: dict[str, Any]) -> Any:
-        return await original(
-            self, session_id, "claude-sdk" if harness == HARNESS else harness, body
+        if harness == HARNESS:
+            return await original(self, session_id, "claude-sdk", body)
+        if harness not in (TERMINAL, ACP):
+            return await original(self, session_id, harness, body)
+        from omnigent._fork.copilot_native_notices import is_command, keep_for_prompt
+
+        if is_command(body):
+            return body, None  # the notice waits for a message that the model gets
+        noted = functools.partial(original, self, session_id, "claude-native", body)
+        return await (
+            noted() if harness == ACP else keep_for_prompt(session_id, body, add_notice=noted)
         )
 
     return apply
+
+
+def _end_of_delivery(original: Callable[..., Any], module: Any) -> Any:
+    @functools.wraps(original)
+    async def observe(
+        self: Any, session_id: str, harness: str | None, event: dict[str, Any], **options: Any
+    ) -> None:
+        if harness == TERMINAL:
+            from omnigent._fork.copilot_native_notices import note_delivery
+
+            note_delivery(session_id, event)
+        await original(self, session_id, harness, event, **options)
+
+    return observe
 
 
 def _start_folder(original: Callable[[Any], Any], module: Any) -> Any:
@@ -208,9 +242,9 @@ for _patch in (
     Patch(
         "omnigent.runtime.host_restart",
         "_NOTICE_HARNESSES",
-        _with_copilot,
+        _with_every_form,
         None,
-        "tell Copilot that its host restarted",
+        "tell Copilot and ACP agents that their host restarted",
     ),
     Patch(
         "omnigent.runtime.host_restart",
@@ -220,11 +254,25 @@ for _patch in (
         "tell Copilot beside the message, where its prompt hook reads it",
     ),
     Patch(
+        "omnigent.runtime.host_restart",
+        "HostRestartNotices.observe",
+        _end_of_delivery,
+        "707f046487a05633",
+        "forget who wrote a message that did not reach Copilot's terminal",
+    ),
+    Patch(
         "omnigent.server.message_sender",
         "_NOTICE_HARNESSES",
-        _with_copilot,
+        _with_every_form,
         None,
-        "tell Copilot who wrote a message in a shared session",
+        "tell Copilot and ACP agents who wrote a message in a shared session",
+    ),
+    Patch(
+        "omnigent.server.project_text_refresh",
+        "PUSH_HARNESSES",
+        _with_the_terminal,
+        None,
+        "a running Copilot terminal gets a project's changed text with its next prompt",
     ),
     Patch(
         "omnigent.repl._resume_picker",

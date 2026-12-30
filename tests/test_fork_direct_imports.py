@@ -82,6 +82,8 @@ _SEAMS: dict[str, Counter[str]] = {
     "inner/copilot_executor.py": Counter(
         {"omnigent._fork.copilot_commands": 1, "omnigent._fork.copilot_session_report": 1}
     ),
+    # A fork-owned file: its posts wait out the server's limit with the runner's other ones.
+    "harnesses/copilot_native/forwarder.py": Counter({"omnigent._fork.held_posts": 1}),
     # `omnigent copilot` goes on in the chat that follows the one it showed.
     "harnesses/copilot_native/main.py": Counter({"omnigent._fork.copilot_native_hook_watch": 1}),
     # The Copilot CLI mode check shares the SDK's vocabulary and execution-mode setting.
@@ -135,6 +137,7 @@ _SEAMS: dict[str, Counter[str]] = {
             "omnigent._fork.copilot_manual_tools": 1,
             "omnigent._fork.copilot_modes": 4,
             "omnigent._fork.copilot_native_calls": 1,
+            "omnigent._fork.copilot_own_memory": 1,
             "omnigent._fork.copilot_routes": 2,
             "omnigent._fork.tool_history": 1,
         }

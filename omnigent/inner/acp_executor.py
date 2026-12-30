@@ -88,6 +88,7 @@ from omnigent.inner.executor import (
     TurnComplete,
     describe_exception,
 )
+from omnigent.inner.native_attachments import framework_notices
 from omnigent.inner.os_env import OSEnvironment, create_os_environment
 from omnigent.native.native_policy_hook import decode_json_object_arguments
 from omnigent.policies.builtins._shell import SHELL_TOOLS
@@ -2774,6 +2775,7 @@ class AcpExecutor(Executor):
 
         user_text = ""
         image_blocks: list[_AcpJsonObject] = []
+        notices: list[str] = []
         latest_user_idx: int | None = None
         candidate_id = messages[-1].get("input_item_id") if messages else None
         input_item_id = candidate_id if isinstance(candidate_id, str) else None
@@ -2791,6 +2793,9 @@ class AcpExecutor(Executor):
                     user_text = self._text_from_blocks(
                         content, emit_image_marker=not self._image_supported
                     )
+                    # An agent runs a slash command only when it is the whole prompt.
+                    if not user_text.startswith("/"):
+                        notices = framework_notices(content)
                 break
 
         # On a fresh session, replay prior conversation so a subprocess restart
@@ -2816,6 +2821,7 @@ class AcpExecutor(Executor):
         if user_text or not image_blocks:
             prompt_blocks.append({"type": "text", "text": user_text})
         prompt_blocks.extend(image_blocks)
+        prompt_blocks.extend({"type": "text", "text": notice} for notice in notices)
 
         # Drain stale items and forget any unclosed calls from the prior turn.
         await self._drain_stale_queue()

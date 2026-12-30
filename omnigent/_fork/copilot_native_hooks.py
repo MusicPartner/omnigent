@@ -37,6 +37,7 @@ from omnigent._fork.copilot_native_modes import (
     loosened_since,
     recorded_modes,
 )
+from omnigent._fork.copilot_native_notices import PromptNotes
 from omnigent._fork.copilot_native_open_calls import answering
 from omnigent._fork.copilot_native_questions import ASK_USER_TOOL, ask_person
 from omnigent._fork.copilot_native_review import (
@@ -45,6 +46,7 @@ from omnigent._fork.copilot_native_review import (
     interactive_plan,
     refused_in_autopilot,
 )
+from omnigent._fork.held_posts import HeldClient, held_s
 from omnigent.harnesses.copilot_native import bridge
 from omnigent.harnesses.copilot_native.hook import copilot_decision, permission_request_body
 from omnigent.inner.copilot_hook_switch import (
@@ -100,6 +102,9 @@ _READS = frozenset({"view", "glob", "grep", "rg", "lsp", "show_file"})
 # A parent folder, a home folder, an address or a network path, and an absolute path in one of a
 # glob's choices.
 _LEADS_AWAY = re.compile(r"\.\.|^~|^\w{2,}:|^\s*[/\\]{2}|[{,]\s*([/\\~]|\w+:)")
+# The first name in a path that a wildcard is part of.
+_WILDCARD = re.compile(r"[^/\\]*[*?\[{]")
+_LINKS_LOOK_S = 2.0
 _NO_CARD = (
     "This call needs a person's approval, but GitHub Copilot runs with --deny-tool here and a yes "
     "on Omnigent's card would run a tool in spite of it. So there is no card and the call did not "
@@ -280,20 +285,61 @@ def _leaves_folder(tool: str, arguments: dict[str, Any], folder: Path, cwd: Path
     inside = Path(os.path.realpath(folder))
     if not Path(os.path.realpath(cwd)).is_relative_to(inside):
         return True  # after a typed /cd, also a read that names no path
-    for name, value in arguments.items():
-        if tool in ("grep", "rg") and name == "pattern":
-            continue  # the text to look for
-        for path in value if isinstance(value, list) else [value]:
-            if not isinstance(path, str):
-                continue
-            if _LEADS_AWAY.search(path):
-                return True  # before the look-up, which would sign in to a network path's server
-            try:
-                found = Path(os.path.realpath(cwd / path))
-            except (OSError, ValueError):
-                return True
-            if not found.is_relative_to(inside):
-                return True
+    named = [
+        (name, path)
+        for name, value in arguments.items()
+        # What grep has there is the text to look for.
+        if not (tool in ("grep", "rg") and name == "pattern")
+        for path in (value if isinstance(value, list) else [value])
+        if isinstance(path, str)
+    ]
+    if any(_LEADS_AWAY.search(path) for _, path in named):
+        return True  # before the look-up, which would sign in to a network path's server
+    # A pattern counts from the path that the same call names.
+    starts = [cwd / path for name, path in named if name in ("path", "paths")] or [cwd]
+    try:
+        for name, path in named:
+            for start in [cwd] if name in ("path", "paths") else starts:
+                if not Path(os.path.realpath(start / path)).is_relative_to(inside):
+                    return True
+                before = _WILDCARD.split(path, maxsplit=1)
+                if len(before) > 1 and _a_link_leads_out(start / before[0], inside):
+                    return True
+    except (OSError, ValueError):
+        return True
+    return False
+
+
+def _a_link_leads_out(folder: Path, inside: Path) -> bool:
+    """Whether a wildcard below *folder* may match a link out of *inside*; after a long look, yes.
+
+    It is not known whether Copilot's tools follow a link that a wildcard matches.
+    """
+    until = time.monotonic() + _LINKS_LOOK_S
+    folders = [str(folder)]
+    linked: set[str] = set()
+    while folders:
+        try:
+            with os.scandir(folders.pop()) as entries:
+                for entry in entries:
+                    if time.monotonic() > until:
+                        return True
+                    if entry.is_symlink() or entry.is_junction():
+                        # Read first: to look up a network path would sign in to its server.
+                        target = os.readlink(entry.path).removeprefix("\\\\?\\")
+                        if target.startswith(("\\\\", "//", "UNC\\")):
+                            return True
+                        target = os.path.realpath(entry.path)
+                        if not Path(target).is_relative_to(inside):
+                            return True
+                        # The folder it leads to can have a link out of its own.
+                        if target not in linked:
+                            linked.add(target)
+                            folders.append(target)
+                    elif entry.is_dir(follow_symlinks=False):
+                        folders.append(entry.path)
+        except (FileNotFoundError, NotADirectoryError, PermissionError):
+            continue  # nothing there that Copilot could read either
     return False
 
 
@@ -311,6 +357,8 @@ class CopilotHooks:
         self._loop = loop
         self._client = client
         self._url = f"/v1/sessions/{urllib.parse.quote(session_id, safe='')}"
+        #: What the model is told beside the next prompts.
+        self.prompt_notes = PromptNotes(session_id)
         #: Whether Copilot has called a hook since its terminal started.
         self.ran = False
         # Calls Copilot need not ask about: a person approved them, or they are our own tools.
@@ -364,6 +412,8 @@ class CopilotHooks:
         self._cwd = str(folder)
         self._session_rules = set()
         self._judged.clear()
+        # The former Copilot's queue is gone.
+        self.prompt_notes.forget(delivered=True)
 
     def write_plugin(self, files: dict[Path, bytes]) -> None:
         """Write the plugin that sends Copilot's hooks here."""
@@ -396,7 +446,11 @@ class CopilotHooks:
             # A repository's hook can make Copilot ask before it calls ours.
             if isinstance(payload.get("sessionId"), str):
                 self._leftovers.expect(self._events_file(payload), begins_turn=True)
-            return {}
+            prompt = payload.get("prompt")
+            if "agentId" in payload or not isinstance(prompt, str):
+                return {}
+            notes = self.prompt_notes.take(prompt)
+            return {"additionalContext": notes} if notes else {}
         try:
             try:
                 self._keep_plugin()
@@ -791,9 +845,14 @@ class CopilotHooks:
             },
         }
         sent = asyncio.run_coroutine_threadsafe(
-            self._client.post(f"{self._url}/events", json=event), self._loop
+            HeldClient(self._client).post(f"{self._url}/events", json=event), self._loop
         )
-        sent.result(timeout=_TELL_S).raise_for_status()
+        try:
+            sent.result(timeout=_TELL_S).raise_for_status()
+        except TimeoutError:
+            if not held_s():
+                raise
+            # It goes out by itself once the server takes posts again; told again, it shows twice.
 
     def _ask(self, route: str, body: dict[str, Any], wait: _Wait) -> dict[str, Any] | None:
         """Show a card and return its answer, ``None`` when nobody could be asked."""

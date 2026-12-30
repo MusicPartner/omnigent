@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 
+from omnigent._fork.copilot_session_report import SessionReport, warning_text
 from omnigent.inner.acp_executor import AcpAgentConfig, AcpExecutor
-from omnigent.inner.executor import ToolCallRequest
+from omnigent.inner.executor import TextChunk, ToolCallRequest
+from omnigent.inner.native_attachments import framework_text_notice_block
 
 
 def _executor(command: str = "copilot --acp") -> AcpExecutor:
@@ -81,3 +84,62 @@ def test_the_context_ring_gets_what_copilot_last_reported(
     assert executor._usage_with_active_model(result) == usage
     # A turn without a report of its own says nothing about the context.
     assert executor._usage_with_active_model({}) is None
+
+
+_WARNS = "Warning: Connected Connectors could not be loaded; existing tools stay available."
+
+
+def _chunk(text: str, **fields: Any) -> dict[str, Any]:
+    content = {"type": "text", "text": text}
+    return {"sessionUpdate": "agent_message_chunk", "content": content, **fields}
+
+
+@pytest.mark.parametrize(
+    ("command", "update", "shown"),
+    [
+        ("copilot --acp", _chunk(_WARNS), SessionReport(notice=warning_text(_WARNS[9:]))),
+        ("copilot --acp", _chunk("OK", messageId="m1"), TextChunk(text="OK")),
+        # The model may begin its reply with the same word.
+        ("copilot --acp", _chunk(_WARNS, messageId="m1"), TextChunk(text=_WARNS)),
+        # The answer of a command has no message id either.
+        ("copilot --acp", _chunk("Context: 12%"), TextChunk(text="Context: 12%")),
+        ("copilot --acp", _chunk("Info: up to date"), TextChunk(text="Info: up to date")),
+        ("some-agent", _chunk(_WARNS), TextChunk(text=_WARNS)),
+    ],
+)
+def test_only_a_warning_of_copilot_itself_is_a_notice_and_no_reply(
+    command: str, update: dict[str, Any], shown: Any
+) -> None:
+    assert _executor(command)._handle_session_update(update) == [shown]
+
+
+@pytest.mark.parametrize(
+    ("text", "told"), [("ship it", True), ("/compact", False)], ids=["message", "command"]
+)
+async def test_notices_go_to_the_agent_beside_the_message_and_never_with_a_command(
+    text: str, told: bool
+) -> None:
+    executor = AcpExecutor(AcpAgentConfig(command="unused", omnigent_mcp=False))
+    executor._proc = Mock(returncode=None)
+    executor._initialized = True
+    executor._session_id = "acp-session"
+    executor._system_prompt_sent = True
+    prompts: list[Any] = []
+
+    async def send(message: dict[str, Any]) -> None:
+        prompts.append(message["params"]["prompt"])
+        executor._pending[message["id"]].set_result({"result": {"stopReason": "end_turn"}})
+
+    executor._send = send  # type: ignore[method-assign]
+    content = [framework_text_notice_block("The host restarted."), _input(text)]
+    messages: Any = [{"role": "user", "content": content}]
+    async for _ in executor.run_turn(messages, [], "system"):
+        pass
+    [prompt] = prompts
+    notice = [{"type": "text", "text": "The host restarted."}] if told else []
+    assert [block for block in prompt if block["text"] == "The host restarted."] == notice
+    assert any(block["text"] == text for block in prompt)
+
+
+def _input(text: str) -> dict[str, Any]:
+    return {"type": "input_text", "text": text}

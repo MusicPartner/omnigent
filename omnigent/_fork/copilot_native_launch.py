@@ -41,10 +41,11 @@ _preparations: list[Callable[[str, Any, Any], Awaitable[None]]] = []
 
 @dataclasses.dataclass
 class NativeLaunch:
-    """One launch: the session as the server has it now, and the route a step fetched for it."""
+    """One launch: the session as the server has it now, and what the steps found out for it."""
 
     session: Mapping[str, Any]
     route: PreparedRoute | None = None
+    own_memory_off: bool = False
 
 
 #: The launch in progress, for the steps and for the terminal it ends in.

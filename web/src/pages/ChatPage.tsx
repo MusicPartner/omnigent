@@ -192,7 +192,12 @@ import {
   type MentionState,
   recallFileMentions,
 } from "@/lib/composerMentions";
-import { clearsIntoNewSession, readsTheChat, takesLoopTimers } from "@/lib/forkCopilotCommands";
+import {
+  clearsIntoNewSession,
+  copilotTerminalMcpNote,
+  reportsLiveMcp,
+  takesLoopTimers,
+} from "@/lib/forkCopilotCommands";
 import { copilotTerminalEffort, forCopilot, isCopilotSession } from "@/lib/forkCopilotModes";
 import { COMPACTS_WITHOUT_TEXT, copilotCompactRoute } from "@/lib/forkCopilotCommandsCompact";
 import { COPILOT_GOAL_NOTE, startCopilotGoal } from "@/lib/forkCopilotCommandsGoal";
@@ -2498,7 +2503,7 @@ export function composerOffersRewind(
 ): boolean {
   if (info === "loading") return false;
   return (
-    (harness === "claude-native" || harness === "claude-sdk" || readsTheChat(harness)) &&
+    (harness === "claude-native" || harness === "claude-sdk" || clearsIntoNewSession(harness)) &&
     info.session_rewind === true
   );
 }
@@ -3040,7 +3045,7 @@ function ComposerImpl(
   // servers it disabled; other harnesses can't be asked.
   const liveMcpHarness =
     sessionHarness === "claude-sdk" ||
-    sessionHarness === "copilot" ||
+    reportsLiveMcp(sessionHarness) ||
     sessionHarness === "claude-native";
   const liveMcpQuery = useSessionLiveMcpServers(
     composerSessionId,
@@ -4287,7 +4292,8 @@ function ComposerImpl(
         ? "Couldn’t check MCP service connections."
         : undefined,
       liveMcpHarness
-        ? liveMcpStatusNote(liveMcpQuery.data, liveMcpQuery.isError, !isReadOnly)
+        ? (copilotTerminalMcpNote(sessionHarness, liveMcpAnswer, !isReadOnly) ??
+          liveMcpStatusNote(liveMcpQuery.data, liveMcpQuery.isError, !isReadOnly))
         : undefined,
     ]
       .filter(Boolean)

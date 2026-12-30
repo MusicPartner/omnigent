@@ -8,9 +8,13 @@ from typing import Any
 
 import httpx
 
+from omnigent.util.http_retry import wait_out_rate_limits
+
 _logger = logging.getLogger("omnigent.runner.app")
 # The runner's client has no read deadline, so bound how long a post can linger.
 _POST_TIMEOUT_S = 10.0
+# Longer than a proxy's one-minute ``Retry-After``; no turn waits for the post.
+_RATE_LIMIT_BUDGET_S = 180.0
 # The last list each session's server accepted. A failed post is not recorded, so
 # the next turn retries; a reconnect clears it, since a restarted server forgot it.
 _delivered: dict[str, list[object]] = {}
@@ -57,12 +61,15 @@ async def post_acp_model_options(
     if _delivered.get(session_id) == models:
         return
     try:
-        response = await asyncio.wait_for(
-            client.post(
-                f"/v1/sessions/{session_id}/events",
-                json={"type": "external_model_options", "data": {"models": models}},
+        response = await wait_out_rate_limits(
+            lambda: asyncio.wait_for(
+                client.post(
+                    f"/v1/sessions/{session_id}/events",
+                    json={"type": "external_model_options", "data": {"models": models}},
+                ),
+                timeout=_POST_TIMEOUT_S,
             ),
-            timeout=_POST_TIMEOUT_S,
+            budget_s=_RATE_LIMIT_BUDGET_S,
         )
         response.raise_for_status()
     except Exception as exc:  # noqa: BLE001 — the picker list must never break the turn

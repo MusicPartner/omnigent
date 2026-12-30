@@ -40,6 +40,10 @@ async def _write_instructions(session_id: str, server_client: Any, agent_spec: A
     from omnigent.harnesses.copilot_native.bridge import prepare_bridge_files
     from omnigent.native.windows_bridge_cleanup import remove_with_retries
     from omnigent.runner.native import orchestration
+    from omnigent.runner.session_instructions import (
+        latest_session_instructions,
+        remember_given_instructions,
+    )
 
     path = _instructions_file(session_id)
     # Reading the launch config can write to the bridge folder, so that must exist first.
@@ -58,6 +62,8 @@ async def _write_instructions(session_id: str, server_client: Any, agent_spec: A
     memory_opted_out = await orchestration._session_memory_opted_out(
         agent_spec, server_client, session_id
     )
+    # A change after this reaches the running Copilot with its next prompt.
+    remember_given_instructions(session_id, latest_session_instructions(session_id))
     text = await orchestration._native_startup_instructions(
         agent_spec,
         server_client,

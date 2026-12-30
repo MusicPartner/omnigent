@@ -1,12 +1,13 @@
-"""What an agent says about its own session while a turn runs: its to-do list and its title.
+"""What an agent says about its own session while a turn runs: its to-do list, title and warnings.
 
-Only the runner can reach the server, so the harness process hands both over on a frame that the
+Only the runner can reach the server, so the harness process hands them over on a frame that the
 runner keeps to itself.
 """
 
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -23,6 +24,13 @@ if TYPE_CHECKING:
 _logger = logging.getLogger(__name__)
 
 SESSION_REPORT_FRAME = "harness.session_report"
+WARNING_CODE = "copilot_warning"
+TODOS_EVENT = "external_session_todos"
+# The kind of the update that ``copilot_acp_live_mcp`` makes of the CLI's own events.
+MCP_STARTUP_UPDATE = "omnigent_mcp_startup"
+# The page forgets servers that still start then, as with Codex: a turn that was stopped does not
+# say how their start ended.
+_STARTUP_ENDS_S = 25.0
 _READ_TIMEOUT_S = 5.0
 _POST_TIMEOUT_S = 10.0
 # So that the longest list still fits what the server takes in all, 256 KiB.
@@ -36,11 +44,15 @@ class SessionReport(ExecutorEvent):
     """The agent's whole to-do list, or its title for the session; ``None`` is unchanged.
 
     :param commands: Whether the commands that it leaves running may have changed.
+    :param notice: A warning of the agent's program, which is no part of the reply.
+    :param mcp_startup: Every MCP server of the session with how far its start is.
     """
 
     todos: list[dict[str, str]] | None = None
     title: str | None = None
     commands: bool = False
+    notice: str | None = None
+    mcp_startup: dict[str, dict[str, str | None]] | None = None
 
 
 class SessionReportFrame(_SSEEventBase):
@@ -50,6 +62,15 @@ class SessionReportFrame(_SSEEventBase):
     todos: list[dict[str, str]] | None = None
     title: str | None = None
     commands: bool = False
+    notice: str | None = None
+    mcp_startup: dict[str, dict[str, str | None]] | None = None
+
+
+def warning_text(message: object) -> str | None:
+    """What the chat says about a warning of Copilot's program, ``None`` without a message."""
+    if not isinstance(message, str) or not message.strip():
+        return None
+    return f"GitHub Copilot warns: {message.strip()}"
 
 
 def _todos(rows: Iterable[tuple[object, object]]) -> list[dict[str, str]]:
@@ -73,6 +94,9 @@ async def sdk_report(session: Any, kind: str, data: Mapping[str, Any]) -> Sessio
         return _title(data.get("title"))
     if kind.endswith("SESSION_BACKGROUND_TASKS_CHANGED"):
         return SessionReport(commands=True)
+    if kind.endswith("SESSION_WARNING"):
+        notice = warning_text(data.get("message"))
+        return SessionReport(notice=notice) if notice else None
     if not kind.endswith("SESSION_TODOS_CHANGED"):
         return None
     try:
@@ -89,6 +113,8 @@ async def sdk_report(session: Any, kind: str, data: Mapping[str, Any]) -> Sessio
 def acp_report(update: Mapping[str, Any]) -> SessionReport | None:
     """What one ACP ``session/update`` says about the session, ``None`` for any other update."""
     kind = update.get("sessionUpdate")
+    if kind == MCP_STARTUP_UPDATE:
+        return SessionReport(mcp_startup=update["servers"])
     if kind == "session_info_update":
         return _title(update.get("title"))
     entries = update.get("entries")
@@ -102,35 +128,57 @@ def acp_report(update: Mapping[str, Any]) -> SessionReport | None:
 async def post_session_report(
     client: httpx.AsyncClient, *, session_id: str, report: Mapping[str, Any]
 ) -> None:
-    """Give the server the to-do list and the title of *report*.
+    """Give the server what *report* holds.
 
     A title takes the place of the one made from the first message only, never of a name that a
-    person chose. Best effort: a failure is logged and never raised into the turn.
+    person chose; an equal notice is stored once. Best effort: a failure is logged and never
+    raised into the turn.
     """
-    import httpx
-
     from omnigent._fork.background_commands import runner_commands
-    from omnigent.util.http_retry import wait_out_rate_limits
+    from omnigent._fork.held_posts import post_latest
+    from omnigent._fork.launch_notes import post_note
 
     if report.get("commands") and (commands := runner_commands()):
         commands.watch(session_id)
-    posts: list[tuple[str, dict[str, Any]]] = []
+    if notice := report.get("notice"):
+        await post_note(client, session_id, code=WARNING_CODE, note=notice, about=notice)
+    posts: list[tuple[str, str, dict[str, Any]]] = []
     if report.get("todos") is not None:
         data = {"todos": report["todos"]}
-        posts.append(("events", {"type": "external_session_todos", "data": data}))
+        posts.append(("to-do list", "events", {"type": TODOS_EVENT, "data": data}))
     if title := " ".join(str(report.get("title") or "").split()):
-        posts.append(("auto-title", {"title": title}))
-    for route, body in posts:
-        try:
-            response = await wait_out_rate_limits(
-                lambda route=route, body=body: client.post(
-                    f"/v1/sessions/{session_id}/{route}", json=body, timeout=_POST_TIMEOUT_S
-                ),
-                budget_s=_POST_TIMEOUT_S,
-            )
-            response.raise_for_status()
-        except httpx.HTTPError as exc:
-            _logger.warning("session report not stored (session=%s): %s", session_id, exc)
+        posts.append(("title", "auto-title", {"title": title}))
+    if (servers := report.get("mcp_startup")) is not None:
+        posts.append(("MCP startup", "events", _startup_body(servers)))
+
+    async def send(route: str, body: dict[str, Any], after_s: float = 0.0) -> httpx.Response:
+        await asyncio.sleep(after_s)
+        return await client.post(
+            f"/v1/sessions/{session_id}/{route}", json=body, timeout=_POST_TIMEOUT_S
+        )
+
+    for kind, route, body in posts:
+        await post_latest(
+            session_id, kind, functools.partial(send, route, body), budget_s=_POST_TIMEOUT_S
+        )
+    if servers is not None:
+        ended = {name: each for name, each in servers.items() if each["status"] != "starting"}
+        await post_latest(
+            session_id,
+            "end of MCP startup",
+            functools.partial(send, "events", _startup_body(ended), _STARTUP_ENDS_S),
+            budget_s=0,
+        )
+
+
+def _startup_body(servers: Mapping[str, Any]) -> dict[str, Any]:
+    from omnigent._fork.copilot_mcp_errors import without_secrets
+
+    shown = {
+        name: {**each, "error": without_secrets(each["error"])} if each["error"] else each
+        for name, each in servers.items()
+    }
+    return {"type": "external_mcp_startup", "data": {"servers": shown}}
 
 
 def post_harness_frame(

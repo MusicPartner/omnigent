@@ -510,6 +510,7 @@ def wrap_forward_copilot_events_to_session(
         from omnigent._fork.copilot_native_clear import continue_elsewhere
         from omnigent._fork.copilot_native_hook_watch import keep_policies
         from omnigent._fork.copilot_native_status import followed
+        from omnigent._fork.copilot_native_todos import report_todos
         from omnigent._fork.copilot_running_mode import report_terminal
         from omnigent._fork.copilot_shells import report_terminal_shells
 
@@ -521,6 +522,7 @@ def wrap_forward_copilot_events_to_session(
         watch = asyncio.create_task(keep_policies(bridge_dir, events_file.parent, tell))
         report = asyncio.create_task(report_terminal(module, rest, bridge_dir, events_file))
         shells = asyncio.create_task(report_terminal_shells(rest, events_file))
+        todos = asyncio.create_task(report_todos(module, rest, events_file))
         try:
             if state is not None:
                 if ids := await _imported_ids(module, rest["session_id"], rest, events_file):
@@ -536,6 +538,7 @@ def wrap_forward_copilot_events_to_session(
             watch.cancel()
             report.cancel()
             shells.cancel()
+            todos.cancel()
 
     return forward
 

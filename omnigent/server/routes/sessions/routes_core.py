@@ -35,7 +35,7 @@ from starlette.requests import HTTPConnection
 from starlette.websockets import WebSocketState
 
 from omnigent._fork import unattended
-from omnigent._fork.copilot_commands import left_in_terminal_notice
+from omnigent._fork.copilot_commands import clears_into_new_session, left_in_terminal_notice
 from omnigent._fork.copilot_running_mode import RUNNING_MODES, change_mode
 from omnigent._fork.project_connection_create import bind_upload_connection
 from omnigent._fork.project_connection_fork import connect_fork
@@ -8384,8 +8384,10 @@ def register_core_routes(
             _resolve_harness, conv, agent_store=agent_store, agent_cache=agent_cache
         )
         native = _native_coding_agent_for_session(conv)
-        if harness not in _REWIND_HARNESSES and (
-            native is None or native.harness not in _REWIND_HARNESSES
+        if (
+            not clears_into_new_session(harness)
+            and harness not in _REWIND_HARNESSES
+            and (native is None or native.harness not in _REWIND_HARNESSES)
         ):
             raise OmnigentError(
                 "/rewind is not available for this session type.",

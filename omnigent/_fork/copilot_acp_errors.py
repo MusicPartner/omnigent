@@ -13,6 +13,7 @@ from collections.abc import AsyncGenerator, Awaitable, Callable
 from types import ModuleType
 from typing import Any
 
+from omnigent._fork.copilot_acp_live_mcp import MCP_EVENTS, LiveServers
 from omnigent._fork.patches import Patch, register
 
 _EXECUTOR = "omnigent.inner.acp_executor"
@@ -20,28 +21,36 @@ _VENDOR = "github.com/copilot"
 _ERROR_EVENT = "session.error"
 
 
-def reported_error(message: dict[str, Any]) -> str | None:
-    """The reason in a CLI notification that its main agent's request failed, if it is one."""
+def session_event(message: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
+    """The kind and data of the CLI's own event about its main agent, if *message* is one."""
     if str(message.get("method")).removeprefix("_") != f"{_VENDOR}/sessionEvent":
         return None
     params = message.get("params") or {}
     # A sub-agent's failure is a result its parent goes on from.
-    if params.get("type") != _ERROR_EVENT or params.get("agentId"):
-        return None
-    return str((params.get("data") or {}).get("message") or "GitHub Copilot reported an error.")
+    return None if params.get("agentId") else (str(params.get("type")), params.get("data") or {})
 
 
 def _initialize(original: Callable[..., None], module: ModuleType) -> Callable[..., None]:
     from omnigent.inner.copilot_cli_agent import drives_copilot_cli
 
     class MessageQueue(module.asyncio.Queue):
-        """Keeps the reported error; the executor itself drops vendor notifications."""
+        """Keeps what the CLI's events say; the executor itself drops vendor notifications."""
 
-        error: str | None = None
+        def __init__(self) -> None:
+            super().__init__()
+            self.error: str | None = None
+            self.servers = LiveServers()
 
         def _put(self, item: dict[str, Any]) -> None:
-            self.error = reported_error(item) or self.error
+            kind, data = session_event(item) or ("", {})
+            if kind in MCP_EVENTS:
+                # Not kept: a reader can put back what it took, and an old state would count again.
+                if self.servers.take(kind, data):
+                    super()._put(self.servers.startup_update())
+                return
             super()._put(item)
+            if kind == _ERROR_EVENT:
+                self.error = str(data.get("message") or "GitHub Copilot reported an error.")
 
     @functools.wraps(original)
     def init(self: Any, *args: Any, **kwargs: Any) -> None:
@@ -62,7 +71,8 @@ def _rpc(
         self: Any, method: str, params: dict[str, Any], *args: Any, **kwargs: Any
     ) -> dict[str, Any]:
         if method == "initialize" and drives_copilot_cli(self):
-            meta = {_VENDOR: {"events": [_ERROR_EVENT]}}
+            self._queue.servers.forget()
+            meta = {_VENDOR: {"events": [_ERROR_EVENT, *MCP_EVENTS]}}
             capabilities = {**params["clientCapabilities"], "_meta": meta}
             params = {**params, "clientCapabilities": capabilities}
         return await original(self, method, params, *args, **kwargs)
@@ -119,7 +129,7 @@ for _attr, _factory, _fingerprint, _why in (
     (
         "AcpExecutor.run_turn",
         _run_turn,
-        "2823c1194d0d5761",
+        "fe78cd5a7807d006",
         "fail a Copilot CLI turn that ended after an error event",
     ),
 ):

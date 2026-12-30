@@ -8,7 +8,6 @@ person's own message is through, and each one only once per session.
 from __future__ import annotations
 
 import functools
-import logging
 import urllib.parse
 from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass, field
@@ -21,7 +20,6 @@ if TYPE_CHECKING:
 
     import httpx
 
-_logger = logging.getLogger(__name__)
 _MAX_SOURCE_ID = 256
 # Short: the chat's own messages wait behind a note.
 _RETRY_BUDGET_S = 5.0
@@ -42,9 +40,7 @@ async def post_note(
     client: httpx.AsyncClient | None, session_id: str, *, code: str, note: str, about: str = ""
 ) -> None:
     """Store *note* in the session, unless it has the note of this *code* and *about* already."""
-    import httpx
-
-    from omnigent.util.http_retry import wait_out_rate_limits
+    from omnigent._fork.held_posts import post_latest
 
     if client is None:
         return
@@ -52,18 +48,16 @@ async def post_note(
     # The server derives the item's id from the source id, and keeps the first.
     source_id = f"note:{code}:{about}"[:_MAX_SOURCE_ID]
     data = {"item_type": "error", "item_data": item, "source_id": source_id}
-    try:
-        response = await wait_out_rate_limits(
-            lambda: client.post(
-                f"/v1/sessions/{urllib.parse.quote(session_id, safe='')}/events",
-                json={"type": "external_conversation_item", "data": data},
-                timeout=30.0,
-            ),
-            budget_s=_RETRY_BUDGET_S,
-        )
-        response.raise_for_status()
-    except (httpx.HTTPError, RuntimeError):  # a closed client only loses the note
-        _logger.warning("could not store the note %s of session %s", code, session_id)
+    await post_latest(
+        session_id,
+        source_id,
+        lambda: client.post(
+            f"/v1/sessions/{urllib.parse.quote(session_id, safe='')}/events",
+            json={"type": "external_conversation_item", "data": data},
+            timeout=30.0,
+        ),
+        budget_s=_RETRY_BUDGET_S,
+    )
 
 
 def hold(session_id: str, key: str, post: Callable[[], Awaitable[None]]) -> None:

@@ -29,7 +29,6 @@
   "omnigent/native/native_terminal.py": 2,
   "omnigent/onboarding/sandboxes/bootstrap.py": 1,
   "omnigent/resume_dispatch.py": 2,
-  "omnigent/runner/acp_model_options.py": 1,
   "omnigent/runner/acp_subagent_sessions.py": 3,
   "omnigent/runner/app.py": 7,
   "omnigent/runner/chrome_browser_agent_routing.py": 1,

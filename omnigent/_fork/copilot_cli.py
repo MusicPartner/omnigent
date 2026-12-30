@@ -234,7 +234,7 @@ for _attr, _factory, _fingerprint, _why in (
     (
         "AcpExecutor.run_turn",
         _run_turn,
-        "2823c1194d0d5761",
+        "fe78cd5a7807d006",
         "stop a Copilot turn whose policy hook file the agent deleted or changed",
     ),
     (

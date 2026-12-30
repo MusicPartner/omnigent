@@ -43,7 +43,7 @@ register(
         "omnigent.harnesses.copilot_native.forwarder",
         "_post_external_session_status",
         _name_after_a_turn,
-        "5259ef1ad2cbd98f",
+        "5b42bd3aa857d2eb",
         "show the name that Copilot gave the session",
         layer=1,
     )
