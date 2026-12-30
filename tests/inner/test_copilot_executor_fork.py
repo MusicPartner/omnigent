@@ -14,7 +14,9 @@ from typing import Any
 
 import pytest
 
+from omnigent._fork import patches
 from omnigent._fork.copilot_modes import plan_exit_handler
+from omnigent.harnesses.copilot_native import forwarder
 from omnigent.inner import copilot_executor, copilot_sdk_session
 from omnigent.inner.copilot_executor import (
     COPILOT_HOST_ENV_VAR,
@@ -50,6 +52,8 @@ from tests.inner.test_copilot_executor_hook import _recording_evaluator
 from tests.inner.test_copilot_provider import _handoff
 from tests.runner.conftest import _FakeProcessManager, _runner_client
 from tests.runner.helpers import NullServerClient
+
+patches.install()
 
 
 @pytest.mark.parametrize(
@@ -704,6 +708,57 @@ async def test_sdk_v2_grouped_client_and_session_options(
     await ex.close()
 
 
+async def test_every_session_keeps_to_the_files_the_organization_excludes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The parent's session, one that a changed tool set resumes, and a child's."""
+    state = _install_fake_copilot(monkeypatch, [[_ev("ASSISTANT_MESSAGE", content="ok")]] * 3)
+    tool = {"name": "sys_echo", "description": "", "parameters": {"type": "object"}}
+    parent, child = (CopilotExecutor(github_token="fixture-token") for _ in range(2))
+    try:
+        for executor, tools in ((parent, []), (parent, [tool]), (child, [])):
+            _ = [event async for event in executor.run_turn([_user("hi")], tools, "")]
+    finally:
+        await parent.close()
+        await child.close()
+    options = [*state["create_kwargs"], *(kwargs for _, kwargs in state["resume_calls"])]
+    assert [each["experiments"] for each in options] == [
+        {"flags": {"CONTENT_EXCLUSION": True}}
+    ] * 3
+
+
+def test_the_rule_stays_on_beside_other_flags_and_an_older_sdk_goes_without() -> None:
+    def older(*, model: str | None = None) -> None: ...
+
+    def newer(*, experiments: dict[str, Any] | None = None) -> None: ...
+
+    given = {
+        "enable_experimental_mode": True,
+        "flags": {"OTHER": True, "CONTENT_EXCLUSION": False},
+    }
+    for create, expected in (
+        (older, given),
+        (newer, {**given, "flags": {"OTHER": True, "CONTENT_EXCLUSION": True}}),
+    ):
+        options = {"experiments": given}
+        client = SimpleNamespace(create_session=create)
+        copilot_sdk_session._follow_organization_rules(client, options)
+        assert options["experiments"] == expected
+
+
+@pytest.mark.parametrize("excluded", [True, False])
+def test_a_refused_file_names_the_organization_on_github(excluded: bool) -> None:
+    why = "is excluded by organization content policy. Do not attempt to access this file."
+    message = f'Access denied: "a.txt" {why if excluded else "is not there."}'
+    origin = " The rule is set by your organization on GitHub." if excluded else ""
+    failed = {"success": False, "error": {"message": message, "code": "denied"}}
+    assert copilot_executor._unwrap_tool_error(failed["error"]) == message + origin
+    assert forwarder._tool_output_text(failed) == message + origin
+    # A file that only quotes the sentence.
+    read = {"success": True, "result": {"content": message}}
+    assert forwarder._tool_output_text(read) == message
+
+
 def _skill(folder: Path, name: str, extra: str = "") -> None:
     (folder / name).mkdir(parents=True)
     text = f"---\nname: {name}\ndescription: What it does\n{extra}---\nDo it.\n"
@@ -795,6 +850,7 @@ async def test_real_sdk_serializes_executor_options(
     assert COPILOT_HOST_ENV_VAR not in os.environ
 
     payload = captured["session.create"]
+    assert payload["experiments"] == {"flags": {"CONTENT_EXCLUSION": True}}
     assert payload["workingDirectory"] == str(tmp_path)
     assert payload["skills"]["directories"] == [str(tmp_path.resolve() / ".agents" / "skills")]
     assert payload["systemMessage"] == {"mode": "append", "content": "SYS"}

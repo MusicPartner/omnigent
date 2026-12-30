@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
+import inspect
 import itertools
 import logging
 import os
@@ -404,6 +405,7 @@ class CopilotSdk:
             )
             # In Assisted the runtime sends its review along with each request to on_request.
             apply_session_options(executor, session_options, cwd)
+            _follow_organization_rules(client, session_options)
             # Before the session starts: a hook could delete its own file.
             await self.repository_may_answer()
             if provider is not None:
@@ -1005,6 +1007,20 @@ def with_file_text(messages: list[Message]) -> list[Message]:
             message = {**message, "content": "\n".join(part["text"] for part in parts)}
         folded.append(message)
     return folded
+
+
+def _follow_organization_rules(client: Any, options: dict[str, Any]) -> None:  # type: ignore[explicit-any]
+    """Let Copilot keep to the files that the organization on GitHub excludes from it.
+
+    Its terminal and ACP switch this on by a rollout flag that an SDK session does not fetch.
+    A resume sends the same *options*. Copilot gets the list itself; without a GitHub sign-in
+    there is none, and nothing waits for it.
+    """
+    known = inspect.signature(client.create_session).parameters
+    if "experiments" in known or any(p.kind is p.VAR_KEYWORD for p in known.values()):
+        experiments = options.get("experiments") or {}
+        flags = {**(experiments.get("flags") or {}), "CONTENT_EXCLUSION": True}
+        options["experiments"] = {**experiments, "flags": flags}
 
 
 def _tools_in_plan(tools: list[ToolSpec]) -> list[ToolSpec]:
