@@ -8536,6 +8536,18 @@ def _count_the_launch_hooks_of_claude_and_codex(
     monkeypatch.setattr(module, "HARNESS_EXECUTORS", upstream)
 
 
+def _expect_the_efforts_of_copilots_first_sdk(
+    module: types.ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The fork's SDK takes every effort of the Copilot program, ``minimal`` and ``none`` too."""
+    assert "minimal" in module._resolve_reasoning_effort.__globals__["COPILOT_EFFORTS"]
+    monkeypatch.setitem(
+        module._resolve_reasoning_effort.__globals__,
+        "COPILOT_EFFORTS",
+        frozenset({"low", "medium", "high", "xhigh"}),
+    )
+
+
 def _leave_out_what_fills_copilots_context_ring(
     module: types.ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -8619,6 +8631,10 @@ _TOLD_ABOUT_THE_FORK: dict[
     "test_every_supported_executor_has_exactly_one_launch_hook": (
         _count_the_launch_hooks_of_claude_and_codex,
         "assert calls == Counter(dict.fromkeys(listed, 1))",
+    ),
+    "tests/inner/test_copilot_executor.py::test_resolve_reasoning_effort": (
+        _expect_the_efforts_of_copilots_first_sdk,
+        'ExecutorConfig(extra={"reasoning_effort": "minimal"})) is None',
     ),
     "tests/inner/test_copilot_executor.py::test_run_turn_streams_text_reasoning_and_usage": (
         _leave_out_what_fills_copilots_context_ring,

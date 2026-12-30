@@ -108,8 +108,12 @@ async def test_compact_is_typed_into_the_terminal(
     ],
 )
 async def test_clear_releases_a_client_that_reads_the_chat_again(
-    harness: str, marked: bool, status: int
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, harness: str, marked: bool, status: int
 ) -> None:
+    monkeypatch.setenv("OMNIGENT_CONFIG_HOME", str(tmp_path))
+    (tmp_path / "config.yaml").write_text(
+        "acp:\n  agents:\n    - {name: copilot-cli, command: copilot --acp}\n"
+    )
     app, processes = await _build_app_for_spec(_harness_spec(harness))
     body = {"type": "clear", **({"continue_in_new_session": True} if marked else {})}
     async with _runner_client(app) as client:

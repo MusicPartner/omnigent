@@ -424,7 +424,9 @@ async def test_a_session_the_server_did_not_enrol_is_not_filtered(
         await executor.close()
 
 
-@pytest.mark.parametrize("text", ["fix the tests", "explain /permissions", "/compact", "/permit"])
+@pytest.mark.parametrize(
+    "text", ["fix the tests", "explain /permissions", "/compactor", "/permit"]
+)
 async def test_ordinary_turns_run_and_pass_no_agent_mode(
     monkeypatch: pytest.MonkeyPatch, text: str
 ) -> None:
