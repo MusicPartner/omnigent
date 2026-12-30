@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -61,7 +63,7 @@ def test_the_mode_in_effect(tmp_path: Path, chosen: Modes, records: str, shown: 
     events_file.write_text(records, encoding="utf-8")
     recorded: dict[str, str] = {}
     copilot_running_mode._read_on(events_file, 0, _BEGAN, recorded)
-    assert copilot_running_mode._mode_in_effect(chosen, recorded) == shown
+    assert copilot_running_mode._mode_in_effect(chosen, recorded)[0] == shown
 
 
 def test_reading_goes_on_behind_the_last_line_and_again_after_a_cut(tmp_path: Path) -> None:
@@ -80,16 +82,20 @@ def test_reading_goes_on_behind_the_last_line_and_again_after_a_cut(tmp_path: Pa
     assert read(end) == len(first)
 
 
-async def test_the_page_is_told_each_change_once(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    events_file = tmp_path / "events.jsonl"
+@contextlib.asynccontextmanager
+async def _reporting(
+    events_file: Path, monkeypatch: pytest.MonkeyPatch, *answers: httpx.Response
+) -> AsyncIterator[list[Any]]:
+    """Report a terminal started in Assisted; gives what the server is sent.
+
+    :param answers: What it answers first; after them it accepts everything.
+    """
     sent: list[Any] = []
-    answers = [httpx.Response(503)]
+    first = iter(answers)
 
     def answer(request: httpx.Request) -> httpx.Response:
         sent.append((request.url.path, json.loads(request.content)))
-        return answers.pop() if answers else httpx.Response(202, json={})
+        return next(first, httpx.Response(202, json={}))
 
     monkeypatch.setattr(copilot_running_mode, "_LOOK_S", 0.005)
     monkeypatch.setattr(
@@ -104,25 +110,53 @@ async def test_the_page_is_told_each_change_once(
     connection = {"base_url": "http://server", "headers": {}, "session_id": "conv_1"}
     task = asyncio.create_task(
         copilot_running_mode.report_terminal(
-            forwarder, connection, tmp_path / "bridge", events_file
+            forwarder, connection, events_file.parent / "bridge", events_file
         )
     )
+    try:
+        yield sent
+        await asyncio.sleep(0.05)  # what comes too often comes at once
+    finally:
+        task.cancel()
+
+
+async def test_the_page_is_told_each_change_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    events_file = tmp_path / "events.jsonl"
 
     def event(mode: str, effort: str | None) -> tuple[str, dict[str, Any]]:
-        data = {"permission_mode": mode, "reasoning_effort": effort}
+        data = {
+            "permission_mode": mode,
+            "terminal_permission": "assisted",
+            "reasoning_effort": effort,
+        }
         return (
             "/v1/sessions/conv_1/events",
             {"type": "external_permission_mode_change", "data": data},
         )
 
-    try:
-        # The first answer is a failure, so the same report goes again.
+    # The first answer is a failure, so the same report goes again.
+    async with _reporting(events_file, monkeypatch, httpx.Response(503)) as sent:
         await poll_until_async(lambda: len(sent) == 2)
         events_file.write_text(
             _record("session.start", reasoningEffort="low") + _execution("plan"), encoding="utf-8"
         )
         await poll_until_async(lambda: len(sent) == 3)
-        await asyncio.sleep(0.05)  # custom-lint: disable=sleep-then-assert -- absence is checked
-    finally:
-        task.cancel()
     assert sent == [event("assisted", None)] * 2 + [event("plan", "low")]
+
+
+async def test_the_chat_says_each_time_that_a_looser_mode_of_the_terminal_does_not_count(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    events_file = tmp_path / "events.jsonl"
+    typed = ("on", "off", "auto", "on")
+    async with _reporting(events_file, monkeypatch) as sent:
+        await poll_until_async(lambda: len(sent) == 1)
+        for count, value in enumerate(typed, start=2):
+            with events_file.open("a", encoding="utf-8") as recording:
+                recording.write(_permission(value))
+            await poll_until_async(lambda count=count: len(sent) >= count)
+    told = [body["data"]["item_data"] for _, body in sent if "item_data" in body["data"]]
+    assert [item["level"] for item in told] == ["info", "info"]
+    assert "says Allow All, but this chat stays in Assisted Permissions" in told[0]["message"]
