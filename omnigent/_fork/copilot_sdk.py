@@ -185,6 +185,41 @@ register(
 )
 
 
+def _pictures_as_pictures(original: Callable, module: Any) -> Callable:
+    @functools.wraps(original)
+    def encode(result: object) -> object:
+        pictured = module.decode_mcp_image_result(result)
+        if pictured is None:
+            return original(result)
+        from copilot import ToolBinaryResult, ToolResult
+
+        blocks = pictured.native_content()
+        text = "\n".join(str(block["text"]) for block in blocks if block["type"] == "text")
+        return ToolResult(
+            text_result_for_llm=text,
+            result_type="failure" if pictured.is_error else "success",
+            error=(text or "The tool returned an error.") if pictured.is_error else None,
+            binary_results_for_llm=[
+                ToolBinaryResult(data=block["data"], mime_type=block["mimeType"], type="image")
+                for block in blocks
+                if block["type"] == "image"
+            ],
+        )
+
+    return encode
+
+
+register(
+    Patch(
+        "omnigent.inner.copilot_executor",
+        "_encode_tool_result",
+        _pictures_as_pictures,
+        "4b77da2594ef63f3",
+        "a picture from one of our tools reaches the model as a picture",
+    )
+)
+
+
 def _refuse_mode_commands(original: Callable, _module: Any) -> Callable:
     from omnigent._fork.copilot_modes import wrap_run_turn
 
@@ -213,7 +248,7 @@ register(
         "omnigent.inner.copilot_executor",
         "CopilotExecutor.run_turn",
         _refuse_mode_commands,
-        "dcf8d7982b6fb7b3",
+        "a83553f9f0c59abc",
         "a turn cannot change the session's permission or execution mode",
     )
 )

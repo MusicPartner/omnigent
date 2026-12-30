@@ -536,6 +536,39 @@ async def test_a_chat_that_went_into_plan_stays_in_it(
     assert session.state["execution"] is SessionMode.PLAN and executor._sdk.execution == "plan"
 
 
+@pytest.mark.parametrize("ending", ["stopped", "another model", "another effort"])
+@pytest.mark.parametrize(
+    ("left_to", "goes_on"), [("interactive", "interactive"), ("autopilot", "plan"), ("", "plan")]
+)
+async def test_a_new_session_goes_on_behind_an_approved_plan(
+    monkeypatch: pytest.MonkeyPatch, enrolled, ending: str, left_to: str, goes_on: str
+) -> None:
+    """Only the way out of a plan that a person approves counts; nobody chose Autopilot."""
+    enrolled("plan")
+    left = [_mode_changed(left_to)] if left_to else []
+    state = _install_fake_copilot(monkeypatch, [left, []])
+    session = runtime("manual")
+    installed_runtime(monkeypatch, session)
+    executor = CopilotExecutor(github_token="fixture-token")
+    config = {
+        "another model": ExecutorConfig(model="another-model"),
+        "another effort": ExecutorConfig(extra={"reasoning_effort": "high"}),
+    }.get(ending)
+    try:
+        _ = [event async for event in executor.run_turn([_user("plan it")], _TOOLS, "")]
+        if ending == "stopped":
+            [key] = executor._session_states
+            await executor.interrupt_session(key)
+        _ = [event async for event in executor.run_turn([_user("go on")], _TOOLS, "", config)]
+    finally:
+        await executor.close()
+    assert len(state["create_kwargs"]) == 2
+    assert session.state["execution"] is SessionMode(goes_on)
+    assert session.state["permission"] == "manual"
+    # Every call still goes to the policies first, as in the session before.
+    assert modes._left_plan(executor) is (goes_on == "interactive")
+
+
 async def test_new_tools_do_not_bring_a_looser_mode_back(
     monkeypatch: pytest.MonkeyPatch, enrolled
 ) -> None:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import signal
 
 import pytest
@@ -47,3 +48,14 @@ def test_main_freezes_gc_and_arms_first_turn_freeze_before_serving(
             signal.signal(ctrl_break, previous_handler)
 
     assert calls == ["freeze", "serve armed=True"]
+
+
+def test_the_programs_a_worker_starts_do_not_get_its_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every program a worker starts copies its environment, and the token opens its port."""
+    monkeypatch.setenv("OMNIGENT_HARNESS_AUTH_TOKEN", "example-token")
+    module = "tests.runtime.harnesses._test_harness"
+    app = _runner._load_harness_app("test", module, "conv_abc")
+    assert app.state.harness_auth_token == "example-token"
+    assert "OMNIGENT_HARNESS_AUTH_TOKEN" not in os.environ

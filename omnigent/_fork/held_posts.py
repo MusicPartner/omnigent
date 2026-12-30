@@ -62,6 +62,12 @@ class HeldClient:
         return await post_held(lambda: self._client.post(*args, **kwargs))
 
 
+def drop_waiting(session_id: str, kind: str) -> None:
+    """Take back a post of :func:`post_latest` that waits, when it is not true any more."""
+    if (post := _waiting.pop((session_id, kind), None)) is not None:
+        post.cancel()
+
+
 async def post_latest(
     session_id: str,
     kind: str,

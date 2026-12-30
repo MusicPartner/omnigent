@@ -26,6 +26,8 @@ LABEL = "omnigent.unattended_harness"
 # Keep the persisted key for mixed-version sessions. Only Copilot forwards it to a CLI.
 MODE = "omnigent.copilot_permission_mode"
 EXECUTION = "omnigent.copilot_execution_mode"
+# In a report: the chat goes on behind the plan it was started in, so its next start does too.
+PLAN_LEFT = "plan_left"
 # Set at spawn for a session enrolled in the modes; blank for every other Copilot session.
 EXECUTION_ENV = "HARNESS_COPILOT_EXECUTION_MODE"
 # Slash commands that change what a session may do, or move it to a folder that nobody checked;
@@ -162,6 +164,7 @@ def wrap_run_turn(
         turn = with_mode_reports(
             _summary_as_answer(original(self, messages, *args, **kwargs)),
             lambda: _shown_mode(self),
+            lambda: _left_plan(self),
         )
         try:
             async for event in turn:
@@ -349,6 +352,14 @@ def _follow_execution(executor: CopilotExecutor, session: Any, execution: str) -
             executor._sdk.execution = names.get(mode, executor._sdk.execution)
 
     session.on(note)
+
+
+def _left_plan(executor: CopilotExecutor) -> bool:
+    """Whether the plan that the chat was started in is approved.
+
+    The runtime goes from a plan to agent mode only then. Autopilot is not that: nobody chose it.
+    """
+    return execution_mode() == "plan" and executor._sdk.execution == "agent"
 
 
 def _shown_mode(executor: CopilotExecutor) -> str | None:

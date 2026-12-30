@@ -155,6 +155,29 @@ async def test_the_page_is_told_each_change_once(
     assert sent == [event("assisted", None)] * 2 + [event("plan", "low")]
 
 
+async def test_the_server_hears_that_the_terminal_left_its_plan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    events_file = tmp_path / "events.jsonl"
+    modes = Modes("allow-all", "plan")
+    async with _reporting(events_file, monkeypatch) as sent:
+        monkeypatch.setattr(
+            copilot_native_approvals, "hooks_of", lambda _dir: SimpleNamespace(modes=modes)
+        )
+        for value in ("plan", "autopilot", "interactive"):
+            with events_file.open("a", encoding="utf-8") as recording:
+                recording.write(_execution(value))
+            shown = "allow-all+autopilot" if value == "autopilot" else "allow-all"
+            left = value == "interactive"
+            await poll_until_async(
+                lambda shown=shown, left=left: (
+                    sent
+                    and sent[-1][1]["data"]["permission_mode"] == shown
+                    and sent[-1][1]["data"].get("plan_left", False) is left
+                )
+            )
+
+
 async def test_the_chat_says_each_time_that_a_looser_mode_of_the_terminal_does_not_count(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

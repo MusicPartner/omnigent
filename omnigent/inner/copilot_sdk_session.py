@@ -28,6 +28,7 @@ from omnigent._fork.copilot_live_messages import LiveMessages, person_is_asked
 from omnigent._fork.copilot_manual_tools import ASK_TOOLS
 from omnigent._fork.copilot_native_calls import same_request
 from omnigent._fork.copilot_own_memory import has_omnigent_memory
+from omnigent.inner.copilot_cli_agent import COPILOT_PRIVACY_ENV
 from omnigent.inner.copilot_hook_switch import (
     HOOK_NOT_RUN,
     repository_hooks_may_answer,
@@ -372,6 +373,7 @@ class CopilotSdk:
         """
         from omnigent._fork.copilot_import import note_opened
         from omnigent._fork.copilot_modes import (
+            _left_plan,
             apply_session_options,
             execution_mode,
             verify_session_modes,
@@ -379,8 +381,13 @@ class CopilotSdk:
         from omnigent.inner.copilot_executor import COPILOT_HOST_ENV_VAR, _safe_stop
 
         self._model = model
-        # A new session starts in the chosen mode, and a chat in Plan goes on in it.
-        execution = "plan" if self.execution == "plan" else execution_mode()
+        # A new session starts in the chosen mode, but a chat in Plan stays there, and an approved
+        # plan is not planned again.
+        execution = (
+            self.execution
+            if self.execution == "plan" or _left_plan(self._executor)
+            else execution_mode()
+        )
         if execution == "plan":
             tools = _tools_in_plan(tools)
 
@@ -407,6 +414,9 @@ class CopilotSdk:
             env[COPILOT_HOST_ENV_VAR] = executor._github_host
         else:
             env.pop(COPILOT_HOST_ENV_VAR, None)
+        if executor._managed_provider is not None:
+            # Copilot's telemetry can carry the text of a prompt past the connection.
+            env.update(COPILOT_PRIVACY_ENV)
         provider, github_options = await self._session_provider(state, model)
         # SDK 2 defaults to in-process hosting, but this harness needs a child env
         # and cwd. Construction may download the runtime, so keep it off the loop.

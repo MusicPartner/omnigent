@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
 from collections.abc import AsyncGenerator, Callable
 from types import SimpleNamespace
 from typing import Any
@@ -18,6 +20,8 @@ from omnigent._fork.copilot_mode_report import (
     shown_mode,
     with_mode_reports,
 )
+from omnigent._fork.copilot_modes import EXECUTION, LABEL, MODE
+from omnigent._fork.copilot_session_report import post_harness_frame
 from omnigent.inner.executor import ExecutorEvent, TextChunk, TurnComplete
 
 patches.install()
@@ -97,6 +101,84 @@ def test_the_harness_process_hands_a_report_to_the_runner() -> None:
     )
     [frame] = [event.model_dump(exclude_none=True) for event in emitted]
     assert (frame["type"], frame["permission_mode"]) == (MODE_FRAME, "assisted")
+
+
+async def test_a_plan_that_was_left_is_reported_where_the_shown_mode_stays() -> None:
+    """A plan with Allow all is shown as Allow all, so its name does not tell."""
+    left = False
+
+    async def turn() -> AsyncGenerator[ExecutorEvent, None]:
+        nonlocal left
+        yield TextChunk(text="the plan")
+        left = True
+        yield TurnComplete(response="done")
+
+    reports = with_mode_reports(turn(), lambda: "allow-all", lambda: left)
+    assert [event.plan_left async for event in reports if isinstance(event, ModeReport)] == [
+        False,
+        True,
+    ]
+
+
+@pytest.mark.parametrize("stored", ["plan", "autopilot"])
+async def test_the_runner_starts_the_next_client_behind_the_approved_plan(stored: str) -> None:
+    from omnigent.runtime import launch_contributions
+
+    chosen = {LABEL: "copilot", MODE: "assisted", EXECUTION: stored}
+    posted: list[Any] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        posted.append(json.loads(request.content)["data"])
+        return httpx.Response(202)
+
+    launch_contributions.note_session_labels("conv_left", chosen)
+    tasks: list[asyncio.Task[object]] = []
+    try:
+        transport = httpx.MockTransport(answer)
+        async with httpx.AsyncClient(transport=transport, base_url="http://server") as client:
+            for left in (False, True):
+                frame = {"type": MODE_FRAME, "permission_mode": "assisted", "plan_left": left}
+                assert post_harness_frame(client, "conv_left", frame, {}, tasks)
+                state = launch_contributions.session_launch_state("conv_left")
+                assert state is not None
+                goes_on = "agent" if left and stored == "plan" else stored
+                assert state.labels == chosen | {EXECUTION: goes_on}
+            await asyncio.gather(*tasks)
+    finally:
+        launch_contributions.forget_session("conv_left")
+    assert {"permission_mode": "assisted", "plan_left": True} in posted
+
+
+async def test_a_new_mode_takes_back_a_report_that_still_waits(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A plan that is chosen again would end by the report about the plan before."""
+    from starlette.responses import Response
+
+    from omnigent._fork import held_posts
+    from omnigent._fork.copilot_running_mode import restart_in_mode
+
+    posted: list[httpx.Request] = []
+
+    async def limited(_seconds: float) -> None:
+        await asyncio.Event().wait()
+
+    async def release(_session_id: str) -> Response:
+        return Response(status_code=200)
+
+    monkeypatch.setattr(held_posts, "held_s", lambda: 60.0)
+    monkeypatch.setattr(held_posts, "_sleep", limited)
+    transport = httpx.MockTransport(lambda request: posted.append(request) or httpx.Response(202))
+    async with httpx.AsyncClient(transport=transport, base_url="http://server.example") as client:
+        report = asyncio.create_task(post_mode(client, "conv_again", "assisted", True))
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert ("conv_again", "mode") in held_posts._waiting
+        chosen = {LABEL: "copilot", MODE: "assisted", EXECUTION: "plan"}
+        answer = await restart_in_mode("conv_again", "copilot", chosen, release)
+        await asyncio.wait_for(report, 5)
+    assert answer.status_code == 200
+    assert (posted, held_posts._waiting) == ([], {})
 
 
 @pytest.mark.parametrize("status", [202, 400])

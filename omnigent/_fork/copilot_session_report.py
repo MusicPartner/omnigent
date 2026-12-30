@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
 from omnigent._fork.copilot_mode_report import MODE_FRAME, post_mode
+from omnigent._fork.copilot_modes import PLAN_LEFT
 from omnigent.inner.executor import ExecutorEvent
 from omnigent.native.session_todos import _MAX_TODOS
 from omnigent.server.schemas import _SSEEventBase
@@ -196,7 +197,11 @@ def post_harness_frame(
     if kind == SESSION_REPORT_FRAME:
         post = post_session_report(client, session_id=session_id, report=event)
     elif kind == MODE_FRAME:
-        post = post_mode(client, session_id, event.get("permission_mode"))
+        if left := event.get(PLAN_LEFT) is True:
+            from omnigent._fork.copilot_running_mode import note_plan_left
+
+            note_plan_left(session_id)
+        post = post_mode(client, session_id, event.get("permission_mode"), left)
     else:
         return False
 

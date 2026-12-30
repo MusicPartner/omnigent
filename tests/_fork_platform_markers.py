@@ -8582,7 +8582,7 @@ def _give_copilot_no_restart_notice(
 def _leave_out_what_fills_copilots_context_ring(
     module: types.ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A Copilot turn's usage also names the model and the tokens in its context."""
+    """A Copilot turn also reports its model and context, and cached reads are not new input."""
     run = module.CopilotExecutor.run_turn
 
     async def run_turn(self: Any, *args: Any, **kwargs: Any) -> Any:
@@ -8590,9 +8590,22 @@ def _leave_out_what_fills_copilots_context_ring(
             if isinstance(event, module.TurnComplete) and event.usage:
                 assert event.usage.pop("context_tokens") > 0
                 assert event.usage.pop("model") == "claude-haiku-4.5"
+                event.usage["input_tokens"] += event.usage.get("cache_read_input_tokens", 0)
             yield event
 
     monkeypatch.setattr(module.CopilotExecutor, "run_turn", run_turn)
+
+
+def _encode_copilots_pictures_as_text(
+    _module: types.ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The fork hands Copilot a tool's picture as a picture, as Claude and Codex get it."""
+    from omnigent.inner import copilot_executor
+
+    encode = copilot_executor._encode_tool_result
+    monkeypatch.setattr(
+        copilot_executor, "_encode_tool_result", getattr(encode, "__wrapped__", encode)
+    )
 
 
 # Upstream tests that pin what the fork changes on purpose on every platform: a file or one of
@@ -8689,6 +8702,10 @@ _TOLD_ABOUT_THE_FORK: dict[
     "test_run_turn_usage_accumulates_cache_read_write_through_events": (
         _leave_out_what_fills_copilots_context_ring,
         "assert completes and completes[0].usage == {",
+    ),
+    "tests/inner/test_copilot_executor.py::test_image_tool_dispatch_preserves_text_and_status": (
+        _encode_copilots_pictures_as_text,
+        "assert result.text_result_for_llm == output",
     ),
 }
 

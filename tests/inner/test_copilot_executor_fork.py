@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import json
 import logging
 import os
 import sys
@@ -38,6 +39,7 @@ from omnigent.onboarding import copilot_auth
 from omnigent.runner import create_runner_app
 from omnigent.runtime.harnesses._executor_adapter import ExecutorAdapter
 from omnigent.runtime.harnesses._scaffold import TurnContext
+from omnigent.runtime.mcp_tool_result import encode_mcp_image_result
 from omnigent.server.schemas import CreateResponseRequest
 from tests.inner.test_copilot_executor import (
     _GATEWAY_HOST,
@@ -564,6 +566,73 @@ async def test_the_context_ring_gets_the_last_call_and_not_the_sum(
         "model": "m1",
     }
     await ex.close()
+
+
+@pytest.mark.parametrize(("sent", "read", "billed"), [(1000, 900, 100), (10, 40, 0)])
+async def test_cached_tokens_are_not_billed_as_new_input_too(
+    monkeypatch: pytest.MonkeyPatch, sent: int, read: int, billed: int
+) -> None:
+    """Copilot counts cached reads as input; the cost has a price of its own for them."""
+    call = {"model": "m1", "inputTokens": sent, "outputTokens": 50, "cacheReadTokens": read}
+    _install_fake_copilot(monkeypatch, [[_ev("ASSISTANT_USAGE", **call)]])
+    ex = CopilotExecutor(github_token="fixture-token")
+    events = [event async for event in ex.run_turn([_user("hi", "conv1")], [], "")]
+    [done] = [event for event in events if isinstance(event, TurnComplete)]
+    assert done.usage == {
+        "input_tokens": billed,
+        "cache_read_input_tokens": read,
+        "output_tokens": 50,
+        "total_tokens": sent + 50,
+        "context_tokens": sent + 50,
+        "model": "m1",
+    }
+    await ex.close()
+
+
+@pytest.mark.parametrize("connected", [True, False])
+async def test_copilots_telemetry_is_off_on_a_connection(
+    monkeypatch: pytest.MonkeyPatch, connected: bool
+) -> None:
+    """It can carry the text of a prompt past the connection, as in the terminal and ACP."""
+    state = _install_fake_copilot(monkeypatch, [[]])
+    capabilities = SimpleNamespace(from_dict=dict)
+    monkeypatch.setattr(
+        sys.modules["copilot"], "ModelCapabilitiesOverride", capabilities, raising=False
+    )
+    monkeypatch.delenv("COPILOT_TELEMETRY_DISABLED", raising=False)
+    monkeypatch.delenv("OMNIGENT_SERVER_OUTBOUND_PRIVACY", raising=False)
+    for name, value in _handoff().items() if connected else ():
+        monkeypatch.setenv(name, value)
+    ex = wrap_build_copilot_executor(lambda: CopilotExecutor(github_token="fixture-token"))()
+    _ = [event async for event in ex.run_turn([_user("hi", "conv1")], [], "")]
+    env = state["client_kwargs"][0]["runtime"]["env"]
+    assert env.get("COPILOT_TELEMETRY_DISABLED") == ("true" if connected else None)
+    await ex.close()
+
+
+_PICTURE = "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
+
+
+@pytest.mark.parametrize("is_error", [False, True])
+@pytest.mark.parametrize("texts", [["Before", "After"], []])
+def test_a_tools_picture_reaches_the_model_as_a_picture(
+    monkeypatch: pytest.MonkeyPatch, is_error: bool, texts: list[str]
+) -> None:
+    _install_fake_copilot(monkeypatch)
+    sdk = sys.modules["copilot"]
+    monkeypatch.setattr(sdk, "ToolResult", lambda **fields: SimpleNamespace(**fields))
+    monkeypatch.setattr(sdk, "ToolBinaryResult", dict, raising=False)
+    blocks: list[dict[str, Any]] = [{"type": "text", "text": text} for text in texts]
+    blocks.insert(1, {"type": "image", "mimeType": "image/gif", "data": _PICTURE})
+    result = copilot_executor._encode_tool_result(
+        json.loads(encode_mcp_image_result(blocks, is_error=is_error))
+    )
+    assert result.binary_results_for_llm == [
+        {"data": _PICTURE, "mime_type": "image/gif", "type": "image"}
+    ]
+    assert result.text_result_for_llm == "\n".join(texts)
+    assert result.result_type == ("failure" if is_error else "success")
+    assert bool(result.error) is is_error
 
 
 @pytest.mark.parametrize("before_abort", ["interrupt", "refuse"])

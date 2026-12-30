@@ -179,7 +179,7 @@ def _load_harness_app(harness: str, module_path: str, conversation_id: str) -> F
     # ``None`` on POSIX (uid-isolated UDS) and when the app is built outside the
     # runner (e.g. unit tests calling create_app() directly), which both leave
     # the gate inert.
-    app.state.harness_auth_token = os.environ.get("OMNIGENT_HARNESS_AUTH_TOKEN")
+    app.state.harness_auth_token = os.environ.pop("OMNIGENT_HARNESS_AUTH_TOKEN", None)
     return app
 
 

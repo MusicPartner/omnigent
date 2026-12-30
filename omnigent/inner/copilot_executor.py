@@ -1124,6 +1124,9 @@ class CopilotExecutor(Executor):
 
         usage = _finalize_usage(usage_acc)
         if usage is not None:
+            # ``inputTokens`` includes the cache reads, which ``compute_llm_cost`` prices apart.
+            cached = usage.get("cache_read_input_tokens", 0)
+            usage["input_tokens"] = max(usage.get("input_tokens", 0) - cached, 0)
             usage["context_tokens"] = int(context_tokens)
             usage["model"] = usage_model or model
             _notify_usage_from_dict(model=usage_model or model or "copilot", usage=usage)

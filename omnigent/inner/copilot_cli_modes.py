@@ -240,7 +240,7 @@ def wrap_rpc(original: Callable) -> Callable:
         await _require_confirmed(
             self, original, result["sessionId"], mode, f"/permissions {_SLASH_ARGUMENT[mode]}"
         )
-        if execution := execution_mode():
+        if execution := _execution(self):
             await _set_execution(self, original, result, mode, execution)
             self._copilot_bars_autopilot = execution != "autopilot"
         logger.info(
@@ -317,12 +317,29 @@ async def _call_rpc(executor: Any, method: str, params: dict) -> dict:
 
 def note_mode(executor: Any, options: list) -> None:
     """Keep the execution mode the CLI last reported, and stop at one nobody chose."""
+    plan, agent = f"{_ACP_MODE_PREFIX}plan", f"{_ACP_MODE_PREFIX}agent"
     for option in options:
         if isinstance(option, dict) and option.get("id") == "mode":
-            executor._copilot_mode_value = option.get("currentValue")
+            value = option.get("currentValue")
+            if value == plan:
+                executor._copilot_plan_left = False
+            elif value == agent and getattr(executor, "_copilot_last_mode", None) == plan:
+                # A slash command is no approval of the plan.
+                executor._copilot_plan_left = not getattr(executor, "_copilot_slash_turn", False)
+            executor._copilot_mode_value = value
             # Kept over prompts, unlike the value above.
-            executor._copilot_last_mode = option.get("currentValue")
+            executor._copilot_last_mode = value
     _refuse_autopilot(executor)
+
+
+def _left_plan(executor: Any) -> bool:
+    """Whether the plan that the chat was started in is approved."""
+    return execution_mode() == "plan" and getattr(executor, "_copilot_plan_left", False)
+
+
+def _execution(executor: Any) -> str | None:
+    """The execution mode for the session: the chosen one, or agent mode behind the plan."""
+    return "agent" if _left_plan(executor) else execution_mode()
 
 
 async def _require_execution(executor: Any, execution: str) -> None:
@@ -344,13 +361,13 @@ async def _require_unchanged(executor: Any) -> None:
         return
     # This also reads reports that arrived after the command's reply.
     await _require_confirmed(executor, _call_rpc, executor._session_id, mode)
-    if execution := execution_mode():
+    if execution := _execution(executor):
         await _require_execution(executor, execution)
 
 
 def _shown_mode(executor: Any) -> str | None:
     """The mode to show for an enrolled session: the CLI's last report, else as it started."""
-    permission, execution = applied(executor), execution_mode()
+    permission, execution = applied(executor), _execution(executor)
     if permission is None or execution is None:
         return None
     last = str(getattr(executor, "_copilot_last_mode", None) or "")
@@ -369,7 +386,9 @@ def wrap_run_turn(
         sent_before = self._system_prompt_sent
         self._copilot_slash_turn = False
         turn = with_mode_reports(
-            original(self, messages, *args, **kwargs), lambda: _shown_mode(self)
+            original(self, messages, *args, **kwargs),
+            lambda: _shown_mode(self),
+            lambda: _left_plan(self),
         )
         try:
             async for event in turn:
