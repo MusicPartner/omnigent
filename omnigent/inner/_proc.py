@@ -36,8 +36,7 @@ from typing import Any, Protocol, TypedDict
 
 import psutil  # type: ignore[import-untyped]
 
-from omnigent._platform import IS_LINUX, IS_POSIX, IS_WINDOWS
-from omnigent.inner._windows_shutdown import is_console_group_leader, send_ctrl_break
+from omnigent._platform import IS_LINUX, IS_POSIX
 
 logger = logging.getLogger(__name__)
 
@@ -140,11 +139,6 @@ def spawn_kwargs() -> SpawnKwargs:
     if IS_POSIX:
         return {"start_new_session": True}
     return {"creationflags": _CREATE_NEW_PROCESS_GROUP}
-
-
-def windows_spawn_kwargs() -> SpawnKwargs:
-    """Return :func:`spawn_kwargs` on Windows and ``{}`` on POSIX (upstream behaviour)."""
-    return {} if IS_POSIX else spawn_kwargs()
 
 
 def pipe_supervised_command(
@@ -421,9 +415,8 @@ def terminate_tree(process: _ProcessLike | None, *, grace: float = 0.0) -> None:
     """
     Gracefully stop ``process`` and all of its descendants.
 
-    Sends ``SIGTERM`` (POSIX) to the whole tree. On Windows a console-group leader
-    gets ``CTRL_BREAK`` first, then the tree is signaled via ``terminate()``
-    (``TerminateProcess``). On POSIX the process-group fast path is tried first;
+    Sends ``SIGTERM`` (POSIX) / ``terminate()`` (Windows ``TerminateProcess``)
+    to the whole tree. On POSIX the process-group fast path is tried first;
     otherwise (and on Windows) the tree is walked with :mod:`psutil`. Already
     exited processes are no-ops. All "process gone / not permitted" errors are
     swallowed — teardown is best-effort.
@@ -449,20 +442,6 @@ def terminate_tree(process: _ProcessLike | None, *, grace: float = 0.0) -> None:
         current = {}
         leader_live = False
     observed = _remember_identities(process, current)
-    if IS_WINDOWS and leader_live and pid > 1 and pid != os.getpid() and pid in observed:
-        # Match the census identity check before signaling the console group.
-        try:
-            same_process = psutil.Process(pid).create_time() == observed[pid]
-        except (psutil.NoSuchProcess, psutil.AccessDenied):
-            same_process = False
-        # Any other PID would make Windows break every process on the console.
-        if same_process and is_console_group_leader(process) and send_ctrl_break(pid):
-            if not grace:
-                return
-            # Console children (e.g. cmd.exe running ping) may ignore CTRL_BREAK.
-            with suppress(psutil.TimeoutExpired):
-                _wait_gone(pid, grace)
-                return
     group_is_owned = owned_pgid is None or _identity_in_group(observed, owned_pgid)
     identities = _signal_tree_census(
         process,

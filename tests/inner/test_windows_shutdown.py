@@ -91,14 +91,15 @@ def windows_tree(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     process = _FakeProcess(4242)
     _windows_shutdown.remember_console_group_leader(process)
     state = SimpleNamespace(process=process, sent=[], waited=[], census=[])
-    monkeypatch.setattr(_proc, "IS_WINDOWS", True)
     monkeypatch.setattr(_proc, "IS_POSIX", False)
     monkeypatch.setattr(_proc, "_killpg", lambda *args, **kwargs: False)
     monkeypatch.setattr(_proc, "_snapshot_identities", lambda pid: {pid: 1.0, 4343: 2.0})
     monkeypatch.setattr(
         _proc.psutil, "Process", lambda pid: SimpleNamespace(create_time=lambda: 1.0)
     )
-    monkeypatch.setattr(_proc, "send_ctrl_break", lambda pid: state.sent.append(pid) or True)
+    monkeypatch.setattr(
+        _windows_shutdown, "send_ctrl_break", lambda pid: state.sent.append(pid) or True
+    )
     monkeypatch.setattr(_proc, "_wait_gone", lambda pid, grace: state.waited.append((pid, grace)))
 
     def census(process, pid, **kwargs):
@@ -127,7 +128,7 @@ def test_terminate_tree_windows_path_falls_back_when_ctrl_break_fails(
     monkeypatch: pytest.MonkeyPatch, windows_tree: SimpleNamespace
 ) -> None:
     monkeypatch.setattr(
-        _proc, "send_ctrl_break", lambda pid: windows_tree.sent.append(pid) or False
+        _windows_shutdown, "send_ctrl_break", lambda pid: windows_tree.sent.append(pid) or False
     )
     _proc.terminate_tree(windows_tree.process)
     assert windows_tree.sent == [4242]

@@ -6,9 +6,9 @@ import pytest
 
 from omnigent import workspace_fs
 from omnigent._fork.windows_misc import _runner_required_is_offline
-from omnigent.runtime.filesystem_registry import GitStatusUnavailable, RunnerRequired
+from omnigent.runtime.filesystem_registry import GitStatusUnavailable
 from omnigent.server.routes import _host_filesystem
-from omnigent.workspace_runner_required import wrap_runner_required
+from omnigent.workspace_runner_required import RunnerRequired, wrap_runner_required
 
 
 def _failing(cause: Exception):

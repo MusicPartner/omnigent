@@ -73,6 +73,38 @@ def _reader_changes(original: Any, module: Any) -> Any:
     return wrap_runner_required(original, module)
 
 
+def _repository_reader(original: Any, module: Any) -> Any:
+    @functools.wraps(original)
+    def _reader(self: Any, root: Any) -> Any:
+        if self._run_repository_git is not None:
+            return original(self, root)
+        # Deferred here and below: it subclasses an error of the module being patched.
+        from omnigent.workspace_runner_required import RunnerRequired
+
+        try:
+            return original(self, root)
+        except module.GitStatusUnavailable as exc:
+            raise RunnerRequired(exc.reason) from None
+
+    return _reader
+
+
+def _repository_changes(original: Any, module: Any) -> Any:
+    @functools.wraps(original)
+    def list_changed_files(self: Any, *args: Any, **kwargs: Any) -> Any:
+        try:
+            return original(self, *args, **kwargs)
+        except module.GitStatusUnavailable as exc:
+            from omnigent.workspace_runner_required import RunnerRequired
+
+            # Upstream reports a repository's failure as one of that repository alone.
+            if isinstance(exc.__cause__, RunnerRequired):
+                raise exc.__cause__ from None
+            raise
+
+    return list_changed_files
+
+
 def _git_baseline(original: Any, module: Any) -> Any:
     from omnigent import windows_workspace_text
 
@@ -243,6 +275,19 @@ register(
         "answer 503 runner_required when the session's runner is needed",
     )
 )
+for _attr, _factory, _fingerprint in (
+    ("_reader", _repository_reader, "bb3c10ce41440fab"),
+    ("list_changed_files", _repository_changes, "ca2391390c935be0"),
+):
+    register(
+        Patch(
+            _REGISTRY,
+            f"MultiRepositoryFilesystemRegistry.{_attr}",
+            _factory,
+            _fingerprint,
+            "tell a missing session runner apart from a repository that git cannot read",
+        )
+    )
 register(
     Patch(
         _REGISTRY,
