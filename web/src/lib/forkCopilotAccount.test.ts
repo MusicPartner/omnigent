@@ -7,12 +7,16 @@ import {
   copilotAccountText,
   copilotCardLabel,
   copilotCredentialCopy,
+  copilotNeedsSignIn,
+  copilotOtherSignIns,
   copilotProviders,
   copilotSignInStatus,
   copilotSwitch,
+  copilotTokenBeforeLogin,
   forkCredentialCopy,
   githubSignIn,
   isCopilotAccountHarness,
+  usedCopilotAccount,
 } from "./forkCopilotAccount";
 import HOST_CASES from "./forkCopilotAccountRows.json";
 
@@ -280,6 +284,32 @@ describe("copilotSwitch", () => {
     expect(on("copilot", refused)).toEqual({ blocked: true });
     expect(on("copilot")).toBeNull();
     expect(copilotSwitch(undefined, "copilot")).toBeNull();
+  });
+
+  it("names what a sign-out leaves, and the token that goes first", () => {
+    const account = providers(used(STORE_SIGN_IN), ENV_SIGN_IN);
+    expect(copilotOtherSignIns(account, "copilot")).toBe("GH_TOKEN environment variable");
+    expect(copilotTokenBeforeLogin(account, "copilot")).toBeNull();
+    expect(usedCopilotAccount(account, "copilot")).toBe("example-user");
+
+    const token = providers(STORE_SIGN_IN, used(ENV_SIGN_IN));
+    expect(copilotTokenBeforeLogin(token, "copilot")).toBe("GH_TOKEN environment variable");
+    expect(usedCopilotAccount(token, "copilot")).toBeNull();
+    expect(copilotOtherSignIns(providers(used(STORE_SIGN_IN)), "copilot")).toBeNull();
+  });
+
+  it("asks for a sign-in where Copilot has none of its own, or a refused token", () => {
+    const needs = (...rows: (typeof APPS_SIGN_IN)[]) =>
+      copilotNeedsSignIn(providers(...rows), "copilot-native");
+    expect(needs()).toBe(true);
+    expect(needs(APPS_SIGN_IN)).toBe(true);
+    expect(
+      needs({ ...used(SETUP), auth_type: `${used(SETUP).auth_type}, refused by GitHub` }),
+    ).toBe(true);
+    expect(needs(APPS_SIGN_IN, STORE_SIGN_IN)).toBe(false);
+    expect(needs(used(ENV_SIGN_IN))).toBe(false);
+    // An older host reports nothing, so the page can't tell.
+    expect(copilotNeedsSignIn(undefined, "copilot-native")).toBe(false);
   });
 });
 

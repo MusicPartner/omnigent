@@ -57,8 +57,9 @@ _NO_SECRETS = _NoSecrets()
 @contextlib.asynccontextmanager
 async def _within(seconds: float, advice: str = "") -> AsyncIterator[None]:
     """Limit the time, and turn each failure into a text that a person may see."""
-    first_start = not _runtime_is_here()
+    first_start = False
     try:
+        first_start = not _runtime_is_here()
         async with asyncio.timeout(seconds):
             yield
     except TimeoutError:
@@ -78,7 +79,7 @@ async def _within(seconds: float, advice: str = "") -> AsyncIterator[None]:
 def _runtime_is_here() -> bool:
     from omnigent.onboarding.fork_copilot_install import copilot_sdk_is_installed
 
-    return bool(os.environ.get("COPILOT_CLI_PATH")) or copilot_sdk_is_installed()
+    return bool(_session_env().get("COPILOT_CLI_PATH")) or copilot_sdk_is_installed()
 
 
 def _session_env() -> dict[str, str]:
@@ -220,9 +221,10 @@ def _dict(value: object) -> dict[str, Any]:
 async def copilot_logout() -> str | None:
     """End the account that Copilot's own sign-in uses now; return what stays signed in.
 
-    A stored token and a token variable stay, and so does the sign-in of another program.
+    A stored token and a token variable stay, and so does the sign-in of another program. The
+    text also says so where Copilot had no sign-in to end.
 
-    :raises RuntimeError: Nothing was ended, with the reason and what signs in instead.
+    :raises RuntimeError: The sign-out failed, with the reason.
     """
     from omnigent.inner.copilot_executor import _safe_stop
 
@@ -234,8 +236,9 @@ async def copilot_logout() -> str | None:
             account = client.rpc.account
             used = (await account.get_current_auth(timeout=_CALL_TIMEOUT_S)).auth_info
             if used is None or used.type != "user":
+                # No failure, so that a person who switches the account comes to the sign-in.
                 stays = await asyncio.to_thread(_staying, used) or ""
-                raise RuntimeError(f"GitHub Copilot has no sign-in of its own to end. {stays}")
+                return f"GitHub Copilot had no sign-in of its own to end. {stays}".strip()
             request = AccountLogoutRequest(auth_info=used)
             ended = await account.logout(request, timeout=_CALL_TIMEOUT_S)
             left = None
@@ -269,6 +272,7 @@ def _staying(auth: Any, more: bool = False) -> str | None:
         if copilot_github_token_configured():
             names.append("the GitHub token of `omni setup`")
     names += [f"the variable {name}" for name in COPILOT_TOKEN_ENV_VARS if env.get(name)]
+    first = f" Sessions use {names[0]} before an account that signs in." if names else ""
     kind = getattr(auth, "type", None)
     if kind == "user":
         names.append(f"the account {getattr(auth, 'login', None) or 'that signed in before'}")
@@ -276,7 +280,7 @@ def _staying(auth: Any, more: bool = False) -> str | None:
         names.append("another account of GitHub Copilot")
     if kind == "gh-cli":
         names.append("the GitHub CLI")
-    return f"Still signed in: {', '.join(names)}." if names else None
+    return f"Still signed in: {', '.join(names)}.{first}" if names else None
 
 
 def store_copilot_token(token: str) -> str | None:

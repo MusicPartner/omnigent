@@ -48,7 +48,6 @@ const STARTUP: HarnessStartup = {
 };
 let startup = STARTUP;
 
-const refresh = vi.hoisted(() => vi.fn());
 let connections: { name: string; passthrough_families: string[] }[] | null = null;
 vi.mock("@/hooks/useConnections", () => ({
   useManagedConnections: (enabled: boolean) => ({ data: connections, isPending: !enabled }),
@@ -65,7 +64,6 @@ vi.mock("@/hooks/useHosts", async (importActual) => ({
     }),
   useHarnessStartup: () => ({ data: startup, error: null, isPending: false }),
   useRefreshHarnessAccounts: () => ({ data: undefined, isPending: false }),
-  refreshHarnessesOnHost: refresh,
 }));
 
 // The harness version report: a footer per report id, none by default.
@@ -303,38 +301,36 @@ describe.each([
   const button = () => screen.queryByRole("button", { name: /Switch account/ });
   const card = () => screen.getByText("GitHub sign-in").closest("section")!;
 
-  // Opens the dialog; "Check again" then finds *after* on the host.
-  async function check(after: typeof APPS_SIGN_IN | null) {
-    const rows = after ? [{ ...after, auth_type: `${after.auth_type}, used by sessions` }] : [];
-    refresh.mockResolvedValue({
-      configured_harnesses: { [harness]: true },
-      harness_accounts: { [accountKey]: providersAccount(...rows) },
-    });
+  it("asks before it signs the account out", async () => {
     show(STORE_SIGN_IN);
     await waitFor(() => expect(button()).toBeTruthy());
     expect(within(card()).queryByText("Configured")).toBeNull();
     fireEvent.click(button()!);
-    const dialog = await screen.findByRole("dialog", { name: /^Switch .* account$/ });
-    expect(within(dialog).getByText("copilot login")).toBeTruthy();
-    expect(within(dialog).getByText(/^Every new session on my-laptop .* new account/)).toBeTruthy();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Check again" }));
-    return dialog;
-  }
 
-  it.each([
-    ["the same account", STORE_SIGN_IN, "The account on my-laptop is still example-user."],
-    ["no account", null, "my-laptop reports no GitHub account."],
-  ])("stays open and says so when the host then reports %s", async (_case, after, words) => {
-    const dialog = await check(after);
-
-    expect(await within(dialog).findByText(words)).toBeTruthy();
-    expect(screen.getByRole("dialog")).toBeTruthy();
+    const dialog = await screen.findByRole("dialog", { name: /^Switch .* account\?$/ });
+    expect(dialog).toHaveTextContent("example-user");
+    expect(within(dialog).getByRole("button", { name: "Sign out and switch" })).toBeEnabled();
   });
 
-  it("closes once the host reports another account", async () => {
-    await check({ ...STORE_SIGN_IN, label: "GitHub account second-login" });
+  it.each([
+    ["no account", null],
+    // The Copilot program does not read this file, so there is nothing to sign out.
+    ["only a sign-in file", APPS_SIGN_IN],
+    [
+      "a token that GitHub refused",
+      { ...ENV_SIGN_IN, auth_type: "environment, refused by GitHub" },
+    ],
+  ])("offers the sign-in instead with %s", async (_case, row) => {
+    show(
+      row ?? APPS_SIGN_IN,
+      row ? {} : { harness_accounts: { [accountKey]: providersAccount() } },
+    );
 
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.click(await screen.findByRole("button", { name: "Reconfigure" }));
+    const dialog = await screen.findByRole("dialog", { name: /^Reconfigure/ });
+    expect(within(dialog).getByRole("button", { name: "Authenticate" })).toBeEnabled();
+    expect(within(dialog).getByText("Use a GitHub token instead")).toBeTruthy();
+    expect(button()).toBeNull();
   });
 
   it("names the sign-in files where a connection uses them, and still switches the login", async () => {

@@ -562,6 +562,8 @@ export interface HarnessLoginStatus {
 export interface HarnessLogoutResult {
   configured_harnesses: Record<string, boolean | string> | null;
   harness_accounts: Record<string, HarnessAccount> | null;
+  /** What stays signed in, where the host knows it. */
+  note?: string;
 }
 
 function harnessAccountUrl(

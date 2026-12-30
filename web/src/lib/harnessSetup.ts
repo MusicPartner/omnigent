@@ -422,7 +422,7 @@ export function harnessAuthableOnHost(
   return (
     info !== "loading" &&
     isFeatureEnabled(info, "harness_install") &&
-    harnessCredentialFamily(harness) !== null &&
+    (harnessCredentialFamily(harness) !== null || isCopilotAccountHarness(harness ?? "")) &&
     host?.status === "online"
   );
 }

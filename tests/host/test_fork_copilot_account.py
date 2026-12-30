@@ -23,6 +23,7 @@ from tests.host.test_connect import _FakeTunnel, _make_host_process
 
 FORMS = ["copilot", "copilot-native", "acp:copilot-cli"]
 _TOKEN_VARIABLES = ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN")
+_RUNTIME_IS_HERE = change._runtime_is_here
 _USER_CODE = "ABCD-1234"
 _CODE = {
     "kind": "device-code",
@@ -290,6 +291,19 @@ async def test_a_first_start_that_downloads_the_runtime_says_so(
     )
 
 
+@pytest.mark.parametrize(("passed_on", "here"), [("", False), ("COPILOT_CLI_PATH", True)])
+def test_a_runtime_that_only_the_host_knows_is_still_downloaded(
+    monkeypatch: pytest.MonkeyPatch, passed_on: str, here: bool
+) -> None:
+    monkeypatch.setattr(
+        "omnigent.onboarding.fork_copilot_install.copilot_sdk_is_installed", lambda: False
+    )
+    monkeypatch.setenv("COPILOT_CLI_PATH", "copilot")
+    monkeypatch.setenv("OMNIGENT_RUNNER_ENV_PASSTHROUGH", passed_on)
+
+    assert _RUNTIME_IS_HERE() is here
+
+
 async def test_without_the_sdk_the_command_is_named(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("omnigent.onboarding.copilot_auth.copilot_sdk_installed", lambda: False)
     host, tunnel = _make_host_process(), _FakeTunnel()
@@ -357,23 +371,24 @@ async def test_sign_out_names_a_token_that_goes_first(
 
     assert (result.status, result.error) == (
         "ok",
-        "Still signed in: the GitHub token of `omni setup`, the variable GH_TOKEN.",
+        "Still signed in: the GitHub token of `omni setup`, the variable GH_TOKEN. "
+        "Sessions use the GitHub token of `omni setup` before an account that signs in.",
     )
 
 
 @pytest.mark.parametrize(
     ("auth", "stays"),
-    [(_GH_CLI, "Still signed in: the GitHub CLI."), (None, "of its own to end.")],
+    [(_GH_CLI, " Still signed in: the GitHub CLI."), (None, "")],
     ids=["another-programs", "none"],
 )
-async def test_sign_out_fails_where_it_has_nothing_to_end(use: Any, auth: Any, stays: str) -> None:
+async def test_sign_out_says_that_it_had_nothing_to_end(use: Any, auth: Any, stays: str) -> None:
     runtime = use(_Runtime(auth=auth))
 
     result = await _sign_out()
 
-    assert result.status == "failed"
-    assert "no sign-in of its own to end" in (result.error or "")
-    assert (result.error or "").endswith(stays)
+    # A switch of the account goes on to the sign-in then.
+    said = f"GitHub Copilot had no sign-in of its own to end.{stays}"
+    assert (result.status, result.error) == ("ok", said)
     assert runtime.signed_out == []
     assert runtime.stopped == 1
 

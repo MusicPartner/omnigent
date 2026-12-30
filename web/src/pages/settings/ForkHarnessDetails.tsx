@@ -15,6 +15,7 @@ import { settingsControlProps } from "./search/settingsControl";
 import { SettingsItem } from "./search/SettingsItem";
 import { useHarnessSetupSteps } from "@/lib/agentLabels";
 import {
+  copilotNeedsSignIn,
   copilotSwitch,
   forkCredentialCopy,
   isCopilotAccountHarness,
@@ -208,6 +209,8 @@ export function useDetails(
   const passing = connections?.find((row) => row.passthrough_families.includes("copilot"));
   const switching =
     switches && !isPending ? copilotSwitch(account, entry.harness, passing?.name) : null;
+  // Copilot is ready without a sign-in, so its status doesn't ask for one.
+  const canSignIn = switches && copilotNeedsSignIn(account, entry.harness);
   // Fork rows and the terminal Copilot show the fork's credential card.
   const forkPanel = entry.kind !== "native" || forkCopy !== null;
   return {
@@ -220,7 +223,8 @@ export function useDetails(
     account,
     forkPanel,
     switching,
-    canSwitch: switching?.blocked === false,
+    canSwitch: switching?.blocked === false && !canSignIn,
+    canSignIn,
   };
 }
 
@@ -251,6 +255,7 @@ export function CredentialPanel({
   forkCopy,
   missingExecutable,
   switching,
+  canSignIn,
 }: NativeCredential & ReturnType<typeof useDetails>) {
   const { credential } = harnessRowEntries(entry);
   const expired = credentialProblem && account?.expired === true;
@@ -301,7 +306,7 @@ export function CredentialPanel({
           <span className="text-xs text-muted-foreground">{switching.reason}</span>
         )}
       </span>
-      {switching?.blocked ? (
+      {switching?.blocked && !action ? (
         <Button
           size="sm"
           disabled
@@ -338,7 +343,7 @@ export function CredentialPanel({
             "credentialAction",
             expired
               ? { alternative: "signInAgain" }
-              : harnessReady
+              : harnessReady && !canSignIn
                 ? { alternative: "switch" }
                 : undefined,
           )}

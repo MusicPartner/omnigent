@@ -190,13 +190,54 @@ function accountName({ login, title, token }: CopilotAccount): string {
   return login ?? title ?? unnamed;
 }
 
-/** The name of the account that *harness* signs in with; `null` when the host reports none. */
+/** The account that *harness* signs in with; `null` when the host reports none, or a token. */
 export function usedCopilotAccount(
   account: HarnessAccount | undefined,
   harness: string,
 ): string | null {
   const [used] = copilotAccounts(copilotProviders(account, harness) ?? []);
-  return used ? accountName(used) : null;
+  return used && used.token === null ? accountName(used) : null;
+}
+
+/** What a sign-in is, for a person who wants to remove it: a token by where it comes from. */
+function sourceName(account: CopilotAccount, providers: readonly HarnessAccountProvider[]): string {
+  if (account.token !== "environment") return accountName(account);
+  const envPrefix = `${GITHUB_PREFIX}env:`;
+  const variable = providers.find(({ id }) => id.startsWith(envPrefix))?.id.slice(envPrefix.length);
+  return `${variable} environment variable`;
+}
+
+/** The token that goes before Copilot's own login for *harness*; `null` when none does. */
+export function copilotTokenBeforeLogin(
+  account: HarnessAccount | undefined,
+  harness: string,
+): string | null {
+  const providers = copilotProviders(account, harness) ?? [];
+  const [used] = copilotAccounts(providers);
+  return used?.token ? sourceName(used, providers) : null;
+}
+
+/** The sign-ins that a sign-out of the one *harness* uses leaves; `null` for none. */
+export function copilotOtherSignIns(
+  account: HarnessAccount | undefined,
+  harness: string,
+): string | null {
+  const providers = copilotProviders(account, harness) ?? [];
+  const others = copilotAccounts(providers).slice(1);
+  return others.map((other) => sourceName(other, providers)).join(", ") || null;
+}
+
+/**
+ * Whether Copilot has no sign-in of its own and no token, or a token that GitHub refused. The
+ * Copilot program does not read the sign-in file, so an account in it cannot be signed out.
+ */
+export function copilotNeedsSignIn(account: HarnessAccount | undefined, harness: string): boolean {
+  const providers = copilotProviders(account, harness);
+  if (providers === null) return false;
+  const [used] = copilotAccounts(providers);
+  if (!used || used.refused) return true;
+  const own = `${GITHUB_PREFIX}credential-store:`;
+  return used.token === null && !providers.some(({ id }) => id.startsWith(own));
 }
 
 /** One account in the list of all of them, e.g. "octocat · in use". */
@@ -270,12 +311,9 @@ export function copilotSwitch(
     };
   }
   if (used.refused) return { blocked: true };
-  const envPrefix = `${GITHUB_PREFIX}env:`;
-  const variable = providers.find(({ id }) => id.startsWith(envPrefix))?.id.slice(envPrefix.length);
-  const source = used.token === "setup" ? used.title : `${variable} environment variable`;
   return {
     blocked: true,
-    reason: `The ${source} goes before Copilot's own login. To switch accounts, remove it first.`,
+    reason: `The ${sourceName(used, providers)} goes before Copilot's own login. To switch accounts, remove it first.`,
   };
 }
 
