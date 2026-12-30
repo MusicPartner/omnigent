@@ -203,6 +203,57 @@ async def test_plan_keeps_only_a_review_that_the_agent_allows(
 
 
 @pytest.mark.parametrize(
+    ("form", "chosen", "own", "from_agent", "refusal"),
+    [
+        ("copilot", {MODE: "manual"}, {}, False, None),
+        ("copilot-native", {MODE: "assisted", EXECUTION: "plan"}, {}, False, None),
+        # A person chose Allow all when the chat started; the goal does not add it.
+        ("copilot-native", {MODE: "allow-all"}, {}, False, None),
+        ("acp:copilot-cli", {MODE: "allow-all"}, {}, False, None),
+        ("acp:copilot-cli", {MODE: "assisted"}, {}, False, "only with the permission mode Allow"),
+        ("copilot", {MODE: "manual"}, {}, True, "is for a person to choose"),
+        # The agent's file has become stricter since the chat started.
+        ("copilot", {MODE: "assisted"}, {"permission_mode": "manual"}, False, "doesn't allow"),
+    ],
+)
+async def test_a_goal_works_in_autopilot_with_the_review_the_chat_has(
+    client: httpx.AsyncClient,
+    db_uri: str,
+    live_runner: LiveRunner,
+    monkeypatch: pytest.MonkeyPatch,
+    form: str,
+    chosen: dict[str, str],
+    own: dict[str, str],
+    from_agent: bool,
+    refusal: str | None,
+) -> None:
+    store = SqlAlchemyConversationStore(db_uri)
+    session_id, before = await _session(client, store, form, config=own)
+    store.set_labels(session_id, chosen)
+    published: list[tuple[str, str]] = []
+    monkeypatch.setattr(helpers, "_publish_permission_mode", lambda *a: published.append(a))
+    if from_agent:
+        monkeypatch.setattr(
+            f"{request_from_agent.__module__}.request_from_agent", lambda _request: True
+        )
+
+    answer = await client.patch(
+        f"/v1/sessions/{session_id}", json={"permission_mode": "autopilot"}
+    )
+
+    if refusal is not None:
+        assert answer.status_code == 400 and refusal in answer.text, answer.text
+        assert (_asked(live_runner), published) == ([], [])
+        assert _labels(store, session_id) == before | chosen
+        return
+    assert answer.status_code == 200, answer.text
+    labels = {LABEL: form, MODE: chosen[MODE], EXECUTION: "autopilot"}
+    assert _asked(live_runner) == [{"type": "permission_mode_change", "labels": labels}]
+    assert _labels(store, session_id) == labels
+    assert published == [(session_id, f"{chosen[MODE]}+autopilot")]
+
+
+@pytest.mark.parametrize(
     ("worker", "own", "status"),
     [
         ("worker", "manual", 400),

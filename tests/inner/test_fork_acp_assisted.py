@@ -1050,6 +1050,9 @@ async def test_a_session_without_the_hook_is_never_offered_autopilot(
         ("   \u200b\u2060\ufeff  /YOLO", True),
         ("\uff0fautopilot", True),
         ("/permit", False),
+        ("/goal ship it", True),
+        ("\u200b/GOAL", True),
+        ("/goal-review", False),
         ("hello /permissions", False),
     ],
 )

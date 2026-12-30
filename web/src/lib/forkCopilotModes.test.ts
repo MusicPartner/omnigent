@@ -127,6 +127,8 @@ describe("the mode of a running chat", () => {
     const labels = { ...session.labels, "omnigent.copilot_execution_mode": execution };
     expect(permissionModeFromSession({ ...session, labels })).toBe(mode);
     expect(permissionChip("copilot", mode, "").label).toBe(label);
+    // What a goal asks for, until the server has confirmed it.
+    expect(permissionChip("copilot", "autopilot", "").label).toBe("Autopilot");
   });
 
   it("shows Allow all with the reason why it cannot be picked, and Shift+Tab skips it", () => {

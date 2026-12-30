@@ -195,6 +195,7 @@ import {
 import { clearsIntoNewSession, readsTheChat, takesLoopTimers } from "@/lib/forkCopilotCommands";
 import { copilotTerminalEffort, forCopilot, isCopilotSession } from "@/lib/forkCopilotModes";
 import { COMPACTS_WITHOUT_TEXT, copilotCompactRoute } from "@/lib/forkCopilotCommandsCompact";
+import { COPILOT_GOAL_NOTE, startCopilotGoal } from "@/lib/forkCopilotCommandsGoal";
 import { useChildSessions } from "@/hooks/useChildSessions";
 import { useMentionListings } from "@/hooks/useMentionListings";
 import { useMentionBrowser } from "@/hooks/useMentionBrowser";
@@ -1378,7 +1379,8 @@ export function ChatPage() {
       showGoalControl={shouldShowGoalControl(capabilitySource)}
       showClaudeGoalControl={
         shouldShowPollyClaudeGoalControl(activeSession) ||
-        shouldShowClaudeNativeGoalControl(capabilitySource)
+        shouldShowClaudeNativeGoalControl(capabilitySource) ||
+        isCopilotSession(capabilitySource)
       }
       showPollyCodexGoalControl={shouldShowPollyCodexGoalControl(activeSession)}
       costRoutingEligible={costRoutingEligible}
@@ -4864,7 +4866,21 @@ function ComposerImpl(
         return;
       }
       if (cmd === "/goal" && showGoal && arg) {
-        goalMessage = `/goal ${commandText.slice(parts[0].length).trim()}`;
+        const condition = commandText.slice(parts[0].length).trim();
+        if (permissionKind === "copilot") {
+          const typed = textareaRef.current?.value;
+          runCommand(() => {
+            setCommandError(null);
+            // The text stays until the server has accepted the mode a goal runs in.
+            void startCopilotGoal(withQuotedContext(condition), onSend).then((refused) => {
+              if (refused) setCommandError(refused);
+              else if (textareaRef.current?.value === typed)
+                clearComposerAfterSend(resetNativeInputSession);
+            });
+          });
+          return;
+        }
+        goalMessage = `/goal ${condition}`;
       }
       // Bare "/model" when the session has a switchable model (claude-native):
       // sent as plaintext it would open Claude's interactive selector inside the
@@ -6004,8 +6020,16 @@ function ComposerImpl(
             open={goalDialogOpen}
             onOpenChange={setGoalDialogOpen}
             readOnly={isReadOnly}
-            onStartGoal={(condition) => onSend(`/goal ${condition}`)}
-            backendLabel={showClaudeGoalControl ? "Claude" : "Codex"}
+            {...(permissionKind === "copilot"
+              ? {
+                  onStartGoal: (condition: string) => startCopilotGoal(condition, onSend),
+                  backendLabel: "GitHub Copilot",
+                  note: COPILOT_GOAL_NOTE,
+                }
+              : {
+                  onStartGoal: (condition: string) => onSend(`/goal ${condition}`),
+                  backendLabel: showClaudeGoalControl ? "Claude" : "Codex",
+                })}
           />
         )
       )}

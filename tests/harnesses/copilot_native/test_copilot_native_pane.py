@@ -638,12 +638,20 @@ def test_a_control_character_does_not_hide_a_shell_command(
     assert [text.rstrip("\n") for text in cli.sent] == ["\u200b !whoami"]
 
 
-@pytest.mark.parametrize("content", ["/autopilot on", " \n/AUTOPILOT fix the bug"])
-def test_a_command_with_a_question_only_the_terminal_shows_is_not_sent(
-    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch, content: str
+@pytest.mark.parametrize(
+    ("content", "reason"),
+    [
+        ("/autopilot on", "/autopilot .* Type it there"),
+        (" \n/AUTOPILOT fix the bug", "/autopilot .* Type it there"),
+        ("/goal ship it", "/goal turns Autopilot on. Set the goal with Goal"),
+        (" \n/GOAL", "/goal turns Autopilot on"),
+    ],
+)
+def test_a_command_that_turns_autopilot_on_is_not_sent(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch, content: str, reason: str
 ) -> None:
     cli = _connect(monkeypatch, _IDLE)
-    with pytest.raises(RuntimeError, match=r"was not sent: /autopilot .* Type it there"):
+    with pytest.raises(RuntimeError, match=f"was not sent: {reason}"):
         bridge.inject_user_message(bridge_dir, content=content)
     assert cli.sent == []
 
