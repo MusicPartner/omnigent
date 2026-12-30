@@ -6,9 +6,10 @@ an open card does not hold up. A terminal has none: its card waits as long as th
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from omnigent._fork.patches import Patch, register
@@ -37,9 +38,13 @@ def deadline_note() -> str:
     )
 
 
-def _noted(params: Any) -> Any:
+def _with_note(message: str) -> str:
     note = deadline_note()
-    return params.model_copy(update={"message": f"{params.message}\n{note}"}) if note else params
+    return f"{message}\n{note}" if note else message
+
+
+def _noted(params: Any) -> Any:
+    return params.model_copy(update={"message": _with_note(params.message)})
 
 
 def _note_on_worker_card(original: Callable[..., Any], _module: object) -> Callable[..., Any]:
@@ -50,11 +55,17 @@ def _note_on_worker_card(original: Callable[..., Any], _module: object) -> Calla
     return elicit
 
 
-def _has_no_terminal(session_id: str) -> bool:
+async def _has_no_terminal(session_id: str) -> bool:
+    import asyncio
+
     from omnigent.harness_aliases import is_native_harness
     from omnigent.server.fork_acp_launch_harness import session_harness_id
 
-    harness = session_harness_id(session_id)
+    try:
+        harness = await asyncio.to_thread(session_harness_id, session_id)
+    except Exception:
+        _logger.warning("A card does not say when its turn ends", exc_info=True)
+        return False
     return harness is not None and not is_native_harness(harness)
 
 
@@ -63,21 +74,36 @@ def _note_on_server_card(original: Callable[..., Any], _module: object) -> Calla
 
     @functools.wraps(original)
     async def wait(request: Any, *, params: Any, timeout_s: float, **kwargs: Any) -> Any:
-        import asyncio
-
         from omnigent.runtime.harnesses import _scaffold
 
         # The cards of a terminal's own prompts have other phases, and a message that waits for
         # approval has no turn yet. A card that ends before the turn has a limit of its own.
-        if params.phase in _IN_A_TURN and timeout_s > _scaffold._TURN_ABSOLUTE_TIMEOUT_S:
-            try:
-                if await asyncio.to_thread(_has_no_terminal, kwargs["session_id"]):
-                    params = _noted(params)
-            except Exception:
-                _logger.warning("A card does not say when its turn ends", exc_info=True)
+        in_a_turn = params.phase in _IN_A_TURN and timeout_s > _scaffold._TURN_ABSOLUTE_TIMEOUT_S
+        if in_a_turn and await _has_no_terminal(kwargs["session_id"]):
+            params = _noted(params)
         return await original(request, params=params, timeout_s=timeout_s, **kwargs)
 
     return wait
+
+
+def _note_on_own_tool_card(original: Callable[..., Any], _module: object) -> Callable[..., Any]:
+    """The cards of policies about Omnigent's own tools, for which the runner waits."""
+
+    @functools.wraps(original)
+    async def register_card(session_id: str, result: Any, *args: Any, **kwargs: Any) -> str:
+        if await _has_no_terminal(session_id):
+            reason = _with_note(result.reason or "Approval required")
+            result = dataclasses.replace(result, reason=reason)
+        return await original(session_id, result, *args, **kwargs)
+
+    return register_card
+
+
+async def note_question(session_id: str, event: Mapping[str, Any]) -> None:
+    """Put the note on the question of an MCP server that Omnigent runs."""
+    params = event.get("params")
+    if isinstance(params, dict) and await _has_no_terminal(session_id):
+        params["message"] = _with_note(str(params.get("message") or ""))
 
 
 def _same_card_with_note(original: Callable[..., Any], _module: object) -> Callable[..., Any]:
@@ -109,6 +135,15 @@ register(
         "e21e9f3aad4e4510",
         "a policy's card says when its turn ends without an answer",
         layer=1,
+    )
+)
+register(
+    Patch(
+        "omnigent.server.routes._sessions.orchestration",
+        "_register_policy_elicitation",
+        _note_on_own_tool_card,
+        "8b7b782eadc10a54",
+        "a policy's card about our own tool says when its turn ends without an answer",
     )
 )
 register(

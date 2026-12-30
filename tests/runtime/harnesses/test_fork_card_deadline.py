@@ -3,15 +3,20 @@
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from omnigent._fork import card_deadline
+from omnigent._fork import card_deadline, patches, unattended
+from omnigent.policies.types import PolicyResult
 from omnigent.runtime.harnesses import _scaffold
 from omnigent.server import fork_acp_launch_harness
 from omnigent.server.routes._sessions import orchestration
 from omnigent.server.schemas import ElicitationRequestParams, ElicitationResult
+from omnigent.spec.types import PolicyAction
+
+patches.install()
 
 _NOTE = (
     "Without an answer the turn ends, at the latest 3 hours after it began, or 1 hour from now "
@@ -97,6 +102,42 @@ async def test_a_policys_card_says_it_where_the_turn_has_an_end(
     await card(None, session_id="conv_1", params=_card(phase=phase), timeout_s=timeout_s)
 
     assert shown == [f"Run it?\n{_NOTE}" if says_it else "Run it?"]
+
+
+@pytest.mark.parametrize("asker", ["our own tool", "an MCP server"])
+@pytest.mark.parametrize(
+    ("harness", "says_it"),
+    [
+        *((form, True) for form in ("claude-sdk", "codex", "copilot", "acp:copilot-cli")),
+        *((form, False) for form in ("claude-native", "codex-native", "copilot-native")),
+    ],
+)
+async def test_a_card_that_the_runner_waits_for_says_it(
+    monkeypatch: pytest.MonkeyPatch, asker: str, harness: str, says_it: bool
+) -> None:
+    """A policy or Copilot's Manual mode asks about our tool, and an MCP server asks a question."""
+    shown: list[dict[str, Any]] = []
+    store = SimpleNamespace(get_conversation=lambda _session: None)
+    monkeypatch.setattr(fork_acp_launch_harness, "session_harness_id", lambda _session: harness)
+    monkeypatch.setattr(
+        orchestration.session_stream, "publish", lambda _session, event: shown.append(event)
+    )
+    monkeypatch.setattr(
+        orchestration, "_publish_elicitation_request_to_ancestors", lambda *_args: None
+    )
+    if asker == "our own tool":
+        asks = PolicyResult(action=PolicyAction.ASK, reason="Run it?")
+        await orchestration._register_policy_elicitation("conv_1", asks, "{}", store)
+        assert asks.reason == "Run it?"
+    else:
+        event = {"elicitation_id": "elicit_1", "params": {"message": "Run it?"}}
+        assert not await unattended.refuse_unwatched_question(
+            "conv_1", event, store, registers_later=True
+        )
+        shown.append(event)
+
+    [card] = shown
+    assert card["params"]["message"] == (f"Run it?\n{_NOTE}" if says_it else "Run it?")
 
 
 def test_a_retry_still_finds_its_open_card() -> None:

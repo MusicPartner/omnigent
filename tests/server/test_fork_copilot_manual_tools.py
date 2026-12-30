@@ -333,7 +333,8 @@ async def test_a_person_gets_one_card_and_the_answer_holds(
     text = (
         "GitHub Copilot wants to run sys_os_shell('echo hello'). Manual mode needs your approval."
     )
-    assert params["message"].split("; ")[-1] == text
+    said, note = params["message"].split("\n")
+    assert said.split("; ")[-1] == text and note.startswith("Without an answer the turn ends")
     assert asks_too or params["policy_name"] == "copilot_sdk_permission"
     assert "__" not in card
     assert ran == accept
