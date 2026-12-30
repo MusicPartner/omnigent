@@ -47,6 +47,7 @@ import type { Session } from "@/lib/types";
 import { retrySession } from "@/lib/sessionsApi";
 import { readOnlyReasonForSessionLabels } from "@/lib/sessionCapabilities";
 import { readTranscriptViewDefault } from "@/lib/transcriptViewPreferences";
+import { copilotTerminalEffort } from "@/lib/forkCopilotModes";
 import { MainTerminalView } from "@/shell/MainTerminalView";
 import { TerminalFirstContextProvider, type TerminalFirstView } from "@/shell/TerminalFirstContext";
 import { ViewModeToggle } from "@/shell/ViewModeToggle";
@@ -796,6 +797,7 @@ function GridSessionHarnessPicker({
     wrapperLabel: wrapper,
     isNativeWrapper: isNativeWrapper(wrapper),
     runnerOnline,
+    terminalEffort: copilotTerminalEffort(session),
     gates: {
       // A cell the viewer can't edit is read-only, as the full-screen composer treats it.
       permissionLevel: canEdit ? (session.permissionLevel ?? null) : 1,

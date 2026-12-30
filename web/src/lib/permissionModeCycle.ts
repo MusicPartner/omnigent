@@ -11,6 +11,7 @@ import {
 } from "@/lib/codexApprovalMode";
 import { isCodexNativeSession } from "@/lib/codexPlanMode";
 import { modelPickerKindForConv } from "@/lib/composerCapabilities";
+import { COPILOT_RUNNING_MODES, isCopilotSession } from "@/lib/forkCopilotModes";
 import { isImeCompositionKeyEvent } from "@/lib/ime";
 import { DEVIN_NATIVE_PERMISSION_MODES } from "@/lib/nativeHarnessModes";
 
@@ -41,14 +42,14 @@ export function isPermissionModeCycleKey(event: PermissionModeCycleKeyEvent): bo
  * *current* starts from the top. Skips *unavailable*. Null when none is reachable.
  */
 export function nextCycledPermissionMode(
-  options: readonly { value: string }[],
+  options: readonly { value: string; disabled?: boolean }[],
   current: string | null | undefined,
   unavailable: ReadonlySet<string> = new Set(),
 ): string | null {
   const start = options.findIndex((option) => option.value === current);
   for (let step = 1; step <= options.length; step += 1) {
-    const candidate = options[(start + step) % options.length]!.value;
-    if (candidate === current) continue;
+    const { value: candidate, disabled } = options[(start + step) % options.length]!;
+    if (candidate === current || disabled) continue;
     if (unavailable.has(candidate)) continue;
     return candidate;
   }
@@ -67,7 +68,7 @@ export interface PermissionModeCycleMiss {
  * the next one continues past the mode it tried instead of retrying it.
  */
 export function nextPermissionModePress(
-  options: readonly { value: string }[],
+  options: readonly { value: string; disabled?: boolean }[],
   selected: string,
   sessionId: string | null,
   miss: PermissionModeCycleMiss | null,
@@ -80,7 +81,7 @@ export function nextPermissionModePress(
 }
 
 /** Which vocabulary a session's permission chip uses. */
-export type PermissionChipKind = "claude" | "devin" | "codex";
+export type PermissionChipKind = "claude" | "devin" | "codex" | "copilot";
 
 /**
  * The vocabulary of a session's permission chip, or null when its harness has
@@ -89,6 +90,7 @@ export type PermissionChipKind = "claude" | "devin" | "codex";
 export function permissionChipKind(
   session: Parameters<typeof modelPickerKindForConv>[0],
 ): PermissionChipKind | null {
+  if (isCopilotSession(session)) return "copilot";
   if (modelPickerKindForConv(session) === "devin") return "devin";
   if (isClaudeNativeSession(session)) return "claude";
   if (isCodexNativeSession(session)) return "codex";
@@ -100,7 +102,19 @@ export function permissionChip(
   kind: PermissionChipKind,
   claudePermissionMode: string,
   codexApprovalMode: string,
-): { options: readonly { value: string; label: string }[]; value: string; label: string } {
+): {
+  options: readonly { value: string; label: string; disabled?: boolean; description?: string }[];
+  value: string;
+  label: string;
+} {
+  if (kind === "copilot")
+    return {
+      options: COPILOT_RUNNING_MODES,
+      value: claudePermissionMode,
+      label:
+        COPILOT_RUNNING_MODES.find((mode) => mode.value === claudePermissionMode)?.label ??
+        claudePermissionMode,
+    };
   if (kind === "codex")
     return {
       options: CODEX_NATIVE_RUNTIME_APPROVAL_PRESETS,

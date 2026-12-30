@@ -90,6 +90,7 @@ export const SessionHarnessPicker = memo(function SessionHarnessPicker({
   modelPickerShortcutEnabled = false,
   renderIcon,
   paletteSettingsSource,
+  terminalEffort,
 }: {
   appearance?: "composer" | "header";
   busy: boolean;
@@ -121,6 +122,8 @@ export const SessionHarnessPicker = memo(function SessionHarnessPicker({
   renderIcon?: (icon: ReactNode) => ReactNode;
   /** Offer Model and Reasoning Effort in ⌘K under this; unset while quick_pick_palette is off. */
   paletteSettingsSource?: string;
+  /** The effort Copilot's terminal reported, which a pick does not change until it restarts. */
+  terminalEffort?: string;
 }) {
   const isMobile = useIsMobileViewport();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -188,7 +191,9 @@ export const SessionHarnessPicker = memo(function SessionHarnessPicker({
     sessionId,
     harnessLabel,
     showModels,
-    showEffort: showEffort && modelPickerKind !== "copilot",
+    showEffort,
+    // A Copilot terminal keeps the effort it reported; a pick waits for the next start.
+    effort: modelPickerKind === "copilot" ? (terminalEffort ?? null) : selectedEffort,
     codexModelOptions,
     effectiveModel,
     modelLabel: modelSummary,
@@ -637,6 +642,7 @@ function useSessionConfigSummary({
   harnessLabel,
   showModels,
   showEffort,
+  effort,
   codexModelOptions,
   effectiveModel,
   modelLabel,
@@ -646,12 +652,12 @@ function useSessionConfigSummary({
   harnessLabel: string | null;
   showModels: boolean;
   showEffort: boolean;
+  effort: string | null;
   codexModelOptions: readonly NativeModelOption[];
   effectiveModel: string | null;
   modelLabel: string | null;
   costRoutingEligible: boolean;
 }): { label: string; value: string }[] {
-  const selectedEffort = useSessionEffort(sessionId);
   const costControlModeOverride = useSessionField(sessionId, (s) => s.costControlModeOverride);
   const routingOn = costRoutingEligible && costControlModeOverride === "on";
 
@@ -666,7 +672,7 @@ function useSessionConfigSummary({
   // Suppress Effort while routing is on: the router picks the model and its
   // effort per turn, so a pinned effort doesn't apply and would mislead.
   if (showEffort && !routingOn) {
-    const effortValue = formatStatusEffortLabel(selectedEffort);
+    const effortValue = formatStatusEffortLabel(effort);
     if (effortValue) rows.push({ label: "Effort", value: effortValue });
   }
   if (!routingOn) {

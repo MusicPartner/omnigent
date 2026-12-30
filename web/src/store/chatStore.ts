@@ -222,7 +222,7 @@ import { sendVerdictFromServer, snapshotRefusesSend } from "@/lib/userInputDeliv
 import type { ActiveResponse, UploadFailure } from "./types";
 import { supportsEffortControl } from "@/lib/sessionCapabilities";
 import { fetchHarnessCatalog, type HarnessCatalog } from "@/lib/agentLabels";
-import { claudePermissionModeFromSession } from "@/lib/claudePermissionMode";
+import { isCopilotSession, permissionModeFromSession } from "@/lib/forkCopilotModes";
 import { codexApprovalModeFromSession } from "@/lib/codexApprovalMode";
 import { codexPlanModeFromSession, isCodexNativeSession } from "@/lib/codexPlanMode";
 import {
@@ -5161,14 +5161,14 @@ export const useChatStore = create<ChatState>((_rootSet, get) => ({
     patchSet({ claudePermissionMode: mode });
     try {
       const session = await updateSession(conversationId, { claudePermissionMode: mode });
-      patchSet({ claudePermissionMode: claudePermissionModeFromSession(session) ?? "" });
+      patchSet({ claudePermissionMode: permissionModeFromSession(session) ?? "" });
     } catch (err) {
       // Show what the server holds, not an earlier pick that may never have landed, unless a
       // newer pick is on screen. A newer write that replaced this one may also have come from
       // elsewhere.
       const settled = await serverSettingAfter(
         conversationId,
-        (session) => claudePermissionModeFromSession(session) ?? "",
+        (session) => permissionModeFromSession(session) ?? "",
         previous,
       );
       patchSet((s) => (s.claudePermissionMode === mode ? { claudePermissionMode: settled } : {}));
@@ -6725,9 +6725,10 @@ function sessionBindingPatch(
     costControlModeOverride: session.costControlModeOverride ?? null,
     subagentRoutingOverride: session.subagentRoutingOverride ?? null,
     codexPlanMode: codexPlanModeFromSession(session),
-    claudePermissionMode: isNativeTerminalSessionFn(session)
-      ? (claudePermissionModeFromSession(session) ?? "")
-      : "",
+    claudePermissionMode:
+      isNativeTerminalSessionFn(session) || isCopilotSession(session)
+        ? (permissionModeFromSession(session) ?? "")
+        : "",
     codexApprovalMode: isCodexNativeSession(session)
       ? (codexApprovalModeFromSession(session) ?? "")
       : "",

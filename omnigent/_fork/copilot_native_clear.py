@@ -40,12 +40,8 @@ def take_unposted(events_file: Path) -> bool:
     return True
 
 
-async def release_terminal(session_id: str) -> Response:
-    """End the terminal of a session that continues in a new one, unless a turn runs.
-
-    The answer names the recording that the new session resumes, when Copilot left the
-    session's own and has written a message since.
-    """
+async def end_idle_terminal(session_id: str) -> Response | None:
+    """End the session's terminal; return a refusal while a turn runs."""
     from omnigent._fork.copilot_native_hook_watch import _terminals
     from omnigent._fork.copilot_native_status import _sessions
     from omnigent.harnesses.copilot_native import bridge
@@ -55,16 +51,30 @@ async def release_terminal(session_id: str) -> Response:
         return JSONResponse(
             status_code=409,
             content={
-                "error": "copilot_native_clear_busy",
-                "detail": "A turn is running; stop it before /clear.",
+                "error": "copilot_native_busy",
+                "detail": "A turn is running; stop it first.",
             },
         )
-    recording = session.elsewhere() if session is not None else None
     bridge_dir = bridge.bridge_dir_for_session_id(session_id)
     terminal = _terminals.get(bridge_dir)
     if terminal is not None and terminal.running():
         await asyncio.to_thread(_continues_in, bridge_dir, "")
         await terminal.end()
+    return None
+
+
+async def release_terminal(session_id: str) -> Response:
+    """End the terminal of a session that continues in a new one, unless a turn runs.
+
+    The answer names the recording that the new session resumes, when Copilot left the
+    session's own and has written a message since.
+    """
+    from omnigent._fork.copilot_native_status import _sessions
+
+    session = _sessions.get(session_id)
+    recording = session.elsewhere() if session is not None else None
+    if refusal := await end_idle_terminal(session_id):
+        return refusal
     events_file = recording / "events.jsonl" if recording is not None else None
     if events_file is None or not await asyncio.to_thread(events_file.exists):
         return Response(status_code=200)
@@ -73,7 +83,10 @@ async def release_terminal(session_id: str) -> Response:
 
 
 async def name_new_chat(source_id: str, session_id: str) -> Response:
-    """Let the command line that showed the ended terminal of *source_id* open *session_id*."""
+    """Let the command line that showed the ended terminal of *source_id* open *session_id*.
+
+    That is the same chat after a change that takes a new start.
+    """
     from omnigent.harnesses.copilot_native import bridge
 
     bridge_dir = bridge.bridge_dir_for_session_id(source_id)

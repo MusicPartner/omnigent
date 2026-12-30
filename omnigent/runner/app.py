@@ -44,6 +44,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from omnigent._fork.copilot_commands import clears_into_new_session, compact_terminal
 from omnigent._fork.copilot_native_clear import name_new_chat, release_terminal
+from omnigent._fork.copilot_running_mode import restart_in_mode
 from omnigent._fork.copilot_sdk import complete_child
 from omnigent._fork.project_connection_title import resolve_title_harness
 from omnigent._fork.repl_terminal_log import log_repl_create_failure
@@ -10326,6 +10327,11 @@ def create_runner_app(
                     conversation_id,
                     mode,
                     body.get("extended_tui_timeout") is True,
+                )
+            if harness in ("copilot", "acp", "copilot-native"):
+                _session_init_envelopes.pop(conversation_id, None)  # it holds the old mode
+                return await restart_in_mode(
+                    conversation_id, harness, body.get("permission_mode"), _handle_claude_sdk_clear
                 )
             return Response(status_code=204)
 

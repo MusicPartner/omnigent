@@ -108,9 +108,11 @@ class _Mirror:
         self._monkeypatch = monkeypatch
 
         def answer(request: httpx.Request) -> httpx.Response:
+            event = json.loads(request.content)
+            if event["type"] == "external_permission_mode_change":
+                return httpx.Response(202, json={})  # see test_fork_copilot_native_report.py
             if self.refuse():
                 return httpx.Response(500)
-            event = json.loads(request.content)
             if _server_refuses(event):
                 return httpx.Response(400)
             self.posted.append(event)
