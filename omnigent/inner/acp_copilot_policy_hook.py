@@ -57,6 +57,7 @@ import os
 import re
 import tempfile
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping
+from contextvars import ContextVar
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -120,6 +121,10 @@ _ASKS_PERSON_ATTR = "_omnigent_policy_asks_person"
 _REVIEW_LIMIT_ATTR = "_omnigent_policy_review_limit"
 # Executor attribute: by id, the arguments of the calls a person accepted at the gate.
 _ACCEPTED_ATTR = "_omnigent_accepted_calls"
+# Executor attribute: by id, the name and arguments of the calls that policies are done with.
+_JUDGED_ATTR = "_omnigent_judged_calls"
+# The id of such a call while the gate itself asks a person about it.
+_JUDGED_ID: ContextVar[str | None] = ContextVar("copilot_judged_id", default=None)
 # Copilot asks nothing about a call that it allows or refuses by itself, so its note stays.
 _MOST_ACCEPTED = 64
 HOOK_REASON = "omnigent policy check"
@@ -227,6 +232,7 @@ def drop_plugin(executor: Any) -> None:
     setattr(executor, _PLUGIN_ATTR, None)
     setattr(executor, _UNPROVEN_ATTR, False)
     setattr(executor, _ACCEPTED_ATTR, {})
+    setattr(executor, _JUDGED_ATTR, {})
     if plugin is not None:
         _written.pop(Path(plugin.name), None)
         plugin.cleanup()
@@ -308,9 +314,12 @@ def review_limit(executor: Any) -> float | None:
     return getattr(executor, _REVIEW_LIMIT_ATTR, None)
 
 
-async def ask_about(executor: Any, tool: str, raw: object) -> tuple[bool, str | None]:
+async def ask_about(
+    executor: Any, tool: str, raw: object, *, judged_id: object = None
+) -> tuple[bool, str | None]:
     """Decide a call as the permission request that an ``ask`` of the hook would bring.
 
+    :param judged_id: The id of a call for :func:`note_judged`; only a person is asked then.
     :returns: Whether the call is accepted, and why it is refused, if it is.
     """
     POLICY_REFUSAL.set(None)
@@ -327,7 +336,11 @@ async def ask_about(executor: Any, tool: str, raw: object) -> tuple[bool, str | 
             {"kind": "reject_once", "optionId": "no", "name": "Deny"},
         ],
     }
-    allowed, _ = await executor._decide_permission(request)
+    token = _JUDGED_ID.set(judged_id if isinstance(judged_id, str) and judged_id else None)
+    try:
+        allowed, _ = await executor._decide_permission(request)
+    finally:
+        _JUDGED_ID.reset(token)
     if allowed:
         return True, None
     refusal = POLICY_REFUSAL.get()
@@ -345,6 +358,42 @@ def note_accepted(executor: Any, call_id: object, arguments: dict[str, Any] | No
         noted[call_id] = arguments
         if len(noted) > _MOST_ACCEPTED:
             del noted[next(iter(noted))]
+
+
+def note_judged(executor: Any, call_id: object, call: tuple[str, dict[str, Any]] | None) -> None:
+    """Remember a call that needs no second look of the policies, or with ``None`` forget it.
+
+    They allowed it at the gate, or it is our own tool, which the server judges when it runs.
+
+    :param call: The name that the policies saw, and Copilot's arguments.
+    """
+    if not isinstance(call_id, str) or not call_id:
+        return
+    noted = vars(executor).setdefault(_JUDGED_ATTR, {})
+    noted.pop(call_id, None)
+    if call is not None:
+        noted[call_id] = call
+        if len(noted) > _MOST_ACCEPTED:
+            del noted[next(iter(noted))]
+        # The port gives this verdict for the id instead of asking the policies.
+        evaluated = tool_event_port(executor).evaluated
+        evaluated.claim(call_id)
+        evaluated.record(call_id, "POLICY_ACTION_ALLOW", "")
+
+
+def _judged_id(executor: Any, params: _Params, event: ToolCallEvent) -> str | None:
+    """The id of the call if the policies saw it just as *event* has it, else ``None``.
+
+    The kind "other" is no name, so there the gate saw more than the request shows.
+    """
+    call_id = (params.get("toolCall") or {}).get("toolCallId")
+    noted = getattr(executor, _JUDGED_ATTR, {})
+    if not isinstance(call_id, str) or call_id not in noted:
+        return None
+    name, arguments = noted[call_id]
+    asked = tool_event_port(executor).policy_call(event)
+    same = asked.name in (name, "other") and event.arguments == arguments
+    return call_id if same else None
 
 
 def was_accepted(executor: Any, params: _Params) -> bool:
@@ -715,8 +764,12 @@ def wrap_decide_permission(
         # Only this executor's own hook may skip the card; any other hook's request keeps it.
         titled_by_hook = from_hook and getattr(self, _PLUGIN_ATTR, None) is not None
         if not titled_by_hook:
-            read = _copilot_call if drives_copilot_cli(self) else permission_event
-            return await decide_permission(self, params, read(self, params))
+            if not drives_copilot_cli(self):
+                return await decide_permission(self, params, permission_event(self, params))
+            event = _copilot_call(self, params)
+            if event is not None:
+                event = replace(event, call_id=_judged_id(self, params, event))
+            return await decide_permission(self, params, event)
         request = plain["toolCall"]
         event = _copilot_call(self, plain, titled_by_hook=True)
         # The request does not say whether a sub-agent asks, whose file can bring a server with
@@ -727,7 +780,8 @@ def wrap_decide_permission(
             and event.permission_mode != "bypassPermissions"
             and (own := await own_tool(self, event.vendor_name))
         ):
-            return await decide_permission(self, plain, replace(event, vendor_name=own))
+            event = replace(event, vendor_name=own, call_id=_JUDGED_ID.get())
+            return await decide_permission(self, plain, event)
         if (
             event is None
             or request.get("kind") not in _READ_ONLY_KINDS

@@ -24,6 +24,7 @@ from omnigent.inner.acp_copilot_policy_hook import (
     hook_gone,
     lost_hook,
     note_accepted,
+    note_judged,
     note_prompt_hook,
     review_limit,
     was_accepted,
@@ -135,29 +136,43 @@ class AssistedGate(CodexPolicyGate):
         person's yes is noted, and answers the permission request that may follow.
         """
         from omnigent.inner.copilot_own_tools import own_tool
-        from omnigent.inner.copilot_tool_hook import NEVER_ASKED, tool_arguments
+        from omnigent.inner.copilot_tool_hook import (
+            NEVER_ASKED,
+            hook_policy_input,
+            tool_arguments,
+        )
 
         if not isinstance(payload, dict) or not payload.get("toolName"):
             return _deny(_FAILED)
         owner, call_id = self._owner, payload.get("toolCallId")
         tool, arguments = payload["toolName"], payload.get("toolArgs")
-        # A model server can repeat an id: an earlier call's yes is not for this one.
+        # A model server can repeat an id: what was noted of an earlier call is not for this one.
         note_accepted(owner, call_id, None)
+        note_judged(owner, call_id, None)
         if await lost_hook(owner):
             return _deny(_FAILED)
         try:
+            # The server judges our own tool, and asks, before it runs; judged here too, one call
+            # would count twice. A sub-agent's file can bring a server with our name.
+            ours = "agentId" not in payload and await own_tool(owner, tool) is not None
+            if ours:
+                note_judged(owner, call_id, (tool, tool_arguments(arguments)))
             if asks_person(owner):
-                accepted, refusal = await ask_about(owner, tool, arguments)
-            elif "agentId" not in payload and await own_tool(owner, tool):
-                # The server judges our own tool, and asks, before it runs; judged here too, one
-                # call would count twice. A sub-agent's file can bring a server with our name.
+                accepted, refusal = await ask_about(
+                    owner, tool, arguments, judged_id=call_id if ours else None
+                )
+            elif ours:
                 return None
             else:
                 accepted, refusal = await self._judge(tool, arguments)
         except Exception:  # noqa: BLE001
             return _deny(_FAILED)
         if refusal is not None:
+            note_judged(owner, call_id, None)
             return _deny(refusal)
+        if not (ours or accepted or asks_person(owner)):
+            name, _arguments = hook_policy_input(tool, arguments)
+            note_judged(owner, call_id, (name, tool_arguments(arguments)))
         # Copilot may run the call without a request, so the hook is looked at again here.
         if accepted and await lost_hook(owner):
             return _deny(_FAILED)

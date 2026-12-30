@@ -75,13 +75,33 @@ def _inner_arguments(text: object) -> dict[str, Any]:
 
 
 def _is_manual(session: Conversation) -> bool:
-    """Whether a person chose Manual; a sub-agent runs in the mode of its root session."""
+    """Whether *session* asks a person; a sub-agent without a mode also does when its root does."""
     from omnigent.runtime import get_conversation_store
 
-    if MODE not in session.labels and session.root_conversation_id != session.id:
-        root = get_conversation_store().get_conversation(session.root_conversation_id)
-        session = root or session
-    return session.labels.get(MODE) == "manual"
+    if _asks(session):
+        return True
+    if MODE in session.labels or session.root_conversation_id == session.id:
+        return False
+    root = get_conversation_store().get_conversation(session.root_conversation_id)
+    return root is not None and _asks(root)
+
+
+def _asks(session: Conversation) -> bool:
+    """Whether the chosen mode asks, or without one the mode in the session's agent file."""
+    from omnigent._fork.copilot_started_modes import FREEDOM, NO_SPEC_MODE
+    from omnigent.runtime import get_agent_cache, get_agent_store
+    from omnigent.runtime.policies.builder import _resolve_sub_agent_spec
+
+    if MODE in session.labels:
+        return session.labels[MODE] == "manual"
+    agent = get_agent_store().get(session.agent_id) if session.agent_id else None
+    if agent is None:
+        return False
+    spec = get_agent_cache().load_spec(
+        agent.id, agent.bundle_location, expand_env=agent.operator_authored
+    )
+    own = (_resolve_sub_agent_spec(spec, session) or spec).executor.config.get("permission_mode")
+    return own not in NO_SPEC_MODE and str(own) not in FREEDOM
 
 
 def _with_guard(

@@ -36,11 +36,11 @@ _AGENT = frozenset(
     }
 )
 # ``lsp`` can rename a symbol across files; the shell names act on a shell Copilot started.
-# ``semantic_code_search`` only reads: it searches the index of one GitHub repository.
+# The two code searches only read.
 # ``str_replace_editor`` and the execution and search subagents stay out: the policies that look at
 # a write or a command do not know the first, and may not see what the subagents run.
 _FILES_AND_SHELL = frozenset(
-    {"lsp", "rg", "semantic_code_search"}
+    {"lexical_code_search", "lsp", "rg", "semantic_code_search"}
     | {
         f"{verb}_{shell}"
         for verb in ("read", "write", "stop", "list")

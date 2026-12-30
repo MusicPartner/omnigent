@@ -86,6 +86,15 @@ class _Copilot:
         allowed, _option = await self.executor._decide_permission({"toolCall": call})
         return allowed
 
+    async def asks(self, arguments: object, call_id: str = "1", kind: str = "other") -> bool:
+        """Copilot's own request about a call, which it titles with a text of its choice."""
+        call = {"toolCallId": call_id, "kind": kind, "rawInput": arguments, "title": "Run it"}
+        options = [{"kind": "allow_once", "optionId": "yes"}]
+        allowed, _option = await self.executor._decide_permission(
+            {"toolCall": call, "options": options}
+        )
+        return allowed
+
     @property
     def names(self) -> list[str]:
         return [name for name, _arguments in self.seen]
@@ -226,6 +235,63 @@ async def test_a_permission_request_without_a_card_keeps_the_full_name(
     await copilot.request(_SHELL)
 
     assert copilot.names == [_SHELL]
+
+
+@pytest.mark.parametrize("asks_all", [True, False], ids=["gate-asks", "copilot-asks"])
+@pytest.mark.parametrize("tool", ["sys_os_shell", "my-own-tool"])
+async def test_a_card_for_our_tool_leaves_the_policies_to_the_server(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, _plugin: Any, tool: str, asks_all: bool
+) -> None:
+    """The server judges the call before it runs, so a policy that counts calls counts it once."""
+    copilot = _Copilot(monkeypatch, tmp_path, mode="manual")
+    ex: Any = copilot.executor
+    ex._omnigent_policy_plugin = _plugin
+    ex._mcp._relay._advertised_tool_names = frozenset({tool})
+    monkeypatch.setattr(acp_hook, "asks_person", lambda _executor: asks_all)
+    monkeypatch.setattr("omnigent.inner.acp_assisted.asks_person", lambda _executor: asks_all)
+    await copilot.start()
+
+    assert await copilot.hook(f"omnigent-{tool}", toolCallId="1") is None
+    assert await copilot.asks(_ARGS)
+
+    assert copilot.names == []
+    copilot.card.assert_awaited_once()
+
+
+async def test_a_request_about_a_judged_call_is_not_judged_again(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    copilot = _Copilot(monkeypatch, tmp_path, mode="manual")
+    await copilot.start()
+
+    await copilot.hook("github-push", toolCallId="1")
+    assert await copilot.asks(_ARGS)
+    assert copilot.names == ["github-push"]
+    copilot.card.assert_awaited_once()
+
+    # The policies have not seen this: other arguments, another call, a call without its hook.
+    await copilot.asks({**_ARGS, "force": True})
+    await copilot.asks(_ARGS, call_id="2")
+    assert copilot.names == ["github-push", "other", "other"]
+
+    # The id again, for a call that the policies refuse.
+    copilot.action = "POLICY_ACTION_DENY"
+    assert (await copilot.hook("github-push", toolCallId="1"))["permissionDecision"] == "deny"
+    assert not await copilot.asks(_ARGS)
+    assert copilot.names[-2:] == ["github-push", "other"]
+
+
+async def test_a_judged_command_is_judged_again_under_another_name(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A policy may know a command only by the name that the request gives it."""
+    copilot = _Copilot(monkeypatch, tmp_path, mode="manual")
+    await copilot.start()
+
+    await copilot.hook("bash", toolCallId="1")
+    await copilot.asks(_ARGS, kind="execute")
+
+    assert copilot.names[1:] == ["sys_os_shell"]
 
 
 async def test_without_our_own_server_nothing_is_listed(

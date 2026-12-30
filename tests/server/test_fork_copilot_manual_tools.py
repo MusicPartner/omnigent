@@ -66,6 +66,53 @@ def test_only_copilot_without_a_terminal_gets_the_guard(
     assert not _guarded(root, harness, native_tool_hook=True)
 
 
+@pytest.mark.parametrize(
+    ("own", "worker", "chosen", "root_asks", "child_asks"),
+    [
+        ("manual", None, None, True, True),
+        ("plan", None, None, True, True),
+        # Copilot knows no such mode, and asks.
+        ("default", None, None, True, True),
+        ("assisted", None, None, False, False),
+        (None, None, None, False, False),
+        # A sub-agent also has the mode of its own file.
+        (None, "manual", None, False, True),
+        ("manual", "assisted", None, True, True),
+        # What a person chose for the session counts before the file.
+        ("assisted", None, "manual", True, True),
+        (None, "manual", "allow-all", False, True),
+    ],
+)
+async def test_the_mode_of_an_agent_file_counts_too(
+    policy_client: httpx.AsyncClient,
+    own: str | None,
+    worker: str | None,
+    chosen: str | None,
+    root_asks: bool,
+    child_asks: bool,
+) -> None:
+    def executor(mode: str | None) -> dict[str, Any]:
+        config = {"harness": "copilot", **({"permission_mode": mode} if mode else {})}
+        return {"type": "omnigent", "config": config}
+
+    agent = await create_test_agent(
+        policy_client,
+        executor=executor(own),
+        sub_agents=[{"name": "worker", "executor": executor(worker)}],
+    )
+    store = get_conversation_store()
+    labels = {LABEL: "copilot", MODE: chosen} if chosen else {}
+    root = store.create_conversation(agent_id=agent["id"], labels=labels)
+    child = store.create_conversation(
+        kind="sub_agent",
+        parent_conversation_id=root.id,
+        agent_id=agent["id"],
+        sub_agent_name="worker",
+    )
+    assert _guarded(root, "copilot") is root_asks
+    assert _guarded(child, "copilot") is child_asks
+
+
 def _async(tool: str, args: object) -> tuple[str, dict[str, object]]:
     return "sys_call_async", {"tool": tool, "args": args}
 
