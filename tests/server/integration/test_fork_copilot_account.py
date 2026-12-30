@@ -1,4 +1,4 @@
-"""The routes that sign Codex in and out take GitHub Copilot in every form."""
+"""The routes that sign Codex in and out, and store a key, take GitHub Copilot in every form."""
 
 import pytest
 from fastapi import FastAPI
@@ -9,10 +9,13 @@ from omnigent.server.feature_flags import FeatureFlags
 from omnigent.server.host_registry import HostRegistry
 from omnigent.server.routes.hosts import create_hosts_router
 from tests.server.integration import test_hosts_install_harness as install
+from tests.server.integration import test_hosts_store_credential as credential
 
 _enable_install_flag = install._enable_install_flag
 install_app = install.install_app
 install_setup = install.install_setup
+cred_app = credential.cred_app
+cred_setup = credential.cred_setup
 
 pytestmark = pytest.mark.asyncio
 every_form = pytest.mark.parametrize("harness", ["copilot", "copilot-native", "acp:copilot-cli"])
@@ -22,7 +25,9 @@ _CALLS = (
     ("GET", "login/login-1"),
     ("DELETE", "login/login-1"),
     ("POST", "logout"),
+    ("POST", "credential"),
 )
+_TOKEN = {"kind": "key", "secret": "github_pat_example"}
 
 
 def _client(app) -> AsyncClient:
@@ -33,7 +38,9 @@ def _path(harness: str) -> str:
     return f"/v1/hosts/{install._HOST_ID}/harnesses/{harness}"
 
 
-@every_form
+@pytest.mark.parametrize(
+    "harness", ["copilot", "copilot-native", "acp:copilot-cli", "acp:copilot-cli--review"]
+)
 async def test_copilot_signs_in_with_a_code_and_out(install_setup, harness: str) -> None:
     app, _registry, _comm, replies, _task = install_setup
     replies["__login__"] = _GITHUB
@@ -104,6 +111,24 @@ async def test_only_the_owner_and_only_with_the_feature(
     async with _client(app) as client:
         for method, call in _CALLS:
             refused = await client.request(
-                method, f"{_path(harness)}/{call}", headers={"X-Test-User": user}
+                method,
+                f"{_path(harness)}/{call}",
+                headers={"X-Test-User": user},
+                json=_TOKEN if call == "credential" else None,
             )
             assert refused.status_code == code, (method, call, refused.text)
+
+
+@every_form
+async def test_a_github_token_goes_to_the_host(cred_setup, monkeypatch, harness: str) -> None:
+    monkeypatch.setenv("OMNIGENT_FEATURES", "harness_install")
+    app, _registry, received, _replies = cred_setup
+    async with _client(app) as client:
+        stored = await client.post(
+            f"/v1/hosts/{credential._HOST_ID}/harnesses/{harness}/credential", json=_TOKEN
+        )
+    assert stored.status_code == 200, stored.text
+    assert _TOKEN["secret"] not in stored.text
+    assert [(frame.harness, frame.secret_value) for frame in received] == [
+        (harness, _TOKEN["secret"])
+    ]

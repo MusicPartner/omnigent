@@ -1,4 +1,4 @@
-"""The host signs GitHub Copilot in and out, with a runtime that is faked."""
+"""The host signs GitHub Copilot in and out, and stores its token, with a runtime that is faked."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from omnigent.host.frames import (
     HostHarnessLoginCompletedFrame,
     HostHarnessLoginFrame,
     HostHarnessLogoutFrame,
+    HostStoreSecretFrame,
     decode_host_frame,
 )
 from omnigent.onboarding import copilot_account_change as change
@@ -332,3 +333,65 @@ async def test_the_runtime_starts_without_a_token_and_logs_no_secret(
     assert "[CLI] " + _CLEAN_TEXT in caplog.text
     assert "call failed" in caplog.text
     assert "[CLI] ready" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("harness", "kind", "secret", "stored"),
+    [
+        *((form, "key", "github_pat_example", True) for form in FORMS),
+        ("copilot", "key", "ghp_classic", False),
+        ("copilot", "key", "", False),
+        ("copilot", "gateway", "github_pat_example", False),
+        ("copilot", "adopt", "github_pat_example", False),
+    ],
+)
+def test_a_token_goes_where_omni_setup_puts_it(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Any,
+    caplog: pytest.LogCaptureFixture,
+    harness: str,
+    kind: str,
+    secret: str,
+    stored: bool,
+) -> None:
+    from omnigent.onboarding import secrets
+    from omnigent.onboarding.provider_config import load_config
+
+    monkeypatch.setenv("OMNIGENT_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setenv("OMNIGENT_DISABLE_KEYRING", "1")
+    monkeypatch.setattr("omnigent.host.connect.configured_harness_map", lambda: {"copilot": True})
+    caplog.set_level(logging.DEBUG)
+
+    result = _make_host_process()._handle_store_secret(
+        HostStoreSecretFrame(
+            request_id="token", harness=harness, kind=kind, secret_value=secret or None
+        )
+    )
+
+    assert (result.status == "ok") is stored, result.error
+    assert secret == "" or secret not in (result.error or "") + caplog.text
+    block = load_config().get("copilot")
+    if stored:
+        assert result.configured_harnesses == {"copilot": True}
+        assert block == {"github_token_ref": "keychain:copilot"}
+        assert secrets.load_secret("copilot") == secret
+    else:
+        assert block is None
+        assert secrets.load_secret("copilot") is None
+
+
+def test_a_token_that_cannot_be_stored_is_not_in_the_reason(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def refuse(_name: str, value: str) -> None:
+        raise OSError(f"no room for {value}")
+
+    monkeypatch.setattr("omnigent.onboarding.secrets.store_secret", refuse)
+
+    result = _make_host_process()._handle_store_secret(
+        HostStoreSecretFrame(
+            request_id="token", harness="copilot", kind="key", secret_value="github_pat_example"
+        )
+    )
+
+    assert (result.status, result.error) == ("failed", "could not store the token (OSError)")

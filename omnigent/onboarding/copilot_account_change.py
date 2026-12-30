@@ -1,7 +1,8 @@
-"""Sign GitHub Copilot in and out for Settings (fork feature).
+"""Sign GitHub Copilot in and out, and store its token, for Settings (fork feature).
 
-Both are the ones of Copilot's own runtime, so it keeps the account where the ``copilot``
-program looks for it. Omnigent never sees that token.
+The sign-in and the sign-out are the ones of Copilot's own runtime, so it keeps the account
+where the ``copilot`` program looks for it. Omnigent never sees that token. A token that a
+person types in Settings goes where ``omni setup`` puts it.
 """
 
 from __future__ import annotations
@@ -205,3 +206,31 @@ async def copilot_logout() -> None:
                 await account.logout(request, timeout=_CALL_TIMEOUT_S)
         finally:
             await _safe_stop(client)
+
+
+def store_copilot_token(token: str) -> str | None:
+    """Store a GitHub token for Copilot as ``omni setup`` does; return why it was not stored."""
+    from omnigent.onboarding import secrets as secret_store
+    from omnigent.onboarding.copilot_auth import (
+        COPILOT_SECRET_NAME,
+        copilot_github_token_settings,
+        looks_like_github_copilot_token,
+    )
+    from omnigent.onboarding.harness_auth import _config_writer
+
+    token = token.strip()
+    if not looks_like_github_copilot_token(token):
+        # ``omni setup`` asks whether to store it anyway.
+        return (
+            "GitHub Copilot takes a fine-grained token (github_pat_) or an OAuth token (gho_), "
+            "not a classic one (ghp_)"
+        )
+    try:
+        secret_store.store_secret(COPILOT_SECRET_NAME, token)
+        _load, save = _config_writer()
+        settings = copilot_github_token_settings(f"keychain:{COPILOT_SECRET_NAME}")
+        save(settings, deep_merge_providers=True)
+    except Exception as exc:
+        # Its text could hold the token.
+        return f"could not store the token ({type(exc).__name__})"
+    return None

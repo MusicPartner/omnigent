@@ -97,7 +97,6 @@ _OWN_SIGN_IN = "Copilot signs in to GitHub, not to a model provider"
 _NO_TITLE = "open: no small model writes titles, so a chat keeps its first message as title"
 _TYPES = "a type only: HARNESS_EXECUTORS holds the harnesses and has Copilot"
 _ROUTING = "open: S20, WEB-30, no routing of turns or sub-agents to or from Copilot"
-_SIGN_IN = "open: S11, Settings stores no token for Copilot yet: `omni setup` does"
 
 # (harness form, place, reason). ``module:*`` stands for every list of a module.
 _REASONS: tuple[tuple[str, str, str], ...] = (
@@ -188,8 +187,6 @@ _REASONS: tuple[tuple[str, str, str], ...] = (
     (TERMINAL, "runner.turn_routing:*", _ROUTING),
     (TERMINAL, "web smartRoutingAvailability.ts:*", _ROUTING),
     (TERMINAL, "web CostRoutingControl.tsx:SUBAGENT_ROUTING_HARNESSES", _ROUTING),
-    (SDK, "answer credential", _SIGN_IN),
-    (TERMINAL, "answer credential", _SIGN_IN),
 )
 
 
