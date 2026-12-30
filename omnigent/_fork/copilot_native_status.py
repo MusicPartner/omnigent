@@ -49,6 +49,7 @@ class _Session:
     :param over: When its work last ended without the log saying so.
     :param owed_at: When an idle was last held back.
     :param given_up: The turns that ended without the log saying so.
+    :param leaving: Whether the runner itself has asked to continue the chat in a new session.
     """
 
     log: tuple[Path, Path] | None = None
@@ -57,6 +58,7 @@ class _Session:
     over: float = 0.0
     owed_at: float = 0.0
     given_up: set[str] = field(default_factory=set)
+    leaving: bool = False
 
     def turn(self) -> str:
         """Return the turn that is open in the log, ``""`` without one."""

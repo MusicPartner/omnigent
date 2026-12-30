@@ -97,6 +97,31 @@ async def test_the_chat_moves_once_copilot_rests_in_another_recording(
     assert follower.told == []
 
 
+async def test_what_a_person_types_while_the_chat_moves_is_not_lost(
+    follower: _Follower, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    follower.writes_in(follower.new)
+    monkeypatch.setitem(status._sessions, "conv_old", follower.session)
+    answers: list[int] = []
+    typed = iter([_RESTS.replace("┃\n", "┃ and the te\n"), _RESTS])
+
+    async def server(_request: httpx.Request) -> httpx.Response:
+        follower.screen = next(typed)  # since the runner looked
+        release = await clear.release_terminal("conv_old")
+        answers.append(release.status_code)
+        follower.screen = _RESTS
+        return _DONE if release.status_code == 200 else _BUSY
+
+    monkeypatch.setattr(
+        "omnigent.cli_auth.open_server_client",
+        lambda base_url, **_: httpx.AsyncClient(
+            base_url=base_url, transport=httpx.MockTransport(server)
+        ),
+    )
+    await asyncio.wait_for(follower.follow(), 5)
+    assert (answers, follower.told, follower.session.leaving) == ([409, 200], [], False)
+
+
 async def test_a_refusal_that_passes_is_not_told(follower: _Follower) -> None:
     follower.answers = [_BUSY, httpx.ConnectError("gone"), httpx.Response(503), _DONE]
     follower.writes_in(follower.new)

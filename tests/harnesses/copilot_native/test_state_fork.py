@@ -599,6 +599,21 @@ def test_a_turn_ends_with_its_last_answer(mirror: _Mirror, shape: str) -> None:
     ]
 
 
+@pytest.mark.parametrize(("kind", "status"), [("folder_trust", []), ("quota", ["failed"])])
+def test_an_error_of_the_trust_question_does_not_fail_a_new_chat(
+    mirror: _Mirror, kind: str, status: list[str]
+) -> None:
+    """Copilot goes on after its "Folder trusted ..., but plugin reload failed"."""
+    error = {"type": "session.error", "id": "e", "data": {"errorType": kind, "message": "no"}}
+    failed = [json.dumps(error).encode() + b"\n"]
+
+    posts = mirror.launch(failed)
+    assert [post[0] for post in posts] == status
+
+    posts = mirror.launch(failed + _turn("go", _says("done"), _TURN_END))
+    assert [post[0] for post in posts] == ["user", "running", "assistant", "idle"]
+
+
 def test_thinking_comes_before_its_answer_and_the_cost_at_the_end(
     mirror: _Mirror, monkeypatch: pytest.MonkeyPatch
 ) -> None:
