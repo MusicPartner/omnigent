@@ -43,7 +43,9 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import TypeAdapter, ValidationError
 
 from omnigent._fork.copilot_commands import clears_into_new_session, compact_terminal
+from omnigent._fork.copilot_mode_report import MODE_FRAME, post_mode
 from omnigent._fork.copilot_native_clear import name_new_chat, release_terminal
+from omnigent._fork.copilot_running_mode import restart_in_mode
 from omnigent._fork.copilot_sdk import complete_child
 from omnigent._fork.copilot_session_report import SESSION_REPORT_FRAME, post_session_report
 from omnigent._fork.project_connection_title import resolve_title_harness
@@ -9240,6 +9242,18 @@ def create_runner_app(
                                         _dispatch_tasks.append(_sa_tc_task)
                                     continue
 
+                                if _evt_type == MODE_FRAME:
+                                    # In stream order: the last mode is the current one.
+                                    _mode_task = _chain_acp_subagent_post(
+                                        _subagent_post_chains.get(MODE_FRAME),
+                                        post_mode(
+                                            server_client, conv_id, event.get("permission_mode")
+                                        ),
+                                    )
+                                    _subagent_post_chains[MODE_FRAME] = _mode_task
+                                    _dispatch_tasks.append(_mode_task)
+                                    continue
+
                                 if _evt_type == "subagent.completed":
                                     _sa_done_key = event.get("child_key", "")
                                     _sa_done_future = (
@@ -10339,6 +10353,11 @@ def create_runner_app(
                     conversation_id,
                     mode,
                     body.get("extended_tui_timeout") is True,
+                )
+            if harness in ("copilot", "acp", "copilot-native"):
+                _session_init_envelopes.pop(conversation_id, None)  # it holds the old mode
+                return await restart_in_mode(
+                    conversation_id, harness, body.get("labels"), _handle_claude_sdk_clear
                 )
             return Response(status_code=204)
 

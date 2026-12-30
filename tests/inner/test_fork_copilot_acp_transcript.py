@@ -36,9 +36,10 @@ def _announce(executor: AcpExecutor, kind: str, raw: object) -> ToolCallRequest:
     ],
 )
 def test_a_card_gets_the_name_of_what_the_call_does(kind: str, raw: Any, shown: str) -> None:
-    event = _announce(_executor("some-agent"), kind, raw)
+    event = _announce(_executor(), kind, raw)
     assert event.name == shown
     assert event.args == (raw if isinstance(raw, dict) else {})
+    assert _announce(_executor("some-agent"), kind, raw).name == "Look around"
 
 
 def test_policies_are_asked_about_the_call_as_the_agent_sent_it() -> None:

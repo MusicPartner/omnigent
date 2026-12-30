@@ -324,17 +324,19 @@ def _run_with_remote_server(
             if prepared.cold_resumed:
                 echo_native_cold_resume_hint(agent_label="copilot")
             await _attach_terminal_resource(prepared)
-            # /clear and /new go on in a new chat with a terminal of its own.
-            while new_chat := await continued_chat(prepared.session_id):
+            # /clear and /new go on in a new chat, a mode changed on the page in the same one.
+            while next_chat := await continued_chat(prepared.session_id):
                 click.echo(
-                    f"This conversation goes on in a new chat, {new_chat}: "
-                    f"{conversation_url(base_url, new_chat)}",
+                    "GitHub Copilot starts again in the mode chosen on the page."
+                    if next_chat == prepared.session_id
+                    else f"This conversation goes on in a new chat, {next_chat}: "
+                    f"{conversation_url(base_url, next_chat)}",
                     err=True,
                 )
                 prepared = await _prepare_copilot_terminal_via_daemon(
                     base_url=base_url,
                     headers=headers,
-                    session_id=new_chat,
+                    session_id=next_chat,
                     session_bundle=None,
                     copilot_args=(),
                     host_id=host_id,

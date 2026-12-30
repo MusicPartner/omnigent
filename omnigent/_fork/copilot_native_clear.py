@@ -28,24 +28,9 @@ _RETRY_S = 5.0
 # A refusal can be a turn that just began; so many in a row are the server's answer.
 _REFUSALS = 3
 
-# Recordings that a session continues whose chat has nothing of them yet.
-_unposted: set[Path] = set()
 
-
-def take_unposted(events_file: Path) -> bool:
-    """Whether the mirror that starts now must post all of *events_file*, asked once."""
-    if events_file not in _unposted:
-        return False
-    _unposted.remove(events_file)
-    return True
-
-
-async def release_terminal(session_id: str) -> Response:
-    """End the terminal of a session that continues in a new one, unless a turn runs.
-
-    The answer names the recording that the new session resumes, when Copilot left the
-    session's own and has written a message since.
-    """
+async def end_idle_terminal(session_id: str) -> Response | None:
+    """End the session's terminal; return a refusal while a turn runs."""
     from omnigent._fork.copilot_native_hook_watch import _terminals
     from omnigent._fork.copilot_native_status import _sessions
     from omnigent.harnesses.copilot_native import bridge
@@ -55,25 +40,46 @@ async def release_terminal(session_id: str) -> Response:
         return JSONResponse(
             status_code=409,
             content={
-                "error": "copilot_native_clear_busy",
-                "detail": "A turn is running; stop it before /clear.",
+                "error": "copilot_native_busy",
+                "detail": "A turn is running; stop it first.",
             },
         )
-    recording = session.elsewhere() if session is not None else None
     bridge_dir = bridge.bridge_dir_for_session_id(session_id)
     terminal = _terminals.get(bridge_dir)
     if terminal is not None and terminal.running():
         await asyncio.to_thread(_continues_in, bridge_dir, "")
         await terminal.end()
-    events_file = recording / "events.jsonl" if recording is not None else None
-    if events_file is None or not await asyncio.to_thread(events_file.exists):
+    return None
+
+
+async def release_terminal(session_id: str) -> Response:
+    """End the terminal of a session that continues in a new one, unless a turn runs.
+
+    When Copilot left the session's own recording, the answer names the one that the new session
+    resumes, empty before its first message. Only that session may then open it.
+    """
+    from omnigent._fork.copilot_import import release_recording
+    from omnigent._fork.copilot_native_status import _sessions
+
+    session = _sessions.get(session_id)
+    recording = session.elsewhere() if session is not None else None
+    if refusal := await end_idle_terminal(session_id):
+        return refusal
+    if recording is None:
         return Response(status_code=200)
-    _unposted.add(events_file)
-    return JSONResponse({"external_session_id": events_file.parent.name})
+    name = ""
+    if await asyncio.to_thread((recording / "events.jsonl").exists):
+        name = recording.name
+        if not await asyncio.to_thread(release_recording, name, session_id):
+            return Response(status_code=200)
+    return JSONResponse({"external_session_id": name})
 
 
 async def name_new_chat(source_id: str, session_id: str) -> Response:
-    """Let the command line that showed the ended terminal of *source_id* open *session_id*."""
+    """Let the command line that showed the ended terminal of *source_id* open *session_id*.
+
+    That is the same chat after a change that takes a new start.
+    """
     from omnigent.harnesses.copilot_native import bridge
 
     bridge_dir = bridge.bridge_dir_for_session_id(source_id)
@@ -91,7 +97,10 @@ def _continues_in(bridge_dir: Path, session_id: str) -> None:
 
 
 def _can_leave(session: _Session) -> bool:
-    """Whether the terminal rests and holds no text that a person has begun to type."""
+    """Whether the terminal rests and shows an input line without text.
+
+    A page such as /help covers the line, and what a person typed there.
+    """
     from omnigent._fork.copilot_native_pane import _composer
     from omnigent._fork.copilot_native_status import _rests
     from omnigent.harnesses.copilot_native import bridge
@@ -99,7 +108,7 @@ def _can_leave(session: _Session) -> bool:
     if session.log is None or _rests(session) is None:
         return False
     composer = _composer(bridge.capture_copilot_pane(session.log[1]) or "")
-    return composer is None or not composer.text
+    return composer is not None and composer.text == ""
 
 
 async def continue_elsewhere(
@@ -114,6 +123,7 @@ async def continue_elsewhere(
     :param connection: What the mirror was started with.
     :param tell: Shows a person why the chat stays behind.
     """
+    from omnigent._fork.copilot_import import belongs_to_a_chat
     from omnigent._fork.copilot_native_hook_watch import CONTINUED_FILE
     from omnigent.cli_auth import open_server_client
 
@@ -129,9 +139,16 @@ async def continue_elsewhere(
             if seen != before:
                 refusals, refused = 0, None
             # The second look: Copilot may only be on its way from one recording to the other.
-            if seen in (None, refused) or seen != before or session.works():
+            if seen is None or seen == refused or seen != before or session.works():
                 continue
             if not session.has_terminal() or not await asyncio.to_thread(_can_leave, session):
+                continue
+            if await asyncio.to_thread(belongs_to_a_chat, seen.name):
+                refused = seen
+                await tell(
+                    "GitHub Copilot opened a conversation in its terminal that belongs to another "
+                    "chat, so this chat does not show it. Continue in that chat."
+                )
                 continue
             wait_s = _RETRY_S
             async with open_server_client(

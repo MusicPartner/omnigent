@@ -13,6 +13,7 @@ look at the recording serves Copilot ACP.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import time
@@ -261,15 +262,27 @@ def _folders(watch: _Watch, recording: Path) -> set[Path]:
     for lock in recording.glob("inuse.*.lock"):
         watch.locks.setdefault(lock.name, lock)
     newest = _newest_recordings(recording.parent) if watch.locks else []
+    held = set(watch.locks.values())
     for name, lock in watch.locks.items():
-        # /new keeps the recording before it open, so its lock stays there too.
-        written = (folder / name for folder in newest)
-        watch.locks[name] = next((path for path in written if path.exists()), lock)
+        # /new keeps the recording before it open, so its lock stays there too, and may write
+        # there once more. So the last lock or message counts, not the last change of a folder.
+        written = [path for folder in newest if (path := folder / name).exists()]
+        watch.locks[name] = max(written, key=_last_written, default=lock)
+        # /resume back to one of them writes nothing before the next message.
+        held.update(written)
     found = (
-        _read_when_changed(watch, lock.parent / "workspace.yaml", _working_folder)
-        for lock in watch.locks.values()
+        _read_when_changed(watch, lock.parent / "workspace.yaml", _working_folder) for lock in held
     )
     return {folder for folder in found if folder is not None}
+
+
+def _last_written(lock: Path) -> float:
+    """When the recording of *lock* got the lock or a message."""
+    written = 0.0
+    for path in (lock, lock.parent / "events.jsonl"):
+        with contextlib.suppress(OSError):  # a new chat has no message yet
+            written = max(written, path.stat().st_mtime)
+    return written
 
 
 def _newest_recordings(root: Path) -> list[Path]:

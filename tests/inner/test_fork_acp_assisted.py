@@ -12,6 +12,7 @@ import pytest
 
 from omnigent._fork import patches
 from omnigent._fork.copilot_acp_effort import _Effort
+from omnigent._fork.copilot_mode_report import ModeReport
 from omnigent.inner import acp_assisted as assisted
 from omnigent.inner import acp_copilot_policy_hook as hook
 from omnigent.inner import copilot_cli_agent
@@ -888,21 +889,24 @@ async def test_a_move_reported_after_the_turn_stops_the_next_one_before_its_prom
 
 
 @pytest.mark.parametrize(
-    "execution,reported",
+    "execution,reported,shown",
     [
-        ("plan", "agent"),  # how an approved plan goes on
-        ("agent", "plan"),
-        ("autopilot", "autopilot"),
-        ("", "autopilot"),  # not enrolled
+        ("plan", "agent", "manual"),  # how an approved plan goes on
+        ("agent", "plan", "plan"),
+        ("autopilot", "autopilot", "manual+autopilot"),
+        ("", "autopilot", None),  # not enrolled
     ],
 )
 async def test_a_turn_may_report_a_mode_the_session_allows(
-    copilot, monkeypatch: pytest.MonkeyPatch, execution: str, reported: str
+    copilot, monkeypatch: pytest.MonkeyPatch, execution: str, reported: str, shown: str | None
 ) -> None:
     monkeypatch.setenv("HARNESS_COPILOT_EXECUTION_MODE", execution)
     ex, _ = copilot()
     events = await turn(ex, f"switch to {reported}")
     assert type(events[-1]).__name__ == "TurnComplete"
+    # The last report is the mode that the page shows.
+    reports = [event.mode for event in events if isinstance(event, ModeReport)]
+    assert (reports[-1] if reports else None) == shown
 
 
 async def test_a_plan_exit_that_offers_only_autopilot_may_move_there(

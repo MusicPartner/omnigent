@@ -100,7 +100,13 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function Picker({ sessionId }: { sessionId: string | undefined }) {
+function Picker({
+  sessionId,
+  terminalEffort,
+}: {
+  sessionId: string | undefined;
+  terminalEffort?: string;
+}) {
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const inputs = useSessionPickerInputs(sessionId, SESSION);
@@ -112,6 +118,7 @@ function Picker({ sessionId }: { sessionId: string | undefined }) {
     wrapperLabel: "copilot-native-ui",
     isNativeWrapper: true,
     runnerOnline: true,
+    terminalEffort,
     gates: {
       permissionLevel: null,
       readOnlyReason: null,
@@ -122,7 +129,11 @@ function Picker({ sessionId }: { sessionId: string | undefined }) {
   return <SessionHarnessPicker {...props} busy={busy} busyRef={busyRef} setBusy={setBusy} />;
 }
 
-function renderPicker(state: Partial<ConversationState>, sessionId: string | undefined) {
+function renderPicker(
+  state: Partial<ConversationState>,
+  sessionId: string | undefined,
+  terminalEffort?: string,
+) {
   const client = new QueryClient();
   client.setQueryData(["session", SESSION.id], SESSION);
   client.setQueryData(["harness-labels"], { effortFamilies: catalog.effortFamilies });
@@ -131,7 +142,7 @@ function renderPicker(state: Partial<ConversationState>, sessionId: string | und
   entry.setState({ sessionHarness: "copilot-native", nativeVendorOwnsModel: true, ...state });
   render(
     <TooltipProvider>
-      <Picker sessionId={sessionId} />
+      <Picker sessionId={sessionId} terminalEffort={terminalEffort} />
     </TooltipProvider>,
   );
   return entry;
@@ -173,6 +184,12 @@ it.each([
   openModels({ llmModel: "model-large" });
 
   expect(screen.getByTestId("composer-agent-menu").className.includes("70vh")).toBe(phone);
+});
+
+it("shows the effort that the terminal reported, not the one picked for the next start", () => {
+  renderPicker({ llmModel: "model-large", sessionReasoningEffort: "low" }, SESSION.id, "high");
+
+  expect(chip()).toHaveTextContent("LargeHigh");
 });
 
 it("offers no effort where the server declares none for native Copilot", () => {

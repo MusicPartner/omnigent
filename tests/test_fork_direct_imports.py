@@ -39,11 +39,15 @@ _SEAMS: dict[str, Counter[str]] = {
     "workspace_fs.py": Counter({"omnigent._fork.confined_fs": 1}),
     # The fork's release flag definitions join upstream's registry.
     "server/feature_flags.py": Counter({"omnigent._fork.feature_definitions": 1}),
-    # Copilot SDK sub-agent completion carries the child's usage (W-478).
+    # Copilot SDK sub-agent completion carries the child's usage (W-478). The handlers of one
+    # event route start a chat's commands and mode change on GitHub Copilot, and its event loop
+    # posts the mode that Copilot reports.
     "runner/app.py": Counter(
         {
             "omnigent._fork.copilot_commands": 1,
+            "omnigent._fork.copilot_mode_report": 1,
             "omnigent._fork.copilot_native_clear": 1,
+            "omnigent._fork.copilot_running_mode": 1,
             "omnigent._fork.copilot_sdk": 1,
             # An agent's to-do list and title: only the stream loop sees the harness's frame.
             "omnigent._fork.copilot_session_report": 1,
@@ -71,8 +75,16 @@ _SEAMS: dict[str, Counter[str]] = {
     ),
     # One plan per native launch supplies the project connection's model, key and env.
     "runner/native/orchestration.py": Counter({"omnigent._fork.project_connection_native": 1}),
+    # A /compact that nothing can answer yet, and the SDK's to-do and title events.
+    "inner/copilot_executor.py": Counter(
+        {"omnigent._fork.copilot_commands": 1, "omnigent._fork.copilot_session_report": 1}
+    ),
+    # `omnigent copilot` goes on in the chat that follows the one it showed.
+    "harnesses/copilot_native/main.py": Counter({"omnigent._fork.copilot_native_hook_watch": 1}),
     # The Copilot CLI mode check shares the SDK's vocabulary and execution-mode setting.
-    "inner/copilot_cli_modes.py": Counter({"omnigent._fork.copilot_modes": 1}),
+    "inner/copilot_cli_modes.py": Counter(
+        {"omnigent._fork.copilot_mode_report": 1, "omnigent._fork.copilot_modes": 1}
+    ),
     "server/routes/_sessions/helpers.py": Counter({"omnigent._fork.declined_elicitations": 1}),
     "server/routes/_sessions/orchestration.py": Counter(
         {"omnigent._fork.declined_elicitations": 1, "omnigent._fork.unattended": 1}
@@ -87,6 +99,8 @@ _SEAMS: dict[str, Counter[str]] = {
             "omnigent._fork.project_connection_create": 1,
             "omnigent._fork.project_connection_fork": 1,
             "omnigent._fork.project_connection_move": 1,
+            # The checks and the change of a request that these routes parse and answer.
+            "omnigent._fork.copilot_running_mode": 1,
             "omnigent._fork.unattended": 1,
         }
     ),
@@ -96,6 +110,7 @@ _SEAMS: dict[str, Counter[str]] = {
     "server/routes/sessions/routes_events.py": Counter(
         {
             "omnigent._fork.copilot_commands": 1,
+            "omnigent._fork.copilot_running_mode": 1,
             "omnigent._fork.session_delete_runner_stop": 1,
             "omnigent._fork.unattended": 1,
         }
@@ -120,12 +135,7 @@ _SEAMS: dict[str, Counter[str]] = {
     ),
     # Tool calls in the replayed history: one call in the middle of ``run_turn``.
     "inner/acp_executor.py": Counter({"omnigent._fork.tool_history": 1}),
-    # The SDK's to-do and title events, and `/compact`: branches in the middle of ``run_turn``.
-    "inner/copilot_executor.py": Counter(
-        {"omnigent._fork.copilot_commands": 1, "omnigent._fork.copilot_session_report": 1}
-    ),
     # One seam for everything the fork adds to the app: state, routes and host events.
-    "harnesses/copilot_native/main.py": Counter({"omnigent._fork.copilot_native_hook_watch": 1}),
     "server/app.py": Counter({"omnigent._fork.server_app": 1}),
     "server/fork_acp_policy_host_gate.py": Counter({"omnigent._fork.central_settings": 1}),
 }

@@ -8548,6 +8548,17 @@ def _expect_the_efforts_of_copilots_first_sdk(
     )
 
 
+def _give_copilot_no_restart_notice(
+    _module: types.ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The fork tells a Copilot session about a restart of its host, as it does for the others."""
+    from omnigent.runtime import host_restart
+
+    assert "copilot" in host_restart._NOTICE_HARNESSES
+    kept = frozenset(host_restart._NOTICE_HARNESSES) - {"copilot"}
+    monkeypatch.setattr(host_restart, "_NOTICE_HARNESSES", kept)
+
+
 def _leave_out_what_fills_copilots_context_ring(
     module: types.ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -8631,6 +8642,10 @@ _TOLD_ABOUT_THE_FORK: dict[
     "test_every_supported_executor_has_exactly_one_launch_hook": (
         _count_the_launch_hooks_of_claude_and_codex,
         "assert calls == Counter(dict.fromkeys(listed, 1))",
+    ),
+    "tests/runtime/test_prompt.py::test_restart_notice_excludes_copilot": (
+        _give_copilot_no_restart_notice,
+        'assert notices.instructions("example-session") == ()',
     ),
     "tests/inner/test_copilot_executor.py::test_resolve_reasoning_effort": (
         _expect_the_efforts_of_copilots_first_sdk,

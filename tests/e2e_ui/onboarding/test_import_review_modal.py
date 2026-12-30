@@ -88,7 +88,7 @@ async def _register_routes(page: Page) -> None:
     await page.route("**/v1/info", lambda route: route.fulfill(json=_SERVER_INFO))
     await page.route("**/v1/hosts", handle_hosts)
     await page.route("**/v1/skills?*", handle_skills)
-    await page.route(f"**/v1/hosts/{_HOST_ID}/mcp-servers", handle_mcp_servers)
+    await page.route(f"**/v1/hosts/{_HOST_ID}/mcp-servers*", handle_mcp_servers)
     await stub_empty_host_picker_data(page, _HOST_ID)
 
 

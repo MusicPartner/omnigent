@@ -135,6 +135,7 @@ _TOPIC_OWNERS = {
     "copilot_credits": "copilot",
     "copilot_native_attachments": "copilot",
     "copilot_started_modes": "copilot",
+    "copilot_running_mode": "copilot",
 }
 TOPICS = {f"omnigent._fork.{name}": owner for name, owner in _TOPIC_OWNERS.items()}
 
@@ -249,6 +250,7 @@ FEATURES: tuple[ForkFeature, ...] = (
             "web/src/pages/settings/ForkHarnessAccountDetails.test.tsx",
             "web/src/pages/settings/ForkHarnessFixDialog.tsx",
             "web/src/pages/settings/SettingsHarnessesCopilotPages.test.tsx",
+            "web/src/store/forkCopilotRunningMode.test.ts",
             "web/src/shell/CopilotPermissionPickers.tsx",
             "web/src/shell/SubagentsPanel.fork.test.tsx",
             "web/src/shell/useCopilotPermission*",

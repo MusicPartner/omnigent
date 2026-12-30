@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import os
 from pathlib import Path
@@ -11,6 +12,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
+from omnigent._fork import copilot_import
 from omnigent._fork import copilot_native_clear as clear
 from omnigent._fork import copilot_native_hook_watch as hook_watch
 from omnigent._fork import copilot_native_status as status
@@ -20,6 +22,7 @@ from tests._helpers.polling import poll_until_async
 _RESTS = f"╻{'▄' * 40}\n┃\n╹{'▀' * 40}\n Interactive · / commands   gpt-4.1\n"
 _BUSY = httpx.Response(400, json={"error": {"message": "Stop the current turn"}})
 _SUB_AGENT = httpx.Response(400, json={"error": {"message": "/clear is only for a chat"}})
+_RECORDING = "5b0f7c1e-3a52-4c55-9a0e-0d6a2f1b7c11"
 _DONE = httpx.Response(202, json={"session_id": "conv_new"})
 
 
@@ -27,6 +30,8 @@ class _Follower:
     """The follower of one session, and what it sends and says."""
 
     def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("OMNIGENT_DATA_DIR", str(tmp_path / "data"))
+        monkeypatch.setattr(bridge, "_BRIDGE_ROOT", tmp_path / "bridges")
         self.answers: list[httpx.Response | Exception] = [_DONE]
         self.sent: list[tuple[str, dict[str, object]]] = []
         self.told: list[str] = []
@@ -116,8 +121,38 @@ async def test_a_person_reads_why_a_chat_stays_behind_and_the_next_clear_is_trie
     assert (len(follower.sent), len(follower.told)) == (clear._REFUSALS + 1, 1)
 
 
-async def test_the_chat_waits_for_text_that_a_person_types(follower: _Follower) -> None:
-    follower.screen = _RESTS.replace("┃\n", "┃ and then\n")
+@pytest.mark.parametrize("claimed", [True, False], ids=["continued", "made-for-a-chat"])
+async def test_a_conversation_of_another_chat_is_not_taken_from_it(
+    follower: _Follower, tmp_path: Path, claimed: bool
+) -> None:
+    own_of_another = bridge.copilot_session_id_for_conversation("conv_other")
+    taken = tmp_path / (_RECORDING if claimed else own_of_another)
+    assert copilot_import.release_recording(taken.name, "conv_before") is claimed
+    assert copilot_import.claim_recording("conv_other", taken.name, "conv_before") is claimed
+    follower.writes_in(taken)
+    task = follower.follow()
+    await poll_until_async(lambda: bool(follower.told), interval_s=0.005)
+    await asyncio.sleep(0.1)  # custom-lint: disable=sleep-then-assert -- absence is checked
+    assert (follower.sent, len(follower.told)) == ([], 1)
+    assert "belongs to another chat" in follower.told[0]
+
+    follower.writes_in(follower.new)
+    await asyncio.wait_for(task, 5)
+    assert len(follower.sent) == 1
+
+
+@pytest.mark.parametrize(
+    "screen",
+    [
+        _RESTS.replace("┃\n", "┃ and then\n"),
+        "Keyboard shortcuts\n\n esc close",  # a page such as /help covers the input line
+        _RESTS.replace("╻▄", "??"),  # an input line in an unknown form
+    ],
+)
+async def test_the_chat_waits_for_text_that_a_person_types(
+    follower: _Follower, screen: str
+) -> None:
+    follower.screen = screen
     follower.writes_in(follower.new)
     task = follower.follow()
     await asyncio.sleep(0.1)  # custom-lint: disable=sleep-then-assert -- absence is checked
@@ -163,32 +198,65 @@ def test_a_reopened_chat_does_not_follow_the_chat_that_left_it(follower: _Follow
     assert _look(follower, follower.new, follower.own) is None
 
 
-async def test_the_new_session_shows_what_copilot_wrote_before_it(
+def test_new_is_seen_before_its_first_message(follower: _Follower) -> None:
+    """Copilot writes in the folder it leaves after it made the new one, which has no log yet."""
+    follower.watch.locks.clear()
+    follower.new.mkdir()
+    for folder, at in ((follower.own, 1_600_000_000), (follower.new, 1_600_000_009)):
+        (folder / "inuse.42.lock").touch()
+        os.utime(folder / "inuse.42.lock", (at, at))
+    log = follower.own / "events.jsonl"
+    log.touch()
+    os.utime(log, (1_600_000_005, 1_600_000_005))
+    assert _look(follower, follower.own, follower.new) == follower.new
+    # /resume back to it, and a message: the lock is as old as before, and the log goes on.
+    os.utime(log, (1_600_000_020, 1_600_000_020))
+    assert _look(follower, follower.new, follower.own) is None
+
+
+async def test_the_new_session_shows_what_copilot_wrote_before_it_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A recording that was there at a launch is otherwise taken as posted."""
+    monkeypatch.setenv("OMNIGENT_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setattr(bridge, "_BRIDGE_ROOT", tmp_path / "bridges")
+    bridge_dir = bridge.bridge_dir_for_session_id("conv_new")
+    assert copilot_import.release_recording(_RECORDING, "conv_old")
+    assert copilot_import.claim_recording("conv_new", _RECORDING, "conv_old")
     events_file = tmp_path / "events.jsonl"
     record = {"id": "r1", "type": "user.message", "data": {"content": "go on"}}
     events_file.write_text(json.dumps(record) + "\n", encoding="utf-8")
-    monkeypatch.setattr(clear, "_unposted", {events_file})
     posted: list[str] = []
 
     async def post(_client: object, *, item: SimpleNamespace, **_: object) -> None:
         posted.append(item.item_data["content"][0]["text"])
 
     monkeypatch.setattr(forwarder, "_post_conversation_item", post)
-    mirror = asyncio.create_task(
-        forwarder.forward_copilot_events_to_session(
-            base_url="http://server",
-            headers={},
-            session_id="conv_new",
-            bridge_dir=tmp_path / "bridge",
-            agent_name="copilot",
-            events_file=events_file,
-            poll_interval_s=0.005,
+
+    def shows(texts: list[str]) -> bool:
+        seen = forwarder._read_state(bridge_dir).seen_uuids or []
+        return posted == texts and len(seen) == len(texts) + 1
+
+    # The runner can end before the first launch shows anything, and starts the terminal again.
+    forwarder.clear_copilot_bridge_state(bridge_dir)
+    for texts in (["go on"], ["go on", "and on"]):
+        mirror = asyncio.create_task(
+            forwarder.forward_copilot_events_to_session(
+                base_url="http://server",
+                headers={},
+                session_id="conv_new",
+                bridge_dir=bridge_dir,
+                agent_name="copilot",
+                events_file=events_file,
+                poll_interval_s=0.005,
+            )
         )
-    )
-    try:
-        await poll_until_async(lambda: posted == ["go on"], timeout_s=5, interval_s=0.005)
-    finally:
-        mirror.cancel()
+        try:
+            await poll_until_async(functools.partial(shows, texts), timeout_s=5, interval_s=0.005)
+        finally:
+            mirror.cancel()
+        assert copilot_import.claim_recording("conv_new", _RECORDING, "conv_old")
+        forwarder.clear_copilot_bridge_state(bridge_dir)
+        record = {"id": "r2", "type": "user.message", "data": {"content": "and on"}}
+        with events_file.open("a", encoding="utf-8") as recording:
+            recording.write(json.dumps(record) + "\n")
