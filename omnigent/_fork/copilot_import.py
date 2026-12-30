@@ -236,12 +236,11 @@ def _load(original: Callable[..., Any], module: Any) -> Callable[..., Any]:
 
 
 def _command_choice(original: Any, module: Any) -> Any:
-    """Offer what can be imported, instead of a second list of it."""
-    from omnigent.session_import.models import ImportSource
-
+    """Offer Copilot too; reading ``ImportSource`` here would load the terminal code at start."""
     harness = next(param for param in original.params if param.name == "harness")
+    everything, *sources = harness.type.choices
     harness.type = module.click.Choice(
-        ["all", *sorted(get_args(ImportSource))], case_sensitive=False
+        [everything, *sorted([*sources, SOURCE])], case_sensitive=False
     )
     return original
 

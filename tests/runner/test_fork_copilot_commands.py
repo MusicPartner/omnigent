@@ -33,6 +33,14 @@ from tests.runner.native_helpers import _harness_spec
 pytestmark = pytest.mark.asyncio
 
 
+@pytest.fixture(autouse=True)
+def _copilot_over_acp(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("OMNIGENT_CONFIG_HOME", str(tmp_path))
+    (tmp_path / "config.yaml").write_text(
+        "acp:\n  agents:\n    - {name: copilot-cli, command: copilot --acp}\n"
+    )
+
+
 async def _create(client: Any) -> str:
     session_id = uuid.uuid4().hex
     created = await client.post(
@@ -111,12 +119,8 @@ async def test_compact_is_typed_into_the_terminal(
     ],
 )
 async def test_clear_releases_a_client_that_reads_the_chat_again(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, harness: str, marked: bool, status: int
+    harness: str, marked: bool, status: int
 ) -> None:
-    monkeypatch.setenv("OMNIGENT_CONFIG_HOME", str(tmp_path))
-    (tmp_path / "config.yaml").write_text(
-        "acp:\n  agents:\n    - {name: copilot-cli, command: copilot --acp}\n"
-    )
     app, processes = await _build_app_for_spec(_harness_spec(harness))
     body = {"type": "clear", **({"continue_in_new_session": True} if marked else {})}
     async with _runner_client(app) as client:
