@@ -585,6 +585,38 @@ async def test_an_old_copilot_that_an_agent_file_names_is_refused_by_its_start(
     started.assert_not_awaited()
 
 
+@pytest.mark.parametrize(
+    "argument", ["--prefer-version 1.0.81", "--prefer-version=1.0.81", "--no-auto-update"]
+)
+async def test_an_argument_that_can_start_another_copilot_is_refused_in_both_forms(
+    host: Host, argument: str
+) -> None:
+    program = host.install("copilot", _answer("copilot", "1.0.129"))
+    executor = AcpExecutor(AcpAgentConfig(command=f'"{program.as_posix()}" --acp {argument}'))
+    started = AsyncMock()
+
+    with pytest.raises(OmnigentError) as terminal:
+        copilot_native_policy._require_http_hooks(
+            TerminalEnvSpec(command=str(program), args=argument.split())
+        )
+    with pytest.raises(HookUnavailableError) as acp:
+        await copilot_cli_modes.wrap_start(started)(executor)
+
+    started.assert_not_awaited()
+    assert f"argument {argument.replace('=', ' ').split()[0]} can start another" in str(acp.value)
+    assert str(acp.value) in str(terminal.value)
+
+
+async def test_a_copilot_that_is_not_there_is_not_called_old(host: Host) -> None:
+    missing = (host.folder / "gone" / "copilot").as_posix()
+    executor = AcpExecutor(AcpAgentConfig(command=f'"{missing}" --acp'))
+
+    with pytest.raises(HookUnavailableError, match="GitHub Copilot was not found") as refused:
+        await copilot_cli_modes.wrap_start(AsyncMock())(executor)
+
+    assert "gone" in str(refused.value) and "newer" not in str(refused.value)
+
+
 def test_a_program_that_fails_has_no_version_whatever_it_prints(host: Host) -> None:
     program = host.install("copilot", _answer("copilot", "1.0.129"))
     host.exit_code = 1

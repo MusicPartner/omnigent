@@ -460,7 +460,7 @@ async def copilot(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     prompts = tmp_path / "prompts.jsonl"
     monkeypatch.setattr(cli_modes, "is_copilot_command", lambda _command: True)
     monkeypatch.setattr(hook, "is_copilot_command", lambda _command: True)
-    monkeypatch.setattr(cli_modes, "check_program", lambda _program: None)
+    monkeypatch.setattr(cli_modes, "check_program", lambda *_argv: None)
     monkeypatch.setattr(hook, "opted_in", lambda _environ=None: False)
     monkeypatch.setenv("COPILOT_HOME", str(tmp_path / "copilot-home"))
     created: list[AcpExecutor] = []
@@ -789,7 +789,7 @@ async def test_manual_session_in_a_non_agent_mode_gets_the_gate(
     monkeypatch.setenv("HARNESS_COPILOT_EXECUTION_MODE", execution)
     monkeypatch.setenv("COPILOT_HOME", str(tmp_path))
     monkeypatch.setattr(hook, "opted_in", lambda _: False)
-    monkeypatch.setattr(cli_modes, "check_program", lambda _program: None)
+    monkeypatch.setattr(cli_modes, "check_program", lambda *_argv: None)
     ex = executor("manual")
     ex._policy_evaluator = AsyncMock()
     started = AsyncMock()

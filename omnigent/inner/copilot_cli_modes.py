@@ -12,6 +12,7 @@ import asyncio
 import functools
 import logging
 import re
+import shutil
 from collections.abc import AsyncGenerator, Callable
 from typing import Any
 
@@ -59,10 +60,18 @@ def gated(executor: Any) -> bool:
     return mode is not None and (mode != "manual" or execution_mode() in ("plan", "autopilot"))
 
 
-def check_program(program: str) -> None:
+def check_program(program: str, *args: str) -> None:
     """Refuse a Copilot below the minimum: the host does not see one that an agent file names."""
+    from omnigent.onboarding.fork_copilot_install import other_version_refusal
     from omnigent.onboarding.fork_harness_state import COPILOT_CLI_KEY, program_state
 
+    if reason := other_version_refusal(args):
+        raise HookUnavailableError(reason)
+    if shutil.which(program) is None:
+        raise HookUnavailableError(
+            f"GitHub Copilot was not found: the agent's command names {program}. Correct the "
+            "command or install GitHub Copilot on that machine."
+        )
     state, reason = program_state(COPILOT_CLI_KEY, program)
     if state is not True:
         raise HookUnavailableError(reason or "")
@@ -95,7 +104,7 @@ def wrap_start(original: Callable) -> Callable:
         if not is_copilot_command(self._config.command):
             return await original(self)
         if not getattr(self, "only_lists_models", False):
-            await asyncio.to_thread(check_program, self._argv[0])
+            await asyncio.to_thread(check_program, *self._argv)
         # For every Copilot CLI: the policy plugin's prompt hook posts to the gate.
         return await acp_assisted.start_behind_gate(self, original)
 

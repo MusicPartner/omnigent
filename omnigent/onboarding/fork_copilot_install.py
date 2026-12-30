@@ -20,6 +20,7 @@ import shutil
 import subprocess
 import sys
 import threading
+from collections.abc import Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -117,6 +118,19 @@ def copilot_sdk_install_spec() -> HarnessInstallSpec:
         COPILOT_SDK_DISTRIBUTION,
         package=None,
     )
+
+
+def other_version_refusal(args: Iterable[str]) -> str | None:
+    """Return why Copilot is not started with *args*, when one of them can choose its version."""
+    for given in args:
+        argument = given.partition("=")[0]
+        if argument in ("--prefer-version", "--no-auto-update"):
+            return (
+                f"GitHub Copilot's argument {argument} can start another version than the one "
+                "that Omnigent checks for support of its policies. Remove it, then start the "
+                "session again."
+            )
+    return None
 
 
 def copilot_cli_install_spec() -> HarnessInstallSpec:

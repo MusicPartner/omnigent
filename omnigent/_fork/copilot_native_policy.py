@@ -28,7 +28,6 @@ _FOLDER_OPTION = re.compile(rf"{_JOINED}C=?(.*)", re.DOTALL)
 _WORKTREE_OPTION = re.compile(rf"--worktree(=.*)?|{_JOINED}w.*", re.DOTALL)
 _PROBE_TIMEOUT_S = 10.0
 _VERSION_TIMEOUT_S = 30.0
-_OTHER_VERSION = ("--prefer-version", "--no-auto-update")
 _CHECKED_QUERY = "copilot_checked_call"
 
 # The request whose tool call the hook of native Copilot may have checked already.
@@ -224,16 +223,14 @@ def _with_working_hooks(
 def _require_http_hooks(spec: TerminalEnvSpec) -> None:
     """Raise when this Copilot is older than the minimum, or its version cannot be read."""
     from omnigent.harness_versions import STATUS_OK, classify_harness_version
-    from omnigent.onboarding.fork_copilot_install import copilot_cli_install_spec
+    from omnigent.onboarding.fork_copilot_install import (
+        copilot_cli_install_spec,
+        other_version_refusal,
+    )
     from omnigent.onboarding.fork_harness_state import COPILOT_CLI_KEY, outdated_sentence
 
-    for argument in _OTHER_VERSION:
-        if any(given.partition("=")[0] == argument for given in spec.args):
-            raise _refusal(
-                f"GitHub Copilot's argument {argument} can start another version than the one "
-                "that Omnigent checks for support of its policies. Remove it from the session's "
-                "arguments, then start the session again."
-            )
+    if reason := other_version_refusal(spec.args):
+        raise _refusal(reason)
     assert spec.command
     try:
         version = _reported_version(spec)
