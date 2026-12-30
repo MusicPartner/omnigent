@@ -19,6 +19,7 @@ from omnigent.inner.native_attachments import framework_text_notice_block
 from omnigent.repl import _resume_picker
 from omnigent.runtime import host_restart
 from omnigent.server import message_sender
+from omnigent.server.routes.sessions import routes_core
 from omnigent.util import reasoning_effort
 from tests.inner.test_copilot_executor import _ev, _FakeSession, _install_fake_copilot, _user
 
@@ -35,6 +36,15 @@ from tests.inner.test_copilot_executor import _ev, _FakeSession, _install_fake_c
 )
 def test_a_list_names_copilot_beside_the_claude_sdk(names: Any) -> None:
     assert {"claude-sdk", "copilot"} <= set(names)
+
+
+def test_the_rewind_list_holds_what_it_accepts_and_keeps_it_when_it_grows() -> None:
+    names = routes_core._REWIND_HARNESSES
+    assert sorted(names) == ["acp", "claude-native", "claude-sdk", "copilot"]
+    for grown in (names, names | {"example"}):
+        assert "acp:copilot-cli--own" in grown
+        assert "codex" not in grown and None not in grown
+    assert "example" in names | {"example"}
 
 
 def test_the_sdk_form_takes_file_mentions_and_every_effort() -> None:

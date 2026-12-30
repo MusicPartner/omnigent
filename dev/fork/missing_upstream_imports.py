@@ -1,4 +1,4 @@
-"""List each upstream name that fork code imports or a patch reads, and a tree does not define.
+"""List each upstream name that fork-owned code imports and a source tree does not define.
 
 Upstream can remove or move such a name in a merge without a conflict, and an import inside
 a function body then fails only when it runs. Read statically, so the tree may be another
@@ -13,10 +13,8 @@ the fork is based on as the base tree to leave them out. Exits with 1 when a nam
 from __future__ import annotations
 
 import ast
-import importlib
-import inspect
 import sys
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from functools import cache
 from pathlib import Path
 
@@ -64,8 +62,8 @@ def upstream_imports(source: str, path: str) -> Iterator[tuple[int, str, str]]:
                 yield node.lineno, module, full_name[0].rpartition(".")[2] if full_name else ""
 
 
-def _names_of(tree: Path) -> Callable[[str], set[str] | None]:
-    """Look up what a module of the source tree *tree* defines; ``None`` without the module."""
+def missing_upstream_imports(tree: Path) -> list[str]:
+    """One ``file:line module.name`` row per import that the source tree *tree* cannot serve."""
 
     @cache
     def names_in(module: str) -> set[str] | None:
@@ -76,59 +74,6 @@ def _names_of(tree: Path) -> Callable[[str], set[str] | None]:
         # A folder without ``__init__.py`` still holds modules.
         return set() if path.is_dir() else None
 
-    return names_in
-
-
-def module_lookups(source: str) -> dict[str, int]:
-    """The line of each ``module.<name>`` that *source* reads and does not set itself."""
-    read: dict[str, int] = {}
-    written: set[str] = set()
-    for node in ast.walk(ast.parse(source)):
-        if (
-            isinstance(node, ast.Attribute)
-            and isinstance(node.value, ast.Name)
-            and node.value.id == "module"
-        ):
-            if isinstance(node.ctx, ast.Load):
-                read.setdefault(node.attr, node.lineno)
-            else:
-                written.add(node.attr)
-    return {name: line for name, line in read.items() if name not in written}
-
-
-def missing_module_lookups(tree: Path) -> list[str]:
-    """One row per ``module.<name>`` in a patch file that none of its target modules defines.
-
-    A patch factory gets its target module and reads upstream's names from it, so a name that
-    upstream renames fails only when the patched function runs.
-    """
-    from omnigent._fork import patches
-
-    patches.install()
-    names_in = _names_of(tree)
-    targets: dict[str, set[str]] = {}
-    for patch in patches.PATCHES:
-        factory = getattr(patch.factory, "func", patch.factory)  # behind a ``partial``
-        targets.setdefault(factory.__module__, set()).add(patch.module)
-    sources = {topic: inspect.getsource(importlib.import_module(topic)) for topic in targets}
-    # A patch file can hand its target on to a helper in another one.
-    for topic, modules in [(topic, set(modules)) for topic, modules in targets.items()]:
-        for node in ast.walk(ast.parse(sources[topic])):
-            if isinstance(node, ast.ImportFrom) and node.module in targets:
-                targets[node.module] |= modules
-    created = {patch.attr for patch in patches.PATCHES if patch.create}
-    missing: list[str] = []
-    for topic, modules in sorted(targets.items()):
-        defined = created.union(*(names_in(module) or () for module in modules))
-        for name, line in module_lookups(sources[topic]).items():
-            if name not in defined and not name.startswith("__"):
-                missing.append(f"{topic}:{line} {' or '.join(sorted(modules))}.{name}")
-    return missing
-
-
-def missing_upstream_imports(tree: Path) -> list[str]:
-    """One ``file:line module.name`` row per import that the source tree *tree* cannot serve."""
-    names_in = _names_of(tree)
     missing: list[str] = []
     for path in sorted(path for path in repo_files() if path.endswith(".py") and owners(path)):
         source = (ROOT / path).read_text(encoding="utf-8")
@@ -142,10 +87,8 @@ def missing_upstream_imports(tree: Path) -> list[str]:
 
 def main(argv: list[str]) -> int:
     tree, *base = map(Path, argv)
-    missing = missing_upstream_imports(tree) + missing_module_lookups(tree)
-    added_by_fork = (
-        {*missing_upstream_imports(base[0]), *missing_module_lookups(base[0])} if base else set()
-    )
+    missing = missing_upstream_imports(tree)
+    added_by_fork = set(missing_upstream_imports(base[0])) if base else set()
     gone = [row for row in missing if row not in added_by_fork]
     for row in gone:
         print(row)

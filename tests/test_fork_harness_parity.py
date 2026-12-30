@@ -148,7 +148,6 @@ _REASONS: tuple[tuple[str, str, str], ...] = (
         "a fork gets the history as text: Copilot's recording is not rebuilt",
     ),
     (TERMINAL, "web forkHarness.ts:NATIVE_REBUILD_HARNESSES", "in PREAMBLE_FORK_HARNESSES"),
-    (SDK, "server.routes.sessions.routes_core:_REWIND_HARNESSES", "reads_the_chat answers"),
     (SDK, "web ChatPage.tsx:LOOP_HARNESSES", "takesLoopTimers answers"),
     (TERMINAL, "web ChatPage.tsx:LOOP_HARNESSES", "takesLoopTimers answers"),
     (TERMINAL, "web nativeHarnessModes.ts:PERMISSION_MODE_CONCEPTS", "forCopilot answers"),

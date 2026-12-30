@@ -22,12 +22,12 @@ NOTHING_TO_COMPACT = (
 
 # Harnesses whose new client reads the chat's history from Omnigent, so a new session with less
 # of that history is all that ``/clear`` and ``/rewind`` need. ``acp`` is every ACP agent.
-_READS_THE_CHAT = frozenset({"claude-sdk", "copilot", "acp"})
+READS_THE_CHAT = frozenset({"claude-sdk", "copilot", "acp"})
 
 
 def reads_the_chat(harness: str | None) -> bool:
     """Whether a session on *harness* can continue in a new one with less history."""
-    return canonicalize_harness(harness) in _READS_THE_CHAT
+    return canonicalize_harness(harness) in READS_THE_CHAT
 
 
 def clears_into_new_session(harness: str | None) -> bool:

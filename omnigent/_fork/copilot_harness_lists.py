@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import functools
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Set
 from types import SimpleNamespace
 from typing import Any
 
@@ -49,17 +49,26 @@ def _with_copilot(original: frozenset[str], _module: Any) -> frozenset[str]:
 
 
 class _RewindHarnesses(frozenset[str]):
-    """``_REWIND_HARNESSES`` that also accepts every harness Omnigent reads the chat of.
+    """Canonical harness names that also hold another spelling of one, e.g. ``acp:<slug>``.
 
-    A session can store ``acp:<slug>`` as its harness, which no fixed list can name.
+    A session can store that spelling, which no fixed list can name.
     """
 
     def __contains__(self, harness: object) -> bool:
-        if super().__contains__(harness):
-            return True
-        from omnigent._fork.copilot_commands import reads_the_chat
+        from omnigent.harness_aliases import canonicalize_harness
 
-        return isinstance(harness, str) and reads_the_chat(harness)
+        return super().__contains__(
+            canonicalize_harness(harness) if isinstance(harness, str) else harness
+        )
+
+    def __or__(self, other: Set[Any]) -> _RewindHarnesses:
+        return _RewindHarnesses(super().__or__(other))
+
+
+def _with_chat_readers(original: frozenset[str], _module: Any) -> frozenset[str]:
+    from omnigent._fork.copilot_commands import READS_THE_CHAT
+
+    return _RewindHarnesses(original | READS_THE_CHAT)
 
 
 def signed_in() -> bool:
@@ -270,7 +279,7 @@ for _patch in (
     Patch(
         "omnigent.server.routes.sessions.routes_core",
         "_REWIND_HARNESSES",
-        lambda original, _module: _RewindHarnesses(original),
+        _with_chat_readers,
         None,
         "/rewind works on every harness whose chat Omnigent reads",
     ),

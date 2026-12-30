@@ -3,14 +3,15 @@
 A new session's runner otherwise starts a fresh interpreter and imports the
 runner graph before it can connect. The host keeps up to ``size`` idle
 :mod:`omnigent.runner.windows_pool_worker` processes that already did that work
-and hands a session to one of them. The host's own ``config.yaml`` turns it on or off::
+and hands a session to one of them. Turn on the ``runner_pool`` feature
+(``OMNIGENT_FEATURES=runner_pool``) on the host. With the feature on, the host's own
+``config.yaml`` can turn the pool off or say how many::
 
     host:
-      runner_pool: true   # or the number of idle runners, at most 4
+      runner_pool: false   # or the number of idle runners, at most 4
 
-Without that key the ``runner_pool`` feature decides (``OMNIGENT_FEATURES=runner_pool``),
-which is off by default. Both are read when the host starts. ``OMNIGENT_RUNNER_POOL_SIZE``
-(default 1) and ``OMNIGENT_RUNNER_POOL_IDLE_S`` (default 600) tune it.
+Both are read when the host starts. ``OMNIGENT_RUNNER_POOL_SIZE`` (default 1) and
+``OMNIGENT_RUNNER_POOL_IDLE_S`` (default 600) tune it.
 Unclaimed workers exit by themselves after the idle timeout and when the host dies.
 """
 
@@ -305,7 +306,7 @@ def attached(host: Any) -> Iterator[None]:
 
 
 def host_setting() -> int | None:
-    """Return ``host.runner_pool`` of this machine's config; ``None`` leaves it to the feature.
+    """Return ``host.runner_pool`` of this machine's config, or ``None`` when it says nothing.
 
     ``bool`` is an ``int``: ``True`` asks for the default size.
     """
@@ -326,19 +327,19 @@ def host_setting() -> int | None:
 def pool_from_env(
     env: Mapping[str, str] | None = None, *, setting: int | None = None
 ) -> RunnerPool | None:
-    """Build the pool that the host's setting or the environment asks for.
+    """Build the pool the environment asks for, unless this host turned it off.
 
     :param env: Environment to read; defaults to ``os.environ``.
-    :param setting: The host's own setting (:func:`host_setting`), which wins over the feature.
-    :returns: A pool on Windows when it is turned on, else ``None``.
+    :param setting: The host's own setting (:func:`host_setting`): off, or how many.
+    :returns: A pool on Windows when the ``runner_pool`` feature is on, else ``None``.
     """
     from omnigent._platform import IS_WINDOWS
 
     values = os.environ if env is None else env
-    if not IS_WINDOWS:
+    if not IS_WINDOWS or not resolve_feature_flags(values).enabled(Feature.RUNNER_POOL):
         return None
     if setting is None:
-        setting = resolve_feature_flags(values).enabled(Feature.RUNNER_POOL)
+        setting = True
     if setting <= 0:
         return None
 

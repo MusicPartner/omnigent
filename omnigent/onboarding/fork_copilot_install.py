@@ -15,6 +15,7 @@ Registered through ``omnigent/_fork/copilot_harness_install.py``. Two harnesses:
 from __future__ import annotations
 
 import importlib
+import os
 import shutil
 import subprocess
 import sys
@@ -55,6 +56,8 @@ if TYPE_CHECKING:
 COPILOT_SDK_KEY = "copilot"
 COPILOT_CLI_SLUG = COPILOT_CLI.slug
 COPILOT_CLI_KEY = f"acp:{COPILOT_CLI_SLUG}"
+# With one of these the CLI asks a model provider of the person's own, without a sign-in.
+_OWN_PROVIDER_VARIABLES = ("COPILOT_PROVIDER_", "COPILOT_PROVIDERS_CONFIG")
 # Copilot's own terminal, in every spelling of the readiness map. It runs the same program as
 # the ACP agent, so both share one install key.
 COPILOT_NATIVE_HARNESS = "copilot-native"
@@ -238,20 +241,26 @@ def configured_copilot_cli_agent() -> AcpAgentEntry | None:
     return next((agent for agent in acp_agents() if agent.slug == COPILOT_CLI_SLUG), None)
 
 
-def _may_bring_its_own_provider() -> bool:
-    """Whether the config's own Copilot CLI entry has its own arguments or environment.
+def _uses_the_cli_sign_in(entry: AcpAgentEntry) -> bool:
+    """Whether *entry* starts the Copilot CLI with no model provider or token of its own.
 
-    A model or a file mention setting alone still needs the CLI's sign-in.
+    The entry names variables, and only one with a value on this host reaches the CLI.
     """
-    entry = configured_copilot_cli_agent()
-    if entry is None:
-        return False
+    from omnigent.onboarding.copilot_auth import COPILOT_TOKEN_ENV_VARS
+
     start = builtin_started_by(entry.command)
-    return bool(entry.env_passthrough) or start is None or not start[0].is_started_by(start[1])
+    if start is None or start[0] is not COPILOT_CLI:
+        return False
+    given = [name.upper() for name in entry.env_passthrough if os.environ.get(name)]
+    return not any(
+        name in COPILOT_TOKEN_ENV_VARS or name.startswith(_OWN_PROVIDER_VARIABLES)
+        for name in given
+    )
 
 
 def fork_readiness(harnesses: dict[str, Any]) -> dict[str, Any]:
     """Report the Copilot CLI agent, a missing sign-in of the CLI, and missing runtimes."""
+    from omnigent.onboarding.acp_auth import acp_agents
     from omnigent.onboarding.copilot_cli_login import copilot_program_login
 
     ready = acp_availability(COPILOT_CLI_KEY)
@@ -261,16 +270,13 @@ def fork_readiness(harnesses: dict[str, Any]) -> dict[str, Any]:
         # An agent that names no ACP agent starts the first one in the config, if any. The
         # host's quick check would take a False for a program that may have come.
         harnesses[NO_CONFIGURED_AGENT_KEY] = True
-    # As for the other terminals, a missing sign-in is said before a missing tmux. An entry
-    # with its own arguments or environment may bring its own provider, so it is left out.
+    own = {f"acp:{agent.slug}": _uses_the_cli_sign_in(agent) for agent in acp_agents()}
+    signs_in = {**dict.fromkeys(COPILOT_NATIVE_HARNESSES, True), COPILOT_CLI_KEY: True, **own}
+    # As for the other terminals, a missing sign-in is said before a missing tmux.
     runs = [
         harness
         for harness, state in harnesses.items()
-        if state in (True, HARNESS_TMUX_UNAVAILABLE)
-        and (
-            harness in COPILOT_NATIVE_HARNESSES
-            or (harness == COPILOT_CLI_KEY and not _may_bring_its_own_provider())
-        )
+        if state in (True, HARNESS_TMUX_UNAVAILABLE) and signs_in.get(harness)
     ]
     if runs and copilot_program_login() is None:
         harnesses |= dict.fromkeys(runs, HARNESS_NEEDS_AUTH)

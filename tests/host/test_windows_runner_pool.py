@@ -106,18 +106,21 @@ def test_pool_from_env_reads_and_clamps_settings(monkeypatch: pytest.MonkeyPatch
     [
         ("", "", None),
         ("", "runner_pool", 1),
-        ("host:\n  runner_pool: true\n", "", 1),
-        ("host:\n  runner_pool: 2\n", "", 2),
-        ("host:\n  runner_pool: 99\n", "", pool_module.MAX_POOL_SIZE),
+        # Without the feature no setting starts a pool.
+        ("host:\n  runner_pool: true\n", "", None),
+        ("host:\n  runner_pool: 2\n", "", None),
+        ("host:\n  runner_pool: true\n", "runner_pool", 1),
+        ("host:\n  runner_pool: 2\n", "runner_pool", 2),
+        ("host:\n  runner_pool: 99\n", "runner_pool", pool_module.MAX_POOL_SIZE),
         ("host:\n  runner_pool: false\n", "runner_pool", None),
         ("host:\n  runner_pool: 0\n", "runner_pool", None),
-        # What cannot be read leaves the feature in charge.
-        ("host:\n  runner_pool: many\n", "", None),
+        # What cannot be read counts as not set.
+        ("host:\n  runner_pool: many\n", "runner_pool", 1),
         ("host: [", "runner_pool", 1),
-        ("- a list\n", "", None),
+        ("- a list\n", "runner_pool", 1),
     ],
 )
-def test_the_hosts_own_setting_wins_over_the_feature(
+def test_the_hosts_setting_turns_the_feature_off_or_says_how_many(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, config: str, features: str, size: int | None
 ) -> None:
     monkeypatch.setattr("omnigent._platform.IS_WINDOWS", True)
