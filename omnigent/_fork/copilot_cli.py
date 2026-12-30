@@ -162,7 +162,9 @@ def _note_session(original: Any, module: Any) -> Any:
 
         known = self._session_id
         session_id = str(await original(self))
-        if session_id != known and drives_copilot_cli(self):
+        # A look-up of the models sends no message, so Copilot records no chat.
+        looks_up = getattr(self, "only_lists_models", False)
+        if session_id != known and not looks_up and drives_copilot_cli(self):
             await asyncio.to_thread(note_opened, session_id)
         return session_id
 
