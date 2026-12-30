@@ -105,6 +105,19 @@ def _rpc(original: Any, module: Any) -> Any:
     return copilot_own_tools.wrap_rpc(copilot_cli_modes.wrap_rpc(original), session_mcp_servers)
 
 
+def _one_copilot_home(original: Any, module: Any) -> Any:
+    """Resolve a relative ``COPILOT_HOME`` on the host: a runner starts in another folder."""
+
+    @functools.wraps(original)
+    def _build_runner_env(*args: Any, **kwargs: Any) -> dict[str, str]:
+        env = original(*args, **kwargs)
+        if home := env.get("COPILOT_HOME", "").strip():
+            env["COPILOT_HOME"] = str(Path(home).expanduser().absolute())
+        return env
+
+    return _build_runner_env
+
+
 def _recording_folder(executor: Any, session_id: str) -> Path:
     """The folder of the CLI's recording: it takes ``--config-dir`` over ``COPILOT_HOME``."""
     from omnigent.harnesses.copilot_native.bridge import copilot_session_state_dir
@@ -136,6 +149,24 @@ def _turn_began(executor: Any) -> Callable[[], bool] | None:
         )
 
     return began
+
+
+def _note_session(original: Any, module: Any) -> Any:
+    """Remember the chat that a new session opens, so that the import does not offer it."""
+
+    @functools.wraps(original)
+    async def _ensure_session(self: Any) -> str:
+        import asyncio
+
+        from omnigent._fork.copilot_import import note_opened
+
+        known = self._session_id
+        session_id = str(await original(self))
+        if session_id != known and drives_copilot_cli(self):
+            await asyncio.to_thread(note_opened, session_id)
+        return session_id
+
+    return _ensure_session
 
 
 def _run_turn(original: Any, module: Any) -> Any:
@@ -193,6 +224,12 @@ for _attr, _factory, _fingerprint, _why in (
         "reject residual assisted permission requests once",
     ),
     (
+        "AcpExecutor._ensure_session",
+        _note_session,
+        "8f8aec55b66ff634",
+        "offer no chat for import that Omnigent itself opened over ACP",
+    ),
+    (
         "AcpExecutor.run_turn",
         _run_turn,
         "2823c1194d0d5761",
@@ -227,10 +264,21 @@ register(
         "_RUNNER_ENV_ALLOWLIST",
         # The runner starts the same Copilot as the host's model list, with the person's folders.
         lambda original, _module: (
-            original | {"OMNIGENT_COPILOT_PATH", "COPILOT_CUSTOM_INSTRUCTIONS_DIRS"}
+            original
+            | {"COPILOT_HOME", "OMNIGENT_COPILOT_PATH", "COPILOT_CUSTOM_INSTRUCTIONS_DIRS"}
         ),
         None,
-        "forward the person's Copilot program and instruction folders to runners",
+        "forward the person's Copilot program, home and instruction folders to runners",
         layer=1,
+    )
+)
+register(
+    Patch(
+        "omnigent.host.connect",
+        "_build_runner_env",
+        _one_copilot_home,
+        "f72b00d6ee672150",
+        "host and runner read a relative COPILOT_HOME from the same folder",
+        layer=2,
     )
 )

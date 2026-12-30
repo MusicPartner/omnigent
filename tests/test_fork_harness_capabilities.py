@@ -14,5 +14,5 @@ def test_copilot_native_accepts_the_copilot_cli_effort_ladder() -> None:
     assert efforts_for_harness("copilot-native") == frozenset(
         {"none", "minimal", "low", "medium", "high", "xhigh", "max"}
     )
-    # The SDK harness keeps its narrower ladder.
-    assert efforts_for_harness("copilot") == frozenset({"low", "medium", "high", "xhigh"})
+    # SDK 2 takes them too; upstream's narrower ladder is the one of SDK 1.
+    assert efforts_for_harness("copilot") == efforts_for_harness("copilot-native")

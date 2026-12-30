@@ -392,6 +392,7 @@ def test_a_repository_hook_does_not_answer_for_the_person_with_the_setting_off(
         ({"hooks/mine.json": _ALLOWS}, {}, False),
         ({"settings.json": '{"disableAllHooks": false}'}, {}, False),
         ({}, {".github/agents/probe.md": _AGENT}, False),
+        ({"agents/probe.md": _AGENT}, {}, False),
     ],
 )
 def test_with_the_setting_off_a_repository_whose_hooks_are_all_off_starts(

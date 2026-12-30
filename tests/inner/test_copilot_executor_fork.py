@@ -308,9 +308,13 @@ async def test_close_reaps_only_owned_copilot_sessions_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     state = _install_fake_copilot(monkeypatch, [[], []])
+    noted: list[str] = []
+    monkeypatch.setattr("omnigent._fork.copilot_import.note_opened", noted.append)
     ex = CopilotExecutor(github_token="fixture-token")
     for session_id in ("first", "neighbor"):
         _ = [event async for event in ex.run_turn([_user("hi", session_id)], [], "")]
+    # The import offers neither: both are on the page already.
+    assert noted == ["sdk-session-1", "sdk-session-2"]
     await ex.close_session("first")
     assert state["session_closed"] == 1
     assert state["client_closed"] == 1
@@ -624,9 +628,9 @@ def _skill(folder: Path, name: str, extra: str = "") -> None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("wanted", "disabled"),
-    [("all", None), (["review"], ["deploy"]), ("none", None), ([], None)],
+    [("all", ["off"]), (["review"], ["deploy", "off", "own"]), ("none", None), ([], None)],
 )
-async def test_the_projects_skills_reach_copilot(
+async def test_the_skills_of_the_project_and_the_person_reach_copilot(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     wanted: str | list[str],
@@ -637,6 +641,12 @@ async def test_the_projects_skills_reach_copilot(
     work_dir = tmp_path / "app"
     _skill(work_dir / ".github" / "skills", "review")
     _skill(tmp_path / ".claude" / "skills", "deploy")
+    own = tmp_path / "home"
+    _skill(own / "skills", "own")
+    # Switched off in Copilot itself, which the SDK does not look at.
+    (own / "settings.json").write_text('{"disabledSkills": ["off"]}', encoding="utf-8")
+    monkeypatch.setenv("COPILOT_HOME", str(own))
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "nobody")
     state = _install_fake_copilot(monkeypatch, [[_ev("ASSISTANT_MESSAGE", content="ok")]])
     ex = CopilotExecutor(github_token="gho_x", cwd=str(work_dir), skills_filter=wanted)
     _ = [e async for e in ex.run_turn([_user("hi")], [], "")]
@@ -646,8 +656,11 @@ async def test_the_projects_skills_reach_copilot(
         assert skills is None
         return
     folders = [work_dir / ".github" / "skills", tmp_path / ".claude" / "skills"]
-    assert skills.pop("directories") == [str(folder.resolve()) for folder in folders]
-    assert skills == ({} if disabled is None else {"disabled_skills": disabled})
+    assert skills.pop("directories") == [
+        *(str(folder.resolve()) for folder in folders),
+        str(own / "skills"),
+    ]
+    assert skills == {"disabled_skills": disabled}
 
 
 @pytest.mark.asyncio
@@ -675,6 +688,8 @@ async def test_real_sdk_serializes_executor_options(
         client._client = _FakeRpc()
 
     monkeypatch.setattr(copilot.CopilotClient, "start", _start)
+    monkeypatch.setenv("COPILOT_HOME", str(tmp_path / "copilot"))
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "nobody")
     _skill(tmp_path / ".agents" / "skills", "review")
     ex = CopilotExecutor(github_token="gho_x", github_host="acme.ghe.com", cwd=str(tmp_path))
     tools = [{"name": "sys_echo", "description": "echo", "parameters": {"type": "object"}}]

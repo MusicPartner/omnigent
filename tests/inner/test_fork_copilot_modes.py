@@ -58,8 +58,8 @@ def runtime(permission: str = "manual", execution: str = "interactive", lifts_to
     return SimpleNamespace(rpc=rpc, permission_mode_result=None, state=state)
 
 
-def holder(permission: str) -> SimpleNamespace:
-    return SimpleNamespace(_sdk=SimpleNamespace(permission_mode=permission))
+def holder(permission: str, skills: str | list[str] = "all") -> SimpleNamespace:
+    return SimpleNamespace(_sdk=SimpleNamespace(permission_mode=permission), _skills_filter=skills)
 
 
 @pytest.fixture
@@ -180,17 +180,63 @@ def test_session_options_follow_the_modes(
     assert (built["hooks"]["handlers"]["on_pre_tool_use"] is not original) is guarded
 
 
-def test_plan_exit_and_profiles_need_enrolment(enrolled, tmp_path) -> None:
+def test_plan_exit_and_shared_agents_need_enrolment(enrolled, tmp_path, monkeypatch) -> None:
+    """The person's own agents come in every session, those of the project when enrolled."""
     profiles = tmp_path / ".github" / "agents"
+    own = tmp_path / "home" / "agents"
     profiles.mkdir(parents=True)
+    monkeypatch.setenv("COPILOT_HOME", str(own.parent))
     enrolled(None)
     built = options()
     modes.apply_session_options(holder("manual"), built, str(tmp_path))
     assert built["interaction"] == {} and "agents" not in built
+    own.mkdir(parents=True)
+    modes.apply_session_options(holder("manual"), built, str(tmp_path))
+    assert built["agents"] == {"directories": [str(own)]}
     enrolled("plan")
     modes.apply_session_options(holder("manual"), built, str(tmp_path))
     assert "on_exit_plan_mode_request" in built["interaction"]
-    assert built["agents"] == {"directories": [str(profiles)]}
+    assert built["agents"] == {"directories": [str(profiles), str(own)]}
+
+
+@pytest.mark.parametrize(
+    ("skills", "front_matter", "off", "loaded"),
+    [
+        ("all", "", ["docs"], True),
+        (["review"], "", [], True),
+        # An agent without the person's skills gets nothing else of the person either.
+        ("none", "", [], False),
+        ([], "", [], False),
+        ("all", "mcp-servers: {docs: {command: x}}", [], True),
+        ("all", "mcp-servers: {docs: {command: x}}", ["mail"], True),
+        ("all", "mcp-servers: {docs: {command: x}}", ["docs"], False),
+        ("all", "mcpServers: {Docs: {command: x}}", ["mail", "docs"], False),
+        # Nobody can tell which servers these bring.
+        ("all", "mcp_servers: [docs]", ["mail"], False),
+        ("all", "description: a: b\nmcp-servers: {docs: {command: x}}", ["mail"], False),
+        ("all", "description: a: b", ["mail"], True),
+    ],
+)
+def test_the_persons_agents_stay_out_when_the_session_must_not_have_them(
+    enrolled,
+    tmp_path,
+    monkeypatch,
+    skills: str | list[str],
+    front_matter: str,
+    off: list[str],
+    loaded: bool,
+) -> None:
+    own = tmp_path / "home" / "agents" / "team"
+    own.mkdir(parents=True)
+    (own / "probe.agent.md").write_text(f"---\n{front_matter}\n---\nText\n", encoding="utf-8")
+    monkeypatch.setenv("COPILOT_HOME", str(tmp_path / "home"))
+    monkeypatch.setattr("omnigent._fork.copilot_assets.disabled_copilot_servers", lambda: off)
+    enrolled(None)
+    built = options()
+
+    modes.apply_session_options(holder("manual", skills), built, str(tmp_path))
+
+    assert ("agents" in built) is loaded
 
 
 def guarded_hook(action: str, reviewer):

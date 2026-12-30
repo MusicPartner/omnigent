@@ -8067,6 +8067,39 @@ MARKER_ENTRIES = (
 )
 
 
+# ``omni copilot`` starts the terminal here. Without the skip these start a real server and host.
+_COPILOT_STARTS_THE_TERMINAL = (
+    "expects the chat without a terminal; `omni copilot` starts GitHub Copilot in the terminal "
+    "(tests/test_fork_copilot_command.py)"
+)
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    *(
+        MarkerEntry(test, "skip", _COPILOT_STARTS_THE_TERMINAL)
+        for test in (
+            "tests/cli/test_cli.py::test_copilot_command_forwards_to_run_on_the_copilot_harness",
+            "tests/cli/test_cli.py::test_copilot_command_rejects_explicit_harness",
+            "tests/cli/test_cli.py::"
+            "test_copilot_command_without_sdk_names_the_extra_instead_of_launching",
+            "tests/cli/test_cli.py::"
+            "test_copilot_command_without_sdk_is_rejected_even_with_a_remote_server"
+            "[shorthand-only]",
+            "tests/cli/test_cli.py::"
+            "test_copilot_command_without_sdk_is_rejected_even_with_a_remote_server"
+            "[positional-agent]",
+            "tests/cli/test_cli.py::"
+            "test_copilot_command_answers_help_and_is_rostered_as_a_harness",
+            "tests/cli/test_cli.py::"
+            "test_dispatch_native_terminal_harness_launches_registered_wrapper"
+            "[copilot-native-omnigent.harnesses.copilot_native.main.run_copilot_native-"
+            "expected_extra10]",
+            "tests/e2e/test_copilot_cli_launcher_e2e.py::"
+            "test_copilot_without_sdk_reports_the_missing_extra_before_booting",
+        )
+    ),
+)
+
+
 # These tests of the size limit name the Claude project with backslashes. Claude Code writes
 # / on Windows too, and the product looks there (test_bridge_patches_windows.py).
 _BACKSLASH_PROJECT_TESTS = frozenset(

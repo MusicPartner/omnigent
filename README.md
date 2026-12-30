@@ -329,7 +329,7 @@ omnigent kimi                        # Kimi Code
 omnigent devin                       # Devin
 omnigent hermes                      # Hermes Agent (Nous Research)
 omnigent pi                          # Pi
-omnigent copilot                     # GitHub Copilot (SDK harness, via `omnigent run`)
+omnigent copilot                     # GitHub Copilot (chat without its terminal: `omnigent run --harness copilot`)
 ```
 
 <details>

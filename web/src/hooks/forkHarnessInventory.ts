@@ -20,6 +20,15 @@ export function harnessInventoryFamily(harness: string): InventoryHarness | unde
   return families.find((family) => INVENTORY_PAGE_HARNESS_IDS[family].includes(id));
 }
 
+/**
+ * The family whose servers `/mcp` lists for a Copilot chat without a terminal, once its host is
+ * known: the SDK and the ACP agent load the person's own servers, like the terminal.
+ */
+export function copilotHostMcpKey(harness: string | null, hostId: string | null) {
+  const copilot = harness !== null && harnessInventoryFamily(harness) === "copilot";
+  return copilot && hostId !== null ? "copilot" : undefined;
+}
+
 /** The families whose installed plugins a host lists; the others' are read off their rows. */
 export function listsPlugins(family: InventoryHarness): boolean {
   return family === "claude" || family === "copilot";

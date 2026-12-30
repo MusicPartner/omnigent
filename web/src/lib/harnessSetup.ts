@@ -11,6 +11,7 @@
 import { isAutoHarness, type SetupStepWire } from "@/lib/agentLabels";
 import type { Host } from "@/hooks/useHosts";
 import { isFeatureEnabled, type ServerInfo } from "@/lib/capabilities";
+import { isCopilotAccountHarness } from "@/lib/forkCopilotAccount";
 import { unavailableOnHost } from "@/lib/forkUnavailableHarnesses";
 import { canonicalNativeHarness } from "@/lib/nativeHarnessModes";
 
@@ -86,9 +87,11 @@ export function missingHarnessCredentialCopy(
     ? "ChatGPT account or API key"
     : canonicalHarness === "claude-native" || canonicalHarness === "claude"
       ? "Claude subscription or API key"
-      : harnessCredentialFamily(harness) !== null
-        ? "API key or gateway credential"
-        : "credentials";
+      : isCopilotAccountHarness(harness)
+        ? "GitHub sign-in or token"
+        : harnessCredentialFamily(harness) !== null
+          ? "API key or gateway credential"
+          : "credentials";
   return `No ${credential} on ${hostName}, so new sessions can’t use ${harnessName}.`;
 }
 

@@ -63,6 +63,7 @@ const PERMISSION_MODE_CONCEPTS: Record<string, Record<string, PermissionModeConc
 const NATIVE_HARNESS_ALIASES: Record<string, string> = {
   "native-claude": "claude-native",
   "native-codex": "codex-native",
+  "native-copilot": "copilot-native",
   "native-pi": "pi-native",
   "native-cursor": "cursor-native",
   "native-antigravity": "antigravity-native",

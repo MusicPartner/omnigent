@@ -339,6 +339,42 @@ def test_the_list_judges_the_program_that_a_start_runs(
         assert started and Path(started) == other
 
 
+@pytest.mark.parametrize("own", ["there", "old", "gone"])
+@pytest.mark.parametrize("usual", [True, False])
+def test_the_copilot_terminal_is_judged_by_the_program_that_its_config_names(
+    host: Host, tmp_path: Path, own: str, usual: bool
+) -> None:
+    """The list, the host's check before a start and ``omni setup`` agree; ACP is not changed."""
+    from omnigent.onboarding.copilot_cli_login import _terminal_row
+
+    if usual:
+        host.install("copilot", _answer("copilot", "1.0.119"))
+    program = tmp_path / "own" / f"copilot{_SUFFIX}"
+    if own != "gone":
+        version = "1.0.119" if own == "there" else "1.0.118"
+        host.install("copilot", _answer("copilot", version), program.parent)
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config" / "config.yaml").write_text(
+        f"harness: {{copilot-native: {{command: '{program}'}}}}\n", encoding="utf-8"
+    )
+
+    refusal = harness_install.missing_harness_cli("copilot-native")
+    row = _terminal_row()
+
+    assert (_state("acp:copilot-cli") is True) is usual
+    if own == "there":
+        assert (_state("copilot-native"), refusal, row[3]) == (True, None, "ready")
+        return
+    state, words = {
+        "old": ("version-too-low", "1.0.118 is too old"),
+        "gone": ("binary-missing", "harness.copilot-native.command"),
+    }[own]
+    assert _state("copilot-native") == state
+    assert refusal is not None and words in (refusal.install_hint or "")
+    assert words in harness_install.harness_setup_hint("copilot-native")
+    assert row[3] == "missing" and words in row[4]
+
+
 def test_the_former_variable_of_codex_does_not_count_for_its_terminal(
     host: Host, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

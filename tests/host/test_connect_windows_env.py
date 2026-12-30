@@ -6,6 +6,7 @@ Upstream passes TEMP/TMP to runners on every platform (``tests/host/test_connect
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 import pytest
 
@@ -53,19 +54,22 @@ def test_every_process_of_a_session_uses_the_same_user_folder(
     assert stable_user_id() == host_folder
 
 
-@pytest.mark.parametrize("name", ["OMNIGENT_COPILOT_PATH", "COPILOT_CUSTOM_INSTRUCTIONS_DIRS"])
-def test_a_runner_gets_the_persons_copilot_variables(name: str) -> None:
+@pytest.mark.parametrize(
+    "name", ["COPILOT_HOME", "OMNIGENT_COPILOT_PATH", "COPILOT_CUSTOM_INSTRUCTIONS_DIRS"]
+)
+def test_a_runner_gets_the_persons_copilot_variables(name: str, tmp_path: Path) -> None:
     from omnigent.host.connect import _build_runner_env
 
+    value = str(tmp_path / "copilot")
     runner = _build_runner_env(
-        {name: "value"},
+        {name: value},
         server_url="http://x",
         runner_id="r",
         binding_token="t",
         workspace=".",
         parent_pid=1,
     )
-    assert runner[name] == "value"
+    assert runner[name] == value
 
 
 @pytest.mark.skipif(IS_WINDOWS, reason="POSIX passthrough")

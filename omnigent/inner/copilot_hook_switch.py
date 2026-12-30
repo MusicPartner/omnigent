@@ -14,7 +14,7 @@ import json
 import os
 import re
 import textwrap
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -55,6 +55,7 @@ ALLOW_LOOPBACK_HOOKS_ENV = "COPILOT_HOOK_ALLOW_LOCALHOST"
 _FRONT_MATTER = re.compile(r"\A\s*---[ \t]*\n(.*?)(?:^---$|\Z)", re.DOTALL | re.MULTILINE)
 _ESCAPE = re.compile(r"\\u([0-9a-f]{4})", re.IGNORECASE)
 _HOOKS_KEY = re.compile(r"""(?:^|[{,])\s*["']?hooks["']?\s*:""", re.IGNORECASE | re.MULTILINE)
+_SERVERS_KEY = re.compile(r"mcp[-_]?servers", re.IGNORECASE)
 
 
 def hook_switch_file(workspace: Path) -> Path | None:
@@ -158,10 +159,35 @@ def repository_hooks_may_answer(workspace: Path) -> bool:
     )
 
 
-def project_skill_folders(workspace: Path) -> list[Path]:
-    """The folders with skills that Copilot reads in *workspace*, up to the repository root."""
-    folders = (up / name for up in _repository_folders(workspace) for name in _SKILL_FOLDERS)
-    return [folder for folder in folders if folder.is_dir()]
+def skill_folders(workspace: Path) -> list[Path]:
+    """The folders with skills that Copilot's CLI reads for a session in *workspace*.
+
+    The repository's up to its root come first, then the person's own.
+    """
+    from omnigent.harnesses.copilot_native.bridge import copilot_home
+
+    folders = [up / name for up in _repository_folders(workspace) for name in _SKILL_FOLDERS]
+    folders += [copilot_home() / "skills", Path.home() / ".agents" / "skills"]
+    return [folder for folder in dict.fromkeys(folders) if folder.is_dir()]
+
+
+def switched_off_skills() -> set[str]:
+    """The names of the skills that the person switched off in Copilot itself."""
+    return {
+        name
+        for path in person_settings_files()
+        for key, value in (_read(path) or {}).items()
+        if _plain(key) == "disabledskills" and isinstance(value, list)
+        for name in value
+        if isinstance(name, str)
+    }
+
+
+def person_agent_folder() -> Path:
+    """The folder of the person's own agent files."""
+    from omnigent.harnesses.copilot_native.bridge import copilot_home
+
+    return copilot_home() / "agents"
 
 
 def _person_hooks_may_answer() -> bool:
@@ -207,25 +233,52 @@ def _agent_files(workspace: Path) -> Iterator[Path]:
         # Not below these: a repository may name a folder as large as itself.
         for name in named:
             yield from (folder / name).glob("*.md", case_sensitive=False)
+    yield from person_agent_folder().rglob("*.md", case_sensitive=False)
 
 
 def _brings_hooks(path: Path) -> bool:
     """Whether the front matter of an agent file has hooks."""
+    return _front_matter_value(path, "hooks", _HOOKS_KEY) is not None
+
+
+def brings_server(path: Path, names: Iterable[str]) -> bool:
+    """Whether an agent file has an MCP server with one of *names*, or nobody can tell."""
+    servers = _front_matter_value(path, "mcpservers", _SERVERS_KEY)
+    if servers is None:
+        return False
+    if not isinstance(servers, dict):
+        return True
+    unwanted = {name.casefold() for name in names}
+    return any(str(name).casefold() in unwanted for name in servers)
+
+
+def _front_matter_value(path: Path, key: str, written: re.Pattern[str]) -> object:
+    """What the front matter of an agent file has under *key*; ``None`` when nothing.
+
+    :param written: Finds the key in a front matter that is no YAML.
+    :returns: ``True`` when the key is there, or may be, and its value cannot be read.
+    """
     try:
         text = path.read_bytes().decode("utf-8-sig", errors="replace").replace("\r\n", "\n")
     except OSError:
-        return path.is_file()
+        return path.is_file() or None
     front_matter = _FRONT_MATTER.match(text)
     if front_matter is None:
-        return False
+        return None
     try:
         fields = yaml_load.load(front_matter[1])
     except (yaml.YAMLError, ValueError, RecursionError):
         # Often only a description with a colon, so a damaged file by itself does not count.
-        return _HOOKS_KEY.search(front_matter[1]) is not None
-    return isinstance(fields, dict) and any(
-        _plain(str(key)) == "hooks" and value for key, value in fields.items()
-    )
+        return written.search(front_matter[1]) is not None or None
+    if not isinstance(fields, dict):
+        return None
+    found = [
+        value
+        for name, value in fields.items()
+        if _plain(str(name)).replace("-", "") == key and value
+    ]
+    # Which of two spellings Copilot takes is not known.
+    return found[0] if len(found) == 1 else (True if found else None)
 
 
 def may_switch_off(path: Path) -> bool:

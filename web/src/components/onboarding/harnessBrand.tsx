@@ -7,17 +7,22 @@ import type { ReactNode } from "react";
 import ClaudeCodeColor from "@lobehub/icons/es/ClaudeCode/components/Color";
 import CodexColor from "@lobehub/icons/es/Codex/components/Color";
 import CursorMono from "@lobehub/icons/es/Cursor/components/Mono";
+import { CopilotIcon } from "@/components/icons/CopilotIcon";
 import { NATIVE_CODING_AGENTS, type NativeCodingAgentIconKind } from "@/lib/nativeCodingAgents";
 import { cn } from "@/lib/utils";
 
 /** Harnesses with a brand glyph, keyed like `NATIVE_CODING_AGENTS`. */
-export type BrandHarness = Extract<NativeCodingAgentIconKind, "claude" | "codex" | "cursor">;
+export type BrandHarness = Extract<
+  NativeCodingAgentIconKind,
+  "claude" | "codex" | "cursor" | "copilot"
+>;
 
-export const BRAND_HARNESSES: readonly BrandHarness[] = ["claude", "codex", "cursor"];
+export const BRAND_HARNESSES: readonly BrandHarness[] = ["claude", "codex", "cursor", "copilot"];
 
 export function HarnessBrandIcon({ harness, size }: { harness: BrandHarness; size: number }) {
   if (harness === "claude") return <ClaudeCodeColor size={size} />;
   if (harness === "codex") return <CodexColor size={size} />;
+  if (harness === "copilot") return <CopilotIcon width={size} height={size} />;
   return <CursorMono size={size} />;
 }
 

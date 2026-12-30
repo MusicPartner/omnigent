@@ -161,11 +161,13 @@ def copilot_setup_row(config: dict[str, object]) -> tuple[str, str, str, str, st
 
 def _terminal_row() -> SetupRow:
     """Return the overview's row of GitHub Copilot's own terminal."""
+    from omnigent.onboarding.fork_copilot_install import configured_terminal_state
     from omnigent.onboarding.fork_harness_state import COPILOT_CLI_KEY, key_state
 
-    state, sentence = key_state(COPILOT_CLI_KEY)
+    configured = configured_terminal_state()
+    state, sentence = configured or key_state(COPILOT_CLI_KEY)
     if status := _short(state):
-        hint = _in_setup(COPILOT_CLI_KEY, state, sentence)
+        hint = (sentence or "") if configured else _in_setup(COPILOT_CLI_KEY, state, sentence)
         return (_TERMINAL_ROW, COPILOT_NAME, status, "missing", hint)
     login = copilot_program_login()
     if login is None:

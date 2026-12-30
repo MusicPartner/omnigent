@@ -176,6 +176,25 @@ async def test_a_contributors_env_unset_names_and_args_reach_the_terminal(
     assert spec.env_unset == ["COPILOT_ASSISTED_APPROVAL", "DROPPED"]
 
 
+async def test_the_hosts_own_arguments_come_before_the_sessions(
+    start: Callable[..., Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """As for Claude Code: the person's config file gives the base, never the project's."""
+    home = tmp_path / "config-home"
+    home.mkdir()
+    monkeypatch.setenv("OMNIGENT_CONFIG_HOME", str(home))
+    (home / "config.yaml").write_text("harness: {copilot-native: {args: [--model, filed]}}\n")
+    project = tmp_path / ".omnigent"
+    project.mkdir()
+    (project / "config.yaml").write_text("harness: {copilot-native: {args: [--yolo]}}\n")
+
+    spec = await start(launch_args=["--banner"], model_override="picked")
+
+    assert spec.args[:3] == ["--model", "filed", "--banner"]
+    assert "picked" not in spec.args
+    assert "--yolo" not in spec.args
+
+
 @pytest.mark.parametrize("inited", [True, False], ids=["older-init", "no-init"])
 async def test_contributors_see_the_labels_the_server_has_at_each_launch(
     inited: bool, start: Callable[..., Any], contribute: Callable[..., None]

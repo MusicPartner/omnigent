@@ -60,7 +60,6 @@ def _fake_sdk(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("OMNIGENT_DATA_DIR", str(tmp_path / "data"))
     for var in ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "COPILOT_GH_HOST"):
         monkeypatch.delenv(var, raising=False)
-    monkeypatch.setattr(copilot_models, "IS_WINDOWS", True)
     monkeypatch.setattr(copilot_auth, "gh_cli_github_token", lambda host=None: None)
     monkeypatch.setattr(copilot_auth, "resolve_copilot_github_token", lambda config=None: None)
     monkeypatch.setattr(copilot_auth, "copilot_github_host", lambda config=None: None)
