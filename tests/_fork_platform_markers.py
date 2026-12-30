@@ -8552,6 +8552,21 @@ def _expect_the_efforts_of_copilots_first_sdk(
     )
 
 
+def _give_copilot_no_sender_notice(
+    module: types.ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The fork tells Copilot's SDK who wrote a message of a shared chat, as it does for Claude."""
+    deliver = module.runner_message_content
+
+    def as_typed(content: Any, sender: Any, harness: str) -> Any:
+        delivered = deliver(content, sender, harness)
+        if harness == "copilot":
+            assert delivered.pop(0 if delivered[0] not in content else -1) not in content
+        return delivered
+
+    monkeypatch.setattr(module, "runner_message_content", as_typed)
+
+
 def _leave_out_the_copilot_sdk(module: types.ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
     """The fork's Copilot SDK reads files by path too, as Claude's does."""
     declared = dict(module.harness_capabilities())
@@ -8658,6 +8673,11 @@ _TOLD_ABOUT_THE_FORK: dict[
     "test_workspace_file_mentions_cover_native_agents_and_claude_sdk": (
         _leave_out_the_copilot_sdk,
         'assert declared == {agent.harness for agent in native_agents()} | {"claude-sdk"}',
+    ),
+    "tests/server/routes/test_message_sender_context.py::"
+    "test_harnesses_without_notice_support_get_the_message_as_typed": (
+        _give_copilot_no_sender_notice,
+        "assert delivered == typed",
     ),
     "tests/runtime/test_prompt.py::test_restart_notice_excludes_copilot": (
         _give_copilot_no_restart_notice,

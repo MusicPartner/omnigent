@@ -4836,7 +4836,8 @@
               "kiro",
               "opencode",
               "pi",
-              "qwen"
+              "qwen",
+              "copilot"
             ],
             "title": "Source",
             "type": "string"
@@ -5293,7 +5294,8 @@
                   "kiro",
                   "opencode",
                   "pi",
-                  "qwen"
+                  "qwen",
+                  "copilot"
                 ],
                 "type": "string"
               },
@@ -28944,7 +28946,7 @@
     },
     "/v1/sessions/{session_id}/resources/environments/{environment_id}/filesystem/{relative_path}": {
       "delete": {
-        "description": "Delete a file or directory in an environment.\n\n**Returns:** Delete result.",
+        "description": "Delete a file or directory in an environment.\n\n**Returns:** Delete result. `?recursive=true` also removes a folder's contents on Windows.",
         "operationId": "delete_environment_path_v1_sessions__session_id__resources_environments__environment_id__filesystem__relative_path__delete",
         "parameters": [
           {
