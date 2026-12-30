@@ -31,9 +31,7 @@ if TYPE_CHECKING:
 _FORWARDER = "omnigent.harnesses.copilot_native.forwarder"
 # A record ends with its id, timestamp and parent id, so this much tells two records apart.
 _TAIL_BYTES = 256
-# Copilot trusts the folder at a start and could not load its plugins again, which happens when
-# another Copilot changes them just then. It goes on and takes messages, so no turn has failed.
-_TRUST_ERROR = "folder_trust"
+_RELOAD_ERROR = "plugin reload failed"
 
 
 @dataclass
@@ -134,10 +132,26 @@ def _follow_all(
     record = next(found, None)
     while record is not None:
         following = next(found, None)
-        failed = following is not None and following.get("type") == "session.error"
+        failed = (
+            following is not None
+            and following.get("type") == "session.error"
+            and not _goes_on(following)
+        )
         post += _follow(module, turn, record, failed, mirrored.get(record["id"]), agent)
         record = following
     return post
+
+
+def _goes_on(error: dict[str, Any]) -> bool:
+    """Whether Copilot trusts the folder and only could not load its plugins again.
+
+    That happens when another Copilot changes them just then, and no turn has failed. The other
+    errors of the trust question are real: the message was not sent.
+    """
+    data = error.get("data")
+    if not isinstance(data, dict) or data.get("errorType") != "folder_trust":
+        return False
+    return _RELOAD_ERROR in str(data.get("message")).lower()
 
 
 def _follow(
@@ -216,7 +230,7 @@ def _follow(
     elif kind == "assistant.turn_end" and (failed or not turn.answered):
         # More model calls follow, or the record that says how the turn ended.
         return []
-    elif kind == "session.error" and data.get("errorType") == _TRUST_ERROR:
+    elif kind == "session.error" and _goes_on(record):
         return []
     elif kind in ("assistant.turn_end", "session.error"):
         post = _end(turn, post)

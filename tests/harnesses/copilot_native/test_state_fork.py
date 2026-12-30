@@ -599,12 +599,27 @@ def test_a_turn_ends_with_its_last_answer(mirror: _Mirror, shape: str) -> None:
     ]
 
 
-@pytest.mark.parametrize(("kind", "status"), [("folder_trust", []), ("quota", ["failed"])])
+_RELOAD = "Folder trusted for this session, but plugin reload failed: inputs changed"
+
+
+def test_a_turn_ends_when_only_the_plugins_could_not_be_loaded_again(mirror: _Mirror) -> None:
+    error = ("session.error", {"errorType": "folder_trust", "message": _RELOAD})
+    posts = mirror.launch(_turn("go", _says("done"), _TURN_END, error))
+    assert [post[0] for post in posts] == ["user", "running", "assistant", "idle"]
+
+
+@pytest.mark.parametrize(
+    ("kind", "message", "status"),
+    [
+        ("folder_trust", _RELOAD, []),
+        ("folder_trust", "This folder is not trusted. Please confirm folder trust.", ["failed"]),
+        ("quota", _RELOAD, ["failed"]),
+    ],
+)
 def test_an_error_of_the_trust_question_does_not_fail_a_new_chat(
-    mirror: _Mirror, kind: str, status: list[str]
+    mirror: _Mirror, kind: str, message: str, status: list[str]
 ) -> None:
-    """Copilot goes on after its "Folder trusted ..., but plugin reload failed"."""
-    error = {"type": "session.error", "id": "e", "data": {"errorType": kind, "message": "no"}}
+    error = {"type": "session.error", "id": "e", "data": {"errorType": kind, "message": message}}
     failed = [json.dumps(error).encode() + b"\n"]
 
     posts = mirror.launch(failed)
