@@ -31,7 +31,7 @@ import { MOBILE_CHOICE_CLASS, MOBILE_CHOICE_LIST_CLASS } from "./mobileChoiceCla
 interface ExitPlanModeReviewProps {
   /** Plan markdown from the ExitPlanMode tool_input, e.g. `"# Plan\n…"`. */
   plan: string;
-  /** Approve AND switch the session into Claude's `auto` mode; absent when the server offers none. */
+  /** Approve AND switch the session into Claude's `auto` mode; absent for an agent without it. */
   onAcceptAuto?: () => void;
   /** Approve; Claude is pinned to `default` mode (prompts per edit), others keep their mode. */
   onAccept: () => void;
@@ -50,7 +50,7 @@ export function ExitPlanModeReview({
 }: ExitPlanModeReviewProps) {
   const [rejecting, setRejecting] = useState(false);
   const [feedback, setFeedback] = useState("");
-  // Without auto mode the approval changes no mode, so the session can also run without prompts.
+  // Copilot keeps its mode, which can be one without prompts; the server sets Claude to `default`.
   const acceptLabel = onAcceptAuto
     ? "Yes, manually approve edits"
     : "Yes, keep the current permission mode";

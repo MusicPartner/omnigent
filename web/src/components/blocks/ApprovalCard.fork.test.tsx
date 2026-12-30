@@ -78,11 +78,15 @@ describe("ApprovalCard — a plan of GitHub Copilot", () => {
     },
   );
 
-  it("keeps auto mode where the server offers it", () => {
+  // The server makes no offer in accept-edits or bypass mode, and sets Claude to asking there too.
+  it.each([
+    ["with", { allow_all_edits: true }],
+    ["without", {}],
+  ])("leaves Claude's card as it is %s the server's offer", (_label, offer) => {
     renderStreamed({
       policy_name: "claude_native_permission",
       exit_plan_mode: { plan: "- first step" },
-      allow_all_edits: true,
+      ...offer,
     });
 
     expect(screen.getByText("Claude finished planning and wants to proceed.")).toBeInTheDocument();
