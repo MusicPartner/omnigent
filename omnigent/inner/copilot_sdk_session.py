@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any, TypeAlias, cast
 from omnigent._fork.copilot_children import ChildEvents
 from omnigent._fork.copilot_commands import compact_sdk_session, is_compact
 from omnigent._fork.copilot_live_messages import LiveMessages
+from omnigent._fork.copilot_manual_tools import ASK_TOOLS
 from omnigent._fork.copilot_native_calls import same_request
 from omnigent.inner.copilot_hook_switch import (
     HOOK_NOT_RUN,
@@ -89,10 +90,20 @@ _ASK_USER_UNAVAILABLE = (
 _ASK_USER_DISMISSED = "The user dismissed the question without answering."
 
 
-# In Plan Copilot keeps the plan in a file of its own, which it writes without a question.
-_LEFT_OUT_IN_PLAN = frozenset({"sys_os_write", "sys_os_edit"})
-# Where a provider's error names a part of the message.
-_CONTENT_PART = re.compile(r"\bcontent\D{1,3}(\d+)")
+# Our tools that write files, run commands, or start or drive a session. A plan goes without them:
+# in Assisted and Allow all nobody is asked. Copilot keeps the plan in a file of its own.
+_LEFT_OUT_IN_PLAN = ASK_TOOLS | {
+    "export_agent",
+    "sys_call_async",
+    "sys_session_message",
+    "sys_session_send",
+    "sys_watch_set",
+}
+_PLAN_FIRST = "The chat is in Plan. This tool is back when the user has approved the plan."
+# Where a provider's error names a picture of the person's message.
+_CONTENT_PART = re.compile(r"\bcontent\D{1,3}(\d+)\D+image")
+# In the text of an error that carries no status.
+_STATUS_400 = re.compile(r"\b400\b")
 
 
 class PictureRefused(Exception):
@@ -136,9 +147,10 @@ class CopilotSdk:
         self._unsandboxed_calls: set[object] = set()
         # The calls of this turn as the policies saw them, by id.
         self._judged_calls: dict[object, tuple[str, dict[str, Any]]] = {}  # type: ignore[explicit-any]
-        # The names of the turn's pictures, and the pictures that the model refused, by digest.
+        # The names of the turn's pictures by digest, and the pictures that each model refused.
         self._picture_names: dict[str, str] = {}
-        self._refused_pictures: set[str] = set()
+        self._refused_pictures: set[tuple[str | None, str]] = set()
+        self._model: str | None = None
         self._judge_call = build_pre_tool_use_hook(
             lambda: executor._policy_evaluator,
             lambda: self._bridged_tool_names,
@@ -186,14 +198,13 @@ class CopilotSdk:
         def shown(part: Any) -> Any:  # type: ignore[explicit-any]
             if (image := _picture(part)) is None:
                 return part
-            digest, name = _digest(image[0]), str(part.get("filename") or "")
-            self._picture_names[digest] = name
-            if digest not in self._refused_pictures:
+            digest = _digest(image[0])
+            self._picture_names[digest] = " ".join(str(part.get("filename") or "").split())
+            if (self._model, digest) not in self._refused_pictures:
                 return part
-            return {
-                "type": "input_text",
-                "text": f"[{_named([name])} is left out, because the model refused it]",
-            }
+            # Without the name, which whoever sent the picture chose.
+            text = "[a picture is left out, because the model refused it]"
+            return {"type": "input_text", "text": text}
 
         return [
             {**message, "content": [shown(part) for part in parts]}
@@ -205,22 +216,27 @@ class CopilotSdk:
     def _note_refused(self, error: Exception, attachments: list[Attachment]) -> str | None:
         """Leave the pictures that *error* is about out of later turns; what the person reads.
 
-        Status 400 means that the same request fails again. ``None`` for any other error.
+        Status 400 means that the same request fails again. ``None`` for any other error, and
+        for one that names no picture: a chat that is too long, or a filter, gives 400 too.
         """
-        data = getattr(error, "data", None)
-        if not attachments or not isinstance(data, dict) or data.get("statusCode") != 400:
+        found = getattr(error, "data", None)
+        data = found if isinstance(found, dict) else {}
+        status = data.get("statusCode") or (400 if _STATUS_400.search(str(error)) else None)
+        if not attachments or status != 400:
             return None
         refused = attachments
         if where := str(data.get("providerErrorParam") or ""):
-            if "image" not in where:
+            part = _CONTENT_PART.search(where)
+            if part is None:
                 return None
             # The message is its text, and then a line of text before each picture.
-            part = _CONTENT_PART.search(where)
-            index, rest = divmod(int(part[1]) if part else 0, 2)
+            index, rest = divmod(int(part[1]), 2)
             if rest == 0 and 0 < index <= len(attachments):
                 refused = [attachments[index - 1]]
+        elif "image" not in str(error).lower():
+            return None
         digests = [_digest(str(picture.get("data"))) for picture in refused]
-        self._refused_pictures.update(digests)
+        self._refused_pictures.update((self._model, digest) for digest in digests)
         names = _named([self._picture_names.get(digest, "") for digest in digests])
         if len(refused) == 1:
             return (
@@ -239,6 +255,9 @@ class CopilotSdk:
             if "agentId" in hook_input:
                 self._sub_agent_calls.add(call)
             arguments = tool_arguments(hook_input.get("toolArgs"))
+            # The mode can change to Plan during a turn that began with these tools.
+            if self.execution == "plan" and hook_input.get("toolName") in _LEFT_OUT_IN_PLAN:
+                return {"permissionDecision": "deny", "permissionDecisionReason": _PLAN_FIRST}
             if leaves_sandbox(arguments):
                 self._unsandboxed_calls.add(call)
             self._judged_calls[call] = (str(hook_input.get("toolName")), arguments)
@@ -358,7 +377,10 @@ class CopilotSdk:
         )
         from omnigent.inner.copilot_executor import COPILOT_HOST_ENV_VAR, _safe_stop
 
-        if execution_mode() == "plan":  # every new session starts in the chosen mode
+        self._model = model
+        # A new session starts in the chosen mode, and a chat in Plan goes on in it.
+        execution = "plan" if self.execution == "plan" else execution_mode()
+        if execution == "plan":
             tools = _tools_in_plan(tools)
 
         try:
@@ -415,7 +437,7 @@ class CopilotSdk:
             self._hooks_run = False
             session = await client.create_session(**session_options)
             await asyncio.to_thread(note_opened, session.session_id)
-            await verify_session_modes(executor, session)
+            await verify_session_modes(executor, session, execution)
             if state.closed:
                 await _safe_stop(session)
                 raise SessionStopped
@@ -432,17 +454,17 @@ class CopilotSdk:
         """Give an open session this turn's tools and keep its conversation.
 
         The set differs between turns: the browser tools come only while a viewer watches, and
-        the tools that write files are back once the plan is approved.
+        the tools that change something are back once the plan is approved.
         """
-        from omnigent._fork.copilot_modes import execution_mode
         from omnigent.inner.copilot_executor import _tools_fingerprint
 
-        if self.execution == "plan":
+        reported = self.execution
+        if reported == "plan":
             tools = _tools_in_plan(tools)
             fingerprint = _tools_fingerprint(tools)
         session = state.session
         if session is not None and state.tools_fingerprint not in (None, fingerprint):
-            from omnigent._fork.copilot_modes import verify_session_modes
+            from omnigent._fork.copilot_modes import set_modes_after_resume
 
             executor = self._executor
             self._bridged_tool_names = _tool_names(tools)
@@ -454,9 +476,8 @@ class CopilotSdk:
             if state.provider_config is not None:
                 options = _with_byok_provider(options, state.provider_config, state.model)
             client: Any = state.client  # type: ignore[explicit-any]
-            plan_left = execution_mode() == "plan" and self.execution != "plan"
             state.session = await client.resume_session(session.session_id, **options)
-            await verify_session_modes(executor, state.session, plan_left=plan_left)
+            await set_modes_after_resume(executor, state.session, reported)
             state.session_options = options
         state.tools_fingerprint = fingerprint
 

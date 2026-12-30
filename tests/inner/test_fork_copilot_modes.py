@@ -1,6 +1,9 @@
 """Copilot SDK permission and execution modes: applied, read back, and never past policy."""
 
 import asyncio
+import importlib
+import inspect
+import pkgutil
 import sys
 import types
 from types import SimpleNamespace
@@ -16,9 +19,15 @@ from copilot.session_events import PermissionMode, PermissionRequestedData, Sess
 
 from omnigent._fork import copilot_modes as modes
 from omnigent._fork import patches
+from omnigent.inner import copilot_sdk_session
 from omnigent.inner.copilot_executor import CopilotExecutor, CopilotProviderConfig
+from omnigent.inner.executor import ExecutorConfig
+from omnigent.policies.builtins.safety import SCHEDULED_TASK_APPROVAL_TOOLS
+from omnigent.runner import tool_dispatch
 from omnigent.server.schemas import ElicitationResult
-from tests.inner.test_copilot_executor import _install_fake_copilot, _user
+from omnigent.tools import builtins
+from omnigent.tools.base import Tool
+from tests.inner.test_copilot_executor import _ev, _install_fake_copilot, _user
 from tests.inner.test_copilot_executor_hook import (
     _hook_input,
     _recording_evaluator,
@@ -57,6 +66,19 @@ def runtime(permission: str = "manual", execution: str = "interactive", lifts_to
         ),
     )
     return SimpleNamespace(rpc=rpc, permission_mode_result=None, state=state, on=lambda _: None)
+
+
+_NAMES = ("sys_os_read", "sys_session_list", *sorted(copilot_sdk_session._LEFT_OUT_IN_PLAN))
+_TOOLS = [{"name": name, "description": "", "parameters": {}} for name in _NAMES]
+
+
+def _mode_changed(mode: str) -> tuple[str, dict[str, Any]]:
+    """The runtime's report of the execution mode *mode*."""
+    return _ev("SESSION_MODE_CHANGED", newMode=mode)
+
+
+def _given(options: dict[str, Any]) -> tuple[str, ...]:
+    return tuple(tool.name for tool in options["tools"]["definitions"])
 
 
 def holder(permission: str, skills: str | list[str] = "all") -> SimpleNamespace:
@@ -464,37 +486,192 @@ def installed_runtime(monkeypatch: pytest.MonkeyPatch, session) -> None:
 
 
 @pytest.mark.parametrize("execution", ["plan", "agent"])
-async def test_the_tools_that_write_files_are_back_once_the_plan_is_approved(
+async def test_the_tools_that_change_something_are_back_once_the_plan_is_approved(
     monkeypatch: pytest.MonkeyPatch, enrolled, execution: str
 ) -> None:
-    """In Plan the model saved its plan with them, and the person got a card for it."""
+    """In Plan the model saved its plan with them, and in Assisted nobody was asked."""
     enrolled(execution)
-    state = _install_fake_copilot(monkeypatch, [[], [], []])
+    approved = [_mode_changed("interactive")] if execution == "plan" else []
+    state = _install_fake_copilot(monkeypatch, [[], approved, []])
     session = runtime("manual")
     installed_runtime(monkeypatch, session)
-    names = ("sys_os_read", "sys_os_write", "sys_os_edit", "sys_os_shell")
-    tools = [{"name": name, "description": "", "parameters": {}} for name in names]
     executor = CopilotExecutor(github_token="fixture-token")
     try:
-        for text in ("plan it", "change it"):
-            _ = [event async for event in executor.run_turn([_user(text)], tools, "")]
-        if execution == "plan":
-            executor._sdk.execution = "agent"  # as the runtime reports it after an approval
-        _ = [event async for event in executor.run_turn([_user("go on")], tools, "")]
+        for text in ("plan it", "change it", "go on"):
+            _ = [event async for event in executor.run_turn([_user(text)], _TOOLS, "")]
     finally:
         await executor.close()
 
-    def given(options: dict[str, Any]) -> tuple[str, ...]:
-        return tuple(tool.name for tool in options["tools"]["definitions"])
-
-    [created] = map(given, state["create_kwargs"])
-    resumed = [given(options) for _, options in state["resume_calls"]]
+    [created] = map(_given, state["create_kwargs"])
+    resumed = [_given(options) for _, options in state["resume_calls"]]
     if execution == "plan":
-        assert (created, resumed) == (("sys_os_read", "sys_os_shell"), [names])
+        assert (created, resumed) == (_NAMES[:2], [_NAMES])
     else:
-        assert (created, resumed) == (names, [])
+        assert (created, resumed) == (_NAMES, [])
     # The resume must not put the chat back into Plan.
     assert session.state["execution"] is SessionMode.INTERACTIVE
+
+
+@pytest.mark.parametrize("config", [None, ExecutorConfig(model="another-model")])
+async def test_a_chat_that_went_into_plan_stays_in_it(
+    monkeypatch: pytest.MonkeyPatch, enrolled, config: ExecutorConfig | None
+) -> None:
+    """A new set of tools or another model put it back into the mode that the chat began in."""
+    enrolled("agent")
+    state = _install_fake_copilot(monkeypatch, [[_mode_changed("plan")], []])
+    session = runtime("manual")
+    installed_runtime(monkeypatch, session)
+    executor = CopilotExecutor(github_token="fixture-token")
+    try:
+        _ = [event async for event in executor.run_turn([_user("hi")], _TOOLS, "")]
+        hook = state["create_kwargs"][0]["hooks"]["handlers"]["on_pre_tool_use"]
+        # A turn that goes into Plan began with the tool.
+        refused = await hook(_hook_input("sys_os_write", {"path": "a.txt"}), {})
+        _ = [event async for event in executor.run_turn([_user("go on")], _TOOLS, "", config)]
+    finally:
+        await executor.close()
+    assert refused["permissionDecision"] == "deny"
+    options = state["create_kwargs"][1] if config else state["resume_calls"][0][1]
+    assert _given(options) == _NAMES[:2]
+    assert session.state["execution"] is SessionMode.PLAN and executor._sdk.execution == "plan"
+
+
+async def test_new_tools_do_not_bring_a_looser_mode_back(
+    monkeypatch: pytest.MonkeyPatch, enrolled
+) -> None:
+    """A resume restores the modes of the session's history."""
+    enrolled("agent")
+    monkeypatch.setenv("HARNESS_COPILOT_PERMISSION_MODE", "manual")
+    state = _install_fake_copilot(monkeypatch, [[_mode_changed("autopilot")], []])
+    session = runtime("manual")
+    installed_runtime(monkeypatch, session)
+    executor = CopilotExecutor(github_token="fixture-token")
+    try:
+        _ = [event async for event in executor.run_turn([_user("hi")], _TOOLS[:1], "")]
+        session.state.update(permission="allow-all", execution=SessionMode.AUTOPILOT)
+        events = [event async for event in executor.run_turn([_user("go on")], _TOOLS, "")]
+    finally:
+        await executor.close()
+    assert type(events[-1]).__name__ == "TurnComplete" and len(state["resume_calls"]) == 1
+    assert session.state == {"permission": "manual", "execution": SessionMode.INTERACTIVE}
+
+
+# In Plan these stay. They write no file, run no command and drive no session.
+_READS = {
+    "browser_screenshot",
+    "browser_snapshot",
+    "hindsight_recall",
+    "hindsight_reflect",
+    "list_comments",
+    "load_skill",
+    "memory_get",
+    "memory_list",
+    "memory_search",
+    "nimble_extract",
+    "nimble_research",
+    "read_skill_file",
+    "search_conversations",
+    "sys_advise_models",
+    "sys_agent_get",
+    "sys_agent_list",
+    "sys_files_download",
+    "sys_files_list",
+    "sys_journal_read",
+    "sys_list_models",
+    "sys_os_read",
+    "sys_policy_registry",
+    "sys_project_list",
+    "sys_read_inbox",
+    "sys_scheduled_task_list",
+    "sys_session_get_history",
+    "sys_session_get_info",
+    "sys_session_list",
+    "sys_space_action_list",
+    "sys_space_comment_list",
+    "sys_space_describe",
+    "sys_space_get",
+    "sys_space_list",
+    "sys_space_revision_get",
+    "sys_terminal_list",
+    "sys_terminal_read",
+    "sys_user_inbox_list",
+    "sys_workflow_list",
+    "sys_workflow_load",
+    "ui_open_file",
+    "web_fetch",
+    "web_read",
+    "web_search",
+}
+# These change Omnigent's own records, stop something, or act in the page that a person sees.
+_NO_FILE_COMMAND_OR_SESSION = {
+    "browser_check",
+    "browser_click",
+    "browser_drag",
+    "browser_go_back",
+    "browser_go_forward",
+    "browser_hover",
+    "browser_navigate",
+    "browser_press_key",
+    "browser_reload",
+    "browser_scroll",
+    "browser_select_option",
+    "browser_tabs",
+    "browser_type",
+    "hindsight_retain",
+    "memory_delete",
+    "memory_write",
+    "sys_add_policy",
+    "sys_cancel_async",
+    "sys_cancel_task",
+    "sys_files_upload",
+    "sys_files_upload_factory_image_v1",
+    "sys_journal_write_note",
+    "sys_journal_write_plan",
+    "sys_journal_write_status",
+    "sys_project_update",
+    "sys_scheduled_task_delete",
+    "sys_session_close",
+    "sys_session_compact",
+    "sys_session_link_pr",
+    "sys_session_rename",
+    "sys_session_share",
+    "sys_session_update",
+    "sys_space_action_update",
+    "sys_space_comment_update",
+    "sys_space_create",
+    "sys_space_publish",
+    "sys_space_records",
+    "sys_space_rename",
+    "sys_space_revision_create",
+    "sys_terminal_close",
+    "sys_timer_cancel",
+    "sys_timer_set",
+    "sys_trigger_subscription_update",
+    "sys_user_inbox_post",
+    "sys_watch_cancel",
+    "sys_workflow_request_input",
+    "sys_workflow_save",
+    "update_comment",
+}
+# A person approves each call in every mode, and what it saves runs later.
+_ASKED_BY_THE_SERVER = {
+    "sys_reminder_set",
+    "sys_scheduled_task_create",
+    "sys_scheduled_task_update",
+}
+
+
+def test_every_tool_of_ours_is_left_out_of_a_plan_or_known_to_be_harmless() -> None:
+    """A new tool fails here until somebody says what it does."""
+    left_out = copilot_sdk_session._LEFT_OUT_IN_PLAN
+    known = [left_out, _READS, _NO_FILE_COMMAND_OR_SESSION, _ASKED_BY_THE_SERVER]
+    ours = set(tool_dispatch._ALL_LOCAL_TOOLS)
+    for module in pkgutil.iter_modules(builtins.__path__, f"{builtins.__name__}."):
+        for tool in vars(importlib.import_module(module.name)).values():
+            if inspect.isclass(tool) and issubclass(tool, Tool) and not inspect.isabstract(tool):
+                ours.add(tool.name())
+    assert ours == set().union(*known) and len(ours) == sum(map(len, known))
+    assert _ASKED_BY_THE_SERVER | {"sys_watch_set"} == SCHEDULED_TASK_APPROVAL_TOOLS
 
 
 @pytest.mark.parametrize(
@@ -528,13 +705,19 @@ async def test_policy_ask_is_asked_in_the_hook_in_every_gated_session(
 
 
 async def refreshed_turn(
-    monkeypatch: pytest.MonkeyPatch, mode: str, session: SimpleNamespace, **restored: object
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+    session: SimpleNamespace,
+    first: list[tuple[str, dict[str, Any]]] | None = None,
+    **restored: object,
 ) -> tuple[list[str], dict]:
     """Run two turns; the second resumes with a new token into the *restored* modes.
 
+    The *first* turn has these events.
+
     Gives the events of the second by name, and a reported mode by its own.
     """
-    state = _install_fake_copilot(monkeypatch, [[], []])
+    state = _install_fake_copilot(monkeypatch, [first or [], []])
     installed_runtime(monkeypatch, session)
     monkeypatch.setenv("HARNESS_COPILOT_PERMISSION_MODE", mode)
     keys = iter(["fixture-key-1", "fixture-key-2"])
@@ -597,10 +780,9 @@ async def test_an_approved_plan_is_not_planned_again_after_a_new_token(
 ) -> None:
     enrolled("plan")
     session = runtime("manual")
-    if approved:
-        # The first turn ends in the mode an approved plan goes on in.
-        session.rpc.mode.get.side_effect = [SessionMode.PLAN, *[SessionMode.INTERACTIVE] * 3]
-    names, _ = await refreshed_turn(monkeypatch, "manual", session)
+    # The runtime reports the mode that an approved plan goes on in.
+    first = [_mode_changed("interactive")] if approved else []
+    names, _ = await refreshed_turn(monkeypatch, "manual", session, first)
     # The page then shows that the chat has left the plan.
     assert names == ["manual" if approved else "plan", "TurnComplete"]
     wanted = SessionMode.INTERACTIVE if approved else SessionMode.PLAN
