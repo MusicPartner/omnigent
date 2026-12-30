@@ -1131,21 +1131,18 @@ async def refuse_unwatched_question(
     from omnigent._fork.card_deadline import note_question
     from omnigent.server.routes._sessions.common import _session_active_response_cache
 
-    if registers_later:
-        # The worker's own cards have the note already.
-        await note_question(session_id, event)
-
     elicitation_id = event.get("elicitation_id")
     if not isinstance(elicitation_id, str):
         return False
     turn = _session_active_response_cache.get(session_id)
     session = await asyncio.to_thread(conversation_store.get_conversation, session_id)
-    if session is None:
-        return False
-    mode = await asyncio.to_thread(_automatic_mode, session)
+    mode = await asyncio.to_thread(_automatic_mode, session) if session is not None else None
+    watched = mode is None or await asyncio.to_thread(_is_watched, session_id)
+    if watched and registers_later:
+        # Only a card that is shown needs the note; the worker's own cards have it already.
+        await note_question(session_id, event)
     if mode is None:
         return False
-    watched = await asyncio.to_thread(_is_watched, session_id)
 
     async def answer() -> None:
         from omnigent.server.routes._sessions.common import get_server_runner_router

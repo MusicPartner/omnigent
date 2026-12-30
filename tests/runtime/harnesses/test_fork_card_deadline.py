@@ -5,11 +5,13 @@ from __future__ import annotations
 import asyncio
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 
 from omnigent._fork import card_deadline, patches, unattended
 from omnigent.policies.types import PolicyResult
+from omnigent.runtime import session_stream
 from omnigent.runtime.harnesses import _scaffold
 from omnigent.server import fork_acp_launch_harness
 from omnigent.server.routes._sessions import orchestration
@@ -119,9 +121,8 @@ async def test_a_card_that_the_runner_waits_for_says_it(
     shown: list[dict[str, Any]] = []
     store = SimpleNamespace(get_conversation=lambda _session: None)
     monkeypatch.setattr(fork_acp_launch_harness, "session_harness_id", lambda _session: harness)
-    monkeypatch.setattr(
-        orchestration.session_stream, "publish", lambda _session, event: shown.append(event)
-    )
+    # Not on orchestration's lazy proxy: the undo would pin the function there for later tests.
+    monkeypatch.setattr(session_stream, "publish", lambda _session, event: shown.append(event))
     monkeypatch.setattr(
         orchestration, "_publish_elicitation_request_to_ancestors", lambda *_args: None
     )
@@ -138,6 +139,26 @@ async def test_a_card_that_the_runner_waits_for_says_it(
 
     [card] = shown
     assert card["params"]["message"] == (f"Run it?\n{_NOTE}" if says_it else "Run it?")
+
+
+async def test_a_refused_question_does_not_wait_for_the_note(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A slow lookup of the harness would delay the "no", or give it to the next turn."""
+    lookup = Mock(return_value="claude-sdk")
+    monkeypatch.setattr(fork_acp_launch_harness, "session_harness_id", lookup)
+    monkeypatch.setattr(unattended, "_automatic_mode", lambda _session: "scheduled run")
+    monkeypatch.setattr(unattended, "_is_watched", lambda _session: False)
+    monkeypatch.setattr(unattended, "_publish_refused_question", Mock())
+    monkeypatch.setattr(unattended, "_FORM_ANSWER_DELAYS", ())
+    event = {"elicitation_id": "elicit_1", "params": {"message": "Run it?"}}
+
+    assert await unattended.refuse_unwatched_question(
+        "conv_1", event, Mock(), registers_later=True
+    )
+    await asyncio.gather(*unattended._card_watchers)
+
+    lookup.assert_not_called()
 
 
 def test_a_retry_still_finds_its_open_card() -> None:
