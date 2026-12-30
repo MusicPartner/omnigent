@@ -24,6 +24,7 @@ from tests.runner.conftest import (
     _FakeProcessManager,
     _runner_client,
     _ScriptedHarnessClient,
+    _spec_resolver_returning,
     _sse,
 )
 from tests.runner.helpers import NullServerClient
@@ -77,6 +78,50 @@ async def test_compact_runs_as_a_turn_of_the_sdk_session() -> None:
     assert answer.status_code == 200, answer.text
     assert len(harness.posted_bodies) == 1
     assert '"/compact"' in json.dumps(harness.posted_bodies[0])
+
+
+@pytest.mark.parametrize("harness", ["copilot", "claude-sdk"])
+async def test_compact_does_not_ask_for_another_model_than_the_live_worker_has(
+    monkeypatch: pytest.MonkeyPatch, harness: str
+) -> None:
+    """Another model replaces the worker, and with it the conversation to compact."""
+    model_env = f"HARNESS_{harness.upper().replace('-', '_')}_MODEL"
+    build = runner_app._build_spawn_env_from_spec
+
+    def with_default(*args: Any, model_override: str | None = None, **kwargs: Any) -> Any:
+        # As a project's connection does: its default stands where nobody chose a model.
+        env = build(*args, model_override=model_override, **kwargs)
+        return {**(env or {}), model_env: model_override or "default-model"}
+
+    monkeypatch.setattr(runner_app, "_build_spawn_env_from_spec", with_default)
+    turn = [
+        _sse({"type": "response.created", "response": {"id": "resp_1"}}),
+        _sse({"type": "response.completed", "response": {"id": "resp_1"}}),
+    ]
+    worker = _ScriptedHarnessClient(turn)
+    manager = _FakeProcessManager(worker)
+    app = create_runner_app(
+        process_manager=manager,  # type: ignore[arg-type]
+        spec_resolver=await _spec_resolver_returning(_harness_spec(harness)),
+        server_client=NullServerClient(),  # type: ignore[arg-type]
+    )
+    message = {
+        "type": "message",
+        "role": "user",
+        "content": [{"type": "input_text", "text": "hi"}],
+        "model_override": "picked-model",
+    }
+    asked: list[str | None] = []
+    async with _runner_client(app) as client:
+        session_id = await _create(client)
+        for count, event in enumerate((message, {"type": "compact"}, message), start=1):
+            await client.post(f"/v1/sessions/{session_id}/events", json=event)
+            async with asyncio.timeout(5):
+                while len(worker.posted_bodies) < count or manager.has_active_turn(session_id):
+                    await asyncio.sleep(0.02)
+            asked.append((manager.get_client_calls[-1][2] or {}).get(model_env))
+
+    assert asked == ["picked-model", None, "picked-model"]
 
 
 @pytest.mark.parametrize(

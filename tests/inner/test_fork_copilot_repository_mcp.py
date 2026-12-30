@@ -201,7 +201,7 @@ async def test_a_person_who_inherits_no_servers_gets_only_the_allowed_ones(
 
 
 class _Mcp:
-    """The MCP requests of an SDK session."""
+    """The MCP requests of an SDK session, answered as SDK 2.0.16 does."""
 
     def __init__(self, configured: tuple[str, ...] = (), fails: tuple[str, ...] = ()) -> None:
         self.started: dict[str, dict[str, Any]] = {}
@@ -209,16 +209,20 @@ class _Mcp:
         self._fails = fails
 
     async def list_configured(self) -> SimpleNamespace:
-        return SimpleNamespace(servers=[SimpleNamespace(name=name) for name in self._configured])
+        names = (*self._configured, *self.started)
+        return SimpleNamespace(servers=[SimpleNamespace(name=name) for name in names])
 
     async def is_server_running(self, name: str) -> SimpleNamespace:
+        if not self.started:
+            raise RuntimeError("No MCP host initialized")
         return SimpleNamespace(running=name in self.started)
 
     async def start_server(self, request: tuple[str, dict[str, Any]]) -> None:
         name, config = request
         if name in self._fails:
             raise RuntimeError("no such program")
-        assert name not in self.started
+        if name in self.started:
+            raise RuntimeError(f'MCP server "{name}" is already configured')
         self.started[name] = config
 
 
@@ -269,6 +273,15 @@ async def test_an_sdk_session_starts_them_beside_the_persons_own(
     assert "servers" not in options.get("mcp", {})
     assert not {"enable_config_discovery", "filesystem"} & options.keys()
     assert len(state["resume_calls"]) == 1
+
+
+async def test_a_resumed_sdk_session_that_still_has_them_does_not_start_them_again(
+    monkeypatch: pytest.MonkeyPatch, repo: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    _configure(repo, {"wiki": _WIKI})
+    mcp = _Mcp()
+    await _sdk_turns(monkeypatch, mcp, repo)
+    assert set(mcp.started) == {"wiki"} and "did not start" not in caplog.text
 
 
 async def test_a_resumed_sdk_session_gets_them_again(

@@ -112,18 +112,27 @@ async def test_a_client_that_has_read_nothing_has_nothing_to_compact(
 @pytest.mark.parametrize(
     "change", [{"model": "gpt-other"}, {"extra": {"reasoning_effort": "high"}}]
 )
-async def test_compact_after_a_model_or_effort_change_is_no_prompt(
+async def test_compact_after_a_model_or_effort_change_works_on_the_open_session(
     monkeypatch: pytest.MonkeyPatch, compactions: list[Any], change: dict[str, Any]
 ) -> None:
-    """The change ends the client that has read the chat, so the new one has read nothing."""
-    state = _install_fake_copilot(monkeypatch, [[_ev("ASSISTANT_MESSAGE", content="hello")]])
+    """Closing the session that has read the chat would leave nothing to compact."""
+    answer = [_ev("ASSISTANT_MESSAGE", content="hello")]
+    state = _install_fake_copilot(monkeypatch, [answer, answer])
     executor = CopilotExecutor(github_token="gho_x")
     await _turn(executor, "hi")
-
-    messages = [_user("hi"), _user("/compact")]
+    compactions.append("what was said")
     config = ExecutorConfig(**change)
-    events = [event async for event in executor.run_turn(messages, [], "SYS", config)]
 
-    assert events[-1].response == NOTHING_TO_COMPACT
-    assert state["sent"] == ["hi"]
+    async def changed(*texts: str) -> list[Any]:
+        messages = [_user(text) for text in texts]
+        return [event async for event in executor.run_turn(messages, [], "NEW SYS", config)]
+
+    events = await changed("hi", "/compact")
+    assert [e.summary for e in events if isinstance(e, CompactionComplete)] == ["what was said"]
+    assert len(state["create_kwargs"]) == 1
+
+    # The choice counts from the next message, which brings the whole chat along.
+    await changed("hi", "/compact", "go on")
+    assert len(state["create_kwargs"]) == 2
+    assert "Conversation so far:" in state["sent"][-1]
     await executor.close()
