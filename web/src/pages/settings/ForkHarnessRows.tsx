@@ -2,6 +2,8 @@ import { createContext, type ReactNode, useContext, useMemo } from "react";
 import { useAcpHarnessIds, useHarnessLabels } from "@/lib/agentLabels";
 import { Link } from "@/lib/routing";
 import { TriangleAlertIcon } from "lucide-react";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { hostDiskWarning } from "@/lib/hostDiskStatus";
 import { cn } from "@/lib/utils";
 import type { Host } from "@/hooks/useHosts";
 
@@ -141,6 +143,37 @@ export function HarnessGrid({
       <div className={className}>{rows.filter((row) => row.kind !== "acp").map(children)}</div>
       <AcpAgentsSection host={host} cards={acp.map(children)} className={className} />
     </VersionsContext.Provider>
+  );
+}
+
+/** A notice of its own for a machine that is low on disk space, with each full volume. */
+export function DiskNotice({ host }: { host: Host }) {
+  const title = hostDiskWarning(host);
+  if (!title) return null;
+  return (
+    <Alert
+      role="status"
+      className={cn(
+        "my-6",
+        host.disk_status?.level === "critical"
+          ? "border-destructive/50 bg-destructive/5 text-destructive"
+          : "border-amber-500/30 bg-amber-500/10 *:[svg]:text-amber-600 dark:*:[svg]:text-amber-500",
+      )}
+    >
+      <TriangleAlertIcon aria-hidden />
+      <AlertTitle>{title}</AlertTitle>
+      <AlertDescription className="text-foreground/80">
+        {host.disk_status?.volumes
+          .filter((v) => v.level !== "normal")
+          .map((v) => (
+            <div key={v.path}>
+              {(v.free_bytes / 1024 ** 3).toFixed(1)} GiB free of{" "}
+              {(v.total_bytes / 1024 ** 3).toFixed(0)} GiB on {v.path}
+            </div>
+          ))}
+        <p>Free space to keep git writes and sessions working.</p>
+      </AlertDescription>
+    </Alert>
   );
 }
 

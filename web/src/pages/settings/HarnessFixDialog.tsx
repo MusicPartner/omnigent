@@ -42,7 +42,7 @@ import { copyText } from "@/lib/clipboard";
 import {
   COPILOT_LOGIN_COMMAND,
   isCopilotAccountHarness,
-  usedCopilotAccount,
+  signedInAccount,
 } from "@/lib/forkCopilotAccount";
 import { builtinHarness } from "@/lib/harnessRows";
 import {
@@ -575,10 +575,8 @@ export function HarnessFixDialog(props: HarnessFixDialogProps) {
             configuredHarnesses = refreshed.configured_harnesses;
             harnessAccounts = refreshed.harness_accounts;
           }
-          const signedIn = harnessAccounts?.[accountKey];
-          const identity = isCopilot
-            ? usedCopilotAccount(signedIn, harness)
-            : [signedIn?.email, signedIn?.plan].filter(Boolean).join(" · ");
+          const signedIn = signedInAccount(harnessAccounts?.[accountKey], harness);
+          const identity = [signedIn?.email, signedIn?.plan].filter(Boolean).join(" · ");
           setDeviceLogin(null);
           if (configuredHarnesses?.[harness] === "tmux-unavailable") {
             enterStep(TMUX_STEP);
@@ -616,17 +614,7 @@ export function HarnessFixDialog(props: HarnessFixDialogProps) {
       if (pollAbort.current === controller) pollAbort.current = null;
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [
-    accountKey,
-    deviceLogin,
-    enterStep,
-    finish,
-    harness,
-    harnessLabel,
-    hostId,
-    hostName,
-    isCopilot,
-  ]);
+  }, [accountKey, deviceLogin, enterStep, finish, harness, harnessLabel, hostId, hostName]);
 
   const parts = useSettingsOverlayParts();
   return (
