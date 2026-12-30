@@ -82,6 +82,12 @@ def dispatch_server_request(session: Any, message: dict[str, Any]) -> None:
     method = message.get("method")
     if not isinstance(method, str) or message.get("id") is None or method in _HANDLED_ELSEWHERE:
         return
+    if getattr(session, "elicitation_handler", None) is not None:
+        from omnigent.server.routes._codex_elicitation import CODEX_ELICITATION_METHODS
+
+        # Upstream's turn loop shows these itself, for an executor such as Databricks Genie's.
+        if method in CODEX_ELICITATION_METHODS:
+            return
     coro = (
         answer_user_input(session, message)
         if method == REQUEST_USER_INPUT

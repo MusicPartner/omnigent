@@ -21,6 +21,7 @@ from omnigent._fork.copilot_native_policy import _end_orphan
 from omnigent.harnesses.copilot_native import bridge, forwarder
 from omnigent.inner.native_attachments import attachment_cache_dir
 from omnigent.native.windows_bridge_cleanup import former_copilot_folder
+from tests._helpers.windows_reparse_points import link_directory
 
 pytestmark = pytest.mark.windows_only
 
@@ -208,3 +209,25 @@ async def test_deleting_a_session_removes_its_former_folder_and_attachments(
 
     assert not former.exists() and not caches[0].exists()
     assert other.exists() and caches[1].exists()
+
+
+async def test_deleting_a_session_keeps_the_attachments_behind_a_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from unittest.mock import AsyncMock
+
+    from omnigent.native import windows_bridge_cleanup
+
+    monkeypatch.setattr(windows_bridge_cleanup, "_prune_login_keys", lambda: None)
+    elsewhere = _former("another")
+    cache = attachment_cache_dir(elsewhere)
+    cache.mkdir(parents=True)
+    link = former_copilot_folder(bridge.bridge_dir_for_session_id(_SESSION))
+    assert link is not None
+    link_directory(link, elsewhere)
+    delete = windows_bridge_cleanup.wrap_delete_native_bridge_dirs(AsyncMock(), None)
+
+    await delete(server_client=None, session_id=_SESSION)
+
+    assert not link.is_junction()
+    assert cache.is_dir() and (elsewhere / "bridge.json").is_file()

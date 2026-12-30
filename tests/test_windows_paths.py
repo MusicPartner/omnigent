@@ -3,6 +3,7 @@ from __future__ import annotations
 import ctypes
 import os
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -45,6 +46,27 @@ def test_long_temp_variables_are_left_alone(tmp_path: Path) -> None:
     windows_paths.normalize_temp_environment(environ)
 
     assert environ == {"TEMP": str(tmp_path)}
+
+
+def test_two_spellings_name_one_entry_only_where_the_folder_ignores_case(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "Repo").mkdir()
+    (tmp_path / "Repo" / "file.txt").touch()
+    file = tmp_path / "Repo" / "file.txt"
+
+    assert windows_paths.same_entry(file, tmp_path / "REPO" / "FILE.txt")
+    assert windows_paths.same_entry(file.with_name("new"), tmp_path / "REPO" / "new")
+    # Nothing tells whether these would become one file or two.
+    assert not windows_paths.same_entry(file.with_name("new"), file.with_name("NEW"))
+    assert not windows_paths.same_entry(file, tmp_path / "Other" / "file.txt")
+
+    # In a folder of WSL, or one with case sensitivity, each spelling is its own entry.
+    monkeypatch.setattr(
+        windows_paths.os, "lstat", lambda path: SimpleNamespace(st_ino=str(path), st_dev=1)
+    )
+    assert not windows_paths.same_entry(file, tmp_path / "REPO" / "file.txt")
+    assert windows_paths.same_entry(file, str(file))
 
 
 def test_verbatim_prefix_is_dropped_only_from_the_front() -> None:

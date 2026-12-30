@@ -110,7 +110,8 @@ async def test_a_server_that_sends_no_mark_back_leaves_every_question() -> None:
 
     session.ex._policy_evaluator = older_server  # type: ignore[assignment]
     assert await session.runs(SHELL, REQUEST) is False
-    assert session.cards == ["policy", "policy", "own"]
+    # The policies are asked once for the call; the person still answers Copilot's own question.
+    assert session.cards == ["policy", "own"]
 
 
 async def test_an_accepted_card_grants_this_call_alone() -> None:

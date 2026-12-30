@@ -16,6 +16,7 @@ from omnigent.project_connection_models import (
     restrict_model_options,
     snapshot_model_options,
     with_project_models,
+    wrap_build_session_response,
 )
 from omnigent.server.auth import LEVEL_OWNER
 from tests._helpers.managed_route import routed_labels
@@ -199,6 +200,38 @@ async def test_a_session_on_the_persons_own_account_keeps_the_accounts_models(
     # The counterpart on the connection.
     offered, _ = await answer(routed_labels("copilot+isolated", CID))
     assert [row["id"] for row in offered] == models
+
+
+@pytest.mark.parametrize("family", ["claude", "codex", "copilot"])
+@pytest.mark.parametrize(
+    ("picked", "offered", "shown"),
+    [
+        # The connection has the model from another provider only, and that one runs.
+        ("azure:gpt-6-luna", ["openai:gpt-6-luna"], "openai:gpt-6-luna"),
+        ("azure:gpt-6-luna", ["openai:gpt-6-luna", "azure:gpt-6-luna"], "azure:gpt-6-luna"),
+        # A name that no entry matches is sent as it is, and an alias names no provider.
+        ("azure:gpt-6-luna", ["openai:gpt-6-astra"], "azure:gpt-6-luna"),
+        ("azure:gpt-6-luna", [], "azure:gpt-6-luna"),
+        ("azure:claude-x[1m]", ["anthropic:claude-x"], "anthropic:claude-x[1m]"),
+        ("opus", ["anthropic:claude-opus-5-5"], "opus"),
+        (None, ["openai:gpt-6-luna"], None),
+    ],
+)
+def test_a_session_shows_the_model_that_its_connection_runs(
+    family: str, picked: str | None, offered: list[str], shown: str | None
+) -> None:
+    rows = [SimpleNamespace(id=model, isDefault=not n) for n, model in enumerate(offered)]
+
+    def answer(labels: dict[str, str]) -> tuple[str | None, str | None]:
+        response = SimpleNamespace(
+            labels=labels, model_options=rows, model_override=picked, llm_model=picked
+        )
+        wrap_build_session_response(lambda: response)()
+        return response.model_override, response.llm_model
+
+    assert answer(routed_labels(f"{family}+isolated", CID)) == (shown, shown)
+    # On the person's own account, nothing but the pick is known.
+    assert answer({}) == (picked, picked)
 
 
 @pytest.mark.parametrize("enforce", [True, False])

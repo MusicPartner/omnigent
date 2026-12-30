@@ -153,13 +153,17 @@ def remembered_tool(
     return name if kind == "shell" or (kind == "mcp" and not of_sub_agent) else None
 
 
-async def result_answer(port: BridgePort, payload: Mapping[str, Any]) -> dict[str, str] | None:  # type: ignore[explicit-any]
+async def result_answer(  # type: ignore[explicit-any]
+    port: BridgePort, payload: Mapping[str, Any], call: PolicyToolCall | None = None
+) -> dict[str, str] | None:
     """Answer Copilot's hook about a call that ended; ``None`` when no policy objects to it.
 
     The model gets a warning beside the result, as from Claude Code's hook. The result itself
     is not withheld.
+
+    :param call: The call as the policies saw it, where that is not the SDK's form.
     """
-    call = PolicyToolCall(*hook_policy_input(payload["toolName"], payload.get("toolArgs")))
+    call = call or PolicyToolCall(*hook_policy_input(payload["toolName"], payload.get("toolArgs")))
     outcome = (
         {"error": payload["error"]}
         if "error" in payload

@@ -19,17 +19,10 @@ class LatestVersionSource:
     name: str
 
 
-_UPDATABLE_CLI_KEYS = frozenset(
+# The install keys whose installer Settings may run again as an update.
+UPDATABLE_INSTALL_KEYS = frozenset(
     {"anthropic", "openai", "pi", "opencode", "qwen", "acp:copilot-cli"}
 )
-
-
-def updatable_install_keys() -> frozenset[str]:
-    """Return the install keys whose installer Settings may run again as an update."""
-    from omnigent.acp_cli_harnesses import ACP_CLI_HARNESSES
-
-    packaged = {name for name, row in ACP_CLI_HARNESSES.items() if row.install.package}
-    return _UPDATABLE_CLI_KEYS | packaged
 
 
 def latest_source(spec: HarnessInstallSpec) -> LatestVersionSource | None:

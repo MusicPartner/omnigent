@@ -86,6 +86,15 @@ class _Copilot:
         allowed, _option = await self.executor._decide_permission({"toolCall": call})
         return allowed
 
+    async def asks(self, arguments: object, call_id: str = "1", kind: str = "other") -> bool:
+        """Copilot's own request about a call, which it titles with a text of its choice."""
+        call = {"toolCallId": call_id, "kind": kind, "rawInput": arguments, "title": "Run it"}
+        options = [{"kind": "allow_once", "optionId": "yes"}]
+        allowed, _option = await self.executor._decide_permission(
+            {"toolCall": call, "options": options}
+        )
+        return allowed
+
     @property
     def names(self) -> list[str]:
         return [name for name, _arguments in self.seen]
@@ -226,6 +235,187 @@ async def test_a_permission_request_without_a_card_keeps_the_full_name(
     await copilot.request(_SHELL)
 
     assert copilot.names == [_SHELL]
+
+
+@pytest.mark.parametrize("asks_all", [True, False], ids=["gate-asks", "copilot-asks"])
+@pytest.mark.parametrize("tool", ["sys_os_shell", "my-own-tool"])
+async def test_a_card_for_our_tool_leaves_the_policies_to_the_server(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, _plugin: Any, tool: str, asks_all: bool
+) -> None:
+    """The server judges the call before it runs, so a policy that counts calls counts it once."""
+    copilot = _Copilot(monkeypatch, tmp_path, mode="manual")
+    ex: Any = copilot.executor
+    ex._omnigent_policy_plugin = _plugin
+    ex._mcp._relay._advertised_tool_names = frozenset({tool})
+    monkeypatch.setattr(acp_hook, "asks_person", lambda _executor: asks_all)
+    monkeypatch.setattr("omnigent.inner.acp_assisted.asks_person", lambda _executor: asks_all)
+    await copilot.start()
+
+    assert await copilot.hook(f"omnigent-{tool}", toolCallId="1") is None
+    assert await copilot.asks(_ARGS)
+
+    assert copilot.names == []
+    copilot.card.assert_awaited_once()
+
+
+async def test_a_request_about_a_judged_call_is_not_judged_again(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    copilot = _Copilot(monkeypatch, tmp_path, mode="manual")
+    await copilot.start()
+
+    await copilot.hook("github-push", toolCallId="1")
+    assert await copilot.asks(_ARGS)
+    assert copilot.names == ["github-push"]
+    copilot.card.assert_awaited_once()
+
+    # The policies have not seen this: other arguments, another call, a call without its hook.
+    await copilot.asks({**_ARGS, "force": True})
+    await copilot.asks(_ARGS, call_id="2")
+    assert copilot.names == ["github-push", "other", "other"]
+
+    # The id again, for a call that the policies refuse.
+    copilot.action = "POLICY_ACTION_DENY"
+    assert (await copilot.hook("github-push", toolCallId="1"))["permissionDecision"] == "deny"
+    assert not await copilot.asks(_ARGS)
+    assert copilot.names[-2:] == ["github-push", "other"]
+
+
+_PAGE = "https://example.com"
+_DIFF = "--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-a\n+b\n"
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments", "kind", "shown", "name"),
+    [
+        ("powershell", _ARGS, "execute", _ARGS, "sys_os_shell"),
+        ("bash", {**_ARGS, "description": "Push"}, "execute", _ARGS, "sys_os_shell"),
+        # Outside the workspace Copilot also asks about the path of the call.
+        ("powershell", _ARGS, "execute", {"path": "/elsewhere"}, "sys_os_shell"),
+        (
+            "create",
+            {"path": "a.txt", "file_text": "b"},
+            "edit",
+            {"fileName": "a.txt", "diff": _DIFF, "intention": "Create a file"},
+            "sys_os_edit",
+        ),
+        ("view", {"path": "a.txt"}, "read", {"path": "a.txt"}, "sys_os_read"),
+        ("web_fetch", {"url": _PAGE}, "fetch", {"url": _PAGE, "intention": "Read"}, "web_fetch"),
+        ("grep", {"pattern": "x", "path": "/a"}, "search", {"path": "/a"}, "grep"),
+        ("exit_plan_mode", {"summary": "s"}, "switch_mode", {"plan": "p"}, "exit_plan_mode"),
+    ],
+)
+@pytest.mark.parametrize("card", [True, False], ids=["policy-card", "no-policy-card"])
+async def test_the_policies_see_one_call_with_one_name(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    tool: str,
+    arguments: dict[str, Any],
+    kind: str,
+    shown: dict[str, Any],
+    name: str,
+    card: bool,
+) -> None:
+    """In Manual with Plan or Autopilot both the gate and Copilot's own request ask them."""
+    copilot = _Copilot(monkeypatch, tmp_path, mode="manual", action="ASK" if card else "ALLOW")
+    await copilot.start()
+    announced = {"toolCallId": "1", "title": "Run it", "kind": kind, "rawInput": arguments}
+    copilot.executor._cache_tool_announcement(announced, "")
+
+    assert await copilot.hook(tool, toolArgs=json.dumps(arguments), toolCallId="1") is None
+    assert await copilot.asks(shown, kind=kind)
+
+    assert copilot.names == [name]
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments", "kind", "shown"),
+    [
+        ("powershell", _ARGS, "execute", {"command": "git push --force"}),
+        ("powershell", _ARGS, "execute", {**_ARGS, "requestSandboxBypass": True}),
+        ("create", {"path": "a.txt"}, "edit", {"fileName": "b.txt", "diff": _DIFF}),
+        ("view", {"path": "a.txt"}, "read", {"path": "b.txt"}),
+        ("web_fetch", {"url": _PAGE}, "fetch", {"url": f"{_PAGE}/other"}),
+        # What was judged was no fetch and no end of a plan.
+        ("github-push", _ARGS, "fetch", _ARGS),
+        ("github-push", _ARGS, "switch_mode", _ARGS),
+        ("view", {"path": "a.txt"}, "edit", {"fileName": "a.txt", "diff": _DIFF}),
+    ],
+)
+async def test_a_request_about_something_else_is_judged(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    tool: str,
+    arguments: dict[str, Any],
+    kind: str,
+    shown: dict[str, Any],
+) -> None:
+    copilot = _Copilot(monkeypatch, tmp_path, mode="manual")
+    await copilot.start()
+
+    await copilot.hook(tool, toolArgs=json.dumps(arguments), toolCallId="1")
+    await copilot.asks(shown, kind=kind)
+
+    assert len(copilot.names) == 2
+
+
+@pytest.mark.parametrize(
+    ("payload", "names"),
+    [
+        # The server judges it when it runs.
+        ({}, []),
+        # The file of a sub-agent can bring a server with our name.
+        ({"agentId": "a1"}, [_SHELL]),
+    ],
+    ids=["ours", "sub-agent"],
+)
+async def test_allow_all_with_every_call_checked_leaves_our_tool_to_the_server(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    _plugin: Any,
+    payload: dict[str, str],
+    names: list[str],
+) -> None:
+    copilot = _Copilot(monkeypatch, tmp_path, mode="bypassPermissions")
+    copilot.executor._omnigent_policy_plugin = _plugin  # type: ignore[attr-defined]
+    monkeypatch.setattr(acp_hook, "asks_person", lambda _executor: True)
+    monkeypatch.setattr("omnigent.inner.acp_assisted.asks_person", lambda _executor: True)
+    await copilot.start()
+
+    assert await copilot.hook(_SHELL, toolCallId="1", **payload) is None
+
+    assert copilot.names == names
+    copilot.card.assert_not_awaited()
+
+
+async def test_a_command_the_gate_cannot_name_still_reaches_the_policies(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    copilot = _Copilot(monkeypatch, tmp_path, mode="manual", action="DENY")
+    await copilot.start()
+
+    answer = await copilot.hook("powershell", toolArgs="{}", toolCallId="1")
+
+    assert (answer or {})["permissionDecision"] == "deny"
+    assert len(copilot.names) == 1
+
+
+async def test_a_result_has_the_name_of_its_call(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    copilot = _Copilot(monkeypatch, tmp_path)
+    await copilot.start()
+    seen: list[Any] = []
+
+    async def post_tool(_port: object, call: Any, _outcome: object) -> None:
+        seen.append(call.name)
+
+    monkeypatch.setattr("omnigent.runtime.tool_events.BridgePort.post_tool", post_tool)
+    done = {"toolName": "powershell", "toolArgs": _ARGS, "toolResult": "ok"}
+    assert await AssistedGate(copilot.executor)._finished(done) == {}
+    await copilot.hook("powershell")
+
+    assert seen == copilot.names == ["sys_os_shell"]
 
 
 async def test_without_our_own_server_nothing_is_listed(

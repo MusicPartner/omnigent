@@ -560,17 +560,29 @@ async def test_only_hooks_that_the_person_trusted_run_beside_the_check(
 
 
 async def test_a_repository_is_trusted_under_any_spelling_that_opens_it(
-    terminal: SimpleNamespace, persons_codex: Path
+    terminal: SimpleNamespace, persons_codex: Path, tmp_path: Path
 ) -> None:
     server = await terminal.start(terminal.policies.url)
     server.trust_all_hooks = True
     hooks = _hooks_of_files(server)
-    hooks["REPO/A"] = {**hooks.pop("repo/a"), "key": "REPO/A"}
+    file = tmp_path / "project a" / ".codex" / "hooks.json"
+    file.parent.mkdir(parents=True)
+    file.touch()
+    config = persons_codex / "config.toml"
+    known = f"[hooks.state.{json.dumps(f'{file}:pre_tool_use:0:0')}]\n"
+    text = config.read_text(encoding="utf-8-sig") + known
+    config.write_text(text + 'trusted_hash = "sha256:python .codex/check.py"\n', encoding="utf-8")
+    opens_it = f"{tmp_path / 'PROJECT A' / '.codex' / 'hooks.json'}:pre_tool_use:0:0"
+    # Nothing shows that these two are one folder.
+    another = "REPO/A"
+    for key in (opens_it, another):
+        hooks[key] = {**hooks["repo/a"], "key": key}
 
     await _trust(server, terminal, _codex_with(hooks, server.cwd))
 
-    assert hooks["REPO/A"]["enabled"] is IS_WINDOWS
-    assert hooks["repo/b"]["enabled"] is False
+    assert hooks["repo/a"]["enabled"] is True
+    assert hooks[opens_it]["enabled"] is IS_WINDOWS
+    assert hooks[another]["enabled"] is hooks["repo/b"]["enabled"] is False
 
 
 async def test_no_terminal_starts_when_a_planted_hook_stays_on(

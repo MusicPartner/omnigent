@@ -14,12 +14,14 @@ from __future__ import annotations
 import contextvars
 import dataclasses
 import functools
+import logging
 import os
 import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from omnigent._fork import copilot_servers_note
 from omnigent._fork.copilot_inventory import (
     COPILOT_FAMILY,
     CopilotListingError,
@@ -42,6 +44,8 @@ from omnigent.runtime.launch_contributions import (
 if TYPE_CHECKING:
     from omnigent.host.mcp_inventory import ConfiguredMcpServer
     from omnigent.spec.types import SkillSpec
+
+_logger = logging.getLogger(__name__)
 
 # A host that reads Copilot's skills and probes its MCP servers.
 CAP_COPILOT_ASSETS = "copilot_assets"
@@ -290,14 +294,30 @@ def _name_is_the_key(original: Callable[..., Any], module: Any) -> Any:
     return __init__
 
 
-def disabled_copilot_servers() -> list[str]:
-    """The servers turned off for Copilot, when this launch applies the switches."""
-    from omnigent.mcp_disabled_servers import read_disabled_servers
+def disabled_copilot_servers(session_id: str | None = None) -> list[str]:
+    """The servers turned off for Copilot, when this launch applies the switches.
+
+    Without those the organization manages, which Settings shows as on and locked. Starts the
+    CLI when a server is turned off, so call it off the event loop.
+
+    :param session_id: The session that starts, where the caller is the runner itself.
+    """
     from omnigent.runner.identity import runner_mcp_disabled_servers_active_harnesses
 
     if COPILOT_FAMILY not in (runner_mcp_disabled_servers_active_harnesses() or ()):
         return []
-    return sorted({key.server for key in read_disabled_servers() if key.harness == COPILOT_FAMILY})
+    disabled = copilot_servers_note.switched_off()
+    if not disabled:
+        return []
+    try:
+        servers = _servers()
+    except CopilotListingError as exc:
+        _logger.warning("Every MCP server turned off for Copilot stays off: %s", exc)
+        copilot_servers_note.leave_mark(session_id)
+        servers = []
+    # The CLI compares names without case.
+    managed = {s.summary["name"].casefold() for s in servers if s.summary.get("managed")}
+    return sorted(name for name in disabled if name.casefold() not in managed)
 
 
 def _switch_off_acp_servers(original: Callable[..., Any], module: Any) -> Any:
@@ -329,7 +349,8 @@ def _terminal_contribution(request: LaunchRequest) -> LaunchContribution | None:
     # Only a terminal starts in this stage.
     if not _is_copilot(request.harness):
         return None
-    return LaunchContribution(args=tuple(disable_server_args(disabled_copilot_servers())))
+    disabled = disabled_copilot_servers(request.session_id)
+    return LaunchContribution(args=tuple(disable_server_args(disabled)))
 
 
 register_launch_contributor(

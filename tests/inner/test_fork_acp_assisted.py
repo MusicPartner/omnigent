@@ -130,9 +130,10 @@ async def test_assisted_forces_hook_before_review(
     hook.drop_plugin(ex)
     payload = {"toolName": "edit", "toolArgs": '{"path":"sample.txt"}'}
     assert await gate.decide(payload) is None
-    arguments = {"path": "sample.txt", "kind": "write"}
+    # The name and arguments that the permission request of the same call has.
+    arguments = {"path": "sample.txt", "paths": ["sample.txt"]}
     evaluate.assert_awaited_once_with(
-        "PHASE_TOOL_CALL", {"name": "write", "arguments": arguments, APPROVAL_MARK: ANY}
+        "PHASE_TOOL_CALL", {"name": "sys_os_edit", "arguments": arguments, APPROVAL_MARK: ANY}
     )
     evaluate.return_value = SimpleNamespace(action="POLICY_ACTION_DENY", reason="policy feedback")
     assert await gate.decide(payload) == {

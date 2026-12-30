@@ -151,7 +151,10 @@ async def test_without_a_terminal(token: str, connection: object, explained: boo
 async def test_a_turn_that_worked_takes_the_note_away(
     monkeypatch: pytest.MonkeyPatch, form: str, own: bool, connection: object
 ) -> None:
-    """Only with the stored token itself: another sign-in says nothing about it."""
+    """Only where the turn surely used the stored token: another sign-in says nothing about it.
+
+    The Copilot program can fall back to ``copilot login`` and does not say so.
+    """
     from omnigent._fork import copilot_acp_errors
     from omnigent.harnesses.copilot_native.forwarder import _TerminalStatus
     from omnigent.inner import acp_executor
@@ -184,7 +187,7 @@ async def test_a_turn_that_worked_takes_the_note_away(
             terminal=_TerminalStatus(uuid="u", status="idle", response_id="r", output="done"),
         )
 
-    assert refused.was_refused(mark) is not (own and connection is None)
+    assert refused.was_refused(mark) is not (form == "sdk" and own and connection is None)
 
 
 @pytest.mark.parametrize(
@@ -267,6 +270,8 @@ async def test_the_model_list_names_the_way_out_and_clears_the_note(
     monkeypatch.setattr(copilot_models, "_list_with_client", not_allowed)
     rows, reason = await copilot_models.copilot_model_listing()
     assert rows is None and "Disabled by the organization" in (reason or "")
+    # Another token of the same account would be refused too.
+    assert not _explained(reason) and copilot_models.NOT_ALLOWED_HINT in (reason or "")
     assert not refused.was_refused(mark)
 
     monkeypatch.setattr(copilot_models, "_list_with_client", refuse)

@@ -64,7 +64,11 @@ async def test_a_patch_sent_as_text_reaches_the_policy_and_the_card(
     # The gate only notes a yes: Copilot's own rules still come after it.
     accepted = "allow" if harness == "sdk" else None
     assert (decision or {}).get("permissionDecision") == (accepted if allowed else "deny")
-    assert carded == ([("apply_patch", {"input": patch})] if allowed else [])
+    # Over ACP the card has what Copilot's own request would show.
+    shown = (
+        {"input": patch} if harness == "sdk" else {"patch": patch, "path": file, "paths": [file]}
+    )
+    assert carded == ([("apply_patch", shown)] if allowed else [])
 
 
 OWN = ("sys_os_shell", "sys_session_send", "load_skill")

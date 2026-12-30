@@ -186,10 +186,9 @@ async def test_a_call_that_policies_allow_is_asked_where_a_person_decides(start:
     assert copilot.cards == []
 
 
-async def test_policies_see_one_name_per_call_where_the_gate_asks(start: _Start) -> None:
+async def test_policies_see_each_call_once_under_one_name(start: _Start) -> None:
+    """Whether the gate asks a person or Copilot sends its own request after it."""
     copilot = start()
-    if not hook.asks_person(copilot.ex):
-        pytest.skip("Copilot decides there, and its own request is checked too")
     calls: list[tuple[str, dict[str, Any], str]] = [
         ("powershell", {"command": "dir"}, "sys_os_shell"),
         ("view", {"path": "a.txt"}, "sys_os_read"),
@@ -197,10 +196,14 @@ async def test_policies_see_one_name_per_call_where_the_gate_asks(start: _Start)
         ("web_fetch", {"url": "https://example.com"}, "web_fetch"),
         ("github-list_issues", {}, "github-list_issues"),
     ]
+    if copilot.mode == "assisted" and not hook.asks_person(copilot.ex):
+        # Its reviewer lets them go; a request that it leaves over is always refused.
+        copilot.safe = tuple(tool for tool, *_ in calls)
     for tool, arguments, _ in calls:
         assert await copilot.runs(tool, arguments) is True
     assert copilot.names == [name for *_, name in calls]
-    assert copilot.cards == ["own"] * 4  # not for the file that is only read
+    if hook.asks_person(copilot.ex):
+        assert copilot.cards == ["own"] * 4  # not for the file that is only read
 
 
 @pytest.mark.parametrize("policy", [DENY, "POLICY_ACTION_LATER"])

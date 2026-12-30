@@ -244,7 +244,8 @@ def match_offered_model(
         if wanted in _spellings(entry):
             return dict(entry)
     bare = _comparable(wanted)
-    for entry in offered:
+    # Of two providers with the same model, the default's: every caller must find the same one.
+    for entry in sorted(offered, key=lambda entry: not entry.get("default")):
         if bare in {_comparable(spelling) for spelling in _spellings(entry)}:
             return dict(entry)
     alias = bare.split("[", 1)[0]  # Claude Code writes a context suffix, e.g. "opus[1m]"

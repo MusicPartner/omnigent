@@ -75,13 +75,47 @@ def _inner_arguments(text: object) -> dict[str, Any]:
 
 
 def _is_manual(session: Conversation) -> bool:
-    """Whether a person chose Manual; a sub-agent runs in the mode of its root session."""
+    """Whether *session* asks a person, or without a chosen mode a session above it does."""
     from omnigent.runtime import get_conversation_store
 
-    if MODE not in session.labels and session.root_conversation_id != session.id:
-        root = get_conversation_store().get_conversation(session.root_conversation_id)
-        session = root or session
-    return session.labels.get(MODE) == "manual"
+    current: Conversation | None = session
+    seen: set[str] = set()
+    while current is not None and current.id not in seen:
+        # The session itself runs Copilot, also when its file names no program.
+        if _asks(current, "copilot" if current is session else None):
+            return True
+        if MODE in current.labels or current.parent_conversation_id is None:
+            return False
+        seen.add(current.id)
+        current = get_conversation_store().get_conversation(current.parent_conversation_id)
+    return False
+
+
+def _asks(session: Conversation, unnamed: str | None) -> bool:
+    """Whether the chosen mode asks, or without one the mode in the session's agent file.
+
+    The file of another program, such as Claude Code, names a mode of that program.
+
+    :param unnamed: What runs a file that names no program, if known.
+    """
+    from omnigent._fork.copilot_started_modes import FREEDOM, NO_SPEC_MODE, copilot_form
+    from omnigent.runtime import get_agent_cache, get_agent_store
+    from omnigent.runtime.policies.builder import _resolve_sub_agent_spec
+
+    if MODE in session.labels:
+        return session.labels[MODE] == "manual"
+    agent = get_agent_store().get(session.agent_id) if session.agent_id else None
+    if agent is None:
+        return False
+    spec = get_agent_cache().load_spec(
+        agent.id, agent.bundle_location, expand_env=agent.operator_authored
+    )
+    config = (_resolve_sub_agent_spec(spec, session) or spec).executor.config
+    program = config.get("harness") or unnamed
+    if copilot_form(program, program) is None:
+        return False
+    own = config.get("permission_mode")
+    return own not in NO_SPEC_MODE and str(own) not in FREEDOM
 
 
 def _with_guard(

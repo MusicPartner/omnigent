@@ -359,7 +359,7 @@ async def test_rejected_credential_fails_with_the_reason(
     assert result.error == (
         "GitHub Copilot rejected the GitHub token from the environment or the gh CLI "
         "(HTTP 403: unauthorized: not authorized to use this Copilot feature). "
-        + copilot_cli_login.COPILOT_LOGIN_HINT
+        + copilot_models.NOT_ALLOWED_HINT
     )
     assert "Traceback" not in caplog.text
     _cleanup_host(host)

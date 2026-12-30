@@ -21,15 +21,17 @@ from omnigent.inner.acp_copilot_policy_hook import (
     ask_about,
     asks_person,
     drop_plugin,
+    gate_call,
     hook_gone,
     lost_hook,
     note_accepted,
+    note_judged,
     note_prompt_hook,
     review_limit,
     was_accepted,
 )
 from omnigent.inner.codex_sdk_policy_hook import CodexPolicyGate
-from omnigent.runtime.tool_events import PolicyCard, tool_event_port
+from omnigent.runtime.tool_events import PolicyCard, PolicyToolCall, tool_event_port
 
 if TYPE_CHECKING:
     from omnigent.inner.acp_executor import AcpExecutor
@@ -102,7 +104,8 @@ class AssistedGate(CodexPolicyGate):
 
         if "agentId" not in payload and await own_tool(self._owner, payload["toolName"]):
             return {}
-        return await result_answer(tool_event_port(self._owner), payload) or {}
+        call = gate_call(self._owner, payload["toolName"], payload.get("toolArgs"))
+        return await result_answer(tool_event_port(self._owner), payload, call) or {}
 
     def environment(self) -> dict[str, str]:
         return {
@@ -141,23 +144,35 @@ class AssistedGate(CodexPolicyGate):
             return _deny(_FAILED)
         owner, call_id = self._owner, payload.get("toolCallId")
         tool, arguments = payload["toolName"], payload.get("toolArgs")
-        # A model server can repeat an id: an earlier call's yes is not for this one.
+        # A model server can repeat an id: what was noted of an earlier call is not for this one.
         note_accepted(owner, call_id, None)
+        note_judged(owner, call_id)
         if await lost_hook(owner):
             return _deny(_FAILED)
         try:
+            # The server judges our own tool, and asks, before it runs; judged here too, one call
+            # would count twice. A sub-agent's file can bring a server with our name.
+            ours = "agentId" not in payload and await own_tool(owner, tool) is not None
+            if ours:
+                call = PolicyToolCall(tool, tool_arguments(arguments))
+                note_judged(owner, call_id, tool, call)
+            else:
+                call = gate_call(owner, tool, arguments)
             if asks_person(owner):
-                accepted, refusal = await ask_about(owner, tool, arguments)
-            elif "agentId" not in payload and await own_tool(owner, tool):
-                # The server judges our own tool, and asks, before it runs; judged here too, one
-                # call would count twice. A sub-agent's file can bring a server with our name.
+                accepted, refusal = await ask_about(
+                    owner, tool, arguments, judged_id=call_id if ours else None
+                )
+            elif ours:
                 return None
             else:
-                accepted, refusal = await self._judge(tool, arguments)
+                accepted, refusal = await self._judge(tool, call)
         except Exception:  # noqa: BLE001
             return _deny(_FAILED)
         if refusal is not None:
+            note_judged(owner, call_id)
             return _deny(refusal)
+        # Copilot's own request about the call, if one follows, is still a person's to answer.
+        note_judged(owner, call_id, tool, call)
         # Copilot may run the call without a request, so the hook is looked at again here.
         if accepted and await lost_hook(owner):
             return _deny(_FAILED)
@@ -166,22 +181,19 @@ class AssistedGate(CodexPolicyGate):
             note_accepted(owner, call_id, tool_arguments(arguments))
         return None
 
-    async def _judge(self, tool: str, raw: object) -> tuple[bool, str | None]:
+    async def _judge(self, tool: str, call: PolicyToolCall) -> tuple[bool, str | None]:
         """Return whether a person accepted the call, and why it is refused, if it is."""
-        from omnigent.inner.copilot_tool_hook import hook_policy_input
-
         evaluator = getattr(self._owner, "_policy_evaluator", None)
         if evaluator is None:
             return False, _FAILED
-        name, arguments = hook_policy_input(tool, raw)
         card = PolicyCard(evaluator)
-        verdict = await card("PHASE_TOOL_CALL", {"name": name, "arguments": arguments})
+        verdict = await card("PHASE_TOOL_CALL", {"name": call.name, "arguments": call.arguments})
         action = getattr(verdict, "action", None)
         accepted = card.accepted
         if action == "POLICY_ACTION_ASK":
             # A person decides when one is attached; with no reviewer the ask is denied.
             reviewer = getattr(self._owner, "_elicitation_handler", None)
-            accepted = await _review(reviewer, name, arguments)
+            accepted = await _review(reviewer, tool, call.arguments)
         if accepted or action in ("POLICY_ACTION_ALLOW", "POLICY_ACTION_UNSPECIFIED"):
             return accepted, None
         return False, getattr(verdict, "reason", "") or "Denied by Omnigent policy"

@@ -422,8 +422,14 @@ class CopilotSdk:
             await client.start()
             if state.closed:
                 raise SessionStopped
-            session_options = self._session_options(
-                model, tools, system_prompt, reasoning_effort, cwd
+            # Off the loop: with a server turned off, it asks the CLI for its servers.
+            session_options = await asyncio.to_thread(
+                self._session_options,
+                model,
+                tools,
+                system_prompt,
+                reasoning_effort,
+                cwd,
             )
             # In Assisted the runtime sends its review along with each request to on_request.
             apply_session_options(executor, session_options, cwd)

@@ -169,6 +169,9 @@ def _launch_required_terminal(original: Any, module: Any) -> Any:
     async def launch(self: Any, *args: Any, **kwargs: Any) -> Any:
         if kwargs.get("resource_role") != module.COPILOT_NATIVE_TERMINAL_ROLE:
             return await original(self, *args, **kwargs)
+        # Not at the top: loading the patches loads no asyncio.
+        import asyncio
+
         from omnigent._fork.copilot_native_policy import launch_with_policies
 
         session_id = kwargs["session_id"]
@@ -176,7 +179,8 @@ def _launch_required_terminal(original: Any, module: Any) -> Any:
             lambda spec: original(self, *args, **{**kwargs, "spec": spec}),
             self,
             session_id,
-            _composed(session_id, kwargs["spec"]),
+            # Off the loop: a contributor may start the CLI.
+            await asyncio.to_thread(_composed, session_id, kwargs["spec"]),
             current_launch.get().session.get("labels") or {},
         )
 

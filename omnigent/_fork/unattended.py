@@ -1157,6 +1157,8 @@ class _UnattendedDisposition:
             reason = f"{reason} Write the command in a simpler form, so that it can be checked."
         # An ask without a tool carries its phase as the name.
         what = "This" if ask.tool == ask.phase else ask.tool
+        # The agent gets the same text, so its reply can say why.
+        reason = f"{what} did not run, because nobody is watching this session. {reason}"
         session_stream.publish(
             session.id,
             {
@@ -1166,7 +1168,7 @@ class _UnattendedDisposition:
                 "tool": ask.tool,
                 "kind": kind,
                 "mode": mode,
-                "reason": f"{what} did not run, because nobody is watching this session. {reason}",
+                "reason": reason,
             },
         )
         # An ACP agent learns the reason only with this mark; the other harnesses ignore it. A

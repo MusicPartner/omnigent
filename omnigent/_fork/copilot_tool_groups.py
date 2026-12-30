@@ -36,7 +36,7 @@ _AGENT = frozenset(
     }
 )
 # ``lsp`` can rename a symbol across files; the shell names act on a shell Copilot started.
-# ``semantic_code_search`` only reads: it searches the index of one GitHub repository.
+# ``semantic_code_search`` only reads.
 # ``str_replace_editor`` and the execution and search subagents stay out: the policies that look at
 # a write or a command do not know the first, and may not see what the subagents run.
 _FILES_AND_SHELL = frozenset(
@@ -47,8 +47,9 @@ _FILES_AND_SHELL = frozenset(
         for shell in ("bash", "powershell")
     }
 )
-# What ``copilot_tool_hook`` calls ``web_fetch``, after its permission request's kind.
-_WEB = frozenset({"url"})
+# ``url`` is what ``copilot_tool_hook`` calls ``web_fetch``, after its permission request's kind.
+# ``lexical_code_search`` searches the code that GitHub has indexed, not the folder's.
+_WEB = frozenset({"lexical_code_search", "url"})
 
 
 def _adds(tools: frozenset[str]) -> Callable[[frozenset[str], ModuleType], frozenset[str]]:

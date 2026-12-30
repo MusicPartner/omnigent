@@ -14,12 +14,15 @@ from typing import TYPE_CHECKING, Any, Protocol
 from fastapi import Request
 
 from omnigent.gateway_models import (
+    backing_name,
     copilot_model_for,
     default_model_for,
     is_copilot_auto,
     models_for_family,
+    offered_claude_name,
 )
 from omnigent.project_connections import (
+    FAMILIES,
     ProjectConnectionError,
     connections_from_config,
     harness_family,
@@ -263,16 +266,23 @@ async def snapshot_model_options(
 
 
 def wrap_build_session_response(original: Callable[..., Any]) -> Callable[..., Any]:
-    """Name the model that runs in a Copilot session on a connection whose model is ``auto``."""
+    """Name the model that runs in a session on a connection, where it is not the one picked.
+
+    A connection without the picked provider runs the same model of another one, and a Copilot
+    session on ``auto`` runs the connection's default. An alias such as ``opus`` stays.
+    """
 
     @functools.wraps(original)
     def build(*args: Any, **kwargs: Any) -> Any:
         response = original(*args, **kwargs)
-        if is_routed_for("copilot", response.labels):
+        if any(is_routed_for(family, response.labels) for family in FAMILIES):
             offered = [{"id": row.id, "default": row.isDefault} for row in response.model_options]
             for name in ("model_override", "llm_model"):
-                if is_copilot_auto(picked := getattr(response, name)):
+                picked = getattr(response, name)
+                if is_routed_for("copilot", response.labels) and is_copilot_auto(picked):
                     setattr(response, name, copilot_model_for(offered, picked))
+                elif picked and backing_name(picked) != picked:
+                    setattr(response, name, offered_claude_name(offered, picked) or picked)
         return response
 
     return build

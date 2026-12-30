@@ -450,12 +450,14 @@ async def test_copilot_probes_share_a_listing_and_end_before_the_server_stops_wa
     assert (await tools.probe("copilot", "company"))["connection"] == "timeout"
 
 
-async def _terminal_session_args(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+async def _terminal_session_args(
+    monkeypatch: pytest.MonkeyPatch, session_id: str | None = None
+) -> list[str]:
     from omnigent.runtime import launch_contributions
     from omnigent.runtime.launch_contributions import LaunchRequest, LaunchStage
 
     request = LaunchRequest(
-        LaunchStage.NATIVE_SESSION, "copilot-native", "copilot-native", None, {}, args=()
+        LaunchStage.NATIVE_SESSION, "copilot-native", "copilot-native", session_id, {}, args=()
     )
     return list(launch_contributions.compose_native(request).args)
 
@@ -509,6 +511,94 @@ async def test_a_server_turned_off_does_not_reach_a_copilot_session(
 
     expected = ["--disable-mcp-server", "bundled", "--disable-mcp-server", "tickets"]
     assert [arg for arg in args if arg != "--acp"] == (expected if active else [])
+
+
+@pytest.mark.parametrize(
+    ("listing", "off"),
+    [
+        ((0, json.dumps(_SERVERS)), ["tickets"]),
+        # Nobody can tell which servers the organization manages, so none starts again.
+        ((1, ""), ["Company", "tickets"]),
+    ],
+    ids=["listed", "listing-fails"],
+)
+async def test_a_launch_starts_a_managed_server_that_was_turned_off_before(
+    monkeypatch: pytest.MonkeyPatch,
+    cli,  # noqa: F811
+    listing: tuple[int, str],
+    off: list[str],
+) -> None:
+    """The switch is older than the company's rule; Copilot compares names without case."""
+    fake = cli({("mcp", "list"): listing})
+    monkeypatch.setenv(_ACTIVE_ENV, '["copilot"]')
+    assert copilot_assets.disabled_copilot_servers() == []
+    assert not fake.calls
+    set_disabled(ServerKey("copilot", "Company"), True)
+    set_disabled(ServerKey("copilot", "tickets"), True)
+
+    assert copilot_assets.disabled_copilot_servers() == off
+
+
+@pytest.mark.parametrize("listed", [False, True], ids=["listing-fails", "listed"])
+@pytest.mark.parametrize(
+    ("harness", "session_args"),
+    [
+        ("copilot-native", _terminal_session_args),
+        ("acp", _acp_session_args),
+        ("copilot", _sdk_session_args),
+    ],
+)
+async def test_the_person_is_told_when_no_list_says_which_servers_are_managed(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    cli,  # noqa: F811
+    harness: str,
+    session_args: Any,
+    listed: bool,
+) -> None:
+    from omnigent._fork import copilot_native_launch, copilot_servers_note, launch_notes
+    from omnigent.runtime.launch_contributions import worker_start_env
+
+    monkeypatch.setenv("OMNIGENT_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv(_ACTIVE_ENV, '["copilot"]')
+    for server in ("Company", "tickets"):
+        set_disabled(ServerKey("copilot", server), True)
+    cli({("mcp", "list"): (0, json.dumps(_SERVERS)) if listed else (1, "")})
+    notes: list[tuple[str, str, str]] = []
+
+    async def post(_client: object, session: str, *, code: str, note: str, about: str) -> None:
+        notes.append((session, code, about))
+        assert about in note
+
+    monkeypatch.setattr(launch_notes, "post_note", post)
+
+    ready = copilot_servers_note._after_a_workers_turn(AsyncMock(return_value=None), None)
+
+    async def turn() -> None:
+        if harness == "copilot-native":
+            for step in copilot_native_launch._preparations:
+                if step.__module__.endswith("copilot_servers_note"):
+                    await step("s1", "client", None)
+            await session_args(monkeypatch, "s1")
+        else:
+            await ready("s1", harness, "client", {})
+            for name, value in (worker_start_env("s1", harness, {}, {}) or {}).items():
+                monkeypatch.setenv(name, value)
+            await session_args(monkeypatch)
+        # A note before the answer would look like the outcome of the turn.
+        assert notes == []
+
+    # Each start that cannot read the list says it; the server keeps the first note.
+    for _ in range(2):
+        await asyncio.create_task(turn())
+        if held := launch_notes._held.pop("s1", None):
+            for send in held.posts.values():
+                await send()
+        for _step in range(5):
+            await asyncio.sleep(0)
+        told = [("s1", "copilot_mcp_servers_unread", "Company, tickets")]
+        assert notes == ([] if listed else told)
+        notes.clear()
 
 
 @pytest.mark.parametrize(
