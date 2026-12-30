@@ -8548,6 +8548,13 @@ def _expect_the_efforts_of_copilots_first_sdk(
     )
 
 
+def _leave_out_the_copilot_sdk(module: types.ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The fork's Copilot SDK reads files by path too, as Claude's does."""
+    declared = dict(module.harness_capabilities())
+    assert declared.pop("copilot").workspace_file_mentions
+    monkeypatch.setattr(module, "harness_capabilities", lambda: declared)
+
+
 def _give_copilot_no_restart_notice(
     _module: types.ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -8642,6 +8649,11 @@ _TOLD_ABOUT_THE_FORK: dict[
     "test_every_supported_executor_has_exactly_one_launch_hook": (
         _count_the_launch_hooks_of_claude_and_codex,
         "assert calls == Counter(dict.fromkeys(listed, 1))",
+    ),
+    "tests/test_harness_capabilities.py::"
+    "test_workspace_file_mentions_cover_native_agents_and_claude_sdk": (
+        _leave_out_the_copilot_sdk,
+        'assert declared == {agent.harness for agent in native_agents()} | {"claude-sdk"}',
     ),
     "tests/runtime/test_prompt.py::test_restart_notice_excludes_copilot": (
         _give_copilot_no_restart_notice,
