@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from omnigent._fork.harness_version_sources import latest_source, updatable_install_keys
+from omnigent._fork.harness_version_sources import UPDATABLE_INSTALL_KEYS, latest_source
 from omnigent.harness_versions import (
     STATUS_OK,
     LatestVersionClient,
@@ -70,7 +70,7 @@ def updatable_install_key(harness: str) -> str | None:
     key = harness_install_key_for(harness)
     if key is None:
         return None
-    return key if key in updatable_install_keys() and key in _all_harness_install() else None
+    return key if key in UPDATABLE_INSTALL_KEYS and key in _all_harness_install() else None
 
 
 def update_harness_cli(

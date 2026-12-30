@@ -23,8 +23,11 @@ from omnigent.util.env_credentials import getenv_with_omnigent_prefix
 
 # ``$VAR`` and ``${VAR}``, the forms upstream's unresolved-reference check knows.
 _REFERENCE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)")
-# ``Bearer ${NAME}`` or ``https://${NAME}/path``, with no other ``$``.
-_TOKEN_OR_HOST = re.compile(r"Bearer (\$\{\w+\})|https?://(\$\{\w+\})(?:/[^$]*)?")
+# ``Bearer ${NAME}``, ``https://${NAME}/path`` or ``${NAME}:8080/path``, with no other ``$``.
+_TOKEN_OR_HOST = re.compile(
+    r"Bearer (\$\{\w+\})|https?://(\$\{\w+\})(?::\d{1,5})?(?:/[^$]*)?"
+    r"|(\$\{\w+\}):\d{1,5}(?:/[^$]*)?"
+)
 
 
 class UnreadableKeyError(HarnessConfigurationError):
@@ -122,8 +125,8 @@ def wrap_expand_env_vars(
     """Refuse a spec value that references a variable set to an empty value.
 
     An unset variable is named only when it is the whole value, the token after ``Bearer`` or the
-    host of an address: the runner and the server log the error, and what follows a ``$``
-    elsewhere can be a part of a key.
+    host of an address, also one with a port: the runner and the server log the error, and what
+    follows a ``$`` elsewhere can be a part of a key.
     """
 
     @functools.wraps(original)
@@ -136,7 +139,7 @@ def wrap_expand_env_vars(
             except OmnigentError as exc:
                 placed = _TOKEN_OR_HOST.fullmatch(value)
                 bare = value.partition("/")[0] if key == "url" else value
-                if _names_a_missing_key(placed[1] or placed[2] if placed else bare):
+                if _names_a_missing_key(next(filter(None, placed.groups())) if placed else bare):
                     raise
                 raise OmnigentError(
                     f"Unresolved environment variable in config key {key!r}. Set the variable "

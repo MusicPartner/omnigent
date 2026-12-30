@@ -73,6 +73,7 @@ from weakref import WeakValueDictionary
 
 from omnigent._fork import launch_notes
 from omnigent._fork.patches import Patch, register
+from omnigent.windows_paths import same_entry
 
 if TYPE_CHECKING:
     from email.message import Message
@@ -284,6 +285,15 @@ def _trusted_by_the_person(module: Any) -> dict[str, tuple[str, bool]]:
         return {}  # without a readable answer, nobody trusted anything
 
 
+def _same_hook(one: str, other: str) -> bool:
+    """Whether two trust keys, ``<file>:<event>:<group>:<number>``, name one hook.
+
+    On Windows, a folder mostly opens under any spelling of its letters.
+    """
+    (file, *place), (other_file, *other_place) = one.rsplit(":", 3), other.rsplit(":", 3)
+    return one == other or (place == other_place and same_entry(file, other_file))
+
+
 async def _switch_off_other_hooks(server: Any, client: Any, module: Any) -> None:
     """Let only Omnigent's hooks run, and those that the person trusted.
 
@@ -311,12 +321,10 @@ async def _switch_off_other_hooks(server: Any, client: Any, module: Any) -> None
             # The hash does not cover the folder: the same text runs another repository's own
             # script. The person's own hooks are a copy here, so their keys differ.
             anywhere = hook.get("source") != "project"
-            # On Windows, a folder opens under any spelling of its letters.
-            here = os.path.normcase(hook["key"])
             given = [
                 on
                 for key, (known, on) in trusted.items()
-                if known == digest and (anywhere or os.path.normcase(key) == here)
+                if known == digest and (anywhere or _same_hook(key, hook["key"]))
             ]
             allowed = any(given)
             server.hooks_left_off += not given

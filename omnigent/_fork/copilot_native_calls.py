@@ -6,13 +6,13 @@ they were; a file change comes back as a diff, which is applied here and compare
 
 from __future__ import annotations
 
-import os
 import re
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 from omnigent.inner.copilot_tool_hook import _KIND_BY_TOOL, _SHELL_TOOLS
+from omnigent.windows_paths import same_entry
 
 _HUNK = re.compile(r"@@ -(\d+)(?:,\d+)? \+\d+(?:,\d+)? @@")
 _PATCHED_FILE = re.compile(r"\*\*\* (Add|Update|Delete) File: (.+)")
@@ -68,11 +68,11 @@ def _same_change(tool: str, arguments: dict[str, Any], path: Path, diff: str, cw
     if tool == "apply_patch":
         patch = _lines(str(arguments.get("input", "")))
         files = [match for line in patch if (match := _PATCHED_FILE.fullmatch(line))]
-        if len(files) != 1 or files[0][1] == "Delete" or not _same_path(cwd / files[0][2], path):
+        if len(files) != 1 or files[0][1] == "Delete" or not same_entry(cwd / files[0][2], path):
             return False
         return _changes(patch) == _changes(_hunks(diff))
     target = arguments.get("path")
-    if not isinstance(target, str) or not _same_path(cwd / target, path):
+    if not isinstance(target, str) or not same_entry(cwd / target, path):
         return False
     try:
         before = path.read_bytes().decode("utf-8", errors="replace").replace("\r\n", "\n")
@@ -90,10 +90,6 @@ def _same_change(tool: str, arguments: dict[str, Any], path: Path, diff: str, cw
         return False
     # The diff of an edit shows the empty text after the last newline as a line of its own.
     return _apply(_hunks(diff), before.split("\n")) == before.replace(old, new).split("\n")
-
-
-def _same_path(one: Path, other: Path) -> bool:
-    return os.path.normcase(os.path.abspath(one)) == os.path.normcase(os.path.abspath(other))
 
 
 def _lines(text: str) -> list[str]:

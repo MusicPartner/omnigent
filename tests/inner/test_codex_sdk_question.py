@@ -55,6 +55,8 @@ class _Owner:
 
 
 class _Session:
+    elicitation_handler: object | None = None
+
     def __init__(self, owner: object | None) -> None:
         self.sent: list[dict[str, Any]] = []
         if owner is not None:
@@ -144,6 +146,32 @@ async def test_dispatch_ignores_notifications_and_tool_calls() -> None:
     question.dispatch_server_request(session, {"id": 3, "method": "item/tool/call", "params": {}})
     await asyncio.sleep(0)
     assert session.sent == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("method", "replies"),
+    [
+        ("item/commandExecution/requestApproval", 0),
+        ("item/tool/requestUserInput", 0),
+        ("item/somethingNew/request", 1),
+    ],
+)
+async def test_a_session_that_relays_approvals_answers_them_itself(
+    method: str, replies: int
+) -> None:
+    """Upstream's Databricks Genie executor sets the handler; a second reply would refuse it."""
+    session = _Session(_Owner({"framework": "React"}))
+    frame = {**REQUEST_FRAME, "method": method}
+
+    session.elicitation_handler = None
+    question.dispatch_server_request(session, frame)
+    session.elicitation_handler = object()
+    question.dispatch_server_request(session, frame)
+    for _ in range(3):
+        await asyncio.sleep(0)
+
+    assert len(session.sent) == 1 + replies
 
 
 @pytest.mark.asyncio

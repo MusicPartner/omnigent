@@ -11,6 +11,7 @@ import os
 import re
 import tempfile
 from collections.abc import MutableMapping
+from pathlib import Path
 from typing import Any
 
 from omnigent._platform import IS_WINDOWS
@@ -62,6 +63,31 @@ def without_verbatim_prefix(path: str) -> str:
     if path.startswith("\\\\?\\"):
         return path[len("\\\\?\\") :]
     return path
+
+
+def same_entry(one: str | Path, other: str | Path) -> bool:
+    """Whether two paths name one entry, also where they differ in upper and lower case.
+
+    Windows ignores case in most folders, but not in those of WSL or with case sensitivity on.
+    So names that differ in case must be the same entry on disk. No link is followed: a folder
+    that only links to the other one is not the same. In doubt the answer is no.
+    """
+    one, other = Path(os.path.abspath(one)), Path(os.path.abspath(other))
+    if os.path.normcase(one) != os.path.normcase(other):
+        return False
+
+    def one_on_disk(a: Path, b: Path) -> bool:
+        found = os.lstat(a)
+        # A file system without file numbers reports 0 for every entry.
+        return bool(found.st_ino) and os.path.samestat(found, os.lstat(b))
+
+    try:
+        return all(
+            a.name == b.name or one_on_disk(a, b)
+            for a, b in zip((one, *one.parents), (other, *other.parents), strict=True)
+        )
+    except OSError:
+        return False
 
 
 def normalize_temp_environment(environ: MutableMapping[str, str] | None = None) -> None:

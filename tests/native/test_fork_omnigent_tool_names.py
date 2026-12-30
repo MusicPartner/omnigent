@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import hashlib
 import json
 import subprocess
 import sys
@@ -20,9 +21,22 @@ from omnigent.harnesses.codex_native import bridge as codex_bridge
 from tests._helpers.mcp_disabled_servers import isolate_codex_system_layers
 
 SESSION = "conv_abc"
+# Longer than the 64 characters that a program may allow for a whole name.
+LONG = "sys_" + "read_the_notes_of_the_whole_team_" * 2
 TOOLS = [
     {"name": name}
-    for name in ("sys_ping", "notes.ping", "team-a__read", "github__list", "note\U0001f600", "_x")
+    for name in (
+        "sys_ping",
+        "notes.ping",
+        "team-a__read",
+        "github__list",
+        "note\U0001f600",
+        "_x",
+        LONG,
+        "Team_List",
+        "omnigent__sys_x",
+        "mcp__omnigent__sys_y",
+    )
 ]
 OWN = {"name": "omnigent", "source": "dynamic"}
 COMPANY = {"name": "omnigent", "source": "enterprise"}
@@ -186,6 +200,25 @@ async def _ask_relay(
     return await asyncio.to_thread(send)
 
 
+# LONG cut so that the whole name has 64 characters: plainly, and with a digest as its end.
+_FULL = f"mcp__omnigent__{LONG}"
+_CUT = _FULL[:64].removeprefix("mcp__omnigent__")
+_HASHED = (_FULL[:24] + hashlib.sha1(_FULL.encode()).hexdigest()).removeprefix("mcp__omnigent__")
+# Both programs get the same answer for these.
+_UNUSUAL = [
+    (LONG, "ALLOW"),
+    (_CUT, "DENY"),
+    (_HASHED, "DENY"),
+    ("Team_List", "ALLOW"),
+    ("team_list", "DENY"),
+    # Own names that carry the prefix themselves: only one prefix is taken off.
+    ("omnigent__sys_x", "ALLOW"),
+    ("sys_x", "DENY"),
+    ("mcp__omnigent__sys_y", "ALLOW"),
+    ("sys_y", "DENY"),
+]
+
+
 @pytest.mark.parametrize(
     ("harness", "tool", "answer"),
     [
@@ -199,6 +232,11 @@ async def _ask_relay(
         ("claude-native", "notes__read", "DENY"),
         # Another program's hook asks only when it wants a verdict.
         ("kimi-native", "sys_ping", "DENY"),
+        *[
+            (harness, tool, answer)
+            for harness in ("claude-native", "codex-native")
+            for tool, answer in _UNUSUAL
+        ],
     ],
 )
 async def test_the_relay_knows_omnigents_tools_in_the_programs_spelling(
@@ -207,6 +245,15 @@ async def test_the_relay_knows_omnigents_tools_in_the_programs_spelling(
     server = OWN if harness == "claude-native" else None
     assert await _ask_relay(session, harness, tool, server=server) == answer
     assert await _ask_relay(session, harness, tool, result=True) == answer
+
+
+@pytest.mark.parametrize(("name", "answer"), [("omnigent", "ALLOW"), ("Omnigent", "DENY")])
+async def test_the_relay_knows_omnigents_server_by_its_exact_name(
+    name: str, answer: str, session: SimpleNamespace
+) -> None:
+    server = {**OWN, "name": name}
+    assert await _ask_relay(session, "claude-native", "sys_ping", server=server) == answer
+    assert await _ask_relay(session, "claude-native", "sys_ping", result=True) == answer
 
 
 async def _send_as_curl(

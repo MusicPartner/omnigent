@@ -85,7 +85,9 @@ def _own_attachments(bridge_dir: Path) -> Path | None:
     """The attachment cache of *bridge_dir*; ``None`` for a link, whose cache is its target's."""
     from omnigent.inner.native_attachments import attachment_cache_dir
 
-    return None if _is_link(bridge_dir) else attachment_cache_dir(bridge_dir)
+    # Worked out before the check: it follows a link that takes the folder's place after it.
+    cache_dir = attachment_cache_dir(bridge_dir)
+    return None if _is_link(bridge_dir) else cache_dir
 
 
 def _remove_if_still_served(target: Path, session_id: str) -> None:
@@ -136,11 +138,14 @@ def former_copilot_folder(bridge_dir: Path) -> Path | None:
 def _remove_copilot_bridge_dir(target: Path) -> None:
     """Remove a deleted session's *target* with its attachment cache; a link is only unlinked."""
     from omnigent.harnesses.copilot_native.forwarder import _STATE_FILE
+    from omnigent.inner.os_env import _delete_beneath
 
     if cache_dir := _own_attachments(target):
         # The stale-folder sweep finishes a removal that a held file stopped, but keeps a
-        # folder with a read position: a stopped session resumes from it.
-        (target / _STATE_FILE).unlink(missing_ok=True)
+        # folder with a read position: a stopped session resumes from it. The folder is held
+        # meanwhile, so a link in its place is refused.
+        with contextlib.suppress(FileNotFoundError):
+            _delete_beneath(target.parent, (target.name,), _STATE_FILE, recursive=False)
         shutil.rmtree(cache_dir, ignore_errors=True)
     remove_tree(target)
 

@@ -75,7 +75,7 @@ from omnigent.inner.copilot_hook_switch import (
     repository_hooks_may_answer,
 )
 from omnigent.inner.copilot_own_tools import note_spawn_env, own_tool
-from omnigent.inner.copilot_tool_hook import NEVER_ASKED
+from omnigent.inner.copilot_tool_hook import NEVER_ASKED, hook_policy_input
 from omnigent.inner.datamodel import OSEnvSandboxSpec, OSEnvSpec
 from omnigent.inner.executor import (
     ExecutorError,
@@ -98,7 +98,7 @@ from omnigent.runtime.launch_contributions import (
     LaunchRequest,
     env_replacement,
 )
-from omnigent.runtime.tool_events import ToolCallEvent, tool_event_port
+from omnigent.runtime.tool_events import PolicyToolCall, ToolCallEvent, tool_event_port
 
 logger = logging.getLogger(__name__)
 
@@ -121,8 +121,11 @@ _ASKS_PERSON_ATTR = "_omnigent_policy_asks_person"
 _REVIEW_LIMIT_ATTR = "_omnigent_policy_review_limit"
 # Executor attribute: by id, the arguments of the calls a person accepted at the gate.
 _ACCEPTED_ATTR = "_omnigent_accepted_calls"
-# Executor attribute: by id, the name and arguments of the calls that policies are done with.
+# Executor attribute: by id, the calls that policies are done with, and Copilot's names for them.
 _JUDGED_ATTR = "_omnigent_judged_calls"
+# What the CLI's request adds to a call's arguments: it repeats the call for a person to read.
+# The path of a call outside the workspace is one that its command or arguments already have.
+_SHOWN_TO_A_PERSON = frozenset({"change", "fileEdits", "intention", "path"})
 # The id of such a call while the gate itself asks a person about it.
 _JUDGED_ID: ContextVar[str | None] = ContextVar("copilot_judged_id", default=None)
 # Copilot asks nothing about a call that it allows or refuses by itself, so its note stays.
@@ -314,6 +317,28 @@ def review_limit(executor: Any) -> float | None:
     return getattr(executor, _REVIEW_LIMIT_ATTR, None)
 
 
+def _as_requested(tool: str, raw: object, title: str) -> _Params:
+    """A call of the hook as the CLI's request shows one, without the id: it is not that yet."""
+    return {
+        "title": title,
+        "kind": _KINDS.get(tool.lower(), "other"),
+        "rawInput": decode_json_object_arguments(raw) or {},
+    }
+
+
+def gate_call(executor: Any, tool: str, raw: object) -> PolicyToolCall:
+    """A call of the hook with the name and arguments that its permission request gives it.
+
+    So one rule holds for both, as for the ACP agents that have no hook.
+    """
+    request = {"toolCall": _as_requested(tool, raw, tool)}
+    event = _copilot_call(executor, request, titled_by_hook=True)
+    if event is None:
+        # A request about it would be refused; here the policies still see what there is.
+        return PolicyToolCall(*hook_policy_input(tool, raw))
+    return tool_event_port(executor).policy_call(event)
+
+
 async def ask_about(
     executor: Any, tool: str, raw: object, *, judged_id: object = None
 ) -> tuple[bool, str | None]:
@@ -325,12 +350,7 @@ async def ask_about(
     POLICY_REFUSAL.set(None)
     UNANSWERED.set(None)
     request = {
-        # Without the id: this is not yet the CLI's own request about the call.
-        "toolCall": {
-            "title": f"{tool}{_TITLE_SUFFIX}",
-            "kind": _KINDS.get(tool.lower(), "other"),
-            "rawInput": decode_json_object_arguments(raw) or {},
-        },
+        "toolCall": _as_requested(tool, raw, f"{tool}{_TITLE_SUFFIX}"),
         "options": [
             {"kind": "allow_once", "optionId": "yes", "name": "Allow"},
             {"kind": "reject_once", "optionId": "no", "name": "Deny"},
@@ -360,19 +380,22 @@ def note_accepted(executor: Any, call_id: object, arguments: dict[str, Any] | No
             del noted[next(iter(noted))]
 
 
-def note_judged(executor: Any, call_id: object, call: tuple[str, dict[str, Any]] | None) -> None:
-    """Remember a call that needs no second look of the policies, or with ``None`` forget it.
+def note_judged(
+    executor: Any, call_id: object, tool: str = "", call: PolicyToolCall | None = None
+) -> None:
+    """Remember a call that needs no second look of the policies, or without *call* forget it.
 
     They allowed it at the gate, or it is our own tool, which the server judges when it runs.
 
-    :param call: The name that the policies saw, and Copilot's arguments.
+    :param tool: Copilot's name for the tool.
+    :param call: The call as the policies saw it.
     """
     if not isinstance(call_id, str) or not call_id:
         return
     noted = vars(executor).setdefault(_JUDGED_ATTR, {})
     noted.pop(call_id, None)
     if call is not None:
-        noted[call_id] = call
+        noted[call_id] = tool.lower(), call
         if len(noted) > _MOST_ACCEPTED:
             del noted[next(iter(noted))]
         # The port gives this verdict for the id instead of asking the policies.
@@ -382,18 +405,39 @@ def note_judged(executor: Any, call_id: object, call: tuple[str, dict[str, Any]]
 
 
 def _judged_id(executor: Any, params: _Params, event: ToolCallEvent) -> str | None:
-    """The id of the call if the policies saw it just as *event* has it, else ``None``.
+    """The id of the call if *event* shows nothing that the policies have not seen, else ``None``.
 
-    The kind "other" is no name, so there the gate saw more than the request shows.
+    A request that no title of our hook names has only a kind, so the gate saw more than it.
     """
     call_id = (params.get("toolCall") or {}).get("toolCallId")
     noted = getattr(executor, _JUDGED_ATTR, {})
     if not isinstance(call_id, str) or call_id not in noted:
         return None
-    name, arguments = noted[call_id]
+    tool, judged = noted[call_id]
     asked = tool_event_port(executor).policy_call(event)
-    same = asked.name in (name, "other") and event.arguments == arguments
-    return call_id if same else None
+    if event.managed_approval:
+        if event.vendor_kind == "switch_mode":
+            # It shows the plan, and a person answers it.
+            return call_id if tool == "exit_plan_mode" else None
+        if event.vendor_kind not in ("fetch", "search"):
+            return call_id if asked.arguments == judged.arguments else None
+        if event.vendor_kind != _KINDS.get(tool):
+            return None
+    elif asked.name != judged.name:
+        return None
+    return call_id if _shows_no_more(asked.arguments, judged.arguments) else None
+
+
+def _shows_no_more(asked: dict[str, Any], judged: dict[str, Any]) -> bool:
+    """Whether a request names no file, and no other argument, that *judged* does not have."""
+    common = asked.keys() & judged.keys()
+    if "paths" in common:
+        if not set(asked["paths"]) <= set(judged["paths"]):
+            return False
+        common -= {"path", "paths"}
+    return asked.keys() - judged.keys() <= _SHOWN_TO_A_PERSON and all(
+        asked[key] == judged[key] for key in common
+    )
 
 
 def was_accepted(executor: Any, params: _Params) -> bool:
@@ -773,11 +817,12 @@ def wrap_decide_permission(
         request = plain["toolCall"]
         event = _copilot_call(self, plain, titled_by_hook=True)
         # The request does not say whether a sub-agent asks, whose file can bring a server with
-        # our name. So our own tool gets its bare name only where a person decides after policies.
+        # our name. So our own tool gets its bare name only where a person decides after policies,
+        # or where the gate knows it and leaves it to the server.
         if (
             event is not None
             and event.vendor_name == request.get("title")
-            and event.permission_mode != "bypassPermissions"
+            and (_JUDGED_ID.get() or event.permission_mode != "bypassPermissions")
             and (own := await own_tool(self, event.vendor_name))
         ):
             event = replace(event, vendor_name=own, call_id=_JUDGED_ID.get())

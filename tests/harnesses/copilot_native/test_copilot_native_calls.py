@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 
 from omnigent._fork.copilot_native_calls import same_call
+from omnigent._platform import IS_WINDOWS
 
 _HEAD = "\ndiff --git a/f.txt b/f.txt\nindex 1..2 100644\n--- a/f.txt\n+++ b/f.txt\n"
 _BEFORE = "one\ntwo\nthree\nfour\nfive\nsix\n"
@@ -61,6 +62,18 @@ def test_a_file_change(
     file.write_text(_BEFORE, encoding="utf-8", newline="\r\n")
     question = _question("edit", {"file_path": str(file), "diff": _HEAD + diff}, tmp_path)
     assert same_call(tool, arguments, question) is same
+
+
+@pytest.mark.parametrize(
+    ("exists", "same"), [(True, IS_WINDOWS), (False, False)], ids=["one-file", "unknown"]
+)
+def test_a_file_under_another_spelling(tmp_path: Path, exists: bool, same: bool) -> None:
+    """Where the folder is case sensitive, the other spelling is another file."""
+    if exists:
+        (tmp_path / "new.txt").touch()
+    given = {"file_path": str(tmp_path / "NEW.txt"), "diff": "@@ -0,0 +1,1 @@\n+one\n"}
+    call = {"path": "new.txt", "file_text": "one\n"}
+    assert same_call("create", call, _question("edit", given, tmp_path)) is same
 
 
 _LONG = "".join(f"line {number}\n" for number in range(60))

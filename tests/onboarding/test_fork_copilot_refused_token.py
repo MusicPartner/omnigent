@@ -151,7 +151,10 @@ async def test_without_a_terminal(token: str, connection: object, explained: boo
 async def test_a_turn_that_worked_takes_the_note_away(
     monkeypatch: pytest.MonkeyPatch, form: str, own: bool, connection: object
 ) -> None:
-    """Only with the stored token itself: another sign-in says nothing about it."""
+    """Only where the turn surely used the stored token: another sign-in says nothing about it.
+
+    The Copilot program can fall back to ``copilot login`` and does not say so.
+    """
     from omnigent._fork import copilot_acp_errors
     from omnigent.harnesses.copilot_native.forwarder import _TerminalStatus
     from omnigent.inner import acp_executor
@@ -184,7 +187,7 @@ async def test_a_turn_that_worked_takes_the_note_away(
             terminal=_TerminalStatus(uuid="u", status="idle", response_id="r", output="done"),
         )
 
-    assert refused.was_refused(mark) is not (own and connection is None)
+    assert refused.was_refused(mark) is not (form == "sdk" and own and connection is None)
 
 
 @pytest.mark.parametrize(

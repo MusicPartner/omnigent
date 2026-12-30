@@ -140,9 +140,10 @@ async def test_unattended_review(
         if kind:
             event = stream.publish.call_args.args[1]
             assert (event["tool"], event["kind"], event["mode"]) == ("PowerShell", kind, mode)
-            assert event["reason"] == (
+            # The agent reads the same text, so its reply and the chat can say why.
+            assert event["reason"] == verdict["reason"]
+            assert verdict["reason"].startswith(
                 "PowerShell did not run, because nobody is watching this session. "
-                + verdict["reason"]
             )
             assert verdict.get("data") == (
                 {"unattended_rejection": True} if harness == "acp:example" else None
@@ -166,7 +167,7 @@ async def test_unattended_review(
     error = mcp.raise_for_status().json()["error"]
     assert "Write the command in a simpler form" in error["message"]
     assert stream.publish.call_args.args[1]["type"] == "response.policy_denied"
-    assert error["message"] in stream.publish.call_args.args[1]["reason"]
+    assert error["message"] == stream.publish.call_args.args[1]["reason"]
     # A rejected ASK leaves nothing behind that a later answer could apply.
     assert not orchestration._pending_policy_ask_writes
     gate.assert_not_awaited()
@@ -801,7 +802,7 @@ async def test_a_scheduled_runs_question_is_refused_unless_a_person_watches(
     verdict = evaluated.raise_for_status().json()
     assert verdict["result"] == "POLICY_ACTION_DENY"
     assert verdict["reason"] == answer["error"]["message"]
-    assert verdict["reason"] in stream.publish.call_args.args[1]["reason"]
+    assert verdict["reason"] == stream.publish.call_args.args[1]["reason"]
 
 
 # What a refused question says; no policy blocked it and no approval would help.
@@ -2054,23 +2055,35 @@ def test_only_a_repl_that_a_person_started_says_so_on_its_requests(
 
 # What an ACP agent needs to be told the reason; the other harnesses ignore it.
 _ACP = {"unattended_rejection": True}
+_UNWATCHED = "PowerShell did not run, because nobody is watching this session. "
+_NO_REASON = f"{_UNWATCHED}Approval required"
 
 
 @pytest.mark.parametrize(
     "labels,watched,reason,expected",
     [
-        ({LABEL: "copilot", MODE: "assisted"}, False, None, ("Approval required", None)),
+        (
+            {LABEL: "copilot", MODE: "assisted"},
+            False,
+            None,
+            (_UNWATCHED + "Approval required", None),
+        ),
         ({LABEL: "copilot", MODE: "assisted"}, True, None, None),
         ({LABEL: "copilot", MODE: "manual"}, False, None, None),
         ({}, False, None, None),
-        ({SCHEDULED_TASK_RUN_LABEL_KEY: "run_1"}, False, None, ("Approval required", _ACP)),
+        (
+            {SCHEDULED_TASK_RUN_LABEL_KEY: "run_1"},
+            False,
+            None,
+            (_UNWATCHED + "Approval required", _ACP),
+        ),
         ({SCHEDULED_TASK_RUN_LABEL_KEY: "run_1"}, True, None, None),
         (
             {LABEL: "acp:example", MODE: "assisted"},
             False,
             "guard: Could not check this shell command: x. Approve to run it?",
             (
-                "guard: Could not check this shell command: x. Approve to run it?"
+                f"{_UNWATCHED}guard: Could not check this shell command: x. Approve to run it?"
                 " Write the command in a simpler form, so that it can be checked.",
                 _ACP,
             ),

@@ -11,7 +11,12 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from omnigent._fork import copilot_modes, copilot_routes, outbound_privacy
+from omnigent._fork import (
+    copilot_modes,
+    copilot_routes,
+    copilot_servers_note,
+    outbound_privacy,
+)
 from omnigent._fork.copilot_modes import EXECUTION_ENV
 from omnigent._fork.unattended import EXECUTION, LABEL, MODE
 from omnigent.errors import OmnigentError
@@ -72,8 +77,15 @@ UPSTREAM_KEYS = {
     "HARNESS_COPILOT_PROVIDER_WIRE_API": "completions",
 }
 BUILT = {**UPSTREAM_KEYS, "PATH": "/bin", "HTTPS_PROXY": "http://repository.example.com"}
+# The file by which a Copilot worker says that it could not list its MCP servers.
+SERVERS_MARK = {copilot_servers_note._MARK_ENV: str(copilot_servers_note._mark_of("s1"))}
 # A Copilot worker the server did not enrol: blank, so the host's own value cannot enrol it.
-NOT_ENROLLED = {**BUILT, EXECUTION_ENV: "", "HARNESS_COPILOT_PERMISSION_MODE": ""}
+NOT_ENROLLED = {
+    **BUILT,
+    EXECUTION_ENV: "",
+    "HARNESS_COPILOT_PERMISSION_MODE": "",
+    **SERVERS_MARK,
+}
 DELIVERED = DeliveredConnection(
     CID,
     "https://gateway.example.com/v1",
@@ -129,6 +141,7 @@ def test_the_fork_registers_its_contributors_in_today_s_nesting_order() -> None:
         ("copilot-native-instructions", 60, {session}),
         ("copilot-native-attachments", 61, {session}),
         ("copilot-mcp-switches", 62, {session}),
+        ("copilot-servers-note", 63, {start}),
         ("copilot-permission-mode", 100, {spawn}),
         ("managed-connection", 200, {spawn, session}),
         ("copilot-cli-route", 250, {process, session}),
@@ -296,12 +309,18 @@ def test_the_review_label_sets_the_picker_mode_over_the_spawn_env(harness: str) 
         **built,
         mode_key: "assisted",
         EXECUTION_ENV: "plan",
+        **SERVERS_MARK,
     }
-    assert worker_start_env("s1", harness, built, {}) == {**built, EXECUTION_ENV: ""}
+    assert worker_start_env("s1", harness, built, {}) == {
+        **built,
+        EXECUTION_ENV: "",
+        **SERVERS_MARK,
+    }
     assert worker_start_env("s1", "claude-sdk", built, labels) == built
     assert worker_start_env("s1", harness, None, labels) == {
         mode_key: "assisted",
         EXECUTION_ENV: "plan",
+        **SERVERS_MARK,
     }
     assert worker_start_env("s1", "claude-sdk", None, labels) is None
 

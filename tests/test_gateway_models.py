@@ -176,6 +176,14 @@ def test_a_claude_alias_takes_the_larger_window_only_when_asked() -> None:
         assert offered_claude_name(offered, "opus[1m]") == "claude-opus-5-5[1m]"
 
 
+def test_a_model_of_two_providers_is_the_defaults_in_any_order() -> None:
+    """The session page lists the default first, the runner keeps the connection's order."""
+    other, default = {"id": "azure:gpt-6-luna"}, {"id": "openai:gpt-6-luna", "default": True}
+    for offered in ([other, default], [default, other]):
+        assert match_offered_model(offered, "gpt-6-luna") == default
+        assert match_offered_model(offered, "azure:gpt-6-luna") == other
+
+
 def test_a_bare_codex_name_matches_its_prefixed_entry() -> None:
     offered = [{"id": "openai:gpt-6-luna"}, {"id": "openai:gpt-6-astra"}]
     assert match_offered_model(offered, "gpt-6-astra") == {"id": "openai:gpt-6-astra"}

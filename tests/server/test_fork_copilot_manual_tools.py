@@ -113,6 +113,76 @@ async def test_the_mode_of_an_agent_file_counts_too(
     assert _guarded(child, "copilot") is child_asks
 
 
+def _file(harness: str, mode: str | None) -> dict[str, Any]:
+    config = {"harness": harness, **({"permission_mode": mode} if mode else {})}
+    return {"type": "omnigent", "config": config}
+
+
+@pytest.mark.parametrize(
+    ("harness", "mode"),
+    [
+        ("claude-sdk", "default"),
+        ("claude-sdk", "acceptEdits"),
+        ("codex", "manual"),
+        ("claude-native", "plan"),
+    ],
+)
+async def test_the_mode_in_the_file_of_another_agent_says_nothing_about_copilot(
+    policy_client: httpx.AsyncClient, harness: str, mode: str
+) -> None:
+    """A run that nobody watches would refuse the tools of its Copilot worker."""
+    agent = await create_test_agent(
+        policy_client,
+        executor=_file(harness, mode),
+        sub_agents=[{"name": "worker", "executor": _file("copilot", None)}],
+    )
+    store = get_conversation_store()
+    root = store.create_conversation(agent_id=agent["id"])
+    child = store.create_conversation(
+        kind="sub_agent",
+        parent_conversation_id=root.id,
+        agent_id=agent["id"],
+        sub_agent_name="worker",
+    )
+    assert not _guarded(child, "copilot")
+
+
+@pytest.mark.parametrize(
+    ("worker", "chosen", "asks"),
+    [
+        ({"harness": "copilot", "permission_mode": "manual"}, None, True),
+        ({"harness": "copilot"}, "manual", True),
+        # The nearest choice of a person counts, not the root's.
+        ({"harness": "copilot"}, "allow-all", False),
+        ({"harness": "claude-sdk", "permission_mode": "default"}, None, False),
+    ],
+)
+async def test_the_child_of_a_worker_asks_as_the_worker_does(
+    policy_client: httpx.AsyncClient, worker: dict[str, str], chosen: str | None, asks: bool
+) -> None:
+    agent = await create_test_agent(
+        policy_client,
+        executor=_file("copilot", None),
+        sub_agents=[{"name": "worker", "executor": {"type": "omnigent", "config": worker}}],
+    )
+    plain = await create_test_agent(policy_client, name="plain", executor=_file("copilot", None))
+    store = get_conversation_store()
+    root = store.create_conversation(agent_id=agent["id"])
+    middle = store.create_conversation(
+        kind="sub_agent",
+        parent_conversation_id=root.id,
+        agent_id=agent["id"],
+        sub_agent_name="worker",
+        labels={LABEL: "copilot", MODE: chosen} if chosen else {},
+    )
+    child = store.create_conversation(
+        kind="sub_agent", parent_conversation_id=middle.id, agent_id=plain["id"]
+    )
+    assert child.root_conversation_id == root.id
+    assert _guarded(child, "copilot") is asks
+    assert not _guarded(root, "copilot")
+
+
 def _async(tool: str, args: object) -> tuple[str, dict[str, object]]:
     return "sys_call_async", {"tool": tool, "args": args}
 

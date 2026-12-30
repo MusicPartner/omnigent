@@ -9,7 +9,6 @@ any module reads the table.
 
 from __future__ import annotations
 
-import asyncio
 import dataclasses
 import functools
 import os
@@ -170,6 +169,9 @@ def _launch_required_terminal(original: Any, module: Any) -> Any:
     async def launch(self: Any, *args: Any, **kwargs: Any) -> Any:
         if kwargs.get("resource_role") != module.COPILOT_NATIVE_TERMINAL_ROLE:
             return await original(self, *args, **kwargs)
+        # Not at the top: loading the patches loads no asyncio.
+        import asyncio
+
         from omnigent._fork.copilot_native_policy import launch_with_policies
 
         session_id = kwargs["session_id"]

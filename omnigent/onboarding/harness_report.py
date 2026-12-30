@@ -15,9 +15,9 @@ from datetime import UTC, datetime
 from typing import Any
 
 from omnigent._fork.harness_version_sources import (
+    UPDATABLE_INSTALL_KEYS,
     LatestVersionSource,
     latest_source,
-    updatable_install_keys,
 )
 from omnigent.acp_builtin_agents import builtin_acp_harness
 from omnigent.harness_install_spec import HarnessInstallSpec
@@ -194,7 +194,7 @@ def _probe_harness(key: str, spec: HarnessInstallSpec) -> _ProbedHarness:
         installed_version=installed,
         minimum_version=spec.min_version,
         latest_source=latest_source(spec),
-        updatable=reached and (program_key or key) in updatable_install_keys(),
+        updatable=reached and (program_key or key) in UPDATABLE_INSTALL_KEYS,
         cannot_start=cannot_start,
     )
 
