@@ -17,7 +17,7 @@ from types import SimpleNamespace
 import pytest
 
 from omnigent._fork import copilot_native_windows as windows
-from omnigent._fork.copilot_native_policy import _end_orphan
+from omnigent._fork.copilot_native_policy import _forget_earlier_terminal
 from omnigent.harnesses.copilot_native import bridge, forwarder
 from omnigent.inner.native_attachments import attachment_cache_dir
 from omnigent.native.windows_bridge_cleanup import former_copilot_folder
@@ -98,12 +98,12 @@ def test_the_relay_accepts_a_folder_in_the_data_folder(tmp_path: Path) -> None:
     assert second.returncode == 0, second.stderr
 
 
-def test_a_start_ends_the_former_terminal_and_keeps_the_position(killed: list[Path]) -> None:
+def test_a_start_leaves_the_former_folder_and_keeps_the_position(killed: list[Path]) -> None:
     former, folder = _former(), bridge.bridge_dir_for_session_id(_SESSION)
 
-    _end_orphan(_SESSION, folder, _NOT_RUNNING)
+    _forget_earlier_terminal(_SESSION, folder, _NOT_RUNNING)
 
-    assert killed == [former]
+    assert killed == []
     assert not former.exists()
     assert forwarder._read_state(folder).offset == 7
     assert [path.name for path in folder.iterdir()] == [forwarder._STATE_FILE]
@@ -116,7 +116,7 @@ def test_a_position_in_the_new_folder_wins(killed: list[Path]) -> None:
     forwarder._write_state(folder, forwarder._ForwardState(offset=9, seen_uuids=["b"]))
     former = _former()
 
-    _end_orphan(_SESSION, folder, _NOT_RUNNING)
+    _forget_earlier_terminal(_SESSION, folder, _NOT_RUNNING)
 
     assert not former.exists()
     assert forwarder._read_state(folder).offset == 9
@@ -128,17 +128,32 @@ def test_a_former_folder_that_others_could_write_to_is_not_read(killed: list[Pat
         ["icacls", str(former), "/grant", "*S-1-1-0:(OI)(CI)F"], check=True, capture_output=True
     )
 
-    _end_orphan(_SESSION, folder, _NOT_RUNNING)
+    _forget_earlier_terminal(_SESSION, folder, _NOT_RUNNING)
 
     assert killed == [] and not folder.exists()
     assert former.exists()
+
+
+def test_an_address_that_others_could_have_written_does_not_survive_the_start(
+    killed: list[Path],
+) -> None:
+    folder = bridge.bridge_dir_for_session_id(_SESSION)
+    bridge.write_tmux_target(folder, socket_path=Path("sock"), tmux_target="another:0.0")
+    subprocess.run(
+        ["icacls", str(folder), "/grant", "*S-1-1-0:(OI)(CI)F"], check=True, capture_output=True
+    )
+
+    _forget_earlier_terminal(_SESSION, folder, _NOT_RUNNING)
+
+    assert killed == [] and bridge.read_tmux_info(folder) is None
+    assert not (folder / "tmux.json").exists()
 
 
 def test_a_running_terminal_is_left_alone(killed: list[Path]) -> None:
     former = _former()
     terminals = SimpleNamespace(get=lambda *_names: SimpleNamespace(running=True))
 
-    _end_orphan(
+    _forget_earlier_terminal(
         _SESSION,
         bridge.bridge_dir_for_session_id(_SESSION),
         SimpleNamespace(terminal_registry=terminals),
@@ -186,7 +201,7 @@ def test_nothing_behind_a_link_at_the_former_root_is_touched(
     monkeypatch.setattr(sweep, "read_live_processes", list)
 
     sweep.reap_stale_runner_temp()
-    _end_orphan(_SESSION, bridge.bridge_dir_for_session_id(_SESSION), _NOT_RUNNING)
+    _forget_earlier_terminal(_SESSION, bridge.bridge_dir_for_session_id(_SESSION), _NOT_RUNNING)
 
     assert killed == [] and (kept / "tmux.json").is_file()
 

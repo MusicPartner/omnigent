@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import dataclasses
 import functools
 import os
@@ -55,7 +54,7 @@ async def start_relay(
         running=lambda: _running_terminal(resource_registry, session_id) is not None,
         end=functools.partial(_end_terminal, session_id, resource_registry, publish_event),
     )
-    await asyncio.to_thread(_end_orphan, session_id, bridge_dir, resource_registry)
+    await asyncio.to_thread(_forget_earlier_terminal, session_id, bridge_dir, resource_registry)
     if ensure_comment_relay is not None:
         bridge.prepare_bridge_files(bridge_dir)
         await ensure_comment_relay(session_id, explicit_bridge_dir=bridge_dir, await_notify=False)
@@ -78,24 +77,15 @@ async def _end_terminal(
     publish_event(session_id, {"type": "session.status", "status": "idle"})
 
 
-def _end_orphan(session_id: str, bridge_dir: Path, resource_registry: Any) -> None:
-    """End the terminal a runner left behind; its relay is gone, so its calls are blocked."""
-    from omnigent._fork.copilot_native_windows import leave_former_folder, owner_only
+def _forget_earlier_terminal(session_id: str, bridge_dir: Path, resource_registry: Any) -> None:
+    """Forget the terminal of an earlier runner, as Claude Code does; the host's sweep ends it."""
+    from omnigent._fork.copilot_native_windows import leave_former_folder
     from omnigent.harnesses.copilot_native import bridge
-    from omnigent.native.windows_bridge_cleanup import former_copilot_folder
 
     if _running_terminal(resource_registry, session_id) is not None:
         return
-    former = former_copilot_folder(bridge_dir)
-    # Others can write to the temp folder, and the file names the terminal to end.
-    folders = [bridge_dir, *([former] if former and owner_only(former) else [])]
-    for folder in folders:
-        if bridge.read_tmux_info(folder) is None:
-            continue
-        with contextlib.suppress(OSError, RuntimeError):
-            bridge.kill_session(folder)
-        with contextlib.suppress(OSError):
-            (folder / bridge._TMUX_FILE).unlink()
+    # Unread: others may have written it, and messages would go to the terminal it names.
+    (bridge_dir / bridge._TMUX_FILE).unlink(missing_ok=True)
     leave_former_folder(bridge_dir)
 
 

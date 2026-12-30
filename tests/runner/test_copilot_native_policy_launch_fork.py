@@ -373,19 +373,18 @@ async def test_a_hook_that_cannot_be_written_is_refused(
 
 
 @pytest.mark.parametrize("still_ours", [False, True])
-async def test_a_terminal_whose_relay_is_gone_is_ended_first(
+async def test_a_start_forgets_the_terminal_of_an_earlier_runner(
     launch: _Launch, monkeypatch: pytest.MonkeyPatch, still_ours: bool
 ) -> None:
     bridge_dir = bridge.bridge_dir_for_session_id(_SESSION_ID)
     bridge.prepare_bridge_files(bridge_dir)
     bridge.write_tmux_target(bridge_dir, socket_path=bridge_dir / "s", tmux_target="main")
-    relays_at_the_end: list[int] = []
-    monkeypatch.setattr(
-        bridge, "kill_session", lambda _dir: relays_at_the_end.append(len(launch.relays.started))
-    )
+    kill = Mock()
+    monkeypatch.setattr(bridge, "kill_session", kill)
     launch.terminals.get.return_value = SimpleNamespace(running=True) if still_ours else None
     await launch()
-    assert relays_at_the_end == ([] if still_ours else [0])
+    kill.assert_not_called()
+    assert (bridge.read_tmux_info(bridge_dir) is not None) is still_ours
 
 
 async def _refused(launch: _Launch, *texts: str, problem: str = "policies") -> None:
