@@ -92,6 +92,31 @@ def test_the_terminals_address_is_not_written_to_a_file_of_another_account(
     assert list((session / "copilot-plugin").iterdir()) == []
 
 
+def test_a_file_that_another_account_still_holds_open_does_not_become_the_address(
+    root: Path,
+) -> None:
+    from omnigent import windows_reparse as handles
+
+    session = root / "session"
+    bridge._ensure_dir(root)
+    session.mkdir()
+    planted = session / "tmux.json.tmp"
+    planted.write_text("", encoding="utf-8")
+    _grant_everyone(session)
+    held = handles.create_file_fd(
+        planted, handles.GENERIC_WRITE, handles.SHARE_ALL, handles.OPEN_EXISTING, 0
+    )
+    try:
+        bridge.prepare_bridge_files(session)
+        bridge.write_tmux_target(session, socket_path=Path("shared"), tmux_target="one:0.0")
+        os.write(held, b'{"socket_path": "shared", "tmux_target": "two:0.0"}'.ljust(200))
+    finally:
+        os.close(held)
+
+    info = bridge.read_tmux_info(session)
+    assert info is not None and info["tmux_target"] == "one:0.0"
+
+
 def test_a_planted_junction_does_not_lead_the_mirror_out_of_the_folder(
     root: Path, tmp_path: Path
 ) -> None:

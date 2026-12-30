@@ -134,6 +134,9 @@ def _forget_the_position(bridge_dir: Path) -> None:
     (bridge_dir / _STATE_FILE).unlink(missing_ok=True)
     if (bridge_dir / "subagents").is_dir():
         shutil.rmtree(bridge_dir / "subagents")
+    # Upstream writes into a file of this name when one is there; who has it open could go on.
+    for left in list(bridge_dir.glob("*.tmp")):
+        left.unlink()
 
 
 @replaces_upstream
