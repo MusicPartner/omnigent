@@ -563,7 +563,7 @@ register(
         "omnigent.harnesses.copilot_native.forwarder",
         "_event_to_item",
         _event_to_item,
-        "4e0b6a533d172ba3",
+        "6cf7d43ec2516b3b",
         "mirror a fork's first message without the history in front of it",
     )
 )

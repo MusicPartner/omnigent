@@ -59,9 +59,7 @@ from pathlib import Path
 
 import httpx
 
-from omnigent._fork.copilot_pictures import damaged_notice, take_damaged_lines
 from omnigent._fork.held_posts import post_held
-from omnigent._fork.launch_notes import post_note
 from omnigent.inner.native_attachments import ATTACHMENT_MARKER_STRIP_PATTERN
 
 _logger = logging.getLogger(__name__)
@@ -191,8 +189,6 @@ class _MirrorItem:
     item_type: str
     item_data: dict[str, object]
     response_id: str
-    #: A note for the person, stored after the item.
-    note: str = ""
 
 
 @dataclass
@@ -328,17 +324,11 @@ def _event_to_item(event: dict[str, object], agent_name: str) -> _MirrorItem | N
         return None  # tool-only turn / memory row with no prose
     response_id = f"copilot:{uuid}"
     if etype == "user.message":
-        # A message of a damaged picture alone keeps the line, so that it still shows as sent.
-        shown, damaged = take_damaged_lines(text)
         return _MirrorItem(
             uuid=uuid,
             item_type="message",
-            item_data={
-                "role": "user",
-                "content": [{"type": "input_text", "text": shown or text}],
-            },
+            item_data={"role": "user", "content": [{"type": "input_text", "text": text}]},
             response_id=response_id,
-            note=damaged_notice(damaged) if damaged else "",
         )
     return _MirrorItem(
         uuid=uuid,
@@ -618,14 +608,6 @@ async def _deliver_forward_actions(
     for action in actions:
         if isinstance(action, _MirrorItem):
             await _post_conversation_item(client, session_id=session_id, item=action)
-            if action.note:
-                await post_note(
-                    client,
-                    session_id,
-                    code="copilot_picture_left_out",
-                    note=action.note,
-                    about=action.uuid,
-                )
         elif isinstance(action, _TerminalStatus):
             await _post_external_session_status(client, session_id=session_id, terminal=action)
         elif isinstance(action, _UsageRecord):

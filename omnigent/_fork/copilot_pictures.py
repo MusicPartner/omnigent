@@ -20,7 +20,6 @@ from omnigent._fork.patches import Patch, register
 # What a model takes as a picture. Pillow does not read others, such as SVG.
 _CHECKED = frozenset({"image/png", "image/jpeg", "image/gif", "image/webp"})
 _LINE = '[The picture "{name}" is damaged, so it is left out]'
-_LINE_RE = re.compile(r'^\[The picture "([^"\n]*)" is damaged, so it is left out\](?:\n+|$)', re.M)
 
 
 def damaged_picture(block: Mapping[str, object]) -> str | None:
@@ -38,10 +37,13 @@ def damaged_picture(block: Mapping[str, object]) -> str | None:
             picture.verify()  # the checksums of a PNG
         with Image.open(io.BytesIO(decoded[0])) as picture:
             picture.load()  # the picture data of the other kinds
-    except Image.DecompressionBombError:
-        return None  # too large to look at here, which says nothing about damage
-    except Exception:  # noqa: BLE001 - Pillow raises several kinds for a damaged file
+    except (SyntaxError, OSError) as error:  # what Pillow says of a damaged file
+        # A JPEG without its last bytes still shows, so in doubt the model gets it.
+        if decoded[1] == "image/jpeg" and "truncated" in str(error):
+            return None
         return re.sub(r'[\[\]"\r\n]', "_", str(block.get("filename") or "picture"))
+    except Exception:  # noqa: BLE001 - a limit of Pillow, such as for a long text note
+        return None
     return None
 
 
@@ -52,11 +54,6 @@ def reference_line(block: Mapping[str, object], bridge_dir: Path) -> str:
     if (name := damaged_picture(block)) is not None:
         return _LINE.format(name=name)
     return attachment_reference_line(block, bridge_dir)
-
-
-def take_damaged_lines(text: str) -> tuple[str, list[str]]:
-    """Return *text* without the lines of :func:`reference_line`, and the pictures they name."""
-    return _LINE_RE.sub("", text).strip(), _LINE_RE.findall(text)
 
 
 def damaged_notice(names: list[str]) -> str:
@@ -106,13 +103,21 @@ def _leave_out_damaged(original: Callable[..., Any], _module: Any) -> Callable[.
     return run_turn
 
 
-register(
-    Patch(
-        "omnigent.inner.acp_executor",
-        "AcpExecutor.run_turn",
-        _leave_out_damaged,
-        "fe78cd5a7807d006",
-        "send no picture that cannot be decoded, which the agent would keep sending",
-        layer=3,
+for _module, _attr, _fingerprint in (
+    ("omnigent.inner.acp_executor", "AcpExecutor.run_turn", "fe78cd5a7807d006"),
+    (
+        "omnigent.inner.copilot_native_executor",
+        "CopilotNativeExecutor.run_turn",
+        "0b6bcdb7971aa95c",
+    ),
+):
+    register(
+        Patch(
+            _module,
+            _attr,
+            _leave_out_damaged,
+            _fingerprint,
+            "send no picture that cannot be decoded, which the agent would keep sending",
+            layer=3,
+        )
     )
-)

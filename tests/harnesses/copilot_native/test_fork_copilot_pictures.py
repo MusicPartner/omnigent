@@ -4,16 +4,15 @@ from __future__ import annotations
 
 import base64
 import io
-import json
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock
 
-import httpx
 import pytest
 from PIL import Image
+from PIL.PngImagePlugin import PngInfo
 
 from omnigent._fork import copilot_pictures, patches
-from omnigent.harnesses.copilot_native import forwarder
 from omnigent.inner import copilot_native_executor
 from omnigent.inner.native_attachments import attachment_cache_dir
 
@@ -27,12 +26,21 @@ def _png(damaged: bool = False) -> str:
     return "data:image/png;base64," + base64.b64encode(data).decode()
 
 
-def _cut_off(kind: str) -> str:
-    """A picture whose second half is missing."""
+def _cut_off(kind: str, missing: int) -> str:
+    """A picture without its last *missing* bytes."""
     stored = io.BytesIO()
     Image.radial_gradient("L").save(stored, kind)
-    half = stored.getvalue()[: len(stored.getvalue()) // 2]
-    return f"data:image/{kind.lower()};base64," + base64.b64encode(half).decode()
+    data = stored.getvalue()[:-missing]
+    return f"data:image/{kind.lower()};base64," + base64.b64encode(data).decode()
+
+
+def _with_a_long_note() -> str:
+    """A sound PNG whose packed text note is more than Pillow takes."""
+    note = PngInfo()
+    note.add_text("comment", "x" * 2_000_000, zip=True)
+    stored = io.BytesIO()
+    Image.new("RGB", (8, 8), "red").save(stored, "PNG", pnginfo=note)
+    return "data:image/png;base64," + base64.b64encode(stored.getvalue()).decode()
 
 
 def _picture(name: str, uri: str) -> dict[str, Any]:
@@ -53,8 +61,11 @@ _TOLD = (
         (_picture("x.png", "data:image/png;base64,aGVsbG8="), "x.png"),
         (_picture('a]\n"b.png', _png(damaged=True)), "a___b.png"),
         (_picture("fine.png", _png()), None),
-        (_picture("cut.jpg", _cut_off("JPEG")), "cut.jpg"),
-        (_picture("cut.gif", _cut_off("GIF")), "cut.gif"),
+        (_picture("cut.gif", _cut_off("GIF", 2000)), "cut.gif"),
+        # In doubt the model gets the picture, as with Claude Code and Codex.
+        (_picture("cut.jpg", _cut_off("JPEG", 10)), None),
+        # A limit of Pillow is no damage.
+        (_picture("noted.png", _with_a_long_note()), None),
         # Nothing that Pillow reads, which says nothing about damage.
         (_picture("logo.svg", "data:image/svg+xml;base64,PHN2Zy8+"), None),
         ({"type": "input_text", "text": "hi"}, None),
@@ -78,45 +89,24 @@ def test_the_terminal_gets_the_line_in_place_of_the_path(tmp_path: Path) -> None
     assert [file.name for file in attachment_cache_dir(tmp_path).iterdir()] == ["fine.png"]
 
 
-@pytest.mark.parametrize(
-    ("typed", "shown"),
-    [
-        (f"{_LEFT_OUT}\n\nlook", "look"),
-        # Without text the line stays, so that the message still shows as sent.
-        (_LEFT_OUT, _LEFT_OUT),
-    ],
-)
-async def test_the_mirror_takes_the_line_out_of_the_bubble_and_tells_the_person(
-    typed: str, shown: str, tmp_path: Path
+async def test_the_terminals_executor_tells_the_person(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    events = tmp_path / "events.jsonl"
-    events.write_text(
-        json.dumps({"type": "user.message", "id": "m1", "data": {"content": typed}}) + "\n",
-        encoding="utf-8",
-    )
     patches.install()
-    actions, _, _ = forwarder._read_new_forward_events(events, 0, [], "copilot", "")
-    posted: list[dict[str, Any]] = []
+    typed: list[str] = []
+    monkeypatch.setattr(
+        copilot_native_executor,
+        "inject_user_message",
+        lambda _bridge_dir, *, content: typed.append(content),
+    )
+    executor = copilot_native_executor.CopilotNativeExecutor(tmp_path)
+    monkeypatch.setattr(executor, "_ensure_ready", AsyncMock())
+    content = [_picture("broken.png", _png(damaged=True)), {"type": "input_text", "text": "look"}]
 
-    def answer(request: httpx.Request) -> httpx.Response:
-        posted.append(json.loads(request.content)["data"])
-        return httpx.Response(202)
+    events = [e async for e in executor.run_turn([{"role": "user", "content": content}], [], "")]
 
-    async with httpx.AsyncClient(
-        transport=httpx.MockTransport(answer), base_url="http://server"
-    ) as client:
-        await forwarder._deliver_forward_actions(
-            client,
-            session_id="conv_1",
-            bridge_dir=tmp_path,
-            state=forwarder._ForwardState(),
-            actions=actions,
-        )
-
-    # The note comes after the message that it is about.
-    message, note = posted
-    assert message["item_data"]["content"][0]["text"] == shown
-    assert (note["item_data"]["message"], note["item_data"]["level"]) == (_TOLD, "info")
+    assert events[0].notice == _TOLD
+    assert typed == [f"{_LEFT_OUT}\n\nlook"]
 
 
 async def test_an_acp_agent_gets_the_line_and_the_person_the_note() -> None:

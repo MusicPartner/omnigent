@@ -66,6 +66,32 @@ async def test_the_call_reads_the_skills_of_the_sessions_harness(
         assert await run("read_skill_file", '{"skill_name": "ship", "path": "steps.md"}') == "one"
 
 
+async def test_a_skill_for_the_model_alone_is_loaded_and_not_in_the_menu(
+    workspace: Path,
+) -> None:
+    skill = workspace / ".github" / "skills" / "steer"
+    skill.mkdir()
+    (skill / "SKILL.md").write_text(
+        "---\nname: steer\ndescription: Steer\nuser-invocable: false\n---\nHold the line.\n",
+        encoding="utf-8",
+    )
+    patches.install()
+    from omnigent.runner.tool_dispatch import execute_tool
+    from omnigent.spec.skill_sources import resolve_session_skills
+
+    loaded = await execute_tool(
+        tool_name="load_skill",
+        arguments='{"name": "steer"}',
+        agent_spec=_spec("copilot"),
+        runner_workspace=workspace,
+        effective_harness="copilot",
+    )
+
+    assert loaded.startswith("Hold the line.")
+    menu = [each.name for each in resolve_session_skills(_spec("copilot"), (workspace,), None)]
+    assert "ship" in menu and "steer" not in menu
+
+
 @pytest.mark.parametrize(
     ("harness", "named"),
     [("copilot-native", True), ("copilot", True), ("claude-native", False), ("codex", False)],
