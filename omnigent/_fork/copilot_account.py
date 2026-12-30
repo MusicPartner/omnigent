@@ -21,6 +21,30 @@ _HARNESSES = frozenset({FAMILY, "copilot-native", "native-copilot", "acp:copilot
 _HOST = "omnigent.host.connect"
 _ROUTES = "omnigent.server.routes.hosts"
 _SHARED = "Copilot's forms share a sign-in"
+# A host that signs Copilot in and out, and stores its token.
+CAP_COPILOT_LOGIN = "copilot_login"
+
+
+def _advertise_login(capabilities: list[str], module: object) -> list[str]:
+    if CAP_COPILOT_LOGIN not in capabilities:
+        capabilities.append(CAP_COPILOT_LOGIN)
+    return capabilities
+
+
+def _needs_new_host(original: Callable[..., Any], module: Any) -> Any:
+    """Say that an older host must be updated: its own answer names Codex only."""
+
+    @functools.wraps(original)
+    async def request(*, host_conn: Any, **kwargs: Any) -> Any:
+        harness = kwargs["frame"].harness if "frame" in kwargs else kwargs["harness"]
+        if harness in _HARNESSES and CAP_COPILOT_LOGIN not in host_conn.hello.capabilities:
+            raise module.HTTPException(
+                status_code=501,
+                detail="Update Omnigent on this machine to change GitHub Copilot's sign-in here.",
+            )
+        return await original(host_conn=host_conn, **kwargs)
+
+    return request
 
 
 def _account_key(original: Callable[[str | None], str | None], module: Any) -> Any:
@@ -100,6 +124,22 @@ def _store_token(original: Callable[..., Any], module: Any) -> Any:
 
 
 for _patch in (
+    Patch(
+        "omnigent.host.frames",
+        "HOST_CAPABILITIES",
+        _advertise_login,
+        None,
+        "advertise that this host changes Copilot's sign-in",
+        layer=4,
+    ),
+    *(
+        Patch(_ROUTES, name, _needs_new_host, mark, "say that an older host must be updated")
+        for name, mark in (
+            ("_proxy_harness_login_start", "3bb5f4dd2675efdf"),
+            ("_proxy_harness_logout", "bf6644b90e5ba253"),
+            ("_proxy_store_secret", "b9f1768dd4d62e77"),
+        )
+    ),
     *(
         Patch(module, "harness_account_key", _account_key, "42a9cc8d25a37c7a", _SHARED)
         for module in (_HOST, _ROUTES)
@@ -115,7 +155,7 @@ for _patch in (
         "7e38531f6d59e56d",
         "sign Copilot in with a one-time code",
     ),
-    Patch(_HOST, "_logout_of", _logout_of, "dc93523af6cae417", "sign Copilot out"),
+    Patch(_HOST, "_logout_of", _logout_of, "6fa25bd3a12dc287", "sign Copilot out"),
     Patch(
         _HOST,
         "HostProcess._handle_store_secret",

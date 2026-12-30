@@ -1483,8 +1483,8 @@ def _login_session_type(harness: str | None) -> type[CodexLoginSession] | None:
     return CodexLoginSession if harness == "codex" else None
 
 
-def _logout_of(harness: str | None) -> Callable[[], Awaitable[None]] | None:
-    """What signs *harness* out on this host, if anything does."""
+def _logout_of(harness: str | None) -> Callable[[], Awaitable[str | None]] | None:
+    """What signs *harness* out on this host, if anything does; it returns what stays."""
     return {"codex": codex_logout, "claude": claude_logout}.get(harness or "")
 
 
@@ -4285,7 +4285,7 @@ class HostProcess:
             )
         self._owned_subprocess_ops += 1
         try:
-            await logout()
+            note = await logout()
         except Exception as exc:  # noqa: BLE001 - vendor failures become protocol errors
             return HostHarnessLogoutResultFrame(
                 request_id=frame.request_id,
@@ -4302,6 +4302,7 @@ class HostProcess:
             status="ok",
             configured_harnesses=configured,
             harness_accounts=accounts,
+            error=note,
         )
 
     def _attach_chrome_browser(self, chrome_browser: ChromeBrowserHost) -> None:

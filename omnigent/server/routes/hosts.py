@@ -2173,6 +2173,7 @@ def create_hosts_router(
         if harness_key is None or harness_key not in _DEVICE_LOGIN_HARNESSES:
             raise HTTPException(status_code=400, detail="device login is supported only for codex")
         harness = harness_key
+        host_routes.require_ui_session(request, auth_provider)
         _host, conn = await _connected_owned_host(
             request=request,
             host_id=host_id,
@@ -2404,7 +2405,9 @@ def create_hosts_router(
         if result.get("status") != "ok":
             raise HTTPException(status_code=502, detail=result.get("error") or "logout failed")
         configured, accounts = await apply_harness_snapshot(host.host_id, conn, result)
-        return {"configured_harnesses": configured, "harness_accounts": accounts}
+        # What stays signed in, where the host knows it.
+        note = {"note": result["error"]} if result.get("error") else {}
+        return {"configured_harnesses": configured, "harness_accounts": accounts, **note}
 
     @router.post("/hosts/{host_id}/harnesses/{harness}/install")
     async def install_host_harness(

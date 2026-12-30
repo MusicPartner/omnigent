@@ -22,6 +22,7 @@ from omnigent.onboarding import copilot_account_change as change
 from tests.host.test_connect import _FakeTunnel, _make_host_process
 
 FORMS = ["copilot", "copilot-native", "acp:copilot-cli"]
+_TOKEN_VARIABLES = ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN")
 _USER_CODE = "ABCD-1234"
 _CODE = {
     "kind": "device-code",
@@ -58,13 +59,31 @@ class _Runtime:
     async def get_current_auth(self, **_options: Any) -> Any:
         return SimpleNamespace(auth_info=self.answers["auth"])
 
-    async def logout(self, request: Any, **_options: Any) -> None:
+    async def logout(self, request: Any, **_options: Any) -> Any:
         if error := self.answers.get("logout"):
             raise error
         self.signed_out.append(request.auth_info)
+        self.answers["auth"] = self.answers.get("left")
+        return SimpleNamespace(has_more_users=self.answers.get("more", False))
 
     async def stop(self) -> None:
         self.stopped += 1
+
+
+async def _no_accounts(*_args: Any, **_options: Any) -> dict[str, Any]:
+    return {}
+
+
+@pytest.fixture(autouse=True)
+def quick_host(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
+    """The host looks at no program and no account of this machine."""
+    monkeypatch.setattr("omnigent.host.connect.configured_harness_map", dict)
+    monkeypatch.setattr("omnigent.host.connect.HostProcess._probe_harness_accounts", _no_accounts)
+    monkeypatch.setattr(change, "_runtime_is_here", lambda: True)
+    monkeypatch.setenv("OMNIGENT_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setenv("OMNIGENT_DISABLE_KEYRING", "1")
+    for name in _TOKEN_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
 
 
 @pytest.fixture
@@ -112,8 +131,22 @@ async def _completed(tunnel: _FakeTunnel) -> HostHarnessLoginCompletedFrame:
             False,
             "copilot login",
         ),
+        (RuntimeError("Method not found"), False, "Method not found. Run `copilot login`"),
+        # Neither is a sign-in that the runtime confirmed.
+        ({"kind": "completed"}, False, "copilot login"),
+        ("signed in", False, "copilot login"),
     ],
-    ids=["signed-in", "declined", "error", "raised", "silent", "plain-file"],
+    ids=[
+        "signed-in",
+        "declined",
+        "error",
+        "raised",
+        "silent",
+        "plain-file",
+        "missing-call",
+        "no-status",
+        "another-answer",
+    ],
 )
 async def test_a_sign_in_shows_the_code_and_then_its_result(
     use: Any,
@@ -239,6 +272,24 @@ async def test_a_runtime_without_the_sign_in_names_the_command(
     assert runtime.stopped == 1
 
 
+async def test_a_first_start_that_downloads_the_runtime_says_so(
+    use: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(change, "_START_TIMEOUT_S", 0.05)
+    monkeypatch.setattr(change, "_runtime_is_here", lambda: False)
+    use(_Runtime(begin=None))
+
+    failed = await _make_host_process()._handle_harness_login(
+        _FakeTunnel(),  # type: ignore[arg-type]
+        _login("copilot"),
+    )
+
+    assert failed.status == "failed"
+    assert (failed.error or "").endswith(
+        "GitHub Copilot downloads its runtime at its first start. Try again in a few minutes."
+    )
+
+
 async def test_without_the_sdk_the_command_is_named(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("omnigent.onboarding.copilot_auth.copilot_sdk_installed", lambda: False)
     host, tunnel = _make_host_process(), _FakeTunnel()
@@ -249,40 +300,97 @@ async def test_without_the_sdk_the_command_is_named(monkeypatch: pytest.MonkeyPa
     assert "copilot login" in (failed.error or "")
 
 
-async def _no_accounts(**_options: Any) -> dict[str, Any]:
-    return {}
+def _user(login: str) -> SimpleNamespace:
+    return SimpleNamespace(type="user", host="https://github.com", login=login)
 
 
-@pytest.mark.parametrize("harness", FORMS)
-@pytest.mark.parametrize(
-    ("kind", "ends"),
-    [("user", True), ("gh-cli", False), (None, False)],
-    ids=["own-sign-in", "another-programs", "none"],
-)
-async def test_sign_out_ends_copilots_own_sign_in_only(
-    use: Any, monkeypatch: pytest.MonkeyPatch, harness: str, kind: str | None, ends: bool
-) -> None:
-    auth = SimpleNamespace(type=kind) if kind else None
-    runtime = use(_Runtime(auth=auth))
-    host = _make_host_process()
-    monkeypatch.setattr(host, "_probe_harness_accounts", _no_accounts)
-    monkeypatch.setattr("omnigent.host.connect.configured_harness_map", dict)
+_GH_CLI = SimpleNamespace(type="gh-cli", host="https://github.com", login="octo-cat")
 
-    result = await host._handle_harness_logout(
+
+async def _sign_out(harness: str = "copilot") -> Any:
+    return await _make_host_process()._handle_harness_logout(
         HostHarnessLogoutFrame(request_id="out", harness=harness)
     )
 
-    assert result.status == "ok", result.error
-    assert runtime.signed_out == ([auth] if ends else [])
+
+@pytest.mark.parametrize("harness", FORMS)
+async def test_sign_out_ends_copilots_own_sign_in(use: Any, harness: str) -> None:
+    runtime = use(_Runtime(auth=_user("octo-cat")))
+
+    result = await _sign_out(harness)
+
+    assert (result.status, result.error) == ("ok", None)
+    assert runtime.signed_out == [_user("octo-cat")]
     assert runtime.stopped == 1
 
 
-async def test_a_failed_sign_out_says_why_without_a_secret(use: Any) -> None:
-    runtime = use(_Runtime(auth=SimpleNamespace(type="user"), logout=RuntimeError(_SECRET_TEXT)))
+@pytest.mark.parametrize(
+    ("answers", "stays"),
+    [
+        ({"left": _GH_CLI}, "the GitHub CLI"),
+        ({"left": _user("other-user"), "more": True}, "the account other-user"),
+        ({"more": True}, "another account of GitHub Copilot"),
+    ],
+    ids=["github-cli", "next-account", "more-accounts"],
+)
+async def test_sign_out_names_what_stays_signed_in(
+    use: Any, answers: dict[str, Any], stays: str
+) -> None:
+    use(_Runtime(auth=_user("octo-cat"), **answers))
 
-    result = await _make_host_process()._handle_harness_logout(
-        HostHarnessLogoutFrame(request_id="out", harness="copilot")
+    result = await _sign_out()
+
+    assert (result.status, result.error) == ("ok", f"Still signed in: {stays}.")
+
+
+async def test_sign_out_names_a_token_that_goes_first(
+    use: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Sessions get the first only, so the second signs nobody in.
+    monkeypatch.setenv("GH_TOKEN", _TOKEN)
+    monkeypatch.setenv("GITHUB_TOKEN", _TOKEN)
+    monkeypatch.setenv("OMNIGENT_RUNNER_ENV_PASSTHROUGH", "GH_TOKEN")
+    assert change.store_copilot_token("github_pat_example") is None
+    use(_Runtime(auth=_user("octo-cat")))
+
+    result = await _sign_out()
+
+    assert (result.status, result.error) == (
+        "ok",
+        "Still signed in: the GitHub token of `omni setup`, the variable GH_TOKEN.",
     )
+
+
+@pytest.mark.parametrize(
+    ("auth", "stays"),
+    [(_GH_CLI, "Still signed in: the GitHub CLI."), (None, "of its own to end.")],
+    ids=["another-programs", "none"],
+)
+async def test_sign_out_fails_where_it_has_nothing_to_end(use: Any, auth: Any, stays: str) -> None:
+    runtime = use(_Runtime(auth=auth))
+
+    result = await _sign_out()
+
+    assert result.status == "failed"
+    assert "no sign-in of its own to end" in (result.error or "")
+    assert (result.error or "").endswith(stays)
+    assert runtime.signed_out == []
+    assert runtime.stopped == 1
+
+
+async def test_sign_out_fails_when_the_same_account_stays(use: Any) -> None:
+    use(_Runtime(auth=_user("octo-cat"), left=_user("octo-cat")))
+
+    result = await _sign_out()
+
+    assert result.status == "failed"
+    assert "still signed in with the same account" in (result.error or "")
+
+
+async def test_a_failed_sign_out_says_why_without_a_secret(use: Any) -> None:
+    runtime = use(_Runtime(auth=_user("octo-cat"), logout=RuntimeError(_SECRET_TEXT)))
+
+    result = await _sign_out()
 
     assert result.status == "failed"
     assert _CLEAN_TEXT in (result.error or "")
@@ -316,14 +424,19 @@ async def test_the_runtime_starts_without_a_token_and_logs_no_secret(
     monkeypatch.setattr(
         "omnigent.inner.copilot_executor._configured_github_host", lambda: "tenant.ghe.com"
     )
-    for name in ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"):
+    for name in _TOKEN_VARIABLES:
         monkeypatch.setenv(name, _TOKEN)
+    # Sessions would get them, and the runtime still does not.
+    monkeypatch.setenv("OMNIGENT_RUNNER_ENV_PASSTHROUGH", ",".join(_TOKEN_VARIABLES))
+    monkeypatch.setenv("EXAMPLE_HOST_SECRET", "of-the-host-only")
     caplog.set_level(logging.DEBUG)
 
     await change._start_client()
 
     env = started["runtime"]
     assert _TOKEN not in env.values()
+    assert "EXAMPLE_HOST_SECRET" not in env
+    assert "PATH" in {name.upper() for name in env}
     assert started["github"] == {"token": None}
     assert env["COPILOT_TELEMETRY_DISABLED"] == "true"
     assert env["COPILOT_AUTO_UPDATE"] == "false"

@@ -57,17 +57,39 @@ _NO_SECRETS = _NoSecrets()
 @contextlib.asynccontextmanager
 async def _within(seconds: float, advice: str = "") -> AsyncIterator[None]:
     """Limit the time, and turn each failure into a text that a person may see."""
+    first_start = not _runtime_is_here()
     try:
         async with asyncio.timeout(seconds):
             yield
     except TimeoutError:
         reason = "GitHub Copilot did not answer in time"
+        if first_start:
+            # The download goes on in its thread, so a later try finds the runtime.
+            reason = "GitHub Copilot downloads its runtime at its first start"
+            advice = "Try again in a few minutes."
     except Exception as exc:
         reason = _reason(exc)
     else:
         return
     # Without the first error, whose text could hold a secret.
     raise RuntimeError(f"{reason}. {advice}".strip()) from None
+
+
+def _runtime_is_here() -> bool:
+    from omnigent.onboarding.fork_copilot_install import copilot_sdk_is_installed
+
+    return bool(os.environ.get("COPILOT_CLI_PATH")) or copilot_sdk_is_installed()
+
+
+def _session_env() -> dict[str, str]:
+    """The environment that Copilot's sessions on this host start with, not the host's own."""
+    from omnigent.host.connect import _build_runner_env
+    from omnigent.runtime.launch_contributions import agent_process_env
+
+    runner_env = _build_runner_env(
+        os.environ, server_url="", runner_id="", binding_token="", workspace="", parent_pid=0
+    )
+    return agent_process_env("copilot", runner_env)
 
 
 def _host_url() -> str:
@@ -97,8 +119,9 @@ async def _start_client() -> Any:
 
     for name in ("copilot._jsonrpc", "copilot.client"):
         logging.getLogger(name).addFilter(_NO_SECRETS)
-    env = {key: value for key, value in os.environ.items() if key not in COPILOT_TOKEN_ENV_VARS}
-    env.pop(COPILOT_HOST_ENV_VAR, None)
+    env = _session_env()
+    for name in (*COPILOT_TOKEN_ENV_VARS, COPILOT_HOST_ENV_VAR):
+        env.pop(name, None)
     env.update(COPILOT_PRIVACY_ENV, COPILOT_AUTO_UPDATE="false")
     if host := _configured_github_host():
         env[COPILOT_HOST_ENV_VAR] = host
@@ -121,8 +144,8 @@ async def _start_client() -> Any:
 class CopilotLoginSession:
     """One sign-in with a one-time code, with the interface of ``CodexLoginSession``.
 
-    The SDK has no public call for it yet, so this sends the runtime's own ones by name. A runtime
-    that lacks them refuses the first, and the person is told the command to run.
+    The SDK has no public call for it yet, so this sends the runtime's own ones by name. Where one
+    is missing or answers in another way, the person is told the command to run.
     """
 
     def __init__(self) -> None:
@@ -142,7 +165,7 @@ class CopilotLoginSession:
         async with _within(_START_TIMEOUT_S, _BY_HAND):
             self._client = await _start_client()
             begun = await self._call("begin", {"host": _host_url()}, timeout=_CALL_TIMEOUT_S)
-            step = begun.get("step") or {}
+            step = _dict(begun.get("step"))
             flow, url = begun.get("flowId"), step.get("verificationUri")
             code = step.get("userCode")
             if step.get("kind") != "device-code" or not (flow and url and code):
@@ -155,17 +178,21 @@ class CopilotLoginSession:
             step = await self._call("advance", {"flowId": login_id})
         except Exception as exc:
             # The host would log it with its text.
-            return False, _reason(exc)
-        status = (step.get("result") or {}).get("status")
+            return False, f"{_reason(exc)}. {_BY_HAND}"
+        kind, message = step.get("kind"), step.get("message")
+        status = _dict(step.get("result")).get("status")
         if status == "needs-plaintext-consent":
             # A person decides that, so the flow ends without an answer and nothing is kept.
             with contextlib.suppress(Exception):
                 await self.cancel(login_id)
             return False, f"This machine has no safe place for the sign-in. {_BY_HAND}"
-        if step.get("kind") == "completed" and status in (None, "completed"):
+        if kind == "completed" and status == "completed":
             return True, None
-        message = step.get("message")
-        return False, _reason(message) if message else "GitHub did not sign the account in"
+        if kind == "completed" and status == "declined":
+            return False, "GitHub did not sign the account in"
+        if kind == "error" and message:
+            return False, _reason(message)
+        return False, f"GitHub Copilot did not say whether it is signed in. {_BY_HAND}"
 
     async def cancel(self, login_id: str) -> None:
         """Withdraw the code."""
@@ -183,14 +210,19 @@ class CopilotLoginSession:
 
     async def _call(self, name: str, params: dict[str, Any], **options: Any) -> dict[str, Any]:
         rpc = self._client.rpc.account._client
-        answer = await rpc.request(f"account.deviceCodeLogin.{name}", params, **options)
-        return answer if isinstance(answer, dict) else {}
+        return _dict(await rpc.request(f"account.deviceCodeLogin.{name}", params, **options))
 
 
-async def copilot_logout() -> None:
-    """End the account that Copilot's own sign-in uses now, if it has one.
+def _dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+async def copilot_logout() -> str | None:
+    """End the account that Copilot's own sign-in uses now; return what stays signed in.
 
     A stored token and a token variable stay, and so does the sign-in of another program.
+
+    :raises RuntimeError: Nothing was ended, with the reason and what signs in instead.
     """
     from omnigent.inner.copilot_executor import _safe_stop
 
@@ -201,11 +233,50 @@ async def copilot_logout() -> None:
 
             account = client.rpc.account
             used = (await account.get_current_auth(timeout=_CALL_TIMEOUT_S)).auth_info
-            if used is not None and used.type == "user":
-                request = AccountLogoutRequest(auth_info=used)
-                await account.logout(request, timeout=_CALL_TIMEOUT_S)
+            if used is None or used.type != "user":
+                stays = await asyncio.to_thread(_staying, used) or ""
+                raise RuntimeError(f"GitHub Copilot has no sign-in of its own to end. {stays}")
+            request = AccountLogoutRequest(auth_info=used)
+            ended = await account.logout(request, timeout=_CALL_TIMEOUT_S)
+            left = None
+            # The account is signed out already, so a failure here is none of the sign-out.
+            with contextlib.suppress(Exception):
+                left = (await account.get_current_auth(timeout=_CALL_TIMEOUT_S)).auth_info
+            if _identity(left) == _identity(used):
+                raise RuntimeError("GitHub Copilot is still signed in with the same account")
+            return await asyncio.to_thread(_staying, left, ended.has_more_users is True)
         finally:
             await _safe_stop(client)
+    return None
+
+
+def _identity(auth: Any) -> tuple[Any, ...]:
+    return tuple(getattr(auth, name, None) for name in ("type", "host", "login"))
+
+
+def _staying(auth: Any, more: bool = False) -> str | None:
+    """Name each sign-in that a sign-out leaves; *auth* is the one the runtime uses then."""
+    from omnigent.onboarding.copilot_auth import (
+        COPILOT_TOKEN_ENV_VARS,
+        copilot_github_token_configured,
+    )
+
+    env = _session_env()
+    # In the order in which sessions take them.
+    names: list[str] = []
+    # A credential store that cannot be read raises an error of its own.
+    with contextlib.suppress(Exception):
+        if copilot_github_token_configured():
+            names.append("the GitHub token of `omni setup`")
+    names += [f"the variable {name}" for name in COPILOT_TOKEN_ENV_VARS if env.get(name)]
+    kind = getattr(auth, "type", None)
+    if kind == "user":
+        names.append(f"the account {getattr(auth, 'login', None) or 'that signed in before'}")
+    elif more:
+        names.append("another account of GitHub Copilot")
+    if kind == "gh-cli":
+        names.append("the GitHub CLI")
+    return f"Still signed in: {', '.join(names)}." if names else None
 
 
 def store_copilot_token(token: str) -> str | None:

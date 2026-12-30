@@ -223,6 +223,28 @@ def test_the_account_the_cli_used_last_is_listed_first_and_marked(tmp_path: Path
     assert _used(providers) == ["github:credential-store:Other-User"]
 
 
+def test_a_system_without_the_windows_store_lists_the_accounts_of_the_cli(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def user(login: str, host: str = "github.com") -> dict[str, str]:
+        return {"host": f"https://{host}", "login": login}
+
+    monkeypatch.setattr(probe.sys, "platform", "linux")
+    users = [user("octo-cat"), user("other-user"), user("elsewhere", "tenant.ghe.com")]
+    _write_json(
+        tmp_path / "copilot-home" / "config.json",
+        {"lastLoggedInUser": user("other-user"), "loggedInUsers": users},
+    )
+
+    providers = probe.copilot_account(environ={}, home=tmp_path)["providers"]
+
+    assert [row["id"] for row in providers] == [
+        "github:credential-store:other-user",
+        "github:credential-store:octo-cat",
+    ]
+    assert _used(providers) == ["github:credential-store:other-user"]
+
+
 @pytest.mark.parametrize(
     "last_used",
     [None, ("someone-else", "github.com"), ("octo-cat", "github.example.com")],
