@@ -219,7 +219,9 @@ def sync_private_credentials(target_dir: Path, source_dir: Path) -> None:
                 if not private_login or not source_login:
                     continue
                 if private_login[0] == source_login[0] and private_login[1] > source_login[1]:
-                    write_bytes_atomically(source, private.read_bytes())
+                    # One try: who holds the file open may be storing a newer login. This one
+                    # then stays here for the next start.
+                    write_bytes_atomically(source, private.read_bytes(), attempts=1)
                 private.unlink()
             try:
                 private.symlink_to(source)
