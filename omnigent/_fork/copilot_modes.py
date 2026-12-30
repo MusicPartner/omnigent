@@ -189,8 +189,8 @@ def guard_hook(
 ) -> Callable[[Any, Any], Awaitable[dict[str, str] | None]]:
     """Answer a policy ASK in the hook: the runtime may approve a hook ``ask`` without a card.
 
-    The whole call, policy evaluation included, is bounded: an abandoned card is a denial,
-    not a turn that waits for the policy's own 24 h limit.
+    The whole call, policy evaluation included, ends after a day, as in Claude Code and Codex:
+    an abandoned card is a denial.
     """
     from omnigent.inner import acp_copilot_policy_hook
     from omnigent.inner.copilot_tool_hook import REPOSITORY_ASK, hook_policy_input

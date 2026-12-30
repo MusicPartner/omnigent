@@ -419,8 +419,9 @@ def test_a_follow_up_message_runs_the_sub_agent_again(session: _Session) -> None
 
 
 def test_refused_posts_are_sent_again_and_hold_up_no_other_sub_agent(
-    session: _Session, request: pytest.FixtureRequest
+    session: _Session, request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(forwarder, "_SUPERVISOR_INITIAL_BACKOFF_S", 0.02)
     # Every refusal logs a traceback, and pytest takes half a second to format one.
     request.addfinalizer(lambda: logging.disable(logging.NOTSET))
     logging.disable(logging.CRITICAL)

@@ -1112,131 +1112,42 @@ async def test_only_a_viewer_who_may_resolve_the_card_counts_as_watching(
 
 
 @pytest.mark.parametrize(
-    "labels,bound",
+    "labels",
     [
-        ({LABEL: "copilot", MODE: "assisted"}, 780),
-        ({LABEL: "acp:copilot-cli", MODE: "allow-all", EXECUTION: "agent"}, 780),
-        ({LABEL: "copilot-native", MODE: "assisted"}, 780),
-        ({LABEL: "copilot-native", MODE: "manual"}, None),
-        ({LABEL: "copilot", MODE: "manual"}, None),
-        ({LABEL: "acp:copilot-cli", MODE: "manual", EXECUTION: "agent"}, None),
-        ({LABEL: "copilot", MODE: "manual", EXECUTION: "plan"}, 780),
-        ({LABEL: "acp:copilot-cli", MODE: "manual", EXECUTION: "autopilot"}, 780),
-        ({LABEL: "claude-sdk", MODE: "assisted"}, None),
-        ({LABEL: "claude-native"}, None),
-        ({}, None),
+        {LABEL: "copilot", MODE: "assisted"},
+        {LABEL: "acp:copilot-cli", MODE: "manual", EXECUTION: "plan"},
+        {LABEL: "copilot-native", MODE: "allow-all"},
+        {LABEL: "claude-sdk", MODE: "assisted"},
     ],
+    ids=lambda labels: labels[LABEL],
 )
-def test_a_card_is_bounded_by_the_gate_that_guards_the_session(
-    labels: dict[str, str], bound: float | None
+async def test_the_card_of_a_call_has_no_limit_of_our_own_in_any_mode(
+    labels: dict[str, str],
 ) -> None:
-    assert unattended.gate_wait(labels) == bound
+    """The deciding policy's limit, a day, is the only one while a person may answer."""
+    given: dict[str, object] = {}
 
-
-@pytest.mark.parametrize(
-    "labels,phase,approved",
-    [
-        ({LABEL: "copilot", MODE: "assisted"}, Phase.TOOL_CALL, False),
-        ({LABEL: "copilot", MODE: "assisted"}, Phase.REQUEST, True),
-        ({LABEL: "claude-sdk", MODE: "assisted"}, Phase.TOOL_CALL, True),
-    ],
-)
-async def test_a_card_the_gate_guards_is_held_only_until_the_gate_gives_up(
-    monkeypatch: pytest.MonkeyPatch, labels: dict[str, str], phase: Phase, approved: bool
-) -> None:
-    from omnigent.inner import acp_copilot_policy_hook
-
-    # The bound is the gate's limit less a minute: 0.05 s here.
-    monkeypatch.setattr(acp_copilot_policy_hook, "GATE_REVIEW_SECONDS", 60.05)
-
-    async def person_accepts_late(request: object, **kwargs: object) -> bool:
-        await asyncio.sleep(0.3)
+    async def person_accepts(request: object, **kwargs: object) -> bool:
+        given.update(kwargs)
         return True
 
     store = Mock()
     store.get_labels.return_value = labels
-    store.get_conversation.return_value = Mock(
-        id="conv_1", root_conversation_id="conv_1", labels={}
-    )
-    hold = unattended._bound_ask_hold(person_accepts_late, None)
-    result = PolicyResult(action=PolicyAction.ASK, reason="Approve?")
-    held = hold(Mock(), session_id="conv_1", phase=phase, conversation_store=store, result=result)
-    assert await held is approved
-    # Only the label keys the bound needs are read, and only for a tool call.
-    assert store.get_labels.call_args_list == (
-        [call("conv_1", (LABEL, MODE, EXECUTION))] if phase == Phase.TOOL_CALL else []
-    )
-    # The session is read for a request's card, and to clear an expired card on its parents.
-    assert store.get_conversation.called is (phase == Phase.REQUEST or not approved)
+    hold = unattended._bound_ask_hold(person_accepts, None)
+    asked = {"session_id": "conv_1", "phase": Phase.TOOL_CALL, "conversation_store": store}
+    assert await hold(Mock(), **asked)
+    # A card that we take away ourselves gets an id from us.
+    assert given == asked
 
 
-async def test_a_timeout_of_the_hold_itself_is_not_taken_for_the_bound(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_a_timeout_of_the_hold_itself_is_not_taken_for_an_empty_room() -> None:
     async def broken(request: object, **kwargs: object) -> bool:
         raise TimeoutError
 
-    store = Mock()
-    store.get_labels.return_value = {LABEL: "copilot", MODE: "assisted"}
+    unattended._shown_to_watcher.set(True)  # this test's own context
     hold = unattended._bound_ask_hold(broken, None)
     with pytest.raises(TimeoutError):
-        await hold(None, session_id="conv_1", phase=Phase.TOOL_CALL, conversation_store=store)
-
-
-@pytest.mark.parametrize(
-    "config,chosen",
-    [
-        ({"harness": "copilot"}, {"permission_mode": "allow-all"}),
-        # No review labels: the gate comes from the agent's own setting.
-        ({"harness": "copilot", "permission_mode": "assisted"}, {}),
-    ],
-    ids=["picked", "the agent's own"],
-)
-async def test_a_card_the_gate_gave_up_on_expires_and_a_late_accept_applies_nothing(
-    policy_client: httpx.AsyncClient,
-    monkeypatch: pytest.MonkeyPatch,
-    config: dict[str, str],
-    chosen: dict[str, str],
-) -> None:
-    """The real hold: no person answers, the card ends with the gate, the call is denied."""
-    from omnigent._fork import patches
-    from omnigent.inner import acp_copilot_policy_hook
-    from omnigent.runtime import session_stream
-
-    patches.install()
-    monkeypatch.setattr(acp_copilot_policy_hook, "GATE_REVIEW_SECONDS", 60.2)
-    agent = await create_test_agent(policy_client, executor={"type": "omnigent", "config": config})
-    created = await policy_client.post("/v1/sessions", json={"agent_id": agent["id"], **chosen})
-    session_id = created.raise_for_status().json()["id"]
-    path = f"/v1/sessions/{session_id}/policies"
-    await policy_client.post(
-        path,
-        json={
-            "name": "guard",
-            "type": "python",
-            "handler": "omnigent.policies.builtins.orchestration.blast_radius",
-            "factory_params": {"gate_pushes": True},
-        },
-    )
-    monkeypatch.setattr(unattended, "_person_streams", {session_id: [PERSON]})
-    published: list[dict[str, Any]] = []
-    monkeypatch.setattr(
-        session_stream, "publish", lambda _session_id, event: published.append(event)
-    )
-    # The policy's own limit is a day: only the gate's bound ends the wait within the test.
-    response = await asyncio.wait_for(
-        policy_client.post(
-            f"{path}/evaluate",
-            json=policy_tool_call_request("PowerShell", {"command": "Remove-Item -Recurse x"}),
-        ),
-        timeout=20,
-    )
-    assert response.raise_for_status().json()["result"] == "POLICY_ACTION_DENY"
-    assert not orchestration._harness_parked_elicitations
-    # The card is gone with the answer, not only after upstream's grace for a hook's retry.
-    assert [e["reason"] for e in published if e["type"] == "response.elicitation_resolved"] == [
-        "unanswered"
-    ]
+        await hold(None, session_id="conv_1", phase=Phase.TOOL_CALL, conversation_store=Mock())
 
 
 @pytest.mark.parametrize("stays", [True, False])
@@ -1399,8 +1310,8 @@ _COPILOT_ASKS = [
         ("assisted", False, False, 0.0),
         # The card ends once the last person has left.
         ("manual", True, True, 0.3),
-        # The other Copilots' limit for a card in a mode that goes on without a person.
-        ("allow-all", False, True, 1.0),
+        # Copilot's modes that go on without a person wait for one all the same.
+        ("allow-all", False, True, None),
         # A session a person runs by hand waits for them.
         ("manual", False, False, None),
         (None, False, False, None),
@@ -1416,12 +1327,10 @@ async def test_native_copilots_own_question_does_not_wait_for_nobody(
     watched: bool,
     waits: float | None,
 ) -> None:
-    from omnigent.inner import acp_copilot_policy_hook
     from omnigent.runtime import get_conversation_store
 
     monkeypatch.setattr(unattended, "UNWATCHED_CARD_SECONDS", 0.3)
     monkeypatch.setattr(unattended, "_WATCH_INTERVAL_SECONDS", 0.02)
-    monkeypatch.setattr(acp_copilot_policy_hook, "GATE_REVIEW_SECONDS", 61.0)
     agent = await create_test_agent(
         policy_client, executor={"type": "omnigent", "config": {"harness": "copilot-native"}}
     )
@@ -1909,15 +1818,19 @@ async def test_the_runner_is_told_when_a_registry_mcp_call_brings_no_router(
     resolve.assert_awaited_once_with("conv_a", verdict, server_router, store)
 
 
-def _gated_ask(monkeypatch: pytest.MonkeyPatch, bound: float) -> tuple[Mock, Mock, PolicyResult]:
-    """A Copilot session with a policy gate whose card is bound for *bound* seconds."""
-    from omnigent.inner import acp_copilot_policy_hook
+async def test_an_accept_after_the_last_person_left_applies_nothing_and_the_card_clears(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from omnigent.server.routes import sessions as sessions_facade
 
-    monkeypatch.setattr(acp_copilot_policy_hook, "GATE_REVIEW_SECONDS", 60 + bound)
+    async def everybody_leaves(*_args: object) -> bool:
+        await asyncio.sleep(0.2)
+        return True
+
     # It would open the database of whichever test last built a server.
     monkeypatch.setattr(orchestration, "_spawn_native_approval_popup_forward", Mock())
+    monkeypatch.setattr(unattended, "_until_unwatched", everybody_leaves)
     store = Mock()
-    store.get_labels.return_value = {LABEL: "copilot", MODE: "assisted"}
     store.get_conversation.return_value = None
     engine = Mock(ask_timeout=86400)
     engine.spec_for.return_value = None
@@ -1928,49 +1841,10 @@ def _gated_ask(monkeypatch: pytest.MonkeyPatch, bound: float) -> tuple[Mock, Moc
         set_labels={"approved": "1"},
         state_updates=[Mock()],
     )
-    return store, engine, result
-
-
-async def test_a_sibling_ask_that_waited_for_the_gate_lock_is_not_carded(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The gate's limit began when the call arrived, not when the lock came free."""
-    assert routes_hooks._native_ask_gate_lock is helpers._native_ask_gate_lock
-    store, engine, result = _gated_ask(monkeypatch, bound=0.1)
-    card = AsyncMock(return_value=Mock(action="accept"))
-    monkeypatch.setattr(orchestration, "_publish_and_wait_for_harness_elicitation", card)
-    first = helpers._native_ask_gate_lock("conv_siblings", "guard")
-    await first.acquire()
-
-    async def sibling() -> bool:
-        async with helpers._native_ask_gate_lock("conv_siblings", "guard"):
-            return await orchestration._hold_native_ask_gate_impl(
-                _Stream({}),
-                session_id="conv_siblings",
-                phase=Phase.TOOL_CALL,
-                data={"name": "PowerShell"},
-                engine=engine,
-                result=result,
-                conversation_store=store,
-            )
-
-    task = asyncio.create_task(sibling())
-    await asyncio.sleep(0.3)
-    first.release()
-    assert await asyncio.wait_for(task, timeout=5) is False
-    card.assert_not_called()
-    engine.apply_label_writes.assert_not_called()
-
-
-async def test_an_accept_after_the_bound_applies_nothing_and_the_card_clears(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from omnigent.server.routes import sessions as sessions_facade
-
-    store, engine, result = _gated_ask(monkeypatch, bound=0.2)
     monkeypatch.setattr(sessions_facade, "_HARNESS_ELICITATION_REPARK_GRACE_S", 0.01)
     cleared = Mock(wraps=orchestration._publish_elicitation_resolved)
     monkeypatch.setattr(orchestration, "_publish_elicitation_resolved", cleared)
+    unattended._shown_to_watcher.set(True)  # this test's own context
     task = asyncio.create_task(
         orchestration._hold_native_ask_gate_impl(
             _Stream({}),

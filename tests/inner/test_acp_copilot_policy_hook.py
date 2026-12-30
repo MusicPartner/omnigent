@@ -149,7 +149,7 @@ def test_the_plugin_without_a_gate_refuses_only_under_its_own_variable(
     manifest = json.loads(Path(plugin.name, "plugin.json").read_text(encoding="utf-8"))
     hooks = json.loads(Path(plugin.name, manifest["hooks"]).read_text(encoding="utf-8"))["hooks"]
     [entry] = hooks["preToolUse"]
-    assert list(hooks) == ["preToolUse"] and entry["timeoutSec"] == 900
+    assert list(hooks) == ["preToolUse"] and entry["timeoutSec"] == 86_400
     names = (hook.ASK_ALL_ENV, hook.GATE_PORT_ENV, "OMNIGENT_ACP_ASK_ALL")
     env = {name: value for name, value in os.environ.items() if name not in names}
     if variable:

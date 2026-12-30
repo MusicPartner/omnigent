@@ -53,14 +53,20 @@ import json
 import logging
 import os
 import re
+import secrets
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import cast
 
 import httpx
 
 from omnigent._fork.held_posts import post_held
 from omnigent.inner.native_attachments import ATTACHMENT_MARKER_STRIP_PATTERN
+from omnigent.native._native_post_delivery import append_dead_letter
+from omnigent.runtime.tool_output import cap_tool_output
+from omnigent.session_event_batch import MAX_SESSION_EVENT_REQUEST_BYTES
+from omnigent.util.http_retry import retry_wait_seconds
 
 _logger = logging.getLogger(__name__)
 
@@ -68,6 +74,8 @@ _logger = logging.getLogger(__name__)
 #: sub-second cadence keeps the mirrored chat tracking the terminal.
 _DEFAULT_POLL_INTERVAL_S = 0.4
 _POST_TIMEOUT_S = 30.0
+# The refusals that the same post can outlast.
+_RETRIED_STATUSES = frozenset({408, 409, 425, 429})
 
 # Supervisor backoff (mirrors qwen_native_forwarder.supervise_copilot_forwarder).
 _SUPERVISOR_INITIAL_BACKOFF_S = 1.0
@@ -492,21 +500,88 @@ def _assistant_text_after_action(current: str, action: _ForwardAction) -> str:
 async def _post_conversation_item(
     client: httpx.AsyncClient, *, session_id: str, item: _MirrorItem
 ) -> None:
-    """POST one mirrored item as an ``external_conversation_item`` event."""
-    resp = await post_held(
-        lambda: client.post(
-            f"/v1/sessions/{session_id}/events",
-            json={
-                "type": "external_conversation_item",
-                "data": {
-                    "item_type": item.item_type,
-                    "item_data": item.item_data,
-                    "response_id": item.response_id,
-                },
-            },
-        ),
-    )
+    """POST one mirrored item as an ``external_conversation_item`` event.
+
+    The server stores one item for each ``source_id``, so an item whose answer was lost can be
+    sent again.
+    """
+    url, body = f"/v1/sessions/{session_id}/events", _item_event(item)
+    request = client.build_request("POST", url, json=body)
+    if len(request.content) > MAX_SESSION_EVENT_REQUEST_BYTES:
+        # The server may close such an upload, which looks like a connection worth a retry.
+        httpx.Response(413, request=request).raise_for_status()
+    resp = await post_held(lambda: client.post(url, json=body))
     resp.raise_for_status()
+
+
+def _item_event(item: _MirrorItem) -> dict[str, object]:
+    """Return the event that shows *item*, with a tool's output cut to what a chat holds."""
+    item_data, output = item.item_data, item.item_data.get("output")
+    if item.item_type == "function_call_output" and isinstance(output, str):
+        item_data = {**item_data, "output": cap_tool_output(output)}
+    return {
+        "type": "external_conversation_item",
+        "data": {
+            "source_id": item.uuid,
+            "item_type": item.item_type,
+            "item_data": item_data,
+            "response_id": item.response_id,
+        },
+    }
+
+
+def _refused_for_good(exc: httpx.HTTPStatusError) -> bool:
+    """Whether the server would refuse the same post again; as in Claude Code's mirror."""
+    status = exc.response.status_code
+    return 400 <= status < 500 and status not in _RETRIED_STATUSES
+
+
+async def _put_aside(
+    client: httpx.AsyncClient,
+    *,
+    session_id: str,
+    bridge_dir: Path,
+    state: _ForwardState,
+    action: _ForwardAction,
+    exc: httpx.HTTPStatusError,
+) -> None:
+    """Keep what the server refused for good in a file, and say in the chat that it is missing."""
+    status = exc.response.status_code
+    _logger.error(
+        "copilot forwarder: the server refused a record (%s), which is put aside; "
+        "session=%s record=%s",
+        status,
+        session_id,
+        action.uuid,
+    )
+    if isinstance(action, _MirrorItem):
+        event = _item_event(action)
+        append_dead_letter(
+            bridge_dir,
+            session_id=session_id,
+            event_type="external_conversation_item",
+            payload=cast("dict[str, object]", event["data"]),
+            reason="permanent HTTP failure",
+            http_status=status,
+        )
+        notice = _MirrorItem(
+            uuid=f"{action.uuid}:missing",
+            item_type="error",
+            item_data={
+                "source": "execution",
+                "code": "transcript_item_missing",
+                "level": "info",
+                "message": (
+                    f"A part of this chat is missing here, because the server refused it "
+                    f"(HTTP {status}). GitHub Copilot itself has it."
+                ),
+            },
+            response_id=f"copilot:{secrets.token_hex(16)}",
+        )
+        with contextlib.suppress(httpx.HTTPError):
+            await _post_conversation_item(client, session_id=session_id, item=notice)
+    state.seen_uuids = [*(state.seen_uuids or ()), action.uuid]
+    _write_state(bridge_dir, state)
 
 
 async def _post_external_session_status(
@@ -633,8 +708,11 @@ async def forward_copilot_events_to_session(
     timeout = httpx.Timeout(_POST_TIMEOUT_S)
     from omnigent.cli_auth import open_server_client
 
+    backoff_s = _SUPERVISOR_INITIAL_BACKOFF_S
     async with open_server_client(base_url, headers=headers, auth=auth, timeout=timeout) as client:
         while True:
+            wait_s = poll_interval_s
+            posted = state.seen_uuids
             try:
                 actions, new_offset, next_assistant_text = await asyncio.to_thread(
                     _read_new_forward_events,
@@ -644,25 +722,52 @@ async def forward_copilot_events_to_session(
                     agent_name,
                     state.last_assistant_text,
                 )
-                await _deliver_forward_actions(
-                    client,
-                    session_id=session_id,
-                    bridge_dir=bridge_dir,
-                    state=state,
-                    actions=actions,
-                )
+                for action in actions:
+                    try:
+                        await _deliver_forward_actions(
+                            client,
+                            session_id=session_id,
+                            bridge_dir=bridge_dir,
+                            state=state,
+                            actions=[action],
+                        )
+                    except httpx.HTTPStatusError as exc:
+                        if not _refused_for_good(exc):
+                            raise
+                        await _put_aside(
+                            client,
+                            session_id=session_id,
+                            bridge_dir=bridge_dir,
+                            state=state,
+                            action=action,
+                            exc=exc,
+                        )
                 state.offset = new_offset
                 state.last_assistant_text = next_assistant_text
                 _write_state(bridge_dir, state)
+                backoff_s = _SUPERVISOR_INITIAL_BACKOFF_S
             except asyncio.CancelledError:
                 raise
+            except httpx.HTTPError as exc:
+                if state.seen_uuids is not posted:
+                    backoff_s = _SUPERVISOR_INITIAL_BACKOFF_S
+                response = exc.response if isinstance(exc, httpx.HTTPStatusError) else None
+                wait_s = retry_wait_seconds(response, backoff=backoff_s)
+                backoff_s = min(backoff_s * 2.0, _SUPERVISOR_MAX_BACKOFF_S)
+                _logger.warning(
+                    "copilot forwarder: the server took no post (%r); posting again in %.1f s; "
+                    "session=%s",
+                    exc,
+                    wait_s,
+                    session_id,
+                )
             except Exception:
                 _logger.exception(
                     "copilot forwarder poll failed; session=%s bridge_dir=%s",
                     session_id,
                     bridge_dir,
                 )
-            await asyncio.sleep(poll_interval_s)
+            await asyncio.sleep(wait_s)
 
 
 def _supervisor_monotonic() -> float:

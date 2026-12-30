@@ -250,10 +250,8 @@ class _Subagents:
         return actions
 
     async def _post(self, child: _Child, action: _ForwardAction) -> None:
-        """Post *action* and remember it; one the server will never accept is dropped."""
+        """Post *action* and remember it; one the server will never accept is put aside."""
         import httpx
-
-        from omnigent.harnesses.devin_native.forwarder import _post_failure_is_permanent
 
         try:
             if not child.session_id:
@@ -266,11 +264,20 @@ class _Subagents:
                 actions=[action],
             )
         except httpx.HTTPStatusError as exc:
-            if not _post_failure_is_permanent(exc):
+            if not self._module._refused_for_good(exc):
                 raise
+            if child.session_id and exc.response.status_code != 404:
+                await self._module._put_aside(
+                    self.client,
+                    session_id=child.session_id,
+                    bridge_dir=child.state_dir,
+                    state=child.state,
+                    action=action,
+                    exc=exc,
+                )
+                return
             _logger.warning("Dropped a record of Copilot sub-agent %s: %s", child.agent_id, exc)
-            deleted = child.session_id and exc.response.status_code == 404
-            dropped = _DELETED if deleted else action.uuid
+            dropped = _DELETED if child.session_id else action.uuid
             child.state.seen_uuids = [*(child.state.seen_uuids or ()), dropped]
             self._module._write_state(child.state_dir, child.state)
 
