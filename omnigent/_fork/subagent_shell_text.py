@@ -40,8 +40,9 @@ _HARMLESS = {
     "claude-native": {
         *("clear", "compact", "context", "goal", "init", "review"),
     },
-    # Its ``/goal`` starts autopilot.
-    "copilot-native": {"clear", "compact", "context", "init", "review", "usage"},
+    # Its ``/goal`` starts autopilot. After ``/clear`` the chat goes on in a new session, which a
+    # sub-agent's cannot: whoever started it would hear nothing more.
+    "copilot-native": {"compact", "context", "init", "review", "usage"},
 }
 # Copilot corrects only a command without arguments.
 _NO_ARGUMENTS = " (no arguments)"

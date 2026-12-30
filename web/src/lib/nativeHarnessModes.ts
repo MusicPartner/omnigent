@@ -10,6 +10,13 @@ import {
   CLAUDE_NATIVE_DEFAULT_PERMISSION_MODE,
   CLAUDE_NATIVE_PERMISSION_MODES,
 } from "@/lib/claudePermissionMode";
+import {
+  COPILOT_AUTOMATION_MODE,
+  COPILOT_DEFAULT_PERMISSION_MODE,
+  COPILOT_MODE_CONCEPTS,
+  COPILOT_PERMISSION_MODES,
+  forCopilot,
+} from "@/lib/forkCopilotModes";
 import { builtinHarness } from "@/lib/harnessRows";
 
 /** One selectable mode: value + label + blurb + the CLI flags it maps to. */
@@ -83,7 +90,8 @@ export function permissionModeConcept(
 ): PermissionModeConcept {
   if (!harness || !value) return "default";
   const canonicalHarness = canonicalNativeHarness(harness);
-  return PERMISSION_MODE_CONCEPTS[canonicalHarness]?.[value] ?? "default";
+  const concepts = PERMISSION_MODE_CONCEPTS[canonicalHarness];
+  return forCopilot(canonicalHarness, COPILOT_MODE_CONCEPTS, concepts)?.[value] ?? "default";
 }
 
 // Antigravity (agy) permission control. agy exposes exactly ONE pre-emptive
@@ -300,6 +308,7 @@ export const APPROVAL_SKIPPING_PERMISSION_MODES: ReadonlySet<string> = new Set([
   "yolo",
   "skip",
   "dangerous",
+  "allow-all",
 ]);
 
 /**
@@ -309,6 +318,9 @@ export const APPROVAL_SKIPPING_PERMISSION_MODES: ReadonlySet<string> = new Set([
 export const NEW_AUTOMATION_PERMISSION_MODES: Readonly<Record<string, string>> = {
   "claude-native": "auto",
   "codex-native": "approve-for-me",
+  "copilot-native": COPILOT_AUTOMATION_MODE,
+  copilot: COPILOT_AUTOMATION_MODE,
+  "acp:copilot-cli": COPILOT_AUTOMATION_MODE,
 };
 
 /** Create-time permission choices shared by New Chat and automations. */
@@ -325,7 +337,7 @@ export function nativePermissionOptions(harness: string | null | undefined) {
     case "devin-native":
       return DEVIN_NATIVE_PERMISSION_MODES;
     default:
-      return [];
+      return forCopilot(harness, COPILOT_PERMISSION_MODES, []);
   }
 }
 
@@ -343,6 +355,6 @@ export function nativeDefaultPermissionMode(harness: string | null | undefined):
     case "devin-native":
       return DEVIN_NATIVE_DEFAULT_PERMISSION_MODE;
     default:
-      return null;
+      return forCopilot(harness, COPILOT_DEFAULT_PERMISSION_MODE, null);
   }
 }

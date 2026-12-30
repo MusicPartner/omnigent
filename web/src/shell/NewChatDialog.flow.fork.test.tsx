@@ -162,6 +162,51 @@ describe("NewChatLandingScreen create flow", () => {
   });
 });
 
+describe("NewChatLandingScreen for GitHub Copilot", () => {
+  const MODES = {
+    permission_modes: ["manual", "assisted", "allow-all"],
+    execution_modes: ["agent", "plan", "autopilot"],
+  };
+  const permission = () => screen.findByRole("button", { name: /^Permission mode/ });
+  const execution = () => screen.findByRole("button", { name: /^Execution mode/ });
+  const pick = async (button: HTMLElement, item: string) => {
+    fireEvent.pointerDown(button, { button: 0 });
+    fireEvent.click(await screen.findByRole("menuitemradio", { name: item }));
+  };
+
+  it.each([
+    ["copilot-native-ui", "copilot-native"],
+    ["Copilot SDK", "copilot"],
+    ["copilot-cli", "acp:copilot-cli"],
+  ])("keeps the last modes of %s and offers Plan in the + menu", async (name, harness) => {
+    vi.mocked(authenticatedFetch).mockImplementation(async () =>
+      Response.json({ data: [{ id: harness, capabilities: MODES }] }),
+    );
+    setAgents([testAgent("ag_copilot", name, { harness })]);
+    setModels([]);
+    await renderLanding("/work/foo", "foo");
+
+    await pick(await permission(), "Assisted");
+    fireEvent.pointerDown(screen.getByRole("button", { name: "Add" }), { button: 0 });
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Plan/ }));
+    expect(await execution()).toHaveAccessibleName("Execution mode: Plan");
+
+    cleanup();
+    resetLandingDraft();
+    await renderLanding("/work/foo", "foo");
+    expect(await permission()).toHaveAccessibleName("Permission mode: Assisted");
+    expect(await execution()).toHaveAccessibleName("Execution mode: Plan");
+
+    // A mode that runs everything is for this one session.
+    await pick(await permission(), "Allow all");
+    expect(await permission()).toHaveAccessibleName("Permission mode: Allow all");
+    cleanup();
+    resetLandingDraft();
+    await renderLanding("/work/foo", "foo");
+    expect(await permission()).toHaveAccessibleName("Permission mode: Assisted");
+  });
+});
+
 describe("NewChatLandingScreen", () => {
   it("enables Codex submit with a Windows workspace", async () => {
     setAgents([

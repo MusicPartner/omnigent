@@ -28,6 +28,8 @@ from starlette.datastructures import Headers
 from starlette.types import Message, Receive, Scope, Send
 
 from omnigent._fork import unattended
+from omnigent._fork.copilot_commands import clears_into_new_session, recording_to_resume
+from omnigent._wrapper_labels import COPILOT_NATIVE_WRAPPER_VALUE, WRAPPER_LABEL_KEY
 from omnigent.cli_invocation import cli_invocation
 from omnigent.db.workspace_cache import WorkspaceScopedCache
 from omnigent.debug_logging import (
@@ -1276,7 +1278,7 @@ def register_events_routes(
     | None = None,
     register_startup_dispatch: Callable[[StartupDispatch], None] | None = None,
     clear_session_into_fresh_session: Callable[
-        [Request, Conversation, Callable[[], Awaitable[None]]], Awaitable[str]
+        [Request, Conversation, Callable[[], Awaitable[str | None]]], Awaitable[str]
     ]
     | None = None,
     register_role_session_stop: Callable[[Callable[[Request, str, str], Awaitable[None]]], None]
@@ -3369,14 +3371,15 @@ def register_events_routes(
             if (
                 clear_session_into_fresh_session is not None
                 and isinstance(request, Request)
-                and await asyncio.to_thread(
-                    _resolve_harness, conv, agent_store=agent_store, agent_cache=agent_cache
+                and clears_into_new_session(
+                    await asyncio.to_thread(
+                        _resolve_harness, conv, agent_store=agent_store, agent_cache=agent_cache
+                    )
                 )
-                == "claude-sdk"
             ):
                 source = conv
 
-                async def release_source_client() -> None:
+                async def release_source_client() -> str | None:
                     # The runner drops the old session's live SDK client and
                     # history (an older runner no-ops with 204). The marker keeps
                     # a new runner from releasing for an older server.
@@ -3411,12 +3414,20 @@ def register_events_routes(
                             f"Clear failed: runner returned {release.status_code}",
                             code=ErrorCode.INTERNAL_ERROR,
                         )
+                    return recording_to_resume(release.body if release is not None else "")
 
                 # Eligibility is checked before the client is released; the work
                 # then moves to a fresh session on the same placement.
                 new_session_id = await clear_session_into_fresh_session(
                     request, conv, release_source_client
                 )
+                if source.labels.get(WRAPPER_LABEL_KEY) == COPILOT_NATIVE_WRAPPER_VALUE:
+                    # `omnigent copilot` showed the terminal that ended, and opens the new chat's.
+                    await _forward_session_change_to_runner(
+                        new_session_id,
+                        runner_router,
+                        {"type": _CLEAR_TYPE, "continued_from": session_id},
+                    )
                 return {"queued": False, "session_id": new_session_id}
             # Like /compact, /clear runs in the vendor TUI: the runner types the
             # harness's own /clear, and the harness rotates the terminal onto a

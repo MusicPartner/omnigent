@@ -7059,6 +7059,7 @@ _FORK_OPENAPI_PLACES = (
     ("components", "schemas", "PluginSummary", "properties", "harness"),
     ("components", "schemas", "ProjectSessionCreateRequest", "properties", "execution_mode"),
     ("components", "schemas", "SessionCreateRequest", "properties", "execution_mode"),
+    ("components", "schemas", "SessionForkRequest", "properties", "permission_mode"),
     ("components", "schemas", "UpdateHarnessRequest"),
     ("paths", "/v1/central-settings"),
     ("paths", "/v1/central-settings/{name}"),
@@ -8319,6 +8320,13 @@ MARKER_ENTRIES = (
         "test_shared_and_cli_launch_arguments_opt_in_to_owned_debug_file[shared-true]",
         "test_shared_and_cli_launch_arguments_opt_in_to_owned_debug_file[cli-true]",
         "test_cli_launch_failure_drains_diagnostics_and_preserves_original_error",
+    ),
+    MarkerEntry(
+        "tests/factory/test_role_launch.py::"
+        "test_native_default_is_explicit_or_refused[copilot-native]",
+        "skip",
+        "deliberate on every OS: the fork runs Factory roles in the Copilot terminal "
+        "(covered by tests/server/test_fork_copilot_started_modes.py)",
     ),
 )
 

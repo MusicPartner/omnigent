@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeAlias, cast
 
 from omnigent._fork.copilot_children import ChildEvents
+from omnigent._fork.copilot_commands import compact_sdk_session, is_compact
 from omnigent.inner.copilot_hook_switch import (
     HOOK_NOT_RUN,
     project_skill_folders,
@@ -382,6 +383,8 @@ class CopilotSdk:
         """
         ceiling_s = _scaffold._TURN_ABSOLUTE_TIMEOUT_S
         timeout_s = (ceiling_s if ceiling_s > 0 else _NO_CEILING_S) + _SEND_TIMEOUT_MARGIN_S
+        if is_compact(prompt) and not attachments:
+            return await compact_sdk_session(session, timeout_s)
         options: dict[str, Any] = {"timeout": timeout_s}  # type: ignore[explicit-any]
         if attachments:
             options["attachments"] = attachments

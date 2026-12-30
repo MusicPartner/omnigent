@@ -164,6 +164,8 @@ import {
 import { useCreateScheduledTask, useUpdateScheduledTask } from "@/hooks/useScheduledTasks";
 import { partitionPickerEntries, selectableSessionAgents } from "@/lib/agentGrouping";
 import { useWorkspaceTrustPreAnsweredHarnesses } from "@/lib/agentLabels";
+import { copilotModeFromSession } from "@/lib/forkCopilotModes";
+import { builtinHarness } from "@/lib/harnessRows";
 import {
   nativeAgentHasModelSettings,
   nativeCodingAgentForAvailableAgent,
@@ -1136,7 +1138,7 @@ function ScheduledTaskDialogContent({
     mode && (approvalSkippingAccepted || !APPROVAL_SKIPPING_PERMISSION_MODES.has(mode)) ? mode : "";
   const newAutomationPermission =
     !isEdit && !permissionPicked && harnessSettings.harness
-      ? NEW_AUTOMATION_PERMISSION_MODES[harnessSettings.harness]
+      ? NEW_AUTOMATION_PERMISSION_MODES[builtinHarness(harnessSettings.harness)]
       : undefined;
   const permissionChoice =
     newAutomationPermission &&
@@ -1190,6 +1192,7 @@ function ScheduledTaskDialogContent({
     let mode: string | null = null;
     if (harnessName === "claude-native") mode = claudePermissionModeFromSession(sourceSettings);
     else if (harnessName === "codex-native") mode = codexApprovalModeFromSession(sourceSettings);
+    else mode = copilotModeFromSession(sourceSettings);
     if (
       mode &&
       (approvalSkippingAccepted || !APPROVAL_SKIPPING_PERMISSION_MODES.has(mode)) &&
@@ -1732,11 +1735,13 @@ function ScheduledTaskDialogContent({
     reusesExistingSession ? (editingTask?.sessionId ?? null) : null,
     open,
   );
-  let continuedSessionPermission: string | null = null;
+  let continuedSessionPermission: string | null;
   if (harnessSettings.harness === "claude-native") {
     continuedSessionPermission = claudePermissionModeFromSession(continuedSession);
   } else if (harnessSettings.harness === "codex-native") {
     continuedSessionPermission = codexApprovalModeFromSession(continuedSession);
+  } else {
+    continuedSessionPermission = copilotModeFromSession(continuedSession);
   }
   const shownPermission = reusesExistingSession
     ? (continuedSessionPermission ?? "")

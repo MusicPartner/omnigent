@@ -1178,14 +1178,16 @@ class SysSessionCreateTool(Tool):
                             "type": "string",
                             "description": (
                                 "Optional permission mode for the new session, in its "
-                                "harness's vocabulary, e.g. Claude Code 'auto' or Codex "
-                                "'approve-for-me' (agent_id only). Modes that skip "
+                                "harness's vocabulary, e.g. Claude Code 'auto', Copilot "
+                                "'assisted' or Codex 'approve-for-me' (agent_id only). "
+                                "Modes that skip "
                                 "approval, such as 'bypassPermissions' or 'full-access', "
                                 "are refused. Omit it and a child of a Claude Code "
                                 "session starts in the closest match to that session's "
                                 "current mode, if the agent sets none; another session "
-                                "starts in your current mode when both run Claude Code or "
-                                "Codex and its agent sets none (a mode that skips approval "
+                                "starts in your current mode when both run Claude Code, "
+                                "Codex or Copilot and its agent sets none (a mode that "
+                                "skips approval "
                                 "only on your own host), else in "
                                 "the agent's default."
                             ),

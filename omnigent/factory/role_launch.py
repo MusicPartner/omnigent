@@ -30,6 +30,7 @@ _DEFAULT_MODES = {
     "claude-native": "default",
     "codex-native": "approve-for-me",
     "pi-native": "ask",
+    "copilot-native": "manual",
 }
 
 

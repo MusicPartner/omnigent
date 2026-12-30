@@ -14642,7 +14642,7 @@ def _factory_parent_harness_match(
     parent: Conversation, child_harness: str | None, *, spec_harness: str | None = None
 ) -> Literal["match", "mismatch", "needs-spec"]:
     """Use only the validated override or bound spec. Clients can edit presentation labels."""
-    if child_harness not in ("claude-native", "codex-native"):
+    if child_harness not in ("claude-native", "codex-native", "copilot-native"):
         return "mismatch"
     if not parent.harness_override:
         if parent.agent_id is None:
@@ -15867,6 +15867,16 @@ async def _create_session_from_existing_agent(
             if continuation is not None
             else validated_launch_args,
         )
+
+    validated_launch_args, review_labels = unattended.started_modes(
+        selected_harness,
+        harness_override,
+        validated_launch_args,
+        sub_spec or own_spec,
+        review_labels,
+        automation_permission_labels,
+        creator_permission_labels,
+    )
 
     if reasoning_effort is None:
         effort_spec: AgentSpec | None = sub_spec if sub_spec is not None else own_spec

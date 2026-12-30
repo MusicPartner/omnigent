@@ -34,6 +34,8 @@ from starlette.datastructures import UploadFile as StarletteUploadFile
 from starlette.requests import HTTPConnection
 from starlette.websockets import WebSocketState
 
+from omnigent._fork import unattended
+from omnigent._fork.copilot_commands import reads_the_chat
 from omnigent._fork.project_connection_create import bind_upload_connection
 from omnigent._fork.project_connection_fork import connect_fork
 from omnigent._fork.project_connection_move import move_session, refuse_unrouted_move
@@ -414,7 +416,7 @@ _INLINE_FILE_DATA = re.compile(
 # Continues a claude-sdk session in a fresh session on ``/clear`` once the
 # release callback has freed its client; returns the new session's id.
 ClearSessionIntoFreshSession = Callable[
-    [Request, Conversation, Callable[[], Awaitable[None]]], Awaitable[str]
+    [Request, Conversation, Callable[[], Awaitable[str | None]]], Awaitable[str]
 ]
 # Creates a top-level session from a server-built body, as ``POST /v1/sessions`` does
 # for a person's request: ``(request, user_id, body, *, identity_source=None,
@@ -6921,6 +6923,14 @@ def register_core_routes(
                     code=ErrorCode.INVALID_INPUT,
                 )
             extra_labels[_CODEX_NATIVE_BYPASS_SANDBOX_LABEL_KEY] = "1"
+        extra_labels |= await unattended.fork_mode_labels(
+            request,
+            body.permission_mode,
+            base_agent,
+            agent_cache,
+            source.harness_override if copy_model_settings else None,
+            role=approval_required,
+        )
         # The dialog's Claude mode pick becomes the fork's recorded mode, so a
         # later bind to another host, which keeps only that mode, keeps the pick.
         if (
@@ -7806,7 +7816,7 @@ def register_core_routes(
         title: str,
         notice: Callable[[str], str],
         reason: SupersessionReason,
-        prepare: Callable[[], Awaitable[None]] | None = None,
+        prepare: Callable[[], Awaitable[str | None]] | None = None,
         copy_history: bool = True,
         copied_files: dict[str, str] | None = None,
         acting_user_id: str | None = None,
@@ -7832,7 +7842,8 @@ def register_core_routes(
         :param notice: Builds the source's notice from the fork's id.
         :param reason: ``session.superseded`` reason, e.g. ``"clear"``.
         :param prepare: Runs once the request is known to be allowed, before
-            the fork exists, e.g. to free the source's live client.
+            the fork exists, e.g. to free the source's live client. It may return
+            the native session id that the fork resumes.
         :param copy_history: ``False`` starts the fork empty, with none of the
             source's items or files; *before_item_id* must then be ``None``.
         :param copied_files: Filled with each source file id and the id of
@@ -7965,8 +7976,7 @@ def register_core_routes(
                         source.host_id,
                         bind=False,
                     )
-                if prepare is not None:
-                    await prepare()
+                recording = await prepare() if prepare is not None else None
 
                 # Chosen up front so a failure anywhere after the fork is
                 # written, inside the fork call included, can remove it by id.
@@ -7986,6 +7996,10 @@ def register_core_routes(
                         **fork_options,
                     )
                     assert fork is not None
+                    if recording is not None:
+                        await asyncio.to_thread(
+                            conversation_store.set_external_session_id, fork.id, recording
+                        )
                     if reason == "role_restart" and (
                         fork.project_id != source.project_id
                         or fork.labels.get(PROJECT_IDENTITY_LABEL_KEY) != identity_id
@@ -8279,7 +8293,7 @@ def register_core_routes(
     async def clear_session_into_fresh_session(
         request: Request,
         source: Conversation,
-        release_source: Callable[[], Awaitable[None]],
+        release_source: Callable[[], Awaitable[str | None]],
     ) -> str:
         """
         Continue *source* in a fresh session on the same placement.
@@ -8348,8 +8362,10 @@ def register_core_routes(
             _resolve_harness, conv, agent_store=agent_store, agent_cache=agent_cache
         )
         native = _native_coding_agent_for_session(conv)
-        if harness not in _REWIND_HARNESSES and (
-            native is None or native.harness not in _REWIND_HARNESSES
+        if (
+            not reads_the_chat(harness)
+            and harness not in _REWIND_HARNESSES
+            and (native is None or native.harness not in _REWIND_HARNESSES)
         ):
             raise OmnigentError(
                 "/rewind is not available for this session type.",

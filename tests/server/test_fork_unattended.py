@@ -18,6 +18,7 @@ from omnigent._fork.copilot_modes import EXECUTION_ENV
 from omnigent._fork.unattended import COPILOT, EXECUTION, LABEL, MODE, review_env
 from omnigent.entities import Conversation
 from omnigent.entities.session_resources import terminal_resource_id
+from omnigent.errors import OmnigentError
 from omnigent.native._native_supersession import clear_replacement_create_body
 from omnigent.native.bridge_labels import (
     CLAUDE_NATIVE_BRIDGE_ID_LABEL_KEY,
@@ -82,7 +83,10 @@ async def test_unattended_review(
     excluded = await client.post(
         "/v1/sessions", json={**body, "parent_session_id": agent["_session_id"]}
     )
-    if mode in ("manual", "assisted"):
+    if harness in COPILOT:
+        # As for Claude Code, a child can be given a mode; it is not the choice of a person.
+        assert excluded.raise_for_status().json()["labels"][MODE] == mode
+    elif mode in ("manual", "assisted"):
         assert excluded.status_code == 400
     else:
         assert LABEL not in excluded.raise_for_status().json()["labels"]
@@ -280,7 +284,6 @@ async def test_a_policy_cannot_write_a_review_label(db_uri: str, key: str) -> No
     from omnigent.stores.conversation_store.sqlalchemy_store import SqlAlchemyConversationStore
 
     patches.install()
-    from omnigent.errors import OmnigentError
     from omnigent.runtime.policies.builder import _seed_and_load_labels
     from omnigent.runtime.policies.engine import PolicyEngine
     from omnigent.spec.types import LabelDef
@@ -552,7 +555,7 @@ async def test_a_runners_request_cannot_choose_the_review_mode(
     plain = await create()
     assert not {LABEL, MODE, EXECUTION} & plain.raise_for_status().json()["labels"].keys()
     for refused in (
-        {"permission_mode": "assisted"},
+        *([] if harness in COPILOT else [{"permission_mode": "assisted"}]),
         {"permission_mode": "allow-all"},
         {"execution_mode": "autopilot"},
         {"labels": {LABEL: harness, MODE: "allow-all"}},
@@ -565,20 +568,25 @@ async def test_a_runners_request_cannot_choose_the_review_mode(
     "headers,sub_agent,for_another,enrolled",
     [
         ({}, None, False, True),
-        ({ORCHESTRATION_SOURCE_HEADER: "conv_1"}, None, False, False),
+        ({ORCHESTRATION_SOURCE_HEADER: "conv_1"}, None, False, None),
         ({}, "worker", False, False),
-        ({}, None, True, False),
+        ({}, None, True, None),
     ],
 )
-def test_only_a_persons_own_top_level_session_gets_review_labels(
-    headers: dict[str, str], sub_agent: str | None, for_another: bool, enrolled: bool
+def test_only_a_persons_own_top_level_session_may_skip_approval(
+    headers: dict[str, str], sub_agent: str | None, for_another: bool, enrolled: bool | None
 ) -> None:
+    """``None`` is refused here; upstream refuses a mode for a named worker."""
     app = FastAPI()
     raw = [(name.lower().encode(), value.encode()) for name, value in headers.items()]
     request = Request({"type": "http", "app": app, "headers": raw})
     body = SessionCreateRequest(
         agent_id="agent_1", permission_mode="allow-all", sub_agent_name=sub_agent
     )
+    if enrolled is None:
+        with pytest.raises(OmnigentError, match="skips approval"):
+            unattended.create_labels(request, body, "copilot", "copilot", None, for_another)
+        return
     labels = unattended.create_labels(request, body, "copilot", "copilot", None, for_another)
     assert labels == ({LABEL: "copilot", MODE: "allow-all"} if enrolled else {})
 
@@ -2250,7 +2258,6 @@ def test_a_disposition_can_only_reject() -> None:
 def test_the_review_environment_covers_only_harnesses_without_upstream_launch_args() -> None:
     from omnigent.native.permission_modes import PERMISSION_LAUNCH_ARGS
 
-    assert COPILOT.keys().isdisjoint(PERMISSION_LAUNCH_ARGS)
     for harness in [*PERMISSION_LAUNCH_ARGS, "claude-sdk", "codex", "acp:example"]:
         labels = {LABEL: harness, MODE: "assisted", EXECUTION: "plan"}
         assert review_env(labels, harness) == {}

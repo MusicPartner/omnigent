@@ -360,7 +360,10 @@ def _records_in(session: _Session, monkeypatch: pytest.MonkeyPatch, folder: Path
     """Let the lock of the running Copilot be in *folder*, as the hook watch found it."""
     from omnigent._fork import copilot_native_hook_watch as watch
 
-    seen = watch._Watch([], set(), locks={"inuse.7.lock": folder / "inuse.7.lock"})
+    folder.mkdir(exist_ok=True)
+    lock = folder / "inuse.7.lock"
+    lock.touch()
+    seen = watch._Watch([], set(), locks={lock.name: lock}, began=0.0)
     monkeypatch.setitem(watch._watches, session.folder, seen)
 
 

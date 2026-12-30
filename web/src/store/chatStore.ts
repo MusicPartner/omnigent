@@ -3156,6 +3156,7 @@ export const useChatStore = create<ChatState>((_rootSet, get) => ({
       if (
         local?.sessionHarness === "codex-native" ||
         local?.sessionHarness === "claude-sdk" ||
+        local?.sessionHarness === "copilot" ||
         local?.sessionHarness === "pi-native"
       ) {
         if (local.sessionStatus === "running") continue;
@@ -5330,7 +5331,10 @@ export function isCompactControl(
   files?: File[],
 ): boolean {
   return (
-    (harness === "codex-native" || harness === "claude-sdk" || harness === "pi-native") &&
+    (harness === "codex-native" ||
+      harness === "claude-sdk" ||
+      harness === "copilot" ||
+      harness === "pi-native") &&
     !files?.length &&
     text.trim() === "/compact"
   );
@@ -5338,7 +5342,8 @@ export function isCompactControl(
 
 export function rejectBusyCompact(conversationId: string | null): boolean {
   const state = conversationId === null ? undefined : setterForState(conversationId);
-  if (state?.sessionHarness === "claude-sdk" || state?.sessionHarness === "pi-native") return false;
+  // Their runner keeps the command until the turn ends.
+  if (["claude-sdk", "copilot", "pi-native"].includes(state?.sessionHarness ?? "")) return false;
   if (state?.status !== "streaming" && state?.sessionStatus !== "running") return false;
   toast.error("Compact is disabled while a chat is in progress", { richColors: true });
   return true;

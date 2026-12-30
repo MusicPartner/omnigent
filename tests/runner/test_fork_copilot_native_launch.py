@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient
 
 from omnigent import harness_plugins
 from omnigent._fork import (
+    copilot_native_hook_watch,
     copilot_native_launch,
     copilot_native_modes,
     copilot_native_policy,
@@ -300,7 +301,15 @@ async def test_a_terminal_whose_mode_is_not_confirmed_is_closed_before_any_messa
     monkeypatch: pytest.MonkeyPatch, running: bool, confirmed: bool
 ) -> None:
     spec = TerminalEnvSpec(command="copilot", args=["-i", "/permissions assisted"])
-    monkeypatch.setattr(copilot_native_policy, "_with_working_hooks", lambda *_args: spec)
+    folder = bridge.bridge_dir_for_session_id(SESSION)
+    watches = copilot_native_hook_watch._watches
+    monkeypatch.setitem(watches, folder, copilot_native_hook_watch._Watch([], set(), began=5.0))
+
+    def check(*_args: object) -> TerminalEnvSpec:
+        watches[folder] = copilot_native_hook_watch._Watch([], set(), began=9.0)
+        return spec
+
+    monkeypatch.setattr(copilot_native_policy, "_with_working_hooks", check)
     confirm = Mock(side_effect=None if confirmed else OmnigentError("not confirmed"))
     monkeypatch.setattr(copilot_native_modes, "confirm_modes", confirm)
     terminal = Mock(running=True, socket_path="socket", tmux_target="main")
@@ -312,6 +321,8 @@ async def test_a_terminal_whose_mode_is_not_confirmed_is_closed_before_any_messa
         await copilot_native_policy.launch_with_policies(
             launch, registry, SESSION, spec, _chosen("assisted", "agent")
         )
+    # The locks that a running terminal wrote since its own start stay its own.
+    assert copilot_native_hook_watch._watches[folder].began == (5.0 if running else 9.0)
     # A terminal that already ran keeps what the person set in it.
     assert confirm.called is not running
     assert registry.close_terminal.called is not (running or confirmed)

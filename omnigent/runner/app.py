@@ -42,6 +42,8 @@ from fastapi import FastAPI, Query, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import TypeAdapter, ValidationError
 
+from omnigent._fork.copilot_commands import clears_into_new_session, compact_terminal
+from omnigent._fork.copilot_native_clear import name_new_chat, release_terminal
 from omnigent._fork.copilot_sdk import complete_child
 from omnigent._fork.copilot_session_report import SESSION_REPORT_FRAME, post_session_report
 from omnigent._fork.project_connection_title import resolve_title_harness
@@ -10389,13 +10391,17 @@ def create_runner_app(
                 return await _handle_codex_native_clear(conversation_id)
             if _session_harness_name(conversation_id) == "opencode-native":
                 return await _handle_opencode_native_clear(conversation_id)
+            if isinstance(body, dict) and isinstance(body.get("continued_from"), str):
+                return await name_new_chat(body["continued_from"], conversation_id)
             # Only a server that continues the work in a new session marks the
             # request; an older server's plain clear keeps the unsupported 204.
             if (
-                _session_harness_name(conversation_id) == "claude-sdk"
+                clears_into_new_session(_session_harness_name(conversation_id))
                 and isinstance(body, dict)
                 and body.get("continue_in_new_session") is True
             ):
+                if _session_harness_name(conversation_id) == "copilot-native":
+                    return await release_terminal(conversation_id)
                 return await _handle_claude_sdk_clear(conversation_id)
             return Response(status_code=204)
 
@@ -10878,6 +10884,8 @@ def create_runner_app(
         "qwen-native": _handle_qwen_native_compact,
         "devin-native": _handle_devin_native_compact,
         "claude-sdk": _handle_claude_sdk_compact,
+        "copilot": _handle_claude_sdk_compact,
+        "copilot-native": compact_terminal,
     }
 
     async def _compact_session(session_id: str) -> Response:

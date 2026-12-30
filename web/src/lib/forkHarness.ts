@@ -17,6 +17,7 @@
 // forkTargetCarriesHistory is rebuild ∪ preamble ∪ SDK. Native harnesses with
 // no carry path (kiro/kimi/goose) aren't offered; an unclassifiable harness
 // (catalog harness=null) is conservatively dropped.
+import { readsTheChat } from "@/lib/forkCopilotCommands";
 
 /** Provider family a harness consumes, or null when unknown. */
 export function harnessFamily(
@@ -147,6 +148,7 @@ export function forkTargetCarriesHistory(targetHarness: string | null | undefine
   return (
     NATIVE_REBUILD_HARNESSES.has(targetHarness) ||
     PREAMBLE_FORK_HARNESSES.has(targetHarness) ||
+    readsTheChat(targetHarness) ||
     harnessFamily(targetHarness) !== null
   );
 }

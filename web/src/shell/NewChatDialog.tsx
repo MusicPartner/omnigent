@@ -4209,6 +4209,10 @@ function NewChatLandingContent({
   const previewHarness = selectedNativeHarness ?? pickedHarness ?? selectedAgent?.harness ?? null;
   const copilotPermission = useCopilotPermission(
     selectedAgent && effectiveAgentId !== PENDING_AGENT_ID ? previewHarness : null,
+    {
+      options: readRememberedHarnessOptions(previewHarness),
+      remember: (options) => previewHarness && rememberPickerOptions(previewHarness, options),
+    },
   );
   const previewSandboxProvider =
     sandboxProvider ?? (info !== "loading" ? info.sandbox_provider : null);
@@ -5189,6 +5193,10 @@ function NewChatLandingContent({
       return;
     }
     if (!selectedNativeHarness) return;
+    if (selectedNativeHarness === "copilot-native") {
+      copilotPermission?.selectMode(mode, remember);
+      return;
+    }
     if (remember) markModePick(effectiveAgentId);
     if (supportsPermissionMode) setPermissionMode(mode);
     else if (supportsApprovalMode) {
@@ -5225,7 +5233,9 @@ function NewChatLandingContent({
             ? agySkipMode
             : selectedNativeHarness === "devin-native"
               ? devinPermissionMode
-              : undefined;
+              : selectedNativeHarness === "copilot-native"
+                ? copilotPermission?.mode
+                : undefined;
   const projectLeadHarness = smartRoutingHarnessSelected ? null : selectedNativeHarness;
   const projectModesSaved = info !== "loading" && info.factory_project_permission_modes === true;
   // Read while the starter cards show, so a card's project rarely waits on them.
@@ -8736,16 +8746,25 @@ function NewChatLandingContent({
                             fileInputRef.current?.click();
                           }}
                           onPlan={
-                            directModeOptions.some((mode) => mode.value === "plan")
-                              ? () => selectDirectMode("plan")
-                              : toggleCodexPlanMode
+                            copilotPermission
+                              ? copilotPermission.togglePlan
+                              : directModeOptions.some((mode) => mode.value === "plan")
+                                ? () => selectDirectMode("plan")
+                                : toggleCodexPlanMode
                           }
                           planActive={
                             (supportsPermissionMode && permissionMode === "plan") ||
                             (supportsCursorMode && cursorExecMode === "plan") ||
-                            (codexPlanModeSelectable && codexPlanMode)
+                            (codexPlanModeSelectable && codexPlanMode) ||
+                            copilotPermission?.planned === true
                           }
-                          planLabel={codexPlanModeSelectable ? codexPlanToggleLabel : undefined}
+                          planLabel={
+                            codexPlanModeSelectable
+                              ? codexPlanToggleLabel
+                              : copilotPermission?.planned
+                                ? "Exit Plan mode"
+                                : undefined
+                          }
                           planUnavailableReason={
                             selectedNativeHarness === "codex-native"
                               ? !codexPlanLaunchEnabled
@@ -9073,6 +9092,15 @@ function NewChatLandingContent({
                       ) : copilotPermission ? (
                         <CopilotPermissionPickers
                           permission={copilotPermission}
+                          project={
+                            homeProjectDraft !== null && projectLeadHarness !== null
+                              ? {
+                                  options: permissionOptions,
+                                  onSelect: selectPermissionOption,
+                                  disabled: homeProjectSaved,
+                                }
+                              : undefined
+                          }
                           loading={pickerLoading}
                           interactiveWhileLoading={interactiveWhileLoading}
                         />

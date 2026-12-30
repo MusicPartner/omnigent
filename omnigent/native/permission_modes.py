@@ -64,6 +64,13 @@ PERMISSION_LAUNCH_ARGS: dict[str, dict[str, list[str]]] = {
     # terminal commands, new sessions, filing on another board, and Pi's own tools but
     # reads; other tools follow Omnigent policy. Without it, Pi never asks.
     "pi-native": {"ask": ["--omnigent-approval=ask"]},
+    # Copilot has no option for a permission mode, so its first input sets it.
+    "copilot-native": {
+        "manual": ["-i", "/permissions manual"],
+        "assisted": ["-i", "/permissions assisted"],
+        "plan": ["--mode", "plan", "-i", "/permissions manual"],
+        "allow-all": ["-i", "/permissions allow-all"],
+    },
 }
 
 # Shared by every rejection of an automation's permission_mode.
@@ -204,6 +211,12 @@ PERMISSION_MODE_CONCEPTS: dict[str, dict[str, str]] = {
         "yolo": "full-access",
     },
     "antigravity-native": {"default": "manual", "skip": "full-access"},
+    "copilot-native": {
+        "manual": "manual",
+        "assisted": "automatic",
+        "plan": "read-only",
+        "allow-all": "full-access",
+    },
 }
 
 # A child spawned to do work inherits these. A planning or read-only parent's
@@ -251,6 +264,7 @@ AUTOMATIC_REVIEW_PERMISSION_MODES: dict[str, str] = {
     "codex-native": "approve-for-me",
     "cursor-native": "auto-review",
     "devin-native": "smart",
+    "copilot-native": "assisted",
 }
 
 
@@ -276,6 +290,7 @@ def automatic_review_launch_args(harness: str | None) -> list[str] | None:
 MANUAL_REVIEW_PERMISSION_MODES: dict[str, str] = {
     "claude-native": "default",
     "codex-native": "ask-for-approval",
+    "copilot-native": "manual",
 }
 
 

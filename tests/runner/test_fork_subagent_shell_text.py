@@ -103,7 +103,7 @@ def test_a_terminal_gets_only_exact_harmless_commands_and_skills(
 @pytest.mark.parametrize(
     "text",
     [
-        *("/compact", "/compact keep the plan", "/clear", "/context", "/init", "/review"),
+        *("/compact", "/compact keep the plan", "/context", "/init", "/review"),
         *(
             "/my-skill now",
             "/usr/bin/env is missing",
@@ -116,6 +116,18 @@ def test_a_terminal_gets_only_exact_harmless_commands_and_skills(
 )
 def test_a_terminal_gets_the_rest_unchanged(harness: str | None, text: str) -> None:
     assert for_terminal(text, harness, _SKILLS) == text
+
+
+@pytest.mark.parametrize(
+    "harness,expected",
+    [
+        ("claude-native", "/clear"),
+        ("copilot-native", _PREFIX + "/clear"),
+        (None, _PREFIX + "/clear"),
+    ],
+)
+def test_clear_is_text_where_a_sub_agent_would_be_lost(harness: str | None, expected: str) -> None:
+    assert for_terminal("/clear", harness, _SKILLS) == expected
 
 
 @pytest.mark.parametrize("harness", [*_TERMINALS, None])

@@ -6,8 +6,9 @@ says running at every change of the screen, which on the server also clears the 
 turn. So neither is heard where it contradicts the log. What was held back that way and the log
 never makes good, as after a command that starts no turn, comes once the terminal rests.
 
-After /clear or /new Copilot writes another recording, which the mirror does not follow. From
-then on the screen says when work begins that no message of the runner brought.
+After /clear or /new Copilot writes another recording, which the mirror does not follow. Until
+the chat continues in a new session (``copilot_native_clear``), the screen says when work begins
+that no message of the runner brought.
 """
 
 from __future__ import annotations
@@ -80,14 +81,26 @@ class _Session:
         terminal = _terminals.get(self.log[1]) if self.log else None
         return terminal is None or terminal.running()
 
-    def writes_elsewhere(self) -> bool:
-        """Whether Copilot left the followed log: /clear and /new begin another recording."""
+    def elsewhere(self) -> Path | None:
+        """The recording Copilot left the followed log for: /clear and /new begin another."""
         from omnigent._fork.copilot_native_hook_watch import _watches
 
         watch = _watches.get(self.log[1]) if self.log else None
-        if self.log is None or watch is None or not watch.locks:
-            return False
-        return self.log[0].parent not in {lock.parent for lock in list(watch.locks.values())}
+        if self.log is None or watch is None:
+            return None
+        # A lock stays behind when its Copilot ended badly, and also in the recording left with
+        # /new. The mirror starts after Copilot, so a lock of this launch is newer than it.
+        written = {
+            lock.parent for lock in list(watch.locks.values()) if _written_since(lock, watch.began)
+        }
+        return None if self.log[0].parent in written else max(written, default=None)
+
+
+def _written_since(lock: Path, began: float) -> bool:
+    try:
+        return lock.stat().st_mtime >= began
+    except OSError:
+        return False
 
 
 # The sessions of native Copilot, and those that got a message a moment ago: before its first
@@ -124,7 +137,7 @@ def _follow_the_log(original: Callable[..., bool], module: Any) -> Callable[...,
                     if session.turn() or session.began == session.seen:
                         session.owe_idle()
                     return False
-                if not session.writes_elsewhere():
+                if session.elsewhere() is None:
                     return False
                 session.begin()
                 session.seen = session.began
@@ -211,7 +224,7 @@ async def _settle(session: _Session, post: Callable[[str, str], Any]) -> None:
 @contextlib.asynccontextmanager
 async def followed(
     module: Any, connection: Mapping[str, Any], bridge_dir: Path, events_file: Path
-) -> AsyncIterator[None]:
+) -> AsyncIterator[_Session]:
     """Let the log of a session decide on its status, for as long as a mirror reads it.
 
     :param module: The forwarder.
@@ -238,7 +251,7 @@ async def followed(
     log = session.log = (events_file, bridge_dir)
     settle = asyncio.create_task(_settle(session, post))
     try:
-        yield
+        yield session
     finally:
         settle.cancel()
         if session.log is log:
