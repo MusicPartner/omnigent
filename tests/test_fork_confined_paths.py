@@ -332,6 +332,25 @@ def test_a_drive_root_is_not_the_current_folder_of_that_drive(
     assert target.is_absolute()
 
 
+def test_a_lowercase_drive_letter_reaches_the_same_file(workspace: Path, drive: Path) -> None:
+    file = workspace.resolve() / "long folder name" / "data.json"
+    lowercase = str(drive).lower() + str(file)[len(str(drive)) :]
+
+    assert str(resolve_browse_target(lowercase, [], unconfined=True)) == str(file)
+    # A confined environment still reaches only what it was granted.
+    with pytest.raises(PathUnreachable):
+        resolve_browse_target(lowercase, [], unconfined=False)
+
+
+def test_a_drive_letter_that_leads_elsewhere_gives_no_new_reach(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A mapped drive's real path is a folder; its root is not taken for that folder."""
+    monkeypatch.setattr(confined_fs.os.path, "realpath", lambda path: "C:\\elsewhere")
+
+    assert str(confined_fs.unconfined_root("s:/a.txt").path) == "s:\\"
+
+
 def test_a_share_root_keeps_its_separator(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sandbox.os.path, "realpath", os.path.normpath)
     monkeypatch.setattr(sandbox, "has_unresolved_symlink", lambda path: False)
@@ -349,7 +368,8 @@ def test_a_link_to_the_drive_root_leads_to_the_root(
 ) -> None:
     """No real link: whatever cleans up tmp_path later must never find one to a drive."""
     link, grant = str(workspace / "root"), _tree(workspace.resolve())
-    monkeypatch.setattr(sandbox.os.path, "realpath", {link: str(drive)}.__getitem__)
+    real = {link: str(drive), str(drive): str(drive)}
+    monkeypatch.setattr(sandbox.os.path, "realpath", real.__getitem__)
 
     assert str(resolve_browse_target(link, [], unconfined=True)) == str(drive)
     with pytest.raises(PathUnreachable):

@@ -252,12 +252,23 @@ def test_a_copilot_entry_with_its_own_provider_is_not_called_signed_out(
 ) -> None:
     host.install("copilot", _answer("copilot", PROGRAMS["copilot"][1]))
     _sign_in(monkeypatch, False)
-    agents = [{"name": "Local", "command": "copilot --acp", "env_passthrough": ["PROVIDER_URL"]}]
-    (tmp_path / "config").mkdir()
-    (tmp_path / "config" / "config.yaml").write_text(yaml.safe_dump({"acp": {"agents": agents}}))
+    config = tmp_path / "config" / "config.yaml"
+    config.parent.mkdir()
 
+    def states(name: str, **own: object) -> tuple[object, object]:
+        agents = [{"name": name, "command": "copilot --acp", **own}]
+        config.write_text(yaml.safe_dump({"acp": {"agents": agents}}))
+        harness_install.invalidate_harness_probe_caches()
+        return _state("acp:copilot-cli"), _state("copilot-native")
+
+    own = {"env_passthrough": ["PROVIDER_URL"]}
+    assert states("Local", **own) == ("needs-auth", "needs-auth")
     assert _state("acp:copilot-cli--local") is True
-    assert _state("acp:copilot-cli") == "needs-auth"
+    # An entry with the built-in agent's own name keeps its id, and is judged by its settings.
+    assert states("Copilot CLI", **own) == (True, "needs-auth")
+    assert states("Copilot CLI") == ("needs-auth", "needs-auth")
+    assert states("Copilot CLI", model="gpt-6-luna") == ("needs-auth", "needs-auth")
+    assert states("Copilot CLI", workspace_file_mentions=False)[0] == "needs-auth"
 
 
 @pytest.mark.parametrize("harness", WITH_PROGRAM)

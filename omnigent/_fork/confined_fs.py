@@ -93,8 +93,13 @@ def unconfined_root(absolute_path: str) -> ReachableRoot:
     """Return the root an unconfined environment has: on Windows the path's drive or share."""
     from omnigent.inner.sandbox import ReachableRoot
 
+    root = (IS_WINDOWS and Path(absolute_path).anchor) or os.sep
+    if root[1:2] == ":":
+        # The containment check compares exactly, with a real path that spells "c:\" as "C:\".
+        real = os.path.realpath(root)
+        root = real if real.lower() == root.lower() else root
     return ReachableRoot(
-        path=Path((IS_WINDOWS and Path(absolute_path).anchor) or os.sep),
+        path=Path(root),
         access="write",
         origin="unconfined",
         kind="tree",

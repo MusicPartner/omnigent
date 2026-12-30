@@ -27,6 +27,7 @@ from omnigent._platform import resolve_cli_binary
 from omnigent.acp_builtin_agents import (
     COPILOT_CLI,
     NO_CONFIGURED_AGENT_KEY,
+    builtin_started_by,
 )
 from omnigent.harness_availability import (
     HARNESS_BINARY_MISSING,
@@ -237,6 +238,18 @@ def configured_copilot_cli_agent() -> AcpAgentEntry | None:
     return next((agent for agent in acp_agents() if agent.slug == COPILOT_CLI_SLUG), None)
 
 
+def _may_bring_its_own_provider() -> bool:
+    """Whether the config's own Copilot CLI entry has its own arguments or environment.
+
+    A model or a file mention setting alone still needs the CLI's sign-in.
+    """
+    entry = configured_copilot_cli_agent()
+    if entry is None:
+        return False
+    start = builtin_started_by(entry.command)
+    return bool(entry.env_passthrough) or start is None or not start[0].is_started_by(start[1])
+
+
 def fork_readiness(harnesses: dict[str, Any]) -> dict[str, Any]:
     """Report the Copilot CLI agent, a missing sign-in of the CLI, and missing runtimes."""
     from omnigent.onboarding.copilot_cli_login import copilot_program_login
@@ -249,12 +262,15 @@ def fork_readiness(harnesses: dict[str, Any]) -> dict[str, Any]:
         # host's quick check would take a False for a program that may have come.
         harnesses[NO_CONFIGURED_AGENT_KEY] = True
     # As for the other terminals, a missing sign-in is said before a missing tmux. An entry
-    # with its own arguments or settings may bring its own model provider, so it is left out.
+    # with its own arguments or environment may bring its own provider, so it is left out.
     runs = [
         harness
         for harness, state in harnesses.items()
         if state in (True, HARNESS_TMUX_UNAVAILABLE)
-        and (harness in COPILOT_NATIVE_HARNESSES or harness == COPILOT_CLI_KEY)
+        and (
+            harness in COPILOT_NATIVE_HARNESSES
+            or (harness == COPILOT_CLI_KEY and not _may_bring_its_own_provider())
+        )
     ]
     if runs and copilot_program_login() is None:
         harnesses |= dict.fromkeys(runs, HARNESS_NEEDS_AUTH)

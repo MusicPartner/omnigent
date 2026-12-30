@@ -3,9 +3,14 @@
 A new session's runner otherwise starts a fresh interpreter and imports the
 runner graph before it can connect. The host keeps up to ``size`` idle
 :mod:`omnigent.runner.windows_pool_worker` processes that already did that work
-and hands a session to one of them. Turn on the ``runner_pool`` feature
-(``OMNIGENT_FEATURES=runner_pool``) on the host; ``OMNIGENT_RUNNER_POOL_SIZE``
-(default 1, at most 4) and ``OMNIGENT_RUNNER_POOL_IDLE_S`` (default 600) tune it.
+and hands a session to one of them. The host's own ``config.yaml`` turns it on or off::
+
+    host:
+      runner_pool: true   # or the number of idle runners, at most 4
+
+Without that key the ``runner_pool`` feature decides (``OMNIGENT_FEATURES=runner_pool``),
+which is off by default. Both are read when the host starts. ``OMNIGENT_RUNNER_POOL_SIZE``
+(default 1) and ``OMNIGENT_RUNNER_POOL_IDLE_S`` (default 600) tune it.
 Unclaimed workers exit by themselves after the idle timeout and when the host dies.
 """
 
@@ -24,6 +29,8 @@ import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
+
+import yaml
 
 from omnigent.server.feature_flags import Feature, resolve_feature_flags
 
@@ -284,7 +291,7 @@ def attached(host: Any) -> Iterator[None]:
 
     :param host: The ``HostProcess`` whose runner spawns claim pooled workers.
     """
-    pool = pool_from_env()
+    pool = pool_from_env(setting=host_setting())
     if pool is None:
         yield
         return
@@ -297,16 +304,42 @@ def attached(host: Any) -> Iterator[None]:
         pool.close()
 
 
-def pool_from_env(env: Mapping[str, str] | None = None) -> RunnerPool | None:
-    """Build the pool the environment asks for.
+def host_setting() -> int | None:
+    """Return ``host.runner_pool`` of this machine's config; ``None`` leaves it to the feature.
+
+    ``bool`` is an ``int``: ``True`` asks for the default size.
+    """
+    from omnigent.config import load_global_config
+
+    try:
+        section = load_global_config().get("host")
+        value = section.get("runner_pool") if isinstance(section, dict) else None
+    except (OSError, ValueError, AttributeError, yaml.YAMLError):
+        _logger.warning("Could not read host.runner_pool from the config")
+        return None
+    if value is None or isinstance(value, int):
+        return value
+    _logger.warning("Ignoring host.runner_pool: it is not true, false or a number")
+    return None
+
+
+def pool_from_env(
+    env: Mapping[str, str] | None = None, *, setting: int | None = None
+) -> RunnerPool | None:
+    """Build the pool that the host's setting or the environment asks for.
 
     :param env: Environment to read; defaults to ``os.environ``.
-    :returns: A pool on Windows when the ``runner_pool`` feature is on, else ``None``.
+    :param setting: The host's own setting (:func:`host_setting`), which wins over the feature.
+    :returns: A pool on Windows when it is turned on, else ``None``.
     """
     from omnigent._platform import IS_WINDOWS
 
     values = os.environ if env is None else env
-    if not IS_WINDOWS or not resolve_feature_flags(values).enabled(Feature.RUNNER_POOL):
+    if not IS_WINDOWS:
+        return None
+    if setting is None:
+        setting = resolve_feature_flags(values).enabled(Feature.RUNNER_POOL)
+    if setting <= 0:
         return None
 
     def number(name: str, default: float) -> float:
@@ -316,6 +349,6 @@ def pool_from_env(env: Mapping[str, str] | None = None) -> RunnerPool | None:
             return default
 
     return RunnerPool(
-        int(number(POOL_SIZE_ENV_VAR, DEFAULT_POOL_SIZE)),
+        int(number(POOL_SIZE_ENV_VAR, DEFAULT_POOL_SIZE)) if setting is True else setting,
         idle_s=number(POOL_IDLE_ENV_VAR, DEFAULT_IDLE_S),
     )
