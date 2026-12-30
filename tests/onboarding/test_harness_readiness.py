@@ -1210,7 +1210,8 @@ def test_timed_out_version_probe_reports_cli_unresponsive_and_passes_launch_gate
     for harness in (
         "pi",
         "pi-native",
-        # Claude Code and Codex are refused instead: see test_fork_harness_state.
+        "claude-native",
+        "codex",
         "opencode-native",
         "cursor-native",
         "kiro-native",

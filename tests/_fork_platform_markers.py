@@ -8490,12 +8490,22 @@ def _count_a_codex_that_cannot_start(
     monkeypatch.setattr("omnigent._platform.resolve_cli_binary", lambda binary, **_options: binary)
 
 
-def _give_a_launch_the_probe_budget_of_the_list(
+def _let_a_slow_claude_code_or_codex_through(
+    _module: types.ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Upstream launches unverified; the fork refuses (``test_fork_harness_state.py``)."""
+    from omnigent.onboarding import fork_harness_state
+
+    monkeypatch.setattr(fork_harness_state, "version_refusal", lambda _harness: None)
+
+
+def _launch_as_upstream_on_a_slow_claude_code(
     module: types.ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The fork's launch waits less, so that it answers before the server stops waiting."""
+    """Also with upstream's limit; the fork's launch waits less, to answer the server in time."""
     from omnigent._fork import harness_state
 
+    _let_a_slow_claude_code_or_codex_through(module, monkeypatch)
     budget = module.READINESS_CLI_PROBE_TIMEOUT_S
     assert budget > harness_state.LAUNCH_PROBE_TIMEOUT_S
     monkeypatch.setattr(harness_state, "LAUNCH_PROBE_TIMEOUT_S", budget)
@@ -8658,8 +8668,13 @@ _TOLD_ABOUT_THE_FORK: dict[
     ),
     "tests/host/test_connect.py::"
     "test_handle_launch_bound_preflight_waits_only_the_readiness_probe_budget": (
-        _give_a_launch_the_probe_budget_of_the_list,
+        _launch_as_upstream_on_a_slow_claude_code,
         "assert probe_timeouts == [READINESS_CLI_PROBE_TIMEOUT_S]",
+    ),
+    "tests/onboarding/test_harness_readiness.py::"
+    "test_timed_out_version_probe_reports_cli_unresponsive_and_passes_launch_gates": (
+        _let_a_slow_claude_code_or_codex_through,
+        "assert harness_is_configured(harness) is True, harness",
     ),
     "tests/e2e/test_acp_workspace_file_mentions_e2e.py::"
     "test_host_advertises_and_updates_acp_workspace_file_mentions": (
@@ -8733,17 +8748,5 @@ MARKER_ENTRIES = (
             "test_versioned_specs_declare_bounds[openai-0.137.0-None]",
             "test_the_codex_launch_floor_accepts_the_ci_pinned_cli",
         )
-    ),
-)
-
-MARKER_ENTRIES = (
-    *MARKER_ENTRIES,
-    MarkerEntry(
-        "tests/host/test_connect.py::"
-        "test_handle_launch_bound_preflight_waits_only_the_readiness_probe_budget",
-        "skip",
-        "deliberate on every OS: the fork refuses a program that does not report its version "
-        "(covered by test_a_launch_asks_a_program_for_its_version_once in "
-        "tests/onboarding/test_fork_harness_state.py)",
     ),
 )

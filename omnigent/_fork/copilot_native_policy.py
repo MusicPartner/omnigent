@@ -227,7 +227,11 @@ def _require_http_hooks(spec: TerminalEnvSpec) -> None:
         copilot_cli_install_spec,
         other_version_refusal,
     )
-    from omnigent.onboarding.fork_harness_state import COPILOT_CLI_KEY, outdated_sentence
+    from omnigent.onboarding.fork_harness_state import (
+        COPILOT_CLI_KEY,
+        last_version,
+        outdated_sentence,
+    )
 
     if reason := other_version_refusal(spec.args):
         raise _refusal(reason)
@@ -235,13 +239,15 @@ def _require_http_hooks(spec: TerminalEnvSpec) -> None:
     try:
         version = _reported_version(spec)
     except subprocess.TimeoutExpired:
-        # A slow program is not an old one, so this does not ask for an update.
-        raise _refusal(
-            f"GitHub Copilot at {spec.command} did not report its version within "
-            f"{_VERSION_TIMEOUT_S:.0f} seconds, so Omnigent cannot tell whether its policies "
-            "would apply. Start the session again; if this repeats, run 'copilot --version' on "
-            "the host and see what holds it up."
-        ) from None
+        # A slow program is not an old one: what the same file said before counts.
+        version = last_version(spec.command)
+        if version is None:
+            raise _refusal(
+                f"GitHub Copilot at {spec.command} did not report its version within "
+                f"{_VERSION_TIMEOUT_S:.0f} seconds, so Omnigent cannot tell whether its "
+                "policies would apply. Start the session again; if this repeats, run "
+                "'copilot --version' on the host and see what holds it up."
+            ) from None
     minimum = copilot_cli_install_spec().min_version
     status = classify_harness_version(
         binary_present=True, installed=version, minimum=minimum, latest=None
@@ -253,16 +259,22 @@ def _require_http_hooks(spec: TerminalEnvSpec) -> None:
 def _reported_version(spec: TerminalEnvSpec) -> str | None:
     """Ask the program for its version as the terminal will start it, ``None`` when unreadable.
 
-    Never a kept answer: a newer version downloads beside an unchanged program. That can only
-    raise the version between this check and the start.
+    No kept answer while the program answers: a newer version downloads beside an unchanged
+    program. That can only raise the version between this check and the start.
     """
     from omnigent.inner._proc import run_isolated
     from omnigent.inner.secret_env import remove_env_names
-    from omnigent.onboarding.harness_install import _cli_probe_cwd, _parse_harness_cli_version
+    from omnigent.onboarding.fork_harness_state import remember_version
+    from omnigent.onboarding.harness_install import (
+        _binary_signature,
+        _cli_probe_cwd,
+        _parse_harness_cli_version,
+    )
 
     assert spec.command
     env = {**os.environ, **spec.env}
     remove_env_names(env, spec.env_unset)
+    file = _binary_signature(spec.command)
     try:
         answer = run_isolated(
             [spec.command, "--version"],
@@ -277,7 +289,10 @@ def _reported_version(spec: TerminalEnvSpec) -> str | None:
         return None
     if answer.returncode != 0:
         return None
-    return _parse_harness_cli_version(f"{answer.stdout or ''}\n{answer.stderr or ''}")
+    output = f"{answer.stdout or ''}\n{answer.stderr or ''}"
+    version = _parse_harness_cli_version(output)
+    remember_version(file, version)
+    return version
 
 
 def _relay_answers(relay: Any) -> bool:
