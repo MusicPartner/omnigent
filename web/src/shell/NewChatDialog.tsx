@@ -354,6 +354,12 @@ import {
 } from "@/lib/claudePermissionMode";
 import { useClaudeNewChatMode } from "@/lib/forkClaudeLaunchArgs";
 import {
+  copilotSummaryRows,
+  listedCopilotModel,
+  offeredCopilotEffort,
+  useNewChatCopilotModels,
+} from "@/lib/forkCopilotNewChat";
+import {
   AGY_NATIVE_DEFAULT_SKIP_MODE,
   AGY_NATIVE_SKIP_MODES,
   AGY_NATIVE_SKIP_VALUE,
@@ -1065,7 +1071,6 @@ function usualHarnessWarning(
     </>
   );
 }
-const harnessWarningMessage = withHarnessSentence(usualHarnessWarning);
 
 /**
  * Amber "harness not ready on this host" notice under the composer, for the
@@ -1093,6 +1098,7 @@ function HarnessSetupNotice({
   onSetup: () => void;
 }) {
   const { trackClick } = useOmnigentAnalytics();
+  const harnessWarningMessage = withHarnessSentence(usualHarnessWarning, host);
   return (
     <p
       // pl-2 lines the icon up with the chips tray directly above (which has
@@ -1123,7 +1129,7 @@ function HarnessSetupNotice({
           </button>
         </>
       ) : (
-        <span>{harnessWarningMessage(agentName, host, reason, harness)}</span>
+        <span>{harnessWarningMessage(agentName, host?.name, reason, harness)}</span>
       )}
     </p>
   );
@@ -1484,6 +1490,7 @@ export function AgentHarnessPicker({
    *  failed fetch rather than the deployment's doing. */
   entriesFailed?: boolean;
 }) {
+  const harnessWarningMessage = withHarnessSentence(usualHarnessWarning, host);
   // Controlled so picking a row can close the menu.
   const [internalOpen, setInternalOpen] = useState(false);
   const open = controlledOpen ?? internalOpen;
@@ -1516,7 +1523,7 @@ export function AgentHarnessPicker({
   const selectedWarningMessage = selectedUnavailable
     ? harnessWarningMessage(
         selectedEntry.display_name,
-        host,
+        host?.name,
         selectedReadiness.reason,
         selectedEntry.harness,
       )
@@ -1658,7 +1665,7 @@ export function AgentHarnessPicker({
         : harnessWarningBadgeText(readiness.reason, collapsedBadge);
     const warningMessage =
       blockedReason ??
-      harnessWarningMessage(agent.display_name, host, readiness.reason, agent.harness);
+      harnessWarningMessage(agent.display_name, host?.name, readiness.reason, agent.harness);
     return (
       <HarnessPickerEntry
         key={agent.id}
@@ -4024,6 +4031,7 @@ function NewChatLandingContent({
     !sandboxSelected ? selectedHost : undefined,
     storedProjectConfig,
   );
+  const harnessWarningMessage = withHarnessSentence(usualHarnessWarning, harnessWarningHost);
   const rememberedNativeAgent = harnessEntries.find((agent) => agent.id === pickedAgentId);
   const preferred = rememberedNativeAgent?.harness;
   const replacements = useReplacements(harnessEntries, preferred, harnessWarningHost);
@@ -4194,13 +4202,6 @@ function NewChatLandingContent({
   } = useHostModelOptions(selectedHostId, "devin-native", canLoadHostModels("devin-native"), {
     poll: selectedNativeHarness === "devin-native",
   });
-  const {
-    data: hostCopilotModelOptions,
-    isLoading: hostCopilotModelsLoading,
-    error: hostCopilotModelsError,
-  } = useHostModelOptions(selectedHostId, "copilot-native", canLoadHostModels("copilot-native"), {
-    poll: selectedNativeHarness === "copilot-native",
-  });
   const sdkPicker = usePickerHarnessModels(selectedAgent, harnessWarningHost, {
     hostId: selectedHostId,
     config: storedProjectConfig,
@@ -4323,11 +4324,13 @@ function NewChatLandingContent({
     () => (sandboxSelected ? (sandboxCatalog ?? []) : (hostDevinModelOptions ?? [])),
     [hostDevinModelOptions, sandboxSelected, sandboxCatalog],
   );
-  // The project connection's models, else the account's, each with its own effort ladder.
-  const copilotModelOptions = useMemo(
-    () => sdkPicker.copilot ?? (sandboxSelected ? sandboxCatalog : hostCopilotModelOptions) ?? [],
-    [sdkPicker.copilot, hostCopilotModelOptions, sandboxSelected, sandboxCatalog],
-  );
+  const copilotModels = useNewChatCopilotModels(selectedNativeHarness, sdkPicker, {
+    hostId: selectedHostId,
+    enabled: canLoadHostModels("copilot-native"),
+    sandboxSelected,
+    sandboxCatalog,
+  });
+  const copilotModelOptions = copilotModels.options;
   const piModelOptions = useMemo(
     () =>
       sandboxSelected
@@ -4453,19 +4456,22 @@ function NewChatLandingContent({
         },
       ];
     }
+    if (selectedNativeHarness === "copilot-native")
+      return [
+        ...copilotSummaryRows(copilotModelOptions, pickedModel, pickedEffort),
+        ...sourceRows(copilotModelOptions),
+      ];
     if (supportsModelPicker && !supportsPermissionMode && !supportsCursorMode) {
-      const isCopilot = selectedNativeHarness === "copilot-native";
-      const modelOptions = isCopilot ? copilotModelOptions : piModelOptions;
       const modelValue =
-        modelOptions.find((model) => model.id === pickedModel)?.displayName ??
-        defaultModelLabel(modelOptions);
-      const effortValue = normalizeEffortLabel(pickedEffort);
+        piModelOptions.find((model) => model.id === pickedModel)?.displayName ??
+        defaultModelLabel(piModelOptions);
+      const thinkingLevelValue = normalizeEffortLabel(pickedEffort);
       return [
         { label: "Model", value: modelValue },
-        ...((selectedNativeHarness === "pi-native" || isCopilot) && effortValue
-          ? [{ label: isCopilot ? "Effort" : "Thinking level", value: effortValue }]
+        ...(selectedNativeHarness === "pi-native" && thinkingLevelValue
+          ? [{ label: "Thinking level", value: thinkingLevelValue }]
           : []),
-        ...sourceRows(modelOptions),
+        ...sourceRows(piModelOptions),
       ];
     }
     if (supportsPermissionMode) {
@@ -4624,9 +4630,7 @@ function NewChatLandingContent({
             ? cursorModelOptions
             : selectedNativeHarness === "codex-native"
               ? codexModelOptions
-              : selectedNativeHarness === "copilot-native"
-                ? copilotModelOptions
-                : sdkPicker.models;
+              : copilotModels.models;
   const pickerModelsLoading =
     sandboxCatalogPending ||
     (!sandboxSelected &&
@@ -4641,9 +4645,7 @@ function NewChatLandingContent({
               ? hostDevinModelsLoading
               : selectedNativeHarness === "cursor-native"
                 ? hostCursorModelsLoading
-                : selectedNativeHarness === "copilot-native"
-                  ? hostCopilotModelsLoading
-                  : sdkPicker.loading));
+                : copilotModels.loading));
   const pickerModelsError = sandboxSelected
     ? sandboxCatalogError || sandboxDefaultCatalogError
       ? new Error((sandboxCatalogError ?? sandboxDefaultCatalogError)!)
@@ -4656,9 +4658,7 @@ function NewChatLandingContent({
           ? hostDevinModelsError
           : selectedNativeHarness === "cursor-native"
             ? hostCursorModelsError
-            : selectedNativeHarness === "copilot-native"
-              ? hostCopilotModelsError
-              : null;
+            : copilotModels.error;
   const modelCatalogLookupEnabled = sandboxSelected
     ? sandboxPreviewEnabled && sandboxInferenceConfigured
     : selectedNativeHarness !== null && canLoadHostModels(selectedNativeHarness);
@@ -4838,21 +4838,19 @@ function NewChatLandingContent({
     const effortModel = sandboxDefaultModelsEnabled
       ? picked
       : picked || codexModelOptions.find((option) => option.isDefault)?.id;
-    // A picked effort survives a model change only while the new model offers it.
-    const copilotEffortModel = picked || copilotModelOptions.find((option) => option.isDefault)?.id;
-    const effort =
-      (sandboxDefaultModelsEnabled ||
-        selectedNativeHarness === "codex-native" ||
-        selectedNativeHarness === "copilot-native") &&
+    const usualEffort =
+      (sandboxDefaultModelsEnabled || selectedNativeHarness === "codex-native") &&
       !(
         sandboxDefaultModelsEnabled
           ? sandboxEffortLevels(pickerModelOptions, effortModel)
-          : selectedNativeHarness === "copilot-native"
-            ? codexEffortLevelsForModel(copilotModelOptions, copilotEffortModel)
-            : codexEffortLevelsForModel(codexModelOptions, effortModel)
+          : codexEffortLevelsForModel(codexModelOptions, effortModel)
       ).includes(pickedEffort)
         ? ""
         : pickedEffort;
+    const effort =
+      selectedNativeHarness === "copilot-native" && !sandboxDefaultModelsEnabled
+        ? offeredCopilotEffort(copilotModelOptions, picked, pickedEffort)
+        : usualEffort;
     setPickedModel(picked);
     setPickedEffort(effort);
     setCostControlMode(null);
@@ -5111,7 +5109,7 @@ function NewChatLandingContent({
     "pi-native": availablePiModels,
     "devin-native": hostDevinModelOptions,
     "cursor-native": availableCursorModels,
-    "copilot-native": hostCopilotModelOptions,
+    "copilot-native": copilotModels.hostOptions,
   };
   const pickerEntrySummaries = Object.fromEntries(
     [...harnessEntries, ...agentEntries].map((agent) => {
@@ -5184,6 +5182,11 @@ function NewChatLandingContent({
   const codexPlanToggleLabel = codexPlanMode ? "Exit Plan mode" : "Enter Plan mode";
   // `remember: false` changes only this composer, leaving the saved pick for later sessions.
   const selectDirectMode = (mode: string, remember = true) => {
+    if (projectLeadHarness === "copilot-native") {
+      copilotPermission?.selectMode(mode, remember);
+      return;
+    }
+    if (remember && projectLeadHarness) markModePick(effectiveAgentId);
     if (smartRoutingHarnessSelected) {
       const approval = SMART_ROUTING_APPROVAL_OPTIONS.find((option) => option.value === mode);
       if (approval) {
@@ -5193,11 +5196,6 @@ function NewChatLandingContent({
       return;
     }
     if (!selectedNativeHarness) return;
-    if (selectedNativeHarness === "copilot-native") {
-      copilotPermission?.selectMode(mode, remember);
-      return;
-    }
-    if (remember) markModePick(effectiveAgentId);
     if (supportsPermissionMode) setPermissionMode(mode);
     else if (supportsApprovalMode) {
       if (selectedNativeHarness === "codex-native") {
@@ -5361,9 +5359,7 @@ function NewChatLandingContent({
             ? cursorModelOptions
             : selectedNativeHarness === "codex-native"
               ? codexModelOptions
-              : selectedNativeHarness === "copilot-native"
-                ? copilotModelOptions
-                : [];
+              : copilotModels.selectedOptions;
   const projectDefaultModelValid =
     projectDefaultModel != null && projectModelVocab.some((m) => m.id === projectDefaultModel)
       ? projectDefaultModel
@@ -5457,22 +5453,12 @@ function NewChatLandingContent({
       );
     }
     if (selectedNativeHarness === "copilot-native") {
-      const seededCopilotModel =
-        projectSeed(copilotModelOptions) ??
-        (stored.model != null && copilotModelOptions.some((model) => model.id === stored.model)
-          ? stored.model
-          : "");
-      setPickedModel(seededCopilotModel);
-      // Keep a remembered effort only while the seeded model still offers it.
+      const seeded =
+        projectSeed(copilotModelOptions) ?? listedCopilotModel(copilotModelOptions, stored.model);
+      setPickedModel(seeded);
       seedEffort(
-        projectEffortSeed(copilotModelOptions, seededCopilotModel),
-        stored.effort != null &&
-          codexEffortLevelsForModel(
-            copilotModelOptions,
-            seededCopilotModel || (copilotModelOptions.find((m) => m.isDefault)?.id ?? null),
-          ).includes(stored.effort)
-          ? stored.effort
-          : "",
+        projectEffortSeed(copilotModelOptions, seeded),
+        offeredCopilotEffort(copilotModelOptions, seeded, stored.effort),
       );
     }
     if (supportsPermissionMode) {
@@ -5686,7 +5672,7 @@ function NewChatLandingContent({
     !harnessReadinessOnHost(selectedAgent?.harness, harnessWarningHost).selectable
       ? harnessWarningMessage(
           selectedAgent?.display_name,
-          harnessWarningHost,
+          harnessWarningHost.name,
           harnessUnavailableReasonOnHost(selectedAgent?.harness, harnessWarningHost),
           selectedAgent?.harness,
         )
@@ -8747,25 +8733,16 @@ function NewChatLandingContent({
                             fileInputRef.current?.click();
                           }}
                           onPlan={
-                            copilotPermission
-                              ? copilotPermission.togglePlan
-                              : directModeOptions.some((mode) => mode.value === "plan")
-                                ? () => selectDirectMode("plan")
-                                : toggleCodexPlanMode
+                            directModeOptions.some((mode) => mode.value === "plan")
+                              ? () => selectDirectMode("plan")
+                              : toggleCodexPlanMode
                           }
                           planActive={
                             (supportsPermissionMode && permissionMode === "plan") ||
                             (supportsCursorMode && cursorExecMode === "plan") ||
-                            (codexPlanModeSelectable && codexPlanMode) ||
-                            copilotPermission?.planned === true
+                            (codexPlanModeSelectable && codexPlanMode)
                           }
-                          planLabel={
-                            codexPlanModeSelectable
-                              ? codexPlanToggleLabel
-                              : copilotPermission?.planned
-                                ? "Exit Plan mode"
-                                : undefined
-                          }
+                          planLabel={codexPlanModeSelectable ? codexPlanToggleLabel : undefined}
                           planUnavailableReason={
                             selectedNativeHarness === "codex-native"
                               ? !codexPlanLaunchEnabled
@@ -8775,6 +8752,7 @@ function NewChatLandingContent({
                                   : undefined
                               : undefined
                           }
+                          {...copilotPermission?.addMenu}
                           projects={projectList ?? []}
                           onProjectSelect={(name) => {
                             if (projectHomeName !== undefined) {
@@ -9110,12 +9088,13 @@ function NewChatLandingContent({
                           label={visiblePermissionRow.label}
                           value={visiblePermissionRow.value}
                           harness={smartRoutingHarnessSelected ? null : selectedNativeHarness}
-                          selectedValue={unknownMode ?? selectedDirectMode}
+                          selectedValue={selectedDirectMode}
                           loading={pickerLoading}
                           interactiveWhileLoading={interactiveWhileLoading}
                           disabled={homeProjectSaved}
                           options={permissionOptions}
                           onSelect={selectPermissionOption}
+                          {...(unknownMode !== null && { selectedValue: unknownMode })}
                           testIdPrefix="new-chat-landing"
                         />
                       ) : null}

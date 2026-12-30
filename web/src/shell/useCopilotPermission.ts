@@ -131,11 +131,15 @@ export function useCopilotPermission(
           : { permission: mode, execution: "agent" },
         keep,
       ),
-    planned,
-    togglePlan:
-      copilot && executions.some((choice) => choice.value === "plan")
-        ? () => select({ execution: planned ? "agent" : "plan" })
-        : undefined,
+    /** Plan mode in the composer's add menu, in place of the page's own. */
+    addMenu: {
+      onPlan:
+        copilot && executions.some((choice) => choice.value === "plan")
+          ? () => select({ execution: planned ? "agent" : "plan" })
+          : undefined,
+      planActive: planned,
+      planLabel: planned ? "Exit Plan mode" : undefined,
+    },
     createFields: {
       ...(permission.value === "manual" && !copilot ? {} : { permission_mode: permission.value }),
       ...(copilot && execution.value !== "agent" ? { execution_mode: execution.value } : {}),

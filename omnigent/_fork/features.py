@@ -244,6 +244,7 @@ FEATURES: tuple[ForkFeature, ...] = (
             "web/src/lib/forkCopilotCommands*",
             "web/src/lib/forkCopilotModes*",
             "web/src/lib/forkCopilotNativeModel.ts",
+            "web/src/lib/forkCopilotNewChat*",
             "web/src/lib/forkCopilotParity.test.ts",
             "web/src/lib/harnessStartupSource*",
             "web/src/lib/nativeCodingAgents.fork.test.ts",

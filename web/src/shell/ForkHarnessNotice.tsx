@@ -59,26 +59,24 @@ type UsualMessage = (
 ) => ReactNode;
 
 /**
- * Upstream's *usual* message of New Chat, with the host's own sentence in its place. A missing
+ * Upstream's *usual* message of New Chat, with the own sentence of *host* in its place. A missing
  * sign-in of Claude Code and GitHub Copilot reads as that of Codex.
  */
-export function withHarnessSentence(usual: UsualMessage) {
-  return (
-    agentName: string | undefined,
-    host: Host | null | undefined,
-    reason: string | null,
-    harness: string | null | undefined,
-  ): ReactNode => {
+export function withHarnessSentence(
+  usual: UsualMessage,
+  host: Host | null | undefined,
+): UsualMessage {
+  return (agentName, hostName, reason, harness) => {
     const login = reason === "needs-auth" && harness ? signInOf(harness) : null;
     return (
       <HarnessSentence harness={harness} host={host}>
         {login ? (
           <>
-            {agentName} needs {login.name} authentication on {host?.name} — run{" "}
+            {agentName} needs {login.name} authentication on {hostName} — run{" "}
             <code>{login.command}</code> on that machine.
           </>
         ) : (
-          usual(agentName, host?.name, reason, harness)
+          usual(agentName, hostName, reason, harness)
         )}
       </HarnessSentence>
     );
