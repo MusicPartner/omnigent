@@ -8629,6 +8629,10 @@ _TOLD_ABOUT_THE_FORK: dict[
         _accept_the_claude_code_of_upstream,
         'print("2.1.268 (Claude Code)")',
     ),
+    "tests/runner/test_subagent_model_inheritance.py": (
+        _have_no_claude_code_on_the_host,
+        "CLI-less test env",
+    ),
     "tests/test_harness_readiness.py::test_sdk_and_unknown_harnesses_still_fail_open": (
         _have_no_claude_code_on_the_host,
         "even with no CLI installed",
@@ -8728,5 +8732,17 @@ MARKER_ENTRIES = (
             "test_versioned_specs_declare_bounds[openai-0.137.0-None]",
             "test_the_codex_launch_floor_accepts_the_ci_pinned_cli",
         )
+    ),
+)
+
+MARKER_ENTRIES = (
+    *MARKER_ENTRIES,
+    MarkerEntry(
+        "tests/host/test_connect.py::"
+        "test_handle_launch_bound_preflight_waits_only_the_readiness_probe_budget",
+        "skip",
+        "deliberate on every OS: the fork refuses a program that does not report its version "
+        "(covered by test_a_launch_asks_a_program_for_its_version_once in "
+        "tests/onboarding/test_fork_harness_state.py)",
     ),
 )

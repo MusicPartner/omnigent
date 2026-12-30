@@ -192,7 +192,7 @@ register(
         "f65ba8eda3db5e8b",
         "mark the harnesses that Windows cannot run, so every screen says why",
         # Above acp_readiness (0) and copilot_harness_install (1).
-        layer=2,
+        layer=3,
     )
 )
 

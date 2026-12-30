@@ -314,7 +314,7 @@ register(
         "f65ba8eda3db5e8b",
         "list the state of the Claude Code or Codex that the config names",
         # Above the entries that copilot_harness_install adds.
-        layer=3,
+        layer=2,
     )
 )
 register(
