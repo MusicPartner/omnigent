@@ -7,7 +7,8 @@ everyone who may edit the session can write, do not.
 
 A chat that a terminal went on to, as with ``/new``, has a session id of its own. There the
 runner that ran the terminal notes the recording on this computer, and only the first session
-that starts on it, as the one that continues the terminal's session, may ever open it.
+that starts on it, as the one that continues the terminal's session, may ever open it. On another
+computer there is no recording to take: Copilot begins one there, and is told the chat as text.
 """
 
 from __future__ import annotations
@@ -32,6 +33,8 @@ if TYPE_CHECKING:
 SOURCE = "copilot"
 _LABEL = "GitHub Copilot"
 _AGENT = "copilot-native-ui"
+# What ``AcpExecutor`` calls itself, and the SDK session its provider.
+_OUR_NAME = "omnigent"
 _MODELS = "omnigent.session_import.models"
 _LOCAL = "omnigent.session_import.local"
 # A recording starts with one record about the chat; a longer first line is no such record.
@@ -92,9 +95,13 @@ def _released_folder() -> Path:
 
 
 def claimed_by(copilot_id: str) -> str | None:
-    """The session that a released recording belongs to; ``None`` while it is free."""
+    """The session that a recording belongs to; ``None`` while it is free."""
+    return _noted(f"{copilot_id}.claim")
+
+
+def _noted(name: str) -> str | None:
     try:
-        return (_released_folder() / f"{copilot_id}.claim").read_text(encoding="utf-8")
+        return (_released_folder() / name).read_text(encoding="utf-8")
     except FileNotFoundError:
         return None
 
@@ -119,31 +126,42 @@ def release_recording(copilot_id: str, session_id: str) -> bool:
 
 
 def claim_recording(session_id: str, copilot_id: str | None, continues: str | None) -> bool:
-    """Whether *session_id* may open the released recording; the first one keeps it.
+    """Whether *session_id* may open an imported or released recording; the first one keeps it.
 
     :param continues: The session that *session_id* was made from.
     """
-    if copilot_id is None or _uuid(copilot_id) is None:
+    parsed = _uuid(copilot_id) if copilot_id is not None else None
+    if copilot_id is None or parsed is None:
         return False
     if (owner := claimed_by(copilot_id)) is not None:
         return owner == session_id
     from omnigent.harnesses.copilot_native import bridge, forwarder
 
     folder = _released_folder()
-    try:
-        if not continues or (folder / copilot_id).read_text(encoding="utf-8") != continues:
+    imported = is_import_of(session_id, copilot_id)
+    if not imported:
+        # The id of a chat's own terminal stays free for that chat, which may not have run here.
+        if not continues or parsed.version == 5:
             return False
-        # The chat has nothing of the recording yet. A position behind a record that it does not
-        # hold makes the mirror post all of it, also when the runner restarts before that.
-        forwarder._write_state(
-            bridge.bridge_dir_for_session_id(session_id),
-            forwarder._ForwardState(seen_uuids=[copilot_id]),
-        )
+        left_by = _noted(copilot_id)
+        if left_by == continues:
+            # The chat has nothing of the recording yet. A position behind a record that it does
+            # not hold makes the mirror post all of it, also when the runner restarts before that.
+            forwarder._write_state(
+                bridge.bridge_dir_for_session_id(session_id),
+                forwarder._ForwardState(seen_uuids=[copilot_id]),
+            )
+        # Without a note or a recording the chat went on on another computer.
+        elif left_by is not None or bridge.copilot_session_recording_exists(copilot_id):
+            return False
+    folder.mkdir(parents=True, exist_ok=True)
+    try:
         with (folder / f"{copilot_id}.claim").open("x", encoding="utf-8") as claim:
             claim.write(session_id)
-    except (FileNotFoundError, FileExistsError):
+    except FileExistsError:
         return False
-    note_opened(copilot_id)
+    if not imported:  # an imported chat that was deleted can be imported again
+        note_opened(copilot_id)
     return True
 
 
@@ -191,15 +209,24 @@ def _person_started(name: str) -> bool:
     return parsed is not None and parsed.version != 5 and not (_opened_folder() / name).exists()
 
 
-def _in_background(recording: Path) -> bool:
-    """Whether Copilot itself started this chat, out of another one."""
+def _started_by_a_program(recording: Path) -> bool:
+    """Whether Copilot itself started this chat, out of another one, or Omnigent did.
+
+    Omnigent gives Copilot its name over ACP, and names the provider of a connection in the SDK.
+    An SDK chat on the person's own sign-in shows nothing of the kind.
+    """
+    if _about(recording).get("client_name") == _OUR_NAME:
+        return True
     try:
         with recording.open("rb") as records:
             start = json.loads(records.readline(_START_BYTES))
     except (OSError, ValueError):
         return False
     data = start.get("data") if isinstance(start, dict) else None
-    return isinstance(data, dict) and bool(data.get("detachedFromSpawningParentSessionId"))
+    return isinstance(data, dict) and (
+        bool(data.get("detachedFromSpawningParentSessionId"))
+        or str(data.get("selectedModel")).startswith(f"{_OUR_NAME}/")
+    )
 
 
 def _hidden(record: dict[str, Any]) -> bool:
@@ -212,19 +239,15 @@ def _hidden(record: dict[str, Any]) -> bool:
     )
 
 
+def _about(recording: Path) -> dict[str, Any]:
+    from omnigent._fork.copilot_native_hook_watch import read_workspace
+
+    return read_workspace(recording.parent / "workspace.yaml")
+
+
 def _details(recording: Path) -> tuple[str | None, str | None]:
     """The folder and the title that Copilot keeps beside *recording*."""
-    import yaml
-
-    from omnigent.util import yaml_load
-
-    try:
-        text = (recording.parent / "workspace.yaml").read_text(encoding="utf-8")
-        stored = yaml_load.load(text)
-    except (OSError, ValueError, yaml.YAMLError):
-        return None, None
-    if not isinstance(stored, dict):
-        return None, None
+    stored = _about(recording)
     folder, title = (
         value.strip() or None if isinstance(value, str) else None
         for value in (stored.get("cwd"), stored.get("name"))
@@ -292,7 +315,11 @@ def _list(original: Callable[..., Any], module: Any) -> Callable[..., Any]:
         ]
         newest = module._recent_unique_sessions_with_recency(chats, limit=len(chats))
         # Only as many recordings are opened as the list needs.
-        own = (chat for chat in newest if not _in_background(bridge.copilot_events_file(chat[0])))
+        own = (
+            chat
+            for chat in newest
+            if not _started_by_a_program(bridge.copilot_events_file(chat[0]))
+        )
         return list(itertools.islice(own, limit))
 
     return recent
