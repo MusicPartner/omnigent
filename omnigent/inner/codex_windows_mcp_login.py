@@ -23,6 +23,7 @@ from typing import Any, Protocol
 from filelock import FileLock
 
 from omnigent.inner import windows_links
+from omnigent.windows_file_locks import write_text_atomically
 
 _logger = logging.getLogger(__name__)
 
@@ -83,14 +84,7 @@ def _read_record(path: Path) -> dict[str, str]:
 
 def _write_record(path: Path, shares: dict[str, str]) -> None:
     """Replace the record atomically so a crash never leaves a truncated file."""
-    temp = path.with_name(path.name + ".tmp")
-    try:
-        temp.write_text(json.dumps(shares, indent=2, sort_keys=True), encoding="utf-8")
-        os.replace(temp, path)
-    except BaseException:
-        with contextlib.suppress(OSError):
-            temp.unlink()
-        raise
+    write_text_atomically(path, json.dumps(shares, indent=2, sort_keys=True))
 
 
 def _not_found(exc: Exception) -> bool:

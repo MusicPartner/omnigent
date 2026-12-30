@@ -30,6 +30,10 @@ DELETE = 0x00010000
 SHARE_READ_WRITE = 0x3
 SHARE_ALL = 0x7  # read | write | delete
 OPEN_EXISTING = 3
+# NtCreateFile dispositions of :func:`open_handle_beneath`.
+FILE_OPEN = 1
+FILE_CREATE = 2
+FILE_OPEN_IF = 3
 FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000
 FILE_FLAG_BACKUP_SEMANTICS = 0x02000000
 _INVALID_HANDLE = ctypes.c_void_p(-1).value
@@ -165,8 +169,6 @@ class _IoStatusBlock(ctypes.Structure):
 _SYNCHRONIZE = 0x00100000
 _OBJ_CASE_INSENSITIVE = 0x40
 _OBJ_DONT_REPARSE = 0x1000
-_FILE_OPEN = 1
-_FILE_OPEN_IF = 3
 _FILE_DIRECTORY_FILE = 1
 _FILE_NON_DIRECTORY_FILE = 0x40
 _FILE_SYNCHRONOUS_IO_NONALERT = 0x20
@@ -278,6 +280,43 @@ def open_beneath(
     """
     import msvcrt
 
+    handle = open_handle_beneath(
+        _os_handle(directory),
+        name,
+        access,
+        share=share,
+        disposition=FILE_OPEN_IF if create_directory or create_file else FILE_OPEN,
+        directory_only=True if create_directory else False if create_file else None,
+    )
+    try:
+        return msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY)  # type: ignore[attr-defined]
+    except BaseException:
+        _close_handle(handle)
+        raise
+
+
+def open_handle_beneath(
+    directory: int,
+    name: str,
+    access: int,
+    *,
+    share: int,
+    disposition: int = FILE_OPEN,
+    directory_only: bool | None = None,
+    descriptor: ctypes.c_void_p | None = None,
+) -> int:
+    """Do the work of :func:`open_beneath` with Windows handles; every such open goes here.
+
+    :param directory: Handle of an open directory.
+    :param disposition: ``FILE_OPEN``, ``FILE_CREATE`` (fails when the name is taken) or
+        ``FILE_OPEN_IF``.
+    :param directory_only: ``True`` for a directory, ``False`` for anything else; the other
+        kind is refused. ``None`` opens both.
+    :param descriptor: Security descriptor a created entry gets at once; ``None`` inherits.
+    :returns: A Windows handle, closed by ``CloseHandle``.
+    :raises AliasedNameError: When the entry is stored under another name, e.g. its 8.3 name.
+    :raises OSError: With the Windows error in ``winerror``, mapped to ``errno``.
+    """
     if name and not is_plain_name(name):
         raise OSError(errno.EINVAL, os.strerror(errno.EINVAL), name)
     encoded = _utf16(name)
@@ -287,36 +326,30 @@ def open_beneath(
     name_buffer, object_name = _unicode_string(encoded)
     attributes = _ObjectAttributes(
         ctypes.sizeof(_ObjectAttributes),
-        _os_handle(directory),
+        directory,
         ctypes.pointer(object_name),
         _OBJ_CASE_INSENSITIVE | _OBJ_DONT_REPARSE,
-        None,
+        descriptor,
         None,
     )
-    handle = ctypes.c_void_p()
+    opened = ctypes.c_void_p()
+    kind = {True: _FILE_DIRECTORY_FILE, False: _FILE_NON_DIRECTORY_FILE, None: 0}[directory_only]
     status = ntdll.NtCreateFile(
-        ctypes.byref(handle),
+        ctypes.byref(opened),
         access | _SYNCHRONIZE,
         ctypes.byref(attributes),
         ctypes.byref(_IoStatusBlock()),
         None,
         0,
         share,
-        _FILE_OPEN_IF if create_directory or create_file else _FILE_OPEN,
-        _FILE_OPEN_REPARSE_POINT
-        | _FILE_SYNCHRONOUS_IO_NONALERT
-        | (
-            _FILE_DIRECTORY_FILE
-            if create_directory
-            else _FILE_NON_DIRECTORY_FILE
-            if create_file
-            else 0
-        ),
+        disposition,
+        _FILE_OPEN_REPARSE_POINT | _FILE_SYNCHRONOUS_IO_NONALERT | kind,
         None,
         0,
     )
     del name_buffer  # kept alive until the call returns
-    if status < 0:
+    handle = opened.value
+    if status < 0 or handle is None:
         code = ntdll.RtlNtStatusToDosError(status)
         if code == _ERROR_INVALID_NAME:
             # A name with characters Windows cannot store (* ? < > | ") names no entry.
@@ -329,18 +362,13 @@ def open_beneath(
         error = ctypes.WinError(code)  # type: ignore[attr-defined]
         error.filename = name
         raise error
-    try:
-        fd = msvcrt.open_osfhandle(handle.value, os.O_RDONLY | os.O_BINARY)  # type: ignore[attr-defined]
-    except BaseException:
-        _close_handle(handle)
-        raise
     if name:
         try:
-            _check_stored_name(directory, fd, name)
+            _check_stored_name(directory, handle, name)
         except BaseException:
-            os.close(fd)
+            _close_handle(handle)
             raise
-    return fd
+    return handle
 
 
 def _unicode_string(encoded: bytes) -> tuple[ctypes.Array[ctypes.c_char], _UnicodeString]:
@@ -349,30 +377,30 @@ def _unicode_string(encoded: bytes) -> tuple[ctypes.Array[ctypes.c_char], _Unico
     return buffer, _UnicodeString(len(encoded), len(encoded) + 2, ctypes.addressof(buffer))
 
 
-def _check_stored_name(directory: int, fd: int, name: str) -> None:
-    """Refuse the entry *fd* holds unless it is stored as *name*, ignoring case.
+def _check_stored_name(directory: int, handle: int, name: str) -> None:
+    """Refuse the entry *handle* holds unless it is stored as *name*, ignoring case.
 
     Where the file system does not report normalized names, e.g. older SMB
     servers, the parent directory's listing for *name* is checked instead.
 
-    :param directory: fd of the directory *name* was opened in.
-    :param fd: fd of the opened entry.
+    :param directory: Handle of the directory *name* was opened in.
+    :param handle: Handle of the opened entry.
     :param name: The requested entry name.
     :raises AliasedNameError: When the entry is stored under another name.
     :raises OSError: When neither the name nor the listing can be checked.
     """
     try:
-        stored = _stored_name(fd)
+        stored = _stored_name(handle)
     except OSError as exc:
         if getattr(exc, "winerror", None) not in _NAME_QUERY_UNSUPPORTED:
             raise
-        stored = _listed_name(directory, fd, name)
+        stored = _listed_name(directory, handle, name)
     if not _same_name(stored, name):
         raise AliasedNameError(name, stored)
 
 
-def _listed_name(directory: int, fd: int, name: str) -> str:
-    """Return the long name the directory lists for *name*, if it is the entry *fd* holds.
+def _listed_name(directory: int, handle: int, name: str) -> str:
+    """Return the long name the directory lists for *name*, if it is the entry *handle* holds.
 
     A directory query for an 8.3 short name matches its entry but returns the
     long name. The file ids must match, so an entry renamed onto *name* after
@@ -381,14 +409,14 @@ def _listed_name(directory: int, fd: int, name: str) -> str:
     :raises AliasedNameError: When *name* now lists another entry or none.
     :raises OSError: When the listing or a file id is unavailable.
     """
-    listing = open_beneath(directory, "", FILE_LIST_DIRECTORY, share=SHARE_ALL)
+    listing = open_handle_beneath(directory, "", FILE_LIST_DIRECTORY, share=SHARE_ALL)
     try:
         listed_id, listed = _list_one(listing, name)
     except FileNotFoundError:
         raise AliasedNameError(name, None) from None
     finally:
-        os.close(listing)
-    opened_id = _file_id(fd)
+        _close_handle(listing)
+    opened_id = _file_id(handle)
     # 0 and all-ones are the documented "no id" values; neither can prove the entry.
     if {listed_id, opened_id} & {0, 0xFFFFFFFFFFFFFFFF}:
         raise OSError(errno.EOPNOTSUPP, "file ids are not available to check the name", name)
@@ -400,14 +428,14 @@ def _listed_name(directory: int, fd: int, name: str) -> str:
 def _list_one(listing: int, name: str) -> tuple[int, str]:
     """Return the file id and long name of the one entry *name* matches in *listing*.
 
-    :param listing: fd of a directory opened with ``FILE_LIST_DIRECTORY``.
+    :param listing: Handle of a directory opened with ``FILE_LIST_DIRECTORY``.
     :raises OSError: When nothing matches or the directory cannot be queried.
     """
     ntdll = _ntdll()
     pattern_buffer, pattern = _unicode_string(_utf16(name))
     buffer = ctypes.create_string_buffer(_ID_BOTH_DIR_NAME + _MAX_NAME_UNITS * 2 + 8)
     status = ntdll.NtQueryDirectoryFile(
-        _os_handle(listing),
+        listing,
         None,
         None,
         None,
@@ -428,15 +456,15 @@ def _list_one(listing: int, name: str) -> tuple[int, str]:
     return int(file_id), raw.decode("utf-16-le", "surrogatepass")
 
 
-def _file_id(fd: int) -> int:
-    """Return the file id (``FileInternalInformation``) of the entry *fd* holds.
+def _file_id(handle: int) -> int:
+    """Return the file id (``FileInternalInformation``) of the entry *handle* holds.
 
     :raises OSError: When the handle cannot be queried.
     """
     ntdll = _ntdll()
     buffer = ctypes.create_string_buffer(8)
     status = ntdll.NtQueryInformationFile(
-        _os_handle(fd),
+        handle,
         ctypes.byref(_IoStatusBlock()),
         buffer,
         len(buffer),
@@ -453,14 +481,14 @@ def _utf16(name: str) -> bytes:
     return name.encode("utf-16-le", "surrogatepass")
 
 
-def _close_handle(handle: ctypes.c_void_p) -> None:
+def _close_handle(handle: int) -> None:
     close = kernel32().CloseHandle
     close.argtypes = [ctypes.c_void_p]
     close(handle)
 
 
-def _stored_name(fd: int) -> str:
-    """Return the stored last component of the entry *fd* holds, e.g. its long name.
+def _stored_name(handle: int) -> str:
+    """Return the stored last component of the entry *handle* holds, e.g. its long name.
 
     ``FileNormalizedNameInfo`` reports the long name even when the handle was
     opened through an 8.3 short name, and a hard link's own name.
@@ -470,7 +498,7 @@ def _stored_name(fd: int) -> str:
     size = 1024
     while True:
         buffer = ctypes.create_string_buffer(size)
-        if _get_info(fd, _FILE_NORMALIZED_NAME_INFO, buffer):
+        if _get_info(handle, _FILE_NORMALIZED_NAME_INFO, buffer):
             break
         error = ctypes.get_last_error()  # type: ignore[attr-defined]
         if error != _ERROR_MORE_DATA or size > _MAX_PATH_BYTES:
@@ -498,13 +526,13 @@ def _same_name(stored: str, requested: str) -> bool:
     return compare(stored, units[0], requested, units[1], True) == _CSTR_EQUAL
 
 
-def _get_info(fd: int, info_class: int, buffer: ctypes.Array[ctypes.c_char]) -> bool:
+def _get_info(handle: int, info_class: int, buffer: ctypes.Array[ctypes.c_char]) -> bool:
     from ctypes import wintypes
 
     get_info = kernel32().GetFileInformationByHandleEx
     get_info.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
     get_info.restype = wintypes.BOOL
-    return bool(get_info(_os_handle(fd), info_class, buffer, len(buffer)))
+    return bool(get_info(handle, info_class, buffer, len(buffer)))
 
 
 def reparse_tag(fd: int) -> int:
@@ -515,7 +543,7 @@ def reparse_tag(fd: int) -> int:
     :raises OSError: When the handle cannot be queried.
     """
     buffer = ctypes.create_string_buffer(8)  # FILE_ATTRIBUTE_TAG_INFO
-    if not _get_info(fd, _FILE_ATTRIBUTE_TAG_INFO, buffer):
+    if not _get_info(_os_handle(fd), _FILE_ATTRIBUTE_TAG_INFO, buffer):
         raise ctypes.WinError(ctypes.get_last_error())  # type: ignore[attr-defined]
     attributes, tag = struct.unpack("<II", buffer.raw)
     return tag if attributes & _FILE_ATTRIBUTE_REPARSE_POINT else 0
@@ -585,7 +613,7 @@ def list_directory(fd: int) -> list[str]:
     buffer = ctypes.create_string_buffer(64 * 1024)
     names: list[str] = []
     info_class = _FILE_FULL_DIRECTORY_RESTART_INFO
-    while _get_info(fd, info_class, buffer):
+    while _get_info(_os_handle(fd), info_class, buffer):
         info_class = _FILE_FULL_DIRECTORY_INFO
         raw = buffer.raw
         offset = 0
@@ -603,6 +631,19 @@ def list_directory(fd: int) -> list[str]:
     if error != _ERROR_NO_MORE_FILES:
         raise ctypes.WinError(error)  # type: ignore[attr-defined]
     return names
+
+
+def entry_names(directory: int) -> list[str]:
+    """Return the entry names of the directory *directory* holds, also without list access.
+
+    :raises OSError: When the directory cannot be read.
+    """
+    access = FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES
+    listing = open_beneath(directory, "", access, share=SHARE_ALL)
+    try:
+        return list_directory(listing)
+    finally:
+        os.close(listing)
 
 
 def is_plain_name(name: str) -> bool:

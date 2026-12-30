@@ -30,13 +30,15 @@ from omnigent.terminals import file_staging as upstream
 from omnigent.terminals.file_staging import STAGING_DIRNAME, StagingArea, StagingRefused
 from omnigent.windows_reparse import (
     DELETE,
+    FILE_CREATE,
     FILE_LIST_DIRECTORY,
+    FILE_OPEN,
     FILE_READ_ATTRIBUTES,
     FILE_TRAVERSE,
     GENERIC_WRITE,
     SHARE_ALL,
+    entry_names,
     is_reparse_stat,
-    list_directory,
     open_beneath,
     open_handle,
     remove_by_handle,
@@ -45,11 +47,6 @@ from omnigent.windows_reparse import (
 
 _READ_CONTROL = 0x20000
 _LEVEL_ACCESS = FILE_LIST_DIRECTORY | _READ_CONTROL
-# NtCreateFile dispositions: open an existing entry, or create one that must not exist.
-_FILE_OPEN = 1
-_FILE_CREATE = 2
-# ERROR_FILE_EXISTS and ERROR_ALREADY_EXISTS.
-_NAME_TAKEN = (80, 183)
 
 
 def route(original: Callable[..., Any], windows: Callable[..., Any]) -> Callable[..., Any]:
@@ -86,7 +83,7 @@ def _relative_fd(
     :param create: Create the entry, failing when the name is taken; else open it.
     :param directory: Whether the entry is a directory; the other kind is refused.
     :param write: Whether the fd is written to.
-    :raises OSError: With the Windows error code as ``errno``.
+    :raises OSError: With the Windows error code as ``winerror``.
     :raises ValueError: For a name Windows would rewrite, reserve or read as a stream.
     """
     import msvcrt
@@ -103,7 +100,7 @@ def _relative_fd(
             _handle(parent),
             name,
             access,
-            _FILE_CREATE if create else _FILE_OPEN,
+            FILE_CREATE if create else FILE_OPEN,
             directory=directory,
             attributes=attributes,
         )
@@ -150,9 +147,10 @@ def open_level(parent_fd: int, name: str, *, create: bool) -> int:
         if create:
             try:
                 os.close(_relative_fd(parent_fd, name, _LEVEL_ACCESS, create=True, directory=True))
+            except FileExistsError:
+                pass
             except OSError as exc:
-                if exc.errno not in _NAME_TAKEN:
-                    raise StagingRefused("failed") from exc
+                raise StagingRefused("failed") from exc
         try:
             fd = _relative_fd(parent_fd, name, _LEVEL_ACCESS, create=False, directory=True)
         except OSError as exc:
@@ -202,7 +200,9 @@ def write(area: StagingArea, name: str, content: bytes) -> Path:
             _discard(drop_fd)
             if isinstance(exc, ValueError):
                 raise StagingRefused("invalid_name") from exc
-            raise StagingRefused("changed" if exc.errno in _NAME_TAKEN else "failed") from exc
+            raise StagingRefused(
+                "changed" if isinstance(exc, FileExistsError) else "failed"
+            ) from exc
         try:
             view = memoryview(content)
             while view:
@@ -218,20 +218,10 @@ def write(area: StagingArea, name: str, content: bytes) -> Path:
         return area.anchor / STAGING_DIRNAME / area.key / drop_id / name
 
 
-def _entry_names(directory: int) -> list[str]:
-    """The entry names of the directory *directory* holds, read through its handle."""
-    access = FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES
-    listing = open_beneath(directory, "", access, share=SHARE_ALL)
-    try:
-        return list_directory(listing)
-    finally:
-        os.close(listing)
-
-
 def regular_bytes(dir_fd: int, depth: int) -> int:
     """Total size of regular files below *dir_fd*, at most *depth* levels down, never via links."""
     total = 0
-    for entry in _entry_names(dir_fd):
+    for entry in entry_names(dir_fd):
         try:
             fd = open_beneath(dir_fd, entry, FILE_READ_ATTRIBUTES, share=SHARE_ALL)
         except OSError:
@@ -258,7 +248,7 @@ def listed_keys(data_dir: Path) -> list[str]:
             opened.append(open_level(opened[-1], STAGING_DIRNAME, create=False))
         except StagingRefused:
             return []
-        return [key for key in _entry_names(opened[-1]) if upstream._valid_key(key)]
+        return [key for key in entry_names(opened[-1]) if upstream._valid_key(key)]
 
 
 def remove_entry(parent_fd: int, name: str, depth: int) -> int:
@@ -281,7 +271,7 @@ def remove_entry(parent_fd: int, name: str, depth: int) -> int:
                 return 1
             upstream._checkpoint("before-descend")
             try:
-                entries = _entry_names(fd)
+                entries = entry_names(fd)
             except OSError:
                 entries = []
                 left += 1

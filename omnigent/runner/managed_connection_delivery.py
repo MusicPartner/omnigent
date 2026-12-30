@@ -72,6 +72,7 @@ from omnigent.runner.identity import (
     RUNNER_TUNNEL_BINDING_TOKEN_ENV_VAR,
     RUNNER_TUNNEL_TOKEN_HEADER,
 )
+from omnigent.windows_file_locks import write_text_atomically
 
 BROKER_PROVIDER = "managed_connections"
 #: Env var Codex's generated provider block reads the key from.
@@ -515,8 +516,7 @@ def pin_claude_settings_env(
     remove_env_names(given, ambient_credentials_to_strip("claude"))
     settings["env"] = {**given, **env}
     settings["apiKeyHelper"] = claude_key_helper(key_env) if key_env else ""
-    # Rewrite in place so the file keeps its owner-only permissions.
-    path.write_text(json.dumps(settings, separators=(",", ":")), encoding="utf-8")
+    write_text_atomically(path, json.dumps(settings, separators=(",", ":")))
 
 
 def codex_env(connection: DeliveredConnection) -> dict[str, str]:

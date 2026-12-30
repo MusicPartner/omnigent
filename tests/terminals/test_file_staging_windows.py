@@ -16,7 +16,7 @@ from omnigent.terminals.file_staging import (
     StagingRefused,
     check_staging_anchor,
 )
-from tests._helpers.windows_reparse_points import convert_to_junction
+from tests._helpers.windows_reparse_points import convert_to_junction, short_name
 from tests.terminals.test_file_staging import (
     KEY,
     _area,
@@ -282,3 +282,19 @@ def test_removal_leaves_a_file_in_use_and_logs_no_name(
     assert staged.exists()
     assert "secret-name" not in caplog.text
     assert "left" in caplog.text
+
+
+def test_a_level_is_not_opened_by_its_short_name(anchor: Path) -> None:  # noqa: F811
+    from omnigent.terminals import windows_file_staging
+
+    anchor_fd = windows_file_staging.open_anchor(anchor)
+    try:
+        os.close(windows_file_staging.open_level(anchor_fd, "longdirectoryname", create=True))
+        short = short_name(anchor / "longdirectoryname")
+        if short.lower() == "longdirectoryname":
+            pytest.skip("8.3 short names are disabled on this volume")
+        with pytest.raises(StagingRefused) as refused:
+            windows_file_staging.open_level(anchor_fd, short, create=False)
+    finally:
+        os.close(anchor_fd)
+    assert refused.value.code == "unsafe_anchor"

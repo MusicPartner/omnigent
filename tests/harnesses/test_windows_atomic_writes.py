@@ -5,6 +5,8 @@ from __future__ import annotations
 import importlib
 import json
 import operator
+import os
+import time
 from pathlib import Path
 
 import pytest
@@ -78,3 +80,38 @@ def test_status_record_write_retries_a_blocked_replace(
     status._write_record_atomic(tmp_path, {"used": 1})
     assert json.loads((tmp_path / status._CONTEXT_FILE).read_text(encoding="utf-8")) == {"used": 1}
     assert len(windows_replace) == 1
+
+
+def test_a_write_removes_what_a_crash_left_and_nothing_else(tmp_path: Path) -> None:
+    target = tmp_path / "auth.json"
+    old = time.time() - 3600
+    kept = [f".auth.json.{'a' * 32}.tmp", ".auth.json.other.tmp", f".other.json.{'b' * 32}.tmp"]
+    for name in (f".auth.json.{'c' * 32}.tmp", *kept):
+        (tmp_path / name).write_text("sign-in", encoding="utf-8")
+        os.utime(tmp_path / name, (old, old))
+    os.utime(tmp_path / kept[0])  # another writer's, a moment ago
+
+    windows_file_locks.write_text_atomically(target, "new")
+
+    assert sorted(path.name for path in tmp_path.iterdir()) == sorted([*kept, "auth.json"])
+
+
+def test_a_state_file_in_a_folder_that_refuses_new_files_fails_at_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``tempfile`` tries other names there on Windows, practically forever."""
+    real_open = os.open
+    refused: list[str] = []
+
+    def refuse_new_files(path: object, *args: object, **kwargs: object) -> int:
+        if Path(str(path)).parent != tmp_path:
+            return real_open(path, *args, **kwargs)  # type: ignore[arg-type]
+        refused.append(str(path))
+        assert len(refused) < 5, "tries one name after the other"
+        raise PermissionError(13, "Permission denied", str(path))
+
+    monkeypatch.setattr(os, "open", refuse_new_files)
+
+    with pytest.raises(PermissionError):
+        windows_file_locks.write_json_with_retry(tmp_path / "state.json", {"offset": 7})
+    assert len(refused) == 1

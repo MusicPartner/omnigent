@@ -13,17 +13,20 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Literal
 
-from omnigent.windows_paths import is_dos_device_name
+from omnigent.windows_paths import is_dos_device_name, long_path
+from omnigent.windows_reparse import (
+    FILE_CREATE,
+    FILE_OPEN,
+    FILE_OPEN_IF,
+    AliasedNameError,
+    open_handle_beneath,
+)
 
 _INVALID_HANDLE = ctypes.c_void_p(-1).value
 _REPARSE_POINT = 0x400
 _DIRECTORY = 0x10
 _OPEN_REPARSE_POINT = 0x00200000
 _BACKUP_SEMANTICS = 0x02000000
-_OBJ_DONT_REPARSE = 0x1000
-_OBJ_CASE_INSENSITIVE = 0x40
-_SYNCHRONOUS_IO_NONALERT = 0x20
-_SYNCHRONIZE = 0x100000
 _READ_ATTRIBUTES = 0x80
 _LIST_DIRECTORY = 0x1
 _SHARE_READ = 0x1
@@ -54,80 +57,20 @@ class _FileInfo(ctypes.Structure):
     ]
 
 
-class _UnicodeString(ctypes.Structure):
-    _fields_ = [("length", w.USHORT), ("maximum_length", w.USHORT), ("buffer", w.LPWSTR)]
-
-
-class _ObjectAttributes(ctypes.Structure):
-    _fields_ = [
-        ("length", w.ULONG),
-        ("root_directory", w.HANDLE),
-        ("object_name", ctypes.POINTER(_UnicodeString)),
-        ("attributes", w.ULONG),
-        ("security_descriptor", w.LPVOID),
-        ("security_quality_of_service", w.LPVOID),
-    ]
-
-
-class _IoStatusBlock(ctypes.Structure):
-    _fields_ = [("status", w.LPVOID), ("information", ctypes.c_size_t)]
-
-
 def _relative_open(
     parent_handle, name: str, access: int, disposition: int, *, directory: bool, attributes=None
 ):
-    """Open one lexical component beneath a held directory, refusing reparses."""
+    """Open one lexical component beneath a held directory, refusing reparses and 8.3 names."""
     _validate_name(name)
-    loader = getattr(ctypes, "WinDLL", None)
-    if loader is None:
-        raise OSError("Native Windows attachment APIs are unavailable")
-    native = loader("ntdll", use_last_error=True)
-    native.NtCreateFile.argtypes = [
-        ctypes.POINTER(w.HANDLE),
-        w.DWORD,
-        ctypes.POINTER(_ObjectAttributes),
-        ctypes.POINTER(_IoStatusBlock),
-        w.LPVOID,
-        w.DWORD,
-        w.DWORD,
-        w.DWORD,
-        w.DWORD,
-        w.LPVOID,
-        w.DWORD,
-    ]
-    native.NtCreateFile.restype = ctypes.c_long
-    native.RtlNtStatusToDosError.argtypes = [ctypes.c_long]
-    native.RtlNtStatusToDosError.restype = w.ULONG
-    text = ctypes.create_unicode_buffer(name)
-    length = len(name.encode("utf-16-le"))
-    unicode_name = _UnicodeString(length, length + 2, ctypes.cast(text, w.LPWSTR))
-    objects = _ObjectAttributes(
-        ctypes.sizeof(_ObjectAttributes),
+    return open_handle_beneath(
         parent_handle,
-        ctypes.pointer(unicode_name),
-        _OBJ_CASE_INSENSITIVE | _OBJ_DONT_REPARSE,
-        attributes.descriptor if attributes else None,
-        None,
+        name,
+        access | _READ_ATTRIBUTES,
+        share=_SHARE_READ,
+        disposition=disposition,
+        directory_only=directory,
+        descriptor=attributes.descriptor if attributes else None,
     )
-    handle, status_block = w.HANDLE(), _IoStatusBlock()
-    status = native.NtCreateFile(
-        ctypes.byref(handle),
-        access | _SYNCHRONIZE | _READ_ATTRIBUTES,
-        ctypes.byref(objects),
-        ctypes.byref(status_block),
-        None,
-        0x10 if directory else 0x80,
-        _SHARE_READ,
-        disposition,
-        _OPEN_REPARSE_POINT | _SYNCHRONOUS_IO_NONALERT | (1 if directory else 0x40),
-        None,
-        0,
-    )
-    if status < 0:
-        raise OSError(
-            native.RtlNtStatusToDosError(status), "Windows attachment relative open failed"
-        )
-    return handle.value
 
 
 def default_cache_root() -> Path:
@@ -348,16 +291,18 @@ def _locked_directory(directory: Path) -> Iterator[tuple]:
     handles = []
     try:
         with _private_attributes(kernel, security, user, directory=True) as attributes:
+            # TEMP and LOCALAPPDATA can name a folder by its 8.3 name, which the open refuses.
+            stored = Path(long_path(str(directory)))
             # List access makes read-only sharing effective against data mutation.
-            for path in (*reversed(directory.parents), directory):
-                final = path == directory
+            for path in (*reversed(stored.parents), stored):
+                final = path == stored
                 access = _LIST_DIRECTORY | _READ_CONTROL | (_WRITE_DAC if final else 0)
                 if handles:
                     handle = _relative_open(
                         handles[-1],
                         path.name,
                         access,
-                        3,
+                        FILE_OPEN_IF,
                         directory=True,
                         attributes=attributes,
                     )
@@ -412,11 +357,11 @@ def _open_existing(parent_handle, name: str):
                 parent_handle,
                 name,
                 0x80000000 | _READ_CONTROL | _WRITE_DAC,
-                1,
+                FILE_OPEN,
                 directory=False,
             )
         except OSError as exc:
-            if exc.errno not in (32, 33) or attempt == 49:
+            if getattr(exc, "winerror", None) not in (32, 33) or attempt == 49:
                 raise
             time.sleep(0.02)
     raise AssertionError("Windows attachment retry loop exhausted")
@@ -469,14 +414,15 @@ def _place(
                 parent_handle,
                 path.name,
                 0xC0030000 | _WRITE_DAC,
-                2,
+                FILE_CREATE,
                 directory=False,
                 attributes=attributes,
             )
-        except OSError as exc:
-            if exc.errno not in (80, 183):
-                raise
-            handle = _open_existing(parent_handle, path.name)
+        except FileExistsError:
+            try:
+                handle = _open_existing(parent_handle, path.name)
+            except AliasedNameError:
+                return "taken"  # the 8.3 name of another file
             try:
                 info = _regular_file(kernel, security, handle, user)
                 size = (info.size_high << 32) | info.size_low

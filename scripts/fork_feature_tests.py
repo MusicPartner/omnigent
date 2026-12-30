@@ -38,6 +38,7 @@ _WHOLE_FORK_GUARDS = {
     "tests/test_fork_features.py",
     "tests/test_fork_patch_guards.py",
     "tests/test_fork_server_parts.py",
+    "tests/test_fork_shared_code.py",
     "tests/test_fork_upstream_imports.py",
     "tests/test_mux_program_fork.py",
 }
