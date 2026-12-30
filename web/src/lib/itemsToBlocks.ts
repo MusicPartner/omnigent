@@ -181,15 +181,7 @@ function answeredElicitationBlock(
 ): ElicitationBlock | null {
   if (output === undefined) return null;
   const answered = answeredCopilotQuestion(item.name, args, output);
-  if (answered !== null) {
-    const shell = elicitationShell(item);
-    return {
-      ...shell,
-      policyName: answered.policyName ?? shell.policyName,
-      askUserQuestion: { questions: answered.questions },
-      response: { action: "accept", content: answered.answers },
-    };
-  }
+  if (answered !== null) return { ...elicitationShell(item), ...answered };
   if (item.name !== ASK_USER_QUESTION_TOOL && item.name !== EXIT_PLAN_MODE_TOOL) return null;
   if (item.name === EXIT_PLAN_MODE_TOOL) {
     if (exitPlanModePlan(args) === null) return null;

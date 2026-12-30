@@ -3,12 +3,20 @@
 // (terminal), `omnigent/inner/copilot_sdk_session.py` (SDK), `inner/acp_question_tool.py` (ACP).
 
 import type { ClaudeQuestion } from "./askUserQuestion";
+import type { ElicitationBlock } from "./blocks";
 
 const COPILOT_TOOL = "ask_user";
-// Omnigent's own tool, with the server name that an ACP agent may put before it.
-const ACP_TOOL = /(?:^|[-_])ask_user_question$/;
 // Copilot's CLI joins server and tool with a hyphen; other agents have other forms.
 const COPILOT_ACP_TOOL = "omnigent-ask_user_question";
+// Omnigent's own tool as ACP agents name it, the `_TOOL_NAMES` of `inner/acp_question_tool.py`:
+// the tool of another server can have an answer that no person gave.
+const ACP_TOOLS: ReadonlySet<string> = new Set([
+  "ask_user_question",
+  COPILOT_ACP_TOOL,
+  "omnigent__ask_user_question",
+  "mcp_omnigent_ask_user_question",
+  "mcp__omnigent__ask_user_question",
+]);
 
 const ANSWERED = "The user answered this question in Omnigent. This is the answer, not a refusal: ";
 // Omnigent's reasons for a missing answer: "No answer: " opens each, but not in older chats.
@@ -22,8 +30,6 @@ type Json = Record<string, unknown>;
 interface AnsweredQuestion {
   questions: ClaudeQuestion[];
   answers: Json;
-  /** Names Copilot on the card; without it the card names the session's own agent. */
-  policyName?: string;
 }
 
 function record(source: unknown): Json | null {
@@ -96,22 +102,30 @@ function answeredOverAcp(args: Json, output: string): AnsweredQuestion | null {
   return { questions, answers };
 }
 
-/** The questions of the card and the answers by question, or `null` without a readable answer. */
+/** What the card of an answered question adds to a rebuilt one; `null` without a readable answer. */
 export function answeredCopilotQuestion(
   tool: string,
   args: Json,
   output: string,
-): AnsweredQuestion | null {
+):
+  | (Pick<ElicitationBlock, "askUserQuestion" | "response"> &
+      Partial<Pick<ElicitationBlock, "policyName">>)
+  | null {
   const answered =
     tool === COPILOT_TOOL
       ? answeredByCopilot(args, output)
-      : ACP_TOOL.test(tool)
+      : ACP_TOOLS.has(tool)
         ? answeredOverAcp(args, output)
         : null;
   if (answered === null || !answered.questions.some((q) => q.question in answered.answers)) {
     return null;
   }
-  return tool === COPILOT_TOOL || tool === COPILOT_ACP_TOOL
-    ? { ...answered, policyName: "copilot_native_permission" }
-    : answered;
+  return {
+    askUserQuestion: { questions: answered.questions },
+    response: { action: "accept", content: answered.answers },
+    // Names Copilot; the card of another agent keeps the name of the session's own.
+    ...(tool === COPILOT_TOOL || tool === COPILOT_ACP_TOOL
+      ? { policyName: "copilot_native_permission" }
+      : {}),
+  };
 }

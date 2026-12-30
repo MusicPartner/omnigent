@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any, TypeAlias, cast
 
 from omnigent._fork.copilot_children import ChildEvents
 from omnigent._fork.copilot_commands import compact_sdk_session, is_compact
-from omnigent._fork.copilot_live_messages import LiveMessages
+from omnigent._fork.copilot_live_messages import LiveMessages, person_is_asked
 from omnigent._fork.copilot_native_calls import same_request
 from omnigent.inner.copilot_hook_switch import (
     HOOK_NOT_RUN,
@@ -477,6 +477,8 @@ class CopilotSdk:
         # Until a hook has run, nothing shows that this session's tool calls meet the policies.
         if live is None or state is None or live.session is not state.session:
             return False
+        if person_is_asked():
+            return False
         messages = with_file_text([{"role": "user", "content": content}])
         prompt = _latest_user_text(messages)
         images = image_attachments(messages, cold=False)
@@ -493,7 +495,8 @@ class CopilotSdk:
             verdict = await evaluate("PHASE_LLM_REQUEST", request)
             if getattr(verdict, "action", "") == "POLICY_ACTION_DENY":
                 return False
-        if self._live is not live:
+        # The turn may have ended or asked a person meanwhile.
+        if self._live is not live or person_is_asked():
             return False
         # For the prompt hook, which hands them to the model beside the message.
         before = self._notices

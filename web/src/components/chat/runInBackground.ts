@@ -7,7 +7,7 @@ import { toast } from "sonner";
 
 import type { ComposerKeyboardEvent } from "@/components/composer/engine/composerInput";
 import type { ServerInfo } from "@/lib/capabilities";
-import { copilotMovesToBackground } from "@/lib/forkCopilotCommandsBackground";
+import { copilotMovesToBackground, useNoMoveReason } from "@/lib/forkCopilotCommandsBackground";
 import { runInBackground } from "@/lib/sessionsApi";
 import { useQuickPickPaletteCommands } from "@/shell/screenCommands/useQuickPickPaletteCommands";
 import { HIDDEN, type PaletteCommand, unavailableBecause } from "@/store/paletteCommands";
@@ -60,13 +60,11 @@ export async function requestRunInBackground(sessionId: string): Promise<void> {
 export function useRunInBackgroundPaletteCommand({
   conversationId,
   available,
-  reason,
 }: {
   conversationId: string | null;
   available: boolean;
-  /** Why this harness cannot do it, shown while it works; without one the command is hidden. */
-  reason?: string;
 }): void {
+  const reason = useNoMoveReason(conversationId);
   const commands = useMemo<PaletteCommand[]>(
     () =>
       conversationId === null

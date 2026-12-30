@@ -9,6 +9,7 @@ take stays with the runner, which sends it as the next turn.
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
@@ -30,6 +31,8 @@ _WAITS_ATTR = "_omnigent_message_waits_in"
 
 def _takes_messages(executor: AcpExecutor) -> bool:
     """Whether the agent can take a message now: it said so, and works on a prompt."""
+    from omnigent._fork.copilot_live_messages import person_is_asked
+
     meta = executor._auth_advertisement.get("_meta")
     steering = meta.get("steering") if isinstance(meta, dict) else None
     return (
@@ -38,6 +41,7 @@ def _takes_messages(executor: AcpExecutor) -> bool:
         and executor._active_prompt_request_id in executor._pending
         # A stop ends the turn, and the message is for what comes after it.
         and executor._cancel_grace_deadline is None
+        and not person_is_asked()
     )
 
 
@@ -117,6 +121,26 @@ def _keeps_blocks(original: object, module: Any) -> Callable[[AcpExecutor], bool
     return preserves_message_content_blocks
 
 
+def _name_the_turn(original: Callable[..., Awaitable[None]], module: Any) -> Any:
+    from omnigent._fork.copilot_live_messages import running_turn
+
+    @functools.wraps(original)
+    async def watch(self: Any, ctx: Any, executor: Any) -> None:
+        running_turn.set(ctx)  # the task is this turn's own
+        await original(self, ctx, executor)
+
+    return watch
+
+
+register(
+    Patch(
+        "omnigent.runtime.harnesses._executor_adapter",
+        "ExecutorAdapter._watch_injections",
+        _name_the_turn,
+        "ceea6b8d28de2bb1",
+        "a message waits for the next turn while Copilot's turn waits for a person",
+    )
+)
 for _name, _factory, _reason in (
     ("enqueue_session_message", _enqueue, "send a message into the running turn"),
     ("supports_live_message_queue", _supports, "say that a message can join the running turn"),

@@ -24,6 +24,7 @@ _START_TIMEOUT_S = 18.0
 _CANCEL_TIMEOUT_S = 3.0
 _LOGOUT_TIMEOUT_S = 25.0
 _CALL_TIMEOUT_S = 15.0
+_TOKEN_CHECK_TIMEOUT_S = 10.0
 _USER_CODE = re.compile(r"\b[A-Z0-9]{4}-[A-Z0-9]{4}\b")
 
 
@@ -283,8 +284,39 @@ def _staying(auth: Any, more: bool = False) -> str | None:
     return f"Still signed in: {', '.join(names)}.{first}" if names else None
 
 
+def _refused_by_github(token: str) -> str | None:
+    """Ask GitHub whose *token* it is; return why it must not replace a stored one."""
+    import httpx
+
+    from omnigent.util.tls import client_ssl_context
+
+    host = _host_url().partition("://")[2]
+    if host == "github.com" or host.endswith(".ghe.com"):
+        api = f"https://api.{host}"
+    else:
+        api = f"https://{host}/api/v3"
+    try:
+        status = httpx.get(
+            f"{api}/user",
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=_TOKEN_CHECK_TIMEOUT_S,
+            verify=client_ssl_context(),
+        ).status_code
+    except Exception as exc:
+        # Its text could hold the token.
+        return f"could not ask GitHub about the token ({type(exc).__name__}), so nothing changed"
+    if status == 200:
+        return None
+    if status in (401, 403):
+        return f"GitHub refused the token (HTTP {status}), so nothing changed"
+    return f"GitHub did not check the token (HTTP {status}), so nothing changed"
+
+
 def store_copilot_token(token: str) -> str | None:
-    """Store a GitHub token for Copilot as ``omni setup`` does; return why it was not stored."""
+    """Store a GitHub token for Copilot as ``omni setup`` does; return why it was not stored.
+
+    A token that was stored before stays unless GitHub takes the new one and it is stored whole.
+    """
     from omnigent.onboarding import secrets as secret_store
     from omnigent.onboarding.copilot_auth import (
         COPILOT_SECRET_NAME,
@@ -300,12 +332,26 @@ def store_copilot_token(token: str) -> str | None:
             "GitHub Copilot takes a fine-grained token (github_pat_) or an OAuth token (gho_), "
             "not a classic one (ghp_)"
         )
+    if refused := _refused_by_github(token):
+        return refused
+    # The text of an error could hold a token, so only its type is told.
+    try:
+        earlier = secret_store.load_secret(COPILOT_SECRET_NAME)
+    except Exception as exc:
+        return f"could not store the token ({type(exc).__name__})"
     try:
         secret_store.store_secret(COPILOT_SECRET_NAME, token)
         _load, save = _config_writer()
         settings = copilot_github_token_settings(f"keychain:{COPILOT_SECRET_NAME}")
         save(settings, deep_merge_providers=True)
     except Exception as exc:
-        # Its text could hold the token.
-        return f"could not store the token ({type(exc).__name__})"
+        reason = f"could not store the token ({type(exc).__name__})"
+        try:
+            if earlier is None:
+                secret_store.delete_secret(COPILOT_SECRET_NAME)
+            elif secret_store.load_secret(COPILOT_SECRET_NAME) != earlier:
+                secret_store.store_secret(COPILOT_SECRET_NAME, earlier)
+        except Exception as again:
+            return f"{reason}, nor put the earlier one back ({type(again).__name__})"
+        return reason
     return None

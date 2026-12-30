@@ -15,6 +15,7 @@ from omnigent.inner.acp_executor import AcpAgentConfig, AcpExecutor
 from omnigent.inner.executor import ExecutorEvent, InjectionDeliveryAmbiguous, TurnComplete
 from omnigent.inner.native_attachments import FRAMEWORK_NOTICE_BLOCK_TYPE
 from omnigent.runtime.harnesses._executor_adapter import _extract_injection_content
+from tests._helpers.asking_turn import AskingTurn
 
 patches.install()
 
@@ -192,6 +193,28 @@ async def test_an_agent_that_does_not_steer_and_a_stopped_turn_get_nothing(
     assert not await stopped.message("Something else")
     await stopped.end()
     assert other.steered == stopped.steered == []
+
+
+@pytest.mark.parametrize("how", ["card", "policy"])
+async def test_no_message_joins_a_turn_that_waits_for_a_person(
+    monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    agent = _Agent(monkeypatch)
+    await agent.begin()
+    turn = AskingTurn(agent.executor, "key")
+    assert await turn.message("Before the question")
+    await turn.ask(how)
+    assert not await turn.message("Beside the question")
+    await turn.answer()
+    # It must not overtake the one that waits for the next turn.
+    assert not await turn.message("Behind it")
+    turn.end()
+    assert [params["prompt"][0]["text"] for params in agent.steered] == ["Before the question"]
+
+    following = AskingTurn(agent.executor, "key")
+    assert await following.message("In a later turn")
+    following.end()
+    await agent.end()
 
 
 async def test_a_message_without_an_answer_is_not_sent_twice(

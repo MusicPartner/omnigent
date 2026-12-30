@@ -17,8 +17,10 @@ from omnigent._fork.background_commands import BackgroundCommands
 from omnigent._fork.copilot_session_report import SessionReport, post_session_report, sdk_report
 from omnigent._fork.copilot_shells import RecordedShells, move_in_terminal, report_terminal_shells
 from omnigent.harnesses.copilot_native import bridge
+from omnigent.inner import acp_executor
 from omnigent.inner.acp_executor import AcpAgentConfig, AcpExecutor
 from omnigent.inner.copilot_executor import CopilotExecutor, _CopilotSessionState
+from omnigent.inner.executor import TurnComplete
 from omnigent.runtime.harnesses._executor_adapter import ExecutorAdapter
 from tests._helpers.polling import poll_until_async
 
@@ -73,6 +75,25 @@ _STARTED = _call("bash", "<command started in background with shellId: dev>", co
         (_call("bash", "one\n<shellId: 0 is still running after 30 seconds>"), ["0"]),
         (_call("bash", "<shellId: 0 moved to background by the user>"), ["0"]),
         (_call("bash", "<shellId: 0 moved to background for a new user message>"), ["0"]),
+        (
+            _call(
+                "bash",
+                "<command with shellId: 0 is still running in detached background after 30 s>",
+            ),
+            ["0"],
+        ),
+        (
+            _call(
+                "bash",
+                "<command with shellId: 0 is running in the background after the user moved it "
+                "off the main turn. Respond to the user now>",
+            ),
+            ["0"],
+        ),
+        *(
+            ([*_STARTED, *_call("read_bash", f"<detached command with shellId: dev {end}>")], [])
+            for end in ("completed with exit code 0", "completed", "was cancelled", "failed")
+        ),
         (_call("bash", "done\n<shellId: 0 completed with exit code 0>"), []),
         # What a command prints is not Copilot's mark, which stands under it.
         (
@@ -261,10 +282,75 @@ async def test_the_acp_agent_is_asked_through_copilots_recording(
     assert (SessionReport(commands=True) in executor._handle_session_update(ends)) is is_copilot
     shown = [_command("dev")] if is_copilot else []
     assert (await client.get(_ROUTE)).json() == {"commands": shown}
-    # The turn waits for the command: as long as it runs, silence is no stalled agent.
-    assert executor._queue.empty() is not is_copilot
     # The page says why; ACP has no request for it.
     assert (await _runner(server, client).move(_SESSION, "acp")).status_code == 204
+
+
+def _step(*tools: str, **record: Any) -> list[dict[str, Any]]:
+    """The records of one model call that asks for *tools*."""
+    return [
+        {"type": kind, "data": data, **record}
+        for kind, data in (
+            ("assistant.turn_start", {}),
+            ("assistant.message", {"toolRequests": [{"name": tool} for tool in tools]}),
+            ("assistant.turn_end", {}),
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    ("then", "ends"),
+    [
+        # Only the command keeps this turn open.
+        (_step(), "answered"),
+        ([], "timeout"),
+        (_step("view"), "timeout"),
+        (_step(agentId="helper"), "timeout"),
+        ([*_step(), {"type": "user.message", "data": {}}], "timeout"),
+        ([*_step(), *_step()[:1]], "timeout"),
+        ([*_step()[:1], {"type": "abort", "data": {}}, _step()[-1]], "timeout"),
+    ],
+    ids=["answered", "silent", "tool", "sub-agent", "new-message", "new-call", "stopped"],
+)
+async def test_a_hung_acp_turn_ends_also_beside_a_running_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, then: list[dict[str, Any]], ends: str
+) -> None:
+    monkeypatch.setattr(acp_executor, "_PROMPT_TIMEOUT_SECONDS", 0.2)
+    monkeypatch.setenv("COPILOT_HOME", str(tmp_path))
+    config = AcpAgentConfig(command="copilot --acp", omnigent_mcp=False)
+    executor = AcpExecutor(config, cwd=str(tmp_path))
+    monkeypatch.setattr(executor, "_proc", SimpleNamespace(returncode=None))
+    executor._initialized = True
+    executor._session_id = "acp-1"
+    folder = tmp_path / "session-state" / "acp-1"
+    folder.mkdir(parents=True)
+    _write(folder / "events.jsonl", *_STARTED, *then)
+    prompts: list[int] = []
+
+    async def send(request: dict[str, Any]) -> None:
+        prompts.append(request["id"])
+
+    monkeypatch.setattr(executor, "_send", send)
+
+    async def look() -> None:
+        """What the runner does; the command ends long after the time limit."""
+        for _ in range(60):
+            assert await executor.background_commands(_SESSION) == [_command("dev")]
+            await asyncio.sleep(0.01)
+        if prompts[0] in executor._pending:
+            executor._pending.pop(prompts[0]).set_result({"result": {}})
+
+    looks = asyncio.create_task(look())
+    try:
+        async with asyncio.timeout(10):
+            events = [event async for event in executor.run_turn([], [], "")]
+    finally:
+        looks.cancel()
+        await asyncio.wait({looks})
+    last = events[-1]
+    said = "answered" if isinstance(last, TurnComplete) else "timeout"
+    assert said == ends, last
+    assert ends == "answered" or "Timeout" in last.message
 
 
 async def test_only_the_runner_can_ask_a_harness(

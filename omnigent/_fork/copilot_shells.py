@@ -34,8 +34,10 @@ _SHELL_TOOLS = re.compile(r"(?:(read|write|stop)_)?(?:powershell|bash)")
 # The last mark under a result counts: a command can print text that looks like one.
 _MARK = re.compile(
     r"<command started in (?:detached )?background with shellId: (?P<started>[^>\s]+)>"
-    r"|shellId: (?P<goes_on>[^\s>]+) (?:is still running after|moved to background )"
-    r"|<shellId: (?P<ended>\S+) (?:completed with exit code|exited with error)"
+    r"|shellId: (?P<goes_on>[^\s>]+) (?:is still running (?:in detached background )?after"
+    r"|moved to background |is running in the background after)"
+    r"|<(?:detached command with )?shellId: (?P<ended>\S+) (?:completed|exited with error"
+    r"|was cancelled|failed)"
     r"|<command with id: (?P<gone>\S+) exited with exit code"
 )
 _END_NOTES = ("shell_completed", "shell_detached_completed")
@@ -52,6 +54,9 @@ class RecordedShells:
         # What each open call of a shell tool was given, by call.
         self._calls: dict[str, tuple[str, Mapping[str, Any]]] = {}
         self._running: dict[str, dict[str, Any]] = {}
+        # Whether the model gave its last answer, so that only commands keep the turn open.
+        self.answered = False
+        self._is_last: bool | None = None  # its messages so far ask for no tool
 
     def read(self) -> Commands:
         """Return the commands that run now, in the order they started."""
@@ -67,6 +72,8 @@ class RecordedShells:
                 self._read_to = end
                 if record is not None and isinstance(record.get("data"), dict):
                     self._follow(str(record.get("type")), record["data"])
+                    if not record.get("agentId"):
+                        self._follow_answer(str(record.get("type")), record["data"])
         except FileNotFoundError:
             pass  # it comes with the first message
         return list(self._running.values())
@@ -88,6 +95,15 @@ class RecordedShells:
             note = data.get("kind")
             if isinstance(note, dict) and note.get("type") in _END_NOTES:
                 self._running.pop(str(note.get("shellId")), None)
+
+    def _follow_answer(self, kind: str, data: dict[str, Any]) -> None:
+        if kind in (*_LAUNCH_EDGES, "user.message", "assistant.turn_start"):
+            self.answered, self._is_last = False, None
+        elif kind == "assistant.message":
+            self._is_last = self._is_last is not False and not data.get("toolRequests")
+        elif kind == "assistant.turn_end":
+            # A turn that was stopped or failed ends without a message.
+            self.answered = self._is_last is True
 
     def _end_call(self, tool: str, given: Mapping[str, Any], text: str, worked: bool) -> None:
         if tool.startswith("stop_") and worked:
@@ -205,9 +221,10 @@ def _acp_commands(_original: None, _module: Any) -> Callable[..., Any]:
         if shells is None or shells.events_file != events_file:
             shells = self.__dict__["_omnigent_shells"] = RecordedShells(events_file)
         commands: Commands = await asyncio.to_thread(shells.read)
-        if commands and self._queue.empty():
-            # Copilot ends the turn only after its commands. A quiet one, like a server, is no
-            # stalled agent, which the executor would give up; any message shows it is not.
+        if commands and shells.answered and self._queue.empty():
+            # Copilot ends an answered turn only after its commands. A quiet one, like a server,
+            # is no stalled agent, which the executor would give up; any message shows it is not.
+            # Before the answer the silence counts as ever.
             self._queue.put_nowait({})
         return commands
 

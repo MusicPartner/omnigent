@@ -1,12 +1,11 @@
 // "Run in background" of a GitHub Copilot chat: Ctrl+B and ⌘K, and over ACP the reason it can't.
 import type * as RunnerHealthProviderModule from "@/hooks/RunnerHealthProvider";
-import { cleanup, createEvent, fireEvent, screen } from "@testing-library/react";
+import { cleanup, createEvent, fireEvent, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { FALLBACK_SERVER_INFO } from "@/lib/capabilities";
 import { CapabilitiesProvider } from "@/lib/CapabilitiesContext";
-import { noBackgroundMoveReason } from "@/lib/forkCopilotCommandsBackground";
 import * as sessionsApi from "@/lib/sessionsApi";
 import { useChatStore } from "@/store/chatStore";
 import { usePaletteCommandsStore } from "@/store/paletteCommands";
@@ -40,7 +39,11 @@ afterEach(() => {
 });
 
 function open(harness: string, isWorking: boolean) {
-  useChatStore.setState({ conversationId: "conv_background", sessionHarness: harness });
+  useChatStore.setState({
+    conversationId: "conv_background",
+    sessionHarness: harness,
+    sessionStatus: isWorking ? "running" : "idle",
+  });
   const move = vi.spyOn(sessionsApi, "runInBackground").mockResolvedValue({ queued: false });
   renderWithQueryClient(
     <CapabilitiesProvider info={SERVER}>
@@ -72,8 +75,12 @@ function open(harness: string, isWorking: boolean) {
   const input = screen.getByLabelText("Message the agent");
   const pressed = createEvent.keyDown(input, { key: "b", code: "KeyB", ctrlKey: true });
   fireEvent(input, pressed);
-  const command = registeredPaletteCommands().find((each) => each.label === "Run in background");
-  return { move, claimed: pressed.defaultPrevented, availability: command?.availability };
+  return { move, claimed: pressed.defaultPrevented, availability: availabilityNow() };
+}
+
+function availabilityNow() {
+  return registeredPaletteCommands().find((each) => each.label === "Run in background")
+    ?.availability;
 }
 
 describe("Run in background", () => {
@@ -97,8 +104,16 @@ describe("Run in background", () => {
     expect(JSON.stringify(availability).includes("over ACP")).toBe(saysWhy);
   });
 
-  it("finds Copilot behind a session that only says ACP", () => {
-    expect(noBackgroundMoveReason("acp", "acp:copilot-cli")).toMatch(/Send a message instead/);
-    expect(noBackgroundMoveReason("acp", undefined)).toBeUndefined();
+  it("finds Copilot behind a session that only says ACP", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: RequestInfo | URL) =>
+        String(url).endsWith("/agent")
+          ? Response.json({ id: "ag_1", name: "copilot", harness: "acp:copilot-cli" })
+          : new Response("{}", { status: 404 }),
+      ),
+    );
+    expect(JSON.stringify(open("acp", true).availability)).not.toContain("over ACP");
+    await waitFor(() => expect(JSON.stringify(availabilityNow())).toContain("over ACP"));
   });
 });
