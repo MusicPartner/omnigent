@@ -15,7 +15,12 @@ import subprocess
 from typing import Any
 
 from omnigent._fork.patches import Patch, register, replaces_upstream
-from omnigent.harness_availability import HARNESS_BINARY_MISSING, HARNESS_TMUX_UNAVAILABLE
+from omnigent.errors import OmnigentError
+from omnigent.harness_availability import (
+    HARNESS_BINARY_MISSING,
+    HARNESS_TMUX_UNAVAILABLE,
+    HARNESS_VERSION_TOO_LOW,
+)
 from omnigent.harness_install_spec import HarnessInstallSpec
 from omnigent.onboarding.fork_harness_minimums import CLAUDE_CODE_MIN_VERSION, CODEX_MIN_VERSION
 
@@ -196,6 +201,29 @@ def _configured_map(original: Any, _module: Any) -> Any:
     return configured_harness_map
 
 
+def _create_check(original: Any, _module: Any) -> Any:
+    @functools.wraps(original)
+    async def validate_create_harness_readiness(*, harness: str | None, **kwargs: Any) -> None:
+        from omnigent.harness_entries import harness_entry
+        from omnigent.onboarding.fork_harness_state import PROGRAMS
+
+        try:
+            await original(harness=harness, **kwargs)
+        except OmnigentError as exc:
+            entry = harness_entry(harness)
+            names = {p.harness: p.name for p in PROGRAMS.values()}
+            too_old = f"({HARNESS_VERSION_TOO_LOW})" in exc.message
+            if not (too_old and entry and entry.program in names):
+                raise
+            raise OmnigentError(
+                f"{names[entry.program]} is too old on that host. Settings > Harnesses shows "
+                "the version found and needed.",
+                code=exc.code,
+            ) from exc
+
+    return validate_create_harness_readiness
+
+
 def _install_specs(original: Any, module: Any) -> Any:
     @functools.wraps(original)
     def _all_harness_install() -> dict[str, HarnessInstallSpec]:
@@ -333,6 +361,17 @@ register(
         "f65ba8eda3db5e8b",
         "list the state of the Claude Code or Codex that the config names",
         # Above the entries that copilot_harness_install adds.
+        layer=2,
+    )
+)
+register(
+    Patch(
+        "omnigent.server.routes._session_harness_readiness",
+        "validate_create_harness_readiness",
+        _create_check,
+        "51f6393fb4598a2b",
+        "say in plain words that a create is refused for an old program",
+        # Above the words of acp_readiness and windows_harness_cli.
         layer=2,
     )
 )
