@@ -238,10 +238,10 @@ def test_the_persons_agents_stay_out_when_the_session_must_not_have_them(
     own.mkdir(parents=True)
     (own / "probe.agent.md").write_text(f"---\n{front_matter}\n---\nText\n", encoding="utf-8")
     monkeypatch.setenv("COPILOT_HOME", str(tmp_path / "home"))
-    monkeypatch.setattr("omnigent._fork.copilot_assets.disabled_copilot_servers", lambda: off)
     enrolled(None)
     built = options()
 
+    built["mcp"] = {"disabled_servers": off}
     modes.apply_session_options(holder("manual", skills), built, str(tmp_path))
 
     assert ("agents" in built) is loaded

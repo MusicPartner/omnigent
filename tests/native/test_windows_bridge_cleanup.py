@@ -14,6 +14,7 @@ from types import SimpleNamespace
 import pytest
 
 from omnigent.native import windows_bridge_cleanup as cleanup
+from tests._helpers.windows_reparse_points import link_directory
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows file locking")
 
@@ -193,6 +194,28 @@ def test_wrapper_removes_the_attachment_cache_with_the_retried_bridge_dir(
 
     assert not shared.exists()
     assert not cache_dir.exists()
+
+
+def test_wrapper_keeps_the_attachment_cache_behind_a_linked_bridge_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from unittest.mock import AsyncMock
+
+    from omnigent.inner.native_attachments import attachment_cache_dir
+
+    monkeypatch.setenv("OMNIGENT_DATA_DIR", str(tmp_path / "data"))
+    module = _session_dirs(tmp_path, monkeypatch)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    cache_dir = attachment_cache_dir(elsewhere)
+    cache_dir.mkdir(parents=True)
+    link_directory(tmp_path / "conv_1", elsewhere)
+
+    wrapped = cleanup.wrap_delete_native_bridge_dirs(AsyncMock(), module)
+    asyncio.run(wrapped(server_client=object(), session_id="conv_1"))
+
+    assert not (tmp_path / "conv_1").is_junction()
+    assert elsewhere.is_dir() and cache_dir.is_dir()
 
 
 def test_wrapper_keeps_a_dir_another_session_took_over_during_the_delete(

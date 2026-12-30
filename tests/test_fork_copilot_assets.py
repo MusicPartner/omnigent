@@ -512,6 +512,32 @@ async def test_a_server_turned_off_does_not_reach_a_copilot_session(
 
 
 @pytest.mark.parametrize(
+    ("listing", "off"),
+    [
+        ((0, json.dumps(_SERVERS)), ["tickets"]),
+        # Nobody can tell which servers the organization manages, so none starts again.
+        ((1, ""), ["Company", "tickets"]),
+    ],
+    ids=["listed", "listing-fails"],
+)
+async def test_a_launch_starts_a_managed_server_that_was_turned_off_before(
+    monkeypatch: pytest.MonkeyPatch,
+    cli,  # noqa: F811
+    listing: tuple[int, str],
+    off: list[str],
+) -> None:
+    """The switch is older than the company's rule; Copilot compares names without case."""
+    fake = cli({("mcp", "list"): listing})
+    monkeypatch.setenv(_ACTIVE_ENV, '["copilot"]')
+    assert copilot_assets.disabled_copilot_servers() == []
+    assert not fake.calls
+    set_disabled(ServerKey("copilot", "Company"), True)
+    set_disabled(ServerKey("copilot", "tickets"), True)
+
+    assert copilot_assets.disabled_copilot_servers() == off
+
+
+@pytest.mark.parametrize(
     ("enabled", "flags", "harnesses"),
     [
         (True, {Feature.MCP_DISABLED_SERVERS}, ["copilot"]),

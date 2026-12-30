@@ -267,6 +267,8 @@ async def test_the_model_list_names_the_way_out_and_clears_the_note(
     monkeypatch.setattr(copilot_models, "_list_with_client", not_allowed)
     rows, reason = await copilot_models.copilot_model_listing()
     assert rows is None and "Disabled by the organization" in (reason or "")
+    # Another token of the same account would be refused too.
+    assert not _explained(reason) and copilot_models.NOT_ALLOWED_HINT in (reason or "")
     assert not refused.was_refused(mark)
 
     monkeypatch.setattr(copilot_models, "_list_with_client", refuse)

@@ -297,22 +297,22 @@ def apply_session_options(
     profiles = [] if isolated and execution is None else [Path(cwd) / ".github" / "agents"]
     if not isolated:
         profiles.append(person_agent_folder())
-    if folders := [str(folder) for folder in profiles if _may_load_agents(folder)]:
+    off = options.get("mcp", {}).get("disabled_servers", [])
+    if folders := [str(folder) for folder in profiles if _may_load_agents(folder, off)]:
         options["agents"] = {"directories": folders}
 
 
-def _may_load_agents(folder: Path) -> bool:
+def _may_load_agents(folder: Path, disabled: list[str]) -> bool:
     """Whether the SDK may load *folder*, which it takes with every agent file in it.
 
     The SDK does not say whether a server that is switched off stays off when an agent file
     brings it, so a folder with such a file is left out.
     """
-    from omnigent._fork.copilot_assets import disabled_copilot_servers
     from omnigent.inner.copilot_hook_switch import brings_server
 
     if not folder.is_dir():
         return False
-    if disabled := disabled_copilot_servers():
+    if disabled:
         for path in folder.rglob("*.md", case_sensitive=False):
             if brings_server(path, disabled):
                 logger.warning(

@@ -140,6 +140,10 @@ _CREDENTIAL_LABELS = {
     "ambient-token": "the GitHub token from the environment or the gh CLI",
     "cli-login": "the `copilot login` session",
 }
+NOT_ALLOWED_HINT = (
+    "GitHub knows this sign-in but does not let it use Copilot. Check the account's Copilot plan, "
+    "your organization's Copilot policies and, for a token, its permission for Copilot requests."
+)
 _HTTP_STATUS = re.compile(r'"status"\s*:\s*(40[13])')
 _HTTP_BODY = re.compile(r'"body"\s*:\s*"([^"\\]*)')
 
@@ -160,6 +164,8 @@ def _rejection(kind: str, exc: BaseException) -> str | None:
 
     label = _CREDENTIAL_LABELS.get(kind, "the GitHub credential")
     hint = STORED_TOKEN_HINT if kind == "config-token" else COPILOT_LOGIN_HINT
+    if status.group(1) == "403":
+        hint = NOT_ALLOWED_HINT
     return f"GitHub Copilot rejected {label} ({detail}). {hint}"
 
 

@@ -77,6 +77,17 @@ async def remove_with_retries(
     return pending
 
 
+def _is_link(folder: Path) -> bool:
+    return folder.is_symlink() or folder.is_junction()
+
+
+def _own_attachments(bridge_dir: Path) -> Path | None:
+    """The attachment cache of *bridge_dir*; ``None`` for a link, whose cache is its target's."""
+    from omnigent.inner.native_attachments import attachment_cache_dir
+
+    return None if _is_link(bridge_dir) else attachment_cache_dir(bridge_dir)
+
+
 def _remove_if_still_served(target: Path, session_id: str) -> None:
     """Remove *target* unless its record now names another session.
 
@@ -97,14 +108,12 @@ def _remove_if_still_served(target: Path, session_id: str) -> None:
             isinstance(record, dict) and record.get("session_id") == session_id
         ):
             return
-        from omnigent.inner.native_attachments import attachment_cache_dir
-
-        cache_dir = attachment_cache_dir(target)
+        cache_dir = _own_attachments(target)
         remove_tree(target)
         # The upstream delete keeps the cache while the bridge dir remains, so the
         # retry that finally removes the dir owns the cache removal.
-        with contextlib.suppress(OSError):
-            shutil.rmtree(cache_dir)
+        if cache_dir is not None:
+            shutil.rmtree(cache_dir, ignore_errors=True)
 
 
 def former_copilot_root() -> Path | None:
@@ -115,8 +124,7 @@ def former_copilot_root() -> Path | None:
     if not IS_WINDOWS:
         return None
     root = Path(tempfile.gettempdir()) / f"omnigent-{stable_user_id()}" / "copilot-native"
-    linked = any(folder.is_junction() or folder.is_symlink() for folder in (root.parent, root))
-    return None if linked else root
+    return None if _is_link(root.parent) or _is_link(root) else root
 
 
 def former_copilot_folder(bridge_dir: Path) -> Path | None:
@@ -128,14 +136,12 @@ def former_copilot_folder(bridge_dir: Path) -> Path | None:
 def _remove_copilot_bridge_dir(target: Path) -> None:
     """Remove a deleted session's *target* with its attachment cache; a link is only unlinked."""
     from omnigent.harnesses.copilot_native.forwarder import _STATE_FILE
-    from omnigent.inner.native_attachments import attachment_cache_dir
 
-    if not (target.is_symlink() or target.is_junction()):
+    if cache_dir := _own_attachments(target):
         # The stale-folder sweep finishes a removal that a held file stopped, but keeps a
         # folder with a read position: a stopped session resumes from it.
         (target / _STATE_FILE).unlink(missing_ok=True)
-        with contextlib.suppress(OSError):
-            shutil.rmtree(attachment_cache_dir(target))
+        shutil.rmtree(cache_dir, ignore_errors=True)
     remove_tree(target)
 
 
@@ -164,16 +170,14 @@ def wrap_delete_native_bridge_dirs(
     @functools.wraps(original)
     async def delete(*, server_client: Any, session_id: str) -> None:
         from omnigent.harnesses.copilot_native.bridge import bridge_dir_for_session_id
-        from omnigent.inner.native_attachments import attachment_cache_dir
 
         folder = bridge_dir_for_session_id(session_id)
         folders = [folder]
         if former := former_copilot_folder(folder):
             folders.append(former)
             # Its attachments outlive it: the chat of a session that goes on names them.
-            await asyncio.to_thread(
-                shutil.rmtree, attachment_cache_dir(former), ignore_errors=True
-            )
+            if cache_dir := _own_attachments(former):
+                await asyncio.to_thread(shutil.rmtree, cache_dir, ignore_errors=True)
         left = await remove_with_retries(folders, remove=_remove_copilot_bridge_dir)
         _warn_left("Copilot", left, session_id)
         if not IS_WINDOWS:

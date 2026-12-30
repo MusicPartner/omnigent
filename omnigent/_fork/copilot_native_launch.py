@@ -9,6 +9,7 @@ any module reads the table.
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import functools
 import os
@@ -176,7 +177,8 @@ def _launch_required_terminal(original: Any, module: Any) -> Any:
             lambda spec: original(self, *args, **{**kwargs, "spec": spec}),
             self,
             session_id,
-            _composed(session_id, kwargs["spec"]),
+            # Off the loop: a contributor may start the CLI.
+            await asyncio.to_thread(_composed, session_id, kwargs["spec"]),
             current_launch.get().session.get("labels") or {},
         )
 
