@@ -26,7 +26,9 @@ _RETRY_S = 10.0
 _QUERY_S = 1.0
 # For all calls of a recording together.
 _REPLAY_S = 10.0
-_MAX_VALUE_BYTES = 1_000_000
+_MAX_VALUE_BYTES = 100_000
+# One match of a pattern is never interrupted, and takes value length times pattern length.
+_MAX_PATTERN_BYTES = 1_000
 _MAX_PAGES = 4096  # 16 MiB
 # What one call may take beside its tables, for example to sort.
 _MAX_WORK_BYTES = 64 << 20
@@ -69,8 +71,9 @@ class RecordedTodos:
         self._database.execute("PRAGMA temp_store = MEMORY")
         self._database.execute(f"PRAGMA max_page_count = {_MAX_PAGES}")
         self._database.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, _MAX_VALUE_BYTES)
+        self._database.setlimit(sqlite3.SQLITE_LIMIT_LIKE_PATTERN_LENGTH, _MAX_PATTERN_BYTES)
         self._database.executescript(_TABLES)
-        self._database.set_authorizer(_judge)
+        self._database.set_authorizer(self._may_prepare)
         self._process = psutil.Process()
         self._left_s = _REPLAY_S
         self._deadline = 0.0
@@ -118,6 +121,12 @@ class RecordedTodos:
             if query is not None and data.get("success") is True:
                 self._applied.add(call)
                 self._run(query)
+
+    def _may_prepare(self, action: int, *names: Any) -> int:
+        # A short statement ends before the progress handler's first look.
+        if time.monotonic() > self._deadline:
+            return sqlite3.SQLITE_DENY
+        return _judge(action, *names)
 
     def _is_too_much(self) -> bool:
         return (

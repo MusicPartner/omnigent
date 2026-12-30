@@ -94,7 +94,7 @@ def test_the_list_is_what_the_recorded_calls_made_of_it(
         "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n) SELECT count(*) FROM n",
         "SELECT randomblob(900000000)",
         "CREATE TABLE big AS WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n)"
-        " SELECT randomblob(900000) FROM n",
+        " SELECT randomblob(90000) FROM n",
         # Temporary tables count for no limit of pages.
         "CREATE TEMP TABLE big (x)",
         "CREATE TABLE temp.big (x)",
@@ -125,12 +125,56 @@ def test_a_recorded_statement_takes_no_memory_for_a_large_sort(
     caplog.set_level("INFO", copilot_native_todos.__name__)
     recording = tmp_path / "events.jsonl"
     sort = (
-        "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n LIMIT 300)"
-        " SELECT count(*) FROM (SELECT randomblob(900000) AS b FROM n ORDER BY b LIMIT 1000)"
+        "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n LIMIT 3000)"
+        " SELECT count(*) FROM (SELECT randomblob(90000) AS b FROM n ORDER BY b LIMIT 1000)"
     )
     _write(recording, _call("1", _ADD) + _call("2", sort))
     todos = RecordedTodos()
     todos.read_on(recording)
+    assert "did not run again" in caplog.text
+    assert todos.rows() == _LISTED
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        # One match of a long pattern takes seconds, and nothing interrupts it.
+        pytest.param(
+            "SELECT printf('%.*c', 99000, 'a') GLOB '*' || printf('%.*c', 30000, 'a') || 'b'",
+            id="long-glob",
+        ),
+        pytest.param(
+            "SELECT printf('%.*c', 99000, 'a') LIKE '%' || printf('%.*c', 30000, 'a') || 'b'",
+            id="long-like",
+        ),
+        # A short statement ends before the first look at the time.
+        pytest.param("SELECT length(randomblob(100001));" * 17_000, id="many-large-values"),
+    ],
+)
+def test_a_recorded_call_is_not_left_to_run_for_long(
+    tmp_path: Path, query: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(copilot_native_todos, "_QUERY_S", 0.2)
+    caplog.set_level("INFO", copilot_native_todos.__name__)
+    recording = tmp_path / "events.jsonl"
+    _write(recording, _call("1", _ADD) + _call("2", query))
+    todos = RecordedTodos()
+    todos.read_on(recording)
+    assert "did not run again" in caplog.text
+    assert todos.rows() == _LISTED
+
+
+def test_many_short_statements_of_one_call_share_its_limit_of_time(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level("INFO", copilot_native_todos.__name__)
+    recording = tmp_path / "events.jsonl"
+    # Each ends before the progress handler's first look, and all together take seconds.
+    _write(recording, _call("1", _ADD) + _call("2", "SELECT length(randomblob(99999));" * 17_000))
+    todos = RecordedTodos()
+    began = time.monotonic()
+    todos.read_on(recording)
+    assert time.monotonic() - began < copilot_native_todos._QUERY_S + 0.5
     assert "did not run again" in caplog.text
     assert todos.rows() == _LISTED
 

@@ -17,8 +17,8 @@ from omnigent._fork.copilot_native_state import PLAIN_TEXT_MARK
 from omnigent.harnesses.cursor_native.bridge import FORK_HISTORY_OPEN_TAG
 from omnigent.inner.native_attachments import framework_notices
 
-# What the executor types in front of a person's text.
-_IN_FRONT = ("[Attach", FORK_HISTORY_OPEN_TAG)
+# What the executor types in front of a person's text, without white space.
+_IN_FRONT = ("[Attach", "[Thepicture", FORK_HISTORY_OPEN_TAG)
 _MAX_WAITING = 8
 
 _Applied = tuple[dict[str, Any], str | None]
@@ -146,6 +146,7 @@ async def keep_for_prompt(
         terminal it is ``None``, and the notice waits for the next message.
     """
     from omnigent._fork.copilot_native_approvals import hooks_of
+    from omnigent._fork.copilot_native_status import turn_is_open
     from omnigent.harnesses.copilot_native import bridge
 
     hooks = hooks_of(bridge.bridge_dir_for_session_id(session_id))
@@ -153,7 +154,10 @@ async def keep_for_prompt(
         return body, None
     body, carried = await add_notice()
     content = _message(body)
-    hooks.prompt_notes.keep(_text(content), framework_notices(content))
+    # As Claude Code: nobody is named for a message sent during a turn. It waits in Copilot's
+    # queue, where a person can delete it, and an equal later one would get its name.
+    notes = framework_notices(content, written=not turn_is_open(session_id))
+    hooks.prompt_notes.keep(_text(content), notes)
     # Not ``None``, with which the runner would not tell ``note_delivery`` how it ends.
     return body, carried or ""
 

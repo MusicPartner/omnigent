@@ -110,6 +110,12 @@ def _written_since(lock: Path, began: float) -> bool:
 _sessions: dict[str, _Session] = {}
 
 
+def turn_is_open(session_id: str) -> bool:
+    """Whether Copilot's log shows a turn of the session that has not ended."""
+    session = _sessions.get(session_id)
+    return bool(session and session.turn())
+
+
 def _note_message(original: Callable[..., None], _module: Any) -> Callable[..., None]:
     @functools.wraps(original)
     def wake(self: Any, session_id: str) -> None:
