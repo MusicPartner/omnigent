@@ -20,7 +20,6 @@ from omnigent.host.frames import (
     HostAcpAgentsFrame,
     HostHarnessReportFrame,
     HostUpdateHarnessFrame,
-    encode_host_frame,
     optional_str_bool_map,
 )
 from omnigent.onboarding.acp_auth import slugify
@@ -54,62 +53,21 @@ class UpdateHarnessRequest(BaseModel):
     force: bool = False
 
 
-async def _send_host_request_and_wait(
-    *,
-    host_registry: HostRegistry,
-    host_conn: HostConnection,
-    pending: dict[str, asyncio.Future[dict[str, Any]]],
-    build_frame: Callable[[str], Any],
-    timeout_s: float,
-    action: str,
-) -> dict[str, Any]:
-    """Send one host request frame and await the reply future it resolves.
-
-    The host's tunnel loop resolves ``pending[request_id]`` when the matching
-    result frame arrives; the entry is removed on every exit path.
-
-    :param build_frame: Builds the outbound frame from the generated request id.
-    :param action: Human phrase for timeout messages, e.g. ``"harness report"``.
-    :raises HTTPException: 502 when the connection drops, 504 on timeout.
-    """
-    request_id = secrets.token_hex(8)
-    future: asyncio.Future[dict[str, Any]] = asyncio.get_running_loop().create_future()
-    pending[request_id] = future
-    try:
-        try:
-            host_registry.send_text(host_conn, encode_host_frame(build_frame(request_id)))
-        except ConnectionError as exc:
-            raise HTTPException(
-                status_code=502,
-                detail=f"host '{host_conn.host_id}' connection lost",
-            ) from exc
-        try:
-            return await asyncio.wait_for(future, timeout=timeout_s)
-        except TimeoutError as exc:
-            raise HTTPException(
-                status_code=504,
-                detail=(
-                    f"host '{host_conn.host_id}' did not respond to {action} "
-                    f"within {timeout_s:.0f}s"
-                ),
-            ) from exc
-    finally:
-        pending.pop(request_id, None)
-
-
 async def _proxy_harness_report(
     *, host_registry: HostRegistry, host_conn: HostConnection, check_latest: bool
 ) -> dict[str, Any]:
     """Ask a host for its per-harness version report (see ``host.harness_report``)."""
-    return await _send_host_request_and_wait(
+    from omnigent.server.routes.hosts import proxy_host_rpc
+
+    request_id = secrets.token_hex(8)
+    return await proxy_host_rpc(
         host_registry=host_registry,
         host_conn=host_conn,
+        request_id=request_id,
         pending=host_conn.pending_harness_reports,
-        build_frame=lambda request_id: HostHarnessReportFrame(
-            request_id=request_id, check_latest=check_latest
-        ),
+        frame=HostHarnessReportFrame(request_id=request_id, check_latest=check_latest),
         timeout_s=_HARNESS_REPORT_TIMEOUT_S,
-        action="harness report",
+        action="send its harness report",
     )
 
 
@@ -117,17 +75,17 @@ async def _proxy_update_harness(
     *, host_registry: HostRegistry, host_conn: HostConnection, harness: str, force: bool
 ) -> dict[str, Any]:
     """Ask a host to upgrade one harness CLI and verify it (``host.update_harness``)."""
-    from omnigent.server.routes.hosts import _INSTALL_HARNESS_TIMEOUT_S
+    from omnigent.server.routes.hosts import _INSTALL_HARNESS_TIMEOUT_S, proxy_host_rpc
 
-    return await _send_host_request_and_wait(
+    request_id = secrets.token_hex(8)
+    return await proxy_host_rpc(
         host_registry=host_registry,
         host_conn=host_conn,
+        request_id=request_id,
         pending=host_conn.pending_harness_updates,
-        build_frame=lambda request_id: HostUpdateHarnessFrame(
-            request_id=request_id, harness=harness, force=force
-        ),
+        frame=HostUpdateHarnessFrame(request_id=request_id, harness=harness, force=force),
         timeout_s=_INSTALL_HARNESS_TIMEOUT_S,
-        action="update_harness",
+        action="update the harness",
     )
 
 
@@ -170,7 +128,7 @@ def register_harness_routes(
     ],
 ) -> None:
     """Share the install gate and readiness snapshot with the install route."""
-    from omnigent.server.routes.hosts import _connected_owned_host
+    from omnigent.server.routes.hosts import _connected_owned_host, proxy_host_rpc
 
     @router.get("/hosts/{host_id}/harnesses/report")
     async def get_host_harness_report(
@@ -340,13 +298,15 @@ def register_harness_routes(
             )
         if action == "save" and agent is not None and agent["id"] is None:
             _refuse_reserved_name(agent)
-        result = await _send_host_request_and_wait(
+        request_id = secrets.token_hex(8)
+        result = await proxy_host_rpc(
             host_registry=host_registry,
             host_conn=conn,
+            request_id=request_id,
             pending=conn.pending_harness_reports,
-            build_frame=lambda request_id: HostAcpAgentsFrame(request_id, action, agent),
+            frame=HostAcpAgentsFrame(request_id, action, agent),
             timeout_s=_HARNESS_REPORT_TIMEOUT_S,
-            action="the ACP agent request",
+            action="answer the ACP agent request",
         )
         if result.get("status") != "ok":
             raise HTTPException(
