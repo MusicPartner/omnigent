@@ -13,6 +13,7 @@ import subprocess
 from collections.abc import Callable
 from typing import Any
 
+from omnigent._fork.copilot_native_subagents import cli_ended
 from omnigent._fork.patches import Patch, register, replaces_upstream
 
 _BRIDGE = "omnigent.harnesses.copilot_native.bridge"
@@ -27,13 +28,11 @@ def _wrap_set_terminal_exit_publisher(
     @functools.wraps(original)
     def set_publisher(self: Any, publisher: Callable[[Any], None]) -> None:
         def publish(event: Any) -> None:
-            if (
-                event.terminal_name == "copilot"
-                and event.exit_status == 0
-                and _LEFT_BY_A_PERSON.search(event.last_output or "")
-            ):
-                # The runner settles an exit after a finished turn to idle, which this is.
-                event = dataclasses.replace(event, session_was_waiting=True)
+            if event.terminal_name == "copilot":
+                cli_ended(event.session_id)
+                if event.exit_status == 0 and _LEFT_BY_A_PERSON.search(event.last_output or ""):
+                    # The runner settles an exit after a finished turn to idle, which this is.
+                    event = dataclasses.replace(event, session_was_waiting=True)
             publisher(event)
 
         original(self, publish)
@@ -79,8 +78,7 @@ register(
         "SessionResourceRegistry.set_terminal_exit_publisher",
         _wrap_set_terminal_exit_publisher,
         "19b408f9bd5cde67",
-        "a person who leaves Copilot with /exit gets a normal end, not a failed session",
-        layer=1,
+        "/exit is a normal end, and a Copilot that died without a record ends its sub-agents",
     )
 )
 register(

@@ -29,7 +29,6 @@ if TYPE_CHECKING:
 
     from omnigent.harness_plugins import NativeCodingAgent
     from omnigent.harnesses.copilot_native.forwarder import _ForwardAction, _ForwardState
-    from omnigent.runner.resource_registry import TerminalExitEvent
     from omnigent.runner.subagent_work import _SubagentWorkEntry
 
 _logger = logging.getLogger(__name__)
@@ -392,22 +391,10 @@ def wrap_supervise_copilot_forwarder(
     return supervise
 
 
-def _wrap_set_terminal_exit_publisher(
-    original: Callable[..., None], _module: Any
-) -> Callable[..., None]:
-    """Tell the forwarder when the CLI's terminal ends by itself; it writes no record then."""
-
-    @functools.wraps(original)
-    def set_publisher(self: Any, publisher: Callable[[TerminalExitEvent], None]) -> None:
-        def publish(event: TerminalExitEvent) -> None:
-            subagents = _live.get(event.session_id)
-            if subagents is not None and event.terminal_name == "copilot":
-                subagents.cli_gone = True
-            publisher(event)
-
-        original(self, publish)
-
-    return set_publisher
+def cli_ended(session_id: str) -> None:
+    """Tell the forwarder that the CLI's terminal ended by itself; it writes no record then."""
+    if (subagents := _live.get(session_id)) is not None:
+        subagents.cli_gone = True
 
 
 def _wrap_subagent_needs_inbox_wake(
@@ -458,15 +445,6 @@ register(
         wrap_supervise_copilot_forwarder,
         "9cc18ad3f86fb6aa",
         "show each Copilot sub-agent as a child session",
-    )
-)
-register(
-    Patch(
-        "omnigent.runner.resource_registry",
-        "SessionResourceRegistry.set_terminal_exit_publisher",
-        _wrap_set_terminal_exit_publisher,
-        "19b408f9bd5cde67",
-        "end the sub-agents of a Copilot CLI that died without a record",
     )
 )
 register(
