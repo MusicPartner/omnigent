@@ -8548,13 +8548,15 @@ def _expect_the_efforts_of_copilots_first_sdk(
     )
 
 
-def _show_an_acp_call_by_its_title(
+def _give_copilot_no_restart_notice(
     _module: types.ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The fork names a call after what it does: inner/test_fork_copilot_acp_transcript.py."""
-    from omnigent._fork import copilot_acp_transcript
+    """The fork tells a Copilot session about a restart of its host, as it does for the others."""
+    from omnigent.runtime import host_restart
 
-    monkeypatch.setattr(copilot_acp_transcript, "card_name", lambda _update: None)
+    assert "copilot" in host_restart._NOTICE_HARNESSES
+    kept = frozenset(host_restart._NOTICE_HARNESSES) - {"copilot"}
+    monkeypatch.setattr(host_restart, "_NOTICE_HARNESSES", kept)
 
 
 def _leave_out_what_fills_copilots_context_ring(
@@ -8641,9 +8643,9 @@ _TOLD_ABOUT_THE_FORK: dict[
         _count_the_launch_hooks_of_claude_and_codex,
         "assert calls == Counter(dict.fromkeys(listed, 1))",
     ),
-    "tests/inner/test_acp_executor.py::test_end_to_end_against_fake_acp_agent": (
-        _show_an_acp_call_by_its_title,
-        'assert tool_reqs[0].name == "shell"',
+    "tests/runtime/test_prompt.py::test_restart_notice_excludes_copilot": (
+        _give_copilot_no_restart_notice,
+        'assert notices.instructions("example-session") == ()',
     ),
     "tests/inner/test_copilot_executor.py::test_resolve_reasoning_effort": (
         _expect_the_efforts_of_copilots_first_sdk,
