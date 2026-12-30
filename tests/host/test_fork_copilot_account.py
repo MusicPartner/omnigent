@@ -9,6 +9,8 @@ from types import SimpleNamespace
 from typing import Any
 
 import httpx
+import keyring
+import keyring.errors
 import pytest
 
 from omnigent.host.frames import (
@@ -26,6 +28,7 @@ from tests.host.test_connect import _FakeTunnel, _make_host_process
 FORMS = ["copilot", "copilot-native", "acp:copilot-cli"]
 _TOKEN_VARIABLES = ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN")
 _RUNTIME_IS_HERE = change._runtime_is_here
+_SDK_INSTALLED = "omnigent.onboarding.fork_copilot_install.copilot_sdk_is_installed"
 _USER_CODE = "ABCD-1234"
 _CODE = {
     "kind": "device-code",
@@ -88,6 +91,7 @@ def quick_host(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
     for name in _TOKEN_VARIABLES:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(httpx, "get", lambda _url, **_options: httpx.Response(200))
+    monkeypatch.setattr(_SDK_INSTALLED, lambda: False)
 
 
 @pytest.fixture
@@ -602,6 +606,86 @@ def test_a_change_that_fails_puts_the_earlier_token_back(
     assert said == f"could not store the token (OSError){lost}"
     assert secrets.load_secret("copilot") == (earlier if comes_back else _NEW)
     assert _NEW not in caplog.text and _EARLIER not in caplog.text
+
+
+class _Keyring:
+    """A credential store of the system that may refuse to be read, or only to be written."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, *, reads: bool, held: str | None) -> None:
+        self.reads, self.held = reads, held
+        monkeypatch.delenv("OMNIGENT_DISABLE_KEYRING")
+        monkeypatch.setattr(keyring, "get_password", self._get)
+        for name in ("set_password", "delete_password"):
+            monkeypatch.setattr(keyring, name, self._refuse)
+
+    def _get(self, _service: str, _name: str) -> str | None:
+        return self.held if self.reads else self._refuse()
+
+    def _refuse(self, *_args: str) -> None:
+        raise keyring.errors.KeyringError("no backend")
+
+
+def test_a_host_without_a_keyring_keeps_the_token_in_its_file(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _Keyring(monkeypatch, reads=False, held=None)
+    for token in (_EARLIER, _NEW):
+        assert change.store_copilot_token(token) is None
+        assert resolve_copilot_github_token() == token
+
+
+@pytest.mark.parametrize("held", [_EARLIER, None], ids=["replaces", "first"])
+def test_a_token_that_the_keyring_refuses_is_not_called_stored(
+    monkeypatch: pytest.MonkeyPatch, held: str | None
+) -> None:
+    from omnigent.onboarding import secrets
+
+    _Keyring(monkeypatch, reads=True, held=held)
+    assert change.store_copilot_token(_NEW) == "could not store the token (PermissionError)"
+    assert secrets.load_secret("copilot") == held
+    # A keyring that is locked later must not bring it up.
+    assert secrets._read_secrets_file() == {}
+
+
+@pytest.mark.parametrize(
+    ("models", "earlier", "sdk", "stored"),
+    [
+        ([{"id": "auto"}], _EARLIER, True, True),
+        ([], _EARLIER, True, False),
+        (RuntimeError(f"403 for {_NEW}"), _EARLIER, True, False),
+        # A first token replaces none, and without the SDK nothing can ask.
+        ([], None, True, True),
+        ([], _EARLIER, False, True),
+    ],
+    ids=["has-copilot", "no-models", "forbidden", "first", "no-sdk"],
+)
+def test_a_token_without_copilot_replaces_none(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    models: list[dict[str, str]] | Exception,
+    earlier: str | None,
+    sdk: bool,
+    stored: bool,
+) -> None:
+    async def list_models(token: str, host: str | None) -> list[dict[str, str]]:
+        assert (token, host) == (_NEW, None)
+        logging.getLogger("copilot.client").warning("[CLI] refused %s", token)
+        if isinstance(models, Exception):
+            raise models
+        return models
+
+    if earlier:
+        assert change.store_copilot_token(earlier) is None
+    monkeypatch.setattr(_SDK_INSTALLED, lambda: sdk)
+    monkeypatch.setattr("omnigent.inner.copilot_models._list_with_client", list_models)
+    caplog.set_level(logging.DEBUG)
+
+    said = change.store_copilot_token(_NEW)
+
+    refused = "GitHub Copilot lists no models for the token, so nothing changed"
+    assert said == (None if stored else refused)
+    assert resolve_copilot_github_token() == (_NEW if stored else earlier)
+    assert _NEW not in caplog.text
 
 
 def test_a_token_that_cannot_be_stored_is_not_in_the_reason(

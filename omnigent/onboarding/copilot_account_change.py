@@ -52,7 +52,8 @@ class _NoSecrets(logging.Filter):
         return True
 
 
-_NO_SECRETS = _NoSecrets()
+for _name in ("copilot._jsonrpc", "copilot.client"):
+    logging.getLogger(_name).addFilter(_NoSecrets())
 
 
 @contextlib.asynccontextmanager
@@ -119,8 +120,6 @@ async def _start_client() -> Any:
     from omnigent.inner.copilot_cli_agent import COPILOT_PRIVACY_ENV
     from omnigent.inner.copilot_executor import _configured_github_host, _safe_stop
 
-    for name in ("copilot._jsonrpc", "copilot.client"):
-        logging.getLogger(name).addFilter(_NO_SECRETS)
     env = _session_env()
     for name in (*COPILOT_TOKEN_ENV_VARS, COPILOT_HOST_ENV_VAR):
         env.pop(name, None)
@@ -317,12 +316,15 @@ def store_copilot_token(token: str) -> str | None:
 
     A token that was stored before stays unless GitHub takes the new one and it is stored whole.
     """
+    from omnigent.errors import OmnigentError
+    from omnigent.inner import copilot_executor, copilot_models
     from omnigent.onboarding import secrets as secret_store
     from omnigent.onboarding.copilot_auth import (
         COPILOT_SECRET_NAME,
         copilot_github_token_settings,
         looks_like_github_copilot_token,
     )
+    from omnigent.onboarding.fork_copilot_install import copilot_sdk_is_installed
     from omnigent.onboarding.harness_auth import _config_writer
 
     token = token.strip()
@@ -337,10 +339,21 @@ def store_copilot_token(token: str) -> str | None:
     # The text of an error could hold a token, so only its type is told.
     try:
         earlier = secret_store.load_secret(COPILOT_SECRET_NAME)
+    except OmnigentError:
+        earlier = None  # no keyring here, and none in the file that is used instead
     except Exception as exc:
         return f"could not store the token ({type(exc).__name__})"
+    if earlier and copilot_sdk_is_installed():  # GitHub also knows accounts without Copilot
+        models = None
+        asked = copilot_models._list_with_client(token, copilot_executor._configured_github_host())
+        with contextlib.suppress(Exception):
+            models = asyncio.run(asyncio.wait_for(asked, _CALL_TIMEOUT_S))
+        if not models:
+            return "GitHub Copilot lists no models for the token, so nothing changed"
     try:
         secret_store.store_secret(COPILOT_SECRET_NAME, token)
+        if secret_store.load_secret(COPILOT_SECRET_NAME) != token:
+            raise PermissionError  # the keyring, which is read before the file, refused it
         _load, save = _config_writer()
         settings = copilot_github_token_settings(f"keychain:{COPILOT_SECRET_NAME}")
         save(settings, deep_merge_providers=True)
@@ -351,6 +364,9 @@ def store_copilot_token(token: str) -> str | None:
                 secret_store.delete_secret(COPILOT_SECRET_NAME)
             elif secret_store.load_secret(COPILOT_SECRET_NAME) != earlier:
                 secret_store.store_secret(COPILOT_SECRET_NAME, earlier)
+            elif (kept := secret_store._read_secrets_file()).get(COPILOT_SECRET_NAME) == token:
+                del kept[COPILOT_SECRET_NAME]
+                secret_store._write_secrets_file(kept)
         except Exception as again:
             return f"{reason}, nor put the earlier one back ({type(again).__name__})"
         return reason
