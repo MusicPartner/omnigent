@@ -8307,7 +8307,14 @@ def create_runner_app(
             client = await manager.get_client(
                 conv_id,
                 harness_name,
-                env=worker_start_env(conv_id, harness_name, spawn_env, startup_labels),
+                env=worker_start_env(
+                    conv_id,
+                    harness_name,
+                    spawn_env,
+                    startup_labels,
+                    # The control names no model, and only the live worker has what it compacts.
+                    keep_model=conv_id in _sdk_compact_inprogress and manager.has_session(conv_id),
+                ),
             )
         except RuntimeError as exc:
             return JSONResponse(

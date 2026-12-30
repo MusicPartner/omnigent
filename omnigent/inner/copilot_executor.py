@@ -873,6 +873,11 @@ class CopilotExecutor(Executor):
         tools_fp = _tools_fingerprint(tools)
         state = self._session_states.setdefault(session_key, _CopilotSessionState())
         self._sdk.start_turn(state)
+        compacts = is_compact(_latest_user_text(messages))
+        if compacts and state.has_sent_prompt:
+            # It works on what the open session has read, whatever was chosen since.
+            system_prompt, model = state.system_prompt or "", state.model
+            reasoning_effort = state.reasoning_effort
 
         # System prompt, model, and reasoning effort are all fixed at session
         # creation, so a change to any of them means a fresh session (otherwise
@@ -887,7 +892,7 @@ class CopilotExecutor(Executor):
             state = _CopilotSessionState()
             self._session_states[session_key] = state
         is_first_turn = not state.has_sent_prompt
-        if is_first_turn and is_compact(_latest_user_text(messages)):
+        if is_first_turn and compacts:
             yield TextChunk(text=NOTHING_TO_COMPACT)
             yield TurnComplete(response=NOTHING_TO_COMPACT)
             return

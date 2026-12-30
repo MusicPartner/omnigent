@@ -52,7 +52,11 @@ from omnigent.runner.resource_registry import SessionResourceRegistry
 from omnigent.runtime import launch_contributions
 from omnigent.runtime.harnesses import _HARNESS_MODULES
 from omnigent.runtime.harnesses.process_manager import HarnessProcessManager
-from omnigent.runtime.launch_contributions import note_session_labels, wrap_build_spawn_env
+from omnigent.runtime.launch_contributions import (
+    note_session_labels,
+    worker_start_env,
+    wrap_build_spawn_env,
+)
 from omnigent.spec.types import AgentSpec, ApiKeyAuth, ExecutorSpec, ProviderAuth
 from tests._helpers.managed_route import (
     forget_sessions,
@@ -673,6 +677,30 @@ async def test_clearing_a_pick_starts_a_worker_without_the_runners_own_model(
     assert [value for value, _pid in seen] == ["picked", "", ""]
     # The cleared pick starts a new worker, which the next turn keeps.
     assert seen[0][1] != seen[1][1] == seen[2][1]
+
+
+@pytest.mark.parametrize("harness", ["claude-sdk", "copilot"])
+@pytest.mark.usefixtures("host_config")
+async def test_a_compaction_keeps_the_worker_that_runs_a_picked_model(
+    harness: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(_HARNESS_MODULES, harness, "tests.runtime.harnesses._test_harness")
+    route_session("s1", FAMILY_OF[harness], CID, SDK_DELIVERED)
+    pids = []
+    with tempfile.TemporaryDirectory(
+        prefix="conn-pm-", dir="/tmp" if sys.platform != "win32" else None
+    ) as socket_root:
+        manager = HarnessProcessManager(tmp_parent=Path(socket_root))
+        await manager.start(sweep_orphans=False)
+        try:
+            for pick, compacts in (("picked", False), (None, True), ("picked", False)):
+                built = _spawn(harness, model_override=pick)
+                env = worker_start_env("s1", harness, built, {}, keep_model=compacts)
+                client = await manager.get_client("s1", harness, env)
+                pids.append((await client.get("/pid")).json()["pid"])
+        finally:
+            await manager.shutdown()
+    assert len(set(pids)) == 1
 
 
 @pytest.mark.parametrize("harness", ["claude-sdk", "codex"])

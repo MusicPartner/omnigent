@@ -412,12 +412,23 @@ def worker_start_env(
     harness: str,
     env: Mapping[str, str] | None,
     labels: Mapping[str, str] | None,
+    *,
+    keep_model: bool = False,
 ) -> dict[str, str] | None:
-    """The environment ``process_manager.get_client`` starts *harness* with."""
+    """The environment ``process_manager.get_client`` starts *harness* with.
+
+    :param keep_model: Leave the model out. Another one than the live worker's would replace the
+        worker, and the conversation it holds would be gone.
+    """
     request = LaunchRequest(
         LaunchStage.WORKER_START, harness, harness, session_id, env, labels=labels
     )
-    return compose_env(request)
+    composed = compose_env(request)
+    if keep_model and composed:
+        from omnigent.harness_plugins import model_env_keys
+
+        composed.pop(model_env_keys().get(harness, ""), None)
+    return composed
 
 
 def wrap_parse_envelope(original: Callable[..., Any]) -> Callable[..., Any]:
