@@ -110,8 +110,10 @@ async def launch_with_policies(
     """*launch* the finished *spec*, or raise when its tool calls would skip the policies."""
     import asyncio
 
+    from omnigent._fork.copilot_native_hook_watch import _watches
     from omnigent._fork.copilot_native_modes import Modes, chosen_modes
     from omnigent._fork.copilot_started_modes import MODES, split_mode_args
+    from omnigent.harnesses.copilot_native import bridge
 
     modes = chosen_modes(labels)
     # The runner gives a Factory role's session its default as arguments. Without labels no
@@ -120,10 +122,14 @@ async def launch_with_policies(
     if modes is not None or mode in ("manual", "plan"):
         spec = dataclasses.replace(spec, args=args)
         modes = modes or Modes(*MODES[mode or "manual"])
+    bridge_dir = bridge.bridge_dir_for_session_id(session_id)
+    earlier = _watches.get(bridge_dir)
     spec = await asyncio.to_thread(_with_working_hooks, session_id, spec, modes)
     running = _running_terminal(registry, session_id)
     if running is None:
         _expect_hooks(session_id)
+    elif earlier is not None:
+        _watches[bridge_dir].began = earlier.began  # it runs since then
     view = await launch(spec)
     # A terminal that already ran is kept as it is.
     if modes is not None and "-i" in spec.args and running is None:

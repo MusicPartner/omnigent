@@ -8,6 +8,7 @@ not handed over: it ends, and the new session starts its own. After ``/clear``, 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
@@ -59,14 +60,46 @@ async def release_terminal(session_id: str) -> Response:
             },
         )
     recording = session.elsewhere() if session is not None else None
-    terminal = _terminals.get(bridge.bridge_dir_for_session_id(session_id))
+    bridge_dir = bridge.bridge_dir_for_session_id(session_id)
+    terminal = _terminals.get(bridge_dir)
     if terminal is not None and terminal.running():
+        await asyncio.to_thread(_continues_in, bridge_dir, "")
         await terminal.end()
     events_file = recording / "events.jsonl" if recording is not None else None
     if events_file is None or not await asyncio.to_thread(events_file.exists):
         return Response(status_code=200)
     _unposted.add(events_file)
     return JSONResponse({"external_session_id": events_file.parent.name})
+
+
+async def name_new_chat(source_id: str, session_id: str) -> Response:
+    """Let the command line that showed the ended terminal of *source_id* open *session_id*."""
+    from omnigent.harnesses.copilot_native import bridge
+
+    bridge_dir = bridge.bridge_dir_for_session_id(source_id)
+    await asyncio.to_thread(_continues_in, bridge_dir, session_id)
+    return Response(status_code=200)
+
+
+def _continues_in(bridge_dir: Path, session_id: str) -> None:
+    """Write the new chat's id, empty while it is not known."""
+    from omnigent._fork.copilot_native_hook_watch import CONTINUED_FILE
+
+    # Without a terminal there is no folder, and nobody to tell.
+    with contextlib.suppress(OSError):
+        (bridge_dir / CONTINUED_FILE).write_text(session_id, encoding="utf-8")
+
+
+def _can_leave(session: _Session) -> bool:
+    """Whether the terminal rests and holds no text that a person has begun to type."""
+    from omnigent._fork.copilot_native_pane import _composer
+    from omnigent._fork.copilot_native_status import _rests
+    from omnigent.harnesses.copilot_native import bridge
+
+    if session.log is None or _rests(session) is None:
+        return False
+    composer = _composer(bridge.capture_copilot_pane(session.log[1]) or "")
+    return composer is None or not composer.text
 
 
 async def continue_elsewhere(
@@ -81,21 +114,24 @@ async def continue_elsewhere(
     :param connection: What the mirror was started with.
     :param tell: Shows a person why the chat stays behind.
     """
-    from omnigent._fork.copilot_native_status import _rests
+    from omnigent._fork.copilot_native_hook_watch import CONTINUED_FILE
     from omnigent.cli_auth import open_server_client
 
     seen: Path | None = None
+    refused: Path | None = None
     refusals = 0
     wait_s = _LOOK_S
-    while refusals < _REFUSALS:
+    while True:
         await asyncio.sleep(wait_s)
         wait_s = _LOOK_S
         try:
             before, seen = seen, session.elsewhere()
+            if seen != before:
+                refusals, refused = 0, None
             # The second look: Copilot may only be on its way from one recording to the other.
-            if seen is None or seen != before or session.works() or not session.has_terminal():
+            if seen in (None, refused) or seen != before or session.works():
                 continue
-            if await asyncio.to_thread(_rests, session) is None:
+            if not session.has_terminal() or not await asyncio.to_thread(_can_leave, session):
                 continue
             wait_s = _RETRY_S
             async with open_server_client(
@@ -110,8 +146,11 @@ async def continue_elsewhere(
                 )
             if answer.is_success:
                 return
+            if session.log is not None:  # nobody need wait for the new chat
+                (session.log[1] / CONTINUED_FILE).unlink(missing_ok=True)
             refusals += answer.is_client_error
-            if refusals == _REFUSALS:
+            if refusals >= _REFUSALS:
+                refused = seen
                 await tell(
                     "GitHub Copilot began another conversation in its terminal, and this chat "
                     f"does not show it: {_reason(answer)}"

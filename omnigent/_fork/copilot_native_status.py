@@ -88,8 +88,19 @@ class _Session:
         watch = _watches.get(self.log[1]) if self.log else None
         if self.log is None or watch is None:
             return None
-        written = {lock.parent for lock in list(watch.locks.values())}
+        # A lock stays behind when its Copilot ended badly, and also in the recording left with
+        # /new. The mirror starts after Copilot, so a lock of this launch is newer than it.
+        written = {
+            lock.parent for lock in list(watch.locks.values()) if _written_since(lock, watch.began)
+        }
         return None if self.log[0].parent in written else max(written, default=None)
+
+
+def _written_since(lock: Path, began: float) -> bool:
+    try:
+        return lock.stat().st_mtime >= began
+    except OSError:
+        return False
 
 
 # The sessions of native Copilot, and those that got a message a moment ago: before its first

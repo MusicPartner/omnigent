@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -32,7 +33,7 @@ class _Follower:
         self.screen = _RESTS
         self.own, self.new = tmp_path / "own", tmp_path / "new"
         self.session = status._Session(log=(self.own / "events.jsonl", tmp_path / "bridge"))
-        self.watch = hook_watch._Watch([], set())
+        self.watch = hook_watch._Watch([], set(), began=1_500_000_000)
         self.writes_in(self.own)
         monkeypatch.setitem(hook_watch._watches, tmp_path / "bridge", self.watch)
         monkeypatch.setattr(clear, "_LOOK_S", 0.005)
@@ -53,7 +54,10 @@ class _Follower:
         return answer
 
     def writes_in(self, folder: Path) -> None:
-        self.watch.locks["inuse.7.lock"] = folder / "inuse.7.lock"
+        folder.mkdir(exist_ok=True)
+        lock = folder / "inuse.42.lock"
+        lock.touch()
+        self.watch.locks[lock.name] = lock
 
     async def _tell(self, text: str) -> None:
         self.told.append(text)
@@ -95,12 +99,68 @@ async def test_a_refusal_that_passes_is_not_told(follower: _Follower) -> None:
     assert (len(follower.sent), follower.told) == (4, [])
 
 
-async def test_a_person_reads_why_a_chat_stays_behind(follower: _Follower) -> None:
+async def test_a_person_reads_why_a_chat_stays_behind_and_the_next_clear_is_tried(
+    follower: _Follower, tmp_path: Path
+) -> None:
     follower.answers = [_SUB_AGENT]
     follower.writes_in(follower.new)
-    await asyncio.wait_for(follower.follow(), 5)
+    task = follower.follow()
+    await poll_until_async(lambda: bool(follower.told), interval_s=0.005)
+    await asyncio.sleep(0.1)  # custom-lint: disable=sleep-then-assert -- absence is checked
     assert len(follower.sent) == clear._REFUSALS
     assert len(follower.told) == 1 and follower.told[0].endswith("/clear is only for a chat")
+
+    follower.answers = [_DONE]
+    follower.writes_in(tmp_path / "newer")
+    await asyncio.wait_for(task, 5)
+    assert (len(follower.sent), len(follower.told)) == (clear._REFUSALS + 1, 1)
+
+
+async def test_the_chat_waits_for_text_that_a_person_types(follower: _Follower) -> None:
+    follower.screen = _RESTS.replace("┃\n", "┃ and then\n")
+    follower.writes_in(follower.new)
+    task = follower.follow()
+    await asyncio.sleep(0.1)  # custom-lint: disable=sleep-then-assert -- absence is checked
+    assert follower.sent == []
+    follower.screen = _RESTS
+    await asyncio.wait_for(task, 5)
+
+
+def _look(follower: _Follower, *newest_first: Path) -> Path | None:
+    """What the runner finds, with the recordings changed in this order."""
+    for age, folder in enumerate(newest_first):
+        os.utime(folder, (2_000_000_000 - age, 2_000_000_000 - age))
+    hook_watch._look(follower.watch, follower.own)
+    return follower.session.elsewhere()
+
+
+def _left_behind(folder: Path, name: str) -> None:
+    folder.mkdir(exist_ok=True)
+    (folder / name).touch()
+    os.utime(folder / name, (1_000_000_000, 1_000_000_000))
+
+
+def test_the_lock_of_an_ended_copilot_does_not_hold_the_chat_back(follower: _Follower) -> None:
+    """After a resume the recording can still have the lock of the Copilot before it."""
+    follower.watch.locks.clear()
+    _left_behind(follower.own, "inuse.7.lock")
+    (follower.own / "inuse.42.lock").touch()
+    assert _look(follower, follower.own) is None
+    # /new: the lock is in both recordings from then on.
+    follower.new.mkdir()
+    (follower.new / "inuse.42.lock").touch()
+    assert _look(follower, follower.new, follower.own) == follower.new
+
+
+def test_a_reopened_chat_does_not_follow_the_chat_that_left_it(follower: _Follower) -> None:
+    """/new left one lock name in both recordings, and the new chat is the active one."""
+    follower.watch.locks.clear()
+    for folder in (follower.own, follower.new):
+        _left_behind(folder, "inuse.7.lock")
+    (follower.new / "inuse.50.lock").touch()
+    assert _look(follower, follower.new, follower.own) is None  # its Copilot is only starting
+    (follower.own / "inuse.42.lock").touch()
+    assert _look(follower, follower.new, follower.own) is None
 
 
 async def test_the_new_session_shows_what_copilot_wrote_before_it(

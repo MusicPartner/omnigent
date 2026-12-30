@@ -30,6 +30,7 @@ import click
 import httpx
 import yaml
 
+from omnigent._fork.copilot_native_hook_watch import continued_chat
 from omnigent._platform import resolve_cli_binary
 from omnigent._runner_startup import RunnerStartupProgress, runner_startup_progress
 from omnigent._wrapper_labels import COPILOT_NATIVE_WRAPPER_VALUE as _WRAPPER_LABEL_VALUE
@@ -323,6 +324,23 @@ def _run_with_remote_server(
             if prepared.cold_resumed:
                 echo_native_cold_resume_hint(agent_label="copilot")
             await _attach_terminal_resource(prepared)
+            # /clear and /new go on in a new chat with a terminal of its own.
+            while new_chat := await continued_chat(prepared.session_id):
+                click.echo(
+                    f"This conversation goes on in a new chat, {new_chat}: "
+                    f"{conversation_url(base_url, new_chat)}",
+                    err=True,
+                )
+                prepared = await _prepare_copilot_terminal_via_daemon(
+                    base_url=base_url,
+                    headers=headers,
+                    session_id=new_chat,
+                    session_bundle=None,
+                    copilot_args=(),
+                    host_id=host_id,
+                    workspace=str(Path.cwd().resolve()),
+                )
+                await _attach_terminal_resource(prepared)
             if resolved_session_id is None:
                 echo_native_resume_hint(
                     native_command="copilot",

@@ -6,6 +6,7 @@ import httpx
 import pytest
 
 from omnigent._fork.unattended import EXECUTION, LABEL, MODE
+from omnigent._wrapper_labels import COPILOT_NATIVE_WRAPPER_VALUE, WRAPPER_LABEL_KEY
 from omnigent.server.routes.sessions import routes_events
 from omnigent.stores.conversation_store.sqlalchemy_store import SqlAlchemyConversationStore
 from tests.server.integration._session_continuation import (
@@ -72,6 +73,7 @@ async def test_a_cleared_terminal_resumes_what_copilot_wrote_since(
     resolve_harness_as(monkeypatch, "copilot-native")
     store = SqlAlchemyConversationStore(db_uri)
     source_id = await create_placed_session(client, store)
+    store.set_labels(source_id, {WRAPPER_LABEL_KEY: COPILOT_NATIVE_WRAPPER_VALUE})
     at_start: list[str | None] = []
 
     def note_native_id() -> None:
@@ -90,6 +92,9 @@ async def test_a_cleared_terminal_resumes_what_copilot_wrote_since(
     assert live_runner.superseded == [(source_id, new_id, "clear")]
     # The runner starts the terminal at once, so the id must be there before.
     assert at_start == [recording]
+    # The runner tells `omnigent copilot`, which showed the old terminal, where to go on.
+    told = {"type": "clear", "continued_from": source_id}
+    assert live_runner.posts[-1] == (f"/v1/sessions/{new_id}/events", told)
 
 
 async def test_the_copilot_terminal_is_not_rewound(

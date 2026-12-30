@@ -8,7 +8,9 @@ hold a person's choice, so each form of Copilot applies it and reads it back in 
 from __future__ import annotations
 
 import functools
+import inspect
 from collections.abc import Callable, Mapping, Sequence
+from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any
 
 from omnigent._fork.copilot_modes import EXECUTION, LABEL, MODE
@@ -315,11 +317,64 @@ def _uploaded_modes(original: Callable[..., Any], _module: object) -> Callable[.
     return persist
 
 
+def refuse_without_approvals(
+    harness: str | None, args: Sequence[str] | None, labels: Mapping[str, str]
+) -> None:
+    """Refuse launch arguments or a label that start a session without permission checks."""
+    from omnigent.errors import ErrorCode, OmnigentError
+    from omnigent.server.scheduled.fire import launch_args_skip_approval
+    from omnigent.server.scheduled.harness_settings import CODEX_NATIVE_BYPASS_SANDBOX_LABEL_KEY
+
+    if (
+        launch_args_skip_approval(list(args or ()), harness=harness)
+        or labels.get(CODEX_NATIVE_BYPASS_SANDBOX_LABEL_KEY) == "1"
+        or any(arg.startswith("--allow-all") or arg == "--yolo" for arg in args or ())
+    ):
+        raise OmnigentError(
+            "A session cannot skip permission checks", code=ErrorCode.INVALID_INPUT
+        )
+
+
+# The agent file whose upload is being stored.
+_uploaded_spec: ContextVar[Any] = ContextVar("copilot_uploaded_spec", default=None)
+
+
+def _checked_upload(original: Callable[..., Any], module: Any) -> Callable[..., Any]:
+    """Refuse arguments that skip approval, as the creation of a session from an agent does."""
+
+    @functools.wraps(original)
+    def create(*args: Any, **kwargs: Any) -> Any:
+        from omnigent.server.bundles import validate_agent_bundle
+
+        call = inspect.signature(original).bind(*args, **kwargs)
+        metadata = call.arguments["metadata"]
+        spec = call.arguments.get("spec")
+        if spec is None:
+            spec = call.arguments["spec"] = validate_agent_bundle(
+                call.arguments["bundle_bytes"],
+                enforce_handler_allowlist=True,
+                validate_policy_params=True,
+            )
+        if copilot_form(module._spec_harness(spec), spec.executor.config.get("harness")):
+            refuse_without_approvals(
+                _TERMINAL, metadata.terminal_launch_args, metadata.labels or {}
+            )
+        token = _uploaded_spec.set(spec)
+        try:
+            return original(*call.args, **call.kwargs)
+        finally:
+            _uploaded_spec.reset(token)
+
+    return create
+
+
 def _with_labels(metadata: Any) -> Any:
     left, mode = split_mode_args(metadata.terminal_launch_args)
     if mode is None:
         return metadata
-    labels = {**(metadata.labels or {}), **mode_labels(_TERMINAL, mode)}
+    spec = _uploaded_spec.get()
+    own = spec.executor.config.get("permission_mode") if spec is not None else None
+    labels = {**(metadata.labels or {}), **mode_labels(_TERMINAL, _capped(mode, own))}
     return metadata.model_copy(update={"terminal_launch_args": left or None, "labels": labels})
 
 
@@ -382,6 +437,15 @@ register(
         "d7414c53f7f052b6",
         "a scheduled run starts Copilot in the task's mode",
         layer=1,
+    )
+)
+register(
+    Patch(
+        _ORCHESTRATION,
+        "_create_session_from_bundle",
+        _checked_upload,
+        "fb45081679518a8f",
+        "an upload cannot start a Copilot terminal that skips approval",
     )
 )
 for _name, _print in (

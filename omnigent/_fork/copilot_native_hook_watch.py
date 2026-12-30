@@ -27,6 +27,9 @@ _Value = TypeVar("_Value")
 
 # The runner writes it; whoever types a message, in another process, reads it.
 _LOST_FILE = "hooks-lost"
+# Written when the terminal ends because its chat continues in a new one: empty, then the id of
+# the new chat. The command line that shows the terminal reads it.
+CONTINUED_FILE = "continued-in"
 _LOOK_S = 0.5
 # Until a hook has been called: a first tool call comes a second or more after its turn begins.
 _PROOF_S = 0.1
@@ -34,6 +37,8 @@ _PROOF_S = 0.1
 # for its repair.
 _DAMAGED_S = 60.0
 _RETRY_S = 5.0
+# How long the server may take to continue a chat in a new one.
+_MOVE_S = 30.0
 _PLUGIN_CHANGED = (
     "A program changed the files that let Omnigent check its tool calls. Send your message again: "
     "it starts GitHub Copilot again in this chat."
@@ -81,6 +86,7 @@ def watch_from(bridge_dir: Path, folder: Path) -> None:
 
     _watches[bridge_dir] = _Watch(list(settings_files(folder)), {folder})
     (bridge_dir / _LOST_FILE).unlink(missing_ok=True)
+    (bridge_dir / CONTINUED_FILE).unlink(missing_ok=True)
 
 
 def refusal(bridge_dir: Path) -> str | None:
@@ -89,6 +95,25 @@ def refusal(bridge_dir: Path) -> str | None:
         return (bridge_dir / _LOST_FILE).read_text(encoding="utf-8")
     except FileNotFoundError:
         return None
+
+
+async def continued_chat(session_id: str) -> str | None:
+    """The chat that goes on for *session_id*, whose terminal ended; ``None`` without one."""
+    import asyncio
+
+    from omnigent.harnesses.copilot_native import bridge
+
+    path = bridge.bridge_dir_for_session_id(session_id) / CONTINUED_FILE
+    deadline = time.monotonic() + _MOVE_S
+    while time.monotonic() < deadline:
+        try:
+            chat = path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return None
+        if chat:
+            return chat
+        await asyncio.sleep(_LOOK_S)
+    return None
 
 
 def _lose(bridge_dir: Path, why: str) -> str:

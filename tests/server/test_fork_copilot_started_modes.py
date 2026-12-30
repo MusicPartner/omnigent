@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 from typing import Any
 
@@ -18,11 +19,12 @@ from omnigent.harness_plugins import factory_role_modes
 from omnigent.native.permission_modes import PERMISSION_LAUNCH_ARGS, inherited_permission_mode
 from omnigent.runner.identity import RUNNER_TUNNEL_TOKEN_HEADER
 from omnigent.server.scheduled import fire, harness_settings
+from omnigent.server.schemas import SessionCreateMetadata
 from omnigent.stores.conversation_store import (
     CREATED_BY_SESSION_LABEL_KEY,
     ROLE_APPROVAL_REQUIRED_LABEL_KEY,
 )
-from tests.server.helpers import create_test_agent
+from tests.server.helpers import build_agent_bundle, create_test_agent
 
 FORMS = ["copilot-native", "copilot", "acp:copilot-cli"]
 _AGENT = SimpleNamespace(id="ag_1", bundle_location="ag_1/hash", operator_authored=False)
@@ -208,6 +210,72 @@ async def test_an_agent_file_sets_the_mode_of_a_copilot_terminal(
         labels = response.raise_for_status().json()["labels"]
         wanted = started.mode_labels("copilot-native", expected) if expected else {}
         assert _stored(labels) == wanted
+
+
+_ALLOW_ALL = ["-i", "/permissions allow-all"]
+_ASSISTED = PERMISSION_LAUNCH_ARGS["copilot-native"]["assisted"]
+
+
+@pytest.mark.parametrize("child", [False, True])
+@pytest.mark.parametrize(
+    "own,args,expected",
+    [
+        (None, _ALLOW_ALL, None),
+        ("manual", _ALLOW_ALL, None),
+        (None, ["--allow-all-tools"], None),
+        (None, ["--yolo"], None),
+        (None, _ASSISTED, "assisted"),
+        ("manual", _ASSISTED, "manual"),
+        ("plan", _ASSISTED, "plan"),
+        ("assisted", None, "assisted"),
+    ],
+)
+async def test_the_arguments_of_an_upload_do_not_skip_or_loosen_approval(
+    policy_client: httpx.AsyncClient,
+    own: str | None,
+    args: list[str] | None,
+    expected: str | None,
+    child: bool,
+) -> None:
+    config = {"harness": "copilot-native", **({"permission_mode": own} if own else {})}
+    executor = {"type": "omnigent", "config": config}
+    metadata: dict[str, Any] = {"terminal_launch_args": args}
+    if child:
+        parent = await create_test_agent(policy_client, name="parent", executor=executor)
+        metadata["parent_session_id"] = parent["_session_id"]
+        # A child's arguments come from its own file, never from the request.
+        expected = own if expected else None
+    bundle = build_agent_bundle(name="uploaded", executor=executor)
+    # The second upload of the same file is stored by another function.
+    for _ in range(2):
+        created = await policy_client.post(
+            "/v1/sessions",
+            data={"metadata": json.dumps(metadata)},
+            files={"bundle": ("agent.tar.gz", bundle, "application/gzip")},
+        )
+        if args is not None and args not in (_ASSISTED,):
+            assert created.status_code == 400, created.text
+            assert "cannot skip permission checks" in created.text
+            continue
+        session_id = created.raise_for_status().json()["session_id"]
+        session = (await policy_client.get(f"/v1/sessions/{session_id}")).json()
+        wanted = started.mode_labels("copilot-native", expected) if expected else {}
+        assert _stored(session["labels"]) == wanted
+        assert not session.get("terminal_launch_args")
+
+
+@pytest.mark.parametrize("own,expected", [(None, "allow-all"), ("manual", "manual")])
+def test_a_mode_that_an_uploaded_child_inherits_keeps_the_limit_of_its_file(
+    own: str | None, expected: str
+) -> None:
+    token = started._uploaded_spec.set(_spec(own))
+    try:
+        metadata = SessionCreateMetadata(terminal_launch_args=_ALLOW_ALL)
+        stored = started._with_labels(metadata)
+    finally:
+        started._uploaded_spec.reset(token)
+    assert stored.labels == started.mode_labels("copilot-native", expected)
+    assert stored.terminal_launch_args is None
 
 
 @pytest.mark.parametrize("form", FORMS)

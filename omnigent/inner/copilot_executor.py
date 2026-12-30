@@ -76,6 +76,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol, TypeAlias
 
+from omnigent._fork.copilot_commands import NOTHING_TO_COMPACT, is_compact
 from omnigent.llms._usage_observer import notify_from_dict as _notify_usage_from_dict
 from omnigent.model_routes import PreparedRoute
 from omnigent.runtime.mcp_tool_result import decode_mcp_image_result
@@ -876,6 +877,10 @@ class CopilotExecutor(Executor):
             state = _CopilotSessionState()
             self._session_states[session_key] = state
         is_first_turn = not state.has_sent_prompt
+        if is_first_turn and is_compact(_latest_user_text(messages)):
+            yield TextChunk(text=NOTHING_TO_COMPACT)
+            yield TurnComplete(response=NOTHING_TO_COMPACT)
+            return
         state.system_prompt = system_prompt
         state.model = model
         state.reasoning_effort = reasoning_effort

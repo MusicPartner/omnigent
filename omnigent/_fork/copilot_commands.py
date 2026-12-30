@@ -5,14 +5,11 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from fastapi.responses import JSONResponse, Response
 
 from omnigent.harness_aliases import canonicalize_harness
-
-if TYPE_CHECKING:
-    from omnigent.inner.copilot_executor import CopilotExecutor
 
 logger = logging.getLogger(__name__)
 
@@ -67,16 +64,6 @@ async def compact_terminal(session_id: str) -> Response:
 def is_compact(text: str) -> bool:
     """Whether a turn's text is the command that the runner sends for ``/compact``."""
     return text.strip() == COMPACT
-
-
-def nothing_to_compact(executor: CopilotExecutor, messages: list[Any]) -> bool:  # type: ignore[explicit-any]
-    """Whether *messages* ask to compact a client that has not read the chat yet."""
-    from omnigent.inner.copilot_executor import _latest_user_text
-
-    if not is_compact(_latest_user_text(messages)):
-        return False
-    state = executor._session_states.get(executor._session_key(messages))
-    return state is None or not state.has_sent_prompt
 
 
 async def compact_sdk_session(session: Any, timeout_s: float) -> None:  # type: ignore[explicit-any]

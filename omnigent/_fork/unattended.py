@@ -25,6 +25,7 @@ from omnigent._fork.copilot_started_modes import (
     NO_SPEC_MODE,
     copilot_form,
     mode_labels,
+    refuse_without_approvals,
     requested_labels,
 )
 from omnigent._fork.copilot_started_modes import (  # the session routes call it here
@@ -164,24 +165,6 @@ register_launch_contributor(
 )
 
 
-def _refuse_without_approvals(
-    harness: str | None, args: list[str] | None, labels: Mapping[str, str]
-) -> None:
-    """Refuse launch arguments or a label that start a session without permission checks."""
-    from omnigent.errors import ErrorCode, OmnigentError
-    from omnigent.server.scheduled.fire import launch_args_skip_approval
-    from omnigent.server.scheduled.harness_settings import CODEX_NATIVE_BYPASS_SANDBOX_LABEL_KEY
-
-    if (
-        launch_args_skip_approval(args or [], harness=harness)
-        or labels.get(CODEX_NATIVE_BYPASS_SANDBOX_LABEL_KEY) == "1"
-        or any(arg.startswith("--allow-all") or arg == "--yolo" for arg in args or ())
-    ):
-        raise OmnigentError(
-            "A session cannot skip permission checks", code=ErrorCode.INVALID_INPUT
-        )
-
-
 def review_labels(
     harness: str | None,
     raw_harness: str | None,
@@ -198,7 +181,7 @@ def review_labels(
     if harness == "acp":
         harness = builtin_acp_harness(raw_harness) or raw_harness
     if harness in COPILOT:  # A person chooses Allow all with ``permission_mode``.
-        _refuse_without_approvals(harness, args, labels)
+        refuse_without_approvals(harness, args, labels)
     if execution_mode is not None and (
         harness not in COPILOT or execution_mode not in EXECUTION_MODES
     ):
@@ -280,7 +263,7 @@ def create_labels(
     if from_agent:
         # A terminal's own replacement (/clear) copies the label its person chose, no arguments.
         chosen = {} if replacement else body.labels
-        _refuse_without_approvals(harness, body.terminal_launch_args, chosen)
+        refuse_without_approvals(harness, body.terminal_launch_args, chosen)
     if (
         not started_for_another
         and body.parent_session_id is None

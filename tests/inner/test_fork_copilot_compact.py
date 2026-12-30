@@ -10,7 +10,12 @@ import pytest
 from omnigent._fork import patches
 from omnigent._fork.copilot_commands import NOTHING_TO_COMPACT
 from omnigent.inner.copilot_executor import CopilotExecutor
-from omnigent.inner.executor import CompactionComplete, ExecutorError, TurnComplete
+from omnigent.inner.executor import (
+    CompactionComplete,
+    ExecutorConfig,
+    ExecutorError,
+    TurnComplete,
+)
 from tests.inner.test_copilot_executor import (
     _ev,
     _FakeEvent,
@@ -101,4 +106,24 @@ async def test_a_client_that_has_read_nothing_has_nothing_to_compact(
     # The next message still brings the whole chat along.
     await _turn(executor, "hi", "/compact", "go on")
     assert "Conversation so far:" in state["sent"][0]
+    await executor.close()
+
+
+@pytest.mark.parametrize(
+    "change", [{"model": "gpt-other"}, {"extra": {"reasoning_effort": "high"}}]
+)
+async def test_compact_after_a_model_or_effort_change_is_no_prompt(
+    monkeypatch: pytest.MonkeyPatch, compactions: list[Any], change: dict[str, Any]
+) -> None:
+    """The change ends the client that has read the chat, so the new one has read nothing."""
+    state = _install_fake_copilot(monkeypatch, [[_ev("ASSISTANT_MESSAGE", content="hello")]])
+    executor = CopilotExecutor(github_token="gho_x")
+    await _turn(executor, "hi")
+
+    messages = [_user("hi"), _user("/compact")]
+    config = ExecutorConfig(**change)
+    events = [event async for event in executor.run_turn(messages, [], "SYS", config)]
+
+    assert events[-1].response == NOTHING_TO_COMPACT
+    assert state["sent"] == ["hi"]
     await executor.close()
