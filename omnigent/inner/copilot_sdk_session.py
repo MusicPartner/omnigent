@@ -309,7 +309,7 @@ class CopilotSdk:
             session_options = self._session_options(
                 model, tools, system_prompt, reasoning_effort, cwd
             )
-            # Assisted runs before on_request. Keep that handler for runtime escalations.
+            # In Assisted the runtime sends its review along with each request to on_request.
             apply_session_options(executor, session_options, cwd)
             # Before the session starts: a hook could delete its own file.
             await self.repository_may_answer()
@@ -501,12 +501,24 @@ class CopilotSdk:
                 managed_approval=bool(managed),
                 needs_reviewer=self.permission_mode in PERMISSION_MODES,
                 session_rule=await self._session_rule(request, name),
+                agent_approved=self._review_approved(invocation),
             )
         )
         if decision.outcome == "approve_once":
             return PermissionDecisionApproveOnce()
         self.approval_refused |= decision.declined
         return PermissionDecisionReject(feedback=decision.feedback)
+
+    def _review_approved(self, invocation: PermissionInvocation) -> bool:
+        """Whether Copilot's own review approved this call of an Assisted session.
+
+        The runtime only sends its verdict along; approving the call is left to the client. A
+        review that failed, was skipped or wants a person approves nothing.
+        """
+        assessment = invocation.get("assisted_approval_assessment")
+        # Only a finished review has a recommendation.
+        verdict = getattr(getattr(assessment, "recommendation", None), "value", None)
+        return self.permission_mode == "assisted" and verdict == "approve"
 
     async def on_user_input_request(
         self,

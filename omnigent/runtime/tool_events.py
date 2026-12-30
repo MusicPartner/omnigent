@@ -82,6 +82,7 @@ class ToolCallEvent:
     needs_reviewer: bool = False  # the mode promises that a person decides
     one_card: bool = False  # an accepted policy card also answers the agent's own question
     session_rule: str | None = None  # the tool "don't ask again" would cover; None offers nothing
+    agent_approved: bool = False  # the agent's own review, which the mode relies on, approved it
 
 
 @dataclass(frozen=True)
@@ -468,6 +469,11 @@ class BridgePort:
         if bypass and policy.action == "allow":
             logger.info(
                 "%s permission allowed (bypassPermissions): tool=%s", event.harness, call.name
+            )
+            return PermissionDecision("approve_once")
+        if event.agent_approved and policy.action == "allow" and not event.managed_approval:
+            logger.info(
+                "%s permission allowed (agent's review): tool=%s", event.harness, call.name
             )
             return PermissionDecision("approve_once")
         ask = reviewer or getattr(self._executor, "_elicitation_handler", None)

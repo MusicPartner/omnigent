@@ -85,3 +85,48 @@ async def test_assisted_escalation_without_ui(
     assert result.kind == "reject"
     if managed:
         assert result.feedback == "Managed approval required"
+
+
+def _review(recommendation: str | None) -> dict[str, object]:
+    """What the SDK hands over beside a request; a review that failed has no recommendation."""
+    if recommendation is None:
+        return {"assisted_approval_assessment": SimpleNamespace(status="failed", reason="timeout")}
+    verdict = SimpleNamespace(value=recommendation)
+    return {
+        "assisted_approval_assessment": SimpleNamespace(status="completed", recommendation=verdict)
+    }
+
+
+@pytest.mark.parametrize(
+    ("mode", "review", "policy", "managed", "kind", "cards"),
+    [
+        ("assisted", "approve", "POLICY_ACTION_ALLOW", False, "approve-once", 0),
+        # Copilot wants a person, or its review gave no answer: the card, which is declined.
+        ("assisted", "requireApproval", "POLICY_ACTION_ALLOW", False, "reject", 1),
+        ("assisted", None, "POLICY_ACTION_ALLOW", False, "reject", 1),
+        # Its approval counts for no policy and no managed setting.
+        ("assisted", "approve", "POLICY_ACTION_ASK", False, "reject", 1),
+        ("assisted", "approve", "POLICY_ACTION_DENY", False, "reject", 0),
+        ("assisted", "approve", "POLICY_ACTION_ALLOW", True, "reject", 1),
+        ("manual", "approve", "POLICY_ACTION_ALLOW", False, "reject", 1),
+    ],
+)
+async def test_only_a_call_that_copilots_review_approved_runs_without_a_card(
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+    review: str | None,
+    policy: str,
+    managed: bool,
+    kind: str,
+    cards: int,
+) -> None:
+    _install_fake_copilot(monkeypatch)
+    monkeypatch.setenv("HARNESS_COPILOT_PERMISSION_MODE", mode)
+    executor = CopilotExecutor()
+    executor._policy_evaluator = _recording_evaluator(policy)
+    card = AsyncMock(return_value=False)
+    executor._elicitation_handler = card
+    request = _shell_permission("pwd", "call-1")
+    request.managed_approval_required = managed
+    result = await executor._on_permission_request(request, _review(review))
+    assert (result.kind, card.await_count) == (kind, cards)

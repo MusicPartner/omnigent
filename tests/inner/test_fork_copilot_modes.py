@@ -11,7 +11,7 @@ import pytest
 # The shared dev venv has no Copilot SDK (it breaks pyrefly); skip there like other Copilot tests.
 pytest.importorskip("copilot")
 from copilot.rpc import ModeSetRequest, PermissionsSetModeRequest
-from copilot.session_events import PermissionMode, SessionMode
+from copilot.session_events import PermissionMode, PermissionRequestedData, SessionMode
 
 from omnigent._fork import copilot_modes as modes
 from omnigent._fork import patches
@@ -645,3 +645,29 @@ async def test_a_parked_policy_evaluation_does_not_stall_a_gated_session(
         assert decision["permissionDecision"] == "deny"
     finally:
         await executor.close()
+
+
+async def test_the_verdict_of_the_real_sdk_is_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HARNESS_COPILOT_PERMISSION_MODE", "assisted")
+    sdk = CopilotExecutor()._sdk
+
+    def approved(assessment: dict[str, str]) -> bool:
+        data = PermissionRequestedData.from_dict(
+            {
+                "requestId": "request-1",
+                "permissionRequest": {
+                    "kind": "url",
+                    "url": "https://example.com",
+                    "intention": "",
+                },
+                "assistedApprovalAssessment": assessment,
+            }
+        )
+        return sdk._review_approved(
+            {"session_id": "s", "assisted_approval_assessment": data.assisted_approval_assessment}
+        )
+
+    assert approved({"status": "completed", "recommendation": "approve"})
+    assert not approved({"status": "completed", "recommendation": "requireApproval"})
+    assert not approved({"status": "excluded", "reason": "sandbox-bypass"})
+    assert not approved({"status": "failed", "reason": "timeout"})
