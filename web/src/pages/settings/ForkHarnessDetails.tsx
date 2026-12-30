@@ -239,9 +239,12 @@ export function useDetails(
 }
 
 /** The name that `forkHarnessMembers` adds to the credential entry of Copilot's forms. */
-interface WithReplaceToken {
-  nameAlternatives: { credentialAction: { replaceToken: string } };
-}
+type RowEntries = ReturnType<typeof harnessRowEntries>;
+type WithReplaceToken = Omit<RowEntries, "credential"> & {
+  credential: RowEntries["credential"] & {
+    nameAlternatives: { credentialAction: { replaceToken: string } };
+  };
+};
 
 /** What the page's native Credential card would show, for the fork rows' card to start from. */
 interface NativeCredential {
@@ -273,7 +276,7 @@ export function CredentialPanel({
   canSignIn,
   replaceToken,
 }: NativeCredential & ReturnType<typeof useDetails>) {
-  const { credential } = harnessRowEntries(entry);
+  const { credential } = harnessRowEntries(entry) as WithReplaceToken;
   const expired = credentialProblem && account?.expired === true;
   const description =
     expired || !forkCopy || (credentialProblem && isCopilotAccountHarness(entry.harness)) ? (
@@ -327,11 +330,9 @@ export function CredentialPanel({
           {replaceToken && (
             <Button
               size="sm"
-              {...settingsControlProps(
-                credential as typeof credential & WithReplaceToken,
-                "credentialAction",
-                { alternative: "replaceToken" },
-              )}
+              {...settingsControlProps(credential, "credentialAction", {
+                alternative: "replaceToken",
+              })}
               onClick={replaceToken}
             >
               {REPLACE_TOKEN}

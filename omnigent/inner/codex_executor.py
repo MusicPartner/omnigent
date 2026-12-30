@@ -2386,7 +2386,7 @@ def _run_codex_debug_models(
         return None
     try:
         catalog = json.loads(completed.stdout)
-    except ValueError as exc:
+    except (TypeError, ValueError) as exc:  # no stdout on Windows: a decode failed
         logger.warning("could not parse the codex model catalog (%s)", exc)
         return None
     if not _valid_model_catalog(catalog):

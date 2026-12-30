@@ -776,6 +776,8 @@ def test_servers_of_the_persons_agent_files_are_listed_with_the_agents_name(
     monkeypatch.setenv("COPILOT_HOME", str(tmp_path))
     monkeypatch.setattr(mcp_inventory, "configured_mcp_servers", list)
     monkeypatch.setattr(inventory, "copilot_cli_executable", lambda: EXECUTABLE)
+    # The probe looks the program up itself; the SDK's own lookup would run a program.
+    monkeypatch.setattr(copilot_assets, "copilot_cli_executable", lambda: EXECUTABLE)
     cli(_healthy_outputs())
 
     rows = mcp_inventory.HostMcpInventory().discover("copilot")

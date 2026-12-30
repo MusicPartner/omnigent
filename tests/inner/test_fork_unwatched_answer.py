@@ -98,7 +98,8 @@ async def test_copilot_sdk(choices: list[str]) -> None:
         {"question": "Which?", "choices": choices}, {"session_id": "s"}
     )
 
-    assert answer["answer"] == _NOBODY
+    # The page knows a missing answer by this opening.
+    assert answer["answer"] == f"No answer: {_NOBODY}"
 
 
 async def test_codex_sdk() -> None:
