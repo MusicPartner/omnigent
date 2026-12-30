@@ -121,12 +121,14 @@ async def test_a_person_reads_why_a_chat_stays_behind_and_the_next_clear_is_trie
     assert (len(follower.sent), len(follower.told)) == (clear._REFUSALS + 1, 1)
 
 
+@pytest.mark.parametrize("claimed", [True, False], ids=["continued", "made-for-a-chat"])
 async def test_a_conversation_of_another_chat_is_not_taken_from_it(
-    follower: _Follower, tmp_path: Path
+    follower: _Follower, tmp_path: Path, claimed: bool
 ) -> None:
-    taken = tmp_path / _RECORDING
-    assert copilot_import.release_recording(taken.name, "conv_before")
-    assert copilot_import.claim_recording("conv_other", taken.name, "conv_before")
+    own_of_another = bridge.copilot_session_id_for_conversation("conv_other")
+    taken = tmp_path / (_RECORDING if claimed else own_of_another)
+    assert copilot_import.release_recording(taken.name, "conv_before") is claimed
+    assert copilot_import.claim_recording("conv_other", taken.name, "conv_before") is claimed
     follower.writes_in(taken)
     task = follower.follow()
     await poll_until_async(lambda: bool(follower.told), interval_s=0.005)

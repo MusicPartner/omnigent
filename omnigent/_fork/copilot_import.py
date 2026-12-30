@@ -99,12 +99,18 @@ def claimed_by(copilot_id: str) -> str | None:
         return None
 
 
+def belongs_to_a_chat(copilot_id: str) -> bool:
+    """Whether an Omnigent chat has this recording: it claimed it, or the id was made for it."""
+    parsed = _uuid(copilot_id)
+    return parsed is not None and (parsed.version == 5 or claimed_by(copilot_id) is not None)
+
+
 def release_recording(copilot_id: str, session_id: str) -> bool:
     """Let one session that continues *session_id* open what its terminal wrote.
 
     ``False`` for a recording that another session has already.
     """
-    if _uuid(copilot_id) is None or claimed_by(copilot_id) is not None:
+    if _uuid(copilot_id) is None or belongs_to_a_chat(copilot_id):
         return False
     folder = _released_folder()
     folder.mkdir(parents=True, exist_ok=True)

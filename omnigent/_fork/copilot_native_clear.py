@@ -123,7 +123,7 @@ async def continue_elsewhere(
     :param connection: What the mirror was started with.
     :param tell: Shows a person why the chat stays behind.
     """
-    from omnigent._fork.copilot_import import claimed_by
+    from omnigent._fork.copilot_import import belongs_to_a_chat
     from omnigent._fork.copilot_native_hook_watch import CONTINUED_FILE
     from omnigent.cli_auth import open_server_client
 
@@ -143,7 +143,7 @@ async def continue_elsewhere(
                 continue
             if not session.has_terminal() or not await asyncio.to_thread(_can_leave, session):
                 continue
-            if await asyncio.to_thread(claimed_by, seen.name) is not None:
+            if await asyncio.to_thread(belongs_to_a_chat, seen.name):
                 refused = seen
                 await tell(
                     "GitHub Copilot opened a conversation in its terminal that belongs to another "
