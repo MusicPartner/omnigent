@@ -6,11 +6,13 @@ runner keeps to itself.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
+from omnigent._fork.copilot_mode_report import MODE_FRAME, post_mode
 from omnigent.inner.executor import ExecutorEvent
 from omnigent.native.session_todos import _MAX_TODOS
 from omnigent.server.schemas import _SSEEventBase
@@ -129,3 +131,29 @@ async def post_session_report(
             response.raise_for_status()
         except httpx.HTTPError as exc:
             _logger.warning("session report not stored (session=%s): %s", session_id, exc)
+
+
+def post_harness_frame(
+    client: httpx.AsyncClient,
+    session_id: str,
+    event: Mapping[str, Any],
+    chains: dict[str, asyncio.Task[object]],
+    tasks: list[asyncio.Task[object]],
+) -> bool:
+    """Send a frame that the runner keeps to the server; ``False`` for any other *event*.
+
+    In stream order, per kind of frame: the last one is the current one.
+    """
+    kind = event.get("type")
+    if kind == SESSION_REPORT_FRAME:
+        post = post_session_report(client, session_id=session_id, report=event)
+    elif kind == MODE_FRAME:
+        post = post_mode(client, session_id, event.get("permission_mode"))
+    else:
+        return False
+
+    from omnigent.runner.acp_subagent_sessions import _chain_acp_subagent_post
+
+    chains[kind] = _chain_acp_subagent_post(chains.get(kind), post)
+    tasks.append(chains[kind])
+    return True

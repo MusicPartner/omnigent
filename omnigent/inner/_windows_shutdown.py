@@ -72,6 +72,45 @@ def send_ctrl_break(pid: int) -> bool:
     return True
 
 
+def _break_console_group(process: Any, proc_module: Any) -> bool:
+    """Send CTRL_BREAK to *process*'s own console group; ``False`` when it may not get one."""
+    psutil = proc_module.psutil
+    pid = getattr(process, "pid", None)
+    if pid is None or process.returncode is not None or pid <= 1 or pid == os.getpid():
+        return False
+    # Any other PID would make Windows break every process on the console.
+    if not is_console_group_leader(process):
+        return False
+    remembered = proc_module._remember_identities(process, {})
+    current = proc_module._snapshot_identities(pid)
+    if remembered.get(pid) is not None and current.get(pid) != remembered[pid]:
+        return False
+    observed = proc_module._remember_identities(process, current)
+    # Match the census identity check before signaling the console group.
+    try:
+        same_process = pid in observed and psutil.Process(pid).create_time() == observed[pid]
+    except (psutil.NoSuchProcess, psutil.AccessDenied):
+        return False
+    return same_process and send_ctrl_break(pid)
+
+
+def wrap_terminate_tree(original: Callable[..., None], module: Any) -> Callable[..., None]:
+    """Ask a console-group leader to stop with CTRL_BREAK before its tree is terminated."""
+
+    @functools.wraps(original)
+    def terminate_tree(process: Any, *, grace: float = 0.0) -> None:
+        if not module.IS_POSIX and _break_console_group(process, module):
+            if not grace:
+                return
+            # Console children (e.g. cmd.exe running ping) may ignore CTRL_BREAK.
+            with suppress(module.psutil.TimeoutExpired):
+                module._wait_gone(process.pid, grace)
+                return
+        original(process, grace=grace)
+
+    return terminate_tree
+
+
 def install_ctrl_break_handler(server: Server) -> None:
     """Route Windows SIGBREAK (CTRL_BREAK_EVENT) to the *server*'s handler of SIGTERM.
 

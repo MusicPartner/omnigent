@@ -20,8 +20,8 @@ from omnigent.harnesses.claude_native import unverified_submit
 from omnigent.harnesses.claude_native.submit_verification import (
     SubmitBoundary,
     capture_submit_boundary,
-    has_fresh_user_prompt,
 )
+from omnigent.harnesses.claude_native.unverified_submit import has_fresh_user_prompt
 
 _RULE = "──────────────────────────────"
 _SESSION = "native-session-1"

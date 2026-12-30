@@ -141,6 +141,8 @@ _TOPIC_OWNERS = {
     "copilot_started_modes": "copilot",
     "copilot_running_mode": "copilot",
     "copilot_shells": "copilot",
+    "repl_queued_approvals": "upstream_fixes",
+    "codex_worktree_roots": "upstream_fixes",
 }
 TOPICS = {f"omnigent._fork.{name}": owner for name, owner in _TOPIC_OWNERS.items()}
 
@@ -502,9 +504,11 @@ FEATURES: tuple[ForkFeature, ...] = (
             "omnigent/_fork/claude_resume_transcript.py",
             "omnigent/_fork/codex_config_reading.py",
             "omnigent/_fork/codex_sdk_model.py",
+            "omnigent/_fork/codex_worktree_roots.py",
             "omnigent/fork_session_denial.py",
             "omnigent/_fork/process_logging_quiet_http.py",
             "omnigent/_fork/question_answers.py",
+            "omnigent/_fork/repl_queued_approvals.py",
             "omnigent/_fork/server_sessions.py",
             "omnigent/_fork/session_delete_runner_stop.py",
             "omnigent/harnesses/claude_native/panel_diagnostics.py",

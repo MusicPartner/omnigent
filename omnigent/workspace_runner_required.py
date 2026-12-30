@@ -12,7 +12,11 @@ from collections.abc import Callable
 from types import ModuleType
 from typing import Any
 
-from omnigent.runtime.filesystem_registry import RunnerRequired
+from omnigent.runtime.filesystem_registry import GitStatusUnavailable
+
+
+class RunnerRequired(GitStatusUnavailable):
+    """Repository git runs only in the session's OS environment, which is not connected."""
 
 
 def wrap_runner_required(original: Callable[..., Any], module: ModuleType) -> Callable[..., Any]:

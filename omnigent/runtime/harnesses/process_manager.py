@@ -1544,7 +1544,7 @@ class HarnessProcessManager:
             stdout=None,
             stderr=None,
             env=effective_env,
-            **_proc.windows_spawn_kwargs(),
+            **(_proc.SpawnKwargs() if _proc.IS_POSIX else _proc.spawn_kwargs()),
         )
 
     async def _close_entry(self, entry: _SubprocessEntry) -> None:

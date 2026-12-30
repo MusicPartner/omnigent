@@ -14,10 +14,10 @@ from omnigent._fork.repl_terminal_log import ModelAccessUnsupported, log_repl_cr
 from omnigent.runtime.filesystem_registry import (
     GitStatusUnavailable,
     MultiRepositoryFilesystemRegistry,
-    RunnerRequired,
     create_filesystem_registry,
 )
 from omnigent.workspace_fs import WorkspaceReader, WorkspaceReaderError
+from omnigent.workspace_runner_required import RunnerRequired
 
 _ENV = {
     **os.environ,

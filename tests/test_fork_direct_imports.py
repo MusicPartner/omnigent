@@ -49,7 +49,6 @@ _SEAMS: dict[str, Counter[str]] = {
             # Its parts are closures: the harness processes, the server client and the flag.
             "omnigent._fork.background_commands": 1,
             "omnigent._fork.copilot_commands": 1,
-            "omnigent._fork.copilot_mode_report": 1,
             "omnigent._fork.copilot_native_clear": 1,
             "omnigent._fork.copilot_running_mode": 1,
             "omnigent._fork.copilot_sdk": 1,
@@ -159,7 +158,6 @@ _LEAF_LIMITS = {
     "harnesses/codex_native/app_server.py": 2,
     "host/connect.py": 1,
     "host/local_server.py": 1,
-    "inner/_proc.py": 1,
     "inner/claude_sdk_executor.py": 2,
     "inner/codex_executor.py": 1,
     "inner/codex_native_executor.py": 1,
@@ -188,9 +186,7 @@ _LEAF_LIMITS = {
     "server/routes/hosts.py": 1,
     "server/routes/sessions/routes_hooks.py": 1,
     "session_create_cli.py": 1,
-    "spec/parser.py": 1,
     "spec/skill_sources.py": 1,
-    "spec/validator.py": 1,
     "stores/credential_store/secret_cipher.py": 1,
     "terminals/program_status.py": 2,
 }

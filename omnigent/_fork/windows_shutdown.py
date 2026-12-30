@@ -75,6 +75,21 @@ def _record_harness_group_leader(original: Any, module: Any) -> Any:
     return _windows_shutdown.record_spawned_group_leader(original, module)
 
 
+def _terminate_tree(original: Any, module: Any) -> Any:
+    from omnigent.inner import _windows_shutdown
+
+    return _windows_shutdown.wrap_terminate_tree(original, module)
+
+
+register(
+    Patch(
+        "omnigent.inner._proc",
+        "terminate_tree",
+        _terminate_tree,
+        "c354f515f9b0e82f",
+        "ask a harness process group on Windows to stop before it is terminated",
+    )
+)
 register(
     Patch(
         "omnigent.cli",
@@ -154,7 +169,7 @@ register(
         "omnigent.runtime.harnesses.process_manager",
         "HarnessProcessManager._spawn_harness_process",
         _record_harness_group_leader,
-        "d131fdc79bed67e1",
+        "859c4323e4209def",
         "let terminate_tree send CTRL_BREAK only to the harness group it spawned",
     )
 )
