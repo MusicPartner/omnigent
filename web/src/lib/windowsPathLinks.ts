@@ -67,12 +67,46 @@ export function windowsDriveSpelling(path: string): string | null {
   return forward.endsWith(":") ? `${forward}/` : forward;
 }
 
-/** `/C:/x.png` for a drive path (also `C:%5Cx`), since a sanitizer reads `C:` as a URL scheme. */
-export function shieldDriveImageSrc(src: string): string {
-  return /^[A-Za-z]:(?:\/(?!\/)|\\|%5C)/i.test(src) ? `/${src}` : src;
+/** Where the last name of a path starts, less one; only a Windows path also ends a name at `\`. */
+export function lastSeparatorIndex(path: string): number {
+  const slash = path.lastIndexOf("/");
+  return isWindowsAbsolutePath(path) ? Math.max(slash, path.lastIndexOf("\\")) : slash;
 }
 
-/** Undoes {@link shieldDriveImageSrc} on a decoded path, with forward slashes. */
+/**
+ * The drive path that `file:///C:/x` names, still percent-encoded and with a line position that
+ * *isCitation* accepts; null for one with another fragment. Undefined when *decodedPath*, the
+ * decoded path of *url*, is no drive path.
+ */
+export function drivePathOfFileUrl(
+  url: URL,
+  decodedPath: string,
+  isCitation: (text: string) => boolean,
+): string | null | undefined {
+  const decoded = decodedPath.slice(1);
+  if (!decodedPath.startsWith("/") || !isWindowsAbsolutePath(decoded) || /[?#]/.test(decodedPath)) {
+    return undefined;
+  }
+  const drive = url.pathname.slice(1);
+  if (!url.hash) return drive;
+  return isCitation(`${decoded}${url.hash}`) ? `${drive}${url.hash}` : null;
+}
+
+/**
+ * Keeps the drive of an image's Windows path through a sanitizer, which reads `C:` as a URL
+ * scheme: `/C:/x.png` for a drive path (also `C:%5Cx`). {@link unshieldDrivePath} restores it.
+ */
+export function shieldDriveImage(node: {
+  tagName?: string;
+  properties?: Record<string, unknown>;
+}): void {
+  const src = node.properties?.src;
+  if (node.tagName !== "img" || typeof src !== "string") return;
+  const shielded = /^[A-Za-z]:(?:\/(?!\/)|\\|%5C)/i.test(src) ? `/${src}` : src;
+  node.properties = { ...node.properties, src: shielded };
+}
+
+/** Undoes {@link shieldDriveImage} on a decoded path, with forward slashes. */
 export function unshieldDrivePath(path: string): string {
   const drivePath = path.slice(1);
   return path.startsWith("/") && isWindowsAbsolutePath(drivePath)

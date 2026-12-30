@@ -25,8 +25,8 @@ import { fixedTerminalSurfaceColors, type TerminalSurfaceColors } from "@/lib/te
 import { splitWorkspaceFileCitation } from "@/components/ai-elements/streamdown-security";
 import { resolveChatFilePath } from "@/hooks/useWorkspaceChangedFiles";
 import { isAbsoluteHostPath } from "@/hooks/useHostWorktrees";
-import { CodexTerminalPalette, codexTerminalTheme } from "./CodexTerminalPalette";
 import { type CopilotColorScheme, copilotColorScheme } from "./CopilotColorScheme";
+import { CodexTerminalPalette, codexTerminalTheme } from "./CodexTerminalPalette";
 import { TerminalLinkProvider } from "./TerminalLinkProvider";
 import { TERMINAL_FIND_LIMIT, type TerminalFindResults } from "./terminalFind";
 import { parseTmuxRepliesMessage, suppressRepliesTmuxSends } from "./TerminalQueryReplies";

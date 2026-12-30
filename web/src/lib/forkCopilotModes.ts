@@ -66,6 +66,14 @@ export function copilotModeFromSession(
     : null;
 }
 
+/** The mode a fork starts in: its source's while it runs the same agent, else the default. */
+export function forkedCopilotMode(
+  source: Parameters<typeof copilotModeFromSession>[0],
+  sameAgent: boolean,
+): string {
+  return (sameAgent && copilotModeFromSession(source)) || COPILOT_DEFAULT_PERMISSION_MODE;
+}
+
 /**
  * What a running chat can change to: a new start of Copilot applies it, with the same chat. Allow
  * all is chosen when a chat starts, as Claude Code's bypass is.
@@ -104,6 +112,18 @@ export function copilotRunningModeLabel(mode: string): string {
   const label =
     COPILOT_PERMISSION_MODES.find(({ value }) => value === permission)?.label ?? permission;
   return permission === mode ? label : `${label} · Autopilot`;
+}
+
+/** A permission chip's menu, whose options can be shown without being offered. */
+export interface PermissionChip {
+  options: readonly { value: string; label: string; disabled?: boolean; description?: string }[];
+  value: string;
+  label: string;
+}
+
+/** The permission chip of a running Copilot chat in *mode*. */
+export function copilotPermissionChip(mode: string): PermissionChip {
+  return { options: COPILOT_RUNNING_MODES, value: mode, label: copilotRunningModeLabel(mode) };
 }
 
 /** The effort Copilot's terminal works with, as it reported. */

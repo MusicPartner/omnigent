@@ -10,6 +10,7 @@ import {
   useHeldProjectConfig as useProjectConfig,
   useUnsavedConnectionGuard,
 } from "@/components/connections/useProjectSettingsConnections";
+import { useProjectHarnessModels } from "@/lib/pickerHarnessModels";
 import { Button } from "@/components/ui/button";
 import { ComposerAgentIcon } from "@/components/ComposerAgentIcon";
 import {
@@ -34,7 +35,6 @@ import { Switch } from "@/components/ui/switch";
 import { useUpdateProjectConfig } from "@/hooks/useConversations";
 import { useAvailableAgents } from "@/hooks/useAvailableAgents";
 import { useAgentModelChoices } from "@/hooks/useAgentModelChoices";
-import { useProjectHarnessModels } from "@/lib/pickerHarnessModels";
 import { useStableCallback } from "@/hooks/useStableCallback";
 import { useHosts } from "@/hooks/useHosts";
 import { selectableSessionAgents } from "@/lib/agentGrouping";

@@ -12,7 +12,6 @@ import {
   TriangleAlertIcon,
 } from "lucide-react";
 import { Link, useNavigate, useSearchParams } from "@/lib/routing";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -286,7 +285,7 @@ export const SettingsHarnessesSection = () => {
             </div>
             <HarnessVersionWarning versions={harnessVersions} />
           </SettingsItem>
-          {selectedHost && <DiskNotice host={selectedHost} />}
+          {selectedHost && <Rows.DiskNotice host={selectedHost} />}
           {!selectedHost && <NoHostNotice loading={hostsLoading} />}
           {filtered.length === 0 && (
             <p className="text-ui text-muted-foreground">
@@ -835,7 +834,7 @@ function HarnessDetail({
         </div>
       </div>
       {host && (canSetup || hostDiskWarning(host)) && <MachineField host={host} />}
-      {host && <DiskNotice host={host} />}
+      {host && <Rows.DiskNotice host={host} />}
     </>
   );
   const credentialCard = (
@@ -985,36 +984,6 @@ function MachineField({ host }: { host: Host }) {
         {host.name}
       </div>
     </div>
-  );
-}
-
-function DiskNotice({ host }: { host: Host }) {
-  const title = hostDiskWarning(host);
-  if (!title) return null;
-  return (
-    <Alert
-      role="status"
-      className={cn(
-        "my-6",
-        host.disk_status?.level === "critical"
-          ? "border-destructive/50 bg-destructive/5 text-destructive"
-          : "border-amber-500/30 bg-amber-500/10 *:[svg]:text-amber-600 dark:*:[svg]:text-amber-500",
-      )}
-    >
-      <TriangleAlertIcon aria-hidden />
-      <AlertTitle>{title}</AlertTitle>
-      <AlertDescription className="text-foreground/80">
-        {host.disk_status?.volumes
-          .filter((v) => v.level !== "normal")
-          .map((v) => (
-            <div key={v.path}>
-              {(v.free_bytes / 1024 ** 3).toFixed(1)} GiB free of{" "}
-              {(v.total_bytes / 1024 ** 3).toFixed(0)} GiB on {v.path}
-            </div>
-          ))}
-        <p>Free space to keep git writes and sessions working.</p>
-      </AlertDescription>
-    </Alert>
   );
 }
 

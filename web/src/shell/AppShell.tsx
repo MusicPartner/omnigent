@@ -158,10 +158,10 @@ import { useUiOpenFile } from "@/hooks/useUiOpenFile";
 import { citedFilePosition } from "./filePositionState";
 import { fileLinkOpenOptions, useArrivedFileLink } from "./arrivedFileLink";
 import { cn } from "@/lib/utils";
+import { sessionWrapperLabel } from "@/lib/forkSubagentWrapper";
 import {
   isNativeWrapper as isNativeWrapperLabel,
   nativeCodingAgentForSubagentWrapper,
-  sessionWrapperLabel,
   WRAPPER_LABEL_KEY,
 } from "@/lib/nativeCodingAgents";
 import { isFactoryRoleSession, readOnlyReasonForSessionLabels } from "@/lib/sessionCapabilities";

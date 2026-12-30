@@ -4,8 +4,10 @@ import { mermaid } from "./mermaidPlugin";
 import { defaultRehypePlugins, type LinkSafetyConfig, type StreamdownProps } from "streamdown";
 import { lazyCodePlugin } from "./lazyCodePlugin";
 import {
+  drivePathOfFileUrl,
   isWindowsAbsolutePath,
-  shieldDriveImageSrc,
+  lastSeparatorIndex,
+  shieldDriveImage,
   unshieldDrivePath,
 } from "@/lib/windowsPathLinks";
 
@@ -112,9 +114,7 @@ export function splitWorkspaceFileCitation(text: string): WorkspaceFileCitation 
 /** File name plus cited position, or null when the text has no directory. */
 export function shortFileCitationLabel(text: string): string | null {
   const { path } = splitWorkspaceFileCitation(text);
-  const slash = isWindowsAbsolutePath(path)
-    ? Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"))
-    : path.lastIndexOf("/");
+  const slash = lastSeparatorIndex(path);
   if (slash < 0 || slash === path.length - 1) return null;
   return text.slice(slash + 1);
 }
@@ -246,14 +246,9 @@ function fileUriToLocalPath(href: string): string | null {
   } catch {
     return null;
   }
-  // `file:///C:/x` names the drive path `C:/x`.
-  if (path.startsWith("/") && isWindowsAbsolutePath(path.slice(1)) && !/[?#]/.test(path)) {
-    const drive = url.pathname.slice(1);
-    if (!url.hash) return drive;
-    return splitWorkspaceFileCitation(`${path.slice(1)}${url.hash}`).hasPosition
-      ? `${drive}${url.hash}`
-      : null;
-  }
+  const isCitation = (text: string) => splitWorkspaceFileCitation(text).hasPosition;
+  const drivePath = drivePathOfFileUrl(url, path, isCitation);
+  if (drivePath !== undefined) return drivePath;
   // Keep the rewritten href absolute without introducing URL delimiters.
   if (!path.startsWith("/") || path.startsWith("//") || path === "/" || /[?#]/.test(path)) {
     return null;
@@ -405,15 +400,9 @@ function restoreGitHubAttachments() {
   };
 }
 
-/** Keeps the drive of a Windows image path through sanitize; {@link parkWorkspaceImages} restores it. */
+/** A named function, because Streamdown caches a processor by the names of its plugins. */
 function shieldDriveImages() {
-  return (tree: HastElement) => {
-    visitElements(tree, (node) => {
-      const src = node.properties?.src;
-      if (node.tagName !== "img" || typeof src !== "string") return;
-      node.properties = { ...node.properties, src: shieldDriveImageSrc(src) };
-    });
-  };
+  return (tree: HastElement) => visitElements(tree, shieldDriveImage);
 }
 
 /** Preserve local image paths for authenticated rendering, never as browser URLs. */

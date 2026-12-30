@@ -199,6 +199,15 @@ export function usedCopilotAccount(
   return used && used.token === null ? accountName(used) : null;
 }
 
+/** *account* as a finished sign-in names it: for Copilot, the login that *harness* signs in with. */
+export function signedInAccount(
+  account: HarnessAccount | undefined,
+  harness: string,
+): Pick<HarnessAccount, "email" | "plan"> | undefined {
+  if (!isCopilotAccountHarness(harness)) return account;
+  return { email: usedCopilotAccount(account, harness) ?? undefined };
+}
+
 /** What a sign-in is, for a person who wants to remove it: a token by where it comes from. */
 function sourceName(account: CopilotAccount, providers: readonly HarnessAccountProvider[]): string {
   if (account.token !== "environment") return accountName(account);

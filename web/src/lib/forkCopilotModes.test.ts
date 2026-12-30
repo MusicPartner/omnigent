@@ -11,6 +11,7 @@ import {
   COPILOT_RUNNING_MODES,
   copilotModeFromSession,
   copilotTerminalEffort,
+  forkedCopilotMode,
   permissionModeFromSession,
 } from "./forkCopilotModes";
 import {
@@ -43,6 +44,15 @@ describe("Copilot's permission modes", () => {
       ]);
     },
   );
+
+  it.each([
+    ["its source's mode for the same agent", "assisted", true, "assisted"],
+    ["Manual for another agent", "assisted", false, "manual"],
+    ["Manual where the source has none", null, true, "manual"],
+  ])("starts a fork in %s", (_case, stored, sameAgent, expected) => {
+    const source = { labels: { "omnigent.copilot_permission_mode": stored } };
+    expect(forkedCopilotMode(source, sameAgent)).toBe(expected);
+  });
 
   it("offers another ACP agent none", () => {
     expect(nativePermissionOptions("acp:example")).toEqual([]);

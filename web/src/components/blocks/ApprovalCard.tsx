@@ -75,7 +75,7 @@ import { askUserQuestionSignature } from "@/lib/askUserQuestionDrafts";
 import { splitSentSessionMentions } from "@/lib/composerMentions";
 import { isNativePolicyName, nativeCodingAgentForPolicyName } from "@/lib/nativeCodingAgents";
 import { type BashCommandSubject, bashCommandOf } from "@/lib/approvalSubject";
-import { previewWasCut, wholeCallPreview } from "@/lib/forkPreviewCut";
+import { previewCutNote, wholeCallPreview } from "@/lib/forkPreviewCut";
 import { formatPreview } from "@/lib/previewFormat";
 import type { RenderItem } from "@/lib/renderItems";
 import { Link, useLocation } from "@/lib/routing";
@@ -704,12 +704,7 @@ export function ApprovalCard({
     fileEditDiff !== null
       ? ""
       : formatPreview(contentPreview);
-  const cutNote =
-    formattedPreview && previewWasCut(contentPreview) ? (
-      <span data-testid="approval-card-preview-cut" className="text-muted-foreground">
-        The request was cut off, so part of it isn&apos;t shown here.
-      </span>
-    ) : null;
+  const cutNote = previewCutNote(formattedPreview, contentPreview);
   const execPolicyAmendment =
     codexCommand?.execPolicyAmendment && codexCommand.execPolicyAmendment.length > 0
       ? codexCommand.execPolicyAmendment

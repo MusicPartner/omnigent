@@ -16,6 +16,7 @@ import {
   forkCredentialCopy,
   githubSignIn,
   isCopilotAccountHarness,
+  signedInAccount,
   usedCopilotAccount,
 } from "./forkCopilotAccount";
 import HOST_CASES from "./forkCopilotAccountRows.json";
@@ -297,6 +298,10 @@ describe("copilotSwitch", () => {
     const token = providers(STORE_SIGN_IN, used(ENV_SIGN_IN));
     expect(copilotTokenBeforeLogin(token, "copilot")).toBe("GH_TOKEN environment variable");
     expect(usedCopilotAccount(token, "copilot")).toBeNull();
+    expect(signedInAccount(account, "copilot")).toEqual({ email: "example-user" });
+    expect(signedInAccount(token, "copilot")).toEqual({});
+    const other: HarnessAccount = { kind: "chatgpt", email: "user@example.com", plan: "Plus" };
+    expect(signedInAccount(other, "codex-native")).toBe(other);
     expect(copilotOtherSignIns(providers(used(STORE_SIGN_IN)), "copilot")).toBeNull();
   });
 

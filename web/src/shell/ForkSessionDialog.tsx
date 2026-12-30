@@ -79,12 +79,7 @@ import {
   claudePermissionModeFromSession,
 } from "@/lib/claudePermissionMode";
 import { claudeModeOptions, useClaudeArgs } from "@/lib/forkClaudeLaunchArgs";
-import {
-  COPILOT_DEFAULT_PERMISSION_MODE,
-  COPILOT_PERMISSION_MODES,
-  copilotModeFromSession,
-  forCopilot,
-} from "@/lib/forkCopilotModes";
+import { COPILOT_PERMISSION_MODES, forCopilot, forkedCopilotMode } from "@/lib/forkCopilotModes";
 import {
   AGY_NATIVE_DEFAULT_SKIP_MODE,
   AGY_NATIVE_SKIP_MODES,
@@ -431,12 +426,7 @@ export function useForkRunConfig({
     }
     return CLAUDE_NATIVE_DEFAULT_PERMISSION_MODE;
   }, [remembered, sameAgentAsSource, sourceSession]);
-  const seededModeValue = useMemo(() => {
-    if (hasCopilot)
-      return (
-        (sameAgentAsSource && copilotModeFromSession(sourceSession)) ||
-        COPILOT_DEFAULT_PERMISSION_MODE
-      );
+  const upstreamSeededMode = useMemo(() => {
     // Same as permission: launch args carry over only on a same-agent fork, so
     // seed the mode from the source only then; otherwise the harness's default.
     const source = remembered
@@ -473,16 +463,10 @@ export function useForkRunConfig({
       .sort((a, b) => b.args.length - a.args.length)
       .find((m) => m.args.length > 0 && m.args.every((arg) => source.includes(arg)));
     return match?.value ?? dflt;
-  }, [
-    remembered,
-    isCodex,
-    sameAgentAsSource,
-    sourceSession,
-    hasApproval,
-    hasCursor,
-    hasAgySkip,
-    hasCopilot,
-  ]);
+  }, [remembered, isCodex, sameAgentAsSource, sourceSession, hasApproval, hasCursor, hasAgySkip]);
+  const seededModeValue = hasCopilot
+    ? forkedCopilotMode(sourceSession, sameAgentAsSource)
+    : upstreamSeededMode;
 
   const [effort, setEffort] = useState(seededEffort);
   const selectedEffort = effortOptions.some((option) => option.value === effort)
