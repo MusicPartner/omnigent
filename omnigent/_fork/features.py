@@ -145,6 +145,8 @@ _TOPIC_OWNERS = {
     "copilot_started_modes": "copilot",
     "copilot_running_mode": "copilot",
     "copilot_shells": "copilot",
+    "copilot_pictures": "copilot",
+    "copilot_context_window": "copilot",
     "repl_queued_approvals": "upstream_fixes",
     "codex_worktree_roots": "upstream_fixes",
 }

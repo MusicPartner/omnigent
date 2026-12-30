@@ -90,6 +90,20 @@ async def test_a_list_too_long_for_the_server_is_cut_and_not_lost() -> None:
             SessionReport(notice="GitHub Copilot warns: No connectors."),
         ),
         ("SESSION_WARNING", {"warningType": "mcp"}, None),
+        (  # An address in a warning loses its sign-in and its query.
+            "SESSION_WARNING",
+            {"message": "No answer from https://me:s3cret@host.example/mcp?key=abc today."},
+            SessionReport(
+                notice="GitHub Copilot warns: No answer from https://host.example/mcp today."
+            ),
+        ),
+        (  # A key that is in no address goes too.
+            "SESSION_WARNING",
+            {"message": "Not started: run --api-key sk-fixture0123456789 failed."},
+            SessionReport(
+                notice="GitHub Copilot warns: Not started: run --api-key [REDACTED] failed."
+            ),
+        ),
     ],
 )
 async def test_other_events_and_a_failed_read_report_nothing(

@@ -157,7 +157,7 @@ def _content_to_text(content: EnqueuedContent, bridge_dir: Path) -> str:
     if isinstance(content, str):
         return content
     if isinstance(content, list):
-        from omnigent.inner.native_attachments import attachment_reference_line
+        from omnigent._fork.copilot_pictures import reference_line
 
         attachment_lines: list[str] = []
         text_parts: list[str] = []
@@ -170,6 +170,6 @@ def _content_to_text(content: EnqueuedContent, bridge_dir: Path) -> str:
                 if isinstance(text, str):
                     text_parts.append(text)
             elif block_type in ("input_image", "input_file"):
-                attachment_lines.append(attachment_reference_line(block, bridge_dir))
+                attachment_lines.append(reference_line(block, bridge_dir))
         return "\n\n".join(attachment_lines + text_parts)
     return ""

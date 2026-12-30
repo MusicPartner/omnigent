@@ -14,6 +14,7 @@ are empty with a plain reason, and the plugin list is upstream's error state.
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import functools
 import json
@@ -25,6 +26,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextvars import ContextVar
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
 
@@ -532,6 +534,105 @@ def _with_copilot_session_skills(
         return [skill for name, skill in named.items() if name not in off]
 
     return resolve_harness_skills
+
+
+# The harness of the session whose skill tools are built: the agent file can name another one.
+_SKILL_HARNESS: ContextVar[str | None] = ContextVar("copilot_skill_harness", default=None)
+
+
+def _in_the_sessions_harness(original: Callable[..., Any], module: Any) -> Any:
+    @functools.wraps(original)
+    async def execute_tool(**kwargs: Any) -> str:
+        if kwargs.get("tool_name") not in ("load_skill", "read_skill_file"):
+            return await original(**kwargs)
+        token = _SKILL_HARNESS.set(kwargs.get("effective_harness"))
+        try:
+            return await original(**kwargs)
+        finally:
+            _SKILL_HARNESS.reset(token)
+
+    return execute_tool
+
+
+def _of_the_declared_harness(original: Callable[[Any], None], module: object) -> Any:
+    @functools.wraps(original)
+    def register_skill_tools(self: Any) -> None:
+        executor = self._spec.executor
+        declared = executor.config.get("harness") or executor.type
+        token = _SKILL_HARNESS.set(_SKILL_HARNESS.get() or declared)
+        try:
+            original(self)
+        finally:
+            _SKILL_HARNESS.reset(token)
+
+    return register_skill_tools
+
+
+def _with_the_clis_skills(original: Callable[..., None], module: object) -> Any:
+    """Give ``load_skill`` of a Copilot session the skills that Copilot loads, not Claude's."""
+
+    @functools.wraps(original)
+    def initialize(
+        self: Any,
+        skills: list[SkillSpec],
+        agent_root: Path | None = None,
+        skills_filter: str | list[str] = "all",
+        **kwargs: Any,
+    ) -> None:
+        harness = _SKILL_HARNESS.get()
+        entry = harness_entry(harness)
+        if entry is not None and entry[0] == "copilot":
+            from omnigent.spec.skill_sources import (
+                resolve_harness_skills,
+                skill_source_context_from_env,
+            )
+
+            # As upstream: a runner can outlive its working directory.
+            with contextlib.suppress(OSError):
+                ctx = skill_source_context_from_env(
+                    roots=(agent_root or Path.cwd(),),
+                    harness=harness,
+                    skills_filter=skills_filter,
+                )
+                bundled = {skill.name for skill in skills}
+                found = resolve_harness_skills(ctx, harness)
+                skills = [*skills, *(skill for skill in found if skill.name not in bundled)]
+                skills_filter = "none"  # the host's search is done
+        original(self, skills, agent_root, skills_filter, **kwargs)
+
+    return initialize
+
+
+for _module, _attr, _factory, _fingerprint in (
+    (
+        "omnigent.runner.tool_dispatch",
+        "execute_tool",
+        _in_the_sessions_harness,
+        "461de93b186eb177",
+    ),
+    (
+        "omnigent.tools.manager",
+        "ToolManager._register_skill_tools",
+        _of_the_declared_harness,
+        "c0d1f4317825d3cb",
+    ),
+    (
+        "omnigent.tools.builtins.load_skill",
+        "LoadSkillTool.__init__",
+        _with_the_clis_skills,
+        "9ca21bbef2cbba06",
+    ),
+):
+    register(
+        Patch(
+            _module,
+            _attr,
+            _factory,
+            _fingerprint,
+            "let load_skill find the skills that Copilot loads for the session",
+            layer=3,
+        )
+    )
 
 
 def _takes_families(module: Any) -> tuple[type, ...]:
