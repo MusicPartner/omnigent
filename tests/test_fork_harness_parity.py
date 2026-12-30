@@ -5,6 +5,12 @@ feature from it without an error, so this reads the lists of the modules and web
 as they are with the fork's patches. Tables that only choose a vendor's models or gateway are
 left out. An ACP agent is matched by its ``acp:`` prefix and not by a list, so that form is
 compared in the capability table only.
+
+It cannot see a list in a file that is not named below, a list inside a function, or plain code
+such as ``if harness in ("claude-native", "codex-native")``. It also only asks whether Copilot
+is named, not whether its value is as good as the one of the others.
+
+A reason that starts with ``open:`` is a gap that is still to be closed.
 """
 
 from __future__ import annotations
@@ -26,6 +32,8 @@ _LIKE_TERMINAL = {"claude-native", "codex-native", "native-claude", "native-code
 _LIKE_SDK = {"claude-sdk", "claude", "codex"}
 
 _MODULES = (
+    "omnigent._fork.unattended",
+    "omnigent._startup_events",
     "omnigent.cli",
     "omnigent.factory.role_launch",
     "omnigent.harness_entries",
@@ -43,6 +51,8 @@ _MODULES = (
     "omnigent.runner.app",
     "omnigent.runner.background_titles.service",
     "omnigent.runner.harness_connection",
+    "omnigent.runner.subagent_routing",
+    "omnigent.runner.turn_routing",
     "omnigent.runtime.host_restart",
     "omnigent.runtime.policies.builder",
     "omnigent.server.context_breakdown",
@@ -51,6 +61,7 @@ _MODULES = (
     "omnigent.server.routes.hosts",
     "omnigent.server.routes.sessions.routes_core",
     "omnigent.server.scheduled.harness_settings",
+    "omnigent.server.smart_routing",
     "omnigent.session_import.models",
     "omnigent.spec.skill_sources",
     "omnigent.terminals.pane_reaper",
@@ -67,11 +78,13 @@ _WEB_FILES = (
     "hooks/useTerminals.ts",
     "lib/agentGrouping.ts",
     "lib/agentLabels.ts",
+    "lib/forkHarness.ts",
     "lib/forkHarnessRows.ts",
     "lib/harnessSetup.ts",
     "lib/nativeCodingAgents.ts",
     "lib/nativeHarnessModes.ts",
     "lib/sessionCapabilities.ts",
+    "lib/smartRoutingAvailability.ts",
     "pages/ChatPage.tsx",
     "pages/settings/search/catalog/harnesses.ts",
     "pages/settings/search/catalog/import.ts",
@@ -83,8 +96,10 @@ _FUNCTION = "answered by the function that reads the list, which the fork wraps 
 _OWN_SIGN_IN = "Copilot signs in to GitHub, not to a model provider"
 _NO_TITLE = "open: no small model writes titles, so a chat keeps its first message as title"
 _TYPES = "a type only: HARNESS_EXECUTORS holds the harnesses and has Copilot"
+_ROUTING = "open: S20, WEB-30, no routing of turns or sub-agents to or from Copilot"
+_SIGN_IN = "open: S10, S11, WEB-20 to WEB-22, Settings names `copilot login` for the terminal"
 
-# (harness form, place, reason)
+# (harness form, place, reason). ``module:*`` stands for every list of a module.
 _REASONS: tuple[tuple[str, str, str], ...] = (
     # Decided: it stays as it is.
     (TERMINAL, "web harnessSetup.ts:supportsNativeShellInput", "no `!` input: no hook sees it"),
@@ -95,11 +110,6 @@ _REASONS: tuple[tuple[str, str, str], ...] = (
     # Copilot cannot, or the list is about something that Copilot does not have.
     (TERMINAL, "capability streaming", "Copilot's recording has whole messages only"),
     (SDK, "capability elicitation", "as Claude SDK: the SDK asks through Omnigent's own cards"),
-    (
-        TERMINAL,
-        "web CostRoutingControl.tsx:SUBAGENT_ROUTING_HARNESSES",
-        "no Copilot in the router",
-    ),
     (SDK, "harness_plugins:_BRIDGE_ID_LABEL_HARNESSES", "as Claude: it has no bridge id label"),
     (SDK, "runner.app:_TURN_OUTCOME_CONFIRMING_NATIVE_AGENTS", "as Codex: idle ends the turn"),
     (SDK, "project_connections:_SELECTOR_FLAGS", "Copilot has no option for another account"),
@@ -114,6 +124,7 @@ _REASONS: tuple[tuple[str, str, str], ...] = (
     (SDK, "onboarding.harness_readiness:_SDK_HARNESSES", _OWN_SIGN_IN),
     (TERMINAL, "onboarding.harness_readiness:_AUTH_AWARE_NATIVE_HARNESSES", _OWN_SIGN_IN),
     (SDK, "web harnessSetup.ts:SDK_HARNESSES", _OWN_SIGN_IN),
+    (TERMINAL, "_startup_events:NativeHarness", "a type only: Copilot's start is timed too"),
     (SDK, "mcp_disabled_servers:HarnessKey", _TYPES),
     (SDK, "mcp_disabled_servers:ExecutorId", _TYPES),
     (TERMINAL, "mcp_disabled_servers:ExecutorId", _TYPES),
@@ -137,6 +148,7 @@ _REASONS: tuple[tuple[str, str, str], ...] = (
         "server.routes.sessions.routes_core:_FORK_HISTORY_NATIVE_HARNESSES",
         "a fork gets the history as text: Copilot's recording is not rebuilt",
     ),
+    (TERMINAL, "web forkHarness.ts:NATIVE_REBUILD_HARNESSES", "in PREAMBLE_FORK_HARNESSES"),
     # Open.
     (SDK, "runner.background_titles.service:_BACKGROUND_TITLE_MODELS", _NO_TITLE),
     (TERMINAL, "runner.background_titles.service:_BACKGROUND_TITLE_MODELS", _NO_TITLE),
@@ -153,6 +165,19 @@ _REASONS: tuple[tuple[str, str, str], ...] = (
     ),
     (TERMINAL, "runtime.host_restart:_NOTICE_HARNESSES", "open: no channel for a notice yet"),
     (TERMINAL, "server.message_sender:_NOTICE_HARNESSES", "open: no channel for a notice yet"),
+    (TERMINAL, "_fork.unattended:_POPUP_HARNESSES", "open: S32, no question in the terminal"),
+    (TERMINAL, "web forkHarness.ts:isNativeHarness", "open: WEB-26, the fork dialog"),
+    (SDK, "server.smart_routing:*", _ROUTING),
+    (TERMINAL, "server.smart_routing:*", _ROUTING),
+    (SDK, "runner.subagent_routing:*", _ROUTING),
+    (TERMINAL, "runner.subagent_routing:*", _ROUTING),
+    (TERMINAL, "runner.turn_routing:*", _ROUTING),
+    (TERMINAL, "web smartRoutingAvailability.ts:*", _ROUTING),
+    (TERMINAL, "web CostRoutingControl.tsx:SUBAGENT_ROUTING_HARNESSES", _ROUTING),
+    (SDK, "answer credential", _SIGN_IN),
+    (TERMINAL, "answer credential", _SIGN_IN),
+    (SDK, "answer account", _SIGN_IN),
+    (TERMINAL, "answer account", _SIGN_IN),
 )
 # Rows that another branch closes: they may be gone already. Remove each once it is.
 _CLOSING: tuple[tuple[str, str, str], ...] = tuple(
@@ -262,10 +287,25 @@ def _capability_gaps() -> Iterator[tuple[str, str]]:
                 yield form, f"capability {field.name}"
 
 
+def _answer_gaps() -> Iterator[tuple[str, str]]:
+    """Two functions that decide for each harness what Settings can sign in to."""
+    from omnigent.host import connect
+    from omnigent.onboarding import harness_install
+
+    for form in (TERMINAL, SDK):
+        if form not in harness_install.ui_credential_configurable_harnesses():
+            yield form, "answer credential"
+        if connect.harness_account_key(form) is None:
+            yield form, "answer account"
+
+
 def test_a_harness_list_names_copilot_or_says_why_not() -> None:
-    gaps = {*_python_gaps(), *_web_gaps(), *_capability_gaps()}
+    gaps = {*_python_gaps(), *_web_gaps(), *_capability_gaps(), *_answer_gaps()}
     explained = {(form, place) for form, place, _reason in _REASONS}
     closing = {(form, place) for form, place, _reason in _CLOSING}
+    whole = {(form, place) for form, place in explained if place.endswith(":*")}
+    covered = {gap: (gap[0], f"{gap[1].rpartition(':')[0]}:*") for gap in gaps}
+    gaps = {covered[gap] if covered[gap] in whole else gap for gap in gaps}
 
     assert sorted(gaps - explained - closing) == [], "add Copilot there, or a reason to _REASONS"
     assert sorted(explained - gaps) == [], "Copilot is there now: remove these rows of _REASONS"

@@ -15,6 +15,7 @@ Registered through ``omnigent/_fork/copilot_harness_install.py``. Two harnesses:
 from __future__ import annotations
 
 import importlib
+import shutil
 import subprocess
 import sys
 import threading
@@ -31,9 +32,10 @@ from omnigent.harness_availability import (
     HARNESS_BINARY_MISSING,
     HARNESS_NEEDS_AUTH,
     HARNESS_TMUX_UNAVAILABLE,
+    HarnessAvailability,
 )
 from omnigent.harness_install_spec import HarnessInstallSpec
-from omnigent.harness_startup_config import resolve_harness_path
+from omnigent.harness_startup_config import config_harness_path_override, resolve_harness_path
 from omnigent.onboarding.copilot_auth import copilot_install_command, copilot_sdk_installed
 from omnigent.onboarding.copilot_sdk_distribution import (
     COPILOT_LEGACY_DISTRIBUTION,
@@ -162,6 +164,46 @@ def copilot_cli_path(path: str | None = None) -> str | None:
     return resolve_cli_binary(
         named or _COPILOT_CLI_BINARY, which=lambda name: which_program(name, path)
     )
+
+
+def configured_terminal_program() -> str | None:
+    """Return what ``harness.copilot-native.command`` names, or ``None``; the variable wins."""
+    from omnigent.config import load_effective_config
+
+    if resolve_harness_path(COPILOT_SDK_KEY):
+        return None
+    # A project's config cannot name a program, so this is the person's own.
+    return config_harness_path_override(COPILOT_NATIVE_HARNESS, load_effective_config())
+
+
+def copilot_terminal_path(path: str | None = None) -> str | None:
+    """Return the program that the terminal starts, or ``None``; only it has a config command.
+
+    :param path: Search path to use instead of this process's ``PATH``.
+    """
+    command = configured_terminal_program()
+    if command is None or command == _COPILOT_CLI_BINARY:
+        return copilot_cli_path(path)
+    return shutil.which(command, path=path)
+
+
+def configured_terminal_state() -> tuple[HarnessAvailability, str | None] | None:
+    """Return the state and sentence of the terminal's configured program.
+
+    ``None`` without one: the terminal then starts the program that ACP starts too.
+    """
+    from omnigent.onboarding.fork_harness_state import program_state
+
+    command = configured_terminal_program()
+    if command is None:
+        return None
+    program = copilot_terminal_path()
+    if program is None:
+        return HARNESS_BINARY_MISSING, (
+            f"{COPILOT_NAME} was not found: harness.copilot-native.command in the configuration "
+            f"names {command}. Correct or remove it."
+        )
+    return program_state(COPILOT_CLI_KEY, program)
 
 
 def default_copilot_cli_agent() -> AcpAgentEntry | None:

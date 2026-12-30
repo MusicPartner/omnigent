@@ -38,11 +38,11 @@ def signed_in() -> bool:
     A sign-in of the GitHub CLI does not count: it says nothing about a Copilot subscription.
     """
     from omnigent.onboarding import copilot_auth
-    from omnigent.onboarding.copilot_cli_login import copilot_login_credential
+    from omnigent.onboarding.copilot_cli_login import copilot_cli_login_present
 
     return copilot_auth.copilot_sdk_installed() and (
         copilot_auth.copilot_github_token_configured()
-        or copilot_login_credential(copilot_auth.copilot_github_host()) == "GitHub Copilot login"
+        or copilot_cli_login_present(copilot_auth.copilot_github_host())
     )
 
 

@@ -209,6 +209,7 @@ class CopilotSdk:
         ``client.start()`` spawns the CLI before it verifies anything and does not reap it on
         failure, so every failure from there on stops the client.
         """
+        from omnigent._fork.copilot_import import note_opened
         from omnigent._fork.copilot_modes import apply_session_options, verify_session_modes
         from omnigent.inner.copilot_executor import COPILOT_HOST_ENV_VAR, _safe_stop
 
@@ -264,6 +265,7 @@ class CopilotSdk:
                 _qualify_sub_agent_models(session_options, self.session_model)
             self._hooks_run = False
             session = await client.create_session(**session_options)
+            await asyncio.to_thread(note_opened, session.session_id)
             await verify_session_modes(executor, session)
             if state.closed:
                 await _safe_stop(session)

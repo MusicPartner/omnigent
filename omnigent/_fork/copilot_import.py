@@ -9,6 +9,9 @@ everyone who may edit the session can write, do not.
 from __future__ import annotations
 
 import functools
+import itertools
+import json
+import logging
 import uuid
 from collections.abc import Callable
 from hashlib import sha256
@@ -25,6 +28,9 @@ _LABEL = "GitHub Copilot"
 _AGENT = "copilot-native-ui"
 _MODELS = "omnigent.session_import.models"
 _LOCAL = "omnigent.session_import.local"
+# A recording starts with one record about the chat; a longer first line is no such record.
+_START_BYTES = 1024 * 1024
+_logger = logging.getLogger(__name__)
 
 
 def is_import_of(session_id: str, copilot_id: str | None) -> bool:
@@ -64,10 +70,49 @@ def _recorded_ids() -> list[str]:
         return []
 
 
+def _opened_folder() -> Path:
+    from omnigent.native.native_bridge_common import native_bridge_data_dir
+
+    return native_bridge_data_dir() / "copilot-opened"
+
+
+def note_opened(session_id: str) -> None:
+    """Remember a chat that Omnigent opened without a terminal: it is on the page already."""
+    if _uuid(session_id) is None:
+        return
+    folder = _opened_folder()
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / session_id).touch()
+    except OSError:
+        _logger.warning("The import will offer Copilot chat %s", session_id, exc_info=True)
+
+
 def _person_started(name: str) -> bool:
     """Whether it can be the person's own chat: Omnigent's terminals have an id of version 5."""
     parsed = _uuid(name)
-    return parsed is not None and parsed.version != 5
+    return parsed is not None and parsed.version != 5 and not (_opened_folder() / name).exists()
+
+
+def _in_background(recording: Path) -> bool:
+    """Whether Copilot itself started this chat, out of another one."""
+    try:
+        with recording.open("rb") as records:
+            start = json.loads(records.readline(_START_BYTES))
+    except (OSError, ValueError):
+        return False
+    data = start.get("data") if isinstance(start, dict) else None
+    return isinstance(data, dict) and bool(data.get("detachedFromSpawningParentSessionId"))
+
+
+def _hidden(record: dict[str, Any]) -> bool:
+    """Whether Copilot wrote this message in the person's name, such as a skill's text."""
+    data = record.get("data")
+    return (
+        record["type"] == "user.message"
+        and isinstance(data, dict)
+        and bool(data.get("source") or data.get("isAutopilotContinuation"))
+    )
 
 
 def _details(recording: Path) -> tuple[str | None, str | None]:
@@ -114,7 +159,7 @@ def load_copilot_session(module: Any, session_id: str) -> LocalSessionImport:
             context = data.get("context") if isinstance(data, dict) else None
             cwd = context.get("cwd") if isinstance(context, dict) else None
             folder = cwd.strip() or None if isinstance(cwd, str) else None
-        item = forwarder._event_to_item(record, _AGENT)
+        item = None if _hidden(record) else forwarder._event_to_item(record, _AGENT)
         if item is not None:
             items.append(
                 module.NewConversationItem(
@@ -148,7 +193,10 @@ def _list(original: Callable[..., Any], module: Any) -> Callable[..., Any]:
             for name in _recorded_ids()
             if _person_started(name) and (recording := bridge.copilot_events_file(name)).is_file()
         ]
-        return module._recent_unique_sessions_with_recency(chats, limit=limit)
+        newest = module._recent_unique_sessions_with_recency(chats, limit=len(chats))
+        # Only as many recordings are opened as the list needs.
+        own = (chat for chat in newest if not _in_background(bridge.copilot_events_file(chat[0])))
+        return list(itertools.islice(own, limit))
 
     return recent
 

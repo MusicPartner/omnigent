@@ -76,6 +76,7 @@ def _reconnect(_original: None, _module: Any) -> Callable[..., Any]:
     async def reconnect_live_mcp_server(self: Any, session_key: str, name: str) -> None:
         import asyncio
 
+        from omnigent._fork.copilot_assets import disabled_copilot_servers
         from omnigent.inner.executor import (
             LiveMcpHarnessNotRunning,
             LiveMcpReconnectRefused,
@@ -89,8 +90,10 @@ def _reconnect(_original: None, _module: Any) -> Callable[..., Any]:
         if found is None:
             raise LiveMcpServerUnknown(name)
         server, status = found
-        # A restart would start a server that the person switched off.
-        if status.status == "disabled":
+        # A restart would start a server that the person switched off, also since the start.
+        if status.status == "disabled" or server.name in await asyncio.to_thread(
+            disabled_copilot_servers
+        ):
             raise LiveMcpReconnectRefused("This server is switched off.")
 
         from copilot import JsonRpcError

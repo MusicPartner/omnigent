@@ -11,6 +11,7 @@ from __future__ import annotations
 import dataclasses
 import functools
 import json
+import sys
 from collections.abc import Callable
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any
@@ -46,6 +47,24 @@ def _chat_only(module: Any, given: str) -> Exception:
         f"`{prog} copilot` starts GitHub Copilot in your terminal, which does not take {given}. "
         f"Use `{prog} {_CHAT}` with it to chat without that terminal. {_OWN_ARGUMENTS}"
     )
+
+
+def _in_a_terminal() -> bool:
+    return sys.stdin.isatty() and sys.stdout.isatty()
+
+
+def _require_terminal(prompt: str | None) -> None:
+    """Refuse a first message from a script, which would end with neither answer nor error."""
+    import click
+
+    from omnigent.cli_invocation import cli_invocation
+
+    if prompt and not _in_a_terminal():
+        raise click.UsageError(
+            "GitHub Copilot's terminal needs an interactive terminal, and its answer to "
+            f'-p/--prompt would not be printed here. Use `{cli_invocation()} {_CHAT} -p "..."` '
+            "in a script."
+        )
 
 
 def _refused_options(module: Any) -> list[click.Parameter]:
@@ -105,6 +124,7 @@ def _terminal_command(original: click.Command, module: Any) -> click.Command:
     ) -> None:
         if copilot_args and not copilot_args[0].startswith("-"):
             raise _chat_only(module, f"an agent ({copilot_args[0]})")
+        _require_terminal(prompt)
         choice = module._split_resume_value(resume)
         chosen = choice.picker or choice.conversation_id is not None
         module._reject_project_on_resume(project, resuming=chosen or resume_latest)
@@ -204,6 +224,7 @@ def _run_with_start(original: Callable[..., None], module: Any) -> Any:
     def run_copilot_native(
         *, prompt: str | None = None, project_id: str | None = None, **options: Any
     ) -> None:
+        _require_terminal(prompt)  # `omni run --harness copilot-native -p` comes straight here.
         token = _start.set(_Start(prompt, project_id))
         try:
             original(**options)

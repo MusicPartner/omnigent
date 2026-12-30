@@ -49,6 +49,7 @@ _RECORDS = [
 @pytest.fixture(autouse=True)
 def _copilot_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("COPILOT_HOME", str(tmp_path / "copilot"))
+    monkeypatch.setenv("OMNIGENT_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setattr(bridge, "_BRIDGE_ROOT", tmp_path / "bridge")
     monkeypatch.setenv("OMNIGENT_RUNNER_WORKSPACE", str(tmp_path))
 
@@ -116,6 +117,57 @@ def test_only_the_persons_own_chats_are_listed_newest_first() -> None:
     (bridge.copilot_home() / "session-state" / "7d1b1a52-8f0b-4b7e-8f55-6f2f0d1c9a33").mkdir()
     listed = local.list_recent_local_session_ids("copilot", limit=5)  # type: ignore[arg-type]
     assert listed == (_OTHER, _CHAT)
+
+
+def test_a_chat_that_the_person_did_not_open_is_not_offered() -> None:
+    """Copilot's own background run, and one that Omnigent opened without a terminal."""
+    background = "7d1b1a52-8f0b-4b7e-8f55-6f2f0d1c9a33"
+    data = {"detachedFromSpawningParentSessionId": _CHAT}
+    _record(background, [{**_START, "data": data}, *_RECORDS[1:]], at=3_000)
+    _record(_OTHER, _RECORDS, at=2_000)
+    _record(_CHAT, _RECORDS, at=1_000)
+    copilot_import.note_opened(_OTHER)
+    copilot_import.note_opened("../" + _OTHER)  # no id, so it names no file
+
+    listed = local.list_recent_local_session_ids("copilot", limit=1)  # type: ignore[arg-type]
+
+    assert listed == (_CHAT,)
+    assert [entry.name for entry in copilot_import._opened_folder().iterdir()] == [_OTHER]
+
+
+@pytest.mark.parametrize("command", ["copilot --acp", "other --acp"])
+async def test_a_chat_over_acp_is_remembered_once(
+    monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    from omnigent.inner.acp_executor import AcpAgentConfig, AcpExecutor
+
+    noted: list[str] = []
+    monkeypatch.setattr(copilot_import, "note_opened", noted.append)
+    executor = AcpExecutor(AcpAgentConfig(command=command, omnigent_mcp=False))
+
+    async def rpc(_method: str, _params: object, **_options: object) -> dict[str, Any]:
+        return {"result": {"sessionId": _CHAT}}
+
+    monkeypatch.setattr(executor, "_rpc", rpc)
+    assert [await executor._ensure_session() for _ in range(2)] == [_CHAT, _CHAT]
+
+    assert noted == ([_CHAT] if command.startswith("copilot") else [])
+
+
+@pytest.mark.parametrize(
+    "hidden",
+    [{"source": "skill-pdf"}, {"source": "agent-x"}, {"isAutopilotContinuation": True}],
+    ids=["skill", "agent", "autopilot"],
+)
+def test_text_that_copilot_wrote_is_not_the_persons(hidden: dict[str, Any]) -> None:
+    text = {"type": "user.message", "id": "h", "data": {"content": "Hidden", **hidden}}
+    _record(_CHAT, [_START, text, *_RECORDS[2:]])
+
+    loaded = _load()
+
+    assert "Hidden" not in str(loaded.items)
+    assert loaded.title == "Fix the login"
+    assert import_item_payload(loaded.items[0])["data"]["content"][0]["text"] == "Fix the login"
 
 
 def test_the_command_offers_every_source() -> None:

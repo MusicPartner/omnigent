@@ -101,28 +101,37 @@ def test_a_bundled_agent_runs_on_the_copilot_sign_in(
 @pytest.mark.parametrize(
     ("installed", "token", "login", "expected"),
     [
-        (True, True, None, True),
-        (True, False, "GitHub Copilot login", True),
+        (True, True, False, True),
+        (True, False, True, True),
         # The GitHub CLI's sign-in says nothing about a Copilot subscription.
-        (True, False, "GitHub CLI login", False),
-        (False, True, None, False),
+        (True, False, False, False),
+        (False, True, True, False),
     ],
 )
+@pytest.mark.parametrize("is_windows", [True, False])
 def test_only_a_sign_in_meant_for_copilot_counts(
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    is_windows: bool,
     installed: bool,
     token: bool,
-    login: str | None,
+    login: bool,
     expected: bool,
 ) -> None:
+    monkeypatch.setattr("omnigent.onboarding.copilot_cli_login.IS_WINDOWS", is_windows)
+    monkeypatch.setattr(
+        "omnigent.onboarding.copilot_auth.gh_cli_github_token", lambda *_args: "gh-token"
+    )
+    monkeypatch.setattr("omnigent.onboarding.copilot_auth.copilot_github_host", lambda: None)
+    monkeypatch.setenv("COPILOT_HOME", str(tmp_path))
+    if login:
+        user = {"host": "https://github.com", "login": "octocat"}
+        (tmp_path / "config.json").write_text(json.dumps({"lastLoggedInUser": user}))
     monkeypatch.setattr(
         "omnigent.onboarding.copilot_auth.copilot_sdk_installed", lambda: installed
     )
     monkeypatch.setattr(
         "omnigent.onboarding.copilot_auth.copilot_github_token_configured", lambda: token
-    )
-    monkeypatch.setattr(
-        "omnigent.onboarding.copilot_cli_login.copilot_login_credential", lambda _host: login
     )
 
     assert copilot_harness_lists.signed_in() is expected

@@ -101,6 +101,10 @@ async def test_the_panel_reads_and_reconnects_the_servers_of_a_running_session(
     # A restart must not start a server that the person switched off.
     with pytest.raises(LiveMcpReconnectRefused, match="switched off"):
         await executor.reconnect_live_mcp_server("chat", "mail")
+    # Switched off in Settings while the session runs, so Copilot still shows it as connected.
+    monkeypatch.setattr("omnigent._fork.copilot_assets.disabled_copilot_servers", lambda: ["docs"])
+    with pytest.raises(LiveMcpReconnectRefused, match="switched off"):
+        await executor.reconnect_live_mcp_server("chat", "docs")
     for unknown in ("search", "gone"):
         with pytest.raises(LiveMcpServerUnknown):
             await executor.reconnect_live_mcp_server("chat", unknown)

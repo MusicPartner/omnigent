@@ -167,6 +167,58 @@ def test_terminal_reports_the_program_that_its_start_runs(copilot_env, monkeypat
     }
 
 
+def test_terminal_reports_the_program_and_arguments_of_the_config(
+    copilot_env, monkeypatch, tmp_path
+):
+    from omnigent.harnesses.copilot_native.main import resolve_copilot_executable
+
+    own = _write_executable(tmp_path / "own", "my-copilot")
+    monkeypatch.delenv("OMNIGENT_COPILOT_PATH", raising=False)
+    monkeypatch.setenv("OMNIGENT_CONFIG_HOME", str(tmp_path / "config"))
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config" / "config.yaml").write_text(
+        f"harness: {{copilot-native: {{command: '{own}', args: [--no-color]}}}}\n"
+    )
+
+    result = startup.describe_harness_startup("copilot-native")
+
+    assert result.resolved_path == resolve_copilot_executable()
+    assert (result.command, result.configured_command) == (str(own), str(own))
+    assert (result.command_source, result.arg_count) == ("config", 1)
+    assert result.args == result.configured_args == ["--no-color"]
+    # Only the terminal has these settings, and the variable still wins over the command.
+    assert startup.describe_harness_startup("acp:copilot-cli").command == "copilot"
+    monkeypatch.setenv("OMNIGENT_COPILOT_PATH", "other")
+    result = startup.describe_harness_startup("copilot-native")
+    assert (result.command, result.command_source) == ("other", "env")
+
+
+@pytest.mark.parametrize(
+    ("home", "expected"), [("", ""), ("own", "{here}/own"), ("~/own", "{user}/own")]
+)
+def test_host_and_runner_read_the_same_relative_copilot_home(
+    monkeypatch, tmp_path, home: str, expected: str
+):
+    """A runner starts in the folder of its session, so the host resolves the name."""
+    from omnigent.harnesses.copilot_native.bridge import copilot_home
+    from omnigent.host import connect
+
+    here, user = tmp_path / "here", tmp_path / "user"
+    here.mkdir()
+    monkeypatch.chdir(here)
+    monkeypatch.setenv("HOME", str(user))
+    monkeypatch.setenv("USERPROFILE", str(user))
+    monkeypatch.setenv("COPILOT_HOME", home)
+
+    env = connect._build_runner_env(
+        os.environ, server_url="", runner_id="", binding_token="", workspace="", parent_pid=0
+    )
+
+    assert Path(env["COPILOT_HOME"]) == Path(expected.format(here=here, user=user))
+    if home:
+        assert copilot_home().absolute() == Path(env["COPILOT_HOME"])
+
+
 def test_terminal_without_its_program_reports_no_resolved_path(copilot_env, monkeypatch):
     monkeypatch.setenv("OMNIGENT_COPILOT_PATH", str(copilot_env.bin_dir / "missing"))
 

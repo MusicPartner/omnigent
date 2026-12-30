@@ -443,37 +443,30 @@ def _with_copilot_skills(
 def _with_copilot_session_skills(
     original: Callable[[SkillSourceContext, str | None], list[SkillSpec]], module: object
 ) -> object:
-    """Add the folders that only Copilot reads, and name each skill as Copilot does."""
+    """List the skills of the folders that a Copilot session loads, named as Copilot does."""
 
     @functools.wraps(original)
     def resolve_harness_skills(ctx: SkillSourceContext, harness: str | None) -> list[SkillSpec]:
-        from omnigent.harnesses.copilot_native.bridge import copilot_home
-        from omnigent.inner.copilot_hook_switch import switched_off_skills
+        from omnigent.inner.copilot_hook_switch import skill_folders, switched_off_skills
         from omnigent.spec.parser import _discover_skills, skill_matches_names
-        from omnigent.spec.repo_scope import repo_scope_dirs
 
-        skills = original(ctx, harness)
         entry = harness_entry(harness)
-        if entry is None or entry[0] != "copilot" or ctx.skills_filter == "none":
-            return skills
-        # Copilot stops at the repository root; above it, anyone on the PC may own the folder.
-        folders = [
-            folder / ".github" / "skills"
-            for root in ctx.roots
-            for folder in repo_scope_dirs(root, outside_repo="self")
-        ]
-        folders.append(copilot_home() / "skills")
+        if entry is None or entry[0] != "copilot":
+            return original(ctx, harness)
+        if ctx.skills_filter in ("none", []) or not ctx.roots:
+            return []
         wanted = ctx.skills_filter if isinstance(ctx.skills_filter, list) else None
-        for skill in (
-            found for folder in folders for found in _discover_skills(folder, skipped=[])
-        ):
-            if skill.user_invocable and (wanted is None or skill_matches_names(skill, wanted)):
-                skills.append(skill)
-        # Copilot takes the name in the file, not the one of its folder. The first one wins.
+        # The first root is the folder of the session. All forms read the same folders: the CLI
+        # by itself, and the SDK gets them as its option.
         named: dict[str, SkillSpec] = {}
-        for skill in skills:
-            name = skill.display_name or skill.name
-            named.setdefault(name, dataclasses.replace(skill, name=name, display_name=None))
+        for folder in skill_folders(ctx.roots[0]):
+            for skill in _discover_skills(folder, skipped=[]):
+                if skill.user_invocable and (wanted is None or skill_matches_names(skill, wanted)):
+                    # Copilot takes the name in the file, not the one of its folder.
+                    name = skill.display_name or skill.name
+                    named.setdefault(
+                        name, dataclasses.replace(skill, name=name, display_name=None)
+                    )
         off = switched_off_skills()
         return [skill for name, skill in named.items() if name not in off]
 

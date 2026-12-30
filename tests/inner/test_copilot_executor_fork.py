@@ -251,9 +251,13 @@ async def test_close_reaps_only_owned_copilot_sessions_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     state = _install_fake_copilot(monkeypatch, [[], []])
+    noted: list[str] = []
+    monkeypatch.setattr("omnigent._fork.copilot_import.note_opened", noted.append)
     ex = CopilotExecutor(github_token="fixture-token")
     for session_id in ("first", "neighbor"):
         _ = [event async for event in ex.run_turn([_user("hi", session_id)], [], "")]
+    # The import offers neither: both are on the page already.
+    assert noted == ["sdk-session-1", "sdk-session-2"]
     await ex.close_session("first")
     assert state["session_closed"] == 1
     assert state["client_closed"] == 1

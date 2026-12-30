@@ -28,6 +28,7 @@ def launches(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
         cli_module, "_resolve_launch_project_id", lambda *, server, project_name: "proj_1"
     )
     monkeypatch.setattr("omnigent.chat._remote_headers", lambda **_options: {})
+    monkeypatch.setattr(copilot_command, "_in_a_terminal", lambda: True)
     return seen
 
 
@@ -72,6 +73,24 @@ def test_the_command_starts_the_terminal(
 def test_run_with_the_terminal_harness_hands_the_first_message_on() -> None:
     """``omni run --harness copilot-native -p "..."`` does the same as ``omni copilot -p``."""
     assert cli_module._NATIVE_TERMINAL_DISPATCH_SPECS["copilot"].prompt_param == "prompt"
+
+
+def test_a_first_message_from_a_script_names_the_command_that_answers(
+    launches: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without a terminal it would end with 0 and no answer."""
+    monkeypatch.setattr(copilot_command, "_in_a_terminal", lambda: False)
+    monkeypatch.setattr(cli_module, "_ensure_backend", lambda _server: pytest.fail("started"))
+
+    result = _copilot("-p", "fix it")
+
+    assert result.exit_code == 2, result.output
+    assert "run --harness copilot -p" in " ".join(result.output.split())
+    assert launches == []
+    # `omni run --harness copilot-native -p` reaches the launcher without the command.
+    launch = copilot_command._run_with_start(lambda **_options: pytest.fail("started"), main)
+    with pytest.raises(click.UsageError, match="run --harness copilot -p"):
+        launch(prompt="fix it")
 
 
 def test_continue_without_an_earlier_terminal_says_so(

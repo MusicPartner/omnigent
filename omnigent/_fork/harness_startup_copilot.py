@@ -47,20 +47,35 @@ def describe_copilot_startup(harness: str) -> HarnessStartup:
     path = env.get("PATH", os.defpath)
     if harness == COPILOT_SDK_HARNESS:
         return _sdk_startup(env, path)
-    from omnigent.onboarding.fork_copilot_install import copilot_cli_path
+    from omnigent.onboarding import fork_copilot_install as install
     from omnigent.onboarding.fork_harness_state import named_command
 
+    # Each program is found as its start finds it.
+    found: dict[str, Any]
     if harness == COPILOT_NATIVE_HARNESS:
         startup = _inherited_startup(COPILOT_CLI.program, None, "default")
+        found = {"resolved_path": install.copilot_terminal_path(path), **_configured_terminal()}
     else:
         startup = describe_acp_startup(
             list(_DEFAULT_ACP_ARGV), path=path, source="default", passthrough=(), omnigent_mcp=True
         )
-    # Both run the same program, found as their start finds it.
-    found: dict[str, str | None] = {"resolved_path": copilot_cli_path(path)}
+        found = {"resolved_path": install.copilot_cli_path(path)}
     if named := named_command(COPILOT_ACP_HARNESS):
         found |= {"command": named, "command_source": "env"}
     return startup.model_copy(update=found)
+
+
+def _configured_terminal() -> dict[str, Any]:
+    """What the config sets for the terminal, in the fields that Claude Code and Codex have."""
+    from omnigent.config import load_global_config
+    from omnigent.harness_startup_config import resolve_harness_config
+
+    entry = resolve_harness_config(load_global_config())[1].get(COPILOT_NATIVE_HARNESS, {})
+    args = entry.get("args", [])
+    found = {"args": args, "arg_count": len(args), "configured_args": args}
+    if command := entry.get("command"):
+        found |= {"command": command, "command_source": "config", "configured_command": command}
+    return found
 
 
 def _sdk_startup(env: Mapping[str, str], path: str) -> HarnessStartup:

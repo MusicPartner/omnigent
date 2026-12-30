@@ -234,6 +234,8 @@ def apply_session_options(
     """Add the permission mode, the agent files and, when enrolled, plan exit."""
     from omnigent.inner.copilot_hook_switch import person_agent_folder
 
+    # An agent that takes no skills of the person takes no agents of theirs either.
+    profiles = [] if executor._skills_filter in ("none", []) else [person_agent_folder()]
     mode = applicable_permission(executor._sdk.permission_mode)
     if mode:
         options["permissions"]["mode"] = mode
@@ -243,13 +245,36 @@ def apply_session_options(
     if mode in ("assisted", "allow-all") or execution in ("plan", "autopilot"):
         handlers = options["hooks"]["handlers"]
         handlers["on_pre_tool_use"] = guard_hook(executor, handlers["on_pre_tool_use"])
-    # The CLI finds the person's agents by itself, the SDK does not.
-    profiles = [person_agent_folder()]
     if execution is not None:
         options["interaction"]["on_exit_plan_mode_request"] = plan_exit_handler(executor)
         profiles.insert(0, Path(cwd) / ".github" / "agents")
-    if folders := [str(folder) for folder in profiles if folder.is_dir()]:
+    # The CLI finds the person's agents by itself, the SDK does not.
+    if folders := [str(folder) for folder in profiles if _may_load_agents(folder)]:
         options["agents"] = {"directories": folders}
+
+
+def _may_load_agents(folder: Path) -> bool:
+    """Whether the SDK may load *folder*, which it takes with every agent file in it.
+
+    The SDK does not say whether a server that is switched off stays off when an agent file
+    brings it, so a folder with such a file is left out.
+    """
+    from omnigent._fork.copilot_assets import disabled_copilot_servers
+    from omnigent.inner.copilot_hook_switch import brings_server
+
+    if not folder.is_dir():
+        return False
+    if disabled := disabled_copilot_servers():
+        for path in folder.rglob("*.md", case_sensitive=False):
+            if brings_server(path, disabled):
+                logger.warning(
+                    "GitHub Copilot (SDK) starts without the agents in %s: %s has an MCP server "
+                    "that is switched off in Settings",
+                    folder,
+                    path.name,
+                )
+                return False
+    return True
 
 
 async def _require_applied(session: Any, requested: str) -> None:  # type: ignore[explicit-any]
