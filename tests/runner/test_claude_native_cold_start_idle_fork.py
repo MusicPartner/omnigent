@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -256,6 +257,49 @@ async def test_a_redraw_after_stop_in_a_private_claude_folder_does_not_show_runn
 
     assert statuses == ["running"]
     assert not registry.session_turn_is_active(_SESSION)
+
+
+async def test_a_turn_that_starts_while_the_idle_hold_reads_its_files_stays_running(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The watcher reports "busy" on its own thread, in the middle of a recheck of the idle."""
+    tick, statuses, registry, status_file = await _observe_native_with_real_poller(
+        tmp_path, monkeypatch, _SESSION
+    )
+    claude = _WorkingClaude(tick, statuses, status_file)
+    loop = asyncio.get_running_loop()
+    call_later = loop.call_later
+    monkeypatch.setattr(
+        loop,
+        "call_later",
+        lambda delay, *call: call_later(0.01 if delay == 0.5 else delay, *call),
+    )
+    registry.note_session_turn_started(_SESSION)
+    claude.report("idle")
+    await claude.tick()
+    assert statuses == []  # held: the message is not in the transcript yet
+    claude.record(_PROMPT)
+    turn_started = asyncio.Event()
+
+    def read_transcript_path(_bridge_dir: Path) -> Path:
+        if not turn_started.is_set():
+            turn_started.set()
+            claude.report("busy")
+            watcher = threading.Thread(target=tick)
+            watcher.start()
+            watcher.join()
+            # A hold that outlives the turn's start gives up at its next recheck.
+            monkeypatch.setattr(turn_end, "MAX_HOLD_SECONDS", 0.0)
+        return claude.transcript
+
+    monkeypatch.setattr(bridge, "read_transcript_path", read_transcript_path)
+    await asyncio.wait_for(turn_started.wait(), timeout=5)
+    for _ in range(5):
+        await claude.tick()
+        await asyncio.sleep(0.03)
+
+    assert statuses == ["running"]
+    assert registry.session_turn_is_active(_SESSION)
 
 
 async def _working_claude_with_osc(

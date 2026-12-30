@@ -507,6 +507,7 @@ class ClaudeIdleHold:
         submit_only: bool,
     ) -> bool:
         now = time.monotonic()
+        token = self._token
         since = self._since
         if not self._registry.session_turn_is_active(self._session_id) or (
             since is not None and now - since >= MAX_HOLD_SECONDS
@@ -522,12 +523,13 @@ class ClaudeIdleHold:
             )
         except Exception:  # noqa: BLE001 - unreadable evidence never holds the status
             holding = False
+        if self._token != token:
+            return True  # Claude reported work during the reads: this idle is out of date.
         if not holding:
             self._since = None
             return False
         if since is None:
             self._since = now
-        token = self._token
 
         def recheck() -> None:
             if self._token == token:
