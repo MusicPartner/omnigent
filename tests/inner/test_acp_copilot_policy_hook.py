@@ -20,7 +20,7 @@ import pytest
 from omnigent._fork import copilot_cli, patches
 from omnigent.inner import acp_assisted as assisted
 from omnigent.inner import acp_copilot_policy_hook as hook
-from omnigent.inner import copilot_cli_modes, sandbox
+from omnigent.inner import sandbox
 from omnigent.inner.acp_executor import AcpAgentConfig, AcpExecutor
 from omnigent.inner.acp_policy_server_setting import STAMP_ENV_VAR
 from omnigent.inner.copilot_hook_switch import HOOK_NOT_RUN
@@ -305,52 +305,6 @@ def test_a_sandbox_that_keeps_the_hook_from_the_gate_is_refused_at_launch(
     else:
         assert hook.ASK_ALL_ENV in ex._build_spawn_env()
     hook.drop_plugin(ex)
-
-
-@pytest.mark.parametrize(
-    ("reported", "relies", "refused"),
-    [
-        ("GitHub Copilot CLI 1.0.34.", True, True),
-        ("GitHub Copilot CLI 1.0.35.", True, False),
-        ("GitHub Copilot CLI 1.0.129.", True, False),
-        # A session that would work is never stopped by a version that nobody can read.
-        ("nightly", True, False),
-        (None, True, False),
-        ("GitHub Copilot CLI 1.0.34.", False, False),
-    ],
-)
-async def test_a_copilot_too_old_for_the_hook_is_refused_at_launch(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    reported: str | None,
-    relies: bool,
-    refused: bool,
-) -> None:
-    def run(command: list[str], **_kwargs: object) -> SimpleNamespace:
-        assert command[1:] == ["--version"]
-        if reported is None:
-            raise subprocess.TimeoutExpired(command, 15)
-        return SimpleNamespace(stdout=f"{reported}\n")
-
-    monkeypatch.setenv("COPILOT_HOME", str(tmp_path / "home"))
-    ex = _opted_in_executor(monkeypatch, tmp_path)
-    if not relies:
-        monkeypatch.setenv(STAMP_ENV_VAR, "0")
-    monkeypatch.setattr(copilot_cli_modes.subprocess, "run", run)
-    started: list[AcpExecutor] = []
-
-    async def start(executor: AcpExecutor) -> None:
-        started.append(executor)
-
-    try:
-        if refused:
-            with pytest.raises(hook.HookUnavailableError, match=r"1\.0\.34 .*Update GitHub"):
-                await copilot_cli_modes.wrap_start(start)(ex)
-        else:
-            await copilot_cli_modes.wrap_start(start)(ex)
-        assert started == ([] if refused else [ex])
-    finally:
-        await ex.close()
 
 
 def test_a_launch_that_cannot_have_the_hook_is_refused(

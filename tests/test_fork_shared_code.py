@@ -19,7 +19,6 @@ _BORROWED = {
 _ASKS_FOR_A_VERSION = {
     # The terminal's own environment can start another version than the host's.
     "_fork.copilot_native_policy",
-    "inner.copilot_cli_modes",
 }
 # ``write_text_atomically`` replaces a file in one step, also while another process reads it.
 _REPLACES_A_FILE = {
