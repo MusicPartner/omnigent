@@ -16,8 +16,8 @@ _BORROWED = {
 }
 # The version of a program comes from ``onboarding/harness_install.py``.
 _ASKS_FOR_A_VERSION = {
-    # The terminal's own environment can start another version than the host's.
-    "_fork.copilot_native_policy",
+    # The environment of a start can choose another version than the host's.
+    "onboarding.fork_harness_state",
 }
 # ``write_text_atomically`` replaces a file in one step, also while another process reads it.
 _REPLACES_A_FILE = {

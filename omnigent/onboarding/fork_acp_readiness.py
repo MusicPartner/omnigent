@@ -148,7 +148,7 @@ def acp_start(harness: str) -> AcpStart:
     or its command cannot be started as written. The Copilot CLI can also be too old, or not
     report its version in time, like a terminal's program.
     """
-    from omnigent.onboarding.fork_harness_state import program_state
+    from omnigent.onboarding.fork_harness_state import fetched_sentence, program_state
 
     agents = read_acp_agents()
     if agents is None:
@@ -177,6 +177,8 @@ def acp_start(harness: str) -> AcpStart:
     except ValueError as exc:
         _log_once(f"The ACP agent {agent.name!r} cannot start: {exc}")
         return AcpStart(False, reason=str(exc))
+    if reason := fetched_sentence(agent.command):
+        return AcpStart(False, program, reason)
     own = split_command(agent.command, windows=_platform.IS_WINDOWS)[0]
     if program is None and program_key and own != COPILOT_CLI.program:
         return AcpStart(

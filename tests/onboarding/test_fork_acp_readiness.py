@@ -429,6 +429,18 @@ def test_the_version_of_a_runner_is_not_the_version_of_its_agent(
     assert rows[f"acp:agent-{len(commands)}"].installed_version == "4.5.6"
 
 
+def test_a_copilot_that_a_runner_fetches_is_listed_with_the_reason_it_cannot_start(
+    tmp_path: Path, bin_dir: Path
+) -> None:
+    _install(bin_dir, "npx")
+    _configure(tmp_path, "npx -y @github/copilot@1.0.129 --acp")
+
+    (row,) = [row for name, row in _report().items() if name.startswith("acp:copilot-cli--")]
+
+    assert _acp_map()[row.harness] is False
+    assert "use `copilot --acp` as the command" in (row.cannot_start or "")
+
+
 def test_a_relative_program_path_is_unconfigured_wherever_it_is_looked_up(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

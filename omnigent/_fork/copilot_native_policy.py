@@ -269,42 +269,14 @@ def _require_http_hooks(spec: TerminalEnvSpec) -> None:
 
 
 def _reported_version(spec: TerminalEnvSpec) -> str | None:
-    """Ask the program for its version as the terminal will start it, ``None`` when unreadable.
-
-    No kept answer while the program answers: a newer version downloads beside an unchanged
-    program. That can only raise the version between this check and the start.
-    """
-    from omnigent.inner._proc import run_isolated
+    """Ask the program for its version as the terminal will start it, ``None`` when unreadable."""
     from omnigent.inner.secret_env import remove_env_names
-    from omnigent.onboarding.fork_harness_state import remember_version
-    from omnigent.onboarding.harness_install import (
-        _binary_signature,
-        _cli_probe_cwd,
-        _parse_harness_cli_version,
-    )
+    from omnigent.onboarding.fork_harness_state import reported_version
 
     assert spec.command
     env = {**os.environ, **spec.env}
     remove_env_names(env, spec.env_unset)
-    file = _binary_signature(spec.command)
-    try:
-        answer = run_isolated(
-            [spec.command, "--version"],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            timeout=_VERSION_TIMEOUT_S,
-            cwd=_cli_probe_cwd(),
-            env=env,
-        )
-    except OSError:
-        return None
-    if answer.returncode != 0:
-        return None
-    output = f"{answer.stdout or ''}\n{answer.stderr or ''}"
-    version = _parse_harness_cli_version(output)
-    remember_version(file, version)
-    return version
+    return reported_version(spec.command, env, _VERSION_TIMEOUT_S)
 
 
 def _relay_answers(relay: Any) -> bool:
