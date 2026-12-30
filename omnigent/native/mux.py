@@ -112,13 +112,13 @@ def psmux_on_path() -> str | None:
     A bare ``psmux`` lets Windows run a ``psmux.exe`` planted in the workspace.
     """
     try:
-        return _psmux_on_path_cached()
+        return psmux_on_path_cached()
     except FileNotFoundError:
         return None
 
 
 @functools.cache
-def _psmux_on_path_cached() -> str:
+def psmux_on_path_cached() -> str:
     found = _search_psmux_on_path()
     if found is None:
         raise FileNotFoundError("psmux was not found on PATH")

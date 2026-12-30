@@ -20,7 +20,7 @@ from omnigent._platform import IS_WINDOWS
 from omnigent.windows_file_locks import replace_with_retry
 
 
-def _owner_acl() -> Any:
+def owner_only_acl() -> Any:
     from omnigent.inner.claude_sdk_key_file import _WindowsOwnerAcl
 
     return _WindowsOwnerAcl()
@@ -30,7 +30,7 @@ def write_private_bytes_file(
     path: Path, payload: bytes, owner_acl: Any = None, *, what: str = "private data"
 ) -> None:
     """Atomically replace ``path`` with an owner-only file; fail closed without ACL support."""
-    acl = owner_acl if owner_acl is not None else _owner_acl()
+    acl = owner_acl if owner_acl is not None else owner_only_acl()
     parent = path.parent
     if not parent.is_dir():
         parent.parent.mkdir(parents=True, exist_ok=True)

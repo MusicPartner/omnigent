@@ -592,7 +592,7 @@ def _remember_the_relay(original: Callable[..., Any], _module: Any) -> Callable[
     return start_tool_relay
 
 
-def _ask_the_launcher(address: str) -> dict[str, Any]:
+def ask_the_launcher(address: str) -> dict[str, Any]:
     import httpx
 
     # A burst of calls can fill the listener's queue for a moment.
@@ -608,7 +608,7 @@ def _believe_the_launcher(original: Callable[..., int], module: Any) -> Callable
     read_relay = module.read_relay_policy_config
 
     def evaluate(argv: list[str], address: str) -> int:
-        facts = _ask_the_launcher(address)
+        facts = ask_the_launcher(address)
 
         def relay(bridge_dir: Path) -> tuple[str, str, str] | None:
             key = (read_relay(bridge_dir) or (None, None))[1]
@@ -640,7 +640,7 @@ def _believe_the_launcher(original: Callable[..., int], module: Any) -> Callable
             answer = written.getvalue()
             verdict = json.loads(answer or "{}").get("hookSpecificOutput", {})
             if event == "PreToolUse" and verdict.get("permissionDecision") != "deny":
-                _ask_the_launcher(f"{address}/{quote(payload['tool_use_id'], safe='')}")
+                ask_the_launcher(f"{address}/{quote(payload['tool_use_id'], safe='')}")
             sys.stdout.write(answer)
             return code
         except Exception as error:  # noqa: BLE001 - Codex runs a call whose hook fails

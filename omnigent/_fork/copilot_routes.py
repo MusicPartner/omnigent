@@ -184,7 +184,7 @@ def cli_provider_env(
     return env
 
 
-def _routed_provider(executor: Any) -> PreparedRoute | None:
+def routed_provider(executor: Any) -> PreparedRoute | None:
     """The session's route when *executor* drives the Copilot CLI, else ``None``."""
     from omnigent.inner.copilot_cli_agent import drives_copilot_cli
 
@@ -371,7 +371,7 @@ def wrap_acp_run_turn(
         system_prompt: str,
         config: ExecutorConfig | None = None,
     ) -> AsyncGenerator[Any, None]:
-        route = _routed_provider(self)
+        route = routed_provider(self)
         if route is not None:
             agent = self._config
             pick = (config.model if config else None) or agent.default_model or agent.model

@@ -79,7 +79,7 @@ def learn(connection: HostConnection) -> None:
 
 async def _ask(registry: HostRegistry, connection: HostConnection) -> None:
     from omnigent._fork.host_frames import HostAcpAgentsFrame
-    from omnigent._fork.host_routes import _HARNESS_REPORT_TIMEOUT_S
+    from omnigent._fork.host_routes import HARNESS_REPORT_TIMEOUT_S
     from omnigent.server.routes.hosts import proxy_host_rpc
 
     request_id = secrets.token_hex(8)
@@ -90,7 +90,7 @@ async def _ask(registry: HostRegistry, connection: HostConnection) -> None:
             request_id=request_id,
             pending=connection.pending_harness_reports,
             frame=HostAcpAgentsFrame(request_id, "list"),
-            timeout_s=_HARNESS_REPORT_TIMEOUT_S,
+            timeout_s=HARNESS_REPORT_TIMEOUT_S,
             action="send its ACP agent names",
         )
     except Exception:

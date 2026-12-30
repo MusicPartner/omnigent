@@ -9,7 +9,7 @@ import pytest
 
 from omnigent.inner import codex_sdk_question as question
 from omnigent.inner.codex_executor import CodexExecutor
-from omnigent.inner.codex_sdk_policy_hook import _OWNER_ATTR
+from omnigent.inner.codex_sdk_policy_hook import OWNER_ATTR
 from omnigent.server.schemas import ElicitationResult
 
 # Recorded app-server request frame.
@@ -60,7 +60,7 @@ class _Session:
     def __init__(self, owner: object | None) -> None:
         self.sent: list[dict[str, Any]] = []
         if owner is not None:
-            setattr(self, _OWNER_ATTR, owner)
+            setattr(self, OWNER_ATTR, owner)
 
     async def _send_message(self, frame: dict[str, Any]) -> None:
         self.sent.append(frame)

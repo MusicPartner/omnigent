@@ -44,7 +44,7 @@ logger = logging.getLogger(__name__)
 
 HOOK_MODULE = "omnigent.inner.codex_sdk_policy_hook"
 ENDPOINT_FILE = "omnigent_policy_gate.json"
-_OWNER_ATTR = "_omnigent_policy_owner"
+OWNER_ATTR = "_omnigent_policy_owner"
 _SERVER_JUDGED_ATTR = "_omnigent_server_judged_tools"
 # Every agent has it. An API caller's tool of this name is left out (caller_tool_names.py).
 ON_EVERY_AGENT = "load_skill"
@@ -449,11 +449,11 @@ def wrap_run_turn(original: Callable[..., Any]) -> Callable[..., Any]:
 def attach_policy_owner(session: object, owner: object) -> None:
     """Let *session* gate tools through *owner*'s ``_policy_evaluator``."""
     with contextlib.suppress(AttributeError):
-        setattr(session, _OWNER_ATTR, owner)
+        setattr(session, OWNER_ATTR, owner)
 
 
 async def _gate_for(module: Any, session: Any) -> CodexPolicyGate | None:
-    owner = getattr(session, _OWNER_ATTR, None)
+    owner = getattr(session, OWNER_ATTR, None)
     if getattr(owner, "_policy_evaluator", None) is None:
         return None
     from omnigent.harnesses.codex_native.app_server import _MIN_POLICY_HOOK_CODEX_VERSION

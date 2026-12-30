@@ -78,7 +78,7 @@ def _copilot_write_path(original: Any, module: Any) -> Any:
 
 
 def _acp_command_split(original: Any, module: Any) -> Any:
-    from omnigent.native.windows_mux_shim import _ModuleProxy
+    from omnigent.native.windows_mux_shim import ModuleProxy
 
     def split(command: str, *args: Any, **kwargs: Any) -> list[str]:
         from omnigent.onboarding.fork_acp_readiness import resolve_acp_command
@@ -87,7 +87,7 @@ def _acp_command_split(original: Any, module: Any) -> Any:
             return list(original.split(command, *args, **kwargs))
         return resolve_acp_command(command)[0]
 
-    return _ModuleProxy(original, {"split": split})
+    return ModuleProxy(original, {"split": split})
 
 
 def _acp_batch_file_contribution(request: LaunchRequest) -> LaunchContribution | None:

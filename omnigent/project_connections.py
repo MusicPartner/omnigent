@@ -394,7 +394,7 @@ def split_selector_args(args: Sequence[str], family: str) -> tuple[list[str], li
     return remaining, values
 
 
-def _load_settings_value(value: str) -> dict[str, Any]:
+def load_settings_value(value: str) -> dict[str, Any]:
     text = value.strip()
     try:
         if text.startswith("{"):
@@ -425,7 +425,7 @@ def merge_claude_settings(
     """
     merged: dict[str, Any] = {}
     for value in settings_values:
-        merged.update(_load_settings_value(value))
+        merged.update(load_settings_value(value))
     result = {**merged, **omnigent_settings}
     for key in ("env", "hooks", "permissions"):
         theirs, ours = merged.get(key), omnigent_settings.get(key)

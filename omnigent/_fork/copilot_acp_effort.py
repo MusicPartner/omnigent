@@ -176,9 +176,9 @@ def _reset(original: Callable, _module: ModuleType):
 
 
 def _on_connection(executor: Any) -> bool:
-    from omnigent._fork.copilot_routes import _routed_provider
+    from omnigent._fork.copilot_routes import routed_provider
 
-    return _routed_provider(executor) is not None
+    return routed_provider(executor) is not None
 
 
 def _note_options(original: Callable, _module: ModuleType):

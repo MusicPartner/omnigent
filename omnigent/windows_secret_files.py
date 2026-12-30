@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from omnigent._platform import IS_WINDOWS
-from omnigent.windows_auth_tokens import _owner_acl, write_private_bytes_file
+from omnigent.windows_auth_tokens import owner_only_acl, write_private_bytes_file
 
 
 def wrap_write_secrets_file(
@@ -61,7 +61,7 @@ def wrap_cookie_secret(module: Any, original: Callable[..., str]) -> Callable[..
             existing = path.read_text(encoding="utf-8").strip()
             if existing:
                 try:
-                    _owner_acl().verify(path, directory=False)
+                    owner_only_acl().verify(path, directory=False)
                 except OSError:
                     _restrict_cookie_secret(path, existing)
                     module.logger.warning(

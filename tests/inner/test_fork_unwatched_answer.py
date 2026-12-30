@@ -110,7 +110,7 @@ async def test_codex_sdk() -> None:
 
     handler = _adapter(_REFUSED)._stable_form_elicitation_handler
     owner = SimpleNamespace(_form_elicitation_handler=handler)
-    session = SimpleNamespace(_send_message=send, **{codex_sdk_question._OWNER_ATTR: owner})
+    session = SimpleNamespace(_send_message=send, **{codex_sdk_question.OWNER_ATTR: owner})
     params = {"questions": [{"id": "q1", **_QUESTION}, {"id": "q2", "question": "Why?"}]}
 
     await codex_sdk_question.answer_user_input(session, {"id": 7, "params": params})

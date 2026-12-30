@@ -168,12 +168,12 @@ def test_windows_mux_program_is_the_absolute_psmux_from_path(
     (planted / executable.name).write_bytes(b"")
     monkeypatch.chdir(planted)
     monkeypatch.setenv("PATH", os.pathsep.join([".", "workspace", str(installed)]))
-    native_mux._psmux_on_path_cached.cache_clear()
+    native_mux.psmux_on_path_cached.cache_clear()
     try:
         found = terminal_mux_program(windows=True)
         assert os.path.normcase(found) == os.path.normcase(str(executable))
     finally:
-        native_mux._psmux_on_path_cached.cache_clear()
+        native_mux.psmux_on_path_cached.cache_clear()
 
 
 def test_relative_path_entries_never_resolve_psmux(
@@ -183,9 +183,9 @@ def test_relative_path_entries_never_resolve_psmux(
     (tmp_path / ("psmux.exe" if os.name == "nt" else "psmux")).write_bytes(b"")
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("PATH", ".")
-    native_mux._psmux_on_path_cached.cache_clear()
+    native_mux.psmux_on_path_cached.cache_clear()
     try:
         assert native_mux.psmux_on_path() is None
         assert terminal_mux_program(windows=True) == "psmux"
     finally:
-        native_mux._psmux_on_path_cached.cache_clear()
+        native_mux.psmux_on_path_cached.cache_clear()

@@ -41,7 +41,7 @@ def _powershell_argv(original: Any, module: Any) -> Any:
 
 
 def _no_posix_shell_lookup(original: Any, module: Any) -> Any:
-    from omnigent.native.windows_mux_shim import _ModuleProxy
+    from omnigent.native.windows_mux_shim import ModuleProxy
 
     def which(cmd: Any, *args: Any, **kwargs: Any) -> Any:
         import shutil
@@ -52,7 +52,7 @@ def _no_posix_shell_lookup(original: Any, module: Any) -> Any:
             return None
         return shutil.which(cmd, *args, **kwargs)
 
-    return _ModuleProxy(original, {"which": which})
+    return ModuleProxy(original, {"which": which})
 
 
 def _abstract_launch(original: Any, module: Any) -> Any:
@@ -99,9 +99,9 @@ def _confined_stat(original: Any, module: Any) -> Any:
 
 def _validate_relative(original: Any, module: Any) -> Any:
     # The host workspace validator's rule: refuse a drive, share or root, then use '/'.
-    from omnigent._fork.windows_path_fixes import _workspace_relative_path
+    from omnigent._fork.windows_path_fixes import workspace_relative_path
 
-    return _workspace_relative_path(original, module)
+    return workspace_relative_path(original, module)
 
 
 def _search_script(original: Any, module: Any) -> Any:

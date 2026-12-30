@@ -383,16 +383,14 @@ _AUTH_FAILURE = re.compile(
     r"not signed in|authentication (?:failed|required)",
     re.IGNORECASE,
 )
-_TOKEN_LIKE = re.compile(
-    r"\b(?:gh[opsur]_|github_pat_)[A-Za-z0-9_]+|\bBearer\s+\S+", re.IGNORECASE
-)
+TOKEN_LIKE = re.compile(r"\b(?:gh[opsur]_|github_pat_)[A-Za-z0-9_]+|\bBearer\s+\S+", re.IGNORECASE)
 _MAX_DETAIL = 200
 _logger = logging.getLogger(__name__)
 
 
 def redact_token_text(text: object) -> str:
     """Shorten an error for the UI and drop anything shaped like a GitHub token."""
-    return _TOKEN_LIKE.sub("[redacted]", str(text))[:_MAX_DETAIL]
+    return TOKEN_LIKE.sub("[redacted]", str(text))[:_MAX_DETAIL]
 
 
 def copilot_cli_login_user(host: str | None = None) -> str | None:

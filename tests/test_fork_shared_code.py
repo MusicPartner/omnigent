@@ -13,7 +13,6 @@ _BORROWED = {
     ("_fork.copilot_native_calls", "inner.copilot_tool_hook", "_KIND_BY_TOOL"),
     ("_fork.copilot_native_calls", "inner.copilot_tool_hook", "_SHELL_TOOLS"),
     ("_fork.copilot_native_hooks", "inner.copilot_tool_hook", "_SHELL_TOOLS"),
-    ("_fork.copilot_native_windows", "native.windows_mux_shim", "_ModuleProxy"),
 }
 # The version of a program comes from ``onboarding/harness_install.py``.
 _ASKS_FOR_A_VERSION = {
@@ -34,7 +33,7 @@ _WITHOUT_AN_OWNER = (
     "inner/copilot_native_harness.py"
 )
 # Private names taken from another module of the same feature; lower it when some go.
-_PRIVATE_NAMES_WITHIN_A_FEATURE = 79
+_PRIVATE_NAMES_WITHIN_A_FEATURE = 77
 
 
 def _nodes() -> Iterator[tuple[str, ast.AST]]:

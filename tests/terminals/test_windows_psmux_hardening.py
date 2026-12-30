@@ -140,7 +140,7 @@ def test_executable_resolves_from_absolute_path_entries_only(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.undo()
-    psmux_module._psmux_on_path_cached.cache_clear()
+    psmux_module.psmux_on_path_cached.cache_clear()
     try:
         monkeypatch.setattr(native_mux, "IS_WINDOWS", False)
         bin_dir = tmp_path / "bin"
@@ -152,12 +152,12 @@ def test_executable_resolves_from_absolute_path_entries_only(
         monkeypatch.setenv("PATH", f".{psmux_module.os.pathsep}{bin_dir}")
         assert psmux_module.psmux_executable() == str(tool)
         monkeypatch.setattr(native_mux.os, "pathsep", ";")
-        psmux_module._psmux_on_path_cached.cache_clear()
+        psmux_module.psmux_on_path_cached.cache_clear()
         monkeypatch.setenv("PATH", ".")
         # Only the planted copy exists: never return it; the bare name fails as before.
         assert psmux_module.psmux_executable() == "psmux"
     finally:
-        psmux_module._psmux_on_path_cached.cache_clear()
+        psmux_module.psmux_on_path_cached.cache_clear()
 
 
 def test_reap_does_not_count_a_dir_that_survives_removal(
