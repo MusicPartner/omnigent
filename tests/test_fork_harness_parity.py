@@ -465,6 +465,8 @@ def _acp_proxy(monkeypatch: pytest.MonkeyPatch, folder: Path) -> object:
         return None
 
     monkeypatch.setenv("HTTP_PROXY", "http://proxy.example.com:3128")
+    # Every call goes to our own port then, whatever the chat's mode is.
+    monkeypatch.setenv("OMNIGENT_SERVER_ACP_POLICY_ALL_TOOLS", "1")
     config = AcpAgentConfig(command="copilot --acp", env_passthrough=("HTTP_PROXY",))
     executor: Any = AcpExecutor(config, cwd=str(folder))
     executor._policy_evaluator = evaluate

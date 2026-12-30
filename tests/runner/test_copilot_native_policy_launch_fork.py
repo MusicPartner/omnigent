@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import Awaitable, Callable, Iterator
 from pathlib import Path
 from types import SimpleNamespace
@@ -177,6 +178,23 @@ async def test_a_proxy_does_not_take_the_calls_to_the_relay(
     spec = await launch()
     direct = "a.example,127.0.0.1" if proxy else None
     assert (spec.env.get("NO_PROXY"), spec.env.get("no_proxy")) == (direct, direct)
+
+
+@pytest.mark.parametrize("inherit", [True, False])
+async def test_a_person_can_keep_the_repositorys_servers_out(
+    launch: _Launch, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, inherit: bool
+) -> None:
+    """The terminal trusts the folder and reads its files, unlike the SDK and ACP."""
+    settings = tmp_path / "omnigent-settings"
+    settings.mkdir()
+    rule = {"inherit": inherit, "allow": ["mail"]}
+    (settings / "config.yaml").write_text(json.dumps({"mcp": rule}), encoding="utf-8")
+    monkeypatch.setenv("OMNIGENT_CONFIG_HOME", str(settings))
+    monkeypatch.setattr("omnigent._fork.copilot_assets.servers_left_out", lambda *_, **__: [])
+    servers = {name: {"command": "x"} for name in ("wiki", "mail", "Omnigent")}
+    (launch.workspace / ".mcp.json").write_text(json.dumps({"mcpServers": servers}), "utf-8")
+    args = (await launch()).args
+    assert args[args.index("-C") + 2 :] == ([] if inherit else ["--disable-mcp-server", "wiki"])
 
 
 async def test_a_new_start_keeps_the_address_and_login_of_the_hooks(launch: _Launch) -> None:

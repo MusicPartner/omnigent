@@ -174,7 +174,9 @@ def _with_working_hooks(
     from omnigent._fork.copilot_native_hook_watch import refuse, watch_from
     from omnigent._fork.copilot_native_modes import with_modes
     from omnigent._fork.copilot_native_queue import queue_env
+    from omnigent._fork.copilot_repository_mcp import foreign_repository_names
     from omnigent.harnesses.copilot_native import bridge
+    from omnigent.inner.copilot_cli_agent import disable_server_args
     from omnigent.inner.copilot_hook_switch import ALLOW_LOOPBACK_HOOKS_ENV, hook_switch_file
     from omnigent.inner.datamodel import OSEnvSpec
 
@@ -208,14 +210,19 @@ def _with_working_hooks(
     folder = _start_folder(spec.args)
     for path in filter(None, map(hook_switch_file, {workspace, workspace / (folder or "")})):
         raise _refusal(refuse(bridge_dir, path))
-    watch_from(bridge_dir, workspace / (folder or ""))
-    hooks.launched(workspace / (folder or ""), modes, denies_tools=denies_tools)
+    started_in = workspace / (folder or "")
+    watch_from(bridge_dir, started_in)
+    hooks.launched(started_in, modes, denies_tools=denies_tools)
     if modes is not None:
         spec = with_modes(spec, modes, version)
     return dataclasses.replace(
         spec,
         # A resumed session would otherwise open in the folder it was last in, unchecked.
-        args=[*spec.args, *(() if folder is not None else ("-C", str(workspace)))],
+        args=[
+            *spec.args,
+            *(() if folder is not None else ("-C", str(workspace))),
+            *disable_server_args(foreign_repository_names("copilot-native", str(started_in))),
+        ],
         env={
             **spec.env,
             **queue_env(bridge_dir, spec.env),

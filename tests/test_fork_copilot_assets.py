@@ -13,6 +13,7 @@ import pytest
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
+from omnigent import mcp_disabled_servers
 from omnigent._fork import copilot_assets, copilot_inventory
 from omnigent.errors import OmnigentError
 from omnigent.harness_plugins import valid_harnesses
@@ -548,6 +549,70 @@ async def test_a_server_turned_off_does_not_reach_a_copilot_session(
 
     expected = ["--disable-mcp-server", "bundled", "--disable-mcp-server", "tickets"]
     assert [arg for arg in args if arg != "--acp"] == (expected if active else [])
+
+
+def _person_inherits(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mcp: dict[str, Any]) -> None:
+    _write(tmp_path / "omnigent-settings" / "config.yaml", {"mcp": mcp})
+    monkeypatch.setenv("OMNIGENT_CONFIG_HOME", str(tmp_path / "omnigent-settings"))
+
+
+_EACH_FORM = pytest.mark.parametrize(
+    "session_args",
+    [_terminal_session_args, _acp_session_args, _sdk_session_args],
+    ids=["terminal", "acp", "sdk"],
+)
+
+
+@_EACH_FORM
+@pytest.mark.parametrize(
+    ("mcp", "left_out"),
+    [
+        ({"inherit": False}, ["bundled", "company", "notes", "tickets"]),
+        ({"inherit": False, "allow": ["notes", "company"]}, ["bundled", "tickets"]),
+        ({"inherit": True, "allow": ["notes"]}, []),
+    ],
+    ids=["none", "some-allowed", "all"],
+)
+async def test_a_person_can_keep_every_server_out_that_they_did_not_allow(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    cli,  # noqa: F811
+    session_args: Any,
+    mcp: dict[str, Any],
+    left_out: list[str],
+) -> None:
+    """As for Claude and Codex; Omnigent's own server stays, however its name is written."""
+    cli({("mcp", "list"): (0, json.dumps(_SERVERS))})
+    _person_inherits(tmp_path, monkeypatch, mcp)
+
+    args = [arg for arg in await session_args(monkeypatch) if arg != "--acp"]
+
+    assert args == [arg for name in left_out for arg in ("--disable-mcp-server", name)]
+
+
+@_EACH_FORM
+async def test_a_launch_is_refused_when_nobody_can_name_the_servers_to_keep_out(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    cli,  # noqa: F811
+    session_args: Any,
+) -> None:
+    cli({("mcp", "list"): (1, "")})
+    _person_inherits(tmp_path, monkeypatch, {"inherit": False})
+    refusals: list[str] = []
+    refusal = mcp_disabled_servers.McpStrictModeError
+
+    class Noted(refusal):
+        def __init__(self, *args: Any, **options: Any) -> None:
+            super().__init__(*args, **options)
+            refusals.append(str(self))
+
+    monkeypatch.setattr(mcp_disabled_servers, "McpStrictModeError", Noted)
+    # The SDK form makes it the turn's error, so no session is there to look at.
+    with pytest.raises((Noted, AssertionError, IndexError)):
+        await session_args(monkeypatch)
+    assert refusals and "`copilot mcp list` exited 1" in refusals[0]
+    assert "mcp.inherit: true" in refusals[0]
 
 
 @pytest.mark.parametrize(

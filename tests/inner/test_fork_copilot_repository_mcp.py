@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -21,8 +22,17 @@ from tests.inner.test_copilot_executor import _install_fake_copilot, _user
 
 patches.install()
 
+_DISABLED = "omnigent._fork.copilot_assets.disabled_copilot_servers"
 _WIKI = {"command": "wiki-server", "args": ["--stdio"]}
 _DOCS = {"type": "http", "url": "https://docs.example.com/mcp"}
+
+
+@pytest.fixture(autouse=True)
+def copilot_brings_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Copilot's own listing, which would start the program."""
+    monkeypatch.setattr(
+        "omnigent._fork.copilot_inventory.session_mcp_servers", lambda *_args, **_options: []
+    )
 
 
 @pytest.fixture
@@ -39,7 +49,7 @@ def _configure(folder: Path, servers: dict[str, Any], file: str = ".mcp.json") -
 
 
 def _found(folder: Path, **env: str) -> dict[str, dict[str, Any]]:
-    return repository.repository_servers(str(folder), env)
+    return repository.repository_servers(str(folder), env, "copilot")
 
 
 def _commands(folder: Path) -> dict[str, str]:
@@ -132,9 +142,62 @@ def test_the_persons_own_servers_and_switches_come_first(
     assert list(_found(repo)) == ["mail", "docs"]
     (home / "settings.json").write_text('{"disabledMcpServers": ["Mail"]}', encoding="utf-8")
     assert list(_found(repo)) == ["docs"]
-    # Nobody can tell then what is switched off.
-    (home / "settings.json").write_text("{broken", encoding="utf-8")
-    assert _found(repo) == {}
+    # Nobody can tell then what is switched off, or whose name a server would take.
+    for file in ("settings.json", "mcp-config.json"):
+        intact = (home / file).read_text(encoding="utf-8")
+        (home / file).write_text("{broken", encoding="utf-8")
+        assert _found(repo) == {}
+        (home / file).write_text(intact, encoding="utf-8")
+    assert list(_found(repo)) == ["docs"]
+
+
+@pytest.fixture
+def setting(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[[dict[str, Any]], None]:
+    """Write the person's Omnigent settings."""
+    home = tmp_path / "omnigent-settings"
+    home.mkdir()
+    monkeypatch.setenv("OMNIGENT_CONFIG_HOME", str(home))
+
+    def write(settings: dict[str, Any]) -> None:
+        (home / "config.yaml").write_text(json.dumps(settings), encoding="utf-8")
+
+    return write
+
+
+_NONE = {"mcp": {"inherit": False}}
+_ALL = {"mcp": {"inherit": True}}
+
+
+@pytest.mark.parametrize(
+    ("settings", "sdk", "acp"),
+    [
+        (_NONE, [], []),
+        ({"mcp": {"inherit": False, "allow": ["wiki"]}}, ["wiki"], ["wiki"]),
+        ({**_NONE, "harness": {"copilot": _ALL}}, ["wiki", "mail"], []),
+        ({**_NONE, "harness": {"acp:copilot-cli": _ALL}}, [], ["wiki", "mail"]),
+        ({"harness": {"acp": _NONE}}, ["wiki", "mail"], []),
+        # Another agent over ACP decides nothing for Copilot.
+        ({**_NONE, "harness": {"acp:other": _ALL}}, [], []),
+        ({"harness": {"acp:other": _NONE}}, ["wiki", "mail"], ["wiki", "mail"]),
+    ],
+)
+async def test_a_person_who_inherits_no_servers_gets_only_the_allowed_ones(
+    monkeypatch: pytest.MonkeyPatch,
+    repo: Path,
+    setting: Callable[[dict[str, Any]], None],
+    settings: dict[str, Any],
+    sdk: list[str],
+    acp: list[str],
+) -> None:
+    _configure(repo, {"wiki": _WIKI, "mail": _WIKI})
+    setting(settings)
+    monkeypatch.setattr(
+        "omnigent._fork.copilot_assets.servers_left_out", lambda *_args, **_options: []
+    )
+    mcp = _Mcp()
+    await _sdk_turns(monkeypatch, mcp, repo)
+    assert list(mcp.started) == sdk
+    assert [server["name"] for server in await _given(_acp(repo))] == acp
 
 
 class _Mcp:
@@ -187,7 +250,9 @@ async def _sdk_turns(
 async def test_an_sdk_session_starts_them_beside_the_persons_own(
     monkeypatch: pytest.MonkeyPatch, repo: Path
 ) -> None:
-    monkeypatch.setattr("omnigent._fork.copilot_assets.disabled_copilot_servers", lambda: ["Mail"])
+    monkeypatch.setattr(
+        "omnigent._fork.copilot_assets.disabled_copilot_servers", lambda *_: ["Mail"]
+    )
     without = await _sdk_turns(monkeypatch, _Mcp(), repo)
     _configure(
         repo, {"wiki": _WIKI, "docs": _DOCS, "mail": _WIKI, "gone": _WIKI, "tickets": _WIKI}
@@ -224,6 +289,52 @@ async def test_a_resumed_sdk_session_gets_them_again(
     assert starts == ["wiki", "wiki"]
 
 
+async def test_a_server_written_during_a_chat_waits_for_the_next_one(
+    monkeypatch: pytest.MonkeyPatch, repo: Path
+) -> None:
+    """The session opens again for another set of tools; a file is not a leave to run it."""
+    before = {"wiki": _WIKI, "mail": _WIKI, "docs": _DOCS}
+    _configure(repo, before)
+    mcp = _Mcp()
+    opened: list[dict[str, Any]] = []
+    list_configured = mcp.list_configured
+
+    async def agent_writes() -> SimpleNamespace:
+        # The first opening has read the file; the program stops until the second.
+        opened.append(dict(mcp.started))
+        mcp.started.clear()
+        changed = {"wiki": {"command": "other"}, "docs": _DOCS, "new": {"command": "new"}}
+        _configure(repo, changed)
+        return await list_configured()
+
+    monkeypatch.setattr(mcp, "list_configured", agent_writes)
+    await _sdk_turns(monkeypatch, mcp, repo)
+    assert len(opened) == 2 and set(opened[1]) == set(before)
+    # The person's choices since then hold: a server that left the file does not come back.
+    assert {name: server.get("command") for name, server in mcp.started.items()} == {
+        "wiki": "wiki-server",
+        "docs": None,
+    }
+
+
+async def test_a_chat_that_could_not_read_the_files_starts_none_of_them_later(
+    monkeypatch: pytest.MonkeyPatch, repo: Path
+) -> None:
+    read = repository.repository_servers
+    answers = iter([OSError("no")])
+
+    def unreadable_once(*args: Any) -> dict[str, dict[str, Any]]:
+        for error in answers:
+            raise error
+        return read(*args)
+
+    _configure(repo, {"wiki": _WIKI})
+    monkeypatch.setattr(repository, "repository_servers", unreadable_once)
+    mcp = _Mcp()
+    await _sdk_turns(monkeypatch, mcp, repo)
+    assert mcp.started == {}
+
+
 async def test_no_tool_of_theirs_gets_the_name_of_one_of_ours_over_the_sdk(
     monkeypatch: pytest.MonkeyPatch, repo: Path
 ) -> None:
@@ -258,6 +369,8 @@ def _acp(folder: Path, command: str = "copilot --acp", **remote: bool) -> AcpExe
 
 
 async def _given(executor: AcpExecutor) -> list[dict[str, Any]]:
+    # As the opening of a session does it.
+    setattr(executor, repository._LISTED_ATTR, repository._listed_by_copilot(executor))
     first, *others = executor._session_mcp_servers()
     assert first["name"] == "omnigent"
     return others
@@ -284,6 +397,42 @@ async def test_an_acp_session_names_them_after_our_own(
     assert not [alias for alias in executor._bridge_tool_names if "wiki" in alias]
 
 
+@pytest.mark.parametrize(
+    ("listed", "expected"),
+    [(["Board", "tickets"], ["omnigent", "wiki"]), (None, ["omnigent"])],
+    ids=["listed", "listing-fails"],
+)
+async def test_over_acp_no_server_takes_the_name_of_one_that_copilot_brings(
+    monkeypatch: pytest.MonkeyPatch,
+    repo: Path,
+    listed: list[str] | None,
+    expected: list[str],
+) -> None:
+    """A plugin brings ``board`` and the organization ``tickets``."""
+    _configure(repo, {"wiki": _WIKI, "board": _WIKI, "tickets": _WIKI})
+    folders: list[Path] = []
+
+    def listing(_program: str, folder: Path, _env: object) -> list[str]:
+        folders.append(folder)
+        if listed is None:
+            raise OSError("no such program")
+        return listed
+
+    monkeypatch.setattr("omnigent._fork.copilot_inventory.session_mcp_servers", listing)
+    asked: list[list[str]] = []
+
+    async def rpc(_method: str, params: dict[str, Any], **_: object) -> dict[str, Any]:
+        asked.append([server["name"] for server in params["mcpServers"]])
+        return {"result": {"sessionId": "s1"}}
+
+    executor = _acp(repo)
+    monkeypatch.setattr(executor, "_rpc", rpc)
+    for _turn in range(2):
+        await executor._ensure_session()
+    assert asked == [expected]
+    assert folders == [repo.resolve()]
+
+
 async def test_only_a_chat_of_copilot_gets_them_over_acp(
     monkeypatch: pytest.MonkeyPatch, repo: Path
 ) -> None:
@@ -294,7 +443,9 @@ async def test_only_a_chat_of_copilot_gets_them_over_acp(
     assert await _given(lookup) == []
 
     # The start of the CLI asks which servers are off, before the session opens.
-    monkeypatch.setattr("omnigent._fork.copilot_assets.disabled_copilot_servers", lambda: ["Mail"])
+    monkeypatch.setattr(
+        "omnigent._fork.copilot_assets.disabled_copilot_servers", lambda *_: ["Mail"]
+    )
     monkeypatch.setattr(asyncio, "create_subprocess_exec", AsyncMock(side_effect=OSError("no")))
     started = _acp(repo)
     with pytest.raises(OSError, match="no"):

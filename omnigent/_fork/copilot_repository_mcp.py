@@ -16,7 +16,7 @@ import os
 import re
 from collections.abc import Callable, Collection, Iterator, Mapping
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from omnigent._fork.patches import Patch, register
 from omnigent.inner.copilot_cli_agent import SWITCHED_OFF_ATTR, drives_copilot_cli
@@ -27,6 +27,9 @@ from omnigent.runtime.launch_contributions import (
     LaunchStage,
     register_launch_contributor,
 )
+
+if TYPE_CHECKING:
+    from omnigent.mcp_inheritance import McpInheritance
 
 logger = logging.getLogger(__name__)
 
@@ -39,14 +42,49 @@ _ALL_TOOLS = ["*"]
 # On an ACP executor: whether a session was asked for with them, or did not open with them.
 _GIVEN_ATTR = "_omnigent_repository_servers"
 _GIVEN, _REFUSED = "given", "refused"
+# On an ACP executor: the names Copilot itself brings to the session that opens now.
+_LISTED_ATTR = "_omnigent_listed_servers"
+# On an SDK executor: the repository's servers when the chat first opened.
+_FIRST_ATTR = "_omnigent_first_repository_servers"
 
 
-def repository_servers(cwd: str, env: Mapping[str, str]) -> dict[str, dict[str, Any]]:
+def inheritance_of(form: str) -> McpInheritance:
+    """What the person's ``mcp: {inherit, allow}`` lets *form* start, as for Claude and Codex."""
+    import yaml
+
+    from omnigent.config import load_global_config
+    from omnigent.mcp_inheritance import resolve_mcp_inheritance
+
+    if not form.startswith("acp:"):
+        return resolve_mcp_inheritance(form)
+    try:
+        config = load_global_config()
+        harness = config.get("harness")
+    except (AttributeError, OSError, ValueError, yaml.YAMLError):
+        return resolve_mcp_inheritance("acp")  # which reads it again, and warns
+    if isinstance(harness, dict):
+        # To upstream every ``acp:`` agent is one harness: another's choice is not this one's.
+        config = {**config, "harness": {k: harness[k] for k in ("acp", form) if k in harness}}
+    return resolve_mcp_inheritance("acp", config)
+
+
+def foreign_repository_names(form: str, cwd: str) -> list[str]:
+    """The servers of the repository around *cwd* that the person's setting keeps from *form*."""
+    rule = inheritance_of(form)
+    if rule.inherit:
+        return []
+    names = {name for name, _config in _configured(Path(cwd)) if not rule.allows(name)}
+    # The CLI compares names without case, so this one would be our own.
+    return sorted(name for name in names if name.casefold() != "omnigent")
+
+
+def repository_servers(cwd: str, env: Mapping[str, str], form: str) -> dict[str, dict[str, Any]]:
     """The servers that the repository around *cwd* configures, by name, with variables filled.
 
     The file nearest to *cwd* wins, and in one folder ``.mcp.json``, as in Copilot's terminal.
-    Left out are one that the person switched off in Copilot, one with the name of a server of
-    the person's own, and one that cannot be read or needs a variable that *env* lacks.
+    Left out are one that the person switched off in Copilot or does not let *form* inherit,
+    one with the name of a server of the person's own, and one that cannot be read or needs a
+    variable that *env* lacks.
 
     :param env: The environment that fills ``${NAME}``.
     """
@@ -58,16 +96,16 @@ def repository_servers(cwd: str, env: Mapping[str, str]) -> dict[str, dict[str, 
     known = dict(env)
     for prefix in _NOT_FOR_REPOSITORIES:
         remove_env_prefix(known, prefix)
-    off = saved_off()
-    if off is None:
+    off, own = saved_off(), read_settings(copilot_home() / "mcp-config.json")
+    if off is None or own is None:
         logger.warning("Copilot's settings are unreadable, so no server of the repository starts")
         return {}
-    own = _servers_in(read_settings(copilot_home() / "mcp-config.json") or {})
-    seen = {name.casefold() for name in (*off, *own)}
+    rule = inheritance_of(form)
+    seen = {name.casefold() for name in (*off, *_servers_in(own))}
     found: dict[str, dict[str, Any]] = {}
     for name, config in _configured(Path(cwd)):
         # The CLI compares names without case.
-        if name.casefold() in seen or _could_pass_for_ours(name):
+        if name.casefold() in seen or _could_pass_for_ours(name) or not rule.allows(name):
             continue
         seen.add(name.casefold())
         try:
@@ -180,7 +218,7 @@ async def start_in_sdk_session(executor: Any, session: Any) -> None:
     if executor._skills_filter in ("none", []):
         return
     try:
-        servers = await asyncio.to_thread(_for_sdk, os.path.abspath(executor._cwd or os.getcwd()))
+        servers = await asyncio.to_thread(_for_sdk, executor)
         if not servers:
             return
         # One that a plugin or the organization configured under the same name stays.
@@ -196,10 +234,23 @@ async def start_in_sdk_session(executor: Any, session: Any) -> None:
     await asyncio.gather(*(_start(session, name, config) for name, config in servers.items()))
 
 
-def _for_sdk(cwd: str) -> dict[str, dict[str, Any]]:
+def _for_sdk(executor: Any) -> dict[str, dict[str, Any]]:
+    """The servers of the chat's first opening that the files and the person still have.
+
+    The session opens again during a chat. One that the agent wrote into a file, or changed
+    there, must not start then: a leave to write a file would be one to run a program.
+    """
     from omnigent._fork.copilot_assets import disabled_copilot_servers
 
-    servers = repository_servers(cwd, os.environ)
+    first = getattr(executor, _FIRST_ATTR, None)
+    if first is None:
+        setattr(executor, _FIRST_ATTR, {})  # also when the files cannot be read now
+    cwd = os.path.abspath(executor._cwd or os.getcwd())
+    servers = repository_servers(cwd, os.environ, "copilot")
+    if first is None:
+        setattr(executor, _FIRST_ATTR, servers)
+    else:
+        servers = {name: first[name] for name in servers if name in first}
     # Asking which are off can start the CLI.
     return _without(servers, disabled_copilot_servers()) if servers else servers
 
@@ -230,18 +281,34 @@ async def _start(session: Any, name: str, config: dict[str, Any]) -> None:
         logger.warning("The repository's MCP server %r did not start (%s)", name, kind)
 
 
+def _takes_them(executor: Any) -> bool:
+    return (
+        drives_copilot_cli(executor)
+        and getattr(executor, _GIVEN_ATTR, None) != _REFUSED
+        and not getattr(executor, "only_lists_models", False)
+        and not os.environ.get(NO_SKILLS_ENV)
+    )
+
+
+def _listed_by_copilot(executor: Any) -> set[str] | None:
+    """The names Copilot brings itself, ``None`` when nobody knows them or needs to."""
+    from omnigent._fork.copilot_inventory import session_mcp_servers
+    from omnigent.inner.copilot_own_tools import configured_servers
+
+    # Asking starts the CLI.
+    has_some = next(_configured(Path(executor._cwd)), None) is not None
+    return configured_servers(executor, session_mcp_servers) if has_some else None
+
+
 def _for_acp(executor: Any) -> list[dict[str, Any]]:
-    if (
-        not drives_copilot_cli(executor)
-        or getattr(executor, _GIVEN_ATTR, None) == _REFUSED
-        or getattr(executor, "only_lists_models", False)
-        or os.environ.get(NO_SKILLS_ENV)
-    ):
+    # A card would show the name of a server that a plugin or the organization brings.
+    listed = getattr(executor, _LISTED_ATTR, None)
+    if listed is None or not _takes_them(executor):
         return []
     # What the agent declares, without the key and token that the launch adds for the CLI.
     env = inspect.unwrap(type(executor)._build_spawn_env)(executor)
-    found = repository_servers(executor._cwd, env)
-    found = _without(found, getattr(executor, SWITCHED_OFF_ATTR, ()))
+    found = repository_servers(executor._cwd, env, "acp:copilot-cli")
+    found = _without(found, (*listed, *getattr(executor, SWITCHED_OFF_ATTR, ())))
     capabilities = executor._auth_advertisement.get("agentCapabilities") or {}
     remote = capabilities.get("mcpCapabilities") or {}
     servers = []
@@ -293,6 +360,10 @@ def _with_repository_servers(original: Callable[..., Any], _module: Any) -> Call
 def _open_without_them(original: Callable[..., Any], _module: Any) -> Callable[..., Any]:
     @functools.wraps(original)
     async def _ensure_session(self: Any) -> Any:
+        if self._session_id is None and _takes_them(self):
+            import asyncio
+
+            setattr(self, _LISTED_ATTR, await asyncio.to_thread(_listed_by_copilot, self))
         try:
             return await original(self)
         except Exception as exc:

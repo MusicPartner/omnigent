@@ -101,18 +101,25 @@ def _offered(executor: Any) -> Collection[str]:
     return relay._advertised_tool_names if relay is not None else ()
 
 
-def _other_servers(executor: Any, list_servers: ListServers) -> frozenset[str] | None:
-    """The configured servers, as Copilot may spell them; ``None`` when they are not known."""
+def configured_servers(executor: Any, list_servers: ListServers) -> set[str] | None:
+    """The servers that Copilot itself brings to this chat; ``None`` when they are not known."""
     binary, *options = executor._argv
     if any(option.startswith(_SERVER_OPTIONS) for option in options):
         return None
     folder = Path(executor._cwd).resolve()
     try:
-        names = set(list_servers(binary, folder, getattr(executor, _SPAWN_ENV_ATTR, None)))
+        return set(list_servers(binary, folder, getattr(executor, _SPAWN_ENV_ATTR, None)))
     except Exception as exc:  # noqa: BLE001 - whatever went wrong, the servers are not known
         logger.warning("Cannot list Copilot's MCP servers (%s)", type(exc).__name__)
         return None
-    for up in repository_folders(folder):
+
+
+def _other_servers(executor: Any, list_servers: ListServers) -> frozenset[str] | None:
+    """The configured servers, as Copilot may spell them; ``None`` when they are not known."""
+    names = configured_servers(executor, list_servers)
+    if names is None:
+        return None
+    for up in repository_folders(Path(executor._cwd).resolve()):
         for name in WORKSPACE_FILES:
             settings = read_settings(up / name)
             if settings is None:
