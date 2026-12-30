@@ -224,6 +224,11 @@ def test_listing_config_folder_follows_the_host_home_unless_the_user_set_one(
     monkeypatch.setenv("COPILOT_HOME", str(tmp_path / "custom"))
     assert inventory.copilot_listing_env()["COPILOT_HOME"] == str(tmp_path / "custom")
 
+    # The listing runs in an empty folder, not in the one that a relative home starts from.
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("COPILOT_HOME", "custom")
+    assert inventory.copilot_listing_env()["COPILOT_HOME"] == str(tmp_path / "custom")
+
 
 @pytest.mark.parametrize(
     ("acp", "sdk", "expected"),

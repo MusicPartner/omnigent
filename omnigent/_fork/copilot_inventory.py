@@ -108,7 +108,8 @@ def copilot_listing_env() -> dict[str, str]:
 
     # Inventory reads must not trigger self-updates or telemetry, regardless of the flag.
     env = {**os.environ, **COPILOT_PRIVACY_ENV, "COPILOT_AUTO_UPDATE": "false"}
-    env["COPILOT_HOME"] = str(copilot_home())
+    # The listing runs in another folder, where a relative home would name another place.
+    env["COPILOT_HOME"] = str(copilot_home().absolute())
     return env
 
 

@@ -8,10 +8,12 @@ everyone who may edit the session can write, do not.
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import itertools
 import json
 import logging
+import time
 import uuid
 from collections.abc import Callable
 from hashlib import sha256
@@ -30,6 +32,8 @@ _MODELS = "omnigent.session_import.models"
 _LOCAL = "omnigent.session_import.local"
 # A recording starts with one record about the chat; a longer first line is no such record.
 _START_BYTES = 1024 * 1024
+# A new chat gets its recording with its first message, so its mark may stand alone at first.
+_NEW_CHAT_S = 24 * 60 * 60
 _logger = logging.getLogger(__name__)
 
 
@@ -86,6 +90,26 @@ def note_opened(session_id: str) -> None:
         (folder / session_id).touch()
     except OSError:
         _logger.warning("The import will offer Copilot chat %s", session_id, exc_info=True)
+        return
+    _forget_gone(folder)
+
+
+def _forget_gone(folder: Path) -> None:
+    """Remove the old marks in *folder* whose chat has no recording any more."""
+    from omnigent.harnesses.copilot_native import bridge
+
+    with contextlib.suppress(OSError):
+        # Without the folder of all recordings nothing says that one of them is gone.
+        if not (bridge.copilot_home() / "session-state").is_dir():
+            return
+        for mark in list(folder.iterdir()):
+            with contextlib.suppress(OSError):
+                if (
+                    _uuid(mark.name) is not None
+                    and time.time() - mark.stat().st_mtime > _NEW_CHAT_S
+                    and not bridge.copilot_events_file(mark.name).exists()
+                ):
+                    mark.unlink(missing_ok=True)
 
 
 def _person_started(name: str) -> bool:

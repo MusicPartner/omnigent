@@ -135,15 +135,44 @@ def test_a_chat_that_the_person_did_not_open_is_not_offered() -> None:
     assert [entry.name for entry in copilot_import._opened_folder().iterdir()] == [_OTHER]
 
 
-@pytest.mark.parametrize("command", ["copilot --acp", "other --acp"])
+def test_an_old_mark_goes_when_its_recording_is_gone() -> None:
+    new = "7d1b1a52-8f0b-4b7e-8f55-6f2f0d1c9a33"
+    gone = "9e2c2b63-9a1c-4c8f-9a66-7a3a1e2d0b44"
+    folder = copilot_import._opened_folder()
+
+    def marks_after_a_new_chat() -> set[str]:
+        for old in (_OTHER, gone):
+            copilot_import.note_opened(old)
+            os.utime(folder / old, (1_000, 1_000))
+        copilot_import.note_opened(new)
+        return {mark.name for mark in folder.iterdir()}
+
+    # Copilot's folder may be out of reach for now, which proves nothing.
+    assert marks_after_a_new_chat() == {_OTHER, gone, new}
+    _record(_OTHER, _RECORDS)
+    # The new chat has no recording either, but gets one with its first message.
+    assert marks_after_a_new_chat() == {_OTHER, new}
+
+
+@pytest.mark.parametrize(
+    ("command", "looks_up", "remembered"),
+    [
+        ("copilot --acp", False, True),
+        ("copilot --acp", True, False),
+        ("other --acp", False, False),
+    ],
+    ids=["chat", "model-look-up", "another-agent"],
+)
 async def test_a_chat_over_acp_is_remembered_once(
-    monkeypatch: pytest.MonkeyPatch, command: str
+    monkeypatch: pytest.MonkeyPatch, command: str, looks_up: bool, remembered: bool
 ) -> None:
     from omnigent.inner.acp_executor import AcpAgentConfig, AcpExecutor
+    from omnigent.inner.acp_models import _probe_executor_class
 
     noted: list[str] = []
     monkeypatch.setattr(copilot_import, "note_opened", noted.append)
-    executor = AcpExecutor(AcpAgentConfig(command=command, omnigent_mcp=False))
+    executor_class = _probe_executor_class() if looks_up else AcpExecutor
+    executor = executor_class(AcpAgentConfig(command=command, omnigent_mcp=False))
 
     async def rpc(_method: str, _params: object, **_options: object) -> dict[str, Any]:
         return {"result": {"sessionId": _CHAT}}
@@ -151,7 +180,7 @@ async def test_a_chat_over_acp_is_remembered_once(
     monkeypatch.setattr(executor, "_rpc", rpc)
     assert [await executor._ensure_session() for _ in range(2)] == [_CHAT, _CHAT]
 
-    assert noted == ([_CHAT] if command.startswith("copilot") else [])
+    assert noted == ([_CHAT] if remembered else [])
 
 
 @pytest.mark.parametrize(
