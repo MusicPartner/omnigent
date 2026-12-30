@@ -3,7 +3,7 @@
 import { FileText, Terminal } from "lucide-react";
 import { describe, expect, it } from "vitest";
 
-import { sessionWrapperLabel } from "./nativeCodingAgents";
+import { sessionWrapperLabel } from "./forkSubagentWrapper";
 import { getFileEditDiff } from "./toolEditDiff";
 import { iconForTool } from "./toolIcon";
 import { formatToolRunLabel, formatToolTitle, shellToolCall } from "./toolTitle";

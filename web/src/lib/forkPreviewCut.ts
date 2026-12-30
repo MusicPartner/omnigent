@@ -1,5 +1,6 @@
 // Tells a cut `content_preview` from a whole one; no field of the request says so.
 
+import { createElement, type ReactNode } from "react";
 import type { FileEditRequest } from "./types";
 import { fileEditRequestFromWire } from "./toolEditDiff";
 
@@ -24,6 +25,16 @@ export function previewWasCut(contentPreview: string): boolean {
   } catch {
     return true;
   }
+}
+
+/** What an approval card says beside a *shown* preview that the server cut; null for a whole one. */
+export function previewCutNote(shown: string, contentPreview: string): ReactNode {
+  if (!shown || !previewWasCut(contentPreview)) return null;
+  return createElement(
+    "span",
+    { "data-testid": "approval-card-preview-cut", className: "text-muted-foreground" },
+    "The request was cut off, so part of it isn't shown here.",
+  );
 }
 
 /** The whole call of a request for a file edit or a shell command, when it came along. */

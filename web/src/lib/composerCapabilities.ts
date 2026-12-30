@@ -21,17 +21,9 @@ const PI_NATIVE_EFFORT_LEVELS = [
   "max",
 ] as const;
 
-export type NativeModelPickerKind =
-  | "claude"
-  | "codex"
-  | "cursor"
-  | "kiro"
-  | "opencode"
-  | "pi"
-  | "devin"
-  | "copilot"
-  | "acp"
-  | "configured";
+type UpstreamModelPickerKind =
+  "claude" | "codex" | "cursor" | "kiro" | "opencode" | "pi" | "devin" | "acp" | "configured";
+export type NativeModelPickerKind = UpstreamModelPickerKind | "copilot";
 
 /** Preserve inherited effort; clear an explicit choice that the new model cannot use. */
 export function effortAfterModelChange(

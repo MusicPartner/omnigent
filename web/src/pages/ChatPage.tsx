@@ -154,7 +154,6 @@ import { useTrueForAtMost } from "@/hooks/useTrueForAtMost";
 import {
   isNativeWrapper as isNativeWrapperLabel,
   nativeCodingAgentForHarness,
-  sessionWrapperLabel,
   WRAPPER_LABEL_KEY,
 } from "@/lib/nativeCodingAgents";
 import {
@@ -195,7 +194,8 @@ import {
 import { clearsIntoNewSession, readsTheChat, takesLoopTimers } from "@/lib/forkCopilotCommands";
 import { copilotTerminalEffort, forCopilot, isCopilotSession } from "@/lib/forkCopilotModes";
 import { COMPACTS_WITHOUT_TEXT, copilotCompactRoute } from "@/lib/forkCopilotCommandsCompact";
-import { COPILOT_GOAL_NOTE, startCopilotGoal } from "@/lib/forkCopilotCommandsGoal";
+import { copilotGoalDialog, sendTypedCopilotGoal } from "@/lib/forkCopilotCommandsGoalComposer";
+import { sessionWrapperLabel } from "@/lib/forkSubagentWrapper";
 import { useChildSessions } from "@/hooks/useChildSessions";
 import { useMentionListings } from "@/hooks/useMentionListings";
 import { useMentionBrowser } from "@/hooks/useMentionBrowser";
@@ -2483,8 +2483,8 @@ function buildSkillCommandMap(
  */
 export function composerOffersClear(harness: string | null, info: ServerInfo | "loading"): boolean {
   if (info === "loading") return false;
-  if (harness === "claude-sdk" || clearsIntoNewSession(harness))
-    return info.session_claude_sdk_clear === true;
+  if (clearsIntoNewSession(harness)) return info.session_claude_sdk_clear === true;
+  if (harness === "claude-sdk") return info.session_claude_sdk_clear === true;
   return (
     (harness === "claude-native" || harness === "codex-native") &&
     !!info.session_event_types?.includes("clear")
@@ -2497,10 +2497,8 @@ export function composerOffersRewind(
   info: ServerInfo | "loading",
 ): boolean {
   if (info === "loading") return false;
-  return (
-    (harness === "claude-native" || harness === "claude-sdk" || readsTheChat(harness)) &&
-    info.session_rewind === true
-  );
+  if (readsTheChat(harness)) return info.session_rewind === true;
+  return (harness === "claude-native" || harness === "claude-sdk") && info.session_rewind === true;
 }
 
 /** Harnesses whose sessions the composer offers ``/loop`` on. */
@@ -4865,22 +4863,21 @@ function ComposerImpl(
         runCommand(() => sendSkill(skill));
         return;
       }
-      if (cmd === "/goal" && showGoal && arg) {
-        const condition = commandText.slice(parts[0].length).trim();
-        if (permissionKind === "copilot") {
-          const typed = textareaRef.current?.value;
-          runCommand(() => {
-            setCommandError(null);
-            // The text stays until the server has accepted the mode a goal runs in.
-            void startCopilotGoal(withQuotedContext(condition), onSend).then((refused) => {
-              if (refused) setCommandError(refused);
-              else if (textareaRef.current?.value === typed)
-                clearComposerAfterSend(resetNativeInputSession);
-            });
+      if (cmd === "/goal" && showGoal && arg && permissionKind === "copilot") {
+        const condition = withQuotedContext(commandText.slice(parts[0].length).trim());
+        const typed = () => textareaRef.current?.value;
+        const clear = () => clearComposerAfterSend(resetNativeInputSession);
+        runCommand(() => {
+          void sendTypedCopilotGoal(condition, onSend, {
+            typed,
+            showError: setCommandError,
+            clear,
           });
-          return;
-        }
-        goalMessage = `/goal ${condition}`;
+        });
+        return;
+      }
+      if (cmd === "/goal" && showGoal && arg) {
+        goalMessage = `/goal ${commandText.slice(parts[0].length).trim()}`;
       }
       // Bare "/model" when the session has a switchable model (claude-native):
       // sent as plaintext it would open Claude's interactive selector inside the
@@ -6020,16 +6017,9 @@ function ComposerImpl(
             open={goalDialogOpen}
             onOpenChange={setGoalDialogOpen}
             readOnly={isReadOnly}
-            {...(permissionKind === "copilot"
-              ? {
-                  onStartGoal: (condition: string) => startCopilotGoal(condition, onSend),
-                  backendLabel: "GitHub Copilot",
-                  note: COPILOT_GOAL_NOTE,
-                }
-              : {
-                  onStartGoal: (condition: string) => onSend(`/goal ${condition}`),
-                  backendLabel: showClaudeGoalControl ? "Claude" : "Codex",
-                })}
+            onStartGoal={(condition) => onSend(`/goal ${condition}`)}
+            backendLabel={showClaudeGoalControl ? "Claude" : "Codex"}
+            {...(permissionKind === "copilot" && copilotGoalDialog(onSend))}
           />
         )
       )}
@@ -6456,14 +6446,11 @@ export function shouldShowCodexPlanModeControl(
 export function shouldShowPermissionModeControl(
   conv: Parameters<typeof isCopilotSession>[0],
 ): boolean {
+  // Copilot starts again in the new mode, in each of its forms.
+  if (isCopilotSession(conv)) return true;
   // Devin cycles its own rungs with Shift+Tab, which the runner drives, so it
   // gets the same control — with its own vocabulary (see `permissionOptions`).
-  // Copilot starts again in the new mode, in each of its forms.
-  return (
-    isClaudeNativeSession(conv) ||
-    modelPickerKindForConv(conv) === "devin" ||
-    isCopilotSession(conv)
-  );
+  return isClaudeNativeSession(conv) || modelPickerKindForConv(conv) === "devin";
 }
 
 /**

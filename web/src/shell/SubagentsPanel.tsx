@@ -62,8 +62,8 @@ import { useOpenSubagentInPanel } from "./subagentPanelOpener";
 const SubagentsGraphView = lazy(() =>
   import("./SubagentsGraphView").then((m) => ({ default: m.SubagentsGraphView })),
 );
+import { ACP_SUBAGENT_ID_LABEL_KEY } from "@/lib/forkSubagentWrapper";
 import {
-  ACP_SUBAGENT_ID_LABEL_KEY,
   nativeCodingAgentForSubagentWrapper,
   nativeCodingAgentForWrapper,
   WRAPPER_LABEL_KEY,

@@ -11,10 +11,13 @@ import {
   resolveChatFilePath,
 } from "@/hooks/useWorkspaceChangedFiles";
 import {
+  drivePathOfFileUrl,
   isWindowsAbsolutePath,
+  lastSeparatorIndex,
   normalizeWindowsPath,
   pathBasename,
   resolveWindowsChatPath,
+  shieldDriveImage,
   uncBrowseSegment,
   windowsDriveSpelling,
   windowsDriveWorkspaceKey,
@@ -30,6 +33,41 @@ describe("pathBasename", () => {
   ])("returns the last name of %j as %j", (input, expected) => {
     expect(pathBasename(input)).toBe(expected);
   });
+});
+
+it.each([
+  ["src/app.py", 3],
+  ["C:\\repo\\app.py", 7],
+  ["C:/repo\\app.py", 7],
+  ["src\\app.py", -1],
+  ["/home/a\\b", 5],
+])("finds the last separator of %j at %j", (path, index) => {
+  expect(lastSeparatorIndex(path)).toBe(index);
+});
+
+it.each([
+  ["file:///C:/my%20repo/a.py", "C:/my%20repo/a.py"],
+  ["file:///C:/repo/a.py#L12", "C:/repo/a.py#L12"],
+  ["file:///C:/repo/a.py#intro", null],
+  ["file:///C:/repo/a%23b.py", undefined],
+  ["file:///C://host/x", undefined],
+  ["file:///home/u/a.py", undefined],
+])("names the drive path of %j as %j", (href, expected) => {
+  const url = new URL(href);
+  const isCitation = (text: string) => splitWorkspaceFileCitation(text).hasPosition;
+  expect(drivePathOfFileUrl(url, decodeURIComponent(url.pathname), isCitation)).toBe(expected);
+});
+
+it.each([
+  ["img", "C:/a/x.png", "/C:/a/x.png"],
+  ["img", "C:%5Ca%5Cx.png", "/C:%5Ca%5Cx.png"],
+  ["img", "C://example.com/x.png", "C://example.com/x.png"],
+  ["img", "javascript:alert(1)", "javascript:alert(1)"],
+  ["a", "C:/a/x.png", "C:/a/x.png"],
+])("shields the drive of an image only: %s %j", (tagName, src, expected) => {
+  const node = { tagName, properties: { src, alt: "x" } };
+  shieldDriveImage(node);
+  expect(node.properties).toEqual({ src: expected, alt: "x" });
 });
 
 describe("windowsDriveWorkspaceKey", () => {
