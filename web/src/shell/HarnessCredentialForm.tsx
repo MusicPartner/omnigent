@@ -27,6 +27,8 @@ import {
   type StoreCredentialResult,
   type StoreCredentialInput,
 } from "@/hooks/useHosts";
+import { isCopilotAccountHarness } from "@/lib/forkCopilotAccount";
+import { builtinHarness } from "@/lib/harnessRows";
 import { harnessCredentialAdoptFamilies, MIN_TMUX_VERSION } from "@/lib/harnessSetup";
 import {
   SETTINGS_NO_TOOLTIP,
@@ -53,6 +55,8 @@ export function HarnessCredentialForm({
 }) {
   // What the user sees in toasts — the friendly name, not the canonical id.
   const display = label ?? harness;
+  // Copilot takes a GitHub token, and its gateways are model connections.
+  const isCopilot = isCopilotAccountHarness(harness);
   // Inside Settings the form's controls are parts of the fix dialog's opener; elsewhere they keep their names.
   const parts = useSettingsOverlayParts();
   const store = useStoreCredential(host?.host_id ?? "");
@@ -154,20 +158,24 @@ export function HarnessCredentialForm({
   options.push({
     id: "key",
     node: (
-      <CredentialOption icon={<KeyRound />} label="Use an API key">
+      <CredentialOption
+        icon={<KeyRound />}
+        label={isCopilot ? "Use a GitHub token" : "Use an API key"}
+      >
         <form
           className="flex items-center gap-2"
           onSubmit={(e) => {
             e.preventDefault();
             // Guard on !busy too: the Save button is disabled while a write is
             // in flight, but Enter in the field would otherwise re-fire the POST.
-            if (!busy && apiKey.trim()) submit({ harness, kind: "key", secret: apiKey.trim() });
+            if (!busy && apiKey.trim())
+              submit({ harness: builtinHarness(harness), kind: "key", secret: apiKey.trim() });
           }}
         >
           <Input
             type="password"
             autoComplete="off"
-            placeholder="Paste an API key"
+            placeholder={isCopilot ? "Paste a GitHub token" : "Paste an API key"}
             value={apiKey}
             onChange={(e) => setApiKey(e.target.value)}
             data-testid="harness-credential-key"
@@ -184,7 +192,7 @@ export function HarnessCredentialForm({
       </CredentialOption>
     ),
   });
-  options.push({
+  const gateway = {
     id: "gateway",
     node: (
       <CredentialOption icon={<Waypoints />} label="Connect a gateway">
@@ -234,7 +242,8 @@ export function HarnessCredentialForm({
         </form>
       </CredentialOption>
     ),
-  });
+  };
+  if (!isCopilot) options.push(gateway);
 
   return (
     <div className="flex flex-col gap-3 py-1" data-testid="harness-credential-form">

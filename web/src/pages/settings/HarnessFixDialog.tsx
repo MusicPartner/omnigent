@@ -39,7 +39,11 @@ import {
 import { useHarnessSetupSteps } from "@/lib/agentLabels";
 import { useServerInfo } from "@/lib/CapabilitiesContext";
 import { copyText } from "@/lib/clipboard";
-import { isCopilotAccountHarness } from "@/lib/forkCopilotAccount";
+import {
+  COPILOT_LOGIN_COMMAND,
+  isCopilotAccountHarness,
+  usedCopilotAccount,
+} from "@/lib/forkCopilotAccount";
 import { builtinHarness } from "@/lib/harnessRows";
 import {
   HARNESS_CREDENTIAL_COPY,
@@ -64,6 +68,7 @@ import {
   SETTINGS_NO_TOOLTIP,
   useSettingsOverlayParts,
 } from "@/pages/settings/search/settingsOwnership";
+import { CopilotSignInFailed, CopilotSwitchConfirm, CopilotTokenNote } from "./ForkCopilotSignIn";
 
 export interface HarnessFixDialogProps {
   open: boolean;
@@ -119,26 +124,27 @@ export function HarnessFixDialog(props: HarnessFixDialogProps) {
   const setupSteps = useHarnessSetupSteps();
   const canonicalHarness = canonicalNativeHarness(builtinHarness(harness));
   const accountKey = harnessAccountKey(harness);
+  const isCopilot = isCopilotAccountHarness(harness);
+  const hasDeviceLogin = accountKey === "codex" || isCopilot;
   const credentialFamily = harnessCredentialFamily(harness);
   const detectedCredentials = useDetectedCredentials(hostId, open && credentialFamily !== null);
   const loginCommand = useMemo(() => {
     if (accountKey === "codex") return "codex login --device-auth";
     if (accountKey === "pi") return null;
+    if (isCopilot) return COPILOT_LOGIN_COMMAND;
     const configuredCommand = setupSteps[canonicalHarness]?.find(
       (step) => step.kind === "auth",
     )?.command;
     if (accountKey === "claude") return configuredCommand ?? "claude auth login --claudeai";
     return configuredCommand ?? null;
-  }, [accountKey, canonicalHarness, setupSteps]);
+  }, [accountKey, canonicalHarness, isCopilot, setupSteps]);
   const isaacSupported =
     credentialFamily !== null &&
     (host.harness_accounts_supported !== true ||
       detectedCredentials.isError ||
       detectedCredentials.data?.some((credential) => credential.family === "databricks") === true);
   const credentialDecisionPending = credentialFamily !== null && detectedCredentials.isPending;
-  const personalSupported =
-    loginCommand !== null &&
-    (accountKey === "codex" || accountKey === "claude" || isCopilotAccountHarness(harness));
+  const personalSupported = loginCommand !== null && (hasDeviceLogin || accountKey === "claude");
   const hasCredentialCards = isaacSupported || personalSupported;
   const canUseCredentialForm = harnessAuthableOnHost(info, harness, host);
   const credentialChoicePhase: Phase =
@@ -175,6 +181,7 @@ export function HarnessFixDialog(props: HarnessFixDialogProps) {
   const [checking, setChecking] = useState(false);
   const account = host.harness_accounts?.[accountKey];
   const [emailHint, setEmailHint] = useState("");
+  const [signOutNote, setSignOutNote] = useState("");
   const [deviceLogin, setDeviceLogin] = useState<DeviceLoginState>(null);
   const [secondsRemaining, setSecondsRemaining] = useState(0);
   const runId = useRef(0);
@@ -261,13 +268,13 @@ export function HarnessFixDialog(props: HarnessFixDialogProps) {
   const authenticate = useCallback(
     (selected: HarnessCredentialKind) => {
       setStillNotReady(false);
-      if (selected === "personal" && accountKey === "codex") {
+      if (selected === "personal" && hasDeviceLogin) {
         void startDeviceLogin();
       } else {
         setPhase(selected);
       }
     },
-    [accountKey, startDeviceLogin],
+    [hasDeviceLogin, startDeviceLogin],
   );
 
   const needsSetup = useCallback(() => {
@@ -357,6 +364,7 @@ export function HarnessFixDialog(props: HarnessFixDialogProps) {
     setUpdatedNeedsSetup(false);
     setChecking(false);
     setEmailHint("");
+    setSignOutNote("");
     setDeviceLogin(null);
     setMode(requestedMode);
     setPhase(initialPhaseRef.current);
@@ -513,7 +521,8 @@ export function HarnessFixDialog(props: HarnessFixDialogProps) {
       const result = await logoutHarnessOnHost(hostId, harness);
       if (runId.current !== id) return;
       updateCachedHostAfterLogout(result);
-      if (accountKey === "codex") await startDeviceLogin();
+      setSignOutNote(result.note ?? "");
+      if (hasDeviceLogin) await startDeviceLogin();
       else setPhase("personal");
     } catch (reason) {
       if (runId.current !== id) return;
@@ -567,7 +576,9 @@ export function HarnessFixDialog(props: HarnessFixDialogProps) {
             harnessAccounts = refreshed.harness_accounts;
           }
           const signedIn = harnessAccounts?.[accountKey];
-          const identity = [signedIn?.email, signedIn?.plan].filter(Boolean).join(" · ");
+          const identity = isCopilot
+            ? usedCopilotAccount(signedIn, harness)
+            : [signedIn?.email, signedIn?.plan].filter(Boolean).join(" · ");
           setDeviceLogin(null);
           if (configuredHarnesses?.[harness] === "tmux-unavailable") {
             enterStep(TMUX_STEP);
@@ -605,7 +616,17 @@ export function HarnessFixDialog(props: HarnessFixDialogProps) {
       if (pollAbort.current === controller) pollAbort.current = null;
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [accountKey, deviceLogin, enterStep, finish, harness, harnessLabel, hostId, hostName]);
+  }, [
+    accountKey,
+    deviceLogin,
+    enterStep,
+    finish,
+    harness,
+    harnessLabel,
+    hostId,
+    hostName,
+    isCopilot,
+  ]);
 
   const parts = useSettingsOverlayParts();
   return (
@@ -626,7 +647,17 @@ export function HarnessFixDialog(props: HarnessFixDialogProps) {
               {harnessLabel} was updated but still needs to be set up on {hostName}.
             </p>
           )}
-          {phase === "confirm" ? (
+          {signOutNote && (
+            <p role="status" className="text-sm text-muted-foreground">
+              {signOutNote}
+            </p>
+          )}
+          {phase === "choose" && isCopilot && (
+            <CopilotTokenNote account={account} harness={harness} hostName={hostName} />
+          )}
+          {phase === "confirm" && isCopilot ? (
+            <CopilotSwitchConfirm account={account} harness={harness} hostName={hostName} />
+          ) : phase === "confirm" ? (
             <SwitchAccountConfirm
               account={account}
               hostName={hostName}
@@ -649,7 +680,13 @@ export function HarnessFixDialog(props: HarnessFixDialogProps) {
               personalSupported={personalSupported}
               canUseCredentialForm={mode !== "install" && canUseCredentialForm}
               onUseCredentialForm={() => setPhase("credentials")}
+              isCopilot={isCopilot}
             />
+          ) : isCopilot &&
+            (phase === "device-error" || (phase === "error" && mode === "switch")) ? (
+            <CopilotSignInFailed error={error} hostName={hostName}>
+              <CommandRow command={COPILOT_LOGIN_COMMAND} part="copyLoginCommand" />
+            </CopilotSignInFailed>
           ) : phase === "error" ? (
             <ErrorState error={error} hostName={hostName} />
           ) : deviceLogin?.kind === "code" ? (
@@ -657,6 +694,7 @@ export function HarnessFixDialog(props: HarnessFixDialogProps) {
               login={deviceLogin.login}
               secondsRemaining={secondsRemaining}
               hostName={hostName}
+              isCopilot={isCopilot}
             />
           ) : deviceLogin?.kind === "resuming" ? (
             <DeviceLoginResumeState hostName={hostName} />
@@ -910,11 +948,14 @@ function DeviceCodeState({
   login,
   secondsRemaining,
   hostName,
+  isCopilot,
 }: {
   login: HarnessLoginStart;
   secondsRemaining: number;
   hostName: string;
+  isCopilot: boolean;
 }) {
+  const [site, product] = isCopilot ? ["GitHub", "GitHub Copilot"] : ["ChatGPT", "Codex"];
   const parts = useSettingsOverlayParts();
   if (!isSecureVerificationUrl(login.verification_url)) {
     return <p role="alert">The host returned an invalid sign-in link.</p>;
@@ -924,7 +965,9 @@ function DeviceCodeState({
       <div className="flex gap-3">
         <StepNumber>1</StepNumber>
         <div className="flex min-w-0 flex-1 flex-col gap-2">
-          <p className="text-sm">Open the ChatGPT sign-in page and choose the account for Codex.</p>
+          <p className="text-sm">
+            Open the {site} sign-in page and choose the account for {product}.
+          </p>
           <div className="flex flex-wrap gap-2">
             <Button asChild size="sm">
               <a
@@ -963,7 +1006,9 @@ function DeviceCodeState({
           </span>
         </p>
       </div>
-      <p className="sr-only">Signing in to Codex on {hostName}</p>
+      <p className="sr-only">
+        Signing in to {product} on {hostName}
+      </p>
     </div>
   );
 }
@@ -1049,6 +1094,7 @@ function ChooseCredential({
   personalSupported,
   canUseCredentialForm,
   onUseCredentialForm,
+  isCopilot,
 }: {
   choice: HarnessCredentialKind;
   onChoice: (choice: HarnessCredentialKind) => void;
@@ -1058,6 +1104,7 @@ function ChooseCredential({
   personalSupported: boolean;
   canUseCredentialForm: boolean;
   onUseCredentialForm: () => void;
+  isCopilot: boolean;
 }) {
   const parts = useSettingsOverlayParts();
   return (
@@ -1085,7 +1132,11 @@ function ChooseCredential({
           <CredentialCard
             selected={choice === "personal"}
             title={HARNESS_CREDENTIAL_COPY.personal.label}
-            description={HARNESS_CREDENTIAL_COPY.personal.description}
+            description={
+              isCopilot
+                ? "Your own GitHub Copilot plan"
+                : HARNESS_CREDENTIAL_COPY.personal.description
+            }
             onClick={() => onChoice("personal")}
           />
         )}
@@ -1097,7 +1148,7 @@ function ChooseCredential({
           {...parts.control("useCredentialForm", { ...SETTINGS_NO_TOOLTIP, outside: {} })}
           onClick={onUseCredentialForm}
         >
-          Use an API key or gateway URL instead
+          {isCopilot ? "Use a GitHub token instead" : "Use an API key or gateway URL instead"}
         </button>
       )}
     </>
@@ -1367,7 +1418,7 @@ function ErrorState({ error, hostName }: { error: string; hostName: string }) {
   );
 }
 
-export function CommandRow({
+function CommandRow({
   command,
   part,
 }: {

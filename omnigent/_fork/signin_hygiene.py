@@ -16,6 +16,7 @@ from omnigent.server.auth import AuthProvider, UnifiedAuthProvider
 # Registrable domains a vendor sign-in page may live on (subdomains included).
 VENDOR_SIGNIN_DOMAINS: dict[str, tuple[str, ...]] = {
     "codex": ("openai.com", "chatgpt.com"),
+    "copilot": ("github.com", "ghe.com"),
 }
 
 

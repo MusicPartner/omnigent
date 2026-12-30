@@ -2,9 +2,10 @@
 
 The Copilot SDK (``copilot``) and the Copilot CLI (``acp:copilot-cli``) share one account
 family, reported under both keys in the ``providers`` kind. The probe reads file
-metadata, the Windows credential store's target names and environment presence flags.
-It starts no CLI and makes no network call. The one secret it resolves is a ``keychain:``
-token that ``omnigent setup`` stored, to see that it is there; the value is dropped.
+metadata, the Windows credential store's target names (elsewhere the names in the CLI's
+config) and environment presence flags. It starts no CLI and makes no network call. The one
+secret it resolves is a ``keychain:`` token that ``omnigent setup`` stored, to see that it is
+there; the value is dropped.
 
 The row a session signs in with is marked as used: a token from omnigent's ``copilot:``
 settings, else a token variable that reaches the runner, else the github.com login the CLI
@@ -88,6 +89,17 @@ def _store_logins(list_targets: TargetLister) -> list[str]:
         if login is not None and login not in logins:
             logins.append(login)
     return logins
+
+
+def recorded_targets(_name_filter: str) -> list[str]:
+    """The accounts in the Copilot CLI's own list, as targets, for a system without that store.
+
+    The CLI writes the names to its config and the tokens elsewhere, which is not checked.
+    """
+    from omnigent.onboarding.copilot_cli_login import copilot_cli_login_users
+
+    logins = copilot_cli_login_users("github.com")
+    return [f"{_STORE_PREFIX}{login}{_STORE_SUFFIXES[-1]}" for login in logins]
 
 
 def windows_credential_targets(name_filter: str) -> list[str]:
@@ -271,12 +283,14 @@ def copilot_account(
     :param environ: One environment for the host and its sessions (default: ``os.environ``
         for the host, :func:`runner_env` for the token variables).
     :param home: The user's home directory (default ``Path.home()``).
-    :param list_targets: Lists Credential Manager targets by filter (default: Windows store).
+    :param list_targets: Lists Credential Manager targets by filter (default: the Windows store,
+        and on other systems the accounts in the CLI's config).
     :param without_terminal: Report it as sessions without a terminal see it.
     """
     env: Mapping[str, str] = os.environ if environ is None else environ
     home_dir = Path.home() if home is None else home
-    lister = windows_credential_targets if list_targets is None else list_targets
+    own_store = windows_credential_targets if sys.platform == "win32" else recorded_targets
+    lister = own_store if list_targets is None else list_targets
     rows: list[dict[str, str]] = []
 
     # The login comes from the entry whose token passthrough sends.

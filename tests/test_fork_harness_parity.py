@@ -97,7 +97,6 @@ _OWN_SIGN_IN = "Copilot signs in to GitHub, not to a model provider"
 _NO_TITLE = "open: no small model writes titles, so a chat keeps its first message as title"
 _TYPES = "a type only: HARNESS_EXECUTORS holds the harnesses and has Copilot"
 _ROUTING = "open: S20, WEB-30, no routing of turns or sub-agents to or from Copilot"
-_SIGN_IN = "open: S10, S11, WEB-20 to WEB-22, Settings names `copilot login` for the terminal"
 
 # (harness form, place, reason). ``module:*`` stands for every list of a module.
 _REASONS: tuple[tuple[str, str, str], ...] = (
@@ -149,7 +148,21 @@ _REASONS: tuple[tuple[str, str, str], ...] = (
         "a fork gets the history as text: Copilot's recording is not rebuilt",
     ),
     (TERMINAL, "web forkHarness.ts:NATIVE_REBUILD_HARNESSES", "in PREAMBLE_FORK_HARNESSES"),
+    (SDK, "server.routes.sessions.routes_core:_REWIND_HARNESSES", "reads_the_chat answers"),
+    (SDK, "web ChatPage.tsx:LOOP_HARNESSES", "takesLoopTimers answers"),
+    (TERMINAL, "web ChatPage.tsx:LOOP_HARNESSES", "takesLoopTimers answers"),
+    (TERMINAL, "web nativeHarnessModes.ts:PERMISSION_MODE_CONCEPTS", "forCopilot answers"),
+    (
+        TERMINAL,
+        "server.scheduled.harness_settings:_REPORTED_PERMISSION_MODE_LABEL_KEYS",
+        "its mode is read from Copilot's own labels",
+    ),
     # Open.
+    (
+        TERMINAL,
+        "server.routes.sessions.routes_core:_REWIND_HARNESSES",
+        "open: no /rewind in the terminal, Copilot's recording is not cut at a prompt",
+    ),
     (SDK, "runner.background_titles.service:_BACKGROUND_TITLE_MODELS", _NO_TITLE),
     (TERMINAL, "runner.background_titles.service:_BACKGROUND_TITLE_MODELS", _NO_TITLE),
     (SDK, "runner.app:_TERMINAL_DISPLAY_NAMES", "open: as Codex, a start error says `copilot`"),
@@ -174,28 +187,6 @@ _REASONS: tuple[tuple[str, str, str], ...] = (
     (TERMINAL, "runner.turn_routing:*", _ROUTING),
     (TERMINAL, "web smartRoutingAvailability.ts:*", _ROUTING),
     (TERMINAL, "web CostRoutingControl.tsx:SUBAGENT_ROUTING_HARNESSES", _ROUTING),
-    (
-        TERMINAL,
-        "server.scheduled.harness_settings:_REPORTED_PERMISSION_MODE_LABEL_KEYS",
-        "its labels are read by the fork",
-    ),
-    (
-        TERMINAL,
-        "server.routes.sessions.routes_core:_REWIND_HARNESSES",
-        "open: WEB-13, S21, no rewind",
-    ),
-    (SDK, "server.routes.sessions.routes_core:_REWIND_HARNESSES", "open: WEB-13, S21, no rewind"),
-    (TERMINAL, "web ChatPage.tsx:LOOP_HARNESSES", "beside the list: takesLoopTimers"),
-    (SDK, "web ChatPage.tsx:LOOP_HARNESSES", "beside the list: takesLoopTimers"),
-    (
-        TERMINAL,
-        "web nativeHarnessModes.ts:PERMISSION_MODE_CONCEPTS",
-        "Copilot's are COPILOT_MODE_CONCEPTS",
-    ),
-    (SDK, "answer credential", _SIGN_IN),
-    (TERMINAL, "answer credential", _SIGN_IN),
-    (SDK, "answer account", _SIGN_IN),
-    (TERMINAL, "answer account", _SIGN_IN),
 )
 
 

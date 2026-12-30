@@ -49,7 +49,7 @@ import {
 import { NATIVE_CODING_AGENTS } from "@/lib/nativeCodingAgents";
 import { harnessAccountKey } from "@/lib/nativeHarnessModes";
 import { BackButton, HarnessCatalog } from "./HarnessCatalog";
-import { ForkHarnessFixDialog as HarnessFixDialog } from "./ForkHarnessFixDialog";
+import { HarnessFixDialog } from "./HarnessFixDialog";
 import {
   applyHarnessFixResult,
   harnessFixMode,
@@ -873,7 +873,7 @@ function HarnessDetail({
                   ...credentialAction("signInAgain"),
                   onClick: () => onFix(mode, "credentialAction"),
                 }
-              : credentialProblem && canFix
+              : (credentialProblem && canFix) || details.canSignIn
                 ? { ...credentialAction(), onClick: () => onFix(mode, "credentialAction") }
                 : undefined
         }
