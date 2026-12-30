@@ -651,7 +651,7 @@ async def test_the_verdict_of_the_real_sdk_is_read(monkeypatch: pytest.MonkeyPat
     monkeypatch.setenv("HARNESS_COPILOT_PERMISSION_MODE", "assisted")
     sdk = CopilotExecutor()._sdk
 
-    def approved(assessment: dict[str, str]) -> bool:
+    async def approved(assessment: dict[str, str]) -> bool:
         data = PermissionRequestedData.from_dict(
             {
                 "requestId": "request-1",
@@ -663,11 +663,12 @@ async def test_the_verdict_of_the_real_sdk_is_read(monkeypatch: pytest.MonkeyPat
                 "assistedApprovalAssessment": assessment,
             }
         )
-        return sdk._review_approved(
-            {"session_id": "s", "assisted_approval_assessment": data.assisted_approval_assessment}
+        return await sdk._review_approved(
+            data.permission_request,
+            {"session_id": "s", "assisted_approval_assessment": data.assisted_approval_assessment},
         )
 
-    assert approved({"status": "completed", "recommendation": "approve"})
-    assert not approved({"status": "completed", "recommendation": "requireApproval"})
-    assert not approved({"status": "excluded", "reason": "sandbox-bypass"})
-    assert not approved({"status": "failed", "reason": "timeout"})
+    assert await approved({"status": "completed", "recommendation": "approve"})
+    assert not await approved({"status": "completed", "recommendation": "requireApproval"})
+    assert not await approved({"status": "excluded", "reason": "sandbox-bypass"})
+    assert not await approved({"status": "failed", "reason": "timeout"})

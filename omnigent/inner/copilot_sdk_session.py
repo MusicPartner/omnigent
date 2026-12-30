@@ -32,6 +32,7 @@ from omnigent.inner.copilot_tool_hook import (
     leaves_sandbox,
     remembered_tool,
     result_answer,
+    same_request,
     tool_arguments,
 )
 from omnigent.inner.executor import is_interruption_marker
@@ -115,6 +116,8 @@ class CopilotSdk:
         self._sub_agent_calls: set[object] = set()
         # Nor does it always say that the model asked to run the call outside the sandbox.
         self._unsandboxed_calls: set[object] = set()
+        # The calls of this turn as the policies saw them, by id.
+        self._judged_calls: dict[object, tuple[str, dict[str, Any]]] = {}  # type: ignore[explicit-any]
         self._judge_call = build_pre_tool_use_hook(
             lambda: executor._policy_evaluator,
             lambda: self._bridged_tool_names,
@@ -156,8 +159,10 @@ class CopilotSdk:
             call = hook_input.get("toolCallId")
             if "agentId" in hook_input:
                 self._sub_agent_calls.add(call)
-            if leaves_sandbox(tool_arguments(hook_input.get("toolArgs"))):
+            arguments = tool_arguments(hook_input.get("toolArgs"))
+            if leaves_sandbox(arguments):
                 self._unsandboxed_calls.add(call)
+            self._judged_calls[call] = (str(hook_input.get("toolName")), arguments)
         return await self._judge_call(hook_input, invocation)
 
     async def tool_result_hook(self, hook_input: Any, _invocation: Any) -> dict[str, str] | None:  # type: ignore[explicit-any]
@@ -176,16 +181,18 @@ class CopilotSdk:
         kind = getattr(request, "kind", None)
         # Two servers can have a tool of the same name.
         server = f"{getattr(request, 'server_name', '')}/" if kind == "mcp" else ""
-        call = getattr(request, "tool_call_id", None)
-        bypass = (
-            getattr(request, "request_sandbox_bypass", None) or call in self._unsandboxed_calls
-        )
         return remembered_tool(
             kind,
             server + name,
-            {"requestSandboxBypass": bypass},
+            {"requestSandboxBypass": self._leaves_sandbox(request)},
             mode=self.permission_mode,
-            of_sub_agent=call in self._sub_agent_calls,
+            of_sub_agent=getattr(request, "tool_call_id", None) in self._sub_agent_calls,
+        )
+
+    def _leaves_sandbox(self, request: PermissionRequest) -> bool:
+        """Whether the request or the call it is about asks to run outside the sandbox."""
+        return bool(getattr(request, "request_sandbox_bypass", None)) or (
+            getattr(request, "tool_call_id", None) in self._unsandboxed_calls
         )
 
     async def repository_may_answer(self) -> bool:
@@ -207,6 +214,7 @@ class CopilotSdk:
         state.user_stopped = False
         self.approval_refused = False
         self.hooks_missing = False
+        self._judged_calls.clear()
 
     def session_model(self, requested: str | None) -> str | None:
         """The model id the session's route takes for *requested*."""
@@ -488,10 +496,15 @@ class CopilotSdk:
         managed = invocation.get("managed_settings_enabled", False) or (
             getattr(request, "managed_approval_required", False) is True
         )
+        call_id = getattr(request, "tool_call_id", None)
+        approved = await self._review_approved(request, invocation)
+        if approved and not await self._was_judged(request, args):
+            # Without its id the policies judge the call as it is now.
+            call_id = None
         decision = await self._port.permission(
             ToolCallEvent(
                 harness="copilot",
-                call_id=getattr(request, "tool_call_id", None),
+                call_id=call_id,
                 vendor_name=name,
                 vendor_kind=getattr(request, "kind", None),
                 arguments=args,
@@ -501,7 +514,7 @@ class CopilotSdk:
                 managed_approval=bool(managed),
                 needs_reviewer=self.permission_mode in PERMISSION_MODES,
                 session_rule=await self._session_rule(request, name),
-                agent_approved=self._review_approved(invocation),
+                agent_approved=approved,
             )
         )
         if decision.outcome == "approve_once":
@@ -509,7 +522,9 @@ class CopilotSdk:
         self.approval_refused |= decision.declined
         return PermissionDecisionReject(feedback=decision.feedback)
 
-    def _review_approved(self, invocation: PermissionInvocation) -> bool:
+    async def _review_approved(
+        self, request: PermissionRequest, invocation: PermissionInvocation
+    ) -> bool:
         """Whether Copilot's own review approved this call of an Assisted session.
 
         The runtime only sends its verdict along; approving the call is left to the client. A
@@ -518,7 +533,21 @@ class CopilotSdk:
         assessment = invocation.get("assisted_approval_assessment")
         # Only a finished review has a recommendation.
         verdict = getattr(getattr(assessment, "recommendation", None), "value", None)
-        return self.permission_mode == "assisted" and verdict == "approve"
+        if self.permission_mode != "assisted" or verdict != "approve":
+            return False
+        # A plan changes nothing, and a hook that asks wants a person.
+        asked_by = (request, invocation.get("prompt_request"))
+        if self.execution == "plan" or "hook" in (getattr(ask, "kind", None) for ask in asked_by):
+            return False
+        return not self._leaves_sandbox(request) and not await self.repository_may_answer()
+
+    async def _was_judged(self, request: PermissionRequest, args: Mapping[str, object]) -> bool:
+        """Whether the policies saw the call as *request* has it; a person's hook can change it."""
+        judged = self._judged_calls.get(getattr(request, "tool_call_id", None))
+        if judged is None:
+            return False
+        cwd = os.path.abspath(self._executor._cwd or os.getcwd())
+        return await asyncio.to_thread(same_request, *judged, args, cwd)
 
     async def on_user_input_request(
         self,

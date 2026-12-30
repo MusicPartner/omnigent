@@ -133,6 +133,8 @@ _SEAMS: dict[str, Counter[str]] = {
             "omnigent._fork.tool_history": 1,
         }
     ),
+    # Compares the SDK's request with the call the policies saw, as the terminal's relay does.
+    "inner/copilot_tool_hook.py": Counter({"omnigent._fork.copilot_native_calls": 1}),
     # Tool calls in the replayed history: one call in the middle of ``run_turn``.
     "inner/acp_executor.py": Counter({"omnigent._fork.tool_history": 1}),
     # One seam for everything the fork adds to the app: state, routes and host events.
