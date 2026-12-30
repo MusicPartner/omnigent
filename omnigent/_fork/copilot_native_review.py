@@ -649,10 +649,8 @@ class LeftoverQuestions:
         self._unseen, self._look_at = False, 0.0
         # Since when the log had nothing new as a look found a question on the screen.
         self._drawn_since: float | None = None
-        # Until when the last "Yes" can still approve something, and the questions that had ended
-        # before it: Copilot's clock is not ours, so only the order in its log tells that.
+        # Until when the last "Yes" can still approve something.
         self._lands_until = 0.0
-        self._ended_before: set[str] = set()
 
     def expect(self, events_file: Path, *, begins_turn: bool = False) -> None:
         """Watch for a question, now that a call goes on to Copilot.
@@ -912,35 +910,41 @@ class LeftoverQuestions:
                     if not may_go():
                         return _OTHER_CALL
                     if shown() and _is_announced(bridge_dir, KEY_GOES_IN):
-                        self._ended_before = set(self._log.ended)
+                        if self._approved_unseen(self._log):
+                            return _OTHER_CALL  # the next look tells whether the last key did it
                         bridge.send_copilot_pane_keys(bridge_dir, _FIRST_ROW)
                         self._lands_until = time.time() + _KEY_LANDS_S
                         if _in_time(done):
                             return None
             return _NOT_READ
 
+    def _approved_unseen(self, log: _Log) -> list[str]:
+        """The new questions that a key in the terminal approved, and nobody on a card."""
+        return [
+            key
+            for key, (question, record) in log.ended.items()
+            if key not in self._seen
+            and (key not in self._cards or self._cards[key].approved is not True)
+            and record["data"].get("decisionSource") == "human_response"
+            and _result(record).startswith("approved")
+            and self._approved.get(_call_id(question)) != question["permissionRequest"]
+        ]
+
     def _stop_unseen(self, log: _Log) -> None:
-        """Stop a call that nobody saw on a card, when the last key can have approved it.
+        """Stop a call that nobody approved on a card, when the last key can have approved it.
 
         A person can answer the question on the screen just before the key, which then meets one
-        that came in this moment.
+        that came in this moment. That one can have a card by then, without an answer.
         """
-        for key, (question, record) in log.ended.items():
-            if (
-                key not in self._cards
-                and key not in self._seen
-                and key not in self._ended_before
-                and _written_at(record) <= self._lands_until
-                and record["data"].get("decisionSource") == "human_response"
-                and _result(record).startswith("approved")
-                and self._approved.get(_call_id(question)) != question["permissionRequest"]
-            ):
+        for key in self._approved_unseen(log):
+            question, record = log.ended[key]
+            if _written_at(record) <= self._lands_until:
                 self._seen.add(key)
                 bridge.inject_interrupt(self._relay._bridge_dir)
                 self._tell(
                     "Somebody answered in GitHub Copilot's terminal while your approval was on "
-                    f"its way, so a call was approved that had no card ({_name(question)}). The "
-                    "turn was stopped at once. Check whether that call did anything."
+                    f"its way, so a call ran without your answer on a card ({_name(question)}). "
+                    "The turn was stopped at once. Check whether that call did anything."
                 )
                 return
 

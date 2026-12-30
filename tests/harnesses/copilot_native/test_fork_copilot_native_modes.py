@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import itertools
 import json
 import textwrap
 import threading
@@ -1184,7 +1185,7 @@ def test_a_call_that_a_misled_key_approved_is_stopped_at_once(
     copilot.before_the_key = person_presses_enter
     copilot.run(first)
     assert copilot.interrupt.called
-    assert f"a call was approved that had no card ({_OTHER_CALL})" in copilot.told()
+    assert f"a call ran without your answer on a card ({_OTHER_CALL})" in copilot.told()
 
 
 def test_the_order_in_the_log_tells_what_a_misled_key_approved(copilot: _Copilot) -> None:
@@ -1200,7 +1201,80 @@ def test_the_order_in_the_log_tells_what_a_misled_key_approved(copilot: _Copilot
     copilot.run(_create("C:\\ws\\a.txt"))
     assert copilot.ran == ["C:\\ws\\a.txt", _OTHER_CALL]
     assert copilot.interrupt.called
-    assert f"a call was approved that had no card ({_OTHER_CALL})" in copilot.told()
+    assert f"a call ran without your answer on a card ({_OTHER_CALL})" in copilot.told()
+
+
+def test_a_call_that_a_late_key_approved_is_stopped_although_its_card_is_open(
+    copilot: _Copilot,
+) -> None:
+    def person_presses_enter() -> None:
+        copilot.deaf_to = ("1",)  # the key is still on its way
+        copilot.approve("C:\\ws\\a.txt")
+        copilot.add(_OTHER)
+
+    def key_arrives(request: dict[str, Any], gone: Callable[[], bool]) -> _Answer:
+        if request["toolInput"].get("command") == _OTHER_CALL:
+            copilot.approve(_OTHER_CALL)
+        return copilot._ask(request, gone)
+
+    # Within the time of the key, however slow this run is.
+    copilot.clock = functools.partial(lambda now: now, datetime.now(UTC))
+    copilot.questions._ask = key_arrives
+    copilot.before_the_key = person_presses_enter
+    copilot.run(_create("C:\\ws\\a.txt"))
+    assert copilot.ran == ["C:\\ws\\a.txt", _OTHER_CALL]
+    assert copilot.interrupt.called
+    assert f"a call ran without your answer on a card ({_OTHER_CALL})" in copilot.told()
+
+
+def test_no_second_key_goes_out_before_the_log_of_the_first_is_checked(
+    copilot: _Copilot,
+) -> None:
+    record, pane = copilot.record, copilot.pane
+    unwritten: list[Callable[[], None]] = []
+
+    def person_presses_enter() -> None:
+        copilot.before_the_key = lambda: None
+        copilot.approve("C:\\ws\\a.txt")
+        now = copilot.clock()
+        copilot.clock = lambda: now
+        copilot.record = lambda *kind, **data: unwritten.append(
+            functools.partial(record, *kind, **data)
+        )
+        copilot.add(_OTHER)
+
+    def screen_of_the_second_key() -> str:
+        copilot.record = record
+        while unwritten:
+            unwritten.pop(0)()
+        return pane()
+
+    copilot.before_the_key = person_presses_enter
+    copilot.pane = screen_of_the_second_key
+    copilot.questions.expect(copilot.log)
+    copilot.add(_create("C:\\ws\\a.txt"))
+    copilot.add(_PATH)
+    copilot.answers |= {"C:\\ws\\a.txt": _YES, _PATH_CALL: _YES}
+    copilot.wait()
+    assert copilot.keys == ["1"] and copilot.ran == ["C:\\ws\\a.txt", _OTHER_CALL]
+    assert copilot.interrupt.called
+    assert f"a call ran without your answer on a card ({_OTHER_CALL})" in copilot.told()
+
+
+def test_calls_that_the_review_answers_all_the_time_do_not_hold_the_key(copilot: _Copilot) -> None:
+    pane, calls = copilot.pane, itertools.count()
+
+    def screen_beside_a_busy_sub_agent() -> str:
+        call = f"call-{next(calls)}"
+        request = {"kind": "read", "path": call, "toolCallId": call}
+        copilot.record("permission.requested", "a1", requestId=call, permissionRequest=request)
+        copilot.record("permission.completed", "a1", requestId=call, result={"kind": "approved"})
+        return pane()
+
+    copilot.pane = screen_beside_a_busy_sub_agent
+    copilot.run(_create("C:\\ws\\a.txt"))
+    assert copilot.keys == ["1"] and copilot.ran == ["C:\\ws\\a.txt"]
+    assert not copilot.interrupt.called and not copilot.tell.called
 
 
 @pytest.mark.parametrize(
