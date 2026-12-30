@@ -127,6 +127,7 @@ def wrap_run_turn(
     ) -> AsyncGenerator[ExecutorEvent, None]:
         import asyncio
 
+        from omnigent._fork.copilot_mode_report import with_mode_reports
         from omnigent.inner.copilot_executor import _latest_user_text
         from omnigent.inner.copilot_hook_switch import HOOK_NOT_RUN
         from omnigent.inner.executor import ExecutorError, TurnComplete
@@ -142,7 +143,11 @@ def wrap_run_turn(
         if enrolled() and starts_with_mode_command(_latest_user_text(messages)):
             yield ExecutorError(message=MODE_REFUSAL)
             return
-        turn = _summary_as_answer(original(self, messages, *args, **kwargs))
+        turn = with_mode_reports(
+            _summary_as_answer(original(self, messages, *args, **kwargs)),
+            self,
+            lambda: _shown_mode(self),
+        )
         try:
             async for event in turn:
                 if isinstance(event, ExecutorError) and self._sdk.hooks_missing:
@@ -259,6 +264,31 @@ async def _require_applied(session: Any, requested: str) -> None:  # type: ignor
         )
 
 
+def _follow_execution(executor: CopilotExecutor, session: Any, execution: str) -> None:  # type: ignore[explicit-any]
+    """Keep the execution mode that the runtime last reported, *execution* until it does."""
+    from omnigent.inner.copilot_executor import _event_data
+
+    names = {sdk: name for name, sdk in _SDK_EXECUTION.items()}
+    executor._sdk.execution = execution
+
+    def note(event: Any) -> None:  # type: ignore[explicit-any]
+        changed = str(getattr(event, "type", "")).endswith("SESSION_MODE_CHANGED")
+        if changed and not getattr(event, "agent_id", None):
+            mode = str(_event_data(event).get("newMode"))
+            executor._sdk.execution = names.get(mode, executor._sdk.execution)
+
+    session.on(note)
+
+
+def _shown_mode(executor: CopilotExecutor) -> str | None:
+    """The mode to show for an enrolled session, by the runtime's last report."""
+    from omnigent._fork.copilot_mode_report import shown_mode
+
+    execution = executor._sdk.execution
+    permission = applicable_permission(executor._sdk.permission_mode) or PERMISSION_MODES[0]
+    return shown_mode(permission, execution) if execution else None
+
+
 async def verify_session_modes(  # type: ignore[explicit-any]
     executor: CopilotExecutor, session: Any, *, plan_left: bool = False
 ) -> None:
@@ -286,6 +316,7 @@ async def verify_session_modes(  # type: ignore[explicit-any]
         raise RuntimeError(f"GitHub Copilot did not apply the {execution} execution mode.")
     if requested:
         await _require_applied(session, requested)
+    _follow_execution(executor, session, execution)
     logger.info(
         "copilot sdk session runs with permission mode %s and execution mode %s",
         requested or "default",

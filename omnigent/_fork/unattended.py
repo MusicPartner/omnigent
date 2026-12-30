@@ -392,13 +392,21 @@ async def fork_mode_labels(
 
 
 async def _form_and_spec(
-    agent: Agent, agent_cache: AgentCache | None, harness_override: str | None
+    agent: Agent,
+    agent_cache: AgentCache | None,
+    harness_override: str | None,
+    sub_agent_name: str | None = None,
 ) -> tuple[str | None, AgentSpec]:
-    """The form of Copilot that *agent* runs on, ``None`` for another harness, and its file."""
+    """The form of Copilot that *agent* runs on, ``None`` for another harness, and its file.
+
+    :param sub_agent_name: The worker of *agent* whose own file counts instead.
+    """
     import asyncio
 
+    from omnigent.errors import ErrorCode, OmnigentError
     from omnigent.harness_aliases import canonicalize_harness
     from omnigent.runtime import get_agent_cache
+    from omnigent.runtime.workflow import _find_spec_by_name
 
     spec = await asyncio.to_thread(
         (agent_cache or get_agent_cache()).load_spec,
@@ -406,6 +414,15 @@ async def _form_and_spec(
         agent.bundle_location,
         expand_env=agent.operator_authored,
     )
+    if sub_agent_name:
+        worker = _find_spec_by_name(spec, sub_agent_name)
+        if worker is None:
+            # A mirrored sub-agent, or a worker that has left the file: its limit is unknown.
+            raise OmnigentError(
+                "The permission mode of this sub-agent can't be changed",
+                code=ErrorCode.INVALID_INPUT,
+            )
+        spec = worker
     declared = harness_override or spec.executor.config.get("harness")
     return copilot_form(canonicalize_harness(declared), declared), spec
 
@@ -442,7 +459,9 @@ async def running_mode_labels(
     agent = await asyncio.to_thread(agent_store.get, conv.agent_id) if conv.agent_id else None
     if agent is None:
         return None
-    form, spec = await _form_and_spec(agent, agent_cache, conv.harness_override)
+    form, spec = await _form_and_spec(
+        agent, agent_cache, conv.harness_override, conv.sub_agent_name
+    )
     if form is None:
         return None
     if mode not in RUNNING_MODES:
@@ -451,7 +470,15 @@ async def running_mode_labels(
             f"{list(RUNNING_MODES)}. Choose another one when you start or fork a chat.",
             code=ErrorCode.INVALID_INPUT,
         )
-    return _chosen_labels(request, form, spec, mode, role=True)
+    labels = _chosen_labels(request, form, spec, mode, role=True)
+    if mode == "plan" and conv.labels.get(MODE) == "assisted":
+        # The approved plan goes on with the review the chat had, unless the agent's file has
+        # become stricter since.
+        reviewed = {**labels, MODE: "assisted"}
+        with contextlib.suppress(OmnigentError):
+            _keep_spec_mode(spec, reviewed)
+            return reviewed
+    return labels
 
 
 def wrap_fork_connection(original: Callable[..., Any], _module: object) -> Callable[..., Any]:

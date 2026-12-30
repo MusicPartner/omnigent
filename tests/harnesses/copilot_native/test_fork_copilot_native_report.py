@@ -44,6 +44,10 @@ def _execution(value: str, at: float = _BEGAN + 1) -> str:
         (Modes("manual"), _permission("on"), "manual"),
         (Modes("assisted"), _permission("on"), "assisted"),
         (Modes("allow-all"), _permission("on"), "allow-all"),
+        # A plan with Allow all still runs commands without asking.
+        (Modes("allow-all", "plan"), "", "allow-all"),
+        (Modes("assisted", "autopilot"), "", "assisted+autopilot"),
+        (Modes("assisted"), _execution("autopilot"), "assisted+autopilot"),
         (Modes("assisted"), _execution("plan"), "plan"),
         (Modes("manual", "plan"), _execution("interactive"), "manual"),
         (Modes("assisted"), _execution("plan") + _execution("interactive"), "assisted"),

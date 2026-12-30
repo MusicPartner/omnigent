@@ -10,6 +10,8 @@ const HARNESS_LABEL = "omnigent.unattended_harness";
 const TERMINAL_MODE_LABEL = "omnigent.copilot_terminal_mode";
 const PERMISSION_LABEL = "omnigent.copilot_permission_mode";
 const EXECUTION_LABEL = "omnigent.copilot_execution_mode";
+/** Added to the name of a running chat's permission mode; keep in step with `shown_mode`. */
+const AUTOPILOT = "+autopilot";
 
 /** The mode nobody has to watch, which a new automation starts with. */
 export const COPILOT_AUTOMATION_MODE = "assisted";
@@ -90,7 +92,17 @@ export function isCopilotSession(session: SessionLike | null | undefined): boole
  */
 export function permissionModeFromSession(session: SessionLike | null | undefined): string | null {
   if (!isCopilotSession(session)) return claudePermissionModeFromSession(session);
-  return session?.labels?.[TERMINAL_MODE_LABEL] ?? copilotModeFromSession(session);
+  const stored = copilotModeFromSession(session);
+  const autopilot = session?.labels?.[EXECUTION_LABEL] === "autopilot" ? AUTOPILOT : "";
+  return session?.labels?.[TERMINAL_MODE_LABEL] ?? (stored && stored + autopilot);
+}
+
+/** What the page calls the mode of a running chat, e.g. "Assisted · Autopilot". */
+export function copilotRunningModeLabel(mode: string): string {
+  const permission = mode.replace(AUTOPILOT, "");
+  const label =
+    COPILOT_PERMISSION_MODES.find(({ value }) => value === permission)?.label ?? permission;
+  return permission === mode ? label : `${label} · Autopilot`;
 }
 
 /** The effort Copilot's terminal works with, as it reported. */

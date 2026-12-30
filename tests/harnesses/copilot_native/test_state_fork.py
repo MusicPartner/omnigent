@@ -619,7 +619,8 @@ async def test_a_turn_without_a_terminal_keeps_a_summary_that_is_its_only_answer
         for event in turn:
             yield event
 
-    executor: Any = SimpleNamespace(_github_token=None, _managed_provider=None)
+    sdk = SimpleNamespace(execution=None, permission_mode="")
+    executor: Any = SimpleNamespace(_github_token=None, _managed_provider=None, _sdk=sdk)
     shown = [event async for event in copilot_modes.wrap_run_turn(run)(executor, [])]
 
     assert shown == (

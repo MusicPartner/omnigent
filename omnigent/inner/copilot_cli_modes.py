@@ -16,6 +16,7 @@ import subprocess
 from collections.abc import AsyncGenerator, Callable
 from typing import Any
 
+from omnigent._fork.copilot_mode_report import shown_mode, with_mode_reports
 from omnigent._fork.copilot_modes import (
     MODE_REFUSAL,
     applicable_permission,
@@ -347,6 +348,15 @@ async def _require_unchanged(executor: Any) -> None:
         await _require_execution(executor, execution)
 
 
+def _shown_mode(executor: Any) -> str | None:
+    """The mode to show for an enrolled session: the CLI's last report, else as it started."""
+    permission, execution = applied(executor), execution_mode()
+    if permission is None or execution is None:
+        return None
+    last = str(getattr(executor, "_copilot_last_mode", None) or "")
+    return shown_mode(permission, last.removeprefix(_ACP_MODE_PREFIX) or execution)
+
+
 def wrap_run_turn(
     original: Callable[..., AsyncGenerator[ExecutorEvent, None]],
 ) -> Callable[..., AsyncGenerator[ExecutorEvent, None]]:
@@ -358,7 +368,9 @@ def wrap_run_turn(
     ) -> AsyncGenerator[ExecutorEvent, None]:
         sent_before = self._system_prompt_sent
         self._copilot_slash_turn = False
-        turn = original(self, messages, *args, **kwargs)
+        turn = with_mode_reports(
+            original(self, messages, *args, **kwargs), self, lambda: _shown_mode(self)
+        )
         try:
             async for event in turn:
                 if isinstance(event, TurnComplete) and self._copilot_slash_turn:

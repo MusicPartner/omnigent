@@ -90,6 +90,8 @@ class CopilotSdk:
         # Whether a person or Copilot's review approves this session's calls; set with the
         # session's options.
         self.reviews_calls = False
+        # The execution mode that the runtime last reported; None in a session without modes.
+        self.execution: str | None = None
         # Whether the runtime has called the prompt hook, and whether a turn began without it.
         self._hooks_run = False
         self.hooks_missing = False

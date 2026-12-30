@@ -11,7 +11,11 @@ import {
 } from "@/lib/codexApprovalMode";
 import { isCodexNativeSession } from "@/lib/codexPlanMode";
 import { modelPickerKindForConv } from "@/lib/composerCapabilities";
-import { COPILOT_RUNNING_MODES, isCopilotSession } from "@/lib/forkCopilotModes";
+import {
+  COPILOT_RUNNING_MODES,
+  copilotRunningModeLabel,
+  isCopilotSession,
+} from "@/lib/forkCopilotModes";
 import { isImeCompositionKeyEvent } from "@/lib/ime";
 import { DEVIN_NATIVE_PERMISSION_MODES } from "@/lib/nativeHarnessModes";
 
@@ -111,9 +115,7 @@ export function permissionChip(
     return {
       options: COPILOT_RUNNING_MODES,
       value: claudePermissionMode,
-      label:
-        COPILOT_RUNNING_MODES.find((mode) => mode.value === claudePermissionMode)?.label ??
-        claudePermissionMode,
+      label: copilotRunningModeLabel(claudePermissionMode),
     };
   if (kind === "codex")
     return {

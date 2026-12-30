@@ -17,12 +17,14 @@ from itertools import count
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
 
 from omnigent import cli_auth, harness_plugins
 from omnigent._fork import copilot_native_subagents as subagents
+from omnigent._fork import copilot_running_mode
 from omnigent.harnesses.copilot_native import forwarder
 from omnigent.runner import subagent_work
 from omnigent.runner.resource_registry import SessionResourceRegistry
@@ -98,6 +100,8 @@ class _Session:
             self.posted[session_id].append(_summary(event))
             return httpx.Response(202, json={})
 
+        # The mode reporter has a client of its own (test_fork_copilot_native_report.py).
+        monkeypatch.setattr(copilot_running_mode, "report_terminal", AsyncMock())
         monkeypatch.setattr(
             "omnigent.cli_auth.open_server_client",
             lambda base_url, **_: httpx.AsyncClient(

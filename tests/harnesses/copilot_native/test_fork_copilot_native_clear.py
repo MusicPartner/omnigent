@@ -116,8 +116,18 @@ async def test_a_person_reads_why_a_chat_stays_behind_and_the_next_clear_is_trie
     assert (len(follower.sent), len(follower.told)) == (clear._REFUSALS + 1, 1)
 
 
-async def test_the_chat_waits_for_text_that_a_person_types(follower: _Follower) -> None:
-    follower.screen = _RESTS.replace("┃\n", "┃ and then\n")
+@pytest.mark.parametrize(
+    "screen",
+    [
+        _RESTS.replace("┃\n", "┃ and then\n"),
+        "Keyboard shortcuts\n\n esc close",  # a page such as /help covers the input line
+        _RESTS.replace("╻▄", "??"),  # an input line in an unknown form
+    ],
+)
+async def test_the_chat_waits_for_text_that_a_person_types(
+    follower: _Follower, screen: str
+) -> None:
+    follower.screen = screen
     follower.writes_in(follower.new)
     task = follower.follow()
     await asyncio.sleep(0.1)  # custom-lint: disable=sleep-then-assert -- absence is checked

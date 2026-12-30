@@ -7,12 +7,13 @@ from typing import Any
 import httpx
 import pytest
 
-from omnigent._fork.copilot_running_mode import SEEN_EFFORT, SEEN_MODE
+from omnigent._fork.copilot_running_mode import SEEN_EFFORT, SEEN_MODE, moving_refusal
 from omnigent._fork.unattended import EXECUTION, LABEL, MODE
 from omnigent._wrapper_labels import COPILOT_NATIVE_WRAPPER_VALUE, WRAPPER_LABEL_KEY
 from omnigent.server.routes._sessions import helpers, orchestration
 from omnigent.server.routes.scheduled_task_permissions import request_from_agent
 from omnigent.stores.conversation_store.sqlalchemy_store import SqlAlchemyConversationStore
+from tests.server.helpers import create_test_agent
 from tests.server.integration._session_continuation import (
     LiveRunner,
     create_placed_session,
@@ -57,7 +58,8 @@ def _asked(runner: LiveRunner) -> list[dict[str, Any]]:
     [
         ("manual", ("manual", "agent")),
         ("assisted", ("assisted", "agent")),
-        ("plan", ("manual", "plan")),
+        # The approved plan goes on with the review the chat had.
+        ("plan", ("assisted", "plan")),
     ],
 )
 async def test_the_next_start_runs_in_the_mode_a_person_picks(
@@ -77,8 +79,9 @@ async def test_the_next_start_runs_in_the_mode_a_person_picks(
     answer = await client.patch(f"/v1/sessions/{session_id}", json={"permission_mode": mode})
 
     assert answer.status_code == 200, answer.text
-    assert _asked(live_runner) == [{"type": "permission_mode_change", "permission_mode": mode}]
-    assert _labels(store, session_id) == {LABEL: form, MODE: stored[0], EXECUTION: stored[1]}
+    labels = {LABEL: form, MODE: stored[0], EXECUTION: stored[1]}
+    assert _asked(live_runner) == [{"type": "permission_mode_change", "labels": labels}]
+    assert _labels(store, session_id) == labels
     assert published == [(session_id, mode)]
     assert (answer.json()["labels"][MODE], answer.json()["labels"][EXECUTION]) == stored
 
@@ -94,10 +97,10 @@ async def test_a_refusal_keeps_the_mode(
     """204 is an older runner, and ``None`` one that is not connected."""
     store = SqlAlchemyConversationStore(db_uri)
     session_id, before = await _session(client, store, "copilot")
-    during: list[tuple[str, dict[str, str]]] = []
+    during: list[tuple[dict[str, str], dict[str, str]]] = []
 
     async def forward(_id: str, _router: Any, event: dict[str, Any]) -> Any:
-        during.append((event["permission_mode"], _labels(store, session_id)))
+        during.append((event["labels"], _labels(store, session_id)))
         if runner_answer is None:
             return None
         return helpers._RunnerForwardResult(status_code=runner_answer, body="")
@@ -107,10 +110,11 @@ async def test_a_refusal_keeps_the_mode(
 
     assert answer.status_code == (409 if runner_answer == 409 else 503), answer.text
     # A client that starts meanwhile already reads the new mode.
-    planned = {LABEL: "copilot", MODE: "manual", EXECUTION: "plan"}
-    # Without an answer the runner may have changed, so it is asked for the old mode.
-    asked = ["plan", "assisted"] if runner_answer is None else ["plan"]
-    assert during == [(mode, planned) for mode in asked]
+    planned = {LABEL: "copilot", MODE: "assisted", EXECUTION: "plan"}
+    old = {key: before[key] for key in planned}
+    # Without an answer the runner may have changed, so it gets the old labels back.
+    asked = [planned, old] if runner_answer is None else [planned]
+    assert during == [(labels, planned) for labels in asked]
     assert _labels(store, session_id) == before
 
 
@@ -168,6 +172,118 @@ async def test_a_mode_that_is_not_for_this_chat_is_refused(
 
     assert answer.status_code in (400, 403), answer.text
     assert (_asked(live_runner), _labels(store, session_id)) == ([], before)
+
+
+@pytest.mark.parametrize(
+    ("own", "chosen", "stored"),
+    [
+        ({}, "manual", "manual"),
+        ({}, "allow-all", "manual"),
+        ({"permission_mode": "assisted"}, "assisted", "assisted"),
+        # The agent's file has become stricter since the chat started.
+        ({"permission_mode": "manual"}, "assisted", "manual"),
+    ],
+)
+async def test_plan_keeps_only_a_review_that_the_agent_allows(
+    client: httpx.AsyncClient,
+    db_uri: str,
+    live_runner: LiveRunner,
+    own: dict[str, str],
+    chosen: str,
+    stored: str,
+) -> None:
+    store = SqlAlchemyConversationStore(db_uri)
+    session_id, _ = await _session(client, store, "copilot", config=own)
+    store.set_labels(session_id, {MODE: chosen})
+
+    answer = await client.patch(f"/v1/sessions/{session_id}", json={"permission_mode": "plan"})
+
+    assert answer.status_code == 200, answer.text
+    assert _labels(store, session_id) == {LABEL: "copilot", MODE: stored, EXECUTION: "plan"}
+
+
+@pytest.mark.parametrize(
+    ("worker", "own", "status"),
+    [
+        ("worker", "manual", 400),
+        ("worker", "assisted", 200),
+        # A sub-agent that Copilot started itself is in no file.
+        ("mirrored", "assisted", 400),
+    ],
+)
+async def test_the_limit_of_a_worker_is_its_own_file(
+    client: httpx.AsyncClient,
+    db_uri: str,
+    live_runner: LiveRunner,
+    worker: str,
+    own: str,
+    status: int,
+) -> None:
+    """The main agent's file allows more than the worker's."""
+    store = SqlAlchemyConversationStore(db_uri)
+    config = {"harness": "copilot", "permission_mode": own}
+    agent = await create_test_agent(
+        client,
+        executor={"config": {"harness": "copilot"}},
+        sub_agents=[{"name": "worker", "executor": {"config": config}}],
+    )
+    before = {LABEL: "copilot", MODE: "manual", EXECUTION: "agent"}
+    session = store.create_conversation(
+        kind="sub_agent",
+        title=f"{worker}:one",
+        agent_id=agent["id"],
+        parent_conversation_id=agent["_session_id"],
+        sub_agent_name=worker,
+        labels=before,
+    )
+
+    answer = await client.patch(f"/v1/sessions/{session.id}", json={"permission_mode": "assisted"})
+
+    assert answer.status_code == status, answer.text
+    changed = before | {MODE: "assisted"}
+    assert _labels(store, session.id) == (changed if status == 200 else before)
+
+
+async def test_a_message_during_the_change_is_told_to_come_again(
+    client: httpx.AsyncClient,
+    db_uri: str,
+    live_runner: LiveRunner,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store = SqlAlchemyConversationStore(db_uri)
+    session_id, _ = await _session(client, store, "copilot")
+    content = [{"type": "input_text", "text": "go on"}]
+    message = {"type": "message", "data": {"role": "user", "content": content}}
+    during: list[httpx.Response] = []
+
+    async def forward(*_args: Any) -> Any:
+        during.append(await client.post(f"/v1/sessions/{session_id}/events", json=message))
+        return helpers._RunnerForwardResult(status_code=200, body="")
+
+    monkeypatch.setattr(helpers, "_forward_session_change_to_runner", forward)
+    answer = await client.patch(f"/v1/sessions/{session_id}", json={"permission_mode": "plan"})
+
+    assert answer.status_code == 200, answer.text
+    [refused] = during
+    assert refused.status_code == 409, refused.text
+    assert "The mode is being changed; send it again in a moment." in refused.text
+    assert moving_refusal(session_id) is None
+
+
+@pytest.mark.parametrize("form", ["copilot", "acp:copilot-cli"])
+async def test_the_sdk_and_acp_report_that_a_plan_was_left(
+    client: httpx.AsyncClient, db_uri: str, live_runner: LiveRunner, form: str
+) -> None:
+    store = SqlAlchemyConversationStore(db_uri)
+    session_id, before = await _session(client, store, form)
+    for mode, status in (("assisted", 202), ("assisted+autopilot", 202), ("yolo", 400)):
+        answer = await client.post(
+            f"/v1/sessions/{session_id}/events",
+            json={"type": "external_permission_mode_change", "data": {"permission_mode": mode}},
+        )
+        assert answer.status_code == status, answer.text
+        seen = mode if status == 202 else "assisted+autopilot"
+        assert _labels(store, session_id) == before | {SEEN_MODE: seen}
 
 
 @pytest.mark.parametrize("wrapper", [COPILOT_NATIVE_WRAPPER_VALUE, "claude-code-native-ui"])

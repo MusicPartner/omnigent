@@ -1,0 +1,105 @@
+"""The mode that Copilot's SDK or ACP reports, from the harness process to the server."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncGenerator, Callable
+from types import SimpleNamespace
+from typing import Any
+
+import httpx
+import pytest
+
+from omnigent._fork import copilot_modes, patches
+from omnigent._fork.copilot_mode_report import (
+    MODE_FRAME,
+    SHOWN_MODES,
+    ModeReport,
+    post_mode,
+    shown_mode,
+    with_mode_reports,
+)
+from omnigent.inner.executor import ExecutorEvent, TextChunk, TurnComplete
+
+patches.install()
+
+
+@pytest.mark.parametrize(
+    ("permission", "execution", "shown"),
+    [
+        ("manual", "agent", "manual"),
+        ("assisted", "interactive", "assisted"),
+        ("assisted", "plan", "plan"),
+        ("allow-all", "plan", "allow-all"),
+        ("assisted", "autopilot", "assisted+autopilot"),
+        ("allow-all", "autopilot", "allow-all+autopilot"),
+    ],
+)
+def test_the_shown_mode_never_says_less_than_what_runs(
+    permission: str, execution: str, shown: str
+) -> None:
+    assert shown_mode(permission, execution) == shown
+    assert shown in SHOWN_MODES
+
+
+def _mode_changed(mode: str, agent_id: str | None = None) -> SimpleNamespace:
+    return SimpleNamespace(
+        type="SessionEventType.SESSION_MODE_CHANGED", data={"newMode": mode}, agent_id=agent_id
+    )
+
+
+async def test_the_sdk_reports_that_an_approved_plan_goes_on_in_agent_mode() -> None:
+    listeners: list[Callable[[Any], None]] = []
+    executor: Any = SimpleNamespace(
+        _sdk=SimpleNamespace(permission_mode="assisted", execution=None)
+    )
+    assert copilot_modes._shown_mode(executor) is None  # a session without modes
+    copilot_modes._follow_execution(executor, SimpleNamespace(on=listeners.append), "plan")
+
+    async def turn() -> AsyncGenerator[ExecutorEvent, None]:
+        yield TextChunk(text="the plan")
+        listeners[0](_mode_changed("autopilot", agent_id="a-sub-agent"))
+        listeners[0](_mode_changed("unheard-of"))
+        yield TextChunk(text="approve?")
+        listeners[0](_mode_changed("interactive"))
+        yield TurnComplete(response="done")
+
+    def now() -> str | None:
+        return copilot_modes._shown_mode(executor)
+
+    events = [event async for event in with_mode_reports(turn(), executor, now)]
+    assert [getattr(event, "mode", type(event).__name__) for event in events] == [
+        "plan",
+        "TextChunk",
+        "TextChunk",
+        "assisted",
+        "TurnComplete",
+    ]
+
+
+def test_the_harness_process_hands_a_report_to_the_runner() -> None:
+    from omnigent.runtime.harnesses._executor_adapter import ExecutorAdapter
+
+    emitted: list[Any] = []
+    adapter = ExecutorAdapter(executor_factory=lambda: SimpleNamespace())  # type: ignore[arg-type]
+    adapter._translate_event(
+        ModeReport(mode="assisted"),
+        SimpleNamespace(emit=emitted.append),  # type: ignore[arg-type]
+    )
+    [frame] = [event.model_dump(exclude_none=True) for event in emitted]
+    assert (frame["type"], frame["permission_mode"]) == (MODE_FRAME, "assisted")
+
+
+@pytest.mark.parametrize("status", [202, 400])
+async def test_the_runner_posts_the_mode_and_survives_a_refusal(status: int) -> None:
+    posted: list[tuple[str, bytes]] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        posted.append((request.url.path, request.content))
+        return httpx.Response(status)
+
+    transport = httpx.MockTransport(answer)
+    async with httpx.AsyncClient(transport=transport, base_url="http://server.example") as client:
+        await post_mode(client, "conv_1", "plan")
+    [(path, body)] = posted
+    assert path == "/v1/sessions/conv_1/events"
+    assert b"external_permission_mode_change" in body and b'"plan"' in body

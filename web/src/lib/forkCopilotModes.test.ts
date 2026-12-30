@@ -118,6 +118,17 @@ describe("the mode of a running chat", () => {
     expect(copilotTerminalEffort(session)).toBeUndefined();
   });
 
+  it.each([
+    ["agent", "assisted", "Assisted"],
+    ["plan", "plan", "Plan"],
+    ["autopilot", "assisted+autopilot", "Assisted · Autopilot"],
+  ])("names the execution mode %s", (execution, mode, label) => {
+    const session = running("copilot", "copilot");
+    const labels = { ...session.labels, "omnigent.copilot_execution_mode": execution };
+    expect(permissionModeFromSession({ ...session, labels })).toBe(mode);
+    expect(permissionChip("copilot", mode, "").label).toBe(label);
+  });
+
   it("shows Allow all with the reason why it cannot be picked, and Shift+Tab skips it", () => {
     const { options, label } = permissionChip("copilot", "allow-all", "");
     expect(label).toBe("Allow all");

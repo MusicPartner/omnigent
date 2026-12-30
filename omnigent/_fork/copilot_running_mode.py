@@ -10,16 +10,17 @@ the mode chosen on the page stays the limit for the running terminal, and its ne
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import logging
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Iterator, Mapping
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from omnigent._fork.copilot_modes import PERMISSION_MODES
+from omnigent._fork.copilot_modes import EXECUTION, EXECUTION_MODES, LABEL, MODE, PERMISSION_MODES
 from omnigent._fork.copilot_native_modes import _RECORDED_PERMISSION, Modes
-from omnigent._fork.copilot_started_modes import MODES, mode_labels, session_mode
+from omnigent._fork.copilot_started_modes import MODES, session_mode
 from omnigent._fork.patches import Patch, register
 
 if TYPE_CHECKING:
@@ -68,7 +69,7 @@ async def change_mode(
     mode = session_mode(labels)
     assert mode is not None
     # Held, with no await since the checks: a message meanwhile would reach the old client.
-    with orchestration._mark_session_moving(conv.id):
+    with orchestration._mark_session_moving(conv.id), _mark_changing(conv.id):
         await _write(store, conv.id, {**labels, SEEN_MODE: None, SEEN_EFFORT: None})
         try:
             # Without a runner nothing runs, and the first start reads the labels. A sub-agent
@@ -79,21 +80,41 @@ async def change_mode(
                 or await helpers._session_change_runner_resolvable(conv.id, runner_router)
             ):
 
-                async def ask(wanted: str) -> Any:
-                    event = {"type": "permission_mode_change", "permission_mode": wanted}
+                async def ask(wanted: Mapping[str, str | None]) -> Any:
+                    event = {"type": "permission_mode_change", "labels": wanted}
                     return await helpers._forward_session_change_to_runner(
                         conv.id, runner_router, event
                     )
 
-                answer = await ask(mode)
+                answer = await ask(labels)
                 if answer is None:
                     # Only the answer may be lost: the runner must not keep the new mode.
-                    await ask(session_mode(conv.labels) or "manual")
+                    await ask({key: before[key] for key in labels})
                 _require_released(answer)
         except BaseException:
             await _write(store, conv.id, before)
             raise
     helpers._publish_permission_mode(conv.id, mode)
+
+
+# The chats whose mode is being changed. They count as moving, so that no message starts.
+_changing: set[str] = set()
+
+
+@contextlib.contextmanager
+def _mark_changing(session_id: str) -> Iterator[None]:
+    _changing.add(session_id)
+    try:
+        yield
+    finally:
+        _changing.discard(session_id)
+
+
+def moving_refusal(session_id: str) -> str | None:
+    """What a message sent during a mode change is told, ``None`` without such a change."""
+    if session_id in _changing:
+        return "The mode is being changed; send it again in a moment."
+    return None
 
 
 async def _write(
@@ -132,11 +153,13 @@ def _require_released(answer: Any) -> None:
 async def restart_in_mode(
     session_id: str,
     harness: str,
-    mode: object,
+    labels: object,
     release_client: Callable[[str], Awaitable[Response]],
 ) -> Response:
-    """End the session's idle Copilot, and keep *mode* for the client that starts next.
+    """End the session's idle Copilot, and keep the mode in *labels* for the next client.
 
+    :param labels: The mode labels as the server stores them; ``None`` removes one. The server
+        has checked who may choose them.
     :param release_client: Ends the client of the SDK or ACP, which the runner starts with the
         labels it remembers. A terminal reads them from the server at each launch.
     """
@@ -145,7 +168,16 @@ async def restart_in_mode(
     from omnigent._fork.copilot_native_clear import end_idle_terminal, name_new_chat
     from omnigent.runtime.launch_contributions import note_session_labels, session_launch_state
 
-    if mode not in RUNNING_MODES:
+    known = {
+        LABEL: (None, _FORMS[harness]),
+        MODE: (None, *PERMISSION_MODES),
+        EXECUTION: (None, *EXECUTION_MODES),
+    }
+    if (
+        not isinstance(labels, dict)
+        or labels.keys() != known.keys()
+        or any(labels[key] not in values for key, values in known.items())
+    ):
         return JSONResponse(status_code=400, content={"error": "invalid_input"})
     if harness == "copilot-native":
         # `omnigent copilot`, which showed the terminal, opens this chat's next one.
@@ -154,8 +186,8 @@ async def restart_in_mode(
     answer = await release_client(session_id)
     state = session_launch_state(session_id)
     if answer.status_code == 200 and state is not None:
-        labels = {**state.labels, **mode_labels(_FORMS[harness], str(mode))}
-        note_session_labels(session_id, labels)
+        merged = {**state.labels, **labels}
+        note_session_labels(session_id, {k: v for k, v in merged.items() if v is not None})
     return answer
 
 
@@ -166,10 +198,11 @@ def _mode_in_effect(chosen: Modes, recorded: Mapping[str, str]) -> str:
         chosen one every call still becomes a card.
     :param recorded: What Copilot recorded since, by the field that holds it.
     """
-    if recorded.get("newMode", chosen.execution) == "plan":
-        return "plan"
-    permission = _RECORDED_PERMISSION.get(recorded.get("allowAllPermissionMode", ""))
-    return min(chosen.permission, permission or chosen.permission, key=PERMISSION_MODES.index)
+    from omnigent._fork.copilot_mode_report import shown_mode
+
+    now = _RECORDED_PERMISSION.get(recorded.get("allowAllPermissionMode", ""))
+    permission = min(chosen.permission, now or chosen.permission, key=PERMISSION_MODES.index)
+    return shown_mode(permission, recorded.get("newMode", chosen.execution))
 
 
 _EFFORT = "reasoningEffort"
@@ -263,22 +296,26 @@ async def report_terminal(
 
 
 def _keep_reported_mode(original: Callable[..., Any], _module: object) -> Callable[..., Any]:
-    """Keep what Copilot's terminal reports apart from the mode a person chose."""
+    """Keep what Copilot reports apart from the mode a person chose."""
 
     @functools.wraps(original)
     async def persist(session_id: str, conv: Conversation, body: Any, store: Any) -> None:
+        from omnigent._fork.copilot_mode_report import SHOWN_MODES
         from omnigent._wrapper_labels import COPILOT_NATIVE_WRAPPER_VALUE, WRAPPER_LABEL_KEY
         from omnigent.errors import ErrorCode, OmnigentError
         from omnigent.server.routes._sessions import helpers
         from omnigent.util.reasoning_effort import COPILOT_NATIVE_EFFORTS
 
-        if conv.labels.get(WRAPPER_LABEL_KEY) != COPILOT_NATIVE_WRAPPER_VALUE:
+        # The label names the SDK and ACP, which report only for a session with a stored mode.
+        if conv.labels.get(WRAPPER_LABEL_KEY) != COPILOT_NATIVE_WRAPPER_VALUE and conv.labels.get(
+            LABEL
+        ) not in (_FORMS["copilot"], _FORMS["acp"]):
             await original(session_id, conv, body, store)
             return
         mode, effort = body.data.get("permission_mode"), body.data.get("reasoning_effort")
-        if mode not in MODES:
+        if mode not in SHOWN_MODES:
             raise OmnigentError(
-                f"permission_mode must be one of {list(MODES)}", code=ErrorCode.INVALID_INPUT
+                f"permission_mode must be one of {list(SHOWN_MODES)}", code=ErrorCode.INVALID_INPUT
             )
         seen = {SEEN_MODE: mode, SEEN_EFFORT: effort if effort in COPILOT_NATIVE_EFFORTS else None}
         if seen != {key: conv.labels.get(key) for key in seen}:
@@ -288,6 +325,31 @@ def _keep_reported_mode(original: Callable[..., Any], _module: object) -> Callab
     return persist
 
 
+def _frame_mode_report(original: Callable[..., Any], _module: object) -> Callable[..., Any]:
+    """Hand the mode that the SDK or ACP reports to the runner."""
+
+    @functools.wraps(original)
+    def translate(self: Any, event: Any, ctx: Any) -> Any:
+        from omnigent._fork.copilot_mode_report import ModeFrame, ModeReport
+
+        if isinstance(event, ModeReport):
+            ctx.emit(ModeFrame(permission_mode=event.mode))
+            return None
+        return original(self, event, ctx)
+
+    return translate
+
+
+register(
+    Patch(
+        "omnigent.runtime.harnesses._executor_adapter",
+        "ExecutorAdapter._translate_event",
+        _frame_mode_report,
+        "96a4c9a517b4b612",
+        "the page shows that a chat of the SDK or ACP left its plan",
+        layer=1,
+    )
+)
 register(
     Patch(
         "omnigent.server.routes._sessions.helpers",

@@ -104,7 +104,10 @@ def _continues_in(bridge_dir: Path, session_id: str) -> None:
 
 
 def _can_leave(session: _Session) -> bool:
-    """Whether the terminal rests and holds no text that a person has begun to type."""
+    """Whether the terminal rests and shows an input line without text.
+
+    A page such as /help covers the line, and what a person typed there.
+    """
     from omnigent._fork.copilot_native_pane import _composer
     from omnigent._fork.copilot_native_status import _rests
     from omnigent.harnesses.copilot_native import bridge
@@ -112,7 +115,7 @@ def _can_leave(session: _Session) -> bool:
     if session.log is None or _rests(session) is None:
         return False
     composer = _composer(bridge.capture_copilot_pane(session.log[1]) or "")
-    return composer is None or not composer.text
+    return composer is not None and composer.text == ""
 
 
 async def continue_elsewhere(
