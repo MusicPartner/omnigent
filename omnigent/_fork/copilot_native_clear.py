@@ -29,6 +29,12 @@ _RETRY_S = 5.0
 _REFUSALS = 3
 
 
+def _busy(detail: str) -> Response:
+    return JSONResponse(
+        status_code=409, content={"error": "copilot_native_busy", "detail": detail}
+    )
+
+
 async def end_idle_terminal(session_id: str) -> Response | None:
     """End the session's terminal; return a refusal while a turn runs."""
     from omnigent._fork.copilot_native_hook_watch import _terminals
@@ -37,13 +43,7 @@ async def end_idle_terminal(session_id: str) -> Response | None:
 
     session = _sessions.get(session_id)
     if session is not None and session.works():
-        return JSONResponse(
-            status_code=409,
-            content={
-                "error": "copilot_native_busy",
-                "detail": "A turn is running; stop it first.",
-            },
-        )
+        return _busy("A turn is running; stop it first.")
     bridge_dir = bridge.bridge_dir_for_session_id(session_id)
     terminal = _terminals.get(bridge_dir)
     if terminal is not None and terminal.running():
@@ -63,6 +63,10 @@ async def release_terminal(session_id: str) -> Response:
 
     session = _sessions.get(session_id)
     recording = session.elsewhere() if session is not None else None
+    # What a person typed since ``continue_elsewhere`` looked would be lost; it tries again.
+    if session is not None and session.leaving:
+        if not await asyncio.to_thread(_can_leave, session):
+            return _busy("A person types in GitHub Copilot's terminal.")
     if refusal := await end_idle_terminal(session_id):
         return refusal
     if recording is None:
@@ -151,6 +155,7 @@ async def continue_elsewhere(
                 )
                 continue
             wait_s = _RETRY_S
+            session.leaving = True
             async with open_server_client(
                 connection["base_url"],
                 headers=connection["headers"],
@@ -174,6 +179,8 @@ async def continue_elsewhere(
                 )
         except Exception:
             _logger.warning("copilot-native: could not follow a new conversation", exc_info=True)
+        finally:
+            session.leaving = False
 
 
 def _reason(answer: httpx.Response) -> str:

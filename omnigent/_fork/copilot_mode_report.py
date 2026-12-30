@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 from collections.abc import AsyncGenerator, Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Literal
 
 from omnigent._fork.copilot_modes import PERMISSION_MODES
 from omnigent.inner.executor import ExecutorEvent
@@ -52,19 +52,20 @@ class ModeFrame(_SSEEventBase):
 
 
 async def with_mode_reports(
-    turn: AsyncGenerator[ExecutorEvent, None], executor: Any, now: Callable[[], str | None]
+    turn: AsyncGenerator[ExecutorEvent, None], now: Callable[[], str | None]
 ) -> AsyncGenerator[ExecutorEvent, None]:
     """Pass *turn* on, and report the mode before the next event whenever it is another one.
 
-    :param executor: Remembers what it reported last: a later client starts in the chosen mode
-        again.
+    Each turn reports it at least once, because the report before can have been lost.
+
     :param now: The mode by Copilot's last report, ``None`` for a session without modes.
     """
+    reported = None
     try:
         async for event in turn:
             mode = now()
-            if mode is not None and mode != getattr(executor, "_reported_mode", None):
-                executor._reported_mode = mode
+            if mode is not None and mode != reported:
+                reported = mode
                 yield ModeReport(mode=mode)
             yield event
     finally:

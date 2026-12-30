@@ -5,6 +5,7 @@ from __future__ import annotations
 import functools
 import json
 import os
+import uuid
 from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
@@ -126,9 +127,16 @@ def test_a_chat_that_the_person_did_not_open_is_not_offered() -> None:
     data = {"detachedFromSpawningParentSessionId": _CHAT}
     _record(background, [{**_START, "data": data}, *_RECORDS[1:]], at=3_000)
     _record(_OTHER, _RECORDS, at=2_000)
-    _record(_CHAT, _RECORDS, at=1_000)
+    _record(_CHAT, _RECORDS, about="client_name: github/cli\n", at=1_000)
     copilot_import.note_opened(_OTHER)
     copilot_import.note_opened("../" + _OTHER)  # no id, so it names no file
+    # From before the marks: over ACP, and with the SDK on a connection.
+    _record(str(uuid.uuid4()), _RECORDS, about="client_name: omnigent\n", at=4_000)
+    _record(
+        str(uuid.uuid4()),
+        [{**_START, "data": {"selectedModel": "omnigent/gpt-4.1"}}, *_RECORDS[1:]],
+        at=5_000,
+    )
 
     listed = local.list_recent_local_session_ids("copilot", limit=1)  # type: ignore[arg-type]
 
@@ -262,6 +270,18 @@ async def test_a_terminal_opens_only_the_conversation_that_was_imported_into_it(
         assert config.external_session_id == names
 
 
+async def test_a_chat_that_goes_on_does_not_take_the_recording_of_an_import() -> None:
+    """``/resume`` in another chat's terminal can open what was imported."""
+    _record(_CHAT, _RECORDS)
+    await _launch(_IMPORT, {"labels": {}, "external_session_id": _CHAT})
+    assert not copilot_import.release_recording(_CHAT, _LEFT)
+    with pytest.raises(OmnigentError, match="not its own"):
+        await _launch(_NEXT, _continues(_LEFT))
+    # Deleted in Omnigent, it can be imported again and opens it again.
+    assert local.list_recent_local_session_ids("copilot", limit=5) == (_CHAT,)  # type: ignore[arg-type]
+    await _launch(_IMPORT, {"labels": {}, "external_session_id": _CHAT})
+
+
 _LEFT, _NEXT = "c" * 32, "d" * 32
 
 
@@ -271,6 +291,7 @@ def _continues(source: str, names: str = _CHAT) -> dict[str, Any]:
 
 async def test_only_the_first_chat_that_goes_on_opens_what_a_terminal_left() -> None:
     _record(_CHAT, _RECORDS)
+    _record(_OTHER, _RECORDS)
     not_its_own = functools.partial(pytest.raises, OmnigentError, match="not its own")
     with not_its_own():  # no terminal went on to it
         await _launch(_NEXT, _continues(_LEFT))
@@ -291,7 +312,7 @@ async def test_only_the_first_chat_that_goes_on_opens_what_a_terminal_left() -> 
             await _launch("e" * 32, _continues(source))
     assert not copilot_import.release_recording(_CHAT, _NEXT)
     assert copilot_import.recorded_id(_NEXT) == _CHAT
-    assert local.list_recent_local_session_ids("copilot", limit=5) == ()  # type: ignore[arg-type]
+    assert local.list_recent_local_session_ids("copilot", limit=5) == (_OTHER,)  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize("name", ["../" + _CHAT, _CHAT.upper(), "not-an-id", ""])
@@ -301,16 +322,31 @@ def test_only_an_id_of_copilot_can_be_released_or_claimed(name: str, tmp_path: P
     assert not (tmp_path / "data").exists()
 
 
+@pytest.mark.parametrize(
+    ("session_id", "session"),
+    [
+        (_IMPORT, {"labels": {}, "external_session_id": _CHAT}),
+        (_NEXT, _continues(_LEFT)),
+    ],
+    ids=["imported", "continued"],
+)
 @pytest.mark.parametrize("on_its_computer", [True, False])
 async def test_on_another_computer_the_history_goes_with_the_first_message(
-    on_its_computer: bool,
+    on_its_computer: bool, session_id: str, session: dict[str, Any]
 ) -> None:
     if on_its_computer:
         _record(_CHAT, _RECORDS)
-    await _launch(_IMPORT, {"labels": {}, "external_session_id": _CHAT})
-    told = read_fork_preamble(bridge.bridge_dir_for_session_id(_IMPORT))
+        copilot_import.release_recording(_CHAT, _LEFT)
+    for _ in range(2):  # also when the terminal starts again before the first message
+        assert (await _launch(session_id, session)).external_session_id == _CHAT
+    told = read_fork_preamble(bridge.bridge_dir_for_session_id(session_id))
     assert (told is None) is on_its_computer
     assert on_its_computer or "Fix the login" in str(told)
+
+
+async def test_no_chat_takes_the_id_of_a_terminal_that_did_not_run_here() -> None:
+    with pytest.raises(OmnigentError, match="not its own"):
+        await _launch(_NEXT, _continues(_LEFT, _OWN_TERMINAL))
 
 
 async def _launch(session_id: str, session: dict[str, Any]) -> Any:

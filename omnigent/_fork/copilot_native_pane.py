@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from omnigent._fork.copilot_modes import prompt_head
+from omnigent._fork.copilot_modes import GOAL_REFUSAL, is_goal, prompt_head
 from omnigent._fork.copilot_native_hook_watch import refusal
 from omnigent._fork.copilot_native_open_calls import (
     LIST_IS_OPEN,
@@ -413,10 +413,9 @@ def _mark_delivery(original: Callable[..., Any], module: Any) -> Any:
                 "Your message was not sent: /autopilot asks a question that only GitHub Copilot's "
                 "terminal shows. Type it there, or choose Autopilot for a new session."
             )
-        if prompt_head(content).split()[:1] == ["/goal"]:
+        if is_goal(prompt_head(content)):
             raise RuntimeError(
-                "Your message was not sent: /goal turns Autopilot on. Set the goal with Goal in "
-                "the chat's + menu, or type it in GitHub Copilot's terminal."
+                f"{GOAL_REFUSAL} You can also type it in GitHub Copilot's terminal."
             )
         if _NOT_FOR_THE_MODEL.match(content):
             content = PLAIN_TEXT_MARK + content

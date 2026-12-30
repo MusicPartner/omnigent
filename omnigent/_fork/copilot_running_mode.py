@@ -14,13 +14,14 @@ from __future__ import annotations
 import contextlib
 import functools
 import logging
+import secrets
 from collections.abc import Awaitable, Callable, Iterator, Mapping
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from omnigent._fork.copilot_modes import EXECUTION, EXECUTION_MODES, LABEL, MODE, PERMISSION_MODES
-from omnigent._fork.copilot_native_modes import _RECORDED_PERMISSION, Modes
+from omnigent._fork.copilot_native_modes import _RECORDED_PERMISSION, _SHOWN_PERMISSION, Modes
 from omnigent._fork.copilot_started_modes import MODES
 from omnigent._fork.patches import Patch, register
 
@@ -37,10 +38,11 @@ AUTOPILOT = "autopilot"
 # What a running chat can change to. Allow all is chosen when a chat starts, as Claude Code's
 # bypass is.
 RUNNING_MODES = (*(mode for mode in MODES if mode != "allow-all"), AUTOPILOT)
-# What Copilot's terminal reported last, for the page only.
+# What Copilot's terminal reported last, for the page only. The mode "plan" hides its permission.
 SEEN_MODE = "omnigent.copilot_terminal_mode"
+SEEN_PERMISSION = "omnigent.copilot_terminal_permission"
 SEEN_EFFORT = "omnigent.copilot_terminal_effort"
-SEEN_LABEL_KEYS = (SEEN_MODE, SEEN_EFFORT)
+SEEN_LABEL_KEYS = (SEEN_MODE, SEEN_PERMISSION, SEEN_EFFORT)
 
 # The form of Copilot that each harness of the runner is; the server asks only for Copilot.
 _FORMS = {"copilot": "copilot", "acp": "acp:copilot-cli", "copilot-native": "copilot-native"}
@@ -72,7 +74,7 @@ async def change_mode(
     before = {key: conv.labels.get(key) for key in (*labels, *SEEN_LABEL_KEYS)}
     # Held, with no await since the checks: a message meanwhile would reach the old client.
     with orchestration._mark_session_moving(conv.id), _mark_changing(conv.id):
-        await _write(store, conv.id, {**labels, SEEN_MODE: None, SEEN_EFFORT: None})
+        await _write(store, conv.id, {**dict.fromkeys(SEEN_LABEL_KEYS), **labels})
         try:
             # Without a runner nothing runs, and the first start reads the labels. A sub-agent
             # runs on the runner of a session above it.
@@ -193,8 +195,8 @@ async def restart_in_mode(
     return answer
 
 
-def _mode_in_effect(chosen: Modes, recorded: Mapping[str, str]) -> str:
-    """The name of the mode a terminal is in.
+def _mode_in_effect(chosen: Modes, recorded: Mapping[str, str]) -> tuple[str, str]:
+    """The name of the mode a terminal is in, and its permission mode.
 
     :param chosen: What it was started in. It cannot loosen the permission mode: beyond the
         chosen one every call still becomes a card.
@@ -202,9 +204,32 @@ def _mode_in_effect(chosen: Modes, recorded: Mapping[str, str]) -> str:
     """
     from omnigent._fork.copilot_mode_report import shown_mode
 
-    now = _RECORDED_PERMISSION.get(recorded.get("allowAllPermissionMode", ""))
-    permission = min(chosen.permission, now or chosen.permission, key=PERMISSION_MODES.index)
-    return shown_mode(permission, recorded.get("newMode", chosen.execution))
+    now = _typed_permission(recorded) or chosen.permission
+    permission = min(chosen.permission, now, key=PERMISSION_MODES.index)
+    return shown_mode(permission, recorded.get("newMode", chosen.execution)), permission
+
+
+def _typed_permission(recorded: Mapping[str, str]) -> str | None:
+    return _RECORDED_PERMISSION.get(recorded.get("allowAllPermissionMode", ""))
+
+
+def _page_decides(module: Any, typed: str, counts: str) -> Any:
+    """Say in the chat that the terminal shows a looser mode, *typed*, than the one that counts."""
+    name = f"copilot:{secrets.token_hex(16)}"
+    return module._MirrorItem(
+        uuid=name,
+        item_type="error",
+        item_data={
+            "source": "execution",
+            "code": "permission_mode_not_applied",
+            "level": "info",
+            "message": (
+                f"GitHub Copilot's terminal says {_SHOWN_PERMISSION[typed]}, but this chat stays "
+                f"in {_SHOWN_PERMISSION[counts]}: only the mode chosen on the page counts."
+            ),
+        },
+        response_id=name,
+    )
 
 
 _EFFORT = "reasoningEffort"
@@ -269,17 +294,22 @@ async def report_terminal(
     recorded: dict[str, str] = {}
     start = 0
     shown: dict[str, str | None] | None = None
+    told: str | None = None
     while True:
         try:
             start = await asyncio.to_thread(_read_on, events_file, start, began, recorded)
             hooks = hooks_of(bridge_dir)
             # A terminal started without a mode asks for each call.
             chosen = (hooks.modes if hooks is not None else None) or Modes()
+            mode, permission = _mode_in_effect(chosen, recorded)
             now = {
-                "permission_mode": _mode_in_effect(chosen, recorded),
+                "permission_mode": mode,
+                "terminal_permission": permission,
                 "reasoning_effort": recorded.get(_EFFORT),
             }
-            if now != shown:
+            typed = _typed_permission(recorded)
+            looser = typed if typed not in (None, permission) else None
+            if now != shown or looser != told:
                 async with open_server_client(
                     connection["base_url"],
                     headers=connection["headers"],
@@ -290,8 +320,15 @@ async def report_terminal(
                         f"/v1/sessions/{connection['session_id']}/events",
                         json={"type": "external_permission_mode_change", "data": now},
                     )
-                if answer.is_success or answer.is_client_error:
-                    shown = now
+                    if answer.is_success or answer.is_client_error:
+                        shown = now
+                    if looser is not None and looser != told:
+                        await module._post_conversation_item(
+                            client,
+                            session_id=connection["session_id"],
+                            item=_page_decides(module, looser, permission),
+                        )
+                    told = looser
         except Exception:
             _logger.warning("copilot-native: could not report the mode", exc_info=True)
         await asyncio.sleep(_LOOK_S)
@@ -321,7 +358,12 @@ def _keep_reported_mode(original: Callable[..., Any], _module: object) -> Callab
             raise OmnigentError(
                 f"permission_mode must be one of {list(SHOWN_MODES)}", code=ErrorCode.INVALID_INPUT
             )
-        seen = {SEEN_MODE: mode, SEEN_EFFORT: effort if effort in COPILOT_NATIVE_EFFORTS else None}
+        permission = body.data.get("terminal_permission")
+        seen = {
+            SEEN_MODE: mode,
+            SEEN_PERMISSION: permission if permission in PERMISSION_MODES else None,
+            SEEN_EFFORT: effort if effort in COPILOT_NATIVE_EFFORTS else None,
+        }
         if seen != {key: conv.labels.get(key) for key in seen}:
             await _write(store, session_id, seen)
             helpers._publish_permission_mode(session_id, mode)

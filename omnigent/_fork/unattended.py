@@ -24,6 +24,7 @@ from omnigent._fork.copilot_running_mode import (
     RUNNING_MODES,
     SEEN_LABEL_KEYS,
     SEEN_MODE,
+    SEEN_PERMISSION,
 )
 from omnigent._fork.copilot_started_modes import (
     FREEDOM,
@@ -475,8 +476,10 @@ async def running_mode_labels(
             f"{list(RUNNING_MODES)}. Choose another one when you start or fork a chat.",
             code=ErrorCode.INVALID_INPUT,
         )
-    # What the person chose in the terminal since, where Plan does not hide it.
-    seen = conv.labels.get(SEEN_MODE, "").removesuffix("+autopilot")
+    # What the person chose in the terminal since; an older runner only names it in the mode.
+    seen = conv.labels.get(SEEN_PERMISSION) or conv.labels.get(SEEN_MODE, "").removesuffix(
+        "+autopilot"
+    )
     if mode == AUTOPILOT:
         if role_requires_approval(conv.labels):
             raise OmnigentError(

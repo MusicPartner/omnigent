@@ -31,6 +31,9 @@ if TYPE_CHECKING:
 _FORWARDER = "omnigent.harnesses.copilot_native.forwarder"
 # A record ends with its id, timestamp and parent id, so this much tells two records apart.
 _TAIL_BYTES = 256
+# Copilot trusts the folder at a start and could not load its plugins again, which happens when
+# another Copilot changes them just then. It goes on and takes messages, so no turn has failed.
+_TRUST_ERROR = "folder_trust"
 
 
 @dataclass
@@ -212,6 +215,8 @@ def _follow(
         turn.open_calls = tuple(call for call in turn.open_calls if call != call_id)
     elif kind == "assistant.turn_end" and (failed or not turn.answered):
         # More model calls follow, or the record that says how the turn ended.
+        return []
+    elif kind == "session.error" and data.get("errorType") == _TRUST_ERROR:
         return []
     elif kind in ("assistant.turn_end", "session.error"):
         post = _end(turn, post)

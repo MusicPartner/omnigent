@@ -158,10 +158,11 @@ async def test_clear_ends_the_terminal_and_names_what_copilot_wrote_since(
 
     monkeypatch.setattr(bridge, "_BRIDGE_ROOT", tmp_path / "bridge")
     monkeypatch.setenv("OMNIGENT_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("COPILOT_HOME", str(tmp_path))
     app, _ = await _build_app_for_spec(_harness_spec("copilot-native"))
-    own, new = tmp_path / "own", tmp_path / str(uuid.uuid4())
+    own, new = tmp_path / "own", tmp_path / "session-state" / str(uuid.uuid4())
     for folder in (own, new):
-        folder.mkdir()
+        folder.mkdir(parents=True)
     if written:
         (new / "events.jsonl").touch()
     async with _runner_client(app) as client:

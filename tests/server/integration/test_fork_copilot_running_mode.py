@@ -7,7 +7,12 @@ from typing import Any
 import httpx
 import pytest
 
-from omnigent._fork.copilot_running_mode import SEEN_EFFORT, SEEN_MODE, moving_refusal
+from omnigent._fork.copilot_running_mode import (
+    SEEN_EFFORT,
+    SEEN_MODE,
+    SEEN_PERMISSION,
+    moving_refusal,
+)
 from omnigent._fork.unattended import EXECUTION, LABEL, MODE
 from omnigent._wrapper_labels import COPILOT_NATIVE_WRAPPER_VALUE, WRAPPER_LABEL_KEY
 from omnigent.server.routes._sessions import helpers, orchestration
@@ -45,7 +50,7 @@ async def _session(
 def _labels(store: SqlAlchemyConversationStore, session_id: str) -> dict[str, str]:
     session = store.get_conversation(session_id)
     assert session is not None
-    keys = (LABEL, MODE, EXECUTION, SEEN_MODE, SEEN_EFFORT)
+    keys = (LABEL, MODE, EXECUTION, SEEN_MODE, SEEN_PERMISSION, SEEN_EFFORT)
     return {key: session.labels[key] for key in keys if key in session.labels}
 
 
@@ -87,13 +92,20 @@ async def test_the_next_start_runs_in_the_mode_a_person_picks(
     assert (answer.json()["labels"][MODE], answer.json()["labels"][EXECUTION]) == stored
 
 
-@pytest.mark.parametrize("seen", ["manual", "manual+autopilot"])
+@pytest.mark.parametrize(
+    "seen",
+    [
+        {SEEN_MODE: "manual"},
+        {SEEN_MODE: "manual+autopilot"},
+        {SEEN_MODE: "plan", SEEN_PERMISSION: "manual"},
+    ],
+)
 async def test_plan_does_not_bring_back_a_review_the_person_left_in_the_terminal(
     client: httpx.AsyncClient, db_uri: str, live_runner: LiveRunner, seen: str
 ) -> None:
     store = SqlAlchemyConversationStore(db_uri)
     session_id, _ = await _session(client, store, "copilot-native")
-    store.set_labels(session_id, {SEEN_MODE: seen})
+    store.set_labels(session_id, seen)
 
     answer = await client.patch(f"/v1/sessions/{session_id}", json={"permission_mode": "plan"})
 
@@ -233,6 +245,15 @@ _ROLE = {ROLE_APPROVAL_REQUIRED_LABEL_KEY: "1"}
         # The person chose less in the terminal since.
         ("copilot-native", {SEEN_MODE: "manual"}, {}, False, "manual", None),
         ("copilot-native", {SEEN_MODE: "manual+autopilot"}, {}, False, "manual", None),
+        # Manual, and then Plan, which hides it on the page.
+        (
+            "copilot-native",
+            {SEEN_MODE: "plan", SEEN_PERMISSION: "manual"},
+            {},
+            False,
+            "manual",
+            None,
+        ),
         ("copilot-native", {MODE: "allow-all"}, {}, False, "assisted", None),
         ("acp:copilot-cli", {}, {}, False, None, "only with the permission mode Allow"),
         ("copilot", {}, {}, True, None, "is for a person to choose"),
@@ -376,8 +397,14 @@ async def test_a_mode_changed_in_the_terminal_is_shown_and_gives_no_right(
     if wrapper:
         store.set_labels(session_id, {WRAPPER_LABEL_KEY: wrapper})
 
-    async def report(mode: str, effort: str | None) -> httpx.Response:
-        data = {"permission_mode": mode, "reasoning_effort": effort}
+    async def report(
+        mode: str, effort: str | None, permission: str | None = None
+    ) -> httpx.Response:
+        data = {
+            "permission_mode": mode,
+            "reasoning_effort": effort,
+            "terminal_permission": permission,
+        }
         return await client.post(
             f"/v1/sessions/{session_id}/events",
             json={"type": "external_permission_mode_change", "data": data},
@@ -389,6 +416,8 @@ async def test_a_mode_changed_in_the_terminal_is_shown_and_gives_no_right(
         return
     assert first.is_success, first.text
     assert _labels(store, session_id) == before | {SEEN_MODE: "allow-all", SEEN_EFFORT: "high"}
-    assert (await report("plan", "unheard-of")).is_success
+    assert (await report("plan", "unheard-of", "unheard-of")).is_success
     assert _labels(store, session_id) == before | {SEEN_MODE: "plan"}
+    assert (await report("plan", None, "manual")).is_success
+    assert _labels(store, session_id) == before | {SEEN_MODE: "plan", SEEN_PERMISSION: "manual"}
     assert (await report("yolo", None)).status_code == 400

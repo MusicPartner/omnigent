@@ -75,8 +75,12 @@ def prompt_head(text: str) -> str:
 def starts_with_mode_command(text: str) -> bool:
     """Whether *text* starts with a slash command that changes the modes."""
     head = prompt_head(text)
-    # /goal turns autopilot on. By the whole word, as a skill can be called /goal-review.
-    return head.startswith(MODE_COMMANDS) or head.split()[:1] == ["/goal"]
+    return head.startswith(MODE_COMMANDS) or is_goal(head)
+
+
+def is_goal(head: str) -> bool:
+    """Whether a prompt with *head* is /goal, which turns autopilot on, and not /goal-review."""
+    return head.split()[:1] == ["/goal"]
 
 
 def starts_with_slash(text: str) -> bool:
@@ -88,6 +92,15 @@ MODE_REFUSAL = (
     "A turn cannot change the permission mode, the execution mode or the folder; "
     "they are chosen when the session is created."
 )
+GOAL_REFUSAL = (
+    "Your message was not sent: /goal turns Autopilot on. Set the goal with Goal in the chat's "
+    "+ menu."
+)
+
+
+def mode_refusal(text: str) -> str:
+    """Why a turn may not start with the mode command at the start of *text*."""
+    return GOAL_REFUSAL if is_goal(prompt_head(text)) else MODE_REFUSAL
 
 
 async def _summary_as_answer(
@@ -142,12 +155,12 @@ def wrap_run_turn(
         # On a connection the model calls use the connection's key.
         token = self._github_token if self._managed_provider is None else None
         # The system prompt travels apart from the prompt, so the latest user text starts it.
-        if enrolled() and starts_with_mode_command(_latest_user_text(messages)):
-            yield ExecutorError(message=MODE_REFUSAL)
+        prompt = _latest_user_text(messages)
+        if enrolled() and starts_with_mode_command(prompt):
+            yield ExecutorError(message=mode_refusal(prompt))
             return
         turn = with_mode_reports(
             _summary_as_answer(original(self, messages, *args, **kwargs)),
-            self,
             lambda: _shown_mode(self),
         )
         try:
@@ -266,8 +279,6 @@ def apply_session_options(
     """Add the permission mode, the agent files and, when enrolled, plan exit."""
     from omnigent.inner.copilot_hook_switch import person_agent_folder
 
-    # An agent that takes no skills of the person takes no agents of theirs either.
-    profiles = [] if executor._skills_filter in ("none", []) else [person_agent_folder()]
     mode = applicable_permission(executor._sdk.permission_mode)
     if mode:
         options["permissions"]["mode"] = mode
@@ -279,8 +290,13 @@ def apply_session_options(
         handlers["on_pre_tool_use"] = guard_hook(executor, handlers["on_pre_tool_use"])
     if execution is not None:
         options["interaction"]["on_exit_plan_mode_request"] = plan_exit_handler(executor)
-        profiles.insert(0, Path(cwd) / ".github" / "agents")
-    # The CLI finds the person's agents by itself, the SDK does not.
+    # The CLI finds the agents of the project and of the person by itself, the SDK does not.
+    # An agent that takes no skills gets none of the person's, and the project's only when the
+    # chat has a mode.
+    isolated = executor._skills_filter in ("none", [])
+    profiles = [] if isolated and execution is None else [Path(cwd) / ".github" / "agents"]
+    if not isolated:
+        profiles.append(person_agent_folder())
     if folders := [str(folder) for folder in profiles if _may_load_agents(folder)]:
         options["agents"] = {"directories": folders}
 

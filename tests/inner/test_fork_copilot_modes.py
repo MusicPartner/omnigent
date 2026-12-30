@@ -4,6 +4,7 @@ import asyncio
 import sys
 import types
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
@@ -180,23 +181,30 @@ def test_session_options_follow_the_modes(
     assert (built["hooks"]["handlers"]["on_pre_tool_use"] is not original) is guarded
 
 
-def test_plan_exit_and_shared_agents_need_enrolment(enrolled, tmp_path, monkeypatch) -> None:
-    """The person's own agents come in every session, those of the project when enrolled."""
+def test_plan_exit_needs_enrolment_and_shared_agents_do_not(
+    enrolled, tmp_path, monkeypatch
+) -> None:
+    """The agents of the project and of the person come in every session, as in the CLI."""
     profiles = tmp_path / ".github" / "agents"
     own = tmp_path / "home" / "agents"
-    profiles.mkdir(parents=True)
     monkeypatch.setenv("COPILOT_HOME", str(own.parent))
+
+    def built_for(skills: str = "all") -> dict[str, Any]:
+        built = options()
+        modes.apply_session_options(holder("manual", skills), built, str(tmp_path))
+        return built
+
     enrolled(None)
-    built = options()
-    modes.apply_session_options(holder("manual"), built, str(tmp_path))
-    assert built["interaction"] == {} and "agents" not in built
+    assert built_for()["interaction"] == {} and "agents" not in built_for()
+    profiles.mkdir(parents=True)
+    assert built_for()["agents"] == {"directories": [str(profiles)]}
     own.mkdir(parents=True)
-    modes.apply_session_options(holder("manual"), built, str(tmp_path))
-    assert built["agents"] == {"directories": [str(own)]}
+    assert built_for()["agents"] == {"directories": [str(profiles), str(own)]}
+    assert "agents" not in built_for(skills="none")
     enrolled("plan")
-    modes.apply_session_options(holder("manual"), built, str(tmp_path))
-    assert "on_exit_plan_mode_request" in built["interaction"]
-    assert built["agents"] == {"directories": [str(profiles), str(own)]}
+    assert "on_exit_plan_mode_request" in built_for()["interaction"]
+    assert built_for()["agents"] == {"directories": [str(profiles), str(own)]}
+    assert built_for(skills="none")["agents"] == {"directories": [str(profiles)]}
 
 
 @pytest.mark.parametrize(
@@ -394,6 +402,7 @@ async def test_policy_ask_without_a_card_is_rejected_in_every_mode(
         "／autopilot on",
         "/add-dir /",
         "/fleet start",
+        "/goal ship it",
     ],
 )
 async def test_a_turn_cannot_change_the_modes(
@@ -405,6 +414,7 @@ async def test_a_turn_cannot_change_the_modes(
     try:
         events = [event async for event in executor.run_turn([_user(text)], [], "")]
         assert [type(e).__name__ for e in events] == ["ExecutorError"]
+        assert ("Set the goal with Goal" in events[0].message) is text.startswith("/goal")
         assert state["create_kwargs"] == [] and state["sent"] == []
     finally:
         await executor.close()
@@ -486,7 +496,10 @@ async def test_policy_ask_is_asked_in_the_hook_in_every_gated_session(
 async def refreshed_turn(
     monkeypatch: pytest.MonkeyPatch, mode: str, session: SimpleNamespace, **restored: object
 ) -> tuple[list[str], dict]:
-    """Run two turns; the second resumes with a new token into the *restored* modes."""
+    """Run two turns; the second resumes with a new token into the *restored* modes.
+
+    Gives the events of the second by name, and a reported mode by its own.
+    """
     state = _install_fake_copilot(monkeypatch, [[], []])
     installed_runtime(monkeypatch, session)
     monkeypatch.setenv("HARNESS_COPILOT_PERMISSION_MODE", mode)
@@ -514,7 +527,7 @@ async def refreshed_turn(
         open_session.token_minted_at -= 3600
         events = [event async for event in executor.run_turn([_user("two")], [], "")]
         assert len(state["resume_calls"]) == 1
-        return [type(event).__name__ for event in events], state
+        return [getattr(event, "mode", type(event).__name__) for event in events], state
     finally:
         await executor.close()
 
@@ -528,7 +541,7 @@ async def test_a_session_resumed_with_a_new_token_gets_its_modes_again(
     names, state = await refreshed_turn(
         monkeypatch, mode, session, permission="allow-all", execution=SessionMode.AUTOPILOT
     )
-    assert names == ["TurnComplete"] and state["sent"] == ["one", "two"]
+    assert names == [mode, "TurnComplete"] and state["sent"] == ["one", "two"]
     session.rpc.permissions.clear_resume_escalation.assert_awaited_once_with()
     assert session.state == {"permission": mode, "execution": SessionMode.INTERACTIVE}
 
@@ -541,7 +554,7 @@ async def test_a_resumed_session_that_keeps_another_mode_sends_no_prompt(
     session.rpc.permissions.set_mode = AsyncMock()
     session.rpc.permissions.clear_resume_escalation = AsyncMock()
     names, state = await refreshed_turn(monkeypatch, "manual", session, permission="allow-all")
-    assert names == ["ExecutorError"] and state["sent"] == ["one"]
+    assert names == ["manual", "ExecutorError"] and state["sent"] == ["one"]
 
 
 @pytest.mark.parametrize("approved", [True, False])
@@ -555,7 +568,7 @@ async def test_an_approved_plan_is_not_planned_again_after_a_new_token(
         session.rpc.mode.get.side_effect = [SessionMode.PLAN, *[SessionMode.INTERACTIVE] * 3]
     names, _ = await refreshed_turn(monkeypatch, "manual", session)
     # The page then shows that the chat has left the plan.
-    assert names == (["ModeReport", "TurnComplete"] if approved else ["TurnComplete"])
+    assert names == ["manual" if approved else "plan", "TurnComplete"]
     wanted = SessionMode.INTERACTIVE if approved else SessionMode.PLAN
     assert session.rpc.mode.set.await_args.args[0].mode is wanted
 
