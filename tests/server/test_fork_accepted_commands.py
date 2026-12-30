@@ -1,0 +1,75 @@
+"""A command typed for the terminal's program does not hold up ``/clear`` and ``/rewind``."""
+
+from __future__ import annotations
+
+import httpx
+import pytest
+
+from omnigent._fork import patches
+from omnigent.runtime import pending_inputs
+from omnigent.server.routes._sessions import orchestration
+from omnigent.stores.conversation_store.sqlalchemy_store import SqlAlchemyConversationStore
+from tests.server.integration._session_continuation import (
+    LiveRunner,
+    create_placed_session,
+    resolve_harness_as,
+)
+from tests.server.integration._session_continuation import (
+    live_runner as live_runner,
+)
+
+patches.install()
+
+
+@pytest.fixture(autouse=True)
+def _no_entries() -> None:
+    pending_inputs.reset_for_tests()
+
+
+def _sent(session_id: str, text: str, stage: str) -> None:
+    pending_id = pending_inputs.record(session_id, [{"type": "input_text", "text": text}])
+    if stage != "server_queued":
+        pending_inputs.mark_delivery_stage(session_id, pending_id, stage)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("sent", "waits"),
+    [
+        ([("/context", "forward_accepted")], False),
+        # Its runner may still have to start.
+        ([("/context", "server_queued")], True),
+        ([("/context", "forward_requested")], True),
+        ([("fix the login", "forward_accepted")], True),
+        ([("/context", "forward_accepted"), ("fix it", "forward_accepted")], True),
+        ([("!ls", "forward_accepted")], True),
+        ([], False),
+    ],
+)
+def test_only_a_command_that_the_runner_has_is_not_waited_for(
+    sent: list[tuple[str, str]], waits: bool
+) -> None:
+    for text, stage in sent:
+        _sent("conv_a", text, stage)
+    assert pending_inputs.has_pending("conv_a") is waits
+    # The session list's row reads the same.
+    status = orchestration._list_status_with_starting("idle", "conv_a")
+    assert status == ("running" if waits else "idle")
+
+
+@pytest.mark.parametrize(("text", "status"), [("/context", 202), ("fix the login", 400)])
+async def test_clear_works_after_a_terminal_command(
+    client: httpx.AsyncClient,
+    db_uri: str,
+    live_runner: LiveRunner,
+    monkeypatch: pytest.MonkeyPatch,
+    text: str,
+    status: int,
+) -> None:
+    resolve_harness_as(monkeypatch, "copilot-native")
+    session_id = await create_placed_session(client, SqlAlchemyConversationStore(db_uri))
+    _sent(session_id, text, "forward_accepted")
+    answer = await client.post(
+        f"/v1/sessions/{session_id}/events", json={"type": "clear", "data": {}}
+    )
+    assert answer.status_code == status, answer.text
+    assert bool(live_runner.superseded) is (status == 202)
