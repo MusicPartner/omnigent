@@ -42,6 +42,8 @@ _SEAMS: dict[str, Counter[str]] = {
     # Copilot SDK sub-agent completion carries the child's usage (W-478).
     "runner/app.py": Counter(
         {
+            "omnigent._fork.copilot_commands": 1,
+            "omnigent._fork.copilot_native_clear": 1,
             "omnigent._fork.copilot_sdk": 1,
             # An agent's to-do list and title: only the stream loop sees the harness's frame.
             "omnigent._fork.copilot_session_report": 1,
@@ -81,16 +83,22 @@ _SEAMS: dict[str, Counter[str]] = {
     ),
     "server/routes/sessions/routes_core.py": Counter(
         {
+            "omnigent._fork.copilot_commands": 1,
             "omnigent._fork.project_connection_create": 1,
             "omnigent._fork.project_connection_fork": 1,
             "omnigent._fork.project_connection_move": 1,
+            "omnigent._fork.unattended": 1,
         }
     ),
     "server/routes/sessions/routes_elicitations.py": Counter(
         {"omnigent._fork.question_answers": 1}
     ),
     "server/routes/sessions/routes_events.py": Counter(
-        {"omnigent._fork.session_delete_runner_stop": 1, "omnigent._fork.unattended": 1}
+        {
+            "omnigent._fork.copilot_commands": 1,
+            "omnigent._fork.session_delete_runner_stop": 1,
+            "omnigent._fork.unattended": 1,
+        }
     ),
     "server/routes/sessions/routes_resources.py": Counter(
         {"omnigent._fork.windows_browse_path": 1}
@@ -103,6 +111,7 @@ _SEAMS: dict[str, Counter[str]] = {
     "inner/copilot_sdk_session.py": Counter(
         {
             "omnigent._fork.copilot_children": 1,
+            "omnigent._fork.copilot_commands": 1,
             "omnigent._fork.copilot_modes": 3,
             "omnigent._fork.copilot_routes": 2,
             "omnigent._fork.tool_history": 1,
@@ -110,9 +119,12 @@ _SEAMS: dict[str, Counter[str]] = {
     ),
     # Tool calls in the replayed history: one call in the middle of ``run_turn``.
     "inner/acp_executor.py": Counter({"omnigent._fork.tool_history": 1}),
-    # The SDK's to-do and title events: one branch in the middle of ``run_turn``.
-    "inner/copilot_executor.py": Counter({"omnigent._fork.copilot_session_report": 1}),
+    # The SDK's to-do and title events, and `/compact`: branches in the middle of ``run_turn``.
+    "inner/copilot_executor.py": Counter(
+        {"omnigent._fork.copilot_commands": 1, "omnigent._fork.copilot_session_report": 1}
+    ),
     # One seam for everything the fork adds to the app: state, routes and host events.
+    "harnesses/copilot_native/main.py": Counter({"omnigent._fork.copilot_native_hook_watch": 1}),
     "server/app.py": Counter({"omnigent._fork.server_app": 1}),
     "server/fork_acp_policy_host_gate.py": Counter({"omnigent._fork.central_settings": 1}),
 }
