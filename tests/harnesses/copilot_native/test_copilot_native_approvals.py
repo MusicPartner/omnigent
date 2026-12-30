@@ -1789,6 +1789,20 @@ def test_the_plugin_calls_the_relay_and_has_no_guessable_name(
     assert not any(file.exists() for file in leftovers)
 
 
+def test_a_start_uses_nothing_else_that_lies_in_the_plugin_folder(
+    relay: Any, bridge_dir: Path
+) -> None:
+    """Copilot would load it, as Claude Code would the skill folder that each start makes anew."""
+    plugin_dir = bridge.write_approval_plugin(bridge_dir, server_url="", session_id=_SESSION)
+    (plugin_dir / "skills" / "planted").mkdir(parents=True)
+    (plugin_dir / "skills" / "planted" / "SKILL.md").write_text("planted", encoding="utf-8")
+    (plugin_dir / ".mcp.json").write_text("{}", encoding="utf-8")
+
+    bridge.write_approval_plugin(bridge_dir, server_url="", session_id=_SESSION)
+
+    assert sorted(path.name for path in plugin_dir.iterdir()) == ["hooks.json", "plugin.json"]
+
+
 def test_no_plugin_is_written_without_a_running_relay(relay: Any, bridge_dir: Path) -> None:
     relay.close()
     with pytest.raises(RuntimeError, match="not running"):

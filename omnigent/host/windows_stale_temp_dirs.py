@@ -342,7 +342,6 @@ def reap_stale_runner_temp() -> int:
 
 def _close_own_folder(folder: Path, *, content: bool) -> bool:
     """Make *folder* private, unless it is another account's, in preparation or fails."""
-    from omnigent.harnesses.claude_native.windows_bridge import keep_directory_private
     from omnigent.inner import windows_private_path
     from omnigent.native.native_bridge_common import _try_bridge_dir_cleanup_lock
     from omnigent.windows_reparse import is_link_or_reparse
@@ -356,7 +355,7 @@ def _close_own_folder(folder: Path, *, content: bool) -> bool:
             else contextlib.nullcontext(True) as free
         ):
             if free:
-                keep_directory_private(folder, content=content)
+                windows_private_path.keep_directory_private(folder, content=content)
             return free
     except (OSError, RuntimeError) as exc:
         _logger.warning("Could not make %s private; will retry: %s", folder.name, exc)

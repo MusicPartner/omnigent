@@ -35,7 +35,7 @@ def _ensure_private_dir(original: Callable[..., Any], module: Any) -> Any:
         # Only the folder in TEMP, which every account may write to when TEMP is shared. The
         # Codex and Pi bridges pass the user's own data folder here: Windows guards the profile.
         if module.IS_WINDOWS and module._BRIDGE_ROOT_PARENT.name in path.parts:
-            from omnigent.harnesses.claude_native import windows_bridge
+            from omnigent.inner.windows_private_path import keep_directory_private
 
             try:
                 # Below omnigent-<id>/<harness>, so the folder of one session.
@@ -43,7 +43,7 @@ def _ensure_private_dir(original: Callable[..., Any], module: Any) -> Any:
                     path.name,
                     path.parent.name,
                 )
-                windows_bridge.keep_directory_private(path, content=one_session)
+                keep_directory_private(path, content=one_session)
             except OSError as exc:
                 raise RuntimeError(
                     f"The session was not started: {path!s} cannot be made private to your "

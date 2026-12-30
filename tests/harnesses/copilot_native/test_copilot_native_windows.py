@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from omnigent._fork import copilot_native_windows
 from omnigent.harnesses.copilot_native import bridge, main
 
 pytestmark = pytest.mark.windows_only
@@ -47,32 +48,33 @@ def test_the_bridge_folders_and_the_token_are_private(root: Path) -> None:
         assert _readers(path).count(":(") == 1, path
 
 
-def test_an_own_folder_open_to_others_is_replaced(root: Path) -> None:
-    """What others could have planted there, such as a relay token, does not survive."""
+def test_an_own_folder_open_to_others_is_closed_and_keeps_its_content(root: Path) -> None:
+    """As Claude Code's: running sessions live in it."""
     session = root / "session"
     bridge._ensure_dir(root)
-    session.mkdir()
-    planted = ("bridge.json", "copilot_hook_entry.py", "copilot_forwarder.json")
-    for name in planted:
-        (session / name).write_text('{"token": "planted"}', encoding="utf-8")
+    (session / "subagents").mkdir(parents=True)
+    names = ("bridge.json", "copilot_forwarder.json", "subagents/copilot_forwarder.json")
+    for name in names:
+        (session / name).write_text('{"token": "kept"}', encoding="utf-8")
         _grant_everyone(session / name, inherit=False)
     _grant_everyone(session)
     assert not bridge._is_owner_only(session)
     bridge.write_mcp_bridge_config(session)
-    assert bridge._is_owner_only(root)
-    assert [path.name for path in session.iterdir()] == ["bridge.json"]
-    assert "planted" not in (session / "bridge.json").read_text(encoding="utf-8")
-    assert _readers(session / "bridge.json").count(":(") == 1
+    assert bridge._is_owner_only(root) and bridge._is_owner_only(session)
+    for name in names:
+        assert (session / name).read_text(encoding="utf-8") == '{"token": "kept"}'
+        assert _readers(session / name).count(":(") == 1
 
 
-def test_an_open_root_is_refused_and_keeps_the_running_sessions(root: Path) -> None:
+def test_an_open_root_is_closed_and_keeps_the_running_sessions(root: Path) -> None:
     running = root / "running"
     bridge.write_mcp_bridge_config(running)
     token = (running / "bridge.json").read_bytes()
     _grant_everyone(root)
-    with pytest.raises(RuntimeError, match="Stop its sessions, delete the folder"):
-        bridge.write_mcp_bridge_config(root / "session")
-    assert [path.name for path in root.iterdir()] == ["running"]
+    assert not bridge._is_owner_only(root)
+    bridge.write_mcp_bridge_config(root / "session")
+    assert bridge._is_owner_only(root)
+    assert sorted(path.name for path in root.iterdir()) == ["running", "session"]
     assert (running / "bridge.json").read_bytes() == token
 
 
@@ -91,20 +93,57 @@ def test_a_private_folder_keeps_its_content(root: Path) -> None:
     assert (session / "bridge.json").read_bytes() == token
 
 
-def test_a_shared_folder_that_stays_shared_is_refused(
-    root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Another account owns the folder: it is not taken over, and nothing is written there."""
+def _session_of_another_account(root: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A session's folder with a planted token, which another account made first."""
     from omnigent.inner import windows_private_path
 
     session = root / "session"
     bridge._ensure_dir(root)
     session.mkdir()
+    (session / "bridge.json").write_text('{"token": "planted"}', encoding="utf-8")
     _grant_everyone(session)
-    monkeypatch.setattr(windows_private_path, "owned_by_this_user", lambda path: path != session)
-    with pytest.raises(RuntimeError, match="Other accounts could have written to"):
-        bridge.write_mcp_bridge_config(session)
-    assert list(session.iterdir()) == []
+    theirs = session.stat().st_ino
+    monkeypatch.setattr(
+        windows_private_path, "owned_by_this_user", lambda path: path.stat().st_ino != theirs
+    )
+    return session
+
+
+def test_a_folder_of_another_account_is_moved_aside_and_the_start_goes_on(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = _session_of_another_account(root, monkeypatch)
+    bridge.write_mcp_bridge_config(session)
+    assert bridge._is_owner_only(session)
+    assert "planted" not in (session / "bridge.json").read_text(encoding="utf-8")
+    (aside,) = root.glob("session.old-*")
+    assert "planted" in (aside / "bridge.json").read_text(encoding="utf-8")
+    assert len(list(root.iterdir())) == 2
+
+
+def test_a_folder_of_another_account_that_cannot_move_is_refused(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = _session_of_another_account(root, monkeypatch)
+    with (session / "bridge.json").open(encoding="utf-8"):
+        with pytest.raises(RuntimeError, match="Other accounts could have written to"):
+            bridge.write_mcp_bridge_config(session)
+    assert [path.name for path in root.iterdir()] == ["session"]
+
+
+def test_a_drive_without_access_rights_is_named(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from omnigent.inner.claude_sdk_key_file import _WindowsOwnerAcl
+
+    def unsupported(*_args: object, **_options: object) -> None:
+        raise OSError("no ACLs here")
+
+    session = _session_of_another_account(root, monkeypatch)
+    monkeypatch.setattr(_WindowsOwnerAcl, "verify", unsupported)
+    with pytest.raises(RuntimeError, match="Set OMNIGENT_DATA_DIR to a folder on an NTFS drive"):
+        copilot_native_windows._make_private(session)
+    assert [path.name for path in root.iterdir()] == ["session"]
 
 
 def test_ownership_is_read_from_the_folder(tmp_path: Path) -> None:

@@ -5,17 +5,20 @@ inherits whatever its parent grants; under a shared TEMP that can include other
 users. ``protect_private_path`` replaces the DACL with a protected one that
 grants only the current user and reads it back through the verifier of
 ``claude_sdk_key_file``, so a path that cannot be made private is refused.
+``keep_directory_private`` does so for the folders in which native sessions keep their logins.
 """
 
 from __future__ import annotations
 
 import ctypes
 import os
+import secrets
 import stat
 from ctypes import wintypes
 from pathlib import Path
 
 from omnigent.inner.claude_sdk_key_file import _WindowsOwnerAcl
+from omnigent.windows_reparse import is_link_or_reparse
 
 _ERROR_ACCESS_DENIED = 5
 _FILE_OBJECT = 1
@@ -147,3 +150,71 @@ def protect_private_path_if_present(path: Path) -> None:
     """Protect ``path`` when it exists; a missing path is left alone."""
     if path.exists():
         protect_private_path(path, directory=path.is_dir())
+
+
+def _protect_content(folder: Path) -> None:
+    """Make everything below the closed *folder* owner-only, each folder before its content.
+
+    A link, a junction and a file with a second name are left: their rights count elsewhere too.
+    """
+    for entry in folder.iterdir():
+        try:
+            directory = entry.is_dir()
+            if is_link_or_reparse(entry) or (not directory and entry.lstat().st_nlink > 1):
+                continue
+            protect_private_path(entry, directory=directory)
+            # Until it was closed, another account could turn an open folder into a junction.
+            if directory and not is_link_or_reparse(entry):
+                _protect_content(entry)
+        except OSError:
+            # A running session removes files too.
+            if os.path.lexists(entry):
+                raise
+
+
+def keep_directory_private(path: Path, *, content: bool, setting: str = "TEMP") -> None:
+    """Make the existing directory *path* owner-only, whoever made it.
+
+    An own folder keeps its content: running sessions live in it. A folder of another
+    account, or of this user's account before a move to another domain, is moved aside
+    and replaced by an empty one.
+
+    :param path: Existing directory, e.g. ``omnigent-<id>`` in the temp folder.
+    :param content: Whether what is in an own folder becomes owner-only too, as another account
+        may have put it there. Not for a folder that holds all sessions: that takes minutes.
+    :param setting: The variable that chooses the drive, for the message to the person.
+    :raises OSError: When *path* is a link or junction, or cannot be made private.
+    :raises RuntimeError: When nothing on its drive can be made private.
+    """
+    if is_link_or_reparse(path):
+        raise OSError(f"{path} is a link or junction")
+    acl = _WindowsOwnerAcl()
+    try:
+        acl.verify(path, directory=True)
+        return
+    except OSError:
+        if owned_by_this_user(path):
+            if content:
+                # Closed, but not verified: when the content fails, the next start tries again.
+                protect_private_path(path, directory=True, finished=False)
+                _protect_content(path)
+            protect_private_path(path, directory=True, pass_on=content)
+            return
+    # Proven private before the other folder moves: a volume without ACLs fails here.
+    fresh = path.with_name(f"{path.name}.new-{secrets.token_hex(4)}")
+    acl.create_directory(fresh)
+    try:
+        acl.verify(fresh, directory=True)
+    except OSError as exc:
+        fresh.rmdir()
+        raise RuntimeError(
+            f"The session was not started: {path} is on a drive that keeps no access rights "
+            f"({exc}), so other accounts could read your sessions. Set {setting} to a folder on "
+            "an NTFS drive."
+        ) from exc
+    try:
+        path.rename(path.with_name(f"{path.name}.old-{secrets.token_hex(4)}"))
+        fresh.rename(path)
+    except OSError:
+        fresh.rmdir()
+        raise

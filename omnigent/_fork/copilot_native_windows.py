@@ -62,36 +62,21 @@ def _relay_with_the_data_folder(original: Callable[..., Any], module: Any) -> An
     return build
 
 
-def _make_private(folder: Path, remove: Callable[[Path], None] = shutil.rmtree) -> None:
-    """Create *folder* for this user only; *remove* it first when others could write to it."""
-    from omnigent.inner import windows_private_path
+def _make_private(folder: Path, *, holds_sessions: bool = False) -> None:
+    """Create *folder* for this user only, or close the one that is there as Claude Code does."""
     from omnigent.inner.claude_sdk_key_file import _WindowsOwnerAcl
-    from omnigent.windows_reparse import is_link_or_reparse
+    from omnigent.inner.windows_private_path import keep_directory_private
 
-    acl = _WindowsOwnerAcl()
     try:
         with contextlib.suppress(FileExistsError):
-            acl.create_directory(folder)
+            _WindowsOwnerAcl().create_directory(folder)
             return
-        if owner_only(folder):
-            return
-        if is_link_or_reparse(folder) or not windows_private_path.owned_by_this_user(folder):
-            raise PermissionError(f"{folder} belongs to someone else")
-        # Nothing in an open folder can be trusted: a planted relay token would be kept.
-        remove(folder)
-        acl.create_directory(folder)
+        keep_directory_private(folder, content=not holds_sessions, setting="OMNIGENT_DATA_DIR")
     except OSError as exc:
         raise RuntimeError(
             f"Other accounts could have written to {folder}, so GitHub Copilot was not started. "
             "Stop its sessions, delete the folder and start again."
         ) from exc
-
-
-def _remove_unused(root: Path) -> None:
-    """Remove *root* and its empty folders; raise at the first folder that holds anything."""
-    for session in root.iterdir():
-        session.rmdir()
-    root.rmdir()
 
 
 @replaces_upstream
@@ -106,8 +91,7 @@ def _private_folder(original: Callable[..., Any], module: Any) -> Any:
         folder = module._BRIDGE_ROOT
         # The data folder, which other harnesses keep their folders in too.
         claude_bridge._ensure_private_dir(folder.parent, None)
-        # It holds the folders of running sessions.
-        _make_private(folder, _remove_unused)
+        _make_private(folder, holds_sessions=True)
         for name in path.relative_to(folder).parts:
             folder = folder / name
             _make_private(folder)
