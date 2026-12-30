@@ -132,6 +132,11 @@ def test_each_token_of_a_copilot_session_is_counted_in_one_turn_and_once() -> No
     assert counted == [(60, 7, 0, 32000), (51, 8, 32328, 0), (24, 14, 64500, 1200)]
     # A command such as /compact repeats the total.
     assert _counted(executor, _reported(*turns[-1])) == (0, 0, 0, 0)
+    # A report without the cached counts does not start them again at zero.
+    without = {"inputTokens": 131163, "outputTokens": 30, "totalTokens": 131193}
+    usage = executor._usage_with_active_model({"usage": without})
+    assert usage == {"input_tokens": 1000, "output_tokens": 1, "total_tokens": 1001}
+    assert _counted(executor, _reported(164163, 40, 128828, 33200)) == (1000, 10, 32000, 0)
     # The total of another session starts at zero, also when it is the larger one.
     executor._session_id = "second"
     assert _counted(executor, _reported(140000, 40, 100000, 34000)) == (6000, 40, 100000, 34000)

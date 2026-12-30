@@ -116,11 +116,13 @@ def _usage_of_this_turn(self: Any, usage: dict[str, Any]) -> None:
     reported = {key: usage[key] for key in _TOKEN_COUNTS if key in usage}
     session = (self._proc, self._session_id)
     counted_session, counted = self.__dict__.get(_COUNTED_ATTR, (None, {}))
-    setattr(self, _COUNTED_ATTR, (session, reported))
     if session == counted_session and all(
         count >= counted.get(key, 0) for key, count in reported.items()
     ):
         usage.update({key: count - counted.get(key, 0) for key, count in reported.items()})
+        # A count that this report leaves out goes on from its last known value.
+        reported = {**counted, **reported}
+    setattr(self, _COUNTED_ATTR, (session, reported))
 
 
 def _take_cached_out_of_input(usage: dict[str, Any]) -> None:
