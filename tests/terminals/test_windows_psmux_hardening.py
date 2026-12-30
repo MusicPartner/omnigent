@@ -96,6 +96,23 @@ async def test_a_started_server_forgets_only_a_sign_in(
     ]
 
 
+@pytest.mark.parametrize("own_value", ["", "1"])
+async def test_a_session_starts_without_spare_shells_and_its_pane_keeps_the_persons_setting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, own_value: str
+) -> None:
+    monkeypatch.setenv("PSMUX_NO_WARM", own_value)
+    process = SimpleNamespace(returncode=0, communicate=AsyncMock(return_value=(b"", b"")))
+    spawn = AsyncMock(return_value=process)
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+
+    await _instance(tmp_path).launch(cwd=tmp_path)
+
+    command = spawn.await_args.args
+    assert spawn.await_args.kwargs["env"]["PSMUX_NO_WARM"] == "1"
+    options = command[: command.index("--")]
+    assert options[options.index("-e") + 1] == f"PSMUX_NO_WARM={own_value}"
+
+
 def test_create_removes_private_dir_when_setup_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

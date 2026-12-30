@@ -84,6 +84,10 @@ _LAUNCH_SECRETS = (
     "COPILOT_PROVIDER_HEADERS",
 )
 
+# Without it a psmux server keeps five idle shells ready (three panes and a second server with
+# two) for windows that an Omnigent session never opens. An empty value counts as not set.
+_NO_SPARES_ENV = "PSMUX_NO_WARM"
+
 # psmux reports status 0 for every dead pane, so the launch wrapper records the program's own.
 _PSMUX_EXIT_STATUS_FILE = "exit-status"
 
@@ -405,6 +409,9 @@ class PsmuxTerminalInstance(TerminalInstance):
             "24",
             "-c",
             effective_cwd,
+            # Panes inherit the server's environment; a psmux started in one keeps its own setting.
+            "-e",
+            f"{_NO_SPARES_ENV}={env.get(_NO_SPARES_ENV, '')}",
             "--",
             *command_args,
         ]
@@ -422,7 +429,7 @@ class PsmuxTerminalInstance(TerminalInstance):
             *launch,
             stdout=asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.PIPE,
-            env=env,
+            env={**env, _NO_SPARES_ENV: "1"},
         )
         try:
             _, stderr = await wait_for(proc.communicate(), _PSMUX_LAUNCH_TIMEOUT_S)
