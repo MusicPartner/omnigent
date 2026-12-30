@@ -361,20 +361,18 @@ def _shown_mode(executor: CopilotExecutor) -> str | None:
 
 
 async def verify_session_modes(  # type: ignore[explicit-any]
-    executor: CopilotExecutor, session: Any, *, plan_left: bool = False
+    executor: CopilotExecutor, session: Any, execution: str | None = None
 ) -> None:
     """Stop an enrolled session whose runtime did not apply the requested modes.
 
     The execution mode can lift the permission mode, so the permission mode is read again
     after it. A session the server did not enrol is left alone.
 
-    :param plan_left: An approved plan already goes on in agent mode, so do not plan again.
+    :param execution: The execution mode to set, instead of the one the session started in.
     """
-    execution = execution_mode()
+    execution = execution or execution_mode()
     if execution is None:
         return
-    if plan_left:
-        execution = "agent"
     requested = applicable_permission(executor._sdk.permission_mode)
     if requested:
         await _require_applied(session, requested)
@@ -395,35 +393,42 @@ async def verify_session_modes(  # type: ignore[explicit-any]
     )
 
 
-def wrap_token_refresh(original: Callable[..., Awaitable[None]]) -> Callable[..., Awaitable[None]]:
-    """Give an enrolled session its modes again when a new token made it resume.
+async def set_modes_after_resume(  # type: ignore[explicit-any]
+    executor: CopilotExecutor, session: Any, reported: str | None
+) -> None:
+    """Give a resumed *session* the modes it had, never looser ones than the person chose.
 
-    A resume restores the permission mode from the session's history, which can be looser
-    than the one chosen; the runtime clears that before the chosen mode is set.
+    A resume restores the permission mode from the session's history, which can be looser than
+    the chosen one; the runtime clears that before the chosen mode is set.
+
+    :param reported: The execution mode that the runtime reported before the resume. A plan is
+        left only by its approval, and Autopilot only runs where it was chosen.
     """
+    if not enrolled():
+        return
+    await session.rpc.permissions.clear_resume_escalation()
+    if requested := applicable_permission(executor._sdk.permission_mode):
+        from copilot.rpc import PermissionsSetModeRequest
+        from copilot.session_events import PermissionMode
+
+        await session.rpc.permissions.set_mode(
+            PermissionsSetModeRequest(mode=PermissionMode(requested))
+        )
+    await verify_session_modes(executor, session, None if reported == "autopilot" else reported)
+
+
+def wrap_token_refresh(original: Callable[..., Awaitable[None]]) -> Callable[..., Awaitable[None]]:
+    """Give an enrolled session its modes again when a new token made it resume."""
 
     @functools.wraps(original)
     async def refresh(self: CopilotExecutor, state: _CopilotSessionState, model: str) -> None:
         from omnigent.inner.copilot_sdk_session import SessionStopped
 
-        before: Any = state.session  # type: ignore[explicit-any]
-        plan_left = False
-        if execution_mode() == "plan" and state.token_minted_at is not None:
-            plan_left = (await before.rpc.mode.get()).value == _SDK_EXECUTION["agent"]
+        before, reported = state.session, self._sdk.execution
         await original(self, state, model)
         if state.closed:
             raise SessionStopped
-        resumed: Any = state.session  # type: ignore[explicit-any]
-        if resumed is before or not enrolled():
-            return
-        await resumed.rpc.permissions.clear_resume_escalation()
-        if requested := applicable_permission(self._sdk.permission_mode):
-            from copilot.rpc import PermissionsSetModeRequest
-            from copilot.session_events import PermissionMode
-
-            await resumed.rpc.permissions.set_mode(
-                PermissionsSetModeRequest(mode=PermissionMode(requested))
-            )
-        await verify_session_modes(self, resumed, plan_left=plan_left)
+        if state.session is not before:
+            await set_modes_after_resume(self, state.session, reported)
 
     return refresh

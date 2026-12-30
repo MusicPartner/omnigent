@@ -10,9 +10,12 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
+import inspect
 import itertools
 import logging
 import os
+import re
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
@@ -22,6 +25,7 @@ from typing import TYPE_CHECKING, Any, TypeAlias, cast
 from omnigent._fork.copilot_children import ChildEvents
 from omnigent._fork.copilot_commands import compact_sdk_session, is_compact
 from omnigent._fork.copilot_live_messages import LiveMessages
+from omnigent._fork.copilot_manual_tools import ASK_TOOLS
 from omnigent._fork.copilot_native_calls import same_request
 from omnigent.inner.copilot_hook_switch import (
     HOOK_NOT_RUN,
@@ -86,6 +90,26 @@ _ASK_USER_UNAVAILABLE = (
 _ASK_USER_DISMISSED = "The user dismissed the question without answering."
 
 
+# Our tools that write files, run commands, or start or drive a session. A plan goes without them:
+# in Assisted and Allow all nobody is asked. Copilot keeps the plan in a file of its own.
+_LEFT_OUT_IN_PLAN = ASK_TOOLS | {
+    "export_agent",
+    "sys_call_async",
+    "sys_session_message",
+    "sys_session_send",
+    "sys_watch_set",
+}
+_PLAN_FIRST = "The chat is in Plan. This tool is back when the user has approved the plan."
+# Where a provider's error names a picture of the person's message.
+_CONTENT_PART = re.compile(r"\bcontent\D{1,3}(\d+)\D+image")
+# In the text of an error that carries no status.
+_STATUS_400 = re.compile(r"\b400\b")
+
+
+class PictureRefused(Exception):
+    """The model did not take a picture of the turn."""
+
+
 class SessionStopped(Exception):
     """The session was closed while it was starting or resuming."""
 
@@ -123,6 +147,10 @@ class CopilotSdk:
         self._unsandboxed_calls: set[object] = set()
         # The calls of this turn as the policies saw them, by id.
         self._judged_calls: dict[object, tuple[str, dict[str, Any]]] = {}  # type: ignore[explicit-any]
+        # The names of the turn's pictures by digest, and the pictures that each model refused.
+        self._picture_names: dict[str, str] = {}
+        self._refused_pictures: set[tuple[str | None, str]] = set()
+        self._model: str | None = None
         self._judge_call = build_pre_tool_use_hook(
             lambda: executor._policy_evaluator,
             lambda: self._bridged_tool_names,
@@ -157,7 +185,68 @@ class CopilotSdk:
             for message in reversed(turn)
             for notice in framework_notices(message.get("content"))
         )
-        return with_file_text([message for message in messages if not _only_notices(message)])
+        self._picture_names.clear()
+        shown = [message for message in messages if not _only_notices(message)]
+        return with_file_text(self._without_refused_pictures(shown))
+
+    def _without_refused_pictures(self, messages: list[Message]) -> list[Message]:
+        """Put a note in the place of each picture that the model refused before.
+
+        A new session replays every picture of the chat, so one of them would fail each turn.
+        """
+
+        def shown(part: Any) -> Any:  # type: ignore[explicit-any]
+            if (image := _picture(part)) is None:
+                return part
+            digest = _digest(image[0])
+            self._picture_names[digest] = " ".join(str(part.get("filename") or "").split())
+            if (self._model, digest) not in self._refused_pictures:
+                return part
+            # Without the name, which whoever sent the picture chose.
+            text = "[a picture is left out, because the model refused it]"
+            return {"type": "input_text", "text": text}
+
+        return [
+            {**message, "content": [shown(part) for part in parts]}
+            if message.get("role") == "user" and isinstance(parts := message.get("content"), list)
+            else message
+            for message in messages
+        ]
+
+    def _note_refused(self, error: Exception, attachments: list[Attachment]) -> str | None:
+        """Leave the pictures that *error* is about out of later turns; what the person reads.
+
+        Status 400 means that the same request fails again. ``None`` for any other error, and
+        for one that names no picture: a chat that is too long, or a filter, gives 400 too.
+        """
+        found = getattr(error, "data", None)
+        data = found if isinstance(found, dict) else {}
+        status = data.get("statusCode") or (400 if _STATUS_400.search(str(error)) else None)
+        if not attachments or status != 400:
+            return None
+        refused = attachments
+        if where := str(data.get("providerErrorParam") or ""):
+            part = _CONTENT_PART.search(where)
+            if part is None:
+                return None
+            # The message is its text, and then a line of text before each picture.
+            index, rest = divmod(int(part[1]), 2)
+            if rest == 0 and 0 < index <= len(attachments):
+                refused = [attachments[index - 1]]
+        elif "image" not in str(error).lower():
+            return None
+        digests = [_digest(str(picture.get("data"))) for picture in refused]
+        self._refused_pictures.update((self._model, digest) for digest in digests)
+        names = _named([self._picture_names.get(digest, "") for digest in digests])
+        if len(refused) == 1:
+            return (
+                f"The model refused {names}, so it is left out of this chat from now on. Send "
+                "your message again, or attach the picture in another format."
+            )
+        return (
+            f"The model refused one of {names} and did not say which, so all of them are left "
+            "out of this chat from now on. Send your message again, and attach the good ones."
+        )
 
     async def pre_tool_use_hook(self, hook_input: Any, invocation: Any) -> dict[str, str] | None:  # type: ignore[explicit-any]
         """Show policies a call before it runs, and note what its permission request leaves out."""
@@ -166,6 +255,9 @@ class CopilotSdk:
             if "agentId" in hook_input:
                 self._sub_agent_calls.add(call)
             arguments = tool_arguments(hook_input.get("toolArgs"))
+            # The mode can change to Plan during a turn that began with these tools.
+            if self.execution == "plan" and hook_input.get("toolName") in _LEFT_OUT_IN_PLAN:
+                return {"permissionDecision": "deny", "permissionDecisionReason": _PLAN_FIRST}
             if leaves_sandbox(arguments):
                 self._unsandboxed_calls.add(call)
             self._judged_calls[call] = (str(hook_input.get("toolName")), arguments)
@@ -278,8 +370,18 @@ class CopilotSdk:
         failure, so every failure from there on stops the client.
         """
         from omnigent._fork.copilot_import import note_opened
-        from omnigent._fork.copilot_modes import apply_session_options, verify_session_modes
+        from omnigent._fork.copilot_modes import (
+            apply_session_options,
+            execution_mode,
+            verify_session_modes,
+        )
         from omnigent.inner.copilot_executor import COPILOT_HOST_ENV_VAR, _safe_stop
+
+        self._model = model
+        # A new session starts in the chosen mode, and a chat in Plan goes on in it.
+        execution = "plan" if self.execution == "plan" else execution_mode()
+        if execution == "plan":
+            tools = _tools_in_plan(tools)
 
         try:
             from copilot import CopilotClient, RuntimeConnection
@@ -325,6 +427,7 @@ class CopilotSdk:
             )
             # In Assisted the runtime sends its review along with each request to on_request.
             apply_session_options(executor, session_options, cwd)
+            _follow_organization_rules(client, session_options)
             # Before the session starts: a hook could delete its own file.
             await self.repository_may_answer()
             if provider is not None:
@@ -334,7 +437,7 @@ class CopilotSdk:
             self._hooks_run = False
             session = await client.create_session(**session_options)
             await asyncio.to_thread(note_opened, session.session_id)
-            await verify_session_modes(executor, session)
+            await verify_session_modes(executor, session, execution)
             if state.closed:
                 await _safe_stop(session)
                 raise SessionStopped
@@ -350,11 +453,18 @@ class CopilotSdk:
     ) -> None:
         """Give an open session this turn's tools and keep its conversation.
 
-        The set differs between turns: the browser tools come only while a viewer watches.
+        The set differs between turns: the browser tools come only while a viewer watches, and
+        the tools that change something are back once the plan is approved.
         """
+        from omnigent.inner.copilot_executor import _tools_fingerprint
+
+        reported = self.execution
+        if reported == "plan":
+            tools = _tools_in_plan(tools)
+            fingerprint = _tools_fingerprint(tools)
         session = state.session
         if session is not None and state.tools_fingerprint not in (None, fingerprint):
-            from omnigent._fork.copilot_modes import verify_session_modes
+            from omnigent._fork.copilot_modes import set_modes_after_resume
 
             executor = self._executor
             self._bridged_tool_names = _tool_names(tools)
@@ -367,7 +477,7 @@ class CopilotSdk:
                 options = _with_byok_provider(options, state.provider_config, state.model)
             client: Any = state.client  # type: ignore[explicit-any]
             state.session = await client.resume_session(session.session_id, **options)
-            await verify_session_modes(executor, state.session)
+            await set_modes_after_resume(executor, state.session, reported)
             state.session_options = options
         state.tools_fingerprint = fingerprint
 
@@ -454,6 +564,10 @@ class CopilotSdk:
                 lambda: any(s.session is session for s in states.values())
             )
             return answer if answered else None  # ``None`` lets the turn report the error
+        except Exception as exc:
+            if notice := self._note_refused(exc, attachments):
+                raise PictureRefused(f"{exc}\n\n{notice}") from exc
+            raise
         finally:
             live.close()
             self._live_untraceable |= live.untraceable
@@ -477,7 +591,9 @@ class CopilotSdk:
         # Until a hook has run, nothing shows that this session's tool calls meet the policies.
         if live is None or state is None or live.session is not state.session:
             return False
-        messages = with_file_text([{"role": "user", "content": content}])
+        messages = with_file_text(
+            self._without_refused_pictures([{"role": "user", "content": content}])
+        )
         prompt = _latest_user_text(messages)
         images = image_attachments(messages, cold=False)
         if not self._hooks_run or not (prompt or images):
@@ -914,10 +1030,50 @@ def with_file_text(messages: list[Message]) -> list[Message]:
     return folded
 
 
-def image_attachments(messages: list[Message], *, cold: bool) -> list[Attachment]:
-    """Attach user images from the same turns the prompt is replaying."""
+def _follow_organization_rules(client: Any, options: dict[str, Any]) -> None:  # type: ignore[explicit-any]
+    """Let Copilot keep to the files that the organization on GitHub excludes from it.
+
+    Its terminal and ACP switch this on by a rollout flag that an SDK session does not fetch.
+    A resume sends the same *options*. Copilot gets the list itself; without a GitHub sign-in
+    there is none, and nothing waits for it.
+    """
+    known = inspect.signature(client.create_session).parameters
+    if "experiments" in known or any(p.kind is p.VAR_KEYWORD for p in known.values()):
+        experiments = options.get("experiments") or {}
+        flags = {**(experiments.get("flags") or {}), "CONTENT_EXCLUSION": True}
+        options["experiments"] = {**experiments, "flags": flags}
+
+
+def _tools_in_plan(tools: list[ToolSpec]) -> list[ToolSpec]:
+    return [tool for tool in tools if tool.get("name") not in _LEFT_OUT_IN_PLAN]
+
+
+def _picture(part: object) -> tuple[str, str] | None:
+    """The base64 data and the type of the picture in a content block, if it is one."""
     from omnigent.llms.adapters._content import parse_data_uri
 
+    if not isinstance(part, dict) or part.get("type") != "input_image":
+        return None
+    url = part.get("image_url")
+    image = parse_data_uri(url) if isinstance(url, str) else None
+    if image and image.data and image.media_type.startswith("image/"):
+        return image.data, image.media_type
+    return None
+
+
+def _digest(data: str) -> str:
+    return hashlib.sha256(data.encode()).hexdigest()
+
+
+def _named(names: list[str]) -> str:
+    """The pictures with *names*, some of which can be empty, as part of a sentence."""
+    known = ", ".join(f'"{name}"' for name in names if name)
+    subject = "the picture" if len(names) == 1 else f"the {len(names)} pictures"
+    return f"{subject} {known}".strip()
+
+
+def image_attachments(messages: list[Message], *, cold: bool) -> list[Attachment]:
+    """Attach user images from the same turns the prompt is replaying."""
     user_messages = [message for message in messages if message.get("role") == "user"]
     if not cold:
         user_messages = user_messages[-1:]
@@ -927,12 +1083,6 @@ def image_attachments(messages: list[Message], *, cold: bool) -> list[Attachment
         if not isinstance(content, list):
             continue
         for part in content:
-            if not isinstance(part, dict) or part.get("type") != "input_image":
-                continue
-            url = part.get("image_url")
-            image = parse_data_uri(url) if isinstance(url, str) else None
-            if image and image.data and image.media_type.startswith("image/"):
-                attachments.append(
-                    {"type": "blob", "data": image.data, "mimeType": image.media_type}
-                )
+            if image := _picture(part):
+                attachments.append({"type": "blob", "data": image[0], "mimeType": image[1]})
     return attachments

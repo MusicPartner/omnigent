@@ -133,6 +133,7 @@ _TOPIC_OWNERS = {
     "copilot_native_turns": "copilot",
     "copilot_native_title": "copilot",
     "copilot_credits": "copilot",
+    "copilot_excluded_files": "copilot",
     "copilot_native_attachments": "copilot",
     "copilot_started_modes": "copilot",
     "copilot_running_mode": "copilot",

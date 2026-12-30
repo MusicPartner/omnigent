@@ -131,6 +131,7 @@ _SEAMS: dict[str, Counter[str]] = {
             "omnigent._fork.copilot_commands": 1,
             "omnigent._fork.copilot_import": 1,
             "omnigent._fork.copilot_live_messages": 1,
+            "omnigent._fork.copilot_manual_tools": 1,
             "omnigent._fork.copilot_modes": 4,
             "omnigent._fork.copilot_native_calls": 1,
             "omnigent._fork.copilot_routes": 2,
