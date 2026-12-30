@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 import threading
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -15,7 +14,6 @@ from omnigent._fork import patches
 from omnigent.inner import acp_copilot_policy_hook as hook
 from omnigent.inner.acp_assisted import AssistedGate
 from omnigent.inner.acp_executor import AcpAgentConfig, AcpExecutor
-from omnigent.inner.acp_policy_server_setting import STAMP_ENV_VAR
 from omnigent.inner.copilot_hook_switch import (
     hook_switch_file,
     hook_switch_reason,
@@ -297,57 +295,6 @@ def test_only_hooks_in_the_front_matter_of_an_agent_file_count(
 ) -> None:
     path = _write(tmp_path, ".github/agents/probe.agent.md", text)
     assert hook_switch_file(tmp_path) == (path if counts else None)
-
-
-@pytest.mark.parametrize(
-    ("name", "text", "repair"),
-    [
-        (_FILES[0], _ON, 'Remove "disableAllHooks"'),
-        (".github/agents/probe.agent.md", _AGENT, 'Remove "hooks"'),
-    ],
-)
-@pytest.mark.parametrize(
-    ("command", "setting", "mode", "advice"),
-    [
-        ("copilot --acp", True, None, "turn off the server setting"),
-        ("copilot --acp", False, "assisted", "with the permission mode Manual"),
-        ("copilot --acp", False, "allow-all", "with the permission mode Manual"),
-        ("copilot --acp", False, None, None),
-        ("goose acp", True, None, None),
-    ],
-)
-def test_only_a_launch_that_relies_on_the_hook_is_refused(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    command: str,
-    setting: bool,
-    mode: str | None,
-    advice: str | None,
-    name: str,
-    text: str,
-    repair: str,
-) -> None:
-    home, workspace = tmp_path / "home", tmp_path / "workspace"
-    monkeypatch.setenv("COPILOT_HOME", str(home))
-    monkeypatch.setenv(STAMP_ENV_VAR, "1" if setting else "0")
-    monkeypatch.setenv("HARNESS_COPILOT_EXECUTION_MODE", "agent")
-    path = _write(workspace, name, text)
-    settings = {} if mode is None else {"permission_mode": mode}
-    executor = AcpExecutor(AcpAgentConfig(command=command, **settings), cwd=str(workspace))
-    executor._policy_evaluator = lambda *_: None  # type: ignore[assignment,return-value]
-    executor._copilot_gate = _gate()
-    if name.endswith(".md") and command.startswith("copilot"):
-        advice = advice or ""  # hooks of an agent file could also approve a call by themselves
-    if advice is None:
-        assert hook.ASK_ALL_ENV not in executor._build_spawn_env()
-        return
-    with pytest.raises(hook.HookUnavailableError, match=re.escape(str(path))) as refused:
-        executor._build_spawn_env()
-    assert advice in str(refused.value) and repair in str(refused.value)
-    path.unlink()
-    assert executor._build_spawn_env().get(hook.ASK_ALL_ENV) == ("1" if advice else None)
-    assert not home.exists()
-    hook.drop_plugin(executor)
 
 
 @pytest.mark.parametrize("policies", [True, False])

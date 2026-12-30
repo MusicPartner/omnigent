@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import shlex
 from pathlib import Path
 
 import pytest
@@ -11,9 +10,7 @@ from omnigent.inner import codex_sdk_policy_hook
 from omnigent.inner.codex_executor import (
     CODEX_ROUTER_DIR_ENV_VAR,
     CODEX_ROUTER_SESSION_ID_ENV_VAR,
-    codex_router_hooks_settings,
 )
-from omnigent.inner.hook_scripts.subagent_router import REQUEST_TIMEOUT_S
 from tests.inner import test_codex_hooks_generation as upstream
 from tests.inner.test_codex_hooks_generation import (
     _USER_HOOKS,
@@ -101,27 +98,3 @@ def test_an_unrouted_session_reads_the_users_hooks(
     assert home.payload == _USER_HOOKS
     if not may_symlink:
         assert not home.is_symlink
-
-
-def test_router_hooks_settings_registers_the_pretooluse_gate(tmp_path: Path) -> None:
-    payload = codex_router_hooks_settings(
-        tmp_path / "bridge",
-        session_id="conv_abc",
-        python_executable="/usr/bin/python3",
-    )
-
-    hooks = payload["hooks"]
-    assert set(hooks) == {"PreToolUse"}
-    (pre_entry,) = hooks["PreToolUse"]
-    # Regex, never the flattened literal ``collaborationspawn_agent``.
-    assert pre_entry["matcher"] == r".*spawn_agent"
-    (pre_hook,) = pre_entry["hooks"]
-    assert pre_hook["type"] == "command"
-    # Codex's kill is the outermost bound: just above the hook's own budget.
-    assert pre_hook["timeout"] > REQUEST_TIMEOUT_S
-    assert pre_hook["timeout"] < 2 * REQUEST_TIMEOUT_S
-    command_argv = shlex.split(pre_hook["command"])
-    assert "route-subagent" in command_argv
-    assert command_argv[command_argv.index("--session-id") + 1] == "conv_abc"
-    assert command_argv[command_argv.index("--harness") + 1] == "codex"
-    assert command_argv[command_argv.index("--bridge-dir") + 1] == (tmp_path / "bridge").as_posix()

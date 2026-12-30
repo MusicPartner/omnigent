@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import os
 import subprocess
 import sys
@@ -206,6 +207,39 @@ def test_a_minimal_copy_keeps_letters_without_utf8_mode(person: Path, tmp_path: 
     )
 
     copied = tomllib.loads((private / "config.toml").read_bytes().decode())
+    assert copied["model_providers"] == {"malmö": {"name": "Malmö"}}
+
+
+def test_the_model_list_keeps_letters_without_utf8_mode(person: Path, tmp_path: Path) -> None:
+    content = (
+        'model = "gateway-model"\nmodel_catalog_json = "models.json"\n'
+        'model_provider = "malmö"\n[model_providers."malmö"]\nname = "Malmö"\n'
+    )
+    (person / "config.toml").write_text(content, encoding="utf-8")
+    (person / "models.json").write_text('{"models": []}', encoding="utf-8")
+    probe = (
+        "from omnigent.harnesses.codex_native import app_server; "
+        "print(ascii(str(app_server._probe_codex_home([]))))"
+    )
+    private = tmp_path / "private"
+    private.mkdir()
+
+    printed = subprocess.run(
+        [sys.executable, "-X", "utf8=0", "-c", probe],
+        check=True,
+        capture_output=True,
+        text=True,
+        env={
+            **os.environ,
+            "PYTHONUTF8": "0",
+            "CODEX_HOME": str(person),
+            "OMNIGENT_DATA_DIR": str(private),
+        },
+    ).stdout
+
+    home = Path(ast.literal_eval(printed.strip()))
+    assert home.is_relative_to(private)
+    copied = tomllib.loads((home / "config.toml").read_bytes().decode())
     assert copied["model_providers"] == {"malmö": {"name": "Malmö"}}
 
 

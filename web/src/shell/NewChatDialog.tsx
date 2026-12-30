@@ -5219,7 +5219,7 @@ function NewChatLandingContent({
     else if (supportsDevinPermission) setDevinPermissionMode(mode);
     if (remember) rememberPickerOptions(selectedNativeHarness, { mode });
   };
-  const selectedDirectMode = smartRoutingHarnessSelected
+  const upstreamDirectMode = smartRoutingHarnessSelected
     ? smartRoutingApproval
     : selectedNativeHarness === "claude-native"
       ? permissionMode
@@ -5233,10 +5233,10 @@ function NewChatLandingContent({
             ? agySkipMode
             : selectedNativeHarness === "devin-native"
               ? devinPermissionMode
-              : selectedNativeHarness === "copilot-native"
-                ? copilotPermission?.mode
-                : undefined;
+              : undefined;
   const projectLeadHarness = smartRoutingHarnessSelected ? null : selectedNativeHarness;
+  const selectedDirectMode =
+    projectLeadHarness === "copilot-native" ? copilotPermission?.mode : upstreamDirectMode;
   const projectModesSaved = info !== "loading" && info.factory_project_permission_modes === true;
   // Read while the starter cards show, so a card's project rarely waits on them.
   const factoryRoleModes = useFactoryRoleModes(showFactoryIdeas || homeProjectDraft !== null);
@@ -7524,8 +7524,6 @@ function NewChatLandingContent({
                       ? (DEVIN_NATIVE_PERMISSION_MODES.find((m) => m.value === devinPermissionMode)
                           ?.args ?? [])
                       : undefined,
-          ...copilotPermission?.createFields,
-          ...manualFields(agent, permissionMode, smartRoutingHarnessSelected),
           // Smart Routing starts the routed CLI in automatic review; Manual asks the
           // server for the routed CLI's explicit manual mode.
           ...(smartRoutingHarnessSelected &&
@@ -7549,6 +7547,9 @@ function NewChatLandingContent({
             : (pickedHarness ?? undefined),
           smart_routing_message:
             smartRoutingHarnessSelected || pinnedNativeRoutes ? initialPrompt : undefined,
+          // Last, so that they replace the launch args and mode set above.
+          ...copilotPermission?.createFields,
+          ...manualFields(agent, permissionMode, smartRoutingHarnessSelected),
         });
         const createForm = serverOwnsInitialInput && files.length > 0 ? new FormData() : null;
         if (createForm !== null) {

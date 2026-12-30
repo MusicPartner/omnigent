@@ -55,24 +55,28 @@ def wrap_import_project_resolution(original: Any, _module: Any) -> Any:
     return resolve
 
 
-async def move_session(
+async def family_to_move(conversation_store: Any, session_id: str) -> Iterable[Any]:
+    """The family as it is before it is filed: a member's old project decides on a restart."""
+    members: Iterable[Any] = await asyncio.to_thread(
+        conversation_store.get_session_family, session_id
+    )
+    return members
+
+
+async def rebind_moved(
     conversation_store: Any,
     project_store: Any,
-    session_id: str,
+    members: Iterable[Any],
     user_id: str | None,
     project_id: str | None,
-) -> bool:
-    """File a session's family, and rebind each member and its sub-agents to the connection.
+) -> None:
+    """Rebind each member of a family that was just filed, and its sub-agents, to the connection.
 
+    :param members: The session's family as it was before filing, with its previous project.
     :param user_id: The person moving the session.
-    :param project_id: The project to file it in; empty or ``None`` unfiles it.
-    :returns: Whether the session was found and filed.
+    :param project_id: The project it is filed in now; empty or ``None`` when it was unfiled.
     """
-    members = await asyncio.to_thread(conversation_store.get_session_family, session_id)
-    filed: bool = await asyncio.to_thread(
-        conversation_store.set_conversation_project, session_id, project_id or None
-    )
-    for member in members if filed else []:
+    for member in members:
         moved = {member.id: member}
         for conversation in await asyncio.to_thread(
             managed_sessions_under, conversation_store, [member.id]
@@ -93,4 +97,3 @@ async def move_session(
             ):
                 # Its harness still holds the previous project's key and usage tag.
                 await replace_at_next_turn(conversation, conversation_store)
-    return filed

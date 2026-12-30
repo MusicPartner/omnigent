@@ -101,9 +101,42 @@ def test_pool_from_env_reads_and_clamps_settings(monkeypatch: pytest.MonkeyPatch
     assert pool._idle_s == pool_module.DEFAULT_IDLE_S
 
 
+@pytest.mark.parametrize(
+    ("config", "features", "size"),
+    [
+        ("", "", None),
+        ("", "runner_pool", 1),
+        # Without the feature no setting starts a pool.
+        ("host:\n  runner_pool: true\n", "", None),
+        ("host:\n  runner_pool: 2\n", "", None),
+        ("host:\n  runner_pool: true\n", "runner_pool", 1),
+        ("host:\n  runner_pool: 2\n", "runner_pool", 2),
+        ("host:\n  runner_pool: 99\n", "runner_pool", pool_module.MAX_POOL_SIZE),
+        ("host:\n  runner_pool: false\n", "runner_pool", None),
+        ("host:\n  runner_pool: 0\n", "runner_pool", None),
+        # What cannot be read counts as not set.
+        ("host:\n  runner_pool: many\n", "runner_pool", 1),
+        ("host: [", "runner_pool", 1),
+        ("- a list\n", "runner_pool", 1),
+    ],
+)
+def test_the_hosts_setting_turns_the_feature_off_or_says_how_many(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, config: str, features: str, size: int | None
+) -> None:
+    monkeypatch.setattr("omnigent._platform.IS_WINDOWS", True)
+    monkeypatch.setenv("OMNIGENT_CONFIG_HOME", str(tmp_path))
+    (tmp_path / "config.yaml").write_text(config, encoding="utf-8")
+
+    pool = pool_module.pool_from_env(
+        {"OMNIGENT_FEATURES": features}, setting=pool_module.host_setting()
+    )
+
+    assert (pool and pool._size) == size
+
+
 def test_pool_is_never_built_off_windows(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("omnigent._platform.IS_WINDOWS", False)
-    assert pool_module.pool_from_env({"OMNIGENT_FEATURES": "runner_pool"}) is None
+    assert pool_module.pool_from_env({"OMNIGENT_FEATURES": "runner_pool"}, setting=2) is None
 
 
 def test_take_hands_the_session_to_a_pooled_worker(make_pool: Any, tmp_path: Path) -> None:
@@ -320,7 +353,7 @@ def test_the_host_runner_keeps_the_pool_for_the_life_of_the_host(
     host_loop_only: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     pool = _StubPool(None)
-    monkeypatch.setattr(pool_module, "pool_from_env", lambda: pool)
+    monkeypatch.setattr(pool_module, "pool_from_env", lambda **_: pool)
     host = _Host()
 
     asyncio.run(windows_daemon.run_host(host))
@@ -334,7 +367,7 @@ def test_the_host_runner_closes_the_pool_when_the_host_fails(
     host_loop_only: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     pool = _StubPool(None)
-    monkeypatch.setattr(pool_module, "pool_from_env", lambda: pool)
+    monkeypatch.setattr(pool_module, "pool_from_env", lambda **_: pool)
 
     with pytest.raises(RuntimeError):
         asyncio.run(windows_daemon.run_host(_Host(RuntimeError("host crashed"))))
@@ -344,7 +377,7 @@ def test_the_host_runner_closes_the_pool_when_the_host_fails(
 def test_the_host_runner_adds_nothing_when_the_pool_is_off(
     host_loop_only: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(pool_module, "pool_from_env", lambda: None)
+    monkeypatch.setattr(pool_module, "pool_from_env", lambda **_: None)
     host = _Host()
 
     asyncio.run(windows_daemon.run_host(host))

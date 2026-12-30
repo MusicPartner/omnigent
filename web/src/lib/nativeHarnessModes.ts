@@ -317,11 +317,11 @@ export const APPROVAL_SKIPPING_PERMISSION_MODES: ReadonlySet<string> = new Set([
  * mode that asks would stall them; the user can still pick another one.
  */
 export const NEW_AUTOMATION_PERMISSION_MODES: Readonly<Record<string, string>> = {
-  "claude-native": "auto",
-  "codex-native": "approve-for-me",
   "copilot-native": COPILOT_AUTOMATION_MODE,
   copilot: COPILOT_AUTOMATION_MODE,
   "acp:copilot-cli": COPILOT_AUTOMATION_MODE,
+  "claude-native": "auto",
+  "codex-native": "approve-for-me",
 };
 
 /** Create-time permission choices shared by New Chat and automations. */

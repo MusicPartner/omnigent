@@ -35,11 +35,15 @@ from starlette.requests import HTTPConnection
 from starlette.websockets import WebSocketState
 
 from omnigent._fork import unattended
-from omnigent._fork.copilot_commands import left_in_terminal_notice, reads_the_chat
+from omnigent._fork.copilot_commands import left_in_terminal_notice
 from omnigent._fork.copilot_running_mode import RUNNING_MODES, change_mode
 from omnigent._fork.project_connection_create import bind_upload_connection
 from omnigent._fork.project_connection_fork import connect_fork
-from omnigent._fork.project_connection_move import move_session, refuse_unrouted_move
+from omnigent._fork.project_connection_move import (
+    family_to_move,
+    rebind_moved,
+    refuse_unrouted_move,
+)
 from omnigent.codex_approval_modes import (
     CODEX_NATIVE_PERMISSION_VALUES,
 )
@@ -6242,9 +6246,10 @@ def register_core_routes(
                 _runner_result,
             )
         if copilot_mode_labels is not None:
+            requested_permission_mode = None
             if live_forward:
                 await change_mode(updated, copilot_mode_labels, conversation_store, runner_router)
-        elif requested_permission_mode is not None and live_forward:
+        if requested_permission_mode is not None and live_forward:
             if await _session_change_runner_resolvable(session_id, runner_router):
                 mode_event: dict[str, object] = {
                     "type": "permission_mode_change",
@@ -6342,11 +6347,13 @@ def register_core_routes(
                 conversation_store.set_family_pin, session_id, family_pin_value, user_id=user_id
             )
         if set_project:
-            filed = await move_session(
-                conversation_store, project_store, session_id, user_id, body.project_id
+            family = await family_to_move(conversation_store, session_id)
+            filed = await asyncio.to_thread(
+                conversation_store.set_conversation_project, session_id, body.project_id or None
             )
             if not filed:
                 raise _session_not_found()
+            await rebind_moved(conversation_store, project_store, family, user_id, body.project_id)
         if body.archived is not None:
             await _set_session_archived(
                 request, session_id, body.archived, delete_worktree=body.delete_worktree
@@ -8377,10 +8384,8 @@ def register_core_routes(
             _resolve_harness, conv, agent_store=agent_store, agent_cache=agent_cache
         )
         native = _native_coding_agent_for_session(conv)
-        if (
-            not reads_the_chat(harness)
-            and harness not in _REWIND_HARNESSES
-            and (native is None or native.harness not in _REWIND_HARNESSES)
+        if harness not in _REWIND_HARNESSES and (
+            native is None or native.harness not in _REWIND_HARNESSES
         ):
             raise OmnigentError(
                 "/rewind is not available for this session type.",

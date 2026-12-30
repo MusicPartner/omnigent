@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import functools
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Set
 from types import SimpleNamespace
 from typing import Any
 
@@ -18,7 +18,22 @@ from omnigent._fork.copilot_native_launch import replace_capabilities
 from omnigent._fork.patches import Patch, register
 
 HARNESS = "copilot"
+_NATIVE = "copilot-native"
 _CLI = "omnigent.cli"
+_MODES = "omnigent.native.permission_modes"
+# Copilot has no option for a permission mode, so its first input sets it.
+_LAUNCH_ARGS = {
+    "manual": ["-i", "/permissions manual"],
+    "assisted": ["-i", "/permissions assisted"],
+    "plan": ["--mode", "plan", "-i", "/permissions manual"],
+    "allow-all": ["-i", "/permissions allow-all"],
+}
+_MODE_CONCEPTS = {
+    "manual": "manual",
+    "assisted": "automatic",
+    "plan": "read-only",
+    "allow-all": "full-access",
+}
 _PROMPT = (
     "You are GitHub Copilot, running through Omnigent. "
     "Help the user with software engineering tasks."
@@ -31,6 +46,29 @@ replace_capabilities(harness=HARNESS, workspace_file_mentions=True, steering=Tru
 
 def _with_copilot(original: frozenset[str], _module: Any) -> frozenset[str]:
     return original | {HARNESS}
+
+
+class _RewindHarnesses(frozenset[str]):
+    """Canonical harness names that also hold another spelling of one, e.g. ``acp:<slug>``.
+
+    A session can store that spelling, which no fixed list can name.
+    """
+
+    def __contains__(self, harness: object) -> bool:
+        from omnigent.harness_aliases import canonicalize_harness
+
+        return super().__contains__(
+            canonicalize_harness(harness) if isinstance(harness, str) else harness
+        )
+
+    def __or__(self, other: Set[Any]) -> _RewindHarnesses:
+        return _RewindHarnesses(super().__or__(other))
+
+
+def _with_chat_readers(original: frozenset[str], _module: Any) -> frozenset[str]:
+    from omnigent._fork.copilot_commands import READS_THE_CHAT
+
+    return _RewindHarnesses(original | READS_THE_CHAT)
 
 
 def signed_in() -> bool:
@@ -194,6 +232,56 @@ for _patch in (
         _start_folder,
         "f7ce8545c1a42516",
         "show the folder of a Copilot terminal in the resume list, and warn when it is another",
+    ),
+    Patch(
+        _MODES,
+        "PERMISSION_LAUNCH_ARGS",
+        lambda original, _module: {**original, _NATIVE: _LAUNCH_ARGS},
+        None,
+        "start a Copilot terminal in a chosen permission mode",
+    ),
+    Patch(
+        _MODES,
+        "APPROVAL_SKIPPING_PERMISSION_MODES",
+        lambda original, _module: original | {"allow-all"},
+        None,
+        "Copilot's allow-all skips approval, so a created or scheduled session is refused it",
+    ),
+    Patch(
+        _MODES,
+        "PERMISSION_MODE_CONCEPTS",
+        lambda original, _module: {**original, _NATIVE: _MODE_CONCEPTS},
+        None,
+        "a sub-agent on another harness inherits the closest match to Copilot's mode",
+    ),
+    Patch(
+        _MODES,
+        "AUTOMATIC_REVIEW_PERMISSION_MODES",
+        lambda original, _module: {**original, _NATIVE: "assisted"},
+        None,
+        "Copilot's own reviewer answers approvals in its assisted mode",
+    ),
+    Patch(
+        _MODES,
+        "MANUAL_REVIEW_PERMISSION_MODES",
+        lambda original, _module: {**original, _NATIVE: "manual"},
+        None,
+        "name Copilot's manual mode, because its own default can be another one",
+    ),
+    Patch(
+        "omnigent.server.scheduled.harness_settings",
+        "_INHERITED_MODE_HARNESSES",
+        # Copilot keeps its mode as labels, and no other ACP agent has one.
+        lambda original, _module: original | {_NATIVE, HARNESS, "acp"},
+        None,
+        "a session that Copilot starts can take its creator's mode",
+    ),
+    Patch(
+        "omnigent.server.routes.sessions.routes_core",
+        "_REWIND_HARNESSES",
+        _with_chat_readers,
+        None,
+        "/rewind works on every harness whose chat Omnigent reads",
     ),
 ):
     register(_patch)

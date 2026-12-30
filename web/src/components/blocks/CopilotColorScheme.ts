@@ -3,7 +3,6 @@
 
 import type { Terminal } from "@xterm/xterm";
 
-const COPILOT_TERMINAL_ID = "terminal_copilot_main";
 const COLOR_SCHEME_MODE = 2031;
 
 export interface CopilotColorScheme {
@@ -13,14 +12,12 @@ export interface CopilotColorScheme {
   setDark: (isDark: boolean) => void;
 }
 
-/** `null` for any attach but an interactive one to the native Copilot terminal. */
+/** For an interactive attach to the native Copilot terminal. */
 export function copilotColorScheme(
   term: Terminal,
-  attach: { terminalId: string; readOnly: boolean } | undefined,
   isDark: boolean,
   send: (input: string) => void,
-): CopilotColorScheme | null {
-  if (attach?.terminalId !== COPILOT_TERMINAL_ID || attach.readOnly) return null;
+): CopilotColorScheme {
   let dark = isDark;
   const report = () => send(`\x1b[?997;${dark ? 1 : 2}n`);
   // xterm's parser keeps its state between writes, so a split sequence still matches.

@@ -2393,7 +2393,7 @@ MARKER_ENTRIES = (
         f"{_CODEX_HOOKS}test_router_hooks_settings_registers_the_pretooluse_gate",
         "posix_only",
         "expects the bridge path unquoted and with the OS separator; the Windows hook command "
-        "quotes a forward-slash path (test_codex_hooks_generation_fork.py)",
+        "quotes a forward-slash path (test_router_hooks_windows.py)",
     ),
 )
 
@@ -6625,8 +6625,6 @@ def _upstream_reads_without_connections(
 ) -> None:
     if _base_nodeid(request) not in _TESTS_WITHOUT_CONNECTIONS:
         return
-    import asyncio
-
     from omnigent import project_connections
     from omnigent._fork import (
         project_connection_create,
@@ -6642,11 +6640,6 @@ def _upstream_reads_without_connections(
     async def no_connection(**_kwargs: object) -> project_connection_fork.ForkConnection:
         return project_connection_fork.ForkConnection()
 
-    async def file_only(sessions, _projects, session_id, _user_id, project_id) -> bool:
-        return await asyncio.to_thread(
-            sessions.set_conversation_project, session_id, project_id or None
-        )
-
     async def no_sweep(*_args: object, **_kwargs: object) -> object:
         return no_labels
 
@@ -6657,7 +6650,7 @@ def _upstream_reads_without_connections(
     monkeypatch.setattr(project_connection_enforce, "configure_stores", lambda *_args: None)
     monkeypatch.setattr(project_connection_enforce, "_stores", None)
     monkeypatch.setattr(routes_core, "bind_upload_connection", lambda *_args: None)
-    monkeypatch.setattr(routes_core, "move_session", file_only)
+    monkeypatch.setattr(routes_core, "family_to_move", no_labels)
 
 
 # This upstream test compares the whole ``/v1/info`` feature map with upstream's own flags;

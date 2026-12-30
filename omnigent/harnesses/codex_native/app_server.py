@@ -2103,7 +2103,9 @@ def _probe_codex_home(config_overrides: Sequence[str]) -> Path:
     if picker_config:
         config_path = home / "config.toml"
         document = (
-            tomlkit.parse(config_path.read_text()) if config_path.exists() else tomlkit.document()
+            tomlkit.parse(config_path.read_text(encoding="utf-8"))
+            if config_path.exists()
+            else tomlkit.document()
         )
         document.update(picker_config)
         config_path.write_text(tomlkit.dumps(document), encoding="utf-8")

@@ -247,17 +247,43 @@ def test_a_missing_sign_in_is_not_said_to_be_a_missing_program(
         assert harness_readiness.harness_is_configured(harness) is True
 
 
-def test_a_copilot_entry_with_its_own_provider_is_not_called_signed_out(
-    host: Host, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+@pytest.mark.parametrize(
+    ("own", "expected"),
+    [
+        ({"env_passthrough": ["COPILOT_PROVIDER_BASE_URL"]}, True),
+        ({"env_passthrough": ["COPILOT_PROVIDERS_CONFIG"]}, True),
+        ({"env_passthrough": ["GH_TOKEN"]}, True),
+        # Named, but without a value on this host.
+        ({"env_passthrough": ["COPILOT_PROVIDER_API_KEY"]}, "needs-auth"),
+        ({"env_passthrough": ["HTTPS_PROXY"]}, "needs-auth"),
+        ({"command": "copilot --acp --allow-tool shell"}, "needs-auth"),
+        ({"command": "copilot --acp --model gpt-6-luna"}, "needs-auth"),
+        ({"model": "gpt-6-luna"}, "needs-auth"),
+        ({"workspace_file_mentions": False}, "needs-auth"),
+    ],
+)
+def test_a_copilot_entry_needs_the_sign_in_unless_it_has_its_own_provider_or_token(
+    host: Host,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    own: dict[str, object],
+    expected: object,
 ) -> None:
     host.install("copilot", _answer("copilot", PROGRAMS["copilot"][1]))
     _sign_in(monkeypatch, False)
-    agents = [{"name": "Local", "command": "copilot --acp", "env_passthrough": ["PROVIDER_URL"]}]
-    (tmp_path / "config").mkdir()
-    (tmp_path / "config" / "config.yaml").write_text(yaml.safe_dump({"acp": {"agents": agents}}))
+    for name in ("COPILOT_PROVIDER_BASE_URL", "COPILOT_PROVIDERS_CONFIG", "GH_TOKEN"):
+        monkeypatch.setenv(name, "set")
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.example.com")
+    monkeypatch.delenv("COPILOT_PROVIDER_API_KEY", raising=False)
+    # An entry with the built-in agent's own name keeps its id.
+    agents = [{"name": name, "command": "copilot --acp", **own} for name in ("Copilot CLI", "Own")]
+    config = tmp_path / "config" / "config.yaml"
+    config.parent.mkdir()
+    config.write_text(yaml.safe_dump({"acp": {"agents": agents}}))
 
-    assert _state("acp:copilot-cli--local") is True
-    assert _state("acp:copilot-cli") == "needs-auth"
+    assert _state("acp:copilot-cli") == expected
+    assert _state("acp:copilot-cli--own") == expected
+    assert _state("copilot-native") == "needs-auth"
 
 
 @pytest.mark.parametrize("harness", WITH_PROGRAM)

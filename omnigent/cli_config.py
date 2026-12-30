@@ -3289,7 +3289,6 @@ def _manage_copilot_harness() -> None:
         copilot_token_removal_settings,
         gh_cli_github_token,
     )
-    from omnigent.onboarding.copilot_cli_login import copilot_login_credential, named_setup_texts
     from omnigent.onboarding.interactive import select
 
     # Offer the install once on entry (not per loop iteration) when the SDK is
@@ -3300,6 +3299,8 @@ def _manage_copilot_harness() -> None:
         status = _prompt_install_copilot()
         if status == _SOFT_INSTALL_ABORT:
             return
+    from omnigent.onboarding.copilot_cli_login import copilot_login_credential, named_setup_texts
+
     while True:
         config = _load_global_config()
         token_set = copilot_github_token_configured(config)
