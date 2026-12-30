@@ -29,7 +29,12 @@ def hooks_of(bridge_dir: Path) -> CopilotHooks | None:
 def _http_plugin(original: Callable[..., Path], module: Any) -> Any:
     @functools.wraps(original)
     def write_approval_plugin(bridge_dir: Path, **_options: str) -> Path:
-        from omnigent._fork.copilot_native_hooks import EVENTS, hook_headers, hook_url
+        from omnigent._fork.copilot_native_hooks import (
+            EVENTS,
+            hook_headers,
+            hook_url,
+            move_aside,
+        )
 
         session = hooks_of(bridge_dir)
         if session is None:
@@ -60,6 +65,10 @@ def _http_plugin(original: Callable[..., Path], module: Any) -> Any:
                 for name, content in files.items()
             }
         )
+        # Copilot also loads skills, agents and MCP servers that lie in a plugin's folder.
+        for entry in plugin_dir.iterdir():
+            if entry.name not in files:
+                move_aside(entry, bridge_dir)
         return plugin_dir
 
     return write_approval_plugin

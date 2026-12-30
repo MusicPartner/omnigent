@@ -569,6 +569,7 @@ FEATURES: tuple[ForkFeature, ...] = (
             "omnigent/windows_exec.py",
             "omnigent/windows_file_locks.py",
             "omnigent/windows_paths.py",
+            "omnigent/windows_reparse.py",
             "omnigent/windows_utf8_mode.py",
             "dev/fork/*",
             "web/src/components/ForkHarnessKindMark*",

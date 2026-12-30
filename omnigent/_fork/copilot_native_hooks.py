@@ -908,10 +908,10 @@ def _keep_file(path: Path, content: bytes) -> bool:
     """
     folder, bridge_dir = path.parent, path.parent.parent
     if os.path.lexists(folder) and (is_link_or_reparse(folder) or not folder.is_dir()):
-        _move_aside(folder, bridge_dir)
+        move_aside(folder, bridge_dir)
     if os.path.lexists(path):
         if is_link_or_reparse(path) or path.is_dir():
-            _move_aside(path, bridge_dir)
+            move_aside(path, bridge_dir)
         elif path.read_bytes() == content:
             return False
     bridge._ensure_secure_bridge_dir(bridge_dir)
@@ -925,7 +925,7 @@ def _keep_file(path: Path, content: bytes) -> bool:
     return True
 
 
-def _move_aside(path: Path, bridge_dir: Path) -> None:
+def move_aside(path: Path, bridge_dir: Path) -> None:
     """Free the name *path* without following a link or deleting what is there."""
     os.replace(path, bridge_dir / f"replaced-{secrets.token_hex(8)}")
 
