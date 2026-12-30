@@ -718,6 +718,7 @@ export function ApprovalCard({
   const acceptedWithExecPolicy =
     isCodexCommandApproval && response?.action === "accept" && response.content?.remember === true;
   const acceptedAllEdits = response?.content?.allow_all_edits === true;
+  const isClaudePlan = nativeCodingAgentForPolicyName(policyName)?.key === "claude";
   const acceptedAutoMode =
     response?.action === "accept" && response.content?.allow_auto_mode === true;
   const hasPermissionDirectories = Boolean(permissionDirectories?.length);
@@ -1226,11 +1227,7 @@ export function ApprovalCard({
         {requesterLine}
         {isExitPlanMode ? (
           <>
-            <span>
-              {nativeCodingAgentForPolicyName(policyName)?.key === "claude"
-                ? "Claude finished planning and wants to proceed."
-                : message}
-            </span>
+            <span>{isClaudePlan ? "Claude finished planning and wants to proceed." : message}</span>
             {readOnly ? (
               <>
                 <div className="text-ui text-foreground">
@@ -1241,7 +1238,7 @@ export function ApprovalCard({
             ) : (
               <ExitPlanModeReview
                 plan={planMarkdown}
-                onAcceptAuto={allowAllEdits ? submitAllowAllEdits : undefined}
+                onAcceptAuto={isClaudePlan ? submitAllowAllEdits : undefined}
                 onAccept={() => submitBinary("accept")}
                 onReject={submitPlanRejection}
                 acceptKeys={approveKeys}
