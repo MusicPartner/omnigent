@@ -221,7 +221,8 @@ async def start_in_sdk_session(executor: Any, session: Any) -> None:
         servers = await asyncio.to_thread(_for_sdk, executor)
         if not servers:
             return
-        # One that a plugin or the organization configured under the same name stays.
+        # One that a plugin or the organization configured under the same name stays, and so does
+        # one that this session started before it was resumed.
         async with asyncio.timeout(_START_TIMEOUT_S):
             configured = (await session.rpc.mcp.list_configured()).servers
         servers = _without(servers, [server.name for server in configured])
@@ -260,17 +261,12 @@ async def _start(session: Any, name: str, config: dict[str, Any]) -> None:
 
     try:
         from copilot.rpc import (
-            MCPIsServerRunningRequest,
             MCPStartServerConfig,
             MCPStartServerConfigType,
             MCPStartServerRequest,
         )
 
         async with asyncio.timeout(_START_TIMEOUT_S):
-            # A resumed session can still have it.
-            answer = await session.rpc.mcp.is_server_running(MCPIsServerRunningRequest(name))
-            if answer.running:
-                return
             typed = MCPStartServerConfig(
                 **{**config, "type": MCPStartServerConfigType(config["type"])}
             )
