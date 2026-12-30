@@ -23,7 +23,7 @@ from typing import Any, TypeAlias
 
 from omnigent.inner.acp_question_tool import _MCP_SERVER_NAME
 from omnigent.inner.copilot_cli_agent import drives_copilot_cli
-from omnigent.inner.copilot_hook_switch import _read, _repository_folders
+from omnigent.inner.copilot_hook_switch import _repository_folders, read_settings
 
 logger = logging.getLogger(__name__)
 
@@ -114,7 +114,7 @@ def _other_servers(executor: Any, list_servers: ListServers) -> frozenset[str] |
         return None
     for up in _repository_folders(folder):
         for name in _WORKSPACE_FILES:
-            settings = _read(up / name)
+            settings = read_settings(up / name)
             if settings is None:
                 return None
             names.update(settings)

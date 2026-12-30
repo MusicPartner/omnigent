@@ -41,9 +41,9 @@ _SWITCHED_OFF = "This server is switched off in Settings."
 def _saved_off() -> frozenset[str] | None:
     """The servers that Copilot's saved choices switch off, ``None`` when they are unreadable."""
     from omnigent.harnesses.copilot_native import bridge
-    from omnigent.inner.copilot_hook_switch import _read
+    from omnigent.inner.copilot_hook_switch import read_settings
 
-    settings = _read(bridge.copilot_home() / "settings.json")
+    settings = read_settings(bridge.copilot_home() / "settings.json")
     if settings is None:
         return None
     names = settings.get("disabledMcpServers")
