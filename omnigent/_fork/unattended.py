@@ -19,7 +19,12 @@ from omnigent._fork.copilot_modes import (
     MODE,
     PERMISSION_MODES,
 )
-from omnigent._fork.copilot_running_mode import AUTOPILOT, RUNNING_MODES, SEEN_LABEL_KEYS
+from omnigent._fork.copilot_running_mode import (
+    AUTOPILOT,
+    RUNNING_MODES,
+    SEEN_LABEL_KEYS,
+    SEEN_MODE,
+)
 from omnigent._fork.copilot_started_modes import (
     FREEDOM,
     MODES,
@@ -453,8 +458,8 @@ async def running_mode_labels(
     """The review labels of the mode a person picks in a running chat, ``None`` without Copilot."""
     import asyncio
 
-    from omnigent._fork.copilot_running_mode import SEEN_MODE
     from omnigent.errors import ErrorCode, OmnigentError
+    from omnigent.factory.role_launch import role_requires_approval
 
     agent = await asyncio.to_thread(agent_store.get, conv.agent_id) if conv.agent_id else None
     if agent is None:
@@ -470,9 +475,18 @@ async def running_mode_labels(
             f"{list(RUNNING_MODES)}. Choose another one when you start or fork a chat.",
             code=ErrorCode.INVALID_INPUT,
         )
+    # What the person chose in the terminal since, where Plan does not hide it.
+    seen = conv.labels.get(SEEN_MODE, "").removesuffix("+autopilot")
     if mode == AUTOPILOT:
+        if role_requires_approval(conv.labels):
+            raise OmnigentError(
+                "A goal runs in Autopilot, which is not for a Factory role",
+                code=ErrorCode.INVALID_INPUT,
+            )
         # The chat keeps its permission mode, also an Allow all that a person started it with.
         permission = conv.labels.get(MODE) or PERMISSION_MODES[0]
+        if seen in PERMISSION_MODES:
+            permission = min(permission, seen, key=PERMISSION_MODES.index)
         if _AUTOPILOT_PERMISSION.get(form, permission) != permission:
             raise OmnigentError(
                 "Copilot ACP runs Autopilot, which a goal needs, only with the permission mode "
@@ -482,11 +496,7 @@ async def running_mode_labels(
         labels = {LABEL: form, MODE: permission, EXECUTION: AUTOPILOT}
         return _chosen_labels(request, spec, labels, role=False)
     labels = _chosen_labels(request, spec, mode_labels(form, mode), role=True)
-    if (
-        mode == "plan"
-        and conv.labels.get(MODE) == "assisted"
-        and conv.labels.get(SEEN_MODE) != "manual"
-    ):
+    if mode == "plan" and conv.labels.get(MODE) == "assisted" and seen != "manual":
         # The approved plan goes on with the review the chat had, unless the agent's file has
         # become stricter since or the person chose Manual in the terminal.
         reviewed = {**labels, MODE: "assisted"}

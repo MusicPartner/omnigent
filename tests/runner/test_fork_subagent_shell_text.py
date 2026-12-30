@@ -138,9 +138,21 @@ def test_a_command_that_reaches_past_its_session_is_text(harness: str | None) ->
         assert for_terminal(text, harness, names) == _PREFIX + text
 
 
-def test_goal_is_harmless_only_in_claude_code() -> None:
-    assert for_terminal("/goal ship it", "claude-native", set()) == "/goal ship it"
-    assert for_terminal("/goal ship it", "copilot-native", set()) == _PREFIX + "/goal ship it"
+@pytest.mark.parametrize("skills", [set(), {"goal"}])
+@pytest.mark.parametrize(
+    "harness", ["copilot-native", "copilot", "acp", "acp:copilot-cli", "acp:example", None]
+)
+def test_an_agent_cannot_start_autopilot_with_a_goal(
+    harness: str | None, skills: set[str]
+) -> None:
+    """An ACP session can name no agent, so each one is taken for Copilot."""
+    for text in ("/goal ship it", "/goal", " \n/GOAL x", "\ufeff/goal", "\uff0fgoal x"):
+        assert for_terminal(text, harness, skills) == _PREFIX + text
+
+
+@pytest.mark.parametrize("harness", ["claude-native", "claude-sdk", "codex", "codex-native"])
+def test_goal_of_another_program_is_unchanged(harness: str) -> None:
+    assert for_terminal("/goal ship it", harness, set()) == "/goal ship it"
 
 
 def test_a_lone_skill_name_cannot_be_corrected_by_copilot() -> None:
@@ -270,6 +282,8 @@ async def test_a_message_to_a_child_is_text(
         ("claude-native", ("triage",), "/al", _PREFIX + "/al"),
         ("codex-native", None, "/triage", "/triage"),
         (None, None, "/triage", _PREFIX + "/triage"),
+        ("copilot", None, "/goal ship it", _PREFIX + "/goal ship it"),
+        ("acp", None, "/goal ship it", _PREFIX + "/goal ship it"),
     ],
 )
 async def test_the_childs_harness_and_skills_decide(
