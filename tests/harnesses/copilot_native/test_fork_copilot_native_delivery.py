@@ -34,9 +34,19 @@ class _Server:
         # Answers a request for an item in place of the server; ``None`` lets it through.
         self.fault: Callable[[dict[str, Any]], httpx.Response | None] = lambda data: None
         self.loses_answer_of: set[str] = set()
+        # The token totals it took, and the input total that it refuses with this status.
+        self.totals: list[tuple[int, int, int]] = []
+        self.refused_total = (0, 0)
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         event = json.loads(request.content)
+        if event["type"] == "external_session_usage":
+            data = event["data"]
+            total, status = self.refused_total
+            if data["cumulative_input_tokens"] == total:
+                return httpx.Response(status)
+            kinds = ("input", "output", "cache_read_input")
+            self.totals.append(tuple(data[f"cumulative_{kind}_tokens"] for kind in kinds))
         if event["type"] != _EVENTS:
             return httpx.Response(202, json={})
         self.requests += 1
@@ -129,8 +139,62 @@ async def test_a_refused_item_is_put_aside_and_the_chat_goes_on(
     kept = json.loads(kept)
     assert (kept["session_id"], kept["http_status"]) == ("conv_1", status)
     assert kept["payload"]["item_data"]["content"][0]["text"] == "two"
-    # One for each item and one for the notice.
-    assert server.requests == 4
+    # Three tries as in Claude Code, one for each other item and one for the notice.
+    assert server.requests == 3 + 2 + 1
+
+
+async def test_a_short_sign_in_fault_loses_nothing(tmp_path: Path, server: _Server) -> None:
+    server.fault = lambda data: httpx.Response(401) if server.requests <= 4 else None
+
+    await _mirror(tmp_path, _THREE, lambda: "three" in server.texts())
+
+    assert server.texts() == ["one", "two", "three"]
+    assert not (tmp_path / "bridge" / "dead_letter.jsonl").exists()
+
+
+@pytest.mark.parametrize("notice_stored", [True, False])
+async def test_a_missing_item_is_done_when_the_chat_says_so_or_never_can(
+    tmp_path: Path, server: _Server, notice_stored: bool
+) -> None:
+    notices = 0
+
+    def fault(data: dict[str, Any]) -> httpx.Response | None:
+        nonlocal notices
+        if data["source_id"] == "u-2":
+            return httpx.Response(400)
+        if data["item_type"] != "error":
+            return None
+        notices += 1
+        if notices == 1:
+            return httpx.Response(503)
+        return None if notice_stored else httpx.Response(400)
+
+    server.fault = fault
+    await _mirror(tmp_path, _THREE, lambda: "three" in server.texts())
+
+    assert [text[0] for text in server.texts()] == (
+        ["o", "!", "t"] if notice_stored else ["o", "t"]
+    )
+    assert notices == (2 if notice_stored else 1 + 3)
+    kept = (tmp_path / "bridge" / "dead_letter.jsonl").read_text("utf-8").splitlines()
+    assert len(kept) == 1
+
+
+@pytest.mark.parametrize("status", [400, 401])
+async def test_the_next_cost_report_makes_up_for_a_refused_one(
+    tmp_path: Path, server: _Server, status: int
+) -> None:
+    server.refused_total = (1000, status)
+
+    def usage(uuid: str, *counts: int) -> dict[str, Any]:
+        names = ("inputTokens", "outputTokens", "cacheReadTokens")
+        data = {"usage": dict(zip(names, counts, strict=True))}
+        return {"type": "session.usage_record", "id": uuid, "data": data}
+
+    records = [usage("c-1", 1000, 5, 900), usage("c-2", 10, 1, 0)]
+    await _mirror(tmp_path, records, lambda: bool(server.totals))
+
+    assert server.totals == [(1010, 6, 900)]
 
 
 async def test_a_server_that_is_away_is_asked_less_and_less(

@@ -101,6 +101,7 @@ class _Session:
             self.posted[session_id].append(_summary(event))
             return httpx.Response(202, json={})
 
+        monkeypatch.setattr(forwarder, "_SUPERVISOR_INITIAL_BACKOFF_S", 0.02)
         # The mode reporter has a client of its own (test_fork_copilot_native_report.py).
         monkeypatch.setattr(copilot_running_mode, "report_terminal", AsyncMock())
         monkeypatch.setattr(
@@ -435,6 +436,21 @@ def test_refused_posts_are_sent_again_and_hold_up_no_other_sub_agent(
 
     assert posted[_ONE] == []
     assert posted[_TWO] == _POSTS[_TWO]
+
+
+def test_a_refused_cost_report_of_a_sub_agent_still_counts(
+    session: _Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    others = _server_refuses
+
+    def refuses(event: dict[str, Any]) -> bool:
+        return others(event) or event["data"].get("cumulative_input_tokens") == 10
+
+    monkeypatch.setitem(globals(), "_server_refuses", refuses)
+
+    posted = session.launch(_RECORDS)
+
+    assert [post for post in posted[_ONE] if post[0] == "usage"] == [("usage", "20")]
 
 
 def test_only_a_mirrored_result_wakes_nobody(session: _Session) -> None:

@@ -28,6 +28,8 @@ MODE = "omnigent.copilot_permission_mode"
 EXECUTION = "omnigent.copilot_execution_mode"
 # In a report: the chat goes on behind the plan it was started in, so its next start does too.
 PLAN_LEFT = "plan_left"
+# In a report: a person went to Plan in the terminal, where the next start begins as well.
+PLAN_AGAIN = "plan_again"
 # Set at spawn for a session enrolled in the modes; blank for every other Copilot session.
 EXECUTION_ENV = "HARNESS_COPILOT_EXECUTION_MODE"
 # Slash commands that change what a session may do, or move it to a folder that nobody checked;
@@ -192,8 +194,8 @@ def guard_hook(
 ) -> Callable[[Any, Any], Awaitable[dict[str, str] | None]]:
     """Answer a policy ASK in the hook: the runtime may approve a hook ``ask`` without a card.
 
-    The whole call, policy evaluation included, ends after a day, as in Claude Code and Codex:
-    an abandoned card is a denial.
+    An abandoned card is a denial, after a day at the latest. The turn ends before that, as in
+    every form without a terminal: 3 hours after it began (:mod:`omnigent._fork.card_deadline`).
     """
     from omnigent.inner import acp_copilot_policy_hook
     from omnigent.inner.copilot_tool_hook import REPOSITORY_ASK, hook_policy_input

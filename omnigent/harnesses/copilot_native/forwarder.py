@@ -55,7 +55,7 @@ import os
 import re
 import secrets
 from collections.abc import Collection, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import cast
 
@@ -76,6 +76,7 @@ _DEFAULT_POLL_INTERVAL_S = 0.4
 _POST_TIMEOUT_S = 30.0
 # The refusals that the same post can outlast.
 _RETRIED_STATUSES = frozenset({408, 409, 425, 429})
+_MAX_REFUSALS = 3
 
 # Supervisor backoff (mirrors qwen_native_forwarder.supervise_copilot_forwarder).
 _SUPERVISOR_INITIAL_BACKOFF_S = 1.0
@@ -117,6 +118,7 @@ class _ForwardState:
     :param input_tokens: Session input tokens posted so far, cache reads included.
     :param output_tokens: Session output tokens posted so far.
     :param cache_read_tokens: Session cache-read tokens posted so far.
+    :param refusals: How often the server refused each post of the record in front; not kept.
     """
 
     offset: int = 0
@@ -125,6 +127,7 @@ class _ForwardState:
     input_tokens: int = 0
     output_tokens: int = 0
     cache_read_tokens: int = 0
+    refusals: dict[str, int] = field(default_factory=dict)
 
 
 def _read_state(bridge_dir: Path) -> _ForwardState:
@@ -530,10 +533,19 @@ def _item_event(item: _MirrorItem) -> dict[str, object]:
     }
 
 
-def _refused_for_good(exc: httpx.HTTPStatusError) -> bool:
-    """Whether the server would refuse the same post again; as in Claude Code's mirror."""
+def _refused_for_good(state: _ForwardState, uuid: str, exc: httpx.HTTPStatusError) -> bool:
+    """Whether this refusal of the post *uuid* is the last of three tries, as in Claude Code."""
     status = exc.response.status_code
-    return 400 <= status < 500 and status not in _RETRIED_STATUSES
+    if not 400 <= status < 500 or status in _RETRIED_STATUSES:
+        return False
+    state.refusals[uuid] = state.refusals.get(uuid, 0) + 1
+    return state.refusals[uuid] >= _MAX_REFUSALS
+
+
+def _count_usage(state: _ForwardState, usage: _UsageRecord) -> None:
+    state.input_tokens += usage.input_tokens
+    state.output_tokens += usage.output_tokens
+    state.cache_read_tokens += usage.cache_read_tokens
 
 
 async def _put_aside(
@@ -545,25 +557,12 @@ async def _put_aside(
     action: _ForwardAction,
     exc: httpx.HTTPStatusError,
 ) -> None:
-    """Keep what the server refused for good in a file, and say in the chat that it is missing."""
+    """Keep what the server refused for good in a file, and say in the chat that it is missing.
+
+    Raises while the chat cannot be told: then the record itself is tried again too.
+    """
     status = exc.response.status_code
-    _logger.error(
-        "copilot forwarder: the server refused a record (%s), which is put aside; "
-        "session=%s record=%s",
-        status,
-        session_id,
-        action.uuid,
-    )
     if isinstance(action, _MirrorItem):
-        event = _item_event(action)
-        append_dead_letter(
-            bridge_dir,
-            session_id=session_id,
-            event_type="external_conversation_item",
-            payload=cast("dict[str, object]", event["data"]),
-            reason="permanent HTTP failure",
-            http_status=status,
-        )
         notice = _MirrorItem(
             uuid=f"{action.uuid}:missing",
             item_type="error",
@@ -578,8 +577,31 @@ async def _put_aside(
             },
             response_id=f"copilot:{secrets.token_hex(16)}",
         )
-        with contextlib.suppress(httpx.HTTPError):
+        try:
             await _post_conversation_item(client, session_id=session_id, item=notice)
+        except httpx.HTTPStatusError as refusal:
+            if not _refused_for_good(state, notice.uuid, refusal):
+                raise
+        event = _item_event(action)
+        append_dead_letter(
+            bridge_dir,
+            session_id=session_id,
+            event_type="external_conversation_item",
+            payload=cast("dict[str, object]", event["data"]),
+            reason="permanent HTTP failure after retries",
+            http_status=status,
+        )
+    elif isinstance(action, _UsageRecord):
+        # The server takes totals, so the next report makes up for this one.
+        _count_usage(state, action)
+    _logger.error(
+        "copilot forwarder: the server refused a record (%s), which is put aside; "
+        "session=%s record=%s",
+        status,
+        session_id,
+        action.uuid,
+    )
+    state.refusals.clear()
     state.seen_uuids = [*(state.seen_uuids or ()), action.uuid]
     _write_state(bridge_dir, state)
 
@@ -660,14 +682,13 @@ async def _deliver_forward_actions(
                 client, session_id=session_id, state=state, usage=action
             )
             # Count a record only once its totals have been posted.
-            state.input_tokens += action.input_tokens
-            state.output_tokens += action.output_tokens
-            state.cache_read_tokens += action.cache_read_tokens
+            _count_usage(state, action)
         else:
             await _post_external_compaction_status(
                 client, session_id=session_id, status=action.status
             )
         seen[action.uuid] = None
+        state.refusals.clear()
         state.seen_uuids = list(seen)
         state.last_assistant_text = _assistant_text_after_action(state.last_assistant_text, action)
         # Keep the prior offset until every action from this read is delivered.
@@ -732,7 +753,7 @@ async def forward_copilot_events_to_session(
                             actions=[action],
                         )
                     except httpx.HTTPStatusError as exc:
-                        if not _refused_for_good(exc):
+                        if not _refused_for_good(state, action.uuid, exc):
                             raise
                         await _put_aside(
                             client,

@@ -7,7 +7,8 @@ new mode, with the chat it had.
 A person can also change the mode in the terminal. That gives no right: the mode chosen on the page
 stays the limit for the running terminal, and its next start. So the page shows a stricter mode,
 and for a looser one the chosen mode, which is still the one that runs. A plan that was left stays
-left: the next start goes on in agent mode, with the permission mode that was chosen.
+left: the next start goes on in agent mode, with the permission mode that was chosen. Going back to
+Plan in the terminal is kept as well, because that is stricter.
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ from omnigent._fork.copilot_modes import (
     LABEL,
     MODE,
     PERMISSION_MODES,
+    PLAN_AGAIN,
     PLAN_LEFT,
 )
 from omnigent._fork.copilot_native_modes import _RECORDED_PERMISSION, _SHOWN_PERMISSION, Modes
@@ -320,6 +322,7 @@ async def report_terminal(
     start = 0
     shown: dict[str, object] | None = None
     told: str | None = None
+    planned = False
     while True:
         try:
             start = await asyncio.to_thread(_read_on, events_file, start, began, recorded)
@@ -332,7 +335,11 @@ async def report_terminal(
                 "terminal_permission": permission,
                 "reasoning_effort": recorded.get(_EFFORT),
             }
-            if chosen.execution == "plan" and recorded.get("newMode") == "interactive":
+            if recorded.get("newMode") == "plan":
+                planned = now[PLAN_AGAIN] = True
+            elif (planned or chosen.execution == "plan") and (
+                recorded.get("newMode") == "interactive"
+            ):
                 now[PLAN_LEFT] = True
             typed = _typed_permission(recorded)
             looser = typed if typed not in (None, permission) else None
@@ -392,13 +399,14 @@ def _keep_reported_mode(original: Callable[..., Any], _module: object) -> Callab
             SEEN_EFFORT: effort if effort in COPILOT_NATIVE_EFFORTS else None,
         }
         # As for Claude Code and Codex, the next start goes on behind an approved plan, with the
-        # permission mode that a person chose. A report during a change is about the mode before.
-        if (
-            body.data.get(PLAN_LEFT) is True
-            and conv.labels.get(EXECUTION) == "plan"
-            and session_id not in _changing
-        ):
-            seen[EXECUTION] = EXECUTION_MODES[0]
+        # permission mode that a person chose, and in a plan that a person went back to: that is
+        # stricter, so it needs no right. A report during a change is about the mode before.
+        stored = conv.labels.get(EXECUTION)
+        if stored is not None and session_id not in _changing:
+            if body.data.get(PLAN_AGAIN) is True:
+                seen[EXECUTION] = "plan"
+            elif body.data.get(PLAN_LEFT) is True and stored == "plan":
+                seen[EXECUTION] = EXECUTION_MODES[0]
         if seen != {key: conv.labels.get(key) for key in seen}:
             await _write(store, session_id, seen)
             helpers._publish_permission_mode(session_id, mode)
@@ -437,6 +445,6 @@ register(
         "_persist_external_permission_mode_change",
         _keep_reported_mode,
         "1d124da0133b3de9",
-        "a mode changed in Copilot's terminal is shown, and only the end of a plan is kept",
+        "a mode changed in Copilot's terminal is shown; only a plan's end or return is kept",
     )
 )

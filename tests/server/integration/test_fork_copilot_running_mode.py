@@ -400,6 +400,11 @@ async def test_the_sdk_and_acp_report_that_a_plan_was_left(
         ("manual", "plan", {"permission_mode": "allow-all", "plan_left": True}, "agent"),
         ("manual", "plan", {"permission_mode": "manual", "plan_left": "yes"}, "plan"),
         ("manual", "autopilot", {"permission_mode": "manual", "plan_left": True}, "autopilot"),
+        # Chosen again in the terminal, for example after an approved plan. Allow all hides it.
+        ("assisted", "agent", {"permission_mode": "plan", "plan_again": True}, "plan"),
+        ("allow-all", "agent", {"permission_mode": "allow-all", "plan_again": True}, "plan"),
+        ("assisted", "autopilot", {"permission_mode": "plan", "plan_again": True}, "plan"),
+        ("assisted", "agent", {"permission_mode": "plan", "plan_again": "yes"}, "agent"),
     ],
 )
 async def test_the_next_start_goes_on_behind_an_approved_plan(

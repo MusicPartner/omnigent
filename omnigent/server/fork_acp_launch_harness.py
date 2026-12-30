@@ -90,7 +90,8 @@ def slug_readiness(
     return readiness
 
 
-def _session_harness_id(session_id: str) -> str | None:
+def session_harness_id(session_id: str) -> str | None:
+    """The full harness id that the session of *session_id* runs on, ``None`` when unknown."""
     from omnigent.runtime import get_agent_cache, get_agent_store, get_conversation_store
     from omnigent.runtime.workflow import _find_spec_by_name
 
@@ -114,7 +115,7 @@ async def remember_launch(session_id: str, readiness: Mapping[str, object] | Non
     :raises OmnigentError: when a host with *readiness* has no agent for it.
     """
     try:
-        harness = await asyncio.to_thread(_session_harness_id, session_id)
+        harness = await asyncio.to_thread(session_harness_id, session_id)
     except Exception:
         # The frame then keeps the short id, and the host checks only that.
         _logger.warning("Could not read the harness id of a launching session", exc_info=True)

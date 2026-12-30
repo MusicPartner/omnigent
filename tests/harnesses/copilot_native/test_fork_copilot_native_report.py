@@ -152,7 +152,26 @@ async def test_the_page_is_told_each_change_once(
             _record("session.start", reasoningEffort="low") + _execution("plan"), encoding="utf-8"
         )
         await poll_until_async(lambda: len(sent) == 3)
-    assert sent == [event("assisted", None)] * 2 + [event("plan", "low")]
+    path, plan = event("plan", "low")
+    plan["data"]["plan_again"] = True
+    assert sent == [event("assisted", None)] * 2 + [(path, plan)]
+
+
+async def test_the_server_hears_each_time_that_a_person_plans_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Also in a terminal that a restart opened behind an approved plan."""
+    events_file = tmp_path / "events.jsonl"
+    async with _reporting(events_file, monkeypatch) as sent:
+        await poll_until_async(lambda: len(sent) == 1)
+        for count, value in enumerate(("plan", "interactive") * 2, start=2):
+            with events_file.open("a", encoding="utf-8") as recording:
+                recording.write(_execution(value))
+            await poll_until_async(lambda count=count: len(sent) == count)
+    told = [
+        [key for key in ("plan_again", "plan_left") if body["data"].get(key)] for _, body in sent
+    ]
+    assert told == [[], *[["plan_again"], ["plan_left"]] * 2]
 
 
 async def test_the_server_hears_that_the_terminal_left_its_plan(

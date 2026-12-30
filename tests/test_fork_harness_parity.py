@@ -23,6 +23,7 @@ import json
 import os
 import re
 import sys
+import time
 from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from types import SimpleNamespace
@@ -32,6 +33,7 @@ import pytest
 
 from omnigent.harness_plugins import harness_capabilities
 from omnigent.mcp_disabled_servers import HARNESS_EXECUTORS
+from tests import _fork_card_clock as card_clock
 
 # At the top: conftest completes the fake SDK of a module that is loaded before the test.
 from tests.inner.test_copilot_executor import _ev, _install_fake_copilot, _user
@@ -306,12 +308,11 @@ GT, GS, GA = "copilot-native", "copilot", "acp:copilot-cli"
 _Cell: TypeAlias = Callable[[pytest.MonkeyPatch, Path], object] | str
 
 _PICTURE = "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
-_DAY = 86400
-_HOUR = 3600
 
 
-def _constant(module: str, name: str) -> _Cell:
-    return lambda _monkeypatch, _folder: getattr(importlib.import_module(module), name)
+def _hours(measured: Callable[[pytest.MonkeyPatch, Path], float]) -> _Cell:
+    # Each form gives up a minute or less before the limit of the program that waits for it.
+    return lambda monkeypatch, folder: round(measured(monkeypatch, folder) / 3600, 1)
 
 
 def _worker_token(monkeypatch: pytest.MonkeyPatch, _folder: Path) -> object:
@@ -455,23 +456,56 @@ def _terminal_proxy(monkeypatch: pytest.MonkeyPatch, _folder: Path) -> object:
     return "127.0.0.1" in _direct_loopback(TerminalEnvSpec()).get("NO_PROXY", "")
 
 
-def _acp_proxy(_monkeypatch: pytest.MonkeyPatch, _folder: Path) -> object:
-    from omnigent.inner.acp_copilot_policy_hook import keep_loopback_direct
+def _acp_proxy(monkeypatch: pytest.MonkeyPatch, folder: Path) -> object:
+    from omnigent.inner import acp_assisted, copilot_cli_modes
+    from omnigent.inner import acp_copilot_policy_hook as hook
+    from omnigent.inner.acp_executor import AcpAgentConfig, AcpExecutor
 
-    env = {"HTTP_PROXY": "http://proxy.example.com:3128"}
-    keep_loopback_direct(env)
+    async def evaluate(_phase: str, _data: dict[str, Any]) -> None:
+        return None
+
+    monkeypatch.setenv("HTTP_PROXY", "http://proxy.example.com:3128")
+    config = AcpAgentConfig(command="copilot --acp", env_passthrough=("HTTP_PROXY",))
+    executor: Any = AcpExecutor(config, cwd=str(folder))
+    executor._policy_evaluator = evaluate
+    executor._copilot_gate = acp_assisted.AssistedGate(executor)
+    executor._copilot_gate.port = 1234
+    hook.require_gate(executor, copilot_cli_modes.gated(executor))
+    env = executor._build_spawn_env()
+    hook.drop_plugin(executor)
+    assert env["HTTP_PROXY"]
     return "127.0.0.1" in env.get("NO_PROXY", "")
 
 
 def _sweeps(module: str) -> _Cell:
-    return lambda _monkeypatch, _folder: hasattr(
-        importlib.import_module(module), "prune_orphaned_bridge_dirs"
-    )
+    def removed(monkeypatch: pytest.MonkeyPatch, folder: Path) -> object:
+        from omnigent.inner import terminal
+        from omnigent.native import native_bridge_common
+
+        bridge = importlib.import_module(module)
+        monkeypatch.setattr(bridge, "_BRIDGE_ROOT", folder, raising=False)
+        monkeypatch.setattr(bridge, "bridge_root", lambda: folder, raising=False)
+        lost = folder / "lost"
+        lost.mkdir()
+        native_bridge_common.write_owner_pid_marker(lost)
+        # Codex keeps the folder for a week, to go on with the chat.
+        week_ago = time.time() - 8 * 86400
+        for path in (lost / native_bridge_common.OWNER_PID_FILENAME, lost):
+            os.utime(path, (week_ago, week_ago))
+        bridge.prune_orphaned_bridge_dirs()
+        assert lost.exists(), "its runner still lives"
+        monkeypatch.setattr(terminal, "_process_alive", lambda _pid: False)
+        bridge.prune_orphaned_bridge_dirs()
+        return not lost.exists()
+
+    return removed
 
 
-_NO_BRIDGE = "it has no terminal, so no folder of one"
-_NO_LIMIT = "a terminal has no limit: the program says when its turn ends"
-_POSTS_DIRECT = "its hook is a command of ours, which posts without a proxy"
+# A cell without a test says which it is: read in the code, not needed, or a gap ("open: ").
+_READ, _DOES_NOT_APPLY = "read, not tested: ", "does not apply: "
+_NO_TERMINAL = _DOES_NOT_APPLY + "it has no terminal"
+_NO_LIMIT = _DOES_NOT_APPLY + "a terminal's turn has no limit, the program says when it ends"
+_POSTS_DIRECT = _READ + "its hook is a command of ours, which posts without a proxy"
 
 INSIDE: dict[str, tuple[object, dict[str, _Cell]]] = {
     # The keys of other providers are IN-14, open for the terminals and both SDK forms.
@@ -482,29 +516,35 @@ INSIDE: dict[str, tuple[object, dict[str, _Cell]]] = {
             **dict.fromkeys((CS, CX, GS, GA), _worker_token),
         },
     ),
-    "a card waits for a day": (
-        _DAY,
+    "a card in a terminal waits for a day": (
+        24,
         {
-            CC: _constant("omnigent.harnesses.claude_native.hook", "_PERMISSION_TIMEOUT_S"),
-            CS: _constant("omnigent.runtime.harnesses._scaffold", "_POLICY_EVAL_TIMEOUT_S"),
-            CT: _constant(
-                "omnigent.harnesses.codex_native.app_server", "_POLICY_HOOK_TIMEOUT_SECONDS"
-            ),
-            CX: _constant("omnigent.inner.codex_sdk_policy_hook", "HOOK_TIMEOUT_SECONDS"),
-            GT: _constant("omnigent.harnesses.copilot_native.bridge", "APPROVAL_HOOK_TIMEOUT_S"),
-            GS: _constant("omnigent.inner.acp_copilot_policy_hook", "_HOOK_WAIT_SECONDS"),
-            GA: _constant("omnigent.inner.acp_copilot_policy_hook", "_HOOK_WAIT_SECONDS"),
+            CC: _hours(card_clock.claude_terminal),
+            CT: _hours(card_clock.codex_terminal),
+            GT: _hours(card_clock.copilot_terminal),
+            **dict.fromkeys((CS, CX, GS, GA), _NO_TERMINAL),
+        },
+    ),
+    # The card says so: omnigent/_fork/card_deadline.py.
+    "a card without a terminal ends with the turn, after 3 hours": (
+        3,
+        {
+            CS: _hours(card_clock.claude_sdk),
+            CX: _hours(card_clock.codex_sdk),
+            GS: _hours(card_clock.copilot_sdk),
+            GA: _hours(card_clock.copilot_acp),
+            **dict.fromkeys((CC, CT, GT), _NO_LIMIT),
         },
     ),
     # 100 new tokens at 10, 900 cached ones at 1 and 5 of the answer at 100.
     "cached tokens are paid once": (
         2400,
         {
-            CC: "Claude Code reports its own cost",
-            CS: "Anthropic does not count cached tokens as input",
-            CT: "the server takes them out of the sum that the terminal reports",
+            CC: _READ + "Claude Code reports its own cost",
+            CS: _READ + "Anthropic does not count cached tokens as input",
+            CT: _READ + "the server takes them out of the sum that the terminal reports",
             CX: _codex_cost,
-            GT: "the server takes them out of the sum that the terminal reports",
+            GT: _READ + "the server takes them out of the sum that the terminal reports",
             GS: lambda monkeypatch, _folder: _cost(_copilot_turn(monkeypatch, connected=False)[1]),
             GA: _acp_cost,
         },
@@ -522,7 +562,7 @@ INSIDE: dict[str, tuple[object, dict[str, _Cell]]] = {
         True,
         {
             **dict.fromkeys((CC, CS), _claude_telemetry),
-            **dict.fromkeys((CT, CX), "only when the operator turns outbound privacy on"),
+            **dict.fromkeys((CT, CX), _READ + "only when the operator turns outbound privacy on"),
             **dict.fromkeys((GT, GA), _copilot_cli_telemetry),
             GS: _copilot_sdk_telemetry,
         },
@@ -531,8 +571,9 @@ INSIDE: dict[str, tuple[object, dict[str, _Cell]]] = {
         True,
         {
             **dict.fromkeys((CC, CT), _POSTS_DIRECT),
-            CX: "its hook opens the connection itself",
-            **dict.fromkeys((CS, GS), "it asks inside the worker, without a port"),
+            CX: _READ + "its hook opens the connection itself",
+            **dict.fromkeys((CS, GS), _READ + "it asks inside the worker, without a port"),
+            # That the start uses it: tests/runner/test_copilot_native_policy_launch_fork.py.
             GT: _terminal_proxy,
             GA: _acp_proxy,
         },
@@ -543,16 +584,16 @@ INSIDE: dict[str, tuple[object, dict[str, _Cell]]] = {
             CC: _sweeps("omnigent.harnesses.claude_native.bridge"),
             CT: _sweeps("omnigent.harnesses.codex_native.bridge"),
             GT: "open: IN-12, only when the session is deleted",
-            **dict.fromkeys((CS, CX, GS, GA), _NO_BRIDGE),
+            **dict.fromkeys((CS, CX, GS, GA), _NO_TERMINAL),
         },
     ),
+    # The three run in the same worker, so they share its limit.
     "a silent turn ends after an hour": (
-        _HOUR,
+        1,
         {
             **dict.fromkeys((CC, CT, GT), _NO_LIMIT),
             **dict.fromkeys(
-                (CS, CX, GS),
-                _constant("omnigent.runtime.harnesses._scaffold", "_DEFAULT_TURN_IDLE_TIMEOUT_S"),
+                (CS, CX, GS), _hours(lambda *_: card_clock.turn_seconds(card_clock.silent))
             ),
             GA: "open: IN-9, after 5 minutes, or 30 while a tool runs",
         },
@@ -567,7 +608,9 @@ def test_every_form_has_a_cell_for_each_rule_inside() -> None:
     for rule, (_expected, cells) in INSIDE.items():
         assert set(cells) == forms, rule
         assert all(cells.values()), rule
-        assert sum(isinstance(cell, str) for cell in cells.values()) <= 5, rule
+        texts = [cell for cell in cells.values() if isinstance(cell, str)]
+        assert len(texts) <= 5, rule
+        assert all(text.startswith((_READ, _DOES_NOT_APPLY, "open: ")) for text in texts), rule
 
 
 @pytest.mark.parametrize(
@@ -586,6 +629,39 @@ def test_the_forms_do_the_same_inside(
     probe = cells[form]
     assert callable(probe)
     assert probe(monkeypatch, tmp_path) == expected
+
+
+_SCAFFOLD = "omnigent.runtime.harnesses._scaffold"
+_COPILOT_GATE = "omnigent.inner.acp_copilot_policy_hook"
+
+
+@pytest.mark.parametrize(
+    ("limit", "measured"),
+    [
+        *(
+            (f"{_SCAFFOLD}.{limit}", form)
+            for limit in ("_TURN_ABSOLUTE_TIMEOUT_S", "_POLICY_EVAL_TIMEOUT_S")
+            for form in ("claude_sdk", "codex_sdk", "copilot_sdk", "copilot_acp")
+        ),
+        ("omnigent.inner.codex_sdk_policy_hook.HOOK_TIMEOUT_SECONDS", "codex_sdk"),
+        (f"{_COPILOT_GATE}.GATE_REVIEW_SECONDS", "copilot_sdk"),
+        ("omnigent.inner.acp_assisted.GATE_REVIEW_SECONDS", "copilot_acp"),
+        (f"{_COPILOT_GATE}._HOOK_WAIT_SECONDS", "copilot_acp"),
+        ("omnigent.harnesses.claude_native.hook._PERMISSION_TIMEOUT_S", "claude_terminal"),
+        (
+            "omnigent.harnesses.codex_native.app_server._POLICY_HOOK_TIMEOUT_SECONDS",
+            "codex_terminal",
+        ),
+        ("omnigent.harnesses.copilot_native.bridge.APPROVAL_HOOK_TIMEOUT_S", "copilot_terminal"),
+    ],
+)
+def test_the_rules_about_cards_see_a_limit_that_is_cut(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, limit: str, measured: str
+) -> None:
+    monkeypatch.setattr(limit, 60)
+    # Nothing emits here, so the idle window alone would not end the turn sooner.
+    monkeypatch.setattr(f"{_SCAFFOLD}._TURN_IDLE_TIMEOUT_S", 30.0)
+    assert getattr(card_clock, measured)(monkeypatch, tmp_path) <= 61
 
 
 @pytest.mark.parametrize(

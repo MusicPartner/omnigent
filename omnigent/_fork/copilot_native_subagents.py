@@ -11,6 +11,7 @@ import contextlib
 import functools
 import hashlib
 import logging
+import time
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
@@ -56,6 +57,7 @@ class _Child:
     :param state_dir: Holds the ids of its posted records and its token totals.
     :param posted_up_to: File offset behind its last posted record, or behind the history.
     :param pending: Its records still to follow, and whether to post what they say.
+    :param next_try: When a post that the server refused goes again, on the monotonic clock.
     """
 
     agent_id: str
@@ -66,6 +68,7 @@ class _Child:
     posted_up_to: int = 0
     turn: _Turn = field(default_factory=_Turn)
     pending: deque[tuple[bool, dict[str, Any]]] = field(default_factory=deque)
+    next_try: float = 0.0
 
     def is_shown(self) -> bool:
         """Whether this launch or an earlier one has something to show for it.
@@ -114,11 +117,18 @@ class _Subagents:
         """Post what is new."""
         import httpx
 
+        stops = self.cli_gone
         await self.collect()
         for child in self._children.values():
+            if not stops and time.monotonic() < child.next_try:
+                continue
             try:
                 await self._deliver(child)
             except (httpx.HTTPError, ValueError):
+                if refusals := sum(child.state.refusals.values()):
+                    # As the main agent's mirror waits; the other sub-agents go on.
+                    wait_s = self._module._SUPERVISOR_INITIAL_BACKOFF_S * 2 ** (refusals - 1)
+                    child.next_try = time.monotonic() + wait_s
                 _logger.warning(
                     "Could not mirror Copilot sub-agent %s; trying again",
                     child.agent_id,
@@ -264,7 +274,7 @@ class _Subagents:
                 actions=[action],
             )
         except httpx.HTTPStatusError as exc:
-            if not self._module._refused_for_good(exc):
+            if not self._module._refused_for_good(child.state, action.uuid, exc):
                 raise
             if child.session_id and exc.response.status_code != 404:
                 await self._module._put_aside(
@@ -277,6 +287,9 @@ class _Subagents:
                 )
                 return
             _logger.warning("Dropped a record of Copilot sub-agent %s: %s", child.agent_id, exc)
+            if isinstance(action, self._module._UsageRecord):
+                _add_usage(child.state, action)
+            child.state.refusals.clear()
             dropped = _DELETED if child.session_id else action.uuid
             child.state.seen_uuids = [*(child.state.seen_uuids or ()), dropped]
             self._module._write_state(child.state_dir, child.state)
