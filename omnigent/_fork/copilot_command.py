@@ -292,12 +292,13 @@ def _true_resume_hint(original: Callable[..., None], module: Any) -> Any:
 
     @functools.wraps(original)
     def hint(**options: Any) -> None:
+        from omnigent._fork.copilot_import import recorded_id
         from omnigent.harnesses.copilot_native import bridge
 
         start = _start.get(None)
         session_id = start.session_id if start else None
         restored = session_id is not None and bridge.copilot_session_recording_exists(
-            bridge.copilot_session_id_for_conversation(session_id)
+            recorded_id(session_id)
         )
         original(**{**options, "restored": restored})
 

@@ -20,6 +20,7 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from omnigent._fork.copilot_import import is_import_of
 from omnigent._fork.copilot_native_attachments import with_earlier_files
 from omnigent._fork.copilot_native_launch import (
     HARNESS,
@@ -340,7 +341,12 @@ def _launch_config(original: Callable[..., Any], module: Any) -> Callable[..., A
             cfg=load_effective_config(workspace=config.workspace),
         )
         config = replace(config, terminal_launch_args=args or None)
-        own_id = bridge.copilot_session_id_for_conversation(session_id)
+        imported = is_import_of(session_id, config.external_session_id)
+        own_id = (
+            config.external_session_id
+            if imported
+            else bridge.copilot_session_id_for_conversation(session_id)
+        )
         if config.external_session_id not in (None, own_id):
             raise _not_supported(
                 "GitHub Copilot was not started, because this session names a Copilot "
@@ -374,7 +380,9 @@ def _launch_config(original: Callable[..., Any], module: Any) -> Callable[..., A
             ),
         )
         # Copilot starts a recording with the first message, so with one the history was sent.
-        if config.fork_carry_history and server_client is not None and not events_file.exists():
+        # An imported chat has none on another computer than its own.
+        carries_history = config.fork_carry_history or imported
+        if carries_history and server_client is not None and not events_file.exists():
             try:
                 items = await _fetch_all_session_items_for_claude_resume(server_client, session_id)
                 items = await with_earlier_files(

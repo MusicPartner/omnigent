@@ -112,13 +112,14 @@ def _start_folder(original: Callable[[Any], Any], module: Any) -> Any:
 
     @functools.wraps(original)
     def launch_state(row: Any) -> Any:
+        from omnigent._fork.copilot_import import recorded_id
         from omnigent._wrapper_labels import COPILOT_NATIVE_WRAPPER_VALUE
         from omnigent.harnesses.copilot_native import bridge
 
         labels = getattr(row, "labels", None) or {}
         if labels.get(module._CLAUDE_NATIVE_WRAPPER_LABEL_KEY) != COPILOT_NATIVE_WRAPPER_VALUE:
             return original(row)
-        recording = bridge.copilot_events_file(bridge.copilot_session_id_for_conversation(row.id))
+        recording = bridge.copilot_events_file(recorded_id(row.id))
         try:
             with recording.open(encoding="utf-8") as lines:
                 folder = json.loads(next(lines))["data"]["context"]["cwd"]

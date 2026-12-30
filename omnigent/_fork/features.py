@@ -91,6 +91,7 @@ _TOPIC_OWNERS = {
     "copilot_harness_lists": "copilot",
     "copilot_command": "copilot",
     "copilot_live_mcp": "copilot",
+    "copilot_import": "copilot",
     "process_logging_quiet_http": "upstream_fixes",
     "mux_proxies": "windows",
     "credentials_fail_closed": "secrets",

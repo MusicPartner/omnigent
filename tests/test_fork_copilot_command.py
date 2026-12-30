@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 import click
@@ -182,10 +183,11 @@ async def test_a_chat_without_a_terminal_names_the_command_that_resumes_it() -> 
 
 @pytest.mark.parametrize("recorded", [True, False])
 def test_the_hint_of_a_relaunched_terminal_is_true(
-    monkeypatch: pytest.MonkeyPatch, recorded: bool
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, recorded: bool
 ) -> None:
     hints: list[dict[str, Any]] = []
     monkeypatch.setattr(bridge, "copilot_session_recording_exists", lambda _session: recorded)
+    monkeypatch.setenv("COPILOT_HOME", str(tmp_path))
     hint = copilot_command._true_resume_hint(lambda **options: hints.append(options), main)
     token = copilot_command._start.set(copilot_command._Start(session_id="conv_1"))
     try:

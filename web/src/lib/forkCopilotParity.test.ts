@@ -7,6 +7,7 @@ import { effortLevelsForConv } from "./composerCapabilities";
 import { missingHarnessCredentialCopy } from "./harnessSetup";
 import { isSessionStoppable } from "./sessionStop";
 import type { NativeModelOption } from "./types";
+import { IMPORT_SOURCES } from "@/pages/settings/search/catalog/import";
 
 it("offers Stop for a Copilot terminal that was started from the command line", () => {
   const labels = { "omnigent.wrapper": "copilot-native-ui" };
@@ -43,4 +44,8 @@ it.each([
   [null, "host_1", undefined],
 ])("lists the person's Copilot servers in /mcp: %s on %s", (harness, host, key) => {
   expect(copilotHostMcpKey(harness, host)).toBe(key);
+});
+
+it("offers the chats of GitHub Copilot for an import", () => {
+  expect(IMPORT_SOURCES).toContainEqual({ value: "copilot", label: "GitHub Copilot" });
 });

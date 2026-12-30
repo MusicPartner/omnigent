@@ -6357,7 +6357,7 @@ export function isUnboundCodingFork(params: {
 // resume path (blank context regardless of host); kiro/qwen resume only from a
 // local recording file that exists on the original machine, so a different host
 // starts blank. The in-app resume picker is restricted to this portable set.
-const HOST_PORTABLE_IMPORT_SOURCES = new Set(["claude", "codex", "pi", "opencode"]);
+const HOST_PORTABLE_IMPORT_SOURCES = new Set(["claude", "codex", "copilot", "pi", "opencode"]);
 
 /**
  * Whether an unbound session may be resumed in-app via the "Resume on a machine"
