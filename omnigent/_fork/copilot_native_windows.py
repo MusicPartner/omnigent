@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import os
 import shutil
 import sys
 from collections.abc import Callable
@@ -62,21 +63,77 @@ def _relay_with_the_data_folder(original: Callable[..., Any], module: Any) -> An
     return build
 
 
-def _make_private(folder: Path, *, holds_sessions: bool = False) -> None:
-    """Create *folder* for this user only, or close the one that is there as Claude Code does."""
+def _make_private(
+    folder: Path, *, holds_sessions: bool = False, session: Path | None = None
+) -> None:
+    """Create *folder* for this user only, or close the one that is there as Claude Code does.
+
+    :param session: The session's folder, when *folder* is one in it.
+    """
+    from omnigent.inner import windows_private_path
     from omnigent.inner.claude_sdk_key_file import _WindowsOwnerAcl
-    from omnigent.inner.windows_private_path import keep_directory_private
+    from omnigent.windows_reparse import is_link_or_reparse
 
     try:
         with contextlib.suppress(FileExistsError):
             _WindowsOwnerAcl().create_directory(folder)
             return
-        keep_directory_private(folder, content=not holds_sessions, setting="OMNIGENT_DATA_DIR")
+        if not (
+            holds_sessions
+            or owner_only(folder)
+            or is_link_or_reparse(folder)
+            or not windows_private_path.owned_by_this_user(folder)
+        ):
+            # Closed, but not verified: when this fails, the next start tries again.
+            windows_private_path.protect_private_path(
+                folder, directory=True, finished=False, pass_on=False
+            )
+            _move_links_out(folder, session or folder)
+            _forget_the_position(folder)
+        windows_private_path.keep_directory_private(
+            folder, content=not holds_sessions, setting="OMNIGENT_DATA_DIR"
+        )
     except OSError as exc:
         raise RuntimeError(
             f"Other accounts could have written to {folder}, so GitHub Copilot was not started. "
             "Stop its sessions, delete the folder and start again."
         ) from exc
+
+
+def _move_links_out(folder: Path, session: Path) -> None:
+    """Close all below the closed *folder*, and free the name of each link and second file name.
+
+    Upstream writes through fixed names there and would write to what another account can read.
+    """
+    from omnigent._fork.copilot_native_hooks import move_aside
+    from omnigent.inner.windows_private_path import protect_private_path
+    from omnigent.windows_reparse import is_link_or_reparse
+
+    def leads_out(entry: Path) -> bool:
+        return is_link_or_reparse(entry) or (not entry.is_dir() and entry.lstat().st_nlink > 1)
+
+    for entry in list(folder.iterdir()):
+        try:
+            if not leads_out(entry):
+                protect_private_path(entry, directory=entry.is_dir())
+            # Until it was closed, another account could still make it one.
+            if leads_out(entry):
+                move_aside(entry, session)
+            elif entry.is_dir():
+                _move_links_out(entry, session)
+        except OSError:
+            # A running session removes files too.
+            if os.path.lexists(entry):
+                raise
+
+
+def _forget_the_position(bridge_dir: Path) -> None:
+    """Remove what the chat has of the recording: the mirror works it out from the recording."""
+    from omnigent.harnesses.copilot_native.forwarder import _STATE_FILE
+
+    (bridge_dir / _STATE_FILE).unlink(missing_ok=True)
+    if (bridge_dir / "subagents").is_dir():
+        shutil.rmtree(bridge_dir / "subagents")
 
 
 @replaces_upstream
@@ -92,9 +149,11 @@ def _private_folder(original: Callable[..., Any], module: Any) -> Any:
         # The data folder, which other harnesses keep their folders in too.
         claude_bridge._ensure_private_dir(folder.parent, None)
         _make_private(folder, holds_sessions=True)
+        session = None
         for name in path.relative_to(folder).parts:
             folder = folder / name
-            _make_private(folder)
+            session = session or folder
+            _make_private(folder, session=session)
 
     return ensure_dir
 

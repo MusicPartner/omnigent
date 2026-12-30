@@ -9,12 +9,14 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from dataclasses import asdict
 from pathlib import Path
 
 import pytest
 
 from omnigent._fork import copilot_native_windows
-from omnigent.harnesses.copilot_native import bridge, main
+from omnigent.harnesses.copilot_native import bridge, forwarder, main
+from tests.harnesses.copilot_native.test_state_fork import _Mirror, _recording
 
 pytestmark = pytest.mark.windows_only
 
@@ -52,8 +54,8 @@ def test_an_own_folder_open_to_others_is_closed_and_keeps_its_content(root: Path
     """As Claude Code's: running sessions live in it."""
     session = root / "session"
     bridge._ensure_dir(root)
-    (session / "subagents").mkdir(parents=True)
-    names = ("bridge.json", "copilot_forwarder.json", "subagents/copilot_forwarder.json")
+    (session / "copilot-plugin").mkdir(parents=True)
+    names = ("bridge.json", "copilot-plugin/hooks.json")
     for name in names:
         (session / name).write_text('{"token": "kept"}', encoding="utf-8")
         _grant_everyone(session / name, inherit=False)
@@ -64,6 +66,90 @@ def test_an_own_folder_open_to_others_is_closed_and_keeps_its_content(root: Path
     for name in names:
         assert (session / name).read_text(encoding="utf-8") == '{"token": "kept"}'
         assert _readers(session / name).count(":(") == 1
+
+
+def test_the_terminals_address_is_not_written_to_a_file_of_another_account(
+    root: Path, tmp_path: Path
+) -> None:
+    """Upstream writes it through a fixed name, which a planted hard link can take."""
+    session = root / "session"
+    bridge._ensure_dir(root)
+    (session / "copilot-plugin").mkdir(parents=True)
+    theirs = tmp_path / "theirs"
+    theirs.write_text("theirs", encoding="utf-8")
+    _grant_everyone(theirs, inherit=False)
+    for name in ("tmux.json.tmp", "bridge.json.tmp", "copilot-plugin/hooks.json"):
+        (session / name).hardlink_to(theirs)
+    _grant_everyone(session)
+
+    bridge.write_mcp_bridge_config(session)
+    bridge.write_tmux_target(session, socket_path=Path("shared"), tmux_target="one:0.0")
+
+    for name in ("tmux.json", "bridge.json"):
+        assert (session / name).stat().st_nlink == 1
+        assert _readers(session / name).count(":(") == 1
+    assert theirs.read_text(encoding="utf-8") == "theirs"
+    assert list((session / "copilot-plugin").iterdir()) == []
+
+
+def test_a_planted_junction_does_not_lead_the_mirror_out_of_the_folder(
+    root: Path, tmp_path: Path
+) -> None:
+    import _winapi
+
+    session = root / "session"
+    bridge._ensure_dir(root)
+    session.mkdir()
+    theirs = tmp_path / "theirs"
+    theirs.mkdir()
+    (theirs / "file").write_text("theirs", encoding="utf-8")
+    _winapi.CreateJunction(str(theirs), str(session / "subagents"))
+    _grant_everyone(session)
+
+    bridge.prepare_bridge_files(session)
+    forwarder._write_state(session / "subagents", forwarder._ForwardState(offset=1))
+
+    assert [path.name for path in theirs.iterdir()] == ["file"]
+    assert (session / "subagents" / forwarder._STATE_FILE).is_file()
+
+
+def test_planted_counts_are_made_again_and_nothing_is_posted_twice(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mirror = _Mirror(tmp_path, monkeypatch)
+    mirror.bridge_dir = session = root / "session"
+    bridge.prepare_bridge_files(session)
+    old = _recording("three_tool_rounds")
+    mirror.launch(old)
+    counted = forwarder._read_state(session).input_tokens
+    assert counted
+    planted = forwarder._ForwardState(seen_uuids=["made-up"])
+    (session / forwarder._STATE_FILE).write_text(json.dumps(asdict(planted)), encoding="utf-8")
+    _grant_everyone(session)
+    mirror.restart_runner()
+
+    bridge.prepare_bridge_files(session)
+
+    assert mirror.launch(old) == []
+    assert forwarder._read_state(session).input_tokens == counted
+
+
+def test_nothing_of_a_sub_agent_is_posted_twice_after_its_position_is_removed(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.harnesses.copilot_native.test_subagents_fork import _RECORDS, _Session
+
+    chat = _Session(tmp_path, monkeypatch)
+    chat.bridge_dir = session = root / "session"
+    bridge.prepare_bridge_files(session)
+    before = {name: list(posts) for name, posts in chat.launch(_RECORDS).items()}
+    assert len(before) > 1 and (session / "subagents").is_dir()
+    _grant_everyone(session)
+
+    bridge.prepare_bridge_files(session)
+
+    assert not (session / "subagents").exists()
+    assert chat.launch(_RECORDS) == before
 
 
 def test_an_open_root_is_closed_and_keeps_the_running_sessions(root: Path) -> None:
