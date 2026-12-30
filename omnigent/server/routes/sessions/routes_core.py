@@ -36,6 +36,7 @@ from starlette.websockets import WebSocketState
 
 from omnigent._fork import unattended
 from omnigent._fork.copilot_commands import reads_the_chat
+from omnigent._fork.copilot_running_mode import RUNNING_MODES, change_mode
 from omnigent._fork.project_connection_create import bind_upload_connection
 from omnigent._fork.project_connection_fork import connect_fork
 from omnigent._fork.project_connection_move import move_session, refuse_unrouted_move
@@ -5277,6 +5278,7 @@ def register_core_routes(
             requested_codex_collaboration_mode = body.collaboration_mode
         permission_mode_requested = "permission_mode" in body.model_fields_set
         requested_permission_mode: str | None = None
+        copilot_mode_labels: dict[str, str] | None = None
         if permission_mode_requested:
             if body.permission_mode is None:
                 raise OmnigentError(
@@ -5299,11 +5301,20 @@ def register_core_routes(
 
                 allowed_permission_modes = DEVIN_PERMISSION_MODES
             else:
-                raise OmnigentError(
-                    "permission_mode is only supported for claude-native and "
-                    "devin-native sessions",
-                    code=ErrorCode.INVALID_INPUT,
+                copilot_mode_labels = await unattended.running_mode_labels(
+                    request,
+                    conv_for_permission_mode,
+                    body.permission_mode,
+                    agent_store,
+                    agent_cache,
                 )
+                if copilot_mode_labels is None:
+                    raise OmnigentError(
+                        "permission_mode is only supported for claude-native and "
+                        "devin-native sessions",
+                        code=ErrorCode.INVALID_INPUT,
+                    )
+                allowed_permission_modes = RUNNING_MODES
             if body.permission_mode not in allowed_permission_modes:
                 raise OmnigentError(
                     f"permission_mode must be one of {sorted(allowed_permission_modes)}",
@@ -6230,7 +6241,10 @@ def register_core_routes(
                 _codex_plan_enabled,
                 _runner_result,
             )
-        if requested_permission_mode is not None and live_forward:
+        if copilot_mode_labels is not None:
+            if live_forward:
+                await change_mode(updated, copilot_mode_labels, conversation_store, runner_router)
+        elif requested_permission_mode is not None and live_forward:
             if await _session_change_runner_resolvable(session_id, runner_router):
                 mode_event: dict[str, object] = {
                     "type": "permission_mode_change",

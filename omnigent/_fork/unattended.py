@@ -19,6 +19,7 @@ from omnigent._fork.copilot_modes import (
     MODE,
     PERMISSION_MODES,
 )
+from omnigent._fork.copilot_running_mode import RUNNING_MODES, SEEN_LABEL_KEYS
 from omnigent._fork.copilot_started_modes import (
     FREEDOM,
     MODES,
@@ -309,10 +310,10 @@ def _reserve(
         if isinstance(keys, dict) and (
             CLAUDE_NATIVE_BRIDGE_ID_LABEL_KEY in keys or CODEX_NATIVE_BRIDGE_ID_LABEL_KEY in keys
         ):
-            for key in REVIEW_LABEL_KEYS:
+            for key in REVIEW_LABEL_KEYS + SEEN_LABEL_KEYS:
                 keys.pop(key, None)
         present = set(keys)
-        if present.intersection(REVIEW_LABEL_KEYS):
+        if present.intersection(REVIEW_LABEL_KEYS + SEEN_LABEL_KEYS):
             raise OmnigentError("Unattended review is server-owned", code=ErrorCode.INVALID_INPUT)
         original(present)
 
@@ -354,9 +355,12 @@ def fork_dropped_label_keys(
     """
     from omnigent.server.routes.scheduled_task_permissions import request_from_agent
 
+    seen = frozenset(SEEN_LABEL_KEYS)  # the source's terminal reported them, not the fork's
     if agent_changed:
-        return frozenset(REVIEW_LABEL_KEYS)
-    return _dropped_without_a_person(source_labels) if request_from_agent(request) else frozenset()
+        return seen.union(REVIEW_LABEL_KEYS)
+    return seen | (
+        _dropped_without_a_person(source_labels) if request_from_agent(request) else frozenset()
+    )
 
 
 async def fork_mode_labels(
@@ -374,28 +378,62 @@ async def fork_mode_labels(
     :param harness_override: The harness the fork runs it on, when not the agent's own.
     :param role: Whether the fork is of a Factory role, which always asks for approval.
     """
+    from omnigent.errors import ErrorCode, OmnigentError
+
+    if mode is None:
+        return {}
+    form, spec = await _form_and_spec(agent, agent_cache, harness_override)
+    if form is None or mode not in MODES:
+        raise OmnigentError(
+            f"permission_mode of a fork must be one of {list(MODES)}, on a GitHub Copilot agent",
+            code=ErrorCode.INVALID_INPUT,
+        )
+    return _chosen_labels(request, form, spec, mode, role=role)
+
+
+async def _form_and_spec(
+    agent: Agent,
+    agent_cache: AgentCache | None,
+    harness_override: str | None,
+    sub_agent_name: str | None = None,
+) -> tuple[str | None, AgentSpec]:
+    """The form of Copilot that *agent* runs on, ``None`` for another harness, and its file.
+
+    :param sub_agent_name: The worker of *agent* whose own file counts instead.
+    """
     import asyncio
 
     from omnigent.errors import ErrorCode, OmnigentError
     from omnigent.harness_aliases import canonicalize_harness
     from omnigent.runtime import get_agent_cache
-    from omnigent.server.routes.scheduled_task_permissions import request_from_agent
+    from omnigent.runtime.workflow import _find_spec_by_name
 
-    if mode is None:
-        return {}
     spec = await asyncio.to_thread(
         (agent_cache or get_agent_cache()).load_spec,
         agent.id,
         agent.bundle_location,
         expand_env=agent.operator_authored,
     )
+    if sub_agent_name:
+        worker = _find_spec_by_name(spec, sub_agent_name)
+        if worker is None:
+            # A mirrored sub-agent, or a worker that has left the file: its limit is unknown.
+            raise OmnigentError(
+                "The permission mode of this sub-agent can't be changed",
+                code=ErrorCode.INVALID_INPUT,
+            )
+        spec = worker
     declared = harness_override or spec.executor.config.get("harness")
-    form = copilot_form(canonicalize_harness(declared), declared)
-    if form is None or mode not in MODES:
-        raise OmnigentError(
-            f"permission_mode of a fork must be one of {list(MODES)}, on a GitHub Copilot agent",
-            code=ErrorCode.INVALID_INPUT,
-        )
+    return copilot_form(canonicalize_harness(declared), declared), spec
+
+
+def _chosen_labels(
+    request: Request, form: str, spec: AgentSpec, mode: str, *, role: bool
+) -> dict[str, str]:
+    """The review labels of *mode* when a person may choose it for an agent with *spec*."""
+    from omnigent.errors import ErrorCode, OmnigentError
+    from omnigent.server.routes.scheduled_task_permissions import request_from_agent
+
     if request_from_agent(request) or (role and mode == "allow-all"):
         raise OmnigentError(
             "This permission mode is for a person to choose, and not for a Factory role",
@@ -403,6 +441,48 @@ async def fork_mode_labels(
         )
     labels = mode_labels(form, mode)
     _keep_spec_mode(spec, labels)
+    return labels
+
+
+async def running_mode_labels(
+    request: Request,
+    conv: Conversation,
+    mode: str,
+    agent_store: AgentStore,
+    agent_cache: AgentCache | None,
+) -> dict[str, str] | None:
+    """The review labels of the mode a person picks in a running chat, ``None`` without Copilot."""
+    import asyncio
+
+    from omnigent._fork.copilot_running_mode import SEEN_MODE
+    from omnigent.errors import ErrorCode, OmnigentError
+
+    agent = await asyncio.to_thread(agent_store.get, conv.agent_id) if conv.agent_id else None
+    if agent is None:
+        return None
+    form, spec = await _form_and_spec(
+        agent, agent_cache, conv.harness_override, conv.sub_agent_name
+    )
+    if form is None:
+        return None
+    if mode not in RUNNING_MODES:
+        raise OmnigentError(
+            f"A running GitHub Copilot chat changes its permission_mode to one of "
+            f"{list(RUNNING_MODES)}. Choose another one when you start or fork a chat.",
+            code=ErrorCode.INVALID_INPUT,
+        )
+    labels = _chosen_labels(request, form, spec, mode, role=True)
+    if (
+        mode == "plan"
+        and conv.labels.get(MODE) == "assisted"
+        and conv.labels.get(SEEN_MODE) != "manual"
+    ):
+        # The approved plan goes on with the review the chat had, unless the agent's file has
+        # become stricter since or the person chose Manual in the terminal.
+        reviewed = {**labels, MODE: "assisted"}
+        with contextlib.suppress(OmnigentError):
+            _keep_spec_mode(spec, reviewed)
+            return reviewed
     return labels
 
 
@@ -432,7 +512,7 @@ def wrap_run_copy_dropped_label_keys(
 
     @functools.wraps(original)
     def dropped(source_labels: dict[str, str], *, agent_changed: bool) -> frozenset[str]:
-        keys = original(source_labels, agent_changed=agent_changed)
+        keys = original(source_labels, agent_changed=agent_changed).union(SEEN_LABEL_KEYS)
         if agent_changed:
             return keys.union(REVIEW_LABEL_KEYS)
         return keys | _dropped_without_a_person(source_labels)

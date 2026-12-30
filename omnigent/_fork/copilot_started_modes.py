@@ -331,7 +331,9 @@ def refuse_without_approvals(
         or any(arg.startswith("--allow-all") or arg == "--yolo" for arg in args or ())
     ):
         raise OmnigentError(
-            "A session cannot skip permission checks", code=ErrorCode.INVALID_INPUT
+            "A session cannot skip permission checks with launch arguments such as --yolo or "
+            "--allow-all-tools. Remove them and choose a permission mode when you start the chat.",
+            code=ErrorCode.INVALID_INPUT,
         )
 
 

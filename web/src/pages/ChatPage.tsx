@@ -193,6 +193,7 @@ import {
   recallFileMentions,
 } from "@/lib/composerMentions";
 import { clearsIntoNewSession, readsTheChat, takesLoopTimers } from "@/lib/forkCopilotCommands";
+import { copilotTerminalEffort, forCopilot, isCopilotSession } from "@/lib/forkCopilotModes";
 import { COMPACTS_WITHOUT_TEXT, copilotCompactRoute } from "@/lib/forkCopilotCommandsCompact";
 import { useChildSessions } from "@/hooks/useChildSessions";
 import { useMentionListings } from "@/hooks/useMentionListings";
@@ -3082,6 +3083,7 @@ function ComposerImpl(
     isNativeWrapper,
     runnerOnline,
     gates: { permissionLevel, readOnlyReason, sendDisabledReason, unreachable },
+    terminalEffort: copilotTerminalEffort(composerSession),
   });
 
   // Ctrl+Shift+M opens the model picker, the keyboard equivalent of bare
@@ -3137,6 +3139,9 @@ function ComposerImpl(
   // normal / accept-edits / smart / dangerous, cycled in the TUI.
   let permissionKind: PermissionChipKind = "codex";
   if (showClaudePermissionMode) permissionKind = modelPickerKind === "devin" ? "devin" : "claude";
+  // An ACP session gets this control only when its agent is Copilot.
+  if (showClaudePermissionMode && forCopilot(sessionHarness, true, sessionHarness === "acp"))
+    permissionKind = "copilot";
   const {
     options: permissionOptions,
     label: permissionLabel,
@@ -6425,11 +6430,16 @@ export function shouldShowCodexPlanModeControl(
  * :returns: True only for sessions running the claude-native wrapper.
  */
 export function shouldShowPermissionModeControl(
-  conv: { labels?: Record<string, string | null> | null } | null | undefined,
+  conv: Parameters<typeof isCopilotSession>[0],
 ): boolean {
   // Devin cycles its own rungs with Shift+Tab, which the runner drives, so it
   // gets the same control — with its own vocabulary (see `permissionOptions`).
-  return isClaudeNativeSession(conv) || modelPickerKindForConv(conv) === "devin";
+  // Copilot starts again in the new mode, in each of its forms.
+  return (
+    isClaudeNativeSession(conv) ||
+    modelPickerKindForConv(conv) === "devin" ||
+    isCopilotSession(conv)
+  );
 }
 
 /**

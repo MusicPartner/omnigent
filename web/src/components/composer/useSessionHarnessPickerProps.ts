@@ -55,6 +55,7 @@ export function useSessionHarnessPickerProps({
   isNativeWrapper,
   runnerOnline,
   gates,
+  terminalEffort,
 }: {
   sessionId: string | undefined;
   hostId: string | null | undefined;
@@ -64,6 +65,7 @@ export function useSessionHarnessPickerProps({
   isNativeWrapper: boolean;
   runnerOnline: boolean | undefined;
   gates: SessionHarnessPickerGates;
+  terminalEffort?: string;
 }): SessionHarnessPickerConfig {
   const brainHarnessLabels = useBrainHarnessLabels();
   const sessionHarness = useSessionField(sessionId, (state) => state.sessionHarness);
@@ -111,5 +113,6 @@ export function useSessionHarnessPickerProps({
     // gear stays live wherever a message could be sent. Read-only viewers and
     // unreachable sessions get an inert gear.
     disabled: isReadOnly || gates.unreachable,
+    terminalEffort,
   };
 }

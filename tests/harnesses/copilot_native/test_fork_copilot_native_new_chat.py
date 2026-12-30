@@ -62,18 +62,23 @@ async def test_a_move_that_never_ends_lets_the_person_go(monkeypatch: pytest.Mon
 def test_the_person_sees_each_new_chat_in_the_same_window(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _with_terminal("conv_third")
-    for source, new in (("conv_first", "conv_second"), ("conv_second", "conv_third")):
-        (_with_terminal(source) / hook_watch.CONTINUED_FILE).write_text(new, encoding="utf-8")
+    for chat in ("conv_first", "conv_second"):
+        _with_terminal(chat)
     prepared: list[tuple[str | None, tuple[str, ...]]] = []
     shown: list[str] = []
+    # Where each terminal that ends goes on: a mode changed on the page starts the same chat.
+    goes_on = iter(["conv_second", "conv_second", None])
 
     async def prepare(*, session_id: str | None, copilot_args: Any, **_: Any) -> Any:
         prepared.append((session_id, copilot_args))
-        return SimpleNamespace(session_id=session_id or "conv_first", cold_resumed=False)
+        chat = session_id or "conv_first"
+        hook_watch.watch_from(bridge.bridge_dir_for_session_id(chat), tmp_path)
+        return SimpleNamespace(session_id=chat, cold_resumed=False)
 
     async def attach(terminal: Any) -> None:
         shown.append(terminal.session_id)
+        if chat := next(goes_on):
+            await clear.name_new_chat(terminal.session_id, chat)
 
     monkeypatch.setattr(main, "_prepare_copilot_terminal_via_daemon", prepare)
     monkeypatch.setattr(main, "_attach_terminal_resource", attach)
@@ -93,9 +98,10 @@ def test_the_person_sees_each_new_chat_in_the_same_window(
         copilot_args=("--no-color",),
     )
 
-    assert shown == ["conv_first", "conv_second", "conv_third"]
-    assert prepared == [(None, ("--no-color",)), ("conv_second", ()), ("conv_third", ())]
+    assert shown == ["conv_first", "conv_second", "conv_second"]
+    assert prepared == [(None, ("--no-color",)), ("conv_second", ()), ("conv_second", ())]
     said = capsys.readouterr().err
-    assert "goes on in a new chat, conv_second" in said
+    assert said.count("goes on in a new chat, conv_second") == 1
+    assert said.count("starts again in the mode chosen on the page") == 1
     # The hint at the end names the chat that the person was in last.
-    assert "conv_third" in said.splitlines()[-1]
+    assert "conv_second" in said.splitlines()[-1]

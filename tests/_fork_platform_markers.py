@@ -8548,6 +8548,15 @@ def _expect_the_efforts_of_copilots_first_sdk(
     )
 
 
+def _show_an_acp_call_by_its_title(
+    _module: types.ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The fork names a call after what it does: inner/test_fork_copilot_acp_transcript.py."""
+    from omnigent._fork import copilot_acp_transcript
+
+    monkeypatch.setattr(copilot_acp_transcript, "card_name", lambda _update: None)
+
+
 def _leave_out_what_fills_copilots_context_ring(
     module: types.ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -8631,6 +8640,10 @@ _TOLD_ABOUT_THE_FORK: dict[
     "test_every_supported_executor_has_exactly_one_launch_hook": (
         _count_the_launch_hooks_of_claude_and_codex,
         "assert calls == Counter(dict.fromkeys(listed, 1))",
+    ),
+    "tests/inner/test_acp_executor.py::test_end_to_end_against_fake_acp_agent": (
+        _show_an_acp_call_by_its_title,
+        'assert tool_reqs[0].name == "shell"',
     ),
     "tests/inner/test_copilot_executor.py::test_resolve_reasoning_effort": (
         _expect_the_efforts_of_copilots_first_sdk,

@@ -29,6 +29,7 @@ from starlette.types import Message, Receive, Scope, Send
 
 from omnigent._fork import unattended
 from omnigent._fork.copilot_commands import clears_into_new_session, recording_to_resume
+from omnigent._fork.copilot_running_mode import moving_refusal
 from omnigent._wrapper_labels import COPILOT_NATIVE_WRAPPER_VALUE, WRAPPER_LABEL_KEY
 from omnigent.cli_invocation import cli_invocation
 from omnigent.db.workspace_cache import WorkspaceScopedCache
@@ -2219,7 +2220,8 @@ def register_events_routes(
         # Any compact would work on the original chat, so none runs mid-move.
         if (starts_turn or body.type == _COMPACT_TYPE) and _session_is_moving(session_id):
             raise OmnigentError(
-                "This chat is moving to a new session; "
+                moving_refusal(session_id)
+                or "This chat is moving to a new session; "
                 + (
                     "run /compact there."
                     if body.type == _COMPACT_TYPE

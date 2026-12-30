@@ -55,7 +55,7 @@ def runtime(permission: str = "manual", execution: str = "interactive", lifts_to
             get=AsyncMock(side_effect=lambda: state["execution"]),
         ),
     )
-    return SimpleNamespace(rpc=rpc, permission_mode_result=None, state=state)
+    return SimpleNamespace(rpc=rpc, permission_mode_result=None, state=state, on=lambda _: None)
 
 
 def holder(permission: str, skills: str | list[str] = "all") -> SimpleNamespace:
@@ -554,7 +554,8 @@ async def test_an_approved_plan_is_not_planned_again_after_a_new_token(
         # The first turn ends in the mode an approved plan goes on in.
         session.rpc.mode.get.side_effect = [SessionMode.PLAN, *[SessionMode.INTERACTIVE] * 3]
     names, _ = await refreshed_turn(monkeypatch, "manual", session)
-    assert names == ["TurnComplete"]
+    # The page then shows that the chat has left the plan.
+    assert names == (["ModeReport", "TurnComplete"] if approved else ["TurnComplete"])
     wanted = SessionMode.INTERACTIVE if approved else SessionMode.PLAN
     assert session.rpc.mode.set.await_args.args[0].mode is wanted
 
