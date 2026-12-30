@@ -16,7 +16,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -207,7 +207,9 @@ def record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., Non
         lines = [{"type": "session.mode_changed", "data": {"newMode": _RECORDED[execution]}}]
         if permission is not None:
             mode = {"allowAllPermissionMode": recorded[permission]}
-            lines.append({"type": "session.permissions_changed", "data": mode})
+            # A person types it some time after the launch.
+            at = (datetime.now(UTC) + timedelta(seconds=1)).isoformat()
+            lines.append({"type": "session.permissions_changed", "timestamp": at, "data": mode})
         events_file.write_text("".join(json.dumps(line) + "\n" for line in lines), "utf-8")
 
     return write
@@ -1014,6 +1016,81 @@ def test_a_call_is_left_to_copilot_only_in_a_mode_no_looser_than_the_chosen_one(
     assert server.routes() == ([] if left else ["permission-request"])
     # What Copilot's own review does not clear is asked on its screen.
     assert copilot._leftovers.expect.called is (left and recorded == "assisted")
+
+
+@pytest.mark.parametrize(
+    ("chosen", "typed", "asked"),
+    [
+        ("manual", "assisted", True),
+        ("manual", "allow-all", True),
+        ("assisted", "allow-all", True),
+        (None, "allow-all", True),
+        # Copilot asks by itself, or may decide.
+        ("manual", None, False),
+        ("assisted", "assisted", False),
+        ("allow-all", "allow-all", False),
+    ],
+)
+@pytest.mark.parametrize("behavior", ["allow", "deny"])
+def test_a_typed_mode_lets_no_read_leave_the_folder_unasked(
+    server: _Server,
+    relay: Any,
+    plugin: dict[str, dict[str, Any]],
+    record: Callable[..., None],
+    tmp_path: Path,
+    chosen: str | None,
+    typed: str | None,
+    asked: bool,
+    behavior: str,
+) -> None:
+    hooks_of(relay._bridge_dir).launched(tmp_path / "work", chosen and Modes(chosen))
+    record(permission=typed)
+    server.answers["permission-request"] = (200, _card(behavior=behavior, message="no"))
+    call = {**_CALL, "cwd": str(tmp_path / "work"), "toolName": "glob"}
+    inside = {**call, "toolArgs": {"pattern": "**/*.py"}}
+    assert _hook(plugin, "preToolUse", inside) == {}
+    assert server.routes() == ["policies/evaluate"]
+
+    away = {**call, "toolCallId": "call-2", "toolArgs": {"pattern": "*", "path": str(tmp_path)}}
+    answer = _hook(plugin, "preToolUse", away)
+    assert ("permission-request" in server.routes()) is asked
+    assert answer.get("permissionDecision") == ("deny" if asked and behavior == "deny" else None)
+
+
+def test_an_earlier_launchs_typed_mode_does_not_count(
+    server: _Server,
+    relay: Any,
+    plugin: dict[str, dict[str, Any]],
+    record: Callable[..., None],
+    tmp_path: Path,
+) -> None:
+    """Copilot does not record that a resumed session starts in its default mode again."""
+    record(permission="allow-all")
+    copilot = hooks_of(relay._bridge_dir)
+    copilot.launched(tmp_path / "work", Modes())
+    copilot._launch = (tmp_path / "work", time.time() + 60)
+    call = {**_CALL, "cwd": str(tmp_path / "work"), "toolName": "glob"}
+    assert _hook(plugin, "preToolUse", {**call, "toolArgs": {"pattern": "../*"}}) == {}
+    assert server.routes() == ["policies/evaluate"]
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments", "leaves"),
+    [
+        ("view", {"path": "src/a.py", "view_range": [1, 5]}, False),
+        ("grep", {"pattern": "../x", "path": "src", "glob": "*.{ts,tsx}"}, False),
+        ("view", {"path": "../a.py"}, True),
+        ("view", {"path": "~/a.py"}, True),
+        ("rg", {"pattern": "../x", "paths": ["src"]}, False),
+        ("rg", {"pattern": "x", "paths": ["src", "../other"]}, True),
+        ("glob", {"pattern": "{src,/etc}/*"}, True),
+        ("glob", {"pattern": "{C:/Windows,src}/*"}, True),
+    ],
+)
+def test_which_reads_leave_the_folder(
+    tmp_path: Path, tool: str, arguments: dict[str, Any], leaves: bool
+) -> None:
+    assert hooks._leaves_folder(tool, arguments, tmp_path, tmp_path) is leaves
 
 
 @pytest.mark.parametrize("typed", [None, "manual"])

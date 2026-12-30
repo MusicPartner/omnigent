@@ -14,6 +14,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import secrets
 import selectors
 import threading
@@ -30,7 +31,12 @@ import httpx
 
 from omnigent._fork.copilot_modes import PLAN_REFUSED, plan_feedback
 from omnigent._fork.copilot_native_calls import same_call
-from omnigent._fork.copilot_native_modes import Modes, left_to_copilot, recorded_modes
+from omnigent._fork.copilot_native_modes import (
+    Modes,
+    left_to_copilot,
+    loosened_since,
+    recorded_modes,
+)
 from omnigent._fork.copilot_native_open_calls import answering
 from omnigent._fork.copilot_native_questions import ASK_USER_TOOL, ask_person
 from omnigent._fork.copilot_native_review import (
@@ -89,6 +95,10 @@ _STOP_REACH_S = 1.0
 _CHECKED_AGAIN = frozenset({"sys_scheduled_task_create", "sys_scheduled_task_update"})
 # The policies settle these; a repository's hook changes nothing about them.
 _NOT_ASKED = NEVER_ASKED | {"view", "glob", "grep"}
+# They read without a hook for Copilot's question about the path. For some models grep is "rg".
+_READS = frozenset({"view", "glob", "grep", "rg"})
+# A parent folder, a home folder or an address, and an absolute path in one of a glob's choices.
+_LEADS_AWAY = re.compile(r"\.\.|^~|^\w{2,}:|[{,]\s*([/\\~]|\w+:)")
 _NO_CARD = (
     "This call needs a person's approval, but GitHub Copilot runs with --deny-tool here and a yes "
     "on Omnigent's card would run a tool in spite of it. So there is no card and the call did not "
@@ -264,6 +274,24 @@ def _readable(connection: Any) -> bool:
         return bool(monitor.select(0))
 
 
+def _leaves_folder(tool: str, arguments: dict[str, Any], folder: Path, cwd: Path) -> bool:
+    """Whether a tool that only reads may look outside *folder*; in doubt it does."""
+    inside = Path(os.path.realpath(folder))
+    for name, value in arguments.items():
+        if tool in ("grep", "rg") and name == "pattern":
+            continue  # the text to look for
+        for path in value if isinstance(value, list) else [value]:
+            if not isinstance(path, str):
+                continue
+            try:
+                found = Path(os.path.realpath(cwd / path))
+            except (OSError, ValueError):
+                return True
+            if _LEADS_AWAY.search(path) or not found.is_relative_to(inside):
+                return True
+    return False
+
+
 class CopilotHooks:
     """Decides the hook events of one Copilot session."""
 
@@ -306,6 +334,8 @@ class CopilotHooks:
         self._denies_tools = False
         # Where Copilot may have loaded a repository's hooks from.
         self._folders: set[Path] = set()
+        # Where and when the last launch began.
+        self._launch: tuple[Path | None, float] = (None, 0.0)
         self._repository_may_answer = False
         self._copilot_session: str | None = None
         # Where Copilot worked at its last hook.
@@ -324,6 +354,7 @@ class CopilotHooks:
         self.modes = modes
         self._denies_tools = denies_tools
         self._folders = {folder}
+        self._launch = (folder, time.time())
         self._repository_may_answer = False
         self._cwd = str(folder)
         self._session_rules = set()
@@ -426,10 +457,21 @@ class CopilotHooks:
         is_plan = tool == EXIT_PLAN_TOOL and self.modes is not None
         if is_plan and (refusal := self._plan_refusal(arguments, wait)):
             return _deny(refusal)
-        # Last, because a repository file can appear while a person reads the card.
         cwd = payload.get("cwd")
         if not isinstance(cwd, str) or not cwd:
             raise _NoVerdictError("GitHub Copilot did not say in which folder the call runs")
+        if (
+            tool in _READS
+            and verdict.get("approved") is not True
+            and self._reads_beyond_the_choice(tool, arguments, payload, Path(cwd))
+        ):
+            body = permission_request_body({"toolName": tool, "toolInput": arguments, "cwd": cwd})
+            assert body is not None
+            decision = copilot_decision(self._ask("/hooks/permission-request", body, wait))
+            if decision != _ALLOW:
+                refused = "The user did not approve this call." if decision else _NOT_APPROVED
+                return _deny(str(decision.get("message") or refused))
+        # Last, because a repository file can appear while a person reads the card.
         if path := hook_switch_file(Path(cwd)):
             return _deny(f"{hook_switch_reason(path)}, then send your message again.")
         if own or verdict.get("approved") is True:
@@ -452,6 +494,18 @@ class CopilotHooks:
                 self._allowed.add(tool, arguments)
         # Not ``allow``: that would also silence the question Copilot asks by itself.
         return {}
+
+    def _reads_beyond_the_choice(
+        self, tool: str, arguments: dict[str, Any], payload: dict[str, Any], cwd: Path
+    ) -> bool:
+        """Whether only a mode typed in the terminal lets this read leave the folder unasked.
+
+        Copilot asks about such a path itself, without a hook, and in a looser mode not at all.
+        """
+        folder, began = self._launch
+        return _leaves_folder(tool, arguments, folder or cwd, cwd) and loosened_since(
+            self._events_file(payload), self.modes or Modes(), began
+        )
 
     def _own_tool(self, tool: str, payload: dict[str, Any]) -> str | None:
         """Return the bare name of *tool* when it is ours.

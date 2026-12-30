@@ -236,6 +236,19 @@ def recorded_modes(events_file: Path) -> Modes:
         time.sleep(_POLL_S)
 
 
+def loosened_since(events_file: Path, chosen: Modes, began: float) -> bool:
+    """Whether a person typed a looser permission mode than *chosen* since *began*."""
+    from omnigent._fork.copilot_native_review import _written_at
+
+    last = next(log_records(events_file, 0, "session.permissions_changed"), None)
+    if last is None or _written_at(last) < began:
+        return False
+    now = _RECORDED_PERMISSION.get(str(last["data"].get("allowAllPermissionMode")))
+    looseness = PERMISSION_MODES.index
+    # A mode this version does not know can be a looser one.
+    return now is None or looseness(now) > looseness(chosen.permission)
+
+
 def left_to_copilot(chosen: Modes, recorded: Modes) -> bool:
     """Whether Copilot may decide a call itself: in no looser mode than the chosen one."""
     looser_last = PERMISSION_MODES.index
