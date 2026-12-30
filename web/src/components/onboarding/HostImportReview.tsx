@@ -1,6 +1,7 @@
 // Opens the import modal for a requested host, such as the one desktop onboarding set up.
 
 import { useEffect, useRef, useState } from "react";
+import { BRAND_HARNESSES } from "@/components/onboarding/harnessBrand";
 import { ImportContextModal } from "@/components/onboarding/ImportContextModal";
 import { useHarnessInventory, type HarnessInventory } from "@/hooks/useHarnessInventory";
 import { useHosts, type Host } from "@/hooks/useHosts";
@@ -146,7 +147,10 @@ function RequestedImportReview({ target }: { target: ImportReviewTarget }) {
 
   const hostId = target.hostId ?? found?.hostId ?? null;
   const host = hosts?.find((candidate) => candidate.host_id === hostId) ?? null;
-  const inventory = useHarnessInventory(abandoned ? null : host, { awaitConnection: true });
+  const inventory = useHarnessInventory(abandoned ? null : host, {
+    awaitConnection: true,
+    families: BRAND_HARNESSES,
+  });
   // Opens once the host is settled or still connecting, so an ambiguous or
   // already reviewed host never flashes open.
   if (abandoned || resolution?.status === "loading" || resolution?.status === "found") return null;

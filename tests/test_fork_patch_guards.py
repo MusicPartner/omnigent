@@ -57,6 +57,9 @@ _UNPINNED = {
         "only the group's callback is wrapped and every argument passes through; "
         "a fingerprint would change with each new click option"
     ),
+    "omnigent.mcp_disabled_servers:ServerKey.__init__": (
+        "the dataclass writes it, so it has no source to compare; a new field passes through"
+    ),
 }
 
 

@@ -127,9 +127,7 @@ def test_the_row_of_the_terminal_shows_its_sign_in(
 
 
 @pytest.mark.parametrize("windows", [True, False], ids=["windows", "elsewhere"])
-def test_windows_leaves_out_what_it_cannot_run(
-    monkeypatch: pytest.MonkeyPatch, windows: bool
-) -> None:
+def test_windows_says_what_it_cannot_run(monkeypatch: pytest.MonkeyPatch, windows: bool) -> None:
     monkeypatch.setattr(windows_harness_gate, "IS_WINDOWS", windows)
     # The rows name an install command only for a program this computer does not have.
     monkeypatch.setattr("omnigent.onboarding.hermes_auth.hermes_cli_installed", lambda: False)
@@ -138,7 +136,9 @@ def test_windows_leaves_out_what_it_cannot_run(
     rows = _rows(monkeypatch)
 
     for name in ("Pi", "OpenCode", "Qwen Code", "Kiro", "Devin"):
-        assert (name in rows) is not windows
+        status, hint = rows[name]
+        assert (status == "✗ Not supported on Windows") is windows, name
+        assert hint.endswith("is not available on Windows yet. Choose another agent.") is windows
     assert set(ROWS) <= set(rows)
     # Without a terminal these run, so they stay, with a command for the system or none.
     for name, on_windows, elsewhere in (
@@ -179,6 +179,8 @@ def test_on_windows_the_row_of_cursor_is_about_its_sdk(
         ("_manage_goose_harness", "Install `goose` yourself."),
         ("_manage_kimi_harness", "Install `kimi` yourself."),
         ("_manage_cursor_native_harness", "The Cursor terminal is not available on Windows"),
+        ("_manage_devin_harness", "The Devin terminal is not available on Windows"),
+        ("_manage_kiro_harness", "The Kiro terminal is not available on Windows"),
     ],
 )
 def test_on_windows_a_page_names_no_command_of_another_system(

@@ -161,11 +161,13 @@ def copilot_setup_row(config: dict[str, object]) -> tuple[str, str, str, str, st
 
 def _terminal_row() -> SetupRow:
     """Return the overview's row of GitHub Copilot's own terminal."""
+    from omnigent.onboarding.fork_copilot_install import configured_terminal_state
     from omnigent.onboarding.fork_harness_state import COPILOT_CLI_KEY, key_state
 
-    state, sentence = key_state(COPILOT_CLI_KEY)
+    configured = configured_terminal_state()
+    state, sentence = configured or key_state(COPILOT_CLI_KEY)
     if status := _short(state):
-        hint = _in_setup(COPILOT_CLI_KEY, state, sentence)
+        hint = (sentence or "") if configured else _in_setup(COPILOT_CLI_KEY, state, sentence)
         return (_TERMINAL_ROW, COPILOT_NAME, status, "missing", hint)
     login = copilot_program_login()
     if login is None:
@@ -199,14 +201,14 @@ def _short(state: HarnessAvailability) -> str | None:
 def named_setup_rows(rows: list[SetupRow]) -> list[SetupRow]:
     """The setup overview with the common names, states and sentences of the harnesses.
 
-    On Windows, a harness that cannot run there in any form is left out, and no row names an
-    install command that needs another system.
+    On Windows, the row of a harness that cannot run there in any form says so, and no row names
+    an install command that needs another system.
     """
     from rich.markup import escape
 
     from omnigent.native.windows_harness_gate import (
         harness_unavailable_reason,
-        no_form_runs,
+        no_form_reason,
         windows_install_hint,
     )
     from omnigent.onboarding.fork_acp_readiness import acp_start
@@ -216,7 +218,8 @@ def named_setup_rows(rows: list[SetupRow]) -> list[SetupRow]:
     listed = {key.removeprefix(_ACP_ROW) for key, *_ in rows if key.startswith(_ACP_ROW)}
     shown: list[SetupRow] = []
     for key, name, status, kind, hint in rows:
-        if no_form_runs(key.removeprefix("\x00")):
+        if refusal := no_form_reason(key.removeprefix("\x00")):
+            shown.append((key, name, "Not supported on Windows", "missing", refusal))
             continue
         if key == CURSOR_KEY and harness_unavailable_reason("cursor-native"):
             shown.append((key, name, *_cursor_sdk_state()))

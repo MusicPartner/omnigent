@@ -964,9 +964,9 @@ def test_a_malformed_git_pointer_leaves_other_checkouts_readable(
 
 def _reftable_supported() -> bool:
     probe = subprocess.run(
-        ["git", "init", "--help"], capture_output=True, text=True, check=False, env=_git_env()
+        ["git", "init", "-h"], capture_output=True, text=True, check=False, env=_git_env()
     )
-    return probe.returncode == 0 and "ref-format" in probe.stdout
+    return "ref-format" in probe.stdout
 
 
 @pytest.mark.skipif(not _reftable_supported(), reason="git lacks the reftable backend")

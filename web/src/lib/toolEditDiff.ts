@@ -56,11 +56,11 @@ const CONTEXT_LINES = 2;
 // edits; a changed region past the remaining budget is a whole-block replacement.
 const MAX_LINE_DIFF_CELLS = 250_000;
 
-/** Claude `Edit`/`MultiEdit`, Omnigent `sys_os_edit`, Pi and OpenCode `edit`. */
+/** Claude `Edit`/`MultiEdit`, Omnigent `sys_os_edit`, Pi, OpenCode and Copilot `edit`. */
 const EDIT_PAIR_TOOLS = new Set(["Edit", "MultiEdit", "sys_os_edit", "edit"]);
 
-/** Claude `Write`, Omnigent `sys_os_write`, Pi and OpenCode `write`. */
-const WRITE_TOOLS = new Set(["Write", "sys_os_write", "write"]);
+/** Claude `Write`, Omnigent `sys_os_write`, Pi and OpenCode `write`, Copilot `create`. */
+const WRITE_TOOLS = new Set(["Write", "sys_os_write", "write", "create"]);
 
 // Outputs that say a write created its file: Claude, and OpenCode's newer write
 // tool. Pi's and OpenCode's released writes do not say.
@@ -111,8 +111,9 @@ function writeCreatedFile(tool: string, output: string): boolean {
 }
 
 function writeDiff(args: Record<string, unknown>, created: boolean): FileEditDiff | null {
-  if (typeof args.content !== "string") return null;
-  const lines = splitLines(args.content);
+  const content = args.content ?? args.file_text;
+  if (typeof content !== "string") return null;
+  const lines = splitLines(content);
   const file: FileDiffSection = created
     ? {
         path: editPath(args),
@@ -135,8 +136,8 @@ function writeDiff(args: Record<string, unknown>, created: boolean): FileEditDif
 /** Read one old/new pair, accepting each harness's key style. */
 function asPair(value: unknown): EditPair | null {
   if (!isRecord(value)) return null;
-  const oldText = value.old_string ?? value.oldText ?? value.oldString;
-  const newText = value.new_string ?? value.newText ?? value.newString;
+  const oldText = value.old_string ?? value.oldText ?? value.oldString ?? value.old_str;
+  const newText = value.new_string ?? value.newText ?? value.newString ?? value.new_str;
   if (typeof oldText !== "string" || typeof newText !== "string") return null;
   if (oldText === newText) return null;
   const replaceAll = value.replace_all === true || value.replaceAll === true;

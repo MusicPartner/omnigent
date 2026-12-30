@@ -2425,16 +2425,21 @@ def register_events_routes(
             from omnigent.harnesses.claude_native.bridge import is_auth_slash_command
 
             if is_auth_slash_command(_extract_user_text_from_event(body)) and (
-                await asyncio.to_thread(
-                    _native_pane_harness,
-                    conv,
-                    agent_store=agent_store,
-                    agent_cache=agent_cache,
+                program := {
+                    "claude-native": "Claude Code",
+                    "copilot-native": "GitHub Copilot",
+                }.get(
+                    await asyncio.to_thread(
+                        _native_pane_harness,
+                        conv,
+                        agent_store=agent_store,
+                        agent_cache=agent_cache,
+                    )
+                    or ""
                 )
-                == "claude-native"
             ):
                 raise OmnigentError(
-                    "Claude Code's /login and /logout commands require its terminal. "
+                    f"{program}'s /login and /logout commands require its terminal. "
                     "Run omni setup on the host to sign in or out, then retry.",
                     code=ErrorCode.INVALID_INPUT,
                 )

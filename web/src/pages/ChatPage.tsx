@@ -154,6 +154,7 @@ import { useTrueForAtMost } from "@/hooks/useTrueForAtMost";
 import {
   isNativeWrapper as isNativeWrapperLabel,
   nativeCodingAgentForHarness,
+  sessionWrapperLabel,
   WRAPPER_LABEL_KEY,
 } from "@/lib/nativeCodingAgents";
 import {
@@ -282,6 +283,7 @@ import {
 import { useFileDropTarget } from "@/hooks/useFileDropTarget";
 import { useComposerAttachments } from "@/hooks/useComposerAttachments";
 import { useSlashCompletion } from "@/hooks/useSlashCompletion";
+import { copilotHostMcpKey } from "@/hooks/forkHarnessInventory";
 import {
   INVENTORY_HARNESS_IDS,
   isBrandHarness,
@@ -1382,7 +1384,7 @@ export function ChatPage() {
       costRoutingEligible={costRoutingEligible}
       subagentRoutingEligible={subagentRoutingEligible}
       subAgentLabel={subAgentLabel}
-      wrapperLabel={capabilitySource.labels[WRAPPER_LABEL_KEY] ?? null}
+      wrapperLabel={sessionWrapperLabel(capabilitySource.labels, capabilitySource.harness)}
     />
   );
 
@@ -2983,7 +2985,10 @@ function ComposerImpl(
   const nativeMcpHarness = nativeCodingAgentForHarness(sessionHarness)?.key;
   // claude-sdk runs the Claude Code CLI, so on a host its /mcp lists the host's Claude servers.
   const sdkHostMcpKey = hostMcpRoutingId !== null ? "claude" : undefined;
-  const hostMcpKey = sessionHarness === "claude-sdk" ? sdkHostMcpKey : nativeMcpHarness;
+  const hostMcpKey =
+    sessionHarness === "claude-sdk"
+      ? sdkHostMcpKey
+      : (nativeMcpHarness ?? copilotHostMcpKey(sessionHarness, hostMcpRoutingId));
   const hostMcpHarness = hostMcpKey !== undefined && isBrandHarness(hostMcpKey) ? hostMcpKey : null;
   const { data: sessionAgent, isError: sessionAgentFailed } = useSessionAgent(composerSessionId);
   // A claude-sdk session run without setting sources (`skills: none`) loads only managed
@@ -3017,6 +3022,7 @@ function ComposerImpl(
           : false,
       [isSessionHostServer],
     ),
+    ...(hostMcpHarness === "copilot" ? ([hostMcpHarness] as const) : ([] as const)),
   );
   const hostMcpStatus =
     hostMcpHarness === null
@@ -3028,9 +3034,12 @@ function ComposerImpl(
           : hostMcpQuery.isError
             ? "Couldn’t load MCP servers from this session’s host."
             : sdkAgentStatus;
-  // claude-sdk's CLI reports the connections it holds, and claude-native the servers it
-  // disabled; other harnesses can't be asked.
-  const liveMcpHarness = sessionHarness === "claude-sdk" || sessionHarness === "claude-native";
+  // The CLI of claude-sdk and copilot reports the connections it holds, and claude-native the
+  // servers it disabled; other harnesses can't be asked.
+  const liveMcpHarness =
+    sessionHarness === "claude-sdk" ||
+    sessionHarness === "copilot" ||
+    sessionHarness === "claude-native";
   const liveMcpQuery = useSessionLiveMcpServers(
     composerSessionId,
     mcpPanelRequested && liveMcpHarness,
@@ -6358,7 +6367,7 @@ export function isUnboundCodingFork(params: {
 // resume path (blank context regardless of host); kiro/qwen resume only from a
 // local recording file that exists on the original machine, so a different host
 // starts blank. The in-app resume picker is restricted to this portable set.
-const HOST_PORTABLE_IMPORT_SOURCES = new Set(["claude", "codex", "pi", "opencode"]);
+const HOST_PORTABLE_IMPORT_SOURCES = new Set(["claude", "codex", "copilot", "pi", "opencode"]);
 
 /**
  * Whether an unbound session may be resumed in-app via the "Resume on a machine"

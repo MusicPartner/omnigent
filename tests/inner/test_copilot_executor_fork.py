@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from omnigent._fork.copilot_modes import plan_exit_handler
 from omnigent.inner import copilot_executor, copilot_sdk_session
 from omnigent.inner.copilot_executor import (
     COPILOT_HOST_ENV_VAR,
@@ -247,13 +248,73 @@ async def test_parallel_permissions_only_resolve_the_answered_call(
     await executor.close()
 
 
+@pytest.mark.parametrize(
+    ("content", "told"),
+    [
+        ({"feedback": "Split step 2"}, "present it again: Split step 2"),
+        (None, "Ask what to change and end the turn"),
+    ],
+    ids=["with-a-comment", "without-a-comment"],
+)
+async def test_a_rejected_plan_reaches_copilot_and_its_turn_goes_on(
+    monkeypatch: pytest.MonkeyPatch, content: dict[str, str] | None, told: str
+) -> None:
+    state = _install_fake_copilot(
+        monkeypatch, [[_ev("ASSISTANT_MESSAGE_DELTA", deltaContent="revised")]]
+    )
+    executor = CopilotExecutor(github_token="fixture-token")
+    executor._policy_evaluator = _recording_evaluator()
+    adapter = ExecutorAdapter(lambda: executor, harness_label="Copilot")
+    harness = adapter.build()
+    harness.state.conversation_id = "conv1"
+    events = asyncio.Queue()
+    ctx = TurnContext("first", events, asyncio.Event())
+    adapter._in_flight[ctx.response_id] = ctx
+    send = _FakeSession.send_and_wait
+    answers = []
+
+    async def send_with_a_plan(session, prompt, *, timeout):
+        plan = {"summary": "s", "planContent": "# Plan", "actions": ["interactive"]}
+        answers.append(await plan_exit_handler(executor)(plan, {}))
+        return await send(session, prompt, timeout=timeout)
+
+    monkeypatch.setattr(_FakeSession, "send_and_wait", send_with_a_plan)
+    async with _runner_client(harness) as client, asyncio.timeout(10):
+        app = create_runner_app(
+            process_manager=_FakeProcessManager(client), server_client=NullServerClient()
+        )
+        async with _runner_client(app) as runner, asyncio.TaskGroup() as tasks:
+            message = CreateResponseRequest(model="test-agent", input="hello")
+            tasks.create_task(adapter.run_turn(message, ctx))
+            card = await events.get()
+            assert card.params.exit_plan_mode == {"plan": "# Plan"}
+            data = {"elicitation_id": card.elicitation_id, "action": "decline"}
+            if content:
+                data["content"] = content
+            result = await runner.post(
+                "/v1/sessions/conv1/events", json={"type": "approval", "data": data}
+            )
+            assert result.status_code == 204
+    assert not ctx.cancelled.is_set()
+    assert state["aborted"] == 0
+    assert [answer["approved"] for answer in answers] == [False]
+    assert told in answers[0]["feedback"]
+    replies = [events.get_nowait() for _ in range(events.qsize())]
+    assert "revised" in [getattr(event, "delta", None) for event in replies]
+    await executor.close()
+
+
 async def test_close_reaps_only_owned_copilot_sessions_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     state = _install_fake_copilot(monkeypatch, [[], []])
+    noted: list[str] = []
+    monkeypatch.setattr("omnigent._fork.copilot_import.note_opened", noted.append)
     ex = CopilotExecutor(github_token="fixture-token")
     for session_id in ("first", "neighbor"):
         _ = [event async for event in ex.run_turn([_user("hi", session_id)], [], "")]
+    # The import offers neither: both are on the page already.
+    assert noted == ["sdk-session-1", "sdk-session-2"]
     await ex.close_session("first")
     assert state["session_closed"] == 1
     assert state["client_closed"] == 1
@@ -350,6 +411,28 @@ async def _run_aborted_turn(
     with caplog.at_level(logging.INFO, logger="omnigent.inner.copilot_executor"):
         _ = [event async for event in ex.run_turn([_user("hi", "conv1")], [], "")]
     return [r for r in caplog.records if "copilot-sdk turn" in r.getMessage()]
+
+
+async def test_the_context_ring_gets_the_last_call_and_not_the_sum(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = [(1000, 50), (1200, 30)]
+    script = [
+        _ev("ASSISTANT_USAGE", model="m1", inputTokens=sent, outputTokens=got)
+        for sent, got in calls
+    ]
+    _install_fake_copilot(monkeypatch, [script])
+    ex = CopilotExecutor(github_token="fixture-token")
+    events = [event async for event in ex.run_turn([_user("hi", "conv1")], [], "")]
+    [done] = [event for event in events if isinstance(event, TurnComplete)]
+    assert done.usage == {
+        "input_tokens": 2200,
+        "output_tokens": 80,
+        "total_tokens": 2280,
+        "context_tokens": 1230,
+        "model": "m1",
+    }
+    await ex.close()
 
 
 @pytest.mark.parametrize("before_abort", ["interrupt", "refuse"])
@@ -545,9 +628,9 @@ def _skill(folder: Path, name: str, extra: str = "") -> None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("wanted", "disabled"),
-    [("all", None), (["review"], ["deploy"]), ("none", None), ([], None)],
+    [("all", ["off"]), (["review"], ["deploy", "off", "own"]), ("none", None), ([], None)],
 )
-async def test_the_projects_skills_reach_copilot(
+async def test_the_skills_of_the_project_and_the_person_reach_copilot(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     wanted: str | list[str],
@@ -558,6 +641,12 @@ async def test_the_projects_skills_reach_copilot(
     work_dir = tmp_path / "app"
     _skill(work_dir / ".github" / "skills", "review")
     _skill(tmp_path / ".claude" / "skills", "deploy")
+    own = tmp_path / "home"
+    _skill(own / "skills", "own")
+    # Switched off in Copilot itself, which the SDK does not look at.
+    (own / "settings.json").write_text('{"disabledSkills": ["off"]}', encoding="utf-8")
+    monkeypatch.setenv("COPILOT_HOME", str(own))
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "nobody")
     state = _install_fake_copilot(monkeypatch, [[_ev("ASSISTANT_MESSAGE", content="ok")]])
     ex = CopilotExecutor(github_token="gho_x", cwd=str(work_dir), skills_filter=wanted)
     _ = [e async for e in ex.run_turn([_user("hi")], [], "")]
@@ -567,8 +656,11 @@ async def test_the_projects_skills_reach_copilot(
         assert skills is None
         return
     folders = [work_dir / ".github" / "skills", tmp_path / ".claude" / "skills"]
-    assert skills.pop("directories") == [str(folder.resolve()) for folder in folders]
-    assert skills == ({} if disabled is None else {"disabled_skills": disabled})
+    assert skills.pop("directories") == [
+        *(str(folder.resolve()) for folder in folders),
+        str(own / "skills"),
+    ]
+    assert skills == {"disabled_skills": disabled}
 
 
 @pytest.mark.asyncio
@@ -596,6 +688,8 @@ async def test_real_sdk_serializes_executor_options(
         client._client = _FakeRpc()
 
     monkeypatch.setattr(copilot.CopilotClient, "start", _start)
+    monkeypatch.setenv("COPILOT_HOME", str(tmp_path / "copilot"))
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "nobody")
     _skill(tmp_path / ".agents" / "skills", "review")
     ex = CopilotExecutor(github_token="gho_x", github_host="acme.ghe.com", cwd=str(tmp_path))
     tools = [{"name": "sys_echo", "description": "echo", "parameters": {"type": "object"}}]

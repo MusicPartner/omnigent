@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import itertools
 import logging
 import os
 import time
@@ -22,10 +23,19 @@ from omnigent._fork.copilot_children import ChildEvents
 from omnigent._fork.copilot_commands import compact_sdk_session, is_compact
 from omnigent.inner.copilot_hook_switch import (
     HOOK_NOT_RUN,
-    project_skill_folders,
     repository_hooks_may_answer,
+    skill_folders,
+    switched_off_skills,
 )
-from omnigent.inner.copilot_tool_hook import build_pre_tool_use_hook
+from omnigent.inner.copilot_tool_hook import (
+    build_pre_tool_use_hook,
+    leaves_sandbox,
+    remembered_tool,
+    result_answer,
+    tool_arguments,
+)
+from omnigent.inner.executor import is_interruption_marker
+from omnigent.inner.native_attachments import FRAMEWORK_NOTICE_BLOCK_TYPE, framework_notices
 from omnigent.inner.secret_env import remove_env_prefix
 from omnigent.runtime.harnesses import _scaffold
 from omnigent.runtime.launch_contributions import agent_process_env
@@ -96,30 +106,101 @@ class CopilotSdk:
         self._hooks_run = False
         self.hooks_missing = False
         self._repository_may_answer = False
+        self._looking = asyncio.Lock()
+        # What the server tells the model beside the prompt, until the prompt hook hands it over.
+        self._notices = ""
         self._port = tool_event_port(executor)
         self._bridged_tool_names: frozenset[str] = frozenset()
-        self.pre_tool_use_hook = build_pre_tool_use_hook(
+        # A permission request names the call, but not the sub-agent that makes it.
+        self._sub_agent_calls: set[object] = set()
+        # Nor does it always say that the model asked to run the call outside the sandbox.
+        self._unsandboxed_calls: set[object] = set()
+        self._judge_call = build_pre_tool_use_hook(
             lambda: executor._policy_evaluator,
             lambda: self._bridged_tool_names,
             self._port.evaluated,
             self.repository_may_answer,
         )
 
-    async def prompt_hook(self, _hook_input: Any, _invocation: Any) -> None:  # type: ignore[explicit-any]
-        """Note that hooks run: the runtime waits for this one before it asks the model."""
+    async def prompt_hook(  # type: ignore[explicit-any]
+        self, _hook_input: Any, _invocation: Any
+    ) -> dict[str, str] | None:
+        """Note that hooks run, and give the model the server's notes beside the prompt.
+
+        The runtime waits for this hook before it asks the model.
+        """
         self._hooks_run = True
+        notices, self._notices = self._notices, ""
+        return {"additionalContext": notices} if notices else None
+
+    def take_messages(self, messages: list[Message]) -> list[Message]:
+        """The messages as the prompt replays them; the server's notes wait for the hook."""
+        turn = list(
+            itertools.takewhile(
+                lambda message: (
+                    message.get("role") == "user" and not is_interruption_marker(message)
+                ),
+                reversed(messages),
+            )
+        )
+        self._notices = "\n\n".join(
+            notice
+            for message in reversed(turn)
+            for notice in framework_notices(message.get("content"))
+        )
+        return with_file_text([message for message in messages if not _only_notices(message)])
+
+    async def pre_tool_use_hook(self, hook_input: Any, invocation: Any) -> dict[str, str] | None:  # type: ignore[explicit-any]
+        """Show policies a call before it runs, and note what its permission request leaves out."""
+        if isinstance(hook_input, dict):
+            call = hook_input.get("toolCallId")
+            if "agentId" in hook_input:
+                self._sub_agent_calls.add(call)
+            if leaves_sandbox(tool_arguments(hook_input.get("toolArgs"))):
+                self._unsandboxed_calls.add(call)
+        return await self._judge_call(hook_input, invocation)
+
+    async def tool_result_hook(self, hook_input: Any, _invocation: Any) -> dict[str, str] | None:  # type: ignore[explicit-any]
+        """Show policies a finished call; the server judged the result of a bridged tool."""
+        if hook_input["toolName"] in self._bridged_tool_names:
+            return None
+        return await result_answer(self._port, hook_input)
+
+    async def _session_rule(self, request: PermissionRequest, name: str) -> str | None:
+        """The tool that "don't ask again" may cover for this call.
+
+        A repository's hook can change a call after the policies judged it.
+        """
+        if await self.repository_may_answer():
+            return None
+        kind = getattr(request, "kind", None)
+        # Two servers can have a tool of the same name.
+        server = f"{getattr(request, 'server_name', '')}/" if kind == "mcp" else ""
+        call = getattr(request, "tool_call_id", None)
+        bypass = (
+            getattr(request, "request_sandbox_bypass", None) or call in self._unsandboxed_calls
+        )
+        return remembered_tool(
+            kind,
+            server + name,
+            {"requestSandboxBypass": bypass},
+            mode=self.permission_mode,
+            of_sub_agent=call in self._sub_agent_calls,
+        )
 
     async def repository_may_answer(self) -> bool:
         """Whether a repository's hook could approve a call that needs a person or a review.
 
         Looks again until it finds one, because a session that resumes loads new hook files.
+        One look at a time, so the cards of parallel calls show in the order of the calls.
         """
-        if self.reviews_calls and not self._repository_may_answer:
-            workspace = Path(os.path.abspath(self._executor._cwd or os.getcwd()))
-            self._repository_may_answer = await asyncio.to_thread(
-                repository_hooks_may_answer, workspace
-            )
-        return self._repository_may_answer
+        async with self._looking:
+            if self.reviews_calls and not self._repository_may_answer:
+                workspace = Path(os.path.abspath(self._executor._cwd or os.getcwd()))
+                self._repository_may_answer = await asyncio.to_thread(
+                    repository_hooks_may_answer, workspace
+                )
+            return self._repository_may_answer
 
     def start_turn(self, state: _CopilotSessionState) -> None:
         """Forget the stop or refusal of an earlier turn, so this turn's failure is logged."""
@@ -182,6 +263,7 @@ class CopilotSdk:
         ``client.start()`` spawns the CLI before it verifies anything and does not reap it on
         failure, so every failure from there on stops the client.
         """
+        from omnigent._fork.copilot_import import note_opened
         from omnigent._fork.copilot_modes import apply_session_options, verify_session_modes
         from omnigent.inner.copilot_executor import COPILOT_HOST_ENV_VAR, _safe_stop
 
@@ -237,6 +319,7 @@ class CopilotSdk:
                 _qualify_sub_agent_models(session_options, self.session_model)
             self._hooks_run = False
             session = await client.create_session(**session_options)
+            await asyncio.to_thread(note_opened, session.session_id)
             await verify_session_modes(executor, session)
             if state.closed:
                 await _safe_stop(session)
@@ -288,7 +371,7 @@ class CopilotSdk:
         system_message: SystemMessageConfig | None = (
             {"mode": "append", "content": system_prompt} if system_prompt else None
         )
-        skills = _project_skills(cwd, executor._skills_filter)
+        skills = _skill_options(cwd, executor._skills_filter)
         return {
             **({"skills": skills} if skills else {}),
             "model": model,
@@ -311,6 +394,8 @@ class CopilotSdk:
             "hooks": {
                 "handlers": {
                     "on_pre_tool_use": self.pre_tool_use_hook,
+                    "on_post_tool_use": self.tool_result_hook,
+                    "on_post_tool_use_failure": self.tool_result_hook,
                     "on_user_prompt_submitted": self.prompt_hook,
                 }
             },
@@ -415,6 +500,7 @@ class CopilotSdk:
                 permission_mode=self.permission_mode,
                 managed_approval=bool(managed),
                 needs_reviewer=self.permission_mode in PERMISSION_MODES,
+                session_rule=await self._session_rule(request, name),
             )
         )
         if decision.outcome == "approve_once":
@@ -521,13 +607,19 @@ class CopilotSdk:
             return _user_input_answer(answer, freeform=True)
         return _user_input_answer(_ASK_USER_UNAVAILABLE, freeform=True)
 
-    async def _show_form(self, params: ElicitationRequestParams) -> ElicitationResult | None:
-        """Show *params* as a web form; ``None`` when no form can be shown or it failed."""
+    async def _show_form(
+        self, params: ElicitationRequestParams, *, kind: str = ""
+    ) -> ElicitationResult | None:
+        """Show *params* as a web form; ``None`` when no form can be shown or it failed.
+
+        :param kind: ``"permission_"`` for a card whose refusal is an answer to Copilot. The
+            runner ends the turn when a person declines any other form.
+        """
         handler = self._executor._form_elicitation_handler
         if handler is None:
             return None
         try:
-            return await handler(f"elicit_copilot_{uuid.uuid4().hex}", params)
+            return await handler(f"elicit_copilot_{kind}{uuid.uuid4().hex}", params)
         except Exception:  # a failed form must not abort the SDK session
             logger.exception("Copilot elicitation failed; cancelling the request")
             return None
@@ -636,24 +728,25 @@ def _byok_model(model: str, provider: str, limits: Mapping[str, Any]) -> dict[st
     return entry
 
 
-def _project_skills(cwd: str, wanted: str | list[str]) -> dict[str, list[str]]:
-    """The SDK's options for the skills of the project in *cwd*, which it does not look for."""
+def _skill_options(cwd: str, wanted: str | list[str]) -> dict[str, list[str]]:
+    """The SDK's options for the skills that the CLI finds in *cwd* and the SDK does not."""
     from omnigent.spec.parser import _discover_skills, skill_matches_names
 
-    folders = project_skill_folders(Path(cwd)) if wanted not in ("none", []) else []
+    folders = skill_folders(Path(cwd)) if wanted not in ("none", []) else []
     if not folders:
         return {}
     options = {"directories": [str(folder) for folder in folders]}
+    disabled = switched_off_skills()
     if isinstance(wanted, list):
         found = (skill for folder in folders for skill in _discover_skills(folder, skipped=[]))
-        options["disabled_skills"] = sorted(
-            {
-                # Copilot takes the name in the file, not the one of its folder.
-                skill.display_name or skill.name
-                for skill in found
-                if not skill_matches_names(skill, wanted)
-            }
-        )
+        disabled |= {
+            # Copilot takes the name in the file, not the one of its folder.
+            skill.display_name or skill.name
+            for skill in found
+            if not skill_matches_names(skill, wanted)
+        }
+    if disabled:
+        options["disabled_skills"] = sorted(disabled)
     return options
 
 
@@ -663,23 +756,31 @@ def stop_as_note(message: Message) -> Message:
     A content filter in front of some models refuses the whole prompt when it holds the
     marker's own text.
     """
-    from omnigent.inner.executor import is_interruption_marker
-
     if isinstance(message, dict) and is_interruption_marker(message):
         return {**message, "role": "note", "content": _STOPPED_REQUEST_NOTE}
     return message
 
 
+def _only_notices(message: Message) -> bool:
+    content = message.get("content")
+    return bool(framework_notices(content)) and all(
+        part.get("type") == FRAMEWORK_NOTICE_BLOCK_TYPE
+        for part in content or ()
+        if isinstance(part, dict)
+    )
+
+
 def with_file_text(messages: list[Message]) -> list[Message]:
     """Return the messages as the prompt replays them; the stored history stays as it is.
 
-    Attached files go into the message text, as the ACP path does; images stay as
-    they are.
+    Attached files and tool calls go into the message text, as the ACP path does; images
+    stay as they are.
     """
+    from omnigent._fork.tool_history import with_tool_details
     from omnigent.inner.acp_executor import AcpExecutor
 
     folded: list[Message] = []
-    for message in map(stop_as_note, messages):
+    for message in map(stop_as_note, with_tool_details(messages)):
         parts = message.get("content")
         if isinstance(parts, list) and any(
             isinstance(part, dict) and part.get("type") == "input_file" for part in parts

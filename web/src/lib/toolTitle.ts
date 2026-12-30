@@ -198,6 +198,11 @@ const FORMATTERS: Record<string, ArgFormatter> = {
   edit: (args) => withPath("Edit", args.filePath ?? args.path),
   write: (args) => withPath("Write", args.filePath ?? args.path),
 
+  // GitHub Copilot's own tools; its `bash` and `edit` are above.
+  powershell: (args) => shellTitle(asString(args.command)),
+  view: (args) => withPath("Read", args.path),
+  create: (args) => withPath("Write", args.path),
+
   // Antigravity native harness tools. Streamed steps use camelCase keys and
   // `file://` URIs; poll/replay snapshots use PascalCase keys.
   run_command: (args) => shellTitle(shellCommandArg(args)),
@@ -490,10 +495,12 @@ const RUN_CATEGORIES: Record<string, RunCategory> = {
   shell: "shell",
   local_shell: "shell",
   bash: "shell",
+  powershell: "shell",
   run_command: "shell",
   Read: "read",
   sys_os_read: "read",
   read: "read",
+  view: "read",
   view_file: "read",
   read_file: "read",
   view_file_outline: "read",
@@ -507,6 +514,7 @@ const RUN_CATEGORIES: Record<string, RunCategory> = {
   sys_os_write: "edit",
   edit: "edit",
   write: "edit",
+  create: "edit",
   patch: "edit",
   edit_file: "edit",
   write_file: "edit",

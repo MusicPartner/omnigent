@@ -16,6 +16,7 @@ from copilot.session_events import PermissionMode, SessionMode
 from omnigent._fork import copilot_modes as modes
 from omnigent._fork import patches
 from omnigent.inner.copilot_executor import CopilotExecutor, CopilotProviderConfig
+from omnigent.server.schemas import ElicitationResult
 from tests.inner.test_copilot_executor import _install_fake_copilot, _user
 from tests.inner.test_copilot_executor_hook import (
     _hook_input,
@@ -57,8 +58,8 @@ def runtime(permission: str = "manual", execution: str = "interactive", lifts_to
     return SimpleNamespace(rpc=rpc, permission_mode_result=None, state=state, on=lambda _: None)
 
 
-def holder(permission: str) -> SimpleNamespace:
-    return SimpleNamespace(_sdk=SimpleNamespace(permission_mode=permission))
+def holder(permission: str, skills: str | list[str] = "all") -> SimpleNamespace:
+    return SimpleNamespace(_sdk=SimpleNamespace(permission_mode=permission), _skills_filter=skills)
 
 
 @pytest.fixture
@@ -179,17 +180,63 @@ def test_session_options_follow_the_modes(
     assert (built["hooks"]["handlers"]["on_pre_tool_use"] is not original) is guarded
 
 
-def test_plan_exit_and_profiles_need_enrolment(enrolled, tmp_path) -> None:
+def test_plan_exit_and_shared_agents_need_enrolment(enrolled, tmp_path, monkeypatch) -> None:
+    """The person's own agents come in every session, those of the project when enrolled."""
     profiles = tmp_path / ".github" / "agents"
+    own = tmp_path / "home" / "agents"
     profiles.mkdir(parents=True)
+    monkeypatch.setenv("COPILOT_HOME", str(own.parent))
     enrolled(None)
     built = options()
     modes.apply_session_options(holder("manual"), built, str(tmp_path))
     assert built["interaction"] == {} and "agents" not in built
+    own.mkdir(parents=True)
+    modes.apply_session_options(holder("manual"), built, str(tmp_path))
+    assert built["agents"] == {"directories": [str(own)]}
     enrolled("plan")
     modes.apply_session_options(holder("manual"), built, str(tmp_path))
     assert "on_exit_plan_mode_request" in built["interaction"]
-    assert built["agents"] == {"directories": [str(profiles)]}
+    assert built["agents"] == {"directories": [str(profiles), str(own)]}
+
+
+@pytest.mark.parametrize(
+    ("skills", "front_matter", "off", "loaded"),
+    [
+        ("all", "", ["docs"], True),
+        (["review"], "", [], True),
+        # An agent without the person's skills gets nothing else of the person either.
+        ("none", "", [], False),
+        ([], "", [], False),
+        ("all", "mcp-servers: {docs: {command: x}}", [], True),
+        ("all", "mcp-servers: {docs: {command: x}}", ["mail"], True),
+        ("all", "mcp-servers: {docs: {command: x}}", ["docs"], False),
+        ("all", "mcpServers: {Docs: {command: x}}", ["mail", "docs"], False),
+        # Nobody can tell which servers these bring.
+        ("all", "mcp_servers: [docs]", ["mail"], False),
+        ("all", "description: a: b\nmcp-servers: {docs: {command: x}}", ["mail"], False),
+        ("all", "description: a: b", ["mail"], True),
+    ],
+)
+def test_the_persons_agents_stay_out_when_the_session_must_not_have_them(
+    enrolled,
+    tmp_path,
+    monkeypatch,
+    skills: str | list[str],
+    front_matter: str,
+    off: list[str],
+    loaded: bool,
+) -> None:
+    own = tmp_path / "home" / "agents" / "team"
+    own.mkdir(parents=True)
+    (own / "probe.agent.md").write_text(f"---\n{front_matter}\n---\nText\n", encoding="utf-8")
+    monkeypatch.setenv("COPILOT_HOME", str(tmp_path / "home"))
+    monkeypatch.setattr("omnigent._fork.copilot_assets.disabled_copilot_servers", lambda: off)
+    enrolled(None)
+    built = options()
+
+    modes.apply_session_options(holder("manual", skills), built, str(tmp_path))
+
+    assert ("agents" in built) is loaded
 
 
 def guarded_hook(action: str, reviewer):
@@ -266,34 +313,62 @@ async def test_parallel_cards_are_answered_independently() -> None:
     assert [(d or {}).get("permissionDecision") for d in decisions] == ["allow", "deny"]
 
 
+_YES = ElicitationResult(action="accept")
+
+
+def _no(action: str = "decline", **content: str) -> ElicitationResult:
+    return ElicitationResult(action=action, content=content or None)
+
+
 @pytest.mark.parametrize(
-    "approves,actions,expected",
+    "answer,actions,expected",
     [
-        (True, ["exit_only", "autopilot"], {"approved": True, "selectedAction": "exit_only"}),
+        (_YES, ["exit_only", "autopilot"], "exit_only"),
+        (_YES, ["exit_only", "interactive", "autopilot"], "interactive"),
+        (_YES, ["autopilot", "autopilot_fleet"], None),
+        # Only Claude Code has the auto mode behind this flag.
         (
-            True,
-            ["exit_only", "interactive", "autopilot"],
-            {"approved": True, "selectedAction": "interactive"},
+            ElicitationResult(action="accept", content={"allow_all_edits": True}),
+            ["interactive", "autopilot"],
+            "interactive",
         ),
-        (False, ["exit_only"], {"approved": False, "feedback": "The plan was not approved."}),
-        (
-            True,
-            ["autopilot", "autopilot_fleet"],
-            {"approved": False, "feedback": "The plan could not be approved here."},
-        ),
+        (_no(), ["exit_only"], None),
+        (_no(feedback="Split step 2"), ["exit_only"], None),
+        (_no("cancel", unattended_rejection="Nobody watches", feedback="x"), ["exit_only"], None),
+        (None, ["exit_only"], None),
     ],
 )
 async def test_plan_exit_asks_prefers_interactive_and_never_picks_autopilot(
-    approves: bool, actions: list[str], expected: dict
+    answer: ElicitationResult | None, actions: list[str], expected: str | None
 ) -> None:
-    executor = SimpleNamespace(_elicitation_handler=AsyncMock(return_value=approves))
-    request = {"summary": "s", "actions": actions, "recommendedAction": "autopilot"}
-    assert await modes.plan_exit_handler(executor)(request, {}) == expected
+    show = AsyncMock(return_value=answer)
+    executor = CopilotExecutor(github_token="fixture-token")
+    executor._form_elicitation_handler = show
+    request = {
+        "summary": "s",
+        "planContent": "# Plan",
+        "actions": actions,
+        "recommendedAction": "autopilot",
+    }
+    result = await modes.plan_exit_handler(executor)(request, {})
+    if expected:
+        assert result == {"approved": True, "selectedAction": expected}
+    else:
+        assert result["approved"] is False and "selectedAction" not in result
+    told = result.get("feedback", "")
+    content = (answer.content if answer else None) or {}
+    assert content.get("unattended_rejection", content.get("feedback", "")) in told or expected
+    if show.called:
+        params = show.call_args.args[1]
+        assert params.exit_plan_mode == {"plan": "# Plan"}
+        # "Approve always" of the terminal client answers only a tool call.
+        assert params.phase == "pre_tool_use"
 
 
 async def test_plan_exit_without_a_user_is_refused() -> None:
     request = {"summary": "s", "actions": ["exit_only"], "recommendedAction": "exit_only"}
-    result = await modes.plan_exit_handler(SimpleNamespace(_elicitation_handler=None))(request, {})
+    executor = CopilotExecutor(github_token="fixture-token")
+    result = await modes.plan_exit_handler(executor)(request, {})
     assert result["approved"] is False
 
 
@@ -349,7 +424,9 @@ async def test_a_session_the_server_did_not_enrol_is_not_filtered(
         await executor.close()
 
 
-@pytest.mark.parametrize("text", ["fix the tests", "explain /permissions", "/permit"])
+@pytest.mark.parametrize(
+    "text", ["fix the tests", "explain /permissions", "/compactor", "/permit"]
+)
 async def test_ordinary_turns_run_and_pass_no_agent_mode(
     monkeypatch: pytest.MonkeyPatch, text: str
 ) -> None:

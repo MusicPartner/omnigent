@@ -134,6 +134,12 @@ def _delete_beneath(original: Any, module: Any) -> Any:
     return windows_os_delete.wrap_delete_beneath(original)
 
 
+def _environment_delete(original: Any, module: Any) -> Any:
+    from omnigent.inner import windows_os_delete
+
+    return windows_os_delete.wrap_environment_delete(original)
+
+
 def _read_regular_file_beneath(original: Any, module: Any) -> Any:
     from omnigent.runner import windows_filesystem
 
@@ -316,6 +322,15 @@ register(
         _delete_beneath,
         "fae037731bd8dc06",
         "delete through held no-follow handles; Windows lacks dir_fd",
+    )
+)
+register(
+    Patch(
+        _FILESYSTEM,
+        "CallerProcessFilesystem.delete",
+        _environment_delete,
+        "78dc30ad04c30434",
+        "delete a full Windows path inside the workspace without rm, which PowerShell lacks",
     )
 )
 register(

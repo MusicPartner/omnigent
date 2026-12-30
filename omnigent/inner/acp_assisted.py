@@ -1,13 +1,14 @@
 """The policy gate of a Copilot CLI (ACP) session.
 
 The CLI's prompt hook tells it over HTTP that the hooks of the session's plugin run. The CLI's
-tool hook also sends it every tool call before Copilot's own review.
+tool hook also sends it every tool call before Copilot's own review, and what each call gave.
 """
 
 from __future__ import annotations
 
 import asyncio
 import functools
+import json
 import logging
 import secrets
 import sys
@@ -28,7 +29,7 @@ from omnigent.inner.acp_copilot_policy_hook import (
     was_accepted,
 )
 from omnigent.inner.codex_sdk_policy_hook import CodexPolicyGate
-from omnigent.runtime.tool_events import PolicyCard
+from omnigent.runtime.tool_events import PolicyCard, tool_event_port
 
 if TYPE_CHECKING:
     from omnigent.inner.acp_executor import AcpExecutor
@@ -44,11 +45,11 @@ class AssistedGate(CodexPolicyGate):
 
     def __init__(self, owner: object) -> None:
         super().__init__(owner)
-        # Its own: the plugin's file names it, and it must open nothing else.
+        # Its own: the plugin's file names it, and it must not open what approves a call.
         self._prompt_token = secrets.token_urlsafe(32)
 
     def prompt_hook(self, timeout_s: int) -> dict[str, object]:
-        """The plugin's prompt hook: a request to this gate, so no program starts for it."""
+        """The plugin's hook for prompts and calls that ended: no program starts for it."""
         return {
             "type": "http",
             "url": f"http://127.0.0.1:{self.port}/prompt",
@@ -73,21 +74,35 @@ class AssistedGate(CodexPolicyGate):
             fields = (line.partition(":") for line in head.split("\r\n")[1:])
             headers = {name.lower(): value.strip() for name, _, value in fields}
             # Unread data would reset the connection under the answer.
-            await reader.readexactly(int(headers.get("content-length", "0")))
+            sent = await reader.readexactly(int(headers.get("content-length", "0")))
             login = headers.get("authorization", "")
-            status = "401 Unauthorized"
+            status, answer = "401 Unauthorized", b"{}"
             if secrets.compare_digest(login, f"Bearer {self._prompt_token}"):
-                note_prompt_hook(self._owner)
+                payload = json.loads(sent or b"{}")
+                if "toolName" in payload:
+                    answer = json.dumps(await self._finished(payload)).encode()
+                else:
+                    note_prompt_hook(self._owner)
                 status = "200 OK"
             writer.write(
                 f"HTTP/1.1 {status}\r\nContent-Type: application/json\r\n"
-                "Content-Length: 2\r\nConnection: close\r\n\r\n{}".encode()
+                f"Content-Length: {len(answer)}\r\nConnection: close\r\n\r\n".encode()
+                + answer
             )
             await writer.drain()
         except Exception:
-            logger.exception("copilot policy gate: the prompt hook's request failed")
+            logger.exception("copilot policy gate: a request of the plugin failed")
         finally:
             writer.close()
+
+    async def _finished(self, payload: dict[str, Any]) -> dict[str, str]:
+        """Show policies a call that ended; the server judged the result of our own tool."""
+        from omnigent.inner.copilot_own_tools import own_tool
+        from omnigent.inner.copilot_tool_hook import result_answer
+
+        if "agentId" not in payload and await own_tool(self._owner, payload["toolName"]):
+            return {}
+        return await result_answer(tool_event_port(self._owner), payload) or {}
 
     def environment(self) -> dict[str, str]:
         return {

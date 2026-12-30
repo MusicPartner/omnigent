@@ -86,12 +86,15 @@ def fails_closed(
     """Whether a missing or failed verdict for this evaluation denies.
 
     A result check that names its tool (``request_data``) gates what is
-    surfaced, so it fails closed on every path that defaults a verdict.
+    surfaced, so it fails closed on every path that defaults a verdict,
+    unless its caller only warns about the result (``fail_open``).
     Callers pass their module's ``FAIL_CLOSED_PHASES`` so a module-level
     override still applies.
     """
     return phase in fail_closed_phases or (
-        phase == "PHASE_TOOL_RESULT" and isinstance(data.get("request_data"), dict)
+        phase == "PHASE_TOOL_RESULT"
+        and isinstance(data.get("request_data"), dict)
+        and data.get("fail_open") is not True
     )
 
 

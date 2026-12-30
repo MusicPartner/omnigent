@@ -108,7 +108,8 @@ def copilot_listing_env() -> dict[str, str]:
 
     # Inventory reads must not trigger self-updates or telemetry, regardless of the flag.
     env = {**os.environ, **COPILOT_PRIVACY_ENV, "COPILOT_AUTO_UPDATE": "false"}
-    env["COPILOT_HOME"] = str(copilot_home())
+    # The listing runs in another folder, where a relative home would name another place.
+    env["COPILOT_HOME"] = str(copilot_home().absolute())
     return env
 
 
@@ -159,7 +160,11 @@ def copilot_mcp_servers(executable: str) -> list[ConfiguredMcpServer]:
     Entries keep ``env``, headers, arguments and URLs on the host only; the summary
     carries the name, transport and the URL's host, as the other families do.
     """
-    from omnigent.host.mcp_inventory import ConfiguredMcpServer, _summary
+    from omnigent.host.mcp_inventory import (
+        OMNIGENT_RELAY_SERVER,
+        ConfiguredMcpServer,
+        _summary,
+    )
 
     data = _run_listing(executable, "mcp", "list")
     servers = data.get("mcpServers") if isinstance(data, dict) else None
@@ -169,9 +174,19 @@ def copilot_mcp_servers(executable: str) -> list[ConfiguredMcpServer]:
     for name, config in servers.items():
         if not isinstance(config, Mapping) or not _is_user_level(config):
             continue
+        if name.casefold() == OMNIGENT_RELAY_SERVER:
+            # The CLI turns a server off by its name in any case: this would be Omnigent's own.
+            continue
+        if config.get("type") == "local":
+            # Copilot's older word for the transport that upstream's probe knows as stdio.
+            config = {**config, "type": "stdio"}
         plugin = config.get("sourcePlugin")
         summary = _summary(
-            name, config, COPILOT_FAMILY, plugin if isinstance(plugin, str) and plugin else None
+            name,
+            config,
+            COPILOT_FAMILY,
+            plugin if isinstance(plugin, str) and plugin else None,
+            managed=config.get("source") == "managed",
         )
         # A plugin's server names its folder through the variables that Copilot sets for it.
         env = config.get("env")
@@ -440,39 +455,35 @@ def _with_copilot_skills(
     return resolve_harness_skills
 
 
-def _with_copilot_terminal_skills(
+def _with_copilot_session_skills(
     original: Callable[[SkillSourceContext, str | None], list[SkillSpec]], module: object
 ) -> object:
-    """Add the folders that only Copilot reads, and name each skill as its terminal does."""
+    """List the skills of the folders that a Copilot session loads, named as Copilot does."""
 
     @functools.wraps(original)
     def resolve_harness_skills(ctx: SkillSourceContext, harness: str | None) -> list[SkillSpec]:
-        from omnigent.harnesses.copilot_native.bridge import copilot_home
+        from omnigent.inner.copilot_hook_switch import skill_folders, switched_off_skills
         from omnigent.spec.parser import _discover_skills, skill_matches_names
-        from omnigent.spec.repo_scope import repo_scope_dirs
 
-        skills = original(ctx, harness)
-        if harness_entry(harness) != ("copilot", "terminal") or ctx.skills_filter == "none":
-            return skills
-        # Copilot stops at the repository root; above it, anyone on the PC may own the folder.
-        folders = [
-            folder / ".github" / "skills"
-            for root in ctx.roots
-            for folder in repo_scope_dirs(root, outside_repo="self")
-        ]
-        folders.append(copilot_home() / "skills")
+        entry = harness_entry(harness)
+        if entry is None or entry[0] != "copilot":
+            return original(ctx, harness)
+        if ctx.skills_filter in ("none", []) or not ctx.roots:
+            return []
         wanted = ctx.skills_filter if isinstance(ctx.skills_filter, list) else None
-        for skill in (
-            found for folder in folders for found in _discover_skills(folder, skipped=[])
-        ):
-            if skill.user_invocable and (wanted is None or skill_matches_names(skill, wanted)):
-                skills.append(skill)
-        # Copilot takes the name in the file, not the one of its folder. The first one wins.
+        # The first root is the folder of the session. All forms read the same folders: the CLI
+        # by itself, and the SDK gets them as its option.
         named: dict[str, SkillSpec] = {}
-        for skill in skills:
-            name = skill.display_name or skill.name
-            named.setdefault(name, dataclasses.replace(skill, name=name, display_name=None))
-        return list(named.values())
+        for folder in skill_folders(ctx.roots[0]):
+            for skill in _discover_skills(folder, skipped=[]):
+                if skill.user_invocable and (wanted is None or skill_matches_names(skill, wanted)):
+                    # Copilot takes the name in the file, not the one of its folder.
+                    name = skill.display_name or skill.name
+                    named.setdefault(
+                        name, dataclasses.replace(skill, name=name, display_name=None)
+                    )
+        off = switched_off_skills()
+        return [skill for name, skill in named.items() if name not in off]
 
     return resolve_harness_skills
 
@@ -633,8 +644,8 @@ register(
     Patch(
         "omnigent.spec.skill_sources",
         "resolve_harness_skills",
-        _with_copilot_terminal_skills,
+        _with_copilot_session_skills,
         "8d5c7fce5e6ee96e",
-        "list the skills in the folders that only Copilot's terminal reads",
+        "list the skills in the folders that only Copilot reads",
     )
 )

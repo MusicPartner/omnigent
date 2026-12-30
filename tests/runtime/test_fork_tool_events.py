@@ -9,11 +9,13 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 
 from omnigent import _platform
 from omnigent.inner import copilot_harness
 from omnigent.inner.windows_tool_dialect import WindowsShellDialect
+from omnigent.runner.policy_proxy import _evaluate_policy_via_omnigent
 from omnigent.runtime import tool_events
 from omnigent.runtime.harnesses._executor_adapter import ExecutorAdapter
 from omnigent.runtime.tool_events import (
@@ -28,6 +30,7 @@ from omnigent.runtime.tool_events import (
     ask_disposition,
     evaluate_tool_call,
 )
+from omnigent.server.schemas import ElicitationRequestParams, ElicitationResult
 
 
 @pytest.fixture(autouse=True)
@@ -326,6 +329,116 @@ async def test_a_failed_permission_evaluation_raises_and_is_never_remembered_as_
     with pytest.raises(RuntimeError, match="evaluator down"):
         await port.permission(_event())
     assert port.evaluated.claim("call_1") == ("pending", "")
+
+
+@pytest.mark.parametrize(
+    ("evaluator", "told"),
+    [
+        (_Evaluator("POLICY_ACTION_DENY"), "[Policy violation] why"),
+        (_Evaluator("POLICY_ACTION_ASK"), None),
+        (_Evaluator("POLICY_ACTION_ALLOW"), None),
+        (_Evaluator(fail=True), None),
+        (None, None),
+    ],
+)
+async def test_a_policy_against_a_result_tells_the_model(
+    evaluator: _Evaluator | None, told: str | None
+) -> None:
+    call = PolicyToolCall("shell", {"command": "ls"})
+    assert await _port(evaluator).post_tool(call, {"tool_response": "a.txt"}) == told
+    if evaluator is not None:
+        ((phase, data),) = evaluator.seen
+        assert phase == "PHASE_TOOL_RESULT" and data["result"] == "a.txt"
+        assert data["request_data"] == {"name": "shell", "arguments": {"command": "ls"}}
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "told"),
+    [
+        (503, {}, None),
+        (200, {"result": "POLICY_ACTION_DENY", "reason": "why"}, "[Policy violation] why"),
+    ],
+    ids=["outage", "refusal"],
+)
+async def test_an_outage_of_the_policy_check_is_not_told_as_a_violation(
+    status: int, body: dict[str, str], told: str | None
+) -> None:
+    posted: list[dict[str, Any]] = []
+
+    def harness(request: httpx.Request) -> httpx.Response:
+        posted.append(json.loads(request.content))
+        return httpx.Response(200, json={})
+
+    async def evaluate(phase: str, data: dict[str, Any]) -> object:
+        answers = httpx.MockTransport(lambda _request: httpx.Response(status, json=body))
+        async with (
+            httpx.AsyncClient(transport=answers, base_url="http://server.example") as server,
+            httpx.AsyncClient(
+                transport=httpx.MockTransport(harness), base_url="http://harness.example"
+            ) as client,
+        ):
+            await _evaluate_policy_via_omnigent(
+                server_client=server,
+                harness_client=client,
+                conversation_id="conv_1",
+                evaluation_id="poleval_1",
+                phase=phase,
+                data=data,
+            )
+        return SimpleNamespace(action=posted[-1]["action"], reason=posted[-1].get("reason"))
+
+    call = PolicyToolCall("shell", {"command": "ls"})
+    assert await _port(evaluate).post_tool(call, {"tool_response": "a.txt"}) == told
+
+
+async def test_a_tool_allowed_for_the_session_is_not_asked_about_but_still_judged(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    vocabulary = ToolVocabulary("copilot", "module.Executor", decline_cancels_turn=False)
+    monkeypatch.setattr(tool_events, "vocabulary_of", lambda _executor: vocabulary)
+    evaluator = _Evaluator()
+    shown: list[object] = []
+    answer = ElicitationResult(action="accept", content={"remember": True})
+    adapter = ExecutorAdapter(executor_factory=lambda: SimpleNamespace())
+
+    async def show(_elicitation_id: str, card: ElicitationRequestParams) -> ElicitationResult:
+        shown.append(card.model_dump().get("remember_scope"))
+        return answer
+
+    monkeypatch.setattr(adapter, "_stable_form_elicitation_handler", show)
+    executor = SimpleNamespace(_policy_evaluator=evaluator)
+    tool_events.install_port(adapter, executor)
+    port = tool_events.tool_event_port(executor)
+
+    async def ask(call: str, verdict: str = "ALLOW", **fields: Any) -> tuple[str, list[object]]:
+        evaluator.action = f"POLICY_ACTION_{verdict}"
+        shown.clear()
+        event = _event(call_id=call, **{"session_rule": "shell", **fields})
+        return (await port.permission(event)).outcome, list(shown)
+
+    # Neither a policy's question nor an organization's can be answered for the session.
+    assert await ask("policy", "ASK") == ("approve_once", [None])
+    assert await ask("managed", managed_approval=True) == ("approve_once", [None])
+    assert port.session_rules == set()
+    offered: list[object] = [{"tool": "shell"}]
+    answer = ElicitationResult(action="accept")
+    assert await ask("once") == ("approve_once", offered)
+    answer = ElicitationResult(action="decline", content={"remember": True})
+    assert await ask("refused") == ("reject", offered)
+    answer = ElicitationResult(action="accept", content={"remember": True})
+    assert await ask("chosen") == ("approve_once", offered)
+
+    evaluator.seen.clear()
+    assert await ask("later") == ("approve_once", [])
+    assert len(evaluator.seen) == 1
+    assert await ask("denied", "DENY") == ("reject", [])
+    assert await ask("policy again", "ASK") == ("approve_once", [None])
+    assert await ask("managed again", managed_approval=True) == ("approve_once", [None])
+    assert await ask("other tool", session_rule="files/read") == (
+        "approve_once",
+        [{"tool": "files/read"}],
+    )
+    assert await ask("no rule", session_rule=None) == ("approve_once", [None])
 
 
 @pytest.mark.parametrize(

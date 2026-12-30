@@ -47,6 +47,7 @@ from omnigent._fork.copilot_mode_report import MODE_FRAME, post_mode
 from omnigent._fork.copilot_native_clear import name_new_chat, release_terminal
 from omnigent._fork.copilot_running_mode import restart_in_mode
 from omnigent._fork.copilot_sdk import complete_child
+from omnigent._fork.copilot_session_report import SESSION_REPORT_FRAME, post_session_report
 from omnigent._fork.project_connection_title import resolve_title_harness
 from omnigent._fork.repl_terminal_log import log_repl_create_failure
 from omnigent._platform import IS_WINDOWS
@@ -9173,6 +9174,18 @@ def create_runner_app(
                                             models=_advertised,
                                             background=_background_tasks,
                                         )
+                                    continue
+
+                                if _evt_type == SESSION_REPORT_FRAME:
+                                    # In stream order: the last list is the current one.
+                                    _report_task = _chain_acp_subagent_post(
+                                        _subagent_post_chains.get(_evt_type),
+                                        post_session_report(
+                                            server_client, session_id=conv_id, report=event
+                                        ),
+                                    )
+                                    _subagent_post_chains[_evt_type] = _report_task
+                                    _dispatch_tasks.append(_report_task)
                                     continue
 
                                 if _evt_type == "subagent.started":

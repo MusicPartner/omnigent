@@ -77,6 +77,7 @@ from pathlib import Path
 from typing import Any, Protocol, TypeAlias
 
 from omnigent._fork.copilot_commands import NOTHING_TO_COMPACT, is_compact
+from omnigent._fork.copilot_session_report import sdk_report
 from omnigent.llms._usage_observer import notify_from_dict as _notify_usage_from_dict
 from omnigent.model_routes import PreparedRoute
 from omnigent.runtime.mcp_tool_result import decode_mcp_image_result
@@ -567,6 +568,9 @@ class CopilotExecutor(Executor):
     def supports_streaming(self) -> bool:
         return True
 
+    def replays_tool_history(self) -> bool:
+        return True
+
     def supports_tool_calling(self) -> bool:
         return True
 
@@ -896,7 +900,7 @@ class CopilotExecutor(Executor):
             yield ExecutorError(message=f"Failed to start copilot-sdk session: {exc}")
             return
 
-        messages = copilot_sdk_session.with_file_text(messages)
+        messages = self._sdk.take_messages(messages)
         prompt = _build_copilot_prompt(messages, is_first_turn=is_first_turn)
         attachments = copilot_sdk_session.image_attachments(messages, cold=is_first_turn)
         if not prompt and not attachments:
@@ -945,6 +949,7 @@ class CopilotExecutor(Executor):
         usage_acc: dict[str, int] = {}
         children = self._sdk.child_events()
         usage_model: str | None = None
+        context_tokens: float = 0
         turn_error: str | None = None
         # A tool call between two assistant text blocks means they are distinct
         # narration segments (pre- vs post-tool); insert a paragraph break so
@@ -954,6 +959,7 @@ class CopilotExecutor(Executor):
 
         async def _drain(event: Any) -> AsyncIterator[ExecutorEvent]:  # type: ignore[explicit-any]
             nonlocal response_text, tool_calls, separate_next_text, usage_model, turn_error
+            nonlocal context_tokens
             etype = str(getattr(event, "type", ""))
             data = _event_data(event)
             if children.owns(event, etype):
@@ -1009,6 +1015,8 @@ class CopilotExecutor(Executor):
             elif etype.endswith("ASSISTANT_USAGE"):
                 usage_model = data.get("model") or usage_model
                 _accumulate_usage(usage_acc, data)
+                # The latest call's prompt and answer are what fills the window now.
+                context_tokens = (data.get("inputTokens") or 0) + (data.get("outputTokens") or 0)
             elif etype.endswith(("SESSION_ERROR", "MODEL_CALL_FAILURE")):
                 turn_error = str(
                     data.get("message") or data.get("errorMessage") or "copilot session error"
@@ -1039,6 +1047,8 @@ class CopilotExecutor(Executor):
                         # the summary (allowed by the field's contract).
                         compacted_messages=None,
                     )
+            elif report := await sdk_report(session, etype, data):
+                yield report
 
         try:
             while True:
@@ -1106,6 +1116,8 @@ class CopilotExecutor(Executor):
 
         usage = _finalize_usage(usage_acc)
         if usage is not None:
+            usage["context_tokens"] = int(context_tokens)
+            usage["model"] = usage_model or model
             _notify_usage_from_dict(model=usage_model or model or "copilot", usage=usage)
         yield TurnComplete(response=final, usage=usage)
 

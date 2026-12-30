@@ -7,6 +7,7 @@ export const IMPORT_SOURCES: readonly { value: ImportSourceSelector; label: stri
   { value: "all", label: "All harnesses" },
   { value: "claude", label: "Claude Code" },
   { value: "codex", label: "Codex" },
+  { value: "copilot", label: "GitHub Copilot" },
   { value: "opencode", label: "OpenCode" },
   { value: "pi", label: "Pi" },
   { value: "qwen", label: "Qwen" },

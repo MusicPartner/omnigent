@@ -80,6 +80,11 @@ def _translate_child(original: Callable, module: Any) -> Callable:
                     )
                 )
                 return None
+        from omnigent._fork.copilot_session_report import SessionReport, SessionReportFrame
+
+        if isinstance(event, SessionReport):
+            ctx.emit(SessionReportFrame(todos=event.todos, title=event.title))
+            return None
         return original(self, event, ctx)
 
     return translate
@@ -210,7 +215,7 @@ register(
         "omnigent.inner.copilot_executor",
         "CopilotExecutor.run_turn",
         _refuse_mode_commands,
-        "3e8867fc0efae7ee",
+        "5cea7e1f41c2dc18",
         "a turn cannot change the session's permission or execution mode",
     )
 )

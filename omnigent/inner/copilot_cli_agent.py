@@ -6,6 +6,7 @@ them imports another for it.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
 
 from omnigent.acp_builtin_agents import COPILOT_CLI, builtin_started_by
@@ -17,6 +18,11 @@ def is_copilot_command(command: str) -> bool:
     """Whether *command* launches the Copilot CLI, e.g. ``copilot --acp``."""
     start = builtin_started_by(command)
     return start is not None and start[0] is COPILOT_CLI
+
+
+def disable_server_args(names: Iterable[str]) -> list[str]:
+    """The arguments that start the Copilot CLI without the MCP servers *names*."""
+    return [arg for name in names for arg in ("--disable-mcp-server", name)]
 
 
 def drives_copilot_cli(executor: Any) -> bool:

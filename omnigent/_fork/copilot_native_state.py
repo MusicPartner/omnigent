@@ -169,6 +169,26 @@ def _follow(
         turn.said = turn.said or bool(data.get("content"))
         # One answer can come as several messages, and any of them can ask for a tool.
         turn.answered = turn.answered is not False and not data.get("toolRequests")
+        thought = data.get("reasoningText")
+        if isinstance(thought, str) and thought.strip():
+            item = module._MirrorItem(
+                uuid=f"{uuid}:reasoning",
+                item_type="reasoning",
+                item_data={
+                    "agent": agent,
+                    "summary": [],
+                    "content": [{"type": "reasoning_text", "text": thought}],
+                },
+                response_id=f"copilot:{uuid}",
+            )
+            post = [item, *post]
+    elif kind == "session.usage_checkpoint":
+        # What the session has cost, written when Copilot stops: 1 AI credit is 1e9 and $0.01.
+        nano = data.get("totalNanoAiu")
+        if isinstance(nano, (int, float)) and nano > 0:
+            usage = module._UsageRecord(uuid, 0, 0, 0, 0, None)
+            usage.cost_usd = nano / 1e11
+            post = [usage]
     elif kind == "session.task_complete":
         # Autopilot answers with a tool call and writes no message after it.
         turn.answered = True

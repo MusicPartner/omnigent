@@ -192,8 +192,11 @@ def test_the_installed_cli_is_chosen(monkeypatch: pytest.MonkeyPatch, tmp_path: 
     monkeypatch.setattr(fork_copilot_install, "copilot_cli_path", lambda: installed)
     monkeypatch.setattr(shutil, "which", lambda name, *_a, **_k: rf"C:\editor\{name}.bat")
     monkeypatch.delenv(main._COPILOT_PATH_ENV, raising=False)
+    monkeypatch.setenv("OMNIGENT_CONFIG_HOME", str(tmp_path))
     assert main.resolve_copilot_executable() == installed
-    # A command the user configured wins.
+    # A command the user configured wins, and the variable wins over the file.
+    (tmp_path / "config.yaml").write_text("harness: {copilot-native: {command: filed-copilot}}\n")
+    assert main.resolve_copilot_executable() == r"C:\editor\filed-copilot.bat"
     monkeypatch.setenv(main._COPILOT_PATH_ENV, "my-copilot")
     assert main.resolve_copilot_executable() == r"C:\editor\my-copilot.bat"
 

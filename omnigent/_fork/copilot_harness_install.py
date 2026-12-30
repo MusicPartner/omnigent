@@ -18,10 +18,12 @@ every other terminal.
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 from typing import Any
 
 from omnigent._fork.patches import Patch, register
+from omnigent.harness_availability import HARNESS_CLI_UNRESPONSIVE
 
 _INSTALL = "omnigent.onboarding.harness_install"
 
@@ -181,9 +183,51 @@ def _availability(original: Any, module: Any) -> Any:
             not module.native_harness_terminal_supported(canonical)
         ):
             return original(harness)
+        if configured := _leaf().configured_terminal_state():
+            return configured[0]
         return module._binary_availability_reason(_leaf().COPILOT_CLI_KEY)
 
     return _harness_availability_core
+
+
+def _terminal_missing(original: Any, _module: Any) -> Any:
+    """The host's check before a start looks for the program that the terminal starts."""
+
+    @functools.wraps(original)
+    def missing_harness_cli(harness: str, timeout: float | None = None) -> Any:
+        spec = original(harness, timeout)
+        own = _leaf().copilot_cli_install_spec()
+        # A missing psmux comes first.
+        if harness not in _native_harnesses() or (spec and spec.binary != own.binary):
+            return spec
+        configured = _leaf().configured_terminal_state()
+        if configured is None:
+            return spec
+        state, sentence = configured
+        if state in (True, HARNESS_CLI_UNRESPONSIVE):
+            return None
+        hint = (sentence or "").removesuffix(".")
+        return dataclasses.replace(own, package=None, install_command=None, install_hint=hint)
+
+    return missing_harness_cli
+
+
+def _terminal_hint(original: Any, _module: Any) -> Any:
+    @functools.wraps(original)
+    def harness_setup_hint(harness: str | None) -> str:
+        from omnigent.onboarding.harness_readiness import native_harness_terminal_supported
+
+        if (
+            harness is not None
+            and harness in _native_harnesses()
+            and native_harness_terminal_supported(harness)
+        ):
+            _state, sentence = _leaf().configured_terminal_state() or (True, None)
+            if sentence:
+                return sentence.removesuffix(".")
+        return original(harness)
+
+    return harness_setup_hint
 
 
 def _show_harness(original: Any, _module: Any) -> Any:
@@ -361,6 +405,22 @@ register(
         "report native Copilot as binary-missing or version-too-low when it cannot start",
     )
 )
+for _attr, _factory, _fingerprint, _why in (
+    (
+        "missing_harness_cli",
+        _terminal_missing,
+        "4d407fade7066381",
+        "let the Copilot terminal start the program that only its config names",
+    ),
+    (
+        "harness_setup_hint",
+        _terminal_hint,
+        "6196f7ce55ffbb31",
+        "say what is wrong with the program that the Copilot terminal's config names",
+    ),
+):
+    # Above the checks and hints for every harness.
+    register(Patch(_INSTALL, _attr, _factory, _fingerprint, _why, layer=3))
 register(
     Patch(
         "omnigent.cli_config",

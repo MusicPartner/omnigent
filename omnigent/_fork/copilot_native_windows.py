@@ -175,6 +175,10 @@ def _installed_cli(original: Callable[..., Any], module: Any) -> Any:
 
     @functools.wraps(original)
     def resolve(*, env: Any = None, which: Any = which) -> str:
+        from omnigent.onboarding.fork_copilot_install import configured_terminal_program
+
+        if env is None and (command := configured_terminal_program()):
+            env = {module._COPILOT_PATH_ENV: command}
         return original(env=env, which=which)
 
     return resolve

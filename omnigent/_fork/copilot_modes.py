@@ -207,28 +207,53 @@ def guard_hook(
     return guarded
 
 
+PLAN_REFUSED = "The user did not approve the plan. Ask what to change and end the turn."
+
+
 def plan_exit_handler(
     executor: CopilotExecutor,
 ) -> Callable[..., Awaitable[ExitPlanModeResult]]:
-    """Ask the user to approve a finished plan through the normal approval card."""
+    """Ask the user to approve a finished plan on the web's plan card."""
 
     async def handle(request: ExitPlanModeRequest, _context: dict[str, str]) -> ExitPlanModeResult:
-        reviewer = executor._elicitation_handler
+        from omnigent.inner.unwatched_answer import unwatched_answer
+        from omnigent.server.schemas import ElicitationRequestParams
+
         # Autopilot would lift the permission mode the user chose, so it is never picked.
         actions = [a for a in request.get("actions", []) if "autopilot" not in a]
         action = "interactive" if "interactive" in actions else next(iter(actions), None)
-        if reviewer is None or action is None:
+        if executor._form_elicitation_handler is None or action is None:
             return {"approved": False, "feedback": "The plan could not be approved here."}
-        summary: dict[str, object] = {
-            "summary": request.get("summary", ""),
-            "plan": request.get("planContent", ""),
-        }
-        approved = await reviewer("exit_plan_mode", summary)
-        if not approved:
-            return {"approved": False, "feedback": "The plan was not approved."}
-        return {"approved": True, "selectedAction": action}
+        summary = request.get("summary", "")
+        result = await executor._sdk._show_form(
+            ElicitationRequestParams(
+                mode="form",
+                message="GitHub Copilot finished its plan and asks to begin with the work.",
+                # Not ``tool_call``: "approve always" must never approve a plan.
+                phase="pre_tool_use",
+                policy_name="copilot_sdk_plan",
+                content_preview=summary,
+                exit_plan_mode={"plan": request.get("planContent") or summary},
+            ),
+            kind="permission_",
+        )
+        if result is not None and result.action == "accept":
+            return {"approved": True, "selectedAction": action}
+        answer = result and (unwatched_answer(result) or plan_feedback(result.content))
+        return {"approved": False, "feedback": answer or PLAN_REFUSED}
 
     return handle
+
+
+def plan_feedback(content: object) -> str | None:
+    """What the agent hears about a plan that a person sent back with *content*'s feedback."""
+    feedback = content.get("feedback") if isinstance(content, dict) else None
+    if not isinstance(feedback, str) or not feedback.strip():
+        return None
+    return (
+        "The user did not approve the plan yet. Change the plan as they ask, and present it "
+        f"again: {feedback.strip()}"
+    )
 
 
 def apply_session_options(
@@ -236,7 +261,11 @@ def apply_session_options(
     options: dict[str, Any],  # type: ignore[explicit-any]
     cwd: str,
 ) -> None:
-    """Add the permission mode and, when enrolled, plan exit and shared agent profiles."""
+    """Add the permission mode, the agent files and, when enrolled, plan exit."""
+    from omnigent.inner.copilot_hook_switch import person_agent_folder
+
+    # An agent that takes no skills of the person takes no agents of theirs either.
+    profiles = [] if executor._skills_filter in ("none", []) else [person_agent_folder()]
     mode = applicable_permission(executor._sdk.permission_mode)
     if mode:
         options["permissions"]["mode"] = mode
@@ -246,12 +275,36 @@ def apply_session_options(
     if mode in ("assisted", "allow-all") or execution in ("plan", "autopilot"):
         handlers = options["hooks"]["handlers"]
         handlers["on_pre_tool_use"] = guard_hook(executor, handlers["on_pre_tool_use"])
-    if execution is None:
-        return
-    options["interaction"]["on_exit_plan_mode_request"] = plan_exit_handler(executor)
-    profiles = Path(cwd) / ".github" / "agents"
-    if profiles.is_dir():
-        options["agents"] = {"directories": [str(profiles)]}
+    if execution is not None:
+        options["interaction"]["on_exit_plan_mode_request"] = plan_exit_handler(executor)
+        profiles.insert(0, Path(cwd) / ".github" / "agents")
+    # The CLI finds the person's agents by itself, the SDK does not.
+    if folders := [str(folder) for folder in profiles if _may_load_agents(folder)]:
+        options["agents"] = {"directories": folders}
+
+
+def _may_load_agents(folder: Path) -> bool:
+    """Whether the SDK may load *folder*, which it takes with every agent file in it.
+
+    The SDK does not say whether a server that is switched off stays off when an agent file
+    brings it, so a folder with such a file is left out.
+    """
+    from omnigent._fork.copilot_assets import disabled_copilot_servers
+    from omnigent.inner.copilot_hook_switch import brings_server
+
+    if not folder.is_dir():
+        return False
+    if disabled := disabled_copilot_servers():
+        for path in folder.rglob("*.md", case_sensitive=False):
+            if brings_server(path, disabled):
+                logger.warning(
+                    "GitHub Copilot (SDK) starts without the agents in %s: %s has an MCP server "
+                    "that is switched off in Settings",
+                    folder,
+                    path.name,
+                )
+                return False
+    return True
 
 
 async def _require_applied(session: Any, requested: str) -> None:  # type: ignore[explicit-any]

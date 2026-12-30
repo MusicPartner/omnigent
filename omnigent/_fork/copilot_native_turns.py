@@ -20,6 +20,7 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from omnigent._fork.copilot_import import is_import_of
 from omnigent._fork.copilot_native_attachments import with_earlier_files
 from omnigent._fork.copilot_native_launch import (
     HARNESS,
@@ -315,6 +316,8 @@ def _launch_config(original: Callable[..., Any], module: Any) -> Callable[..., A
         )
         if harness != HARNESS:
             return config
+        from omnigent.config import load_effective_config
+        from omnigent.harness_startup_config import resolve_harness_args
         from omnigent.harnesses.claude_native.main import (
             _fetch_all_session_items_for_claude_resume,
         )
@@ -331,7 +334,19 @@ def _launch_config(original: Callable[..., Any], module: Any) -> Callable[..., A
                 "GitHub Copilot was not started, because the session's arguments changed "
                 "meanwhile. Start the session again."
             )
-        own_id = bridge.copilot_session_id_for_conversation(session_id)
+        # The host's own arguments come first, as for Claude Code, so the session's win.
+        args = resolve_harness_args(
+            HARNESS,
+            tuple(config.terminal_launch_args or ()),
+            cfg=load_effective_config(workspace=config.workspace),
+        )
+        config = replace(config, terminal_launch_args=args or None)
+        imported = is_import_of(session_id, config.external_session_id)
+        own_id = (
+            config.external_session_id
+            if imported
+            else bridge.copilot_session_id_for_conversation(session_id)
+        )
         if config.external_session_id not in (None, own_id):
             raise _not_supported(
                 "GitHub Copilot was not started, because this session names a Copilot "
@@ -341,7 +356,6 @@ def _launch_config(original: Callable[..., Any], module: Any) -> Callable[..., A
         events_file = bridge.copilot_events_file(own_id)
         pick = config.model_override or ""
         # Empty when a launch argument names another model.
-        args = config.terminal_launch_args or []
         from_pick = copilot_model_effort_args(args, model=pick, reasoning_effort=None)
         route = launching.route if launching is not None else None
         launched, offered = pick if from_pick else "", None
@@ -366,7 +380,9 @@ def _launch_config(original: Callable[..., Any], module: Any) -> Callable[..., A
             ),
         )
         # Copilot starts a recording with the first message, so with one the history was sent.
-        if config.fork_carry_history and server_client is not None and not events_file.exists():
+        # An imported chat has none on another computer than its own.
+        carries_history = config.fork_carry_history or imported
+        if carries_history and server_client is not None and not events_file.exists():
             try:
                 items = await _fetch_all_session_items_for_claude_resume(server_client, session_id)
                 items = await with_earlier_files(
@@ -432,7 +448,10 @@ def _post_usage(
     original: Callable[..., Awaitable[None]],
     module: Any,
 ) -> Callable[..., Awaitable[None]]:
-    """Show the model that answered, and say so when it is not the one the web chose."""
+    """Show the model that answered, and say so when it is not the one the web chose.
+
+    Also posts the session's cost, which Copilot records apart from the tokens.
+    """
     import asyncio
 
     import httpx
@@ -444,6 +463,19 @@ def _post_usage(
 
     @functools.wraps(original)
     async def post(client: httpx.AsyncClient, *, session_id: str, state: Any, usage: Any) -> None:
+        cost = getattr(usage, "cost_usd", None)
+        if cost is not None:
+            # A total of the whole session, which says nothing about its tokens.
+            data = {"cumulative_cost_usd": cost, "cost_covers_subagents": True}
+            response = await wait_out_rate_limits(
+                lambda: client.post(
+                    f"/v1/sessions/{session_id}/events",
+                    json={"type": "external_session_usage", "data": data},
+                ),
+                budget_s=module._POST_TIMEOUT_S,
+            )
+            response.raise_for_status()
+            return
         await original(client, session_id=session_id, state=state, usage=usage)
         launch = _read_launch(bridge.bridge_dir_for_session_id(session_id))
         if launch is None or not usage.model or shown.get(session_id) == (launch, usage.model):

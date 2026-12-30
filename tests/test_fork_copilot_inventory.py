@@ -224,6 +224,11 @@ def test_listing_config_folder_follows_the_host_home_unless_the_user_set_one(
     monkeypatch.setenv("COPILOT_HOME", str(tmp_path / "custom"))
     assert inventory.copilot_listing_env()["COPILOT_HOME"] == str(tmp_path / "custom")
 
+    # The listing runs in an empty folder, not in the one that a relative home starts from.
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("COPILOT_HOME", "custom")
+    assert inventory.copilot_listing_env()["COPILOT_HOME"] == str(tmp_path / "custom")
+
 
 @pytest.mark.parametrize(
     ("acp", "sdk", "expected"),
@@ -686,11 +691,13 @@ def test_a_plugins_request_without_copilot_lists_claude_plugins(
         ("copilot-native", "all", ["label", "nested", "own", "top"]),
         ("copilot-native", ["label", "own"], ["label", "own"]),
         ("copilot-native", "none", []),
-        ("copilot", "all", ["shared"]),
-        ("claude-native", "all", ["shared"]),
+        ("copilot", [], []),
+        ("copilot", "all", ["label", "nested", "own", "top"]),
+        ("acp:copilot-cli", "all", ["label", "nested", "own", "top"]),
+        ("claude-native", "all", ["claudes", "shared"]),
     ],
 )
-def test_the_copilot_terminal_lists_the_folders_that_only_copilot_reads(
+def test_every_copilot_form_lists_the_skills_that_its_session_loads(
     harness: str,
     skills_filter: str | list[str],
     expected: list[str],
@@ -710,13 +717,17 @@ def test_the_copilot_terminal_lists_the_folders_that_only_copilot_reads(
         ("top/repo/.github/skills/group/nested", "nested", ""),
         ("top/repo/.github/skills/internal", "internal", "user-invocable: false\n"),
         ("copilot/skills/own", "own", ""),
-        # Copilot's terminal takes the name in the file.
+        ("copilot/skills/quiet", "quiet", ""),
+        # Copilot does not read the person's folder of Claude Code.
+        ("home/.claude/skills/claudes", "claudes", ""),
+        # Copilot takes the name in the file.
         ("top/repo/.claude/skills/shared", "label", ""),
     ):
         skill = tmp_path / folder
         skill.mkdir(parents=True)
         text = f"---\nname: {label}\ndescription: d\n{extra}---\nbody\n"
         (skill / "SKILL.md").write_text(text, encoding="utf-8")
+    (tmp_path / "copilot" / "settings.json").write_text('{"disabledSkills": ["quiet"]}')
     # The repository starts at top, above the workspace.
     (tmp_path / "top" / ".git").mkdir()
     ctx = SkillSourceContext(

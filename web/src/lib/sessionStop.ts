@@ -13,6 +13,7 @@ const DEVIN_NATIVE_WRAPPER_VALUE = "devin-native-ui";
 const STOPPABLE_WRAPPERS: ReadonlySet<string> = new Set([
   CLAUDE_NATIVE_WRAPPER_VALUE,
   DEVIN_NATIVE_WRAPPER_VALUE,
+  "copilot-native-ui",
 ]);
 
 /**

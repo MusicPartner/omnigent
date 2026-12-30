@@ -128,6 +128,7 @@ def test_the_fork_registers_its_contributors_in_today_s_nesting_order() -> None:
         ("copilot-native", 50, {session}),
         ("copilot-native-instructions", 60, {session}),
         ("copilot-native-attachments", 61, {session}),
+        ("copilot-mcp-switches", 62, {session}),
         ("copilot-permission-mode", 100, {spawn}),
         ("managed-connection", 200, {spawn, session}),
         ("copilot-cli-route", 250, {process, session}),
