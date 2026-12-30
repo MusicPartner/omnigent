@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Any, TypeAlias, cast
 
 from omnigent._fork.copilot_children import ChildEvents
 from omnigent._fork.copilot_commands import compact_sdk_session, is_compact
-from omnigent._fork.copilot_live_messages import LiveMessages
+from omnigent._fork.copilot_live_messages import LiveMessages, person_is_asked
 from omnigent._fork.copilot_manual_tools import ASK_TOOLS
 from omnigent._fork.copilot_native_calls import same_request
 from omnigent.inner.copilot_hook_switch import (
@@ -597,6 +597,8 @@ class CopilotSdk:
         # Until a hook has run, nothing shows that this session's tool calls meet the policies.
         if live is None or state is None or live.session is not state.session:
             return False
+        if person_is_asked():
+            return False
         messages = with_file_text(
             self._without_refused_pictures([{"role": "user", "content": content}])
         )
@@ -615,7 +617,8 @@ class CopilotSdk:
             verdict = await evaluate("PHASE_LLM_REQUEST", request)
             if getattr(verdict, "action", "") == "POLICY_ACTION_DENY":
                 return False
-        if self._live is not live:
+        # The turn may have ended or asked a person meanwhile.
+        if self._live is not live or person_is_asked():
             return False
         # For the prompt hook, which hands them to the model beside the message.
         before = self._notices
@@ -768,7 +771,7 @@ class CopilotSdk:
         choices = [str(choice) for choice in request.get("choices") or []]
         handler = self._executor._ask_question_handler
         if handler is None or not question:
-            return _user_input_answer(_ASK_USER_UNAVAILABLE, freeform=True)
+            return _no_user_input(_ASK_USER_UNAVAILABLE)
         if not choices:
             return await self._ask_free_text(question)
         outcome = await handler(
@@ -786,9 +789,7 @@ class CopilotSdk:
         answer = answers.get(question) if isinstance(answers, dict) else None
         if isinstance(answer, str) and answer:
             return _user_input_answer(answer, freeform=answer not in choices)
-        return _user_input_answer(
-            outcome if isinstance(outcome, str) else _ASK_USER_UNAVAILABLE, freeform=True
-        )
+        return _no_user_input(outcome if isinstance(outcome, str) else _ASK_USER_UNAVAILABLE)
 
     async def on_elicitation_request(
         self,
@@ -839,13 +840,13 @@ class CopilotSdk:
             )
         )
         if result is not None and result.action == "decline":
-            return _user_input_answer(_ASK_USER_DISMISSED, freeform=True)
+            return _no_user_input(_ASK_USER_DISMISSED)
         if result is not None and (reason := unwatched_answer(result)):
-            return _user_input_answer(reason, freeform=True)
+            return _no_user_input(reason)
         answer = (result.content or {}).get(question) if result and result.content else None
         if result is not None and result.action == "accept" and isinstance(answer, str) and answer:
             return _user_input_answer(answer, freeform=True)
-        return _user_input_answer(_ASK_USER_UNAVAILABLE, freeform=True)
+        return _no_user_input(_ASK_USER_UNAVAILABLE)
 
     async def _show_form(
         self, params: ElicitationRequestParams, *, kind: str = ""
@@ -872,6 +873,15 @@ def _tool_names(tools: list[ToolSpec]) -> frozenset[str]:
 def _user_input_answer(answer: str, *, freeform: bool) -> dict[str, object]:
     """Build the SDK ``UserInputResponse`` for *answer*."""
     return {"answer": answer, "wasFreeform": freeform}
+
+
+def _no_user_input(reason: str) -> dict[str, object]:
+    """Tell Copilot why nobody answered.
+
+    Copilot stores every reply as "User responded: ...", so ``web/src/lib/copilotQuestion.ts``
+    knows a missing answer by this opening.
+    """
+    return _user_input_answer(f"No answer: {reason}", freeform=True)
 
 
 def _with_byok_provider(

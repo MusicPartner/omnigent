@@ -20,6 +20,7 @@ from omnigent.inner.executor import (
     TurnComplete,
 )
 from omnigent.inner.native_attachments import FRAMEWORK_NOTICE_BLOCK_TYPE
+from tests._helpers.asking_turn import AskingTurn
 from tests.inner.test_copilot_executor import (
     _FakeEvent,
     _FakeSession,
@@ -170,6 +171,32 @@ async def test_a_message_the_turn_may_not_take_waits_for_the_next_one(
     assert await chat.executor.enqueue_session_message("conv1", "and that") is False
     assert chat.sent == []
     assert ("secret" in asked) is (why == "policy")
+    chat.prompt_answered.set()
+    await chat.end()
+
+
+@pytest.mark.parametrize("how", ["card", "policy", "card during the check"])
+async def test_no_message_joins_a_turn_that_waits_for_a_person(
+    monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    chat = _Chat(monkeypatch)
+    await chat.begin()
+    turn = AskingTurn(chat.executor, "conv1")
+
+    async def evaluate(_phase: str, _data: dict[str, Any]) -> SimpleNamespace:
+        await turn.ask("card")
+        return SimpleNamespace(action="", reason="")
+
+    if how == "card during the check":
+        chat.executor._policy_evaluator = evaluate
+    else:
+        await turn.ask(how)
+    assert not await turn.message("Beside the question")
+    await turn.answer()
+    # It must not overtake the one that waits for the next turn.
+    assert not await turn.message("Behind it")
+    assert chat.sent == []
+    turn.end()
     chat.prompt_answered.set()
     await chat.end()
 

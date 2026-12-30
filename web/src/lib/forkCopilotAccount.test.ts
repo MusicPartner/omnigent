@@ -264,7 +264,9 @@ describe("copilotSwitch", () => {
       reason:
         "The GH_TOKEN environment variable goes before Copilot's own login. To switch accounts, remove it first.",
     });
-    expect(on("copilot-native", ENV_SIGN_IN, used(SETUP))?.reason).toBe(
+    const stored = on("copilot-native", ENV_SIGN_IN, used(SETUP));
+    expect(stored?.replaceable).toBe(true);
+    expect(stored?.reason).toBe(
       "The GitHub token stored by omnigent setup goes before Copilot's own login. To switch accounts, remove it first.",
     );
   });

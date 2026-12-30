@@ -288,6 +288,8 @@ export interface CopilotSwitch {
   blocked: boolean;
   /** What decides instead of the login; left out where the card already says it. */
   reason?: string;
+  /** The token is the one Omnigent stored, so a new one can take its place. */
+  replaceable?: boolean;
 }
 
 /**
@@ -314,6 +316,7 @@ export function copilotSwitch(
   return {
     blocked: true,
     reason: `The ${sourceName(used, providers)} goes before Copilot's own login. To switch accounts, remove it first.`,
+    ...(used.token === "setup" && { replaceable: true }),
   };
 }
 

@@ -12,10 +12,16 @@ import contextlib
 import logging
 import time
 from collections.abc import Callable
+from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from copilot.session import Attachment
+
+    from omnigent.runtime.harnesses._scaffold import TurnContext
+
+# Set in the task that passes a turn's messages on, for each form of Copilot.
+running_turn: ContextVar[TurnContext | None] = ContextVar("omnigent_running_turn", default=None)
 
 logger = logging.getLogger("omnigent.inner.copilot_executor")
 
@@ -27,6 +33,15 @@ _NOT_ANSWERED = (
     "GitHub Copilot did not say that it took up the message you sent while it worked. If its "
     "answer is missing, send the message again."
 )
+
+
+def person_is_asked() -> bool:
+    """Whether the running turn waits for a person: at a card, or for a policy that may ask.
+
+    The runner keeps a message back only for the cards of its own.
+    """
+    turn = running_turn.get()
+    return turn is not None and turn._pending_human_waits > 0
 
 
 class LiveMessages:

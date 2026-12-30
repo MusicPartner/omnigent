@@ -45,6 +45,7 @@ from tests.server.routes import test_mcp_tools as tools_route
 from tests.server.routes import test_skill_content as content_route
 from tests.server.routes.test_mcp_tools import tools_app  # noqa: F401
 from tests.server.routes.test_skill_content import content_app  # noqa: F401
+from tests.server.routes.test_skills import presession_app, skills_app  # noqa: F401
 from tests.test_fork_copilot_inventory import EXECUTABLE, _listed, _write, cli  # noqa: F401
 
 _ACTIVE_ENV = "OMNIGENT_RUNNER_MCP_DISABLED_SERVERS_ACTIVE_HARNESSES"
@@ -169,6 +170,42 @@ async def test_a_listed_copilot_skill_opens(
         return
     assert response.status_code == 200, response.text
     assert (response.json()["name"], response.json()["content"].strip()) == (name, content)
+
+
+@pytest.mark.parametrize("harness", ["copilot-native", "copilot", "acp:copilot-cli"])
+async def test_the_skills_list_of_every_copilot_form_is_what_copilot_loads(
+    presession_app,  # noqa: F811
+    cli,  # noqa: F811
+    tmp_path: Path,
+    copilot_home: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    harness: str,
+) -> None:
+    """Settings asks for the person's home; the skills of Claude Code there are not Copilot's."""
+    from tests.host.test_connect import _make_host_process
+
+    cli(_listings(tmp_path, copilot_home))
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    _write(tmp_path / ".claude/skills/claudes/SKILL.md", _skill_text("claudes", "Not Copilot's."))
+    app, _, conn, *_ = presession_app
+
+    async with content_route._client(app) as client:
+        task = asyncio.create_task(
+            client.get(
+                "/v1/skills",
+                params={"host_id": conn.host_id, "harness": harness, "path": str(tmp_path)},
+                headers={"x-test-user": "owner"},
+            )
+        )
+        frame = await sent_to_host(conn, task)
+        conn.pending_skills[frame.request_id].set_result(
+            _make_host_process()._handle_skills(frame)
+        )
+        response = await task
+
+    assert response.status_code == 200, response.text
+    names = [skill["name"] for skill in response.json()["skills"]]
+    assert names == ["own-label", "by-file", "greet"]
 
 
 @pytest.mark.parametrize("linked", ["SKILL.md", "command"])

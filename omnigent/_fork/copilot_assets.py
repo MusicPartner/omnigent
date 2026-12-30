@@ -29,6 +29,7 @@ from omnigent._fork.copilot_inventory import (
     copilot_mcp_servers,
     user_plugins,
     user_skills,
+    with_agent_servers,
 )
 from omnigent._fork.patches import Patch, register
 from omnigent.harness_entries import harness_entry
@@ -211,7 +212,7 @@ def _servers_for_probe(tools: Any, name: str) -> list[ConfiguredMcpServer]:
     """Copilot's servers, listed again when the last list is old or does not have *name*."""
     expires, servers = vars(tools).get("_copilot_servers", (0.0, []))
     if expires <= time.monotonic() or all(s.summary["name"] != name for s in servers):
-        servers = _servers()
+        servers = with_agent_servers(_servers())
         tools._copilot_servers = (time.monotonic() + _LISTING_CACHE_S, servers)
     return servers
 
@@ -391,6 +392,13 @@ for _patch in (
         _read_copilot_content,
         "505251ae2e040295",
         "tell the resolver which Copilot skill, or plugin skill, a request names",
+    ),
+    Patch(
+        "omnigent.server.routes.skills",
+        "canonicalize_harness",
+        _one_copilot_id,
+        "bbe3e3fff437b4e0",
+        "list every Copilot harness's skills under one id; an agent over ACP was only 'acp'",
     ),
     Patch(
         "omnigent.server.routes.skill_content",

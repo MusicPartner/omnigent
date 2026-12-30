@@ -118,6 +118,8 @@ export interface HostMcpServer {
   enabled?: boolean | null;
   locked?: boolean;
   plugin?: string | null;
+  /** The custom agent whose file brings the server. */
+  agent?: string | null;
   source_id?: string | null;
   url_host?: string | null;
   /** Account state from the host's sign-in manager; absent when nothing reports one. */
@@ -222,7 +224,11 @@ export function buildInventoryContext(
     const mcps = mcpServers.filter((server) => server.harness === harness);
     for (const server of mcps) {
       if (server.plugin && !plugins.has(server.plugin)) plugins.set(server.plugin, []);
-      const detail = [server.plugin && `${server.plugin} plugin`, server.url_host]
+      const detail = [
+        server.plugin && `${server.plugin} plugin`,
+        server.agent && `${server.agent} agent`,
+        server.url_host,
+      ]
         .filter(Boolean)
         .join(" · ");
       context.mcps.push({

@@ -37,6 +37,13 @@ _AGENT = "copilot-native-ui"
 _OUR_NAME = "omnigent"
 _MODELS = "omnigent.session_import.models"
 _LOCAL = "omnigent.session_import.local"
+# What the instructions of older chats say, as they were written then: chats since the first
+# import have a mark. Every chat has the first text since 2026-11; the others came with tools.
+_OUR_INSTRUCTIONS = (
+    "embed it in your reply as `![description](/absolute/workspace/path/image.png)`",
+    "the Omnigent runtime posts the message",
+    "Omnigent app's embedded browser pane",
+)
 # A recording starts with one record about the chat; a longer first line is no such record.
 _START_BYTES = 1024 * 1024
 # A new chat gets its recording with its first message, so its mark may stand alone at first.
@@ -213,20 +220,35 @@ def _started_by_a_program(recording: Path) -> bool:
     """Whether Copilot itself started this chat, out of another one, or Omnigent did.
 
     Omnigent gives Copilot its name over ACP, and names the provider of a connection in the SDK.
-    An SDK chat on the person's own sign-in shows nothing of the kind.
+    An SDK chat on the person's own sign-in has only the instructions from Omnigent.
     """
     if _about(recording).get("client_name") == _OUR_NAME:
         return True
     try:
         with recording.open("rb") as records:
-            start = json.loads(records.readline(_START_BYTES))
-    except (OSError, ValueError):
+            start, *lines = records.read(_START_BYTES).split(b"\n")
+    except OSError:
         return False
-    data = start.get("data") if isinstance(start, dict) else None
-    return isinstance(data, dict) and (
+    data = _record_data(start)
+    return (
         bool(data.get("detachedFromSpawningParentSessionId"))
         or str(data.get("selectedModel")).startswith(f"{_OUR_NAME}/")
+        or any(
+            text in str(_record_data(line).get("content"))
+            for line in lines
+            if b'"system.message"' in line
+            for text in _OUR_INSTRUCTIONS
+        )
     )
+
+
+def _record_data(line: bytes) -> dict[str, Any]:
+    try:
+        record = json.loads(line)
+    except ValueError:
+        return {}
+    data = record.get("data") if isinstance(record, dict) else None
+    return data if isinstance(data, dict) else {}
 
 
 def _hidden(record: dict[str, Any]) -> bool:

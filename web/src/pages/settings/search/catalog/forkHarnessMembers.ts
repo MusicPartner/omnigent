@@ -18,6 +18,9 @@ export const FORK_HARNESS_DESCRIPTIONS = {
   "acp:copilot-cli": "GitHub’s coding agent over ACP. You can change the model during a session.",
 } as const;
 
+/** The button beside a stored GitHub token that works. */
+export const REPLACE_TOKEN = "Replace token";
+
 /** Words that find a Copilot harness without being shown: the product's former name. */
 export function hiddenSearchWords(harness: string): string[] {
   return harnessInventoryFamily(harness) === "copilot" ? ["Copilot CLI"] : [];
@@ -51,6 +54,16 @@ function withCopilotPartsNamed<Entry extends SettingsEntry>(member: string, entr
   }
   if (id === `harness-${member}-detail` && parts?.tab !== undefined) {
     return { ...entry, parts: { ...parts, tab: `MCP servers, skills and plugins of ${label}` } };
+  }
+  if (id === `harness-${member}-credential`) {
+    const { credentialAction } = entry.nameAlternatives ?? {};
+    return {
+      ...entry,
+      nameAlternatives: {
+        ...entry.nameAlternatives,
+        credentialAction: { ...credentialAction, replaceToken: REPLACE_TOKEN },
+      },
+    };
   }
   return entry;
 }

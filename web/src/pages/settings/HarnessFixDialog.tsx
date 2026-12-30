@@ -159,6 +159,7 @@ export function HarnessFixDialog(props: HarnessFixDialogProps) {
   const phaseForMode = useCallback(
     (fixMode: HarnessFixMode, startsUpdate = true): Phase => {
       if (fixMode === "switch") return "confirm";
+      if (fixMode === "token") return "credentials";
       if (fixMode === "tmux") return "tmux";
       if (!installable && (fixMode === "install" || fixMode === "update")) return "setup";
       if (fixMode === "update") return startsUpdate ? "progress" : "install";
@@ -1461,6 +1462,7 @@ function dialogTitle(
   hostName: string,
 ): string {
   if (phase === "confirm") return `Switch ${harnessLabel} account?`;
+  if (mode === "token") return `Replace the GitHub token of ${harnessLabel}`;
   if (deviceLoginActive || phase === "device-error") {
     return `Sign in to ${harnessLabel} on ${hostName}`;
   }

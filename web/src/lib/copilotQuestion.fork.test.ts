@@ -7,15 +7,19 @@ import { itemsToBlocks } from "./itemsToBlocks";
 
 const ANSWERED = "The user answered this question in Omnigent. This is the answer, not a refusal: ";
 
-function exchange(args: unknown, output: string): ConversationItem[] {
-  const shared = { response_id: "resp_1", call_id: "c1", model: "copilot-native-ui" };
+function exchange(
+  args: unknown,
+  output: string,
+  { tool = "ask_user", agent = "copilot-native-ui" } = {},
+): ConversationItem[] {
+  const shared = { response_id: "resp_1", call_id: "c1", model: agent };
   return [
     {
       ...shared,
       id: "fc_1",
       type: "function_call",
       status: "completed",
-      name: "ask_user",
+      name: tool,
       arguments: JSON.stringify(args),
     },
     { ...shared, id: "fco_1", type: "function_call_output", status: "completed", output },
@@ -87,5 +91,51 @@ describe("itemsToBlocks — GitHub Copilot's answered questions", () => {
       "tool_group",
       "tool_result",
     ]);
+  });
+
+  const CHOICE = { question: "Which color?", choices: ["Red", "Blue"] };
+  const TWO = {
+    questions: [
+      { question: "Which color?", options: [{ label: "Red" }] },
+      { question: "Which tags?", options: ["a", "b"], multiSelect: true },
+      { question: "Never shown", options: [] },
+    ],
+  };
+  const ANSWERS = { "Which color?": "Red", "Which tags?": ["a", "b"] };
+
+  it.each([
+    ["ask_user", CHOICE, "User selected: Red", { "Which color?": "Red" }, "copilot_"],
+    ["ask_user", CHOICE, "User responded: a\nb", { "Which color?": "a\nb" }, "copilot_"],
+    ["omnigent-ask_user_question", TWO, JSON.stringify({ answers: ANSWERS }), ANSWERS, "copilot_"],
+    ["ask_user_question", TWO, JSON.stringify({ answers: ANSWERS }), ANSWERS, ""],
+    ["omnigent__ask_user_question", TWO, JSON.stringify({ answers: ANSWERS }), ANSWERS, ""],
+    ["mcp_omnigent_ask_user_question", TWO, JSON.stringify({ answers: ANSWERS }), ANSWERS, ""],
+    ["mcp__omnigent__ask_user_question", TWO, JSON.stringify({ answers: ANSWERS }), ANSWERS, ""],
+  ])("rebuilds the card of %s without a terminal (%#)", (tool, args, output, content, vendor) => {
+    const [card] = itemsToBlocks(exchange(args, output, { tool, agent: "helper" }));
+    expect(card).toMatchObject({ type: "elicitation", response: { action: "accept", content } });
+    const { policyName } = card as ElicitationBlock;
+    expect(vendor ? policyName.startsWith(vendor) : policyName === "").toBe(true);
+    expect(userInputElicitationKey(card as ElicitationBlock)).toBe(
+      `questions:${JSON.stringify(Object.keys(content))}`,
+    );
+  });
+
+  it.each([
+    ["ask_user", CHOICE, "User responded: No answer: The user dismissed the question."],
+    // As chats before 0.27 have it.
+    ["ask_user", CHOICE, "User responded: The user dismissed the question without answering."],
+    ["ask_user", CHOICE, "User cancelled the request."],
+    ["omnigent-ask_user_question", TWO, '{"result":"The user dismissed the question."}'],
+    ["omnigent-ask_user_question", TWO, '{"answers":{}}'],
+    ["omnigent-ask_user_question", {}, '{"answers":{"Which color?":"Red"}}'],
+    ["other_tool", CHOICE, "User selected: Red"],
+    // No person answered the tool of another server.
+    ["example-ask_user_question", TWO, JSON.stringify({ answers: ANSWERS })],
+    ["mcp__example__ask_user_question", TWO, JSON.stringify({ answers: ANSWERS })],
+    ["not-omnigent-ask_user_question", TWO, JSON.stringify({ answers: ANSWERS })],
+  ])("shows no card for %s without an answer (%#)", (tool, args, output) => {
+    const blocks = itemsToBlocks(exchange(args, output, { tool, agent: "helper" }));
+    expect(blocks.map((block) => block.type)).toEqual(["tool_group", "tool_result"]);
   });
 });

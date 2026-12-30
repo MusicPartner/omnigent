@@ -54,6 +54,7 @@ _TOPIC_OWNERS = {
     "copilot_cli": "copilot",
     "copilot_acp_effort": "copilot",
     "copilot_acp_errors": "copilot",
+    "copilot_acp_live_messages": "copilot",
     "copilot_acp_transcript": "copilot",
     "copilot_sdk": "copilot",
     "copilot_tool_groups": "copilot",
@@ -139,6 +140,7 @@ _TOPIC_OWNERS = {
     "copilot_native_attachments": "copilot",
     "copilot_started_modes": "copilot",
     "copilot_running_mode": "copilot",
+    "copilot_shells": "copilot",
 }
 TOPICS = {f"omnigent._fork.{name}": owner for name, owner in _TOPIC_OWNERS.items()}
 
@@ -216,6 +218,7 @@ FEATURES: tuple[ForkFeature, ...] = (
         upstream_pr=True,
         paths=(
             "omnigent/_fork/acp_copilot_file_mentions.py",
+            "omnigent/_fork/background_commands.py",
             "omnigent/_fork/copilot_*.py",
             "omnigent/_fork/harness_startup_copilot.py",
             "omnigent/_fork/tool_history.py",
@@ -237,6 +240,7 @@ FEATURES: tuple[ForkFeature, ...] = (
             "web/src/components/composer/copilotNativeModel.fork.test.tsx",
             "web/src/components/icons/CopilotIcon.tsx",
             "web/src/components/onboarding/HostImportReview.fork.test.tsx",
+            "web/src/components/sessionStart/ForkStartPermission*",
             "web/src/hooks/forkHarnessInventory.ts",
             "web/src/hooks/useAvailableAgents.fork.test.tsx",
             "web/src/hooks/useHarnessInventory.fork.test.tsx",
@@ -255,7 +259,7 @@ FEATURES: tuple[ForkFeature, ...] = (
             "web/src/pages/settings/ForkHarnessAccountDetails.test.tsx",
             "web/src/pages/settings/HarnessFixDialog.fork.test.tsx",
             "web/src/pages/settings/SettingsHarnessesCopilotPages.test.tsx",
-            "web/src/pages/ChatPage.forkCopilotGoal.test.tsx",
+            "web/src/pages/ChatPage.forkCopilot*.test.tsx",
             "web/src/store/forkCopilotGoal.test.ts",
             "web/src/store/forkCopilotRunningMode.test.ts",
             "web/src/shell/CopilotPermissionPickers.tsx",

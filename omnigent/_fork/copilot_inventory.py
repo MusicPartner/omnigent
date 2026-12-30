@@ -19,6 +19,7 @@ import functools
 import json
 import logging
 import os
+import re
 import subprocess
 import tempfile
 import threading
@@ -177,9 +178,7 @@ def copilot_mcp_servers(executable: str) -> list[ConfiguredMcpServer]:
         if name.casefold() == OMNIGENT_RELAY_SERVER:
             # The CLI turns a server off by its name in any case: this would be Omnigent's own.
             continue
-        if config.get("type") == "local":
-            # Copilot's older word for the transport that upstream's probe knows as stdio.
-            config = {**config, "type": "stdio"}
+        config = _with_known_transport(config)
         plugin = config.get("sourcePlugin")
         summary = _summary(
             name,
@@ -196,6 +195,43 @@ def copilot_mcp_servers(executable: str) -> list[ConfiguredMcpServer]:
                 ConfiguredMcpServer(summary, config, Path(root) if isinstance(root, str) else None)
             )
     return out
+
+
+def _with_known_transport(config: Mapping[str, Any]) -> Mapping[str, Any]:
+    """*config* with upstream's word ``stdio`` for the transport that Copilot also calls local."""
+    return {**config, "type": "stdio"} if config.get("type") == "local" else config
+
+
+def with_agent_servers(listed: list[ConfiguredMcpServer]) -> list[ConfiguredMcpServer]:
+    """*listed* and the servers that only the person's own agent files bring.
+
+    ``copilot mcp list`` leaves these out: Copilot starts them with the agent. A name that is
+    listed already stays the one row it has, because the name is the key of a row.
+    """
+    from omnigent.host.mcp_inventory import (
+        OMNIGENT_RELAY_SERVER,
+        ConfiguredMcpServer,
+        _summary,
+    )
+    from omnigent.inner.copilot_hook_switch import agent_file_servers, person_agent_folder
+
+    taken = {OMNIGENT_RELAY_SERVER, *(server.summary["name"].casefold() for server in listed)}
+    found: dict[str, ConfiguredMcpServer] = {}
+    for path in sorted(person_agent_folder().rglob("*.md", case_sensitive=False)):
+        agent = re.sub(r"(\.agent)?\.md$", "", path.name, flags=re.IGNORECASE)
+        for name, config in agent_file_servers(path).items():
+            key = str(name).casefold()
+            if key in taken or not isinstance(config, Mapping):
+                continue
+            if key in found:
+                found[key].summary["agent"] += f", {agent}"
+                continue
+            config = _with_known_transport(config)
+            summary = _summary(name, config, COPILOT_FAMILY)
+            if summary is not None:
+                summary["agent"] = agent
+                found[key] = ConfiguredMcpServer(summary, config)
+    return [*listed, *found.values()]
 
 
 def session_mcp_servers(
@@ -427,11 +463,21 @@ def _with_copilot_mcp(
         cache = vars(self).setdefault("_copilot_cache", _CopilotMcpCache())
         with cache.lock:
             if cache.cached is None or cache.cached[0] <= time.monotonic():
-                rows = [s.summary for s in _listing_or_empty("MCP servers", copilot_mcp_servers)]
+                rows = [
+                    s.summary
+                    for s in _listing_or_empty(
+                        "MCP servers",
+                        lambda executable: with_agent_servers(copilot_mcp_servers(executable)),
+                    )
+                ]
                 cache.cached = (time.monotonic() + module.MCP_INVENTORY_CACHE_TTL_SECONDS, rows)
             copilot = [dict(row) for row in cache.cached[1]]
         overlay = module._auth_status_overlay()
-        return [*servers, *module.apply_enabled_status(module.apply_auth_status(copilot, overlay))]
+        # No switch for an agent's server: Copilot does not say that switching off reaches it.
+        of_agents = [row for row in copilot if "agent" in row]
+        own = [row for row in copilot if "agent" not in row]
+        rows = module.apply_enabled_status(module.apply_auth_status(own, overlay))
+        return [*servers, *rows, *of_agents]
 
     return discover
 
@@ -594,6 +640,16 @@ for _attr, _factory, _fingerprint in (
             layer=1,
         )
     )
+register(
+    Patch(
+        "omnigent.host.frames",
+        "_MCP_SERVER_OPTIONAL_FIELDS",
+        lambda fields, _module: (*fields, "agent"),
+        None,
+        "keep the name of the agent whose file brings an MCP server",
+        layer=2,
+    )
+)
 register(
     Patch(
         "omnigent.host.frames",

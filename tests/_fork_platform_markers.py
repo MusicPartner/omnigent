@@ -7053,6 +7053,7 @@ _FORK_OPENAPI_PLACES = (
     ("components", "schemas", "AcpAgentRequest"),
     ("components", "schemas", "CentralSettingUpdate"),
     ("components", "schemas", "HarnessStartup"),
+    ("components", "schemas", "McpServerSummary", "properties", "agent"),
     ("components", "schemas", "PluginSummary", "properties", "harness"),
     ("components", "schemas", "ProjectSessionCreateRequest", "properties", "execution_mode"),
     ("components", "schemas", "SessionCreateRequest", "properties", "execution_mode"),

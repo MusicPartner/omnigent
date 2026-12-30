@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import json
 import os
@@ -15,14 +16,16 @@ import httpx
 import pytest
 
 from omnigent import cli
-from omnigent._fork import copilot_import
+from omnigent._fork import copilot_import, copilot_native_state
 from omnigent._fork.copilot_native_launch import NativeLaunch, current_launch
 from omnigent.db.utils import builtin_agent_id
 from omnigent.errors import OmnigentError
-from omnigent.harnesses.copilot_native import bridge
+from omnigent.harnesses.copilot_native import bridge, forwarder
 from omnigent.harnesses.cursor_native.bridge import read_fork_preamble
 from omnigent.repl import _resume_picker
 from omnigent.runner.native import orchestration
+from omnigent.runtime.prompt import SUBAGENT_WAKE_NOTICE_INSTRUCTION as _SUB_AGENTS
+from omnigent.runtime.prompt import build_instructions
 from omnigent.server.routes import imports
 from omnigent.session_import import local
 from omnigent.session_import.models import (
@@ -30,7 +33,9 @@ from omnigent.session_import.models import (
     SessionImportNotFoundError,
     import_item_payload,
 )
+from omnigent.spec.types import AgentSpec
 from omnigent.stores.agent_store.sqlalchemy_store import SqlAlchemyAgentStore
+from tests._helpers.polling import poll_until_async
 
 _CHAT = "5b0f7c1e-3a52-4c55-9a0e-0d6a2f1b7c11"
 _OTHER = "0c6d1f52-8f0b-4b7e-8f55-6f2f0d1c9a22"
@@ -137,6 +142,10 @@ def test_a_chat_that_the_person_did_not_open_is_not_offered() -> None:
         [{**_START, "data": {"selectedModel": "omnigent/gpt-4.1"}}, *_RECORDS[1:]],
         at=5_000,
     )
+    # With the SDK on the person's own sign-in only the instructions tell.
+    for text in (build_instructions(AgentSpec(spec_version=1), None, []), _SUB_AGENTS):
+        told = {"type": "system.message", "id": "i", "data": {"role": "system", "content": text}}
+        _record(str(uuid.uuid4()), [_START, told, *_RECORDS[1:]], at=6_000)
 
     listed = local.list_recent_local_session_ids("copilot", limit=1)  # type: ignore[arg-type]
 
@@ -217,7 +226,7 @@ def test_the_command_offers_every_source() -> None:
 
 
 async def test_an_imported_chat_is_a_copilot_terminal_session(
-    client: httpx.AsyncClient, db_uri: str
+    client: httpx.AsyncClient, db_uri: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     agent = "copilot-native-ui"
     SqlAlchemyAgentStore(db_uri).create(
@@ -241,6 +250,58 @@ async def test_an_imported_chat_is_a_copilot_terminal_session(
     assert session["external_session_id"] == _CHAT
     assert session["labels"]["omnigent.wrapper"] == agent
     assert (await client.post("/v1/imports", json=body)).status_code == 409
+
+    # The person goes on in Copilot, and only then opens the chat here.
+    recording = bridge.copilot_events_file(_CHAT)
+    later = [
+        {"type": "user.message", "id": "u2", "data": {"content": "And the logout"}},
+        {"type": "assistant.message", "id": "a2", "data": {"content": "Done too."}},
+    ]
+    with recording.open("a", encoding="utf-8") as log:
+        log.writelines(json.dumps(record) + "\n" for record in later)
+    monkeypatch.setattr(
+        "omnigent.cli_auth.open_server_client", lambda *_, **__: nullcontext(client)
+    )
+    mirror = asyncio.create_task(
+        forwarder.forward_copilot_events_to_session(
+            base_url="http://server.example.com",
+            headers={},
+            session_id=session_id,
+            bridge_dir=tmp_path / "mirror",
+            agent_name=agent,
+            events_file=recording,
+            poll_interval_s=0.01,
+        )
+    )
+    size = recording.stat().st_size
+    await poll_until_async(
+        lambda: forwarder._read_state(tmp_path / "mirror").offset == size, timeout_s=30.0
+    )
+    mirror.cancel()
+    await asyncio.gather(mirror, return_exceptions=True)
+
+    items = (await client.get(f"/v1/sessions/{session_id}/items")).json()["data"]
+    texts = [item["content"][0]["text"] for item in items if item["type"] == "message"]
+    assert texts == ["Fix the login", "Done.", "And the logout", "Done too."]
+
+
+@pytest.mark.parametrize(("statuses", "read"), [([503, 200], {"a1"}), ([503, 503], set())])
+async def test_an_import_is_read_back_again_and_else_shows_nothing_twice(
+    monkeypatch: pytest.MonkeyPatch, statuses: list[int], read: set[str]
+) -> None:
+    recording = _record(_CHAT, _RECORDS)
+    items = {"data": [{"response_id": "copilot:a1"}]}
+    restarts = httpx.MockTransport(lambda _: httpx.Response(statuses.pop(0), json=items))
+    monkeypatch.setattr(copilot_native_state, "_READ_AGAIN_S", (0.0,))
+    connection = {"base_url": "http://server.example.com", "headers": {}}
+    async with httpx.AsyncClient(transport=restarts, base_url=connection["base_url"]) as server:
+        monkeypatch.setattr(
+            "omnigent.cli_auth.open_server_client", lambda *_, **__: nullcontext(server)
+        )
+        ids = await copilot_native_state._imported_ids(forwarder, _IMPORT, connection, recording)
+    assert ids == read
+    posted = copilot_native_state._posted_before(forwarder, recording, ids)
+    assert posted.seen_uuids == ["s", "m", "u1", "c1", "a1"]
 
 
 @pytest.mark.parametrize(

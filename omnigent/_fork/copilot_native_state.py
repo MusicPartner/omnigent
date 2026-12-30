@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import functools
 import json
+import logging
 import secrets
 import time
 from collections import deque
@@ -28,10 +29,12 @@ if TYPE_CHECKING:
         _UsageRecord,
     )
 
+_logger = logging.getLogger(__name__)
 _FORWARDER = "omnigent.harnesses.copilot_native.forwarder"
 # A record ends with its id, timestamp and parent id, so this much tells two records apart.
 _TAIL_BYTES = 256
 _RELOAD_ERROR = "plugin reload failed"
+_READ_AGAIN_S = (2.0, 5.0, 10.0)
 
 
 @dataclass
@@ -379,14 +382,68 @@ def _add_usage(state: _ForwardState, usage: _UsageRecord) -> None:
     state.cache_read_tokens += usage.cache_read_tokens
 
 
-def _posted_before(module: Any, events_file: Path) -> _ForwardState:
-    """Return the position behind what *events_file* holds; the top while there is no file."""
+async def _imported_ids(
+    module: Any, session_id: str, connection: Mapping[str, Any], events_file: Path
+) -> set[str]:
+    """The records behind the last items of an imported chat; empty for every other chat.
+
+    The person may have gone on in Copilot between the import and the first start here.
+    """
+    import asyncio
+
+    import httpx
+
+    from omnigent._fork.copilot_import import is_import_of
+    from omnigent.cli_auth import open_server_client
+
+    if not is_import_of(session_id, events_file.parent.name):
+        return set()
+    # The position is found once, so a server that restarts just now gets some time.
+    for pause in (*_READ_AGAIN_S, None):
+        try:
+            async with open_server_client(
+                connection["base_url"],
+                headers=connection["headers"],
+                auth=connection.get("auth"),
+                timeout=module._POST_TIMEOUT_S,
+            ) as client:
+                response = await client.get(
+                    f"/v1/sessions/{session_id}/items", params={"limit": 100, "order": "desc"}
+                )
+                response.raise_for_status()
+                items = response.json()["data"]
+        except (httpx.HTTPError, ValueError, KeyError):
+            _logger.warning("Could not read what was imported into %s", session_id, exc_info=True)
+            if pause is not None:
+                await asyncio.sleep(pause)
+        else:
+            return {str(item.get("response_id")).removeprefix("copilot:") for item in items}
+    # Showing nothing twice is the safe side: the chat starts behind the whole recording.
+    return set()
+
+
+def _posted_before(
+    module: Any, events_file: Path, imported: Collection[str] = ()
+) -> _ForwardState:
+    """Return the position behind what *events_file* holds; the top while there is no file.
+
+    :param imported: Records that the chat got by an import; the last of them that is in the
+        file is the position then, so that the chat gets what Copilot wrote after it.
+    """
     state = module._ForwardState(seen_uuids=[])
     # The state file keeps no more ids than this.
     posted: deque[str] = deque(maxlen=module._DEDUP_WINDOW)
     try:
         # What Copilot adds from now on is new, not posted.
-        for _, _, record in _lines(events_file, stop=events_file.stat().st_size):
+        stop = events_file.stat().st_size
+        if imported:
+            ends = (
+                end
+                for end, _, record in _lines(events_file, stop=stop)
+                if record is not None and record["id"] in imported
+            )
+            stop = max(ends, default=stop)
+        for _, _, record in _lines(events_file, stop=stop):
             if record is None:
                 continue
             posted.append(record["id"])
@@ -454,14 +511,21 @@ def wrap_forward_copilot_events_to_session(
         from omnigent._fork.copilot_native_hook_watch import keep_policies
         from omnigent._fork.copilot_native_status import followed
         from omnigent._fork.copilot_running_mode import report_terminal
+        from omnigent._fork.copilot_shells import report_terminal_shells
 
+        # Before the server is asked, which can take longer than the first message here.
+        state = None
         if not (bridge_dir / module._STATE_FILE).exists():
             state = await asyncio.to_thread(_posted_before, module, events_file)
-            module._write_state(bridge_dir, state)
         tell = functools.partial(_tell_the_end, module, rest, events_file)
         watch = asyncio.create_task(keep_policies(bridge_dir, events_file.parent, tell))
         report = asyncio.create_task(report_terminal(module, rest, bridge_dir, events_file))
+        shells = asyncio.create_task(report_terminal_shells(rest, events_file))
         try:
+            if state is not None:
+                if ids := await _imported_ids(module, rest["session_id"], rest, events_file):
+                    state = await asyncio.to_thread(_posted_before, module, events_file, ids)
+                module._write_state(bridge_dir, state)
             async with followed(module, rest, bridge_dir, events_file) as session:
                 move = asyncio.create_task(continue_elsewhere(module, rest, session, tell))
                 try:
@@ -471,6 +535,7 @@ def wrap_forward_copilot_events_to_session(
         finally:
             watch.cancel()
             report.cancel()
+            shells.cancel()
 
     return forward
 
