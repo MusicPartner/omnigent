@@ -4,8 +4,9 @@ Each form of Copilot starts in the mode that the session's labels hold and confi
 mode is stored, and the idle client or terminal ends: the next message starts Copilot again in the
 new mode, with the chat it had.
 
-A person can also change the mode in the terminal. That is shown on the page and gives no right:
-the mode chosen on the page stays the limit for the running terminal, and its next start.
+A person can also change the mode in the terminal. That gives no right: the mode chosen on the page
+stays the limit for the running terminal, and its next start. So the page shows a stricter mode,
+and for a looser one the chosen mode, which is still the one that runs.
 """
 
 from __future__ import annotations
