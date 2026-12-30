@@ -4425,6 +4425,11 @@ _SERVER_LIFECYCLE = "tests/cli/test_server_lifecycle.py::"
 _CONFIGURE_MODELS = "tests/cli/test_configure_models.py::"
 MARKER_ENTRIES = (
     *MARKER_ENTRIES,
+    MarkerEntry(
+        f"{_CONFIGURE_MODELS}test_missing_cursor_cli_drillin_shows_install_and_login",
+        "posix_only",
+        "Windows gets no bash installer (tests/cli/test_setup_harness_states_fork.py)",
+    ),
     *(
         MarkerEntry(
             f"{_SERVER_LIFECYCLE}test_pair_configuration_resolution[{case}]",
