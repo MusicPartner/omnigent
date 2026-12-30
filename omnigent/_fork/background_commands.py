@@ -145,7 +145,8 @@ class BackgroundCommands:
                 _logger.warning("no command moved (session=%s): %s", session_id, exc)
                 return Response(status_code=503)
             return Response(status_code=200)
-        process = self._harness(session_id)
+        # Of the harness processes, only Copilot's SDK can move a command.
+        process = self._harness(session_id) if harness == "copilot" else None
         if process is None:
             return Response(status_code=204)
         try:
