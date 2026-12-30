@@ -9,11 +9,14 @@ import { useHarnessStartup, type HarnessStartup, type Host } from "@/hooks/useHo
 import type { InventoryHarness } from "@/hooks/useHarnessInventory";
 import { startupSourceText } from "@/lib/harnessStartupSource";
 import { ApiError } from "@/lib/sessionsApi";
+import { REPLACE_TOKEN } from "./search/catalog/forkHarnessMembers";
 import { harnessRowEntries } from "./search/catalog/forkHarnessPages";
 import { INVENTORY_COUNT_SEPARATOR, INVENTORY_KIND_LABELS } from "./search/catalog/harnesses";
 import { settingsControlProps } from "./search/settingsControl";
 import { SettingsItem } from "./search/SettingsItem";
 import { useHarnessSetupSteps } from "@/lib/agentLabels";
+import { useServerInfo } from "@/lib/CapabilitiesContext";
+import { harnessAuthableOnHost } from "@/lib/harnessSetup";
 import {
   copilotNeedsSignIn,
   copilotSwitch,
@@ -169,7 +172,9 @@ export function useDetails(
   canFix: boolean,
   canSetup: boolean,
   credentialProblem: boolean,
+  replaceToken: () => void,
 ) {
+  const info = useServerInfo();
   const acp = entry.kind === "acp";
   const { data: startup } = useHarnessStartup(
     host?.host_id ?? "",
@@ -225,7 +230,17 @@ export function useDetails(
     switching,
     canSwitch: switching?.blocked === false && !canSignIn,
     canSignIn,
+    /** Opens the form for a new token, where the stored one is what sessions use. */
+    replaceToken:
+      switching?.replaceable && harnessAuthableOnHost(info, entry.harness, host)
+        ? replaceToken
+        : undefined,
   };
+}
+
+/** The name that `forkHarnessMembers` adds to the credential entry of Copilot's forms. */
+interface WithReplaceToken {
+  nameAlternatives: { credentialAction: { replaceToken: string } };
 }
 
 /** What the page's native Credential card would show, for the fork rows' card to start from. */
@@ -256,6 +271,7 @@ export function CredentialPanel({
   missingExecutable,
   switching,
   canSignIn,
+  replaceToken,
 }: NativeCredential & ReturnType<typeof useDetails>) {
   const { credential } = harnessRowEntries(entry);
   const expired = credentialProblem && account?.expired === true;
@@ -307,13 +323,29 @@ export function CredentialPanel({
         )}
       </span>
       {switching?.blocked && !action ? (
-        <Button
-          size="sm"
-          disabled
-          {...settingsControlProps(credential, "credentialAction", { alternative: "switch" })}
-        >
-          {credential.nameAlternatives.credentialAction.switch}
-        </Button>
+        <span className="flex shrink-0 flex-col gap-1.5">
+          {replaceToken && (
+            <Button
+              size="sm"
+              {...settingsControlProps(
+                credential as typeof credential & WithReplaceToken,
+                "credentialAction",
+                { alternative: "replaceToken" },
+              )}
+              onClick={replaceToken}
+            >
+              {REPLACE_TOKEN}
+            </Button>
+          )}
+          <Button
+            size="sm"
+            disabled
+            variant={replaceToken ? "outline" : undefined}
+            {...settingsControlProps(credential, "credentialAction", { alternative: "switch" })}
+          >
+            {credential.nameAlternatives.credentialAction.switch}
+          </Button>
+        </span>
       ) : action ? (
         <span className="inline-flex h-7 shrink-0 items-center justify-center rounded-[var(--radius-md)] bg-primary px-2.5 text-ui text-primary-foreground">
           {action.label}

@@ -12,9 +12,10 @@ from typing import Any
 
 import pytest
 
+from omnigent._fork import copilot_assets
 from omnigent._fork import copilot_inventory as inventory
 from omnigent._fork import harness_startup_copilot as copilot_startup
-from omnigent.host import mcp_inventory
+from omnigent.host import frames, mcp_inventory
 from omnigent.host import skills as host_skills
 from omnigent.inner import _proc
 from omnigent.spec.skill_sources import SkillSourceContext
@@ -31,6 +32,11 @@ SECRET_VALUES = (
     "/home/example",
 )
 HANG = object()
+
+
+@pytest.fixture(autouse=True)
+def _no_agent_files_of_this_computer(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("COPILOT_HOME", str(tmp_path / "copilot-home"))
 
 
 def _fixture_text(name: str) -> str:
@@ -738,3 +744,57 @@ def test_every_copilot_form_lists_the_skills_that_its_session_loads(
     )
 
     assert sorted(skill.name for skill in resolve_harness_skills(ctx, harness)) == expected
+
+
+REVIEWER = """---
+name: Reviewer
+mcp-servers:
+  lint:
+    type: local
+    command: lint-server
+    env: {TOKEN: example-env-secret}
+  Docs-HTTP:
+    url: https://other.example.test/mcp
+  omnigent:
+    command: not-ours
+---
+Review the change.
+"""
+
+
+def test_servers_of_the_persons_agent_files_are_listed_with_the_agents_name(
+    cli, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The CLI's own list leaves them out; a listed name keeps its row, and there is no switch."""
+    agents = tmp_path / "agents"
+    agents.mkdir()
+    (agents / "reviewer.agent.md").write_text(REVIEWER, encoding="utf-8")
+    (agents / "tester.md").write_text(
+        "---\nmcp-servers: {lint: {command: lint-server}}\n---\n", encoding="utf-8"
+    )
+    (agents / "damaged.md").write_text("---\nmcp-servers: [lint\n---\n", encoding="utf-8")
+    monkeypatch.setenv("COPILOT_HOME", str(tmp_path))
+    monkeypatch.setattr(mcp_inventory, "configured_mcp_servers", list)
+    monkeypatch.setattr(inventory, "copilot_cli_executable", lambda: EXECUTABLE)
+    cli(_healthy_outputs())
+
+    rows = mcp_inventory.HostMcpInventory().discover("copilot")
+    sent = frames.encode_host_frame(
+        frames.HostMcpServersResultFrame(request_id="list", status="ok", mcp_servers=rows)
+    )
+    by_name = {row["name"]: row for row in frames.decode_host_frame(sent).mcp_servers}
+
+    assert set(by_name) == {"docs-http", "notes-stdio", "plugin-http", "lint"}
+    assert by_name["lint"] == {
+        "name": "lint",
+        "harness": "copilot",
+        "transport": "stdio",
+        "scope": "user",
+        "agent": "reviewer, tester",
+    }
+    assert by_name["docs-http"]["url_host"] == "mcp.example.test"
+    assert "enabled" in by_name["docs-http"]
+    assert "example-env-secret" not in sent
+
+    probed = copilot_assets._servers_for_probe(SimpleNamespace(), "lint")
+    assert [s.config["type"] for s in probed if s.summary["name"] == "lint"] == ["stdio"]

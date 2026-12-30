@@ -43,6 +43,7 @@ class McpServerSummary(BaseModel):
     :param managed: Whether an organization pins this server for every user on the
         host (Claude Code's enterprise MCP config), so it is not the user's to edit.
     :param plugin: Plugin that bundles the server, e.g. ``"figma"``.
+    :param agent: Custom agent whose file brings the server, e.g. ``"reviewer"``.
     :param url_host: Hostname of a remote server, e.g. ``"mcp.linear.app"``.
     :param auth_status: Account state reported by the host's sign-in manager:
         ``connected`` or ``sign_in_required``; ``None`` when nothing reports one.
@@ -58,6 +59,7 @@ class McpServerSummary(BaseModel):
     enabled: bool | None = None
     locked: bool = False
     plugin: str | None = None
+    agent: str | None = Field(default=None, exclude_if=lambda value: value is None)
     source_id: str | None = None
     url_host: str | None = None
     auth_status: Literal["connected", "sign_in_required"] | None = None

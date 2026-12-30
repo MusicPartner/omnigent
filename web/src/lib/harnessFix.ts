@@ -2,7 +2,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import type { HarnessAccount, Host } from "@/hooks/useHosts";
 import { harnessReadinessOnHost, type HarnessCredentialKind } from "@/lib/harnessSetup";
 
-export type HarnessFixMode = "reconfigure" | "update" | "install" | "switch" | "tmux";
+export type HarnessFixMode = "reconfigure" | "update" | "install" | "switch" | "tmux" | "token";
 
 export interface HarnessFixResult {
   configuredHarnesses: Record<string, boolean | string>;

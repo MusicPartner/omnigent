@@ -87,6 +87,13 @@ describe("the Copilot family", () => {
       "/v1/hosts/host_1/mcp-servers": {
         mcp_servers: [
           { name: "docs", harness: "copilot", transport: "http", scope: "user" },
+          {
+            name: "lint",
+            harness: "copilot",
+            transport: "stdio",
+            scope: "user",
+            agent: "reviewer",
+          },
           { name: "github", harness: "claude", transport: "stdio", scope: "user" },
         ],
       },
@@ -102,6 +109,7 @@ describe("the Copilot family", () => {
     ]);
     expect(result.current.context.mcps).toEqual([
       { id: "copilot:docs", name: "docs", harness: "copilot", detail: undefined },
+      { id: "copilot:lint", name: "lint", harness: "copilot", detail: "reviewer agent" },
     ]);
     expect(result.current.context.plugins).toEqual([]);
   });

@@ -347,6 +347,23 @@ describe.each([
     await waitFor(() => expect(button()).toBeDisabled());
     expect(within(card()).queryByText("Configured")).toBeNull();
     expect(within(card()).getByText(/^The GH_TOKEN environment variable goes before/)).toBeTruthy();
+    // A new token in Omnigent's settings would not go before the variable.
+    expect(screen.queryByRole("button", { name: "Replace token" })).toBeNull();
+  });
+
+  it("takes a new token in place of the stored one that works", async () => {
+    show({
+      ...STORE_SIGN_IN,
+      id: "github:setup-token",
+      label: "GitHub token stored by omnigent setup",
+      auth_type: "in the secret store",
+    });
+
+    const replace = await screen.findByRole("button", { name: "Replace token" });
+    expect(button()).toBeDisabled();
+    fireEvent.click(replace);
+    const dialog = await screen.findByRole("dialog", { name: /^Replace the GitHub token of/ });
+    expect(within(dialog).getByPlaceholderText("Paste a GitHub token")).toBeEnabled();
   });
 
   it.each([

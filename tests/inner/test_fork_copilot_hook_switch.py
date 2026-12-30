@@ -20,6 +20,7 @@ from omnigent.inner.copilot_hook_switch import (
     hook_switch_file,
     hook_switch_reason,
     repository_hooks_may_answer,
+    skill_folders,
 )
 from omnigent.inner.executor import (
     ExecutorError,
@@ -469,6 +470,36 @@ async def test_an_agent_file_written_in_a_turn_stops_the_next_call(tmp_path: Pat
     assert answer is not None and answer["permissionDecision"] == "deny"
     assert not asked
     hook.drop_plugin(executor)
+
+
+@pytest.mark.parametrize(
+    ("home", "personal"),
+    [
+        (None, [".copilot/skills", ".agents/skills"]),
+        (".copilot", [".copilot/skills", ".agents/skills"]),
+        ("elsewhere", ["elsewhere/skills"]),
+    ],
+)
+def test_a_session_reads_the_skill_folders_that_copilot_reads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, home: str | None, personal: list[str]
+) -> None:
+    """In its order, and without the person's shared folder when COPILOT_HOME points elsewhere."""
+    person, repository = tmp_path / "person", tmp_path / "repository"
+    monkeypatch.setattr(Path, "home", lambda: person)
+    monkeypatch.delenv("COPILOT_HOME")
+    if home:
+        monkeypatch.setenv("COPILOT_HOME", str(person / home))
+    project = ["work/.github/skills", ".github/skills", "work/.agents/skills", ".claude/skills"]
+    for folder in (
+        *(repository / name for name in (".git", *project)),
+        *(person / name for name in {*personal, ".agents/skills", ".claude/skills"}),
+    ):
+        folder.mkdir(parents=True)
+
+    assert skill_folders(repository / "work") == [
+        *(repository / name for name in project),
+        *(person / name for name in personal),
+    ]
 
 
 @pytest.mark.parametrize(("name", "text"), [(_FILES[0], _ON), (".claude/agents/probe.md", _AGENT)])

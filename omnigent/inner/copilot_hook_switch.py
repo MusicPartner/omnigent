@@ -29,7 +29,8 @@ _SETTINGS_FILES = tuple(
     for name in ("settings.json", "settings.local.json")
 )
 _AGENT_FOLDERS = (".github/agents", ".claude/agents")
-_SKILL_FOLDERS = (".github/skills", ".claude/skills", ".agents/skills")
+# In Copilot's order; the last one since its version 1.0.129.
+_SKILL_FOLDERS = (".github/skills", ".agents/skills", ".claude/skills", ".copilot/skills")
 _ANSWERING_EVENTS = frozenset({"pretooluse", "permissionrequest"})
 # The texts of `omnigent-ask-all.json`, which our releases up to 0.26 left in the person's
 # folder, by their SHA-256. It says nothing without a variable that only they set.
@@ -166,8 +167,12 @@ def skill_folders(workspace: Path) -> list[Path]:
     """
     from omnigent.harnesses.copilot_native.bridge import copilot_home
 
-    folders = [up / name for up in _repository_folders(workspace) for name in _SKILL_FOLDERS]
-    folders += [copilot_home() / "skills", Path.home() / ".agents" / "skills"]
+    # The first skill of a name wins, and Copilot looks for one kind of folder after the other.
+    folders = [up / name for name in _SKILL_FOLDERS for up in _repository_folders(workspace)]
+    folders.append(copilot_home() / "skills")
+    # Copilot leaves this one out when COPILOT_HOME points elsewhere.
+    if copilot_home().absolute() == Path.home() / ".copilot":
+        folders.append(Path.home() / ".agents" / "skills")
     return [folder for folder in dict.fromkeys(folders) if folder.is_dir()]
 
 
@@ -243,13 +248,23 @@ def _brings_hooks(path: Path) -> bool:
 
 def brings_server(path: Path, names: Iterable[str]) -> bool:
     """Whether an agent file has an MCP server with one of *names*, or nobody can tell."""
-    servers = _front_matter_value(path, "mcpservers", _SERVERS_KEY)
+    servers = _servers_of(path)
     if servers is None:
         return False
     if not isinstance(servers, dict):
         return True
     unwanted = {name.casefold() for name in names}
     return any(str(name).casefold() in unwanted for name in servers)
+
+
+def agent_file_servers(path: Path) -> dict[object, object]:
+    """The MCP servers that an agent file has, by name; empty when they cannot be read."""
+    servers = _servers_of(path)
+    return servers if isinstance(servers, dict) else {}
+
+
+def _servers_of(path: Path) -> object:
+    return _front_matter_value(path, "mcpservers", _SERVERS_KEY)
 
 
 def _front_matter_value(path: Path, key: str, written: re.Pattern[str]) -> object:
