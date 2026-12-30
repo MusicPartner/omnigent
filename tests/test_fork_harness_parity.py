@@ -15,17 +15,27 @@ A reason that starts with ``open:`` is a gap that is still to be closed.
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import enum
 import importlib
+import json
+import os
 import re
-from collections.abc import Iterator, Mapping
+import sys
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
-from typing import Any, Literal, get_args, get_origin
+from types import SimpleNamespace
+from typing import Any, Literal, TypeAlias, get_args, get_origin
 
 import pytest
 
 from omnigent.harness_plugins import harness_capabilities
+from omnigent.mcp_disabled_servers import HARNESS_EXECUTORS
+
+# At the top: conftest completes the fake SDK of a module that is loaded before the test.
+from tests.inner.test_copilot_executor import _ev, _install_fake_copilot, _user
+from tests.inner.test_copilot_provider import _handoff
 
 TERMINAL, SDK, ACP = "copilot-native", "copilot", "acp"
 _LIKE_TERMINAL = {"claude-native", "codex-native", "native-claude", "native-codex"}
@@ -285,6 +295,297 @@ def test_a_harness_list_names_copilot_or_says_why_not() -> None:
 
     assert sorted(gaps - explained) == [], "add Copilot there, or a reason to _REASONS"
     assert sorted(explained - gaps) == [], "Copilot is there now: remove these rows of _REASONS"
+
+
+# What the forms do alike inside. The rules that need a server or a running program are tested
+# with their feature: refused posts in tests/harnesses/copilot_native/, the start behind an
+# approved plan in tests/inner/test_fork_copilot_modes.py, and the shared wait of
+# every post by dev/lint/lint_server_call_retry.py.
+CC, CS, CT, CX = "claude-native", "claude-sdk", "codex-native", "codex"
+GT, GS, GA = "copilot-native", "copilot", "acp:copilot-cli"
+_Cell: TypeAlias = Callable[[pytest.MonkeyPatch, Path], object] | str
+
+_PICTURE = "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
+_DAY = 86400
+_HOUR = 3600
+
+
+def _constant(module: str, name: str) -> _Cell:
+    return lambda _monkeypatch, _folder: getattr(importlib.import_module(module), name)
+
+
+def _worker_token(monkeypatch: pytest.MonkeyPatch, _folder: Path) -> object:
+    from omnigent.runtime.harnesses import _runner
+
+    monkeypatch.setenv("OMNIGENT_HARNESS_AUTH_TOKEN", "example-token")
+    _runner._load_harness_app("test", "tests.runtime.harnesses._test_harness", "conv_abc")
+    return os.environ.get("OMNIGENT_HARNESS_AUTH_TOKEN")
+
+
+def _terminal_token(monkeypatch: pytest.MonkeyPatch, _folder: Path) -> object:
+    from omnigent.inner.terminal import terminal_pane_environment
+    from omnigent.runner.identity import RUNNER_AUTH_SECRET_ENV_VARS
+
+    for name in RUNNER_AUTH_SECRET_ENV_VARS:
+        monkeypatch.setenv(name, "example-token")
+    pane = terminal_pane_environment(inherit_env=True, env={}, env_unset=[])
+    return next((pane[name] for name in RUNNER_AUTH_SECRET_ENV_VARS if name in pane), None)
+
+
+def _cost(usage: Mapping[str, Any] | None) -> float:
+    from omnigent.llms.context_window import ModelPricing, compute_llm_cost
+
+    assert usage is not None
+    return compute_llm_cost(dict(usage), ModelPricing(10, 100, cache_read_per_token=1))
+
+
+def _codex_cost(_monkeypatch: pytest.MonkeyPatch, _folder: Path) -> object:
+    from omnigent.inner.codex_executor import _extract_codex_last_turn_usage
+
+    last = {"inputTokens": 1000, "cachedInputTokens": 900, "outputTokens": 5}
+    return _cost(_extract_codex_last_turn_usage({"tokenUsage": {"last": last}}, "m1"))
+
+
+def _acp_cost(_monkeypatch: pytest.MonkeyPatch, _folder: Path) -> object:
+    from omnigent.inner.acp_executor import AcpAgentConfig, AcpExecutor
+
+    counts = {"inputTokens": 1000, "cachedReadTokens": 900, "outputTokens": 5}
+    executor = AcpExecutor(AcpAgentConfig(command="copilot --acp"))
+    return _cost(executor._usage_with_active_model({"usage": counts}))
+
+
+def _copilot_turn(
+    monkeypatch: pytest.MonkeyPatch, *, connected: bool
+) -> tuple[dict[str, str], dict[str, Any]]:
+    """The environment of the program and the usage, from one turn."""
+    from omnigent.inner.copilot_executor import CopilotExecutor
+    from omnigent.inner.copilot_provider import wrap_build_copilot_executor
+    from omnigent.inner.executor import TurnComplete
+
+    counts = {"inputTokens": 1000, "cacheReadTokens": 900, "outputTokens": 5}
+    state = _install_fake_copilot(monkeypatch, [[_ev("ASSISTANT_USAGE", model="m1", **counts)]])
+    capabilities = SimpleNamespace(from_dict=dict)
+    sdk = sys.modules["copilot"]
+    monkeypatch.setattr(sdk, "ModelCapabilitiesOverride", capabilities, raising=False)
+    for name, value in _handoff().items() if connected else ():
+        monkeypatch.setenv(name, value)
+    executor = wrap_build_copilot_executor(lambda: CopilotExecutor(github_token="fixture"))()
+
+    async def turn() -> dict[str, Any]:
+        events = [event async for event in executor.run_turn([_user("hi")], [], "")]
+        await executor.close()
+        done = next((event for event in events if isinstance(event, TurnComplete)), None)
+        return (done and done.usage) or {}
+
+    usage = asyncio.run(turn())
+    return state["client_kwargs"][0]["runtime"]["env"], usage
+
+
+def _pictured() -> Any:
+    from omnigent.runtime.mcp_tool_result import encode_mcp_image_result
+
+    block = {"type": "image", "mimeType": "image/gif", "data": _PICTURE}
+    return json.loads(encode_mcp_image_result([block], is_error=False))
+
+
+def _relay_picture(_monkeypatch: pytest.MonkeyPatch, _folder: Path) -> object:
+    from omnigent.harnesses.claude_native.bridge import _mcp_response_from_tool_result
+
+    return [block["type"] for block in _mcp_response_from_tool_result(_pictured())["content"]]
+
+
+def _claude_picture(_monkeypatch: pytest.MonkeyPatch, _folder: Path) -> object:
+    from omnigent.inner.claude_sdk_executor import _build_mcp_tools
+
+    async def pictured(_name: str, _args: dict[str, Any]) -> Any:
+        return _pictured()
+
+    [tool] = _build_mcp_tools([{"name": "look", "description": "", "parameters": {}}], pictured)
+    return [block["type"] for block in asyncio.run(tool.handler({}))["content"]]
+
+
+def _codex_picture(_monkeypatch: pytest.MonkeyPatch, _folder: Path) -> object:
+    from omnigent.inner.codex_executor import _dynamic_tool_result_payload
+
+    items: Any = _dynamic_tool_result_payload(_pictured())["contentItems"]
+    return ["image" if item["type"] == "inputImage" else item["type"] for item in items]
+
+
+def _copilot_picture(monkeypatch: pytest.MonkeyPatch, _folder: Path) -> object:
+    from omnigent.inner import copilot_executor
+
+    _install_fake_copilot(monkeypatch)
+    sdk = sys.modules["copilot"]
+    monkeypatch.setattr(sdk, "ToolResult", dict)
+    monkeypatch.setattr(sdk, "ToolBinaryResult", dict, raising=False)
+    result: Any = copilot_executor._encode_tool_result(_pictured())
+    return [picture["type"] for picture in result["binary_results_for_llm"]]
+
+
+def _claude_telemetry(_monkeypatch: pytest.MonkeyPatch, folder: Path) -> object:
+    from omnigent.inner.claude_model_access import ClaudeModelAccess
+
+    env: dict[str, str] = {}
+    access = ClaudeModelAccess("https://llm.example.com", "authorization", lambda: "key")
+    access.worker_environment(env, folder)
+    return bool(env.get("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"))
+
+
+def _copilot_cli_telemetry(_monkeypatch: pytest.MonkeyPatch, _folder: Path) -> object:
+    from omnigent._fork.copilot_routes import cli_provider_env
+    from omnigent.inner.copilot_provider import copilot_route
+
+    route = copilot_route("https://llm.example.com/v1", "key", ({"id": "small"},))
+    return cli_provider_env(route, "small").get("COPILOT_TELEMETRY_DISABLED") == "true"
+
+
+def _copilot_sdk_telemetry(monkeypatch: pytest.MonkeyPatch, _folder: Path) -> object:
+    monkeypatch.delenv("OMNIGENT_SERVER_OUTBOUND_PRIVACY", raising=False)
+    monkeypatch.delenv("COPILOT_TELEMETRY_DISABLED", raising=False)
+    return (
+        _copilot_turn(monkeypatch, connected=True)[0].get("COPILOT_TELEMETRY_DISABLED") == "true"
+    )
+
+
+def _terminal_proxy(monkeypatch: pytest.MonkeyPatch, _folder: Path) -> object:
+    from omnigent._fork.copilot_native_policy import _direct_loopback
+    from omnigent.inner.datamodel import TerminalEnvSpec
+
+    monkeypatch.setenv("HTTP_PROXY", "http://proxy.example.com:3128")
+    return "127.0.0.1" in _direct_loopback(TerminalEnvSpec()).get("NO_PROXY", "")
+
+
+def _acp_proxy(_monkeypatch: pytest.MonkeyPatch, _folder: Path) -> object:
+    from omnigent.inner.acp_copilot_policy_hook import _keep_loopback_direct
+
+    env = {"HTTP_PROXY": "http://proxy.example.com:3128"}
+    _keep_loopback_direct(env)
+    return "127.0.0.1" in env.get("NO_PROXY", "")
+
+
+def _sweeps(module: str) -> _Cell:
+    return lambda _monkeypatch, _folder: hasattr(
+        importlib.import_module(module), "prune_orphaned_bridge_dirs"
+    )
+
+
+_NO_BRIDGE = "it has no terminal, so no folder of one"
+_NO_LIMIT = "a terminal has no limit: the program says when its turn ends"
+_POSTS_DIRECT = "its hook is a command of ours, which posts without a proxy"
+
+INSIDE: dict[str, tuple[object, dict[str, _Cell]]] = {
+    # The keys of other providers are IN-14, open for the terminals and both SDK forms.
+    "the program does not get our token": (
+        None,
+        {
+            **dict.fromkeys((CC, CT, GT), _terminal_token),
+            **dict.fromkeys((CS, CX, GS, GA), _worker_token),
+        },
+    ),
+    "a card waits for a day": (
+        _DAY,
+        {
+            CC: _constant("omnigent.harnesses.claude_native.hook", "_PERMISSION_TIMEOUT_S"),
+            CS: _constant("omnigent.runtime.harnesses._scaffold", "_POLICY_EVAL_TIMEOUT_S"),
+            CT: _constant(
+                "omnigent.harnesses.codex_native.app_server", "_POLICY_HOOK_TIMEOUT_SECONDS"
+            ),
+            CX: _constant("omnigent.inner.codex_sdk_policy_hook", "HOOK_TIMEOUT_SECONDS"),
+            GT: _constant("omnigent.harnesses.copilot_native.bridge", "APPROVAL_HOOK_TIMEOUT_S"),
+            GS: _constant("omnigent.inner.acp_copilot_policy_hook", "_HOOK_WAIT_SECONDS"),
+            GA: _constant("omnigent.inner.acp_copilot_policy_hook", "_HOOK_WAIT_SECONDS"),
+        },
+    ),
+    # 100 new tokens at 10, 900 cached ones at 1 and 5 of the answer at 100.
+    "cached tokens are paid once": (
+        2400,
+        {
+            CC: "Claude Code reports its own cost",
+            CS: "Anthropic does not count cached tokens as input",
+            CT: "the server takes them out of the sum that the terminal reports",
+            CX: _codex_cost,
+            GT: "the server takes them out of the sum that the terminal reports",
+            GS: lambda monkeypatch, _folder: _cost(_copilot_turn(monkeypatch, connected=False)[1]),
+            GA: _acp_cost,
+        },
+    ),
+    "a tool's picture arrives as a picture": (
+        ["image"],
+        {
+            **dict.fromkeys((CC, CT, GT, GA), _relay_picture),
+            CS: _claude_picture,
+            CX: _codex_picture,
+            GS: _copilot_picture,
+        },
+    ),
+    "a connection switches the telemetry off": (
+        True,
+        {
+            **dict.fromkeys((CC, CS), _claude_telemetry),
+            **dict.fromkeys((CT, CX), "only when the operator turns outbound privacy on"),
+            **dict.fromkeys((GT, GA), _copilot_cli_telemetry),
+            GS: _copilot_sdk_telemetry,
+        },
+    ),
+    "no proxy gets the calls to our own port": (
+        True,
+        {
+            **dict.fromkeys((CC, CT), _POSTS_DIRECT),
+            CX: "its hook opens the connection itself",
+            **dict.fromkeys((CS, GS), "it asks inside the worker, without a port"),
+            GT: _terminal_proxy,
+            GA: _acp_proxy,
+        },
+    ),
+    "the folders of lost terminals are removed": (
+        True,
+        {
+            CC: _sweeps("omnigent.harnesses.claude_native.bridge"),
+            CT: _sweeps("omnigent.harnesses.codex_native.bridge"),
+            GT: "open: IN-12, only when the session is deleted",
+            **dict.fromkeys((CS, CX, GS, GA), _NO_BRIDGE),
+        },
+    ),
+    "a silent turn ends after an hour": (
+        _HOUR,
+        {
+            **dict.fromkeys((CC, CT, GT), _NO_LIMIT),
+            **dict.fromkeys(
+                (CS, CX, GS),
+                _constant("omnigent.runtime.harnesses._scaffold", "_DEFAULT_TURN_IDLE_TIMEOUT_S"),
+            ),
+            GA: "open: IN-9, after 5 minutes, or 30 while a tool runs",
+        },
+    ),
+}
+
+
+def test_every_form_has_a_cell_for_each_rule_inside() -> None:
+    """A new form or rule fails here until somebody looks at how the form does it."""
+    forms = {form for executors in HARNESS_EXECUTORS.values() for form in executors}
+    assert forms == {CC, CS, CT, CX, GT, GS, GA}
+    for rule, (_expected, cells) in INSIDE.items():
+        assert set(cells) == forms, rule
+        assert all(cells.values()), rule
+        assert sum(isinstance(cell, str) for cell in cells.values()) <= 5, rule
+
+
+@pytest.mark.parametrize(
+    ("rule", "form"),
+    [
+        pytest.param(rule, form, id=f"{form}: {rule}")
+        for rule, (_expected, cells) in INSIDE.items()
+        for form, cell in cells.items()
+        if not isinstance(cell, str)
+    ],
+)
+def test_the_forms_do_the_same_inside(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, rule: str, form: str
+) -> None:
+    expected, cells = INSIDE[rule]
+    probe = cells[form]
+    assert callable(probe)
+    assert probe(monkeypatch, tmp_path) == expected
 
 
 @pytest.mark.parametrize(

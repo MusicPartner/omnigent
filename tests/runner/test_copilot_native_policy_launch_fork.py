@@ -164,6 +164,21 @@ async def test_nothing_can_take_the_permission_for_local_hooks_away(
     assert _ALLOW_LOCAL_HOOKS not in [name.upper() for name in started.env_unset]
 
 
+@pytest.mark.parametrize("proxy", ["HTTP_PROXY", "ALL_PROXY", None])
+async def test_a_proxy_does_not_take_the_calls_to_the_relay(
+    launch: _Launch, monkeypatch: pytest.MonkeyPatch, proxy: str | None
+) -> None:
+    """The terminal inherits the proxy of the host; ACP starts the same program this way."""
+    for name in ("HTTP_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "all_proxy", "no_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    if proxy is not None:
+        monkeypatch.setenv(proxy, "http://proxy.example.com:3128")
+        monkeypatch.setenv("NO_PROXY", "a.example")
+    spec = await launch()
+    direct = "a.example,127.0.0.1" if proxy else None
+    assert (spec.env.get("NO_PROXY"), spec.env.get("no_proxy")) == (direct, direct)
+
+
 async def test_a_new_start_keeps_the_address_and_login_of_the_hooks(launch: _Launch) -> None:
     hooks_file = (
         bridge.bridge_dir_for_session_id(_SESSION_ID) / bridge._APPROVAL_PLUGIN_DIR / "hooks.json"

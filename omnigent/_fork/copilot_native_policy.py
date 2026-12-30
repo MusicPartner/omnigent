@@ -216,9 +216,24 @@ def _with_working_hooks(
         spec,
         # A resumed session would otherwise open in the folder it was last in, unchecked.
         args=[*spec.args, *(() if folder is not None else ("-C", str(workspace)))],
-        env={**spec.env, **queue_env(bridge_dir, spec.env), ALLOW_LOOPBACK_HOOKS_ENV: "1"},
+        env={
+            **spec.env,
+            **queue_env(bridge_dir, spec.env),
+            **_direct_loopback(spec),
+            ALLOW_LOOPBACK_HOOKS_ENV: "1",
+        },
         env_unset=[name for name in spec.env_unset if name.upper() != ALLOW_LOOPBACK_HOOKS_ENV],
     )
+
+
+def _direct_loopback(spec: TerminalEnvSpec) -> dict[str, str]:
+    """The variables that keep the terminal's hook calls away from a proxy, if it has one."""
+    from omnigent.inner.acp_copilot_policy_hook import _keep_loopback_direct
+
+    env = {**(os.environ if spec.inherit_env else {}), **spec.env}
+    before = dict(env)
+    _keep_loopback_direct(env)
+    return {name: value for name, value in env.items() if before.get(name) != value}
 
 
 def _require_http_hooks(spec: TerminalEnvSpec) -> str:
