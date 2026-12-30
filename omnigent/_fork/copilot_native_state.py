@@ -394,19 +394,14 @@ async def _imported_ids(
     import httpx
 
     from omnigent._fork.copilot_import import is_import_of
-    from omnigent.cli_auth import open_server_client
+    from omnigent._fork.held_posts import server_client
 
     if not is_import_of(session_id, events_file.parent.name):
         return set()
     # The position is found once, so a server that restarts just now gets some time.
     for pause in (*_READ_AGAIN_S, None):
         try:
-            async with open_server_client(
-                connection["base_url"],
-                headers=connection["headers"],
-                auth=connection.get("auth"),
-                timeout=module._POST_TIMEOUT_S,
-            ) as client:
+            async with server_client(module, connection) as client:
                 response = await client.get(
                     f"/v1/sessions/{session_id}/items", params={"limit": 100, "order": "desc"}
                 )
@@ -465,7 +460,7 @@ async def _tell_the_end(
     """
     import asyncio
 
-    from omnigent.cli_auth import open_server_client
+    from omnigent._fork.held_posts import server_client
 
     # The mirror first posts what Copilot wrote last.
     await asyncio.sleep(_MIRROR_CATCHES_UP_S)
@@ -477,12 +472,7 @@ async def _tell_the_end(
         item_data={"source": "execution", "code": "native_turn_error", "message": message},
         response_id=turn or f"copilot:{secrets.token_hex(16)}",
     )
-    async with open_server_client(
-        connection["base_url"],
-        headers=connection["headers"],
-        auth=connection.get("auth"),
-        timeout=module._POST_TIMEOUT_S,
-    ) as client:
+    async with server_client(module, connection) as client:
         await module._post_conversation_item(
             client, session_id=connection["session_id"], item=item
         )

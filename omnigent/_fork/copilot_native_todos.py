@@ -181,8 +181,7 @@ async def report_todos(module: Any, connection: Mapping[str, Any], recording: Pa
     import asyncio
 
     from omnigent._fork.copilot_session_report import TODOS_EVENT, _todos
-    from omnigent._fork.held_posts import HeldClient
-    from omnigent.cli_auth import open_server_client
+    from omnigent._fork.held_posts import HeldClient, server_client
 
     recorded = await asyncio.to_thread(RecordedTodos)
     shown: list[dict[str, str]] | None = None
@@ -194,12 +193,7 @@ async def report_todos(module: Any, connection: Mapping[str, Any], recording: Pa
                 rows = await asyncio.to_thread(recorded.rows)
                 todos = shown if rows is None else _todos(rows)
             if todos != shown:
-                async with open_server_client(
-                    connection["base_url"],
-                    headers=connection["headers"],
-                    auth=connection.get("auth"),
-                    timeout=module._POST_TIMEOUT_S,
-                ) as client:
+                async with server_client(module, connection) as client:
                     body = {"type": TODOS_EVENT, "data": {"todos": todos}}
                     url = f"/v1/sessions/{connection['session_id']}/events"
                     response = await HeldClient(client).post(url, json=body)
