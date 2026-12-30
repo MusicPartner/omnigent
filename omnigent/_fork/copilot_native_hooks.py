@@ -96,9 +96,10 @@ _CHECKED_AGAIN = frozenset({"sys_scheduled_task_create", "sys_scheduled_task_upd
 # The policies settle these; a repository's hook changes nothing about them.
 _NOT_ASKED = NEVER_ASKED | {"view", "glob", "grep"}
 # They read without a hook for Copilot's question about the path. For some models grep is "rg".
-_READS = frozenset({"view", "glob", "grep", "rg"})
-# A parent folder, a home folder or an address, and an absolute path in one of a glob's choices.
-_LEADS_AWAY = re.compile(r"\.\.|^~|^\w{2,}:|[{,]\s*([/\\~]|\w+:)")
+_READS = frozenset({"view", "glob", "grep", "rg", "lsp", "show_file"})
+# A parent folder, a home folder, an address or a network path, and an absolute path in one of a
+# glob's choices.
+_LEADS_AWAY = re.compile(r"\.\.|^~|^\w{2,}:|^\s*[/\\]{2}|[{,]\s*([/\\~]|\w+:)")
 _NO_CARD = (
     "This call needs a person's approval, but GitHub Copilot runs with --deny-tool here and a yes "
     "on Omnigent's card would run a tool in spite of it. So there is no card and the call did not "
@@ -277,17 +278,21 @@ def _readable(connection: Any) -> bool:
 def _leaves_folder(tool: str, arguments: dict[str, Any], folder: Path, cwd: Path) -> bool:
     """Whether a tool that only reads may look outside *folder*; in doubt it does."""
     inside = Path(os.path.realpath(folder))
+    if not Path(os.path.realpath(cwd)).is_relative_to(inside):
+        return True  # after a typed /cd, also a read that names no path
     for name, value in arguments.items():
         if tool in ("grep", "rg") and name == "pattern":
             continue  # the text to look for
         for path in value if isinstance(value, list) else [value]:
             if not isinstance(path, str):
                 continue
+            if _LEADS_AWAY.search(path):
+                return True  # before the look-up, which would sign in to a network path's server
             try:
                 found = Path(os.path.realpath(cwd / path))
             except (OSError, ValueError):
                 return True
-            if _LEADS_AWAY.search(path) or not found.is_relative_to(inside):
+            if not found.is_relative_to(inside):
                 return True
     return False
 
@@ -503,9 +508,9 @@ class CopilotHooks:
         Copilot asks about such a path itself, without a hook, and in a looser mode not at all.
         """
         folder, began = self._launch
-        return _leaves_folder(tool, arguments, folder or cwd, cwd) and loosened_since(
+        return loosened_since(
             self._events_file(payload), self.modes or Modes(), began
-        )
+        ) and _leaves_folder(tool, arguments, folder or cwd, cwd)
 
     def _own_tool(self, tool: str, payload: dict[str, Any]) -> str | None:
         """Return the bare name of *tool* when it is ours.

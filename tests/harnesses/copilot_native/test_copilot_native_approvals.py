@@ -1085,12 +1085,29 @@ def test_an_earlier_launchs_typed_mode_does_not_count(
         ("rg", {"pattern": "x", "paths": ["src", "../other"]}, True),
         ("glob", {"pattern": "{src,/etc}/*"}, True),
         ("glob", {"pattern": "{C:/Windows,src}/*"}, True),
+        ("view", {"path": "\\\\server\\share\\a.txt"}, True),
+        ("grep", {"pattern": "x", "path": "//server/share"}, True),
     ],
 )
 def test_which_reads_leave_the_folder(
     tmp_path: Path, tool: str, arguments: dict[str, Any], leaves: bool
 ) -> None:
     assert hooks._leaves_folder(tool, arguments, tmp_path, tmp_path) is leaves
+    # After a typed /cd to a folder outside.
+    assert hooks._leaves_folder(tool, arguments, tmp_path / "work", tmp_path)
+
+
+def test_a_network_path_is_not_looked_up_before_the_question(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    looked_up: list[str] = []
+    real = os.path.realpath
+    monkeypatch.setattr(
+        hooks.os.path, "realpath", lambda path: looked_up.append(str(path)) or real(path)
+    )
+    share = {"path": "//server/share/a.txt"}
+    assert hooks._leaves_folder("view", share, tmp_path, tmp_path)
+    assert not [path for path in looked_up if "share" in path]
 
 
 @pytest.mark.parametrize("typed", [None, "manual"])
