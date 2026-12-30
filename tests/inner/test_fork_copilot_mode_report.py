@@ -66,7 +66,7 @@ async def test_the_sdk_reports_that_an_approved_plan_goes_on_in_agent_mode() -> 
     def now() -> str | None:
         return copilot_modes._shown_mode(executor)
 
-    events = [event async for event in with_mode_reports(turn(), executor, now)]
+    events = [event async for event in with_mode_reports(turn(), now)]
     assert [getattr(event, "mode", type(event).__name__) for event in events] == [
         "plan",
         "TextChunk",
@@ -74,6 +74,16 @@ async def test_the_sdk_reports_that_an_approved_plan_goes_on_in_agent_mode() -> 
         "assisted",
         "TurnComplete",
     ]
+
+
+async def test_the_next_turn_reports_the_mode_again_as_the_report_can_be_lost() -> None:
+    async def turn() -> AsyncGenerator[ExecutorEvent, None]:
+        yield TextChunk(text="one")
+        yield TurnComplete(response="one")
+
+    for _ in range(2):
+        events = [event async for event in with_mode_reports(turn(), lambda: "plan")]
+        assert [event.mode for event in events if isinstance(event, ModeReport)] == ["plan"]
 
 
 def test_the_harness_process_hands_a_report_to_the_runner() -> None:

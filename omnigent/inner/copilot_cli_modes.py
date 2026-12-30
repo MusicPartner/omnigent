@@ -18,10 +18,10 @@ from typing import Any
 
 from omnigent._fork.copilot_mode_report import shown_mode, with_mode_reports
 from omnigent._fork.copilot_modes import (
-    MODE_REFUSAL,
     applicable_permission,
     enrolled,
     execution_mode,
+    mode_refusal,
     starts_with_mode_command,
     starts_with_slash,
 )
@@ -299,7 +299,7 @@ def wrap_send(original: Callable) -> Callable:
             # The prompt starts with the system prompt on a new session, else the user's text.
             text = first.get("text") or ""
             if starts_with_mode_command(text):
-                raise ModeCommandRefused
+                raise ModeCommandRefused(mode_refusal(text))
             # A report between turns can be noted where its refusal is only logged.
             _refuse_autopilot(self)
             _bar_autopilot(self)
@@ -369,7 +369,7 @@ def wrap_run_turn(
         sent_before = self._system_prompt_sent
         self._copilot_slash_turn = False
         turn = with_mode_reports(
-            original(self, messages, *args, **kwargs), self, lambda: _shown_mode(self)
+            original(self, messages, *args, **kwargs), lambda: _shown_mode(self)
         )
         try:
             async for event in turn:
@@ -386,11 +386,11 @@ def wrap_run_turn(
             # Closing ends the CLI's work; the next turn starts in the requested modes.
             await self.close()
             yield ExecutorError(message=f"Copilot ACP changed the modes: {exc}")
-        except ModeCommandRefused:
+        except ModeCommandRefused as exc:
             self._system_prompt_sent = sent_before
             self._pending.pop(self._active_prompt_request_id, None)
             self._active_prompt_request_id = None
-            yield ExecutorError(message=MODE_REFUSAL)
+            yield ExecutorError(message=str(exc))
         finally:
             await turn.aclose()
 
