@@ -45,7 +45,6 @@ _SEAMS: dict[str, Counter[str]] = {
     "runner/app.py": Counter(
         {
             "omnigent._fork.copilot_commands": 1,
-            "omnigent._fork.copilot_mode_report": 1,
             "omnigent._fork.copilot_native_clear": 1,
             "omnigent._fork.copilot_running_mode": 1,
             "omnigent._fork.copilot_sdk": 1,

@@ -63,7 +63,11 @@ from omnigent.harnesses.codex_egress import (
     is_connection_retry,
 )
 from omnigent.inner.agent_env import clean_agent_env, declared_passthrough
-from omnigent.inner.codex_sdk_async_question import AsyncQuestions
+from omnigent.inner.codex_sdk_async_question import (
+    AsyncQuestions,
+    drain_after_final_answer,
+    record_usage,
+)
 from omnigent.llms._usage_observer import notify_from_dict as _notify_usage_from_dict
 from omnigent.models import model_catalog
 from omnigent.models.codex_model_vocabulary import (
@@ -198,7 +202,6 @@ _TURN_EVENT_WARN_SECONDS = 600.0
 # warning cadence is unchanged.
 _TURN_EVENT_POLL_SECONDS = 5.0
 _TURN_COMPLETED_DRAIN_SECONDS = 1.0
-_FINAL_ANSWER_DRAIN_SECONDS = 0.25
 # Leaves room under the harness adapter's 2s interrupt settle budget for the turn to end.
 _TURN_INTERRUPT_TIMEOUT_S = 1.5
 # Wall-clock budget for the ``codex --version`` probe. A broken codex
@@ -2377,21 +2380,13 @@ def _run_codex_debug_models(
         logger.warning("could not read the codex model catalog (%s)", exc)
         return None
     if completed.returncode != 0:
-        stderr = completed.stderr if isinstance(completed.stderr, str) else ""
-        stdout = completed.stdout if isinstance(completed.stdout, str) else ""
         logger.warning(
-            "codex debug models exited %s: %s",
-            completed.returncode,
-            (stderr or stdout or "<no output>")[:200],
+            "codex debug models exited %s: %s", completed.returncode, completed.stderr[:200]
         )
         return None
-    stdout = completed.stdout if isinstance(completed.stdout, str) else ""
-    if not stdout.strip():
-        logger.warning("codex debug models returned no stdout")
-        return None
     try:
-        catalog = json.loads(stdout)
-    except (TypeError, ValueError) as exc:
+        catalog = json.loads(completed.stdout)
+    except ValueError as exc:
         logger.warning("could not parse the codex model catalog (%s)", exc)
         return None
     if not _valid_model_catalog(catalog):
@@ -4276,22 +4271,6 @@ class _CodexAppServerSession:
             )
         return formatted
 
-    def _record_turn_usage(self, params: CodexParams, model: str | None) -> None:
-        model = model or self._thread_model
-        total_raw = _extract_codex_thread_total_usage(params)
-        if total_raw is not None:
-            self._thread_usage_total_raw = total_raw
-            self._last_turn_usage = _codex_turn_usage_from_totals(
-                total_raw, self._thread_usage_baseline_raw, model
-            )
-        else:
-            self._last_turn_usage = _extract_codex_last_turn_usage(params, model)
-        # Context occupancy reflects the latest request, not the cumulative total.
-        if self._last_turn_usage is not None:
-            context_tokens = _extract_codex_context_tokens(params)
-            if context_tokens is not None:
-                self._last_turn_usage["context_tokens"] = context_tokens
-
     async def _drain_turn_completed_tail(
         self,
         *,
@@ -4299,37 +4278,29 @@ class _CodexAppServerSession:
         message_buffers: dict[str, str],
         final_response: str,
         model: str | None,
-        after_final_answer: bool = False,
     ) -> str:
-        """Collect trailing usage after the final answer, or late text after turn completion.
+        """Collect a trailing final-answer item that arrives after ``turn/completed``.
 
-        :param model: Model to attribute trailing usage to.
-        :param after_final_answer: Use the short usage window instead of waiting for late text.
+        Some Codex app-server turns emit ``turn/completed`` slightly before the
+        terminal ``item/completed`` with ``phase="final_answer"``. Drain a
+        short tail window so we don't lock in ``response=""`` when the final
+        assistant item is still in flight.
+
         :param active_turn_id: The current turn id.
         :param message_buffers: Accumulated delta text keyed by item id.
         :param final_response: The response text accumulated so far.
+        :param model: Model to attribute trailing usage to.
         :returns: The best final response observed during the drain window.
         """
-        if after_final_answer:
-            clock = asyncio.get_running_loop().time
-            deadline = clock() + _FINAL_ANSWER_DRAIN_SECONDS
-        else:
-            clock = time.monotonic
-            deadline = clock() + _TURN_COMPLETED_DRAIN_SECONDS
+        deadline = time.monotonic() + _TURN_COMPLETED_DRAIN_SECONDS
         while True:
-            remaining = deadline - clock()
+            remaining = deadline - time.monotonic()
             if remaining <= 0:
                 return final_response
-            if after_final_answer:
-                if self._events.empty():
-                    await asyncio.sleep(min(0.01, remaining))
-                    continue
-                message = self._events.get_nowait()
-            else:
-                try:
-                    message = await asyncio.wait_for(self._events.get(), timeout=remaining)
-                except TimeoutError:
-                    return final_response
+            try:
+                message = await asyncio.wait_for(self._events.get(), timeout=remaining)
+            except TimeoutError:
+                return final_response
             if isinstance(message, HarnessTransportClosedError):
                 # A completed turn remains successful when its process exits.
                 return final_response
@@ -4345,13 +4316,8 @@ class _CodexAppServerSession:
             ):
                 continue
             if message.get("method") == "thread/tokenUsage/updated":
-                self._record_turn_usage(params, model)
+                record_usage(self, params, model)
                 continue
-            if (
-                message.get("method") == "turn/completed"
-                and params.get("turn", {}).get("id") == active_turn_id
-            ):
-                return final_response
             if message.get("method") == "item/agentMessage/delta":
                 item_id = params.get("itemId")
                 delta = params.get("delta")
@@ -4913,13 +4879,7 @@ class _CodexAppServerSession:
                         if phase == "final_answer" or phase is None:
                             final_response = completed_text
                         if phase == "final_answer":
-                            await self._drain_turn_completed_tail(
-                                active_turn_id=active_turn_id,
-                                message_buffers=message_buffers,
-                                final_response=final_response,
-                                model=model,
-                                after_final_answer=True,
-                            )
+                            await drain_after_final_answer(self, active_turn_id, model)
                             if answer_id := await async_questions.next_turn(self):
                                 active_turn_id = observed_turn_id = self.active_turn_id = answer_id
                                 message_buffers, final_response = {}, ""
@@ -4945,7 +4905,7 @@ class _CodexAppServerSession:
                         continue
 
                 if method == "thread/tokenUsage/updated":
-                    self._record_turn_usage(params, model)
+                    record_usage(self, params, model)
                     continue
 
                 if method == "turn/completed":

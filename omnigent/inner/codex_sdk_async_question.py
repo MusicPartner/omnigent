@@ -7,6 +7,9 @@ sees it. The turn loop hands each such item to :class:`AsyncQuestions`, which
 shows the same card while the turn runs; once the model finishes, the loop
 starts a follow-up turn carrying the answers in the tagged reply the Codex TUI
 sends.
+
+Usage arrives around the same moment: Codex can report a turn's last request after
+the final answer, and names no model on a thread that chose none.
 """
 
 from __future__ import annotations
@@ -14,6 +17,7 @@ from __future__ import annotations
 import asyncio
 from typing import TYPE_CHECKING, Any
 
+from omnigent.errors import HarnessTransportClosedError
 from omnigent.inner.codex_sdk_policy_hook import _OWNER_ATTR
 from omnigent.inner.codex_sdk_question import ask_person
 from omnigent.inner.unwatched_answer import UnwatchedAnswer
@@ -21,6 +25,9 @@ from omnigent.inner.unwatched_answer import UnwatchedAnswer
 if TYPE_CHECKING:
     from omnigent.harnesses.codex_native.async_question import CodexAsyncQuestion
     from omnigent.inner.codex_executor import _CodexAppServerSession
+
+_USAGE_METHOD = "thread/tokenUsage/updated"
+_FINAL_ANSWER_DRAIN_SECONDS = 0.25
 
 
 def _request_params(question: CodexAsyncQuestion) -> dict[str, Any]:
@@ -109,3 +116,66 @@ class AsyncQuestions:
         if isinstance(result, UnwatchedAnswer):
             return None
         return async_question_reply_text(question, result)
+
+
+def record_usage(
+    session: _CodexAppServerSession, params: dict[str, Any], model: str | None
+) -> None:
+    """Keep the usage in *params* as the running turn's, under the model that ran."""
+    # Deferred: codex_executor imports this module.
+    from omnigent.inner import codex_executor as executor
+
+    model = model or session._thread_model
+    total_raw = executor._extract_codex_thread_total_usage(params)
+    if total_raw is not None:
+        session._thread_usage_total_raw = total_raw
+        usage = executor._codex_turn_usage_from_totals(
+            total_raw, session._thread_usage_baseline_raw, model
+        )
+    else:
+        usage = executor._extract_codex_last_turn_usage(params, model)
+    # Context occupancy reflects the latest request, not the cumulative total.
+    if usage is not None:
+        context_tokens = executor._extract_codex_context_tokens(params)
+        if context_tokens is not None:
+            usage["context_tokens"] = context_tokens
+    session._last_turn_usage = usage
+
+
+async def drain_after_final_answer(
+    session: _CodexAppServerSession, active_turn_id: str, model: str | None
+) -> None:
+    """Wait a moment for the usage that Codex reports after the final answer.
+
+    :param active_turn_id: The turn that gave the answer, e.g. ``"turn-1"``.
+    :param model: Model to attribute the usage to; ``None`` takes the thread's.
+    """
+    clock = asyncio.get_running_loop().time
+    deadline = clock() + _FINAL_ANSWER_DRAIN_SECONDS
+    while (remaining := deadline - clock()) > 0:
+        if session._events.empty():
+            await asyncio.sleep(min(0.01, remaining))
+            continue
+        message = session._events.get_nowait()
+        if isinstance(message, HarnessTransportClosedError):
+            # A completed turn remains successful when its process exits.
+            return
+        session._record_event(message)
+        params = message.get("params", {})
+        if not isinstance(params, dict) or params.get("turnId") not in (None, "", active_turn_id):
+            continue
+        method = message.get("method")
+        if method == _USAGE_METHOD:
+            record_usage(session, params, model)
+        elif (
+            method == "turn/completed" and params.get("turn", {}).get("id") == active_turn_id
+        ) or (method == "item/completed" and _is_final_answer(params.get("item"))):
+            return
+
+
+def _is_final_answer(item: object) -> bool:
+    return (
+        isinstance(item, dict)
+        and item.get("type") == "agentMessage"
+        and item.get("phase") == "final_answer"
+    )

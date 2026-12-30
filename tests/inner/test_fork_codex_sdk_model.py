@@ -8,6 +8,7 @@ from unittest.mock import Mock
 import pytest
 
 from omnigent.inner.codex_executor import CodexExecutor, _CodexAppServerSession
+from omnigent.inner.codex_sdk_async_question import record_usage
 from omnigent.inner.executor import ExecutorConfig, TurnComplete
 from tests.inner.test_codex_executor import _FakeAppSession
 
@@ -67,7 +68,7 @@ def test_usage_names_the_model_that_ran(asked: str | None, booked: str) -> None:
     session._thread_model = "gpt-of-the-thread"
     counts = {"inputTokens": 5, "cachedInputTokens": 0, "outputTokens": 2, "totalTokens": 7}
 
-    session._record_turn_usage({"tokenUsage": {"total": counts, "last": counts}}, asked)
+    record_usage(session, {"tokenUsage": {"total": counts, "last": counts}}, asked)
 
     assert session._last_turn_usage is not None
     assert session._last_turn_usage["model"] == booked
