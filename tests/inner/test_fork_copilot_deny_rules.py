@@ -348,14 +348,11 @@ async def test_an_open_card_does_not_end_its_turn(
     assert (await asking or {})["permissionDecisionReason"] == "why"
 
 
-async def test_the_card_of_manual_mode_waits_as_long_as_a_question_of_copilot(
-    start: _Start,
-) -> None:
+async def test_a_card_waits_a_day_in_every_mode(start: _Start) -> None:
+    """As in Claude Code and Codex; the gate's "no" comes before Copilot gives up on the hook."""
     copilot = start()
     folder = Path(getattr(copilot.ex, hook._PLUGIN_ATTR).name)
     hooks = json.loads((folder / "hooks.json").read_text(encoding="utf-8"))["hooks"]
     [entry] = hooks["preToolUse"]
-    limit = hook.review_limit(copilot.ex) or hook.GATE_REVIEW_SECONDS
-    # The server ends the card of a gated session in time; it knows no limit for the others.
-    assert entry["timeoutSec"] == (900 if cli_modes.gated(copilot.ex) else 86_400)
-    assert limit == entry["timeoutSec"] - 60
+    assert entry["timeoutSec"] == 86_400
+    assert entry["timeoutSec"] - 60 == assisted.GATE_REVIEW_SECONDS

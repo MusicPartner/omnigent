@@ -10,7 +10,7 @@ from collections.abc import AsyncGenerator, Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
-from omnigent._fork.copilot_modes import PERMISSION_MODES
+from omnigent._fork.copilot_modes import PERMISSION_MODES, PLAN_LEFT
 from omnigent.inner.executor import ExecutorEvent
 from omnigent.server.schemas import _SSEEventBase
 
@@ -40,6 +40,8 @@ class ModeReport(ExecutorEvent):
     """The session is now in this mode."""
 
     mode: str = ""
+    plan_left: bool = False
+    """Whether the plan that the chat was started in is approved, or left in the terminal."""
 
 
 class ModeFrame(_SSEEventBase):
@@ -47,34 +49,43 @@ class ModeFrame(_SSEEventBase):
 
     type: Literal["harness.permission_mode"] = "harness.permission_mode"
     permission_mode: str
+    plan_left: bool = False
 
 
 async def with_mode_reports(
-    turn: AsyncGenerator[ExecutorEvent, None], now: Callable[[], str | None]
+    turn: AsyncGenerator[ExecutorEvent, None],
+    now: Callable[[], str | None],
+    plan_left: Callable[[], bool] = lambda: False,
 ) -> AsyncGenerator[ExecutorEvent, None]:
     """Pass *turn* on, and report the mode before the next event whenever it is another one.
 
     Each turn reports it at least once, because the report before can have been lost.
 
     :param now: The mode by Copilot's last report, ``None`` for a session without modes.
+    :param plan_left: Whether the chat left the plan it was started in, which the shown mode does
+        not always tell.
     """
     reported = None
     try:
         async for event in turn:
             mode = now()
-            if mode is not None and mode != reported:
-                reported = mode
-                yield ModeReport(mode=mode)
+            left = plan_left()
+            if mode is not None and (mode, left) != reported:
+                reported = (mode, left)
+                yield ModeReport(mode=mode, plan_left=left)
             yield event
     finally:
         await turn.aclose()
 
 
-async def post_mode(client: httpx.AsyncClient, session_id: str, mode: object) -> None:
+async def post_mode(
+    client: httpx.AsyncClient, session_id: str, mode: object, plan_left: bool = False
+) -> None:
     """Tell the server the mode. Best effort: a failure is logged, never raised into the turn."""
     from omnigent._fork.held_posts import post_latest
 
-    body = {"type": "external_permission_mode_change", "data": {"permission_mode": mode}}
+    data = {"permission_mode": mode, **({PLAN_LEFT: True} if plan_left else {})}
+    body = {"type": "external_permission_mode_change", "data": data}
     await post_latest(
         session_id,
         "mode",

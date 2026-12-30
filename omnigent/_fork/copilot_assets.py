@@ -33,7 +33,11 @@ from omnigent._fork.copilot_inventory import (
 )
 from omnigent._fork.patches import Patch, register
 from omnigent.harness_entries import harness_entry
-from omnigent.inner.copilot_cli_agent import disable_server_args, drives_copilot_cli
+from omnigent.inner.copilot_cli_agent import (
+    SWITCHED_OFF_ATTR,
+    disable_server_args,
+    drives_copilot_cli,
+)
 from omnigent.runtime.launch_contributions import (
     LaunchContribution,
     LaunchContributor,
@@ -321,6 +325,42 @@ def disabled_copilot_servers(session_id: str | None = None) -> list[str]:
     return sorted(name for name in disabled if name.casefold() not in managed)
 
 
+def servers_left_out(
+    form: str, folder: str | None = None, session_id: str | None = None
+) -> list[str]:
+    """The servers that a launch of *form* must not start.
+
+    These are the ones turned off, and with ``mcp: {inherit: false}`` every other server that
+    the person did not allow: their own, a plugin's, the organization's and, where Copilot
+    trusts *folder*, the repository's. Can start the CLI, so call it off the event loop.
+
+    :param session_id: The session that starts, where the caller is the runner itself.
+    :raises McpStrictModeError: Copilot did not list its servers, so that one the person did
+        not allow could start.
+    """
+    from omnigent._fork.copilot_repository_mcp import foreign_repository_names, inheritance_of
+    from omnigent.mcp_disabled_servers import McpStrictModeError
+
+    off = disabled_copilot_servers(session_id)
+    rule = inheritance_of(form)
+    if rule.inherit:
+        return off
+    try:
+        if copilot_cli_executable() is None:
+            raise CopilotListingError("No `copilot` program was found to list its MCP servers")
+        listed = with_agent_servers(_servers())
+    except CopilotListingError as exc:
+        raise McpStrictModeError(
+            form,
+            Path("copilot"),
+            "no list of its MCP servers",
+            problem=f"{exc}, so an MCP server that is not allowed could still load",
+        ) from exc
+    foreign = {name for s in listed if not rule.allows(name := s.summary["name"])}
+    repository = foreign_repository_names(form, folder) if folder else []
+    return sorted({*off, *foreign, *repository})
+
+
 def _switch_off_acp_servers(original: Callable[..., Any], module: Any) -> Any:
     @functools.wraps(original)
     async def _start_process(self: Any) -> None:
@@ -328,7 +368,9 @@ def _switch_off_acp_servers(original: Callable[..., Any], module: Any) -> Any:
 
         # A restarted process keeps its arguments, so they are added once.
         if drives_copilot_cli(self) and not vars(self).get("_mcp_switches_added"):
-            self._argv += disable_server_args(await asyncio.to_thread(disabled_copilot_servers))
+            disabled = await asyncio.to_thread(servers_left_out, "acp:copilot-cli", self._cwd)
+            self._argv += disable_server_args(disabled)
+            setattr(self, SWITCHED_OFF_ATTR, disabled)
             self._mcp_switches_added = True
         await original(self)
 
@@ -340,7 +382,7 @@ def _switch_off_sdk_servers(original: Callable[..., Any], module: Any) -> Any:
     def _session_options(self: Any, *args: Any) -> dict[str, Any]:
         options = original(self, *args)
         # The runtime neither starts nor signs in to a server named here.
-        disabled = disabled_copilot_servers()
+        disabled = servers_left_out("copilot", self._executor._cwd)
         return {**options, "mcp": {"disabled_servers": disabled}} if disabled else options
 
     return _session_options
@@ -350,7 +392,8 @@ def _terminal_contribution(request: LaunchRequest) -> LaunchContribution | None:
     # Only a terminal starts in this stage.
     if not _is_copilot(request.harness):
         return None
-    disabled = disabled_copilot_servers(request.session_id)
+    # The start adds the repository's, once it knows the folder (copilot_native_policy).
+    disabled = servers_left_out("copilot-native", session_id=request.session_id)
     return LaunchContribution(args=tuple(disable_server_args(disabled)))
 
 

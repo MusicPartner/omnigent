@@ -8,9 +8,11 @@ from typing import Any
 import pytest
 
 from omnigent.inner.acp_executor import AcpExecutor
+from omnigent.inner.claude_native_executor import ClaudeNativeExecutor
 from omnigent.inner.claude_sdk_executor import ClaudeSDKExecutor
 from omnigent.inner.codex_executor import CodexExecutor
 from omnigent.inner.copilot_executor import CopilotExecutor
+from omnigent.inner.copilot_native_executor import CopilotNativeExecutor
 from omnigent.inner.executor import Executor, TurnComplete
 from omnigent.policies.types import FAIL_CLOSED_PHASES
 from omnigent.runtime.harnesses._executor_adapter import ExecutorAdapter
@@ -49,6 +51,14 @@ async def test_a_declined_card_ends_the_turn_except_on_the_copilot_sdk(
     assert ctx.cancelled.is_set() is cancels_turn
     # The runner spares the turn for a declined card with this id prefix only.
     assert card_ids[0].startswith("elicit_copilot_permission_") is not cancels_turn
+
+
+@pytest.mark.parametrize("executor_type", [ClaudeNativeExecutor, CopilotNativeExecutor])
+def test_a_declined_card_does_not_stop_the_turn_of_a_terminal(
+    executor_type: type[Executor],
+) -> None:
+    """The runner interrupts the worker, whose own turn ended when the message was typed."""
+    assert executor_type.interrupt_session is Executor.interrupt_session
 
 
 async def test_only_the_tool_call_and_request_phases_fail_closed() -> None:

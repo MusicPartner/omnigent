@@ -387,6 +387,78 @@ async def test_the_sdk_and_acp_report_that_a_plan_was_left(
         assert _labels(store, session_id) == before | {SEEN_MODE: seen}
 
 
+@pytest.mark.parametrize("form", _FORMS)
+@pytest.mark.parametrize(
+    ("permission", "stored", "report", "goes_on"),
+    [
+        ("assisted", "plan", {"permission_mode": "assisted", "plan_left": True}, "agent"),
+        # Shown as Allow all in the plan as well.
+        ("allow-all", "plan", {"permission_mode": "allow-all", "plan_left": True}, "agent"),
+        ("allow-all", "plan", {"permission_mode": "allow-all"}, "plan"),
+        # Nobody chose Autopilot, and no report makes the permission mode looser.
+        ("manual", "plan", {"permission_mode": "manual+autopilot"}, "plan"),
+        ("manual", "plan", {"permission_mode": "allow-all", "plan_left": True}, "agent"),
+        ("manual", "plan", {"permission_mode": "manual", "plan_left": "yes"}, "plan"),
+        ("manual", "autopilot", {"permission_mode": "manual", "plan_left": True}, "autopilot"),
+        # Chosen again in the terminal, for example after an approved plan. Allow all hides it.
+        ("assisted", "agent", {"permission_mode": "plan", "plan_again": True}, "plan"),
+        ("allow-all", "agent", {"permission_mode": "allow-all", "plan_again": True}, "plan"),
+        ("assisted", "autopilot", {"permission_mode": "plan", "plan_again": True}, "plan"),
+        ("assisted", "agent", {"permission_mode": "plan", "plan_again": "yes"}, "agent"),
+    ],
+)
+async def test_the_next_start_goes_on_behind_an_approved_plan(
+    client: httpx.AsyncClient,
+    db_uri: str,
+    live_runner: LiveRunner,
+    form: str,
+    permission: str,
+    stored: str,
+    report: dict[str, Any],
+    goes_on: str,
+) -> None:
+    store = SqlAlchemyConversationStore(db_uri)
+    session_id, _ = await _session(client, store, form)
+    store.set_labels(session_id, {MODE: permission, EXECUTION: stored})
+    answer = await client.post(
+        f"/v1/sessions/{session_id}/events",
+        json={"type": "external_permission_mode_change", "data": report},
+    )
+    assert answer.is_success, answer.text
+    assert _labels(store, session_id) == {
+        LABEL: form,
+        MODE: permission,
+        EXECUTION: goes_on,
+        SEEN_MODE: report["permission_mode"],
+    }
+
+
+async def test_a_plan_chosen_again_is_not_left_by_the_report_of_the_plan_before(
+    client: httpx.AsyncClient,
+    db_uri: str,
+    live_runner: LiveRunner,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store = SqlAlchemyConversationStore(db_uri)
+    session_id, _ = await _session(client, store, "copilot-native")
+
+    async def forward(*_args: Any) -> Any:
+        late = await client.post(
+            f"/v1/sessions/{session_id}/events",
+            json={
+                "type": "external_permission_mode_change",
+                "data": {"permission_mode": "assisted", "plan_left": True},
+            },
+        )
+        assert late.is_success, late.text
+        return helpers._RunnerForwardResult(status_code=200, body="")
+
+    monkeypatch.setattr(helpers, "_forward_session_change_to_runner", forward)
+    answer = await client.patch(f"/v1/sessions/{session_id}", json={"permission_mode": "plan"})
+    assert answer.status_code == 200, answer.text
+    assert _labels(store, session_id)[EXECUTION] == "plan"
+
+
 # A custom agent on the terminal has no wrapper label.
 @pytest.mark.parametrize("wrapper", [COPILOT_NATIVE_WRAPPER_VALUE, None, "claude-code-native-ui"])
 async def test_a_mode_changed_in_the_terminal_is_shown_and_gives_no_right(

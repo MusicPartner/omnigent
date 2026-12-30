@@ -432,6 +432,10 @@ for line in sys.stdin:
         elif text.startswith("/echo"):
             mode_update(sid)
             chunk(sid, "echo")
+        elif text.startswith("/leave"):
+            mode_now = MODE + "agent"
+            mode_update(sid)
+            chunk(sid, "left")
         elif text.startswith("switch to "):
             mode_now = MODE + text.split()[2]
             mode_update(sid)
@@ -927,6 +931,27 @@ async def test_a_turn_may_report_a_mode_the_session_allows(
     # The last report is the mode that the page shows.
     reports = [event.mode for event in events if isinstance(event, ModeReport)]
     assert (reports[-1] if reports else None) == shown
+
+
+@pytest.mark.parametrize("approved", [True, False], ids=["approved", "slash command"])
+async def test_a_new_session_goes_on_behind_an_approved_plan(
+    copilot, monkeypatch: pytest.MonkeyPatch, approved: bool
+) -> None:
+    """A slash command that leaves the plan is no approval: the next session plans again."""
+    monkeypatch.setenv("HARNESS_COPILOT_EXECUTION_MODE", "plan")
+    ex, prompts = copilot()
+    events = await turn(ex, "switch to agent" if approved else "/leave")
+    last = [event for event in events if isinstance(event, ModeReport)][-1]
+    assert last.plan_left is approved
+    if approved:
+        # The check after a slash command expects the mode that the chat is in now.
+        assert type((await turn(ex, "/echo"))[-1]).__name__ == "TurnComplete"
+        await ex.close()
+    assert type((await turn(ex, "go on"))[-1]).__name__ == "TurnComplete"
+    planned = [line for line in sent(prompts) if line == f"set:{MODE_URL}plan"]
+    assert len(planned) == (1 if approved else 2)
+    # The permission mode is set and read back in each session.
+    assert sent(prompts).count("/permissions default") == 2
 
 
 async def test_a_plan_exit_that_offers_only_autopilot_may_move_there(

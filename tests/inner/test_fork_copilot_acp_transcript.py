@@ -91,6 +91,26 @@ def test_the_context_ring_gets_what_copilot_last_reported(
     assert executor._usage_with_active_model({}) is None
 
 
+@pytest.mark.parametrize(
+    ("command", "total", "billed"),
+    [
+        ("copilot --acp", {"totalTokens": 1050}, 100),
+        ("copilot --acp", {}, 100),
+        # The total has the cached ones on top, so the input never held them.
+        ("copilot --acp", {"totalTokens": 1950}, 1000),
+        ("some-agent", {"totalTokens": 1050}, 1000),
+    ],
+)
+def test_copilots_cached_tokens_are_not_billed_as_new_input_too(
+    command: str, total: dict[str, int], billed: int
+) -> None:
+    counts = {"inputTokens": 1000, "outputTokens": 50, "cachedReadTokens": 900, **total}
+    usage = _executor(command)._usage_with_active_model({"usage": counts})
+    assert usage is not None
+    assert (usage["input_tokens"], usage["cache_read_input_tokens"]) == (billed, 900)
+    assert usage.get("total_tokens") == total.get("totalTokens")
+
+
 _WARNS = "Warning: Connected Connectors could not be loaded; existing tools stay available."
 
 

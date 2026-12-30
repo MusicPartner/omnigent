@@ -117,8 +117,6 @@ _written: dict[Path, dict[str, str]] = {}
 _PROOF_S = 0.1
 # Executor attribute: whether that spawn's gate asks a person about each call.
 _ASKS_PERSON_ATTR = "_omnigent_policy_asks_person"
-# Executor attribute: how many seconds a card of that spawn may stay open, or None.
-_REVIEW_LIMIT_ATTR = "_omnigent_policy_review_limit"
 # Executor attribute: by id, the arguments of the calls a person accepted at the gate.
 _ACCEPTED_ATTR = "_omnigent_accepted_calls"
 # Executor attribute: by id, the calls that policies are done with, and Copilot's names for them.
@@ -132,12 +130,10 @@ _JUDGED_ID: ContextVar[str | None] = ContextVar("copilot_judged_id", default=Non
 _MOST_ACCEPTED = 64
 HOOK_REASON = "omnigent policy check"
 _TITLE_SUFFIX = f": {HOOK_REASON}"
-# A policy ASK waits for a person to answer its card. A hook that times out blocks nothing.
-_HOOK_WAIT_SECONDS = 900
+# A card waits as long as in Claude Code and Codex. A hook that times out blocks nothing.
+_HOOK_WAIT_SECONDS = 86_400
 # The gate answers deny this long before the CLI gives up on the hook.
 GATE_REVIEW_SECONDS = _HOOK_WAIT_SECONDS - 60
-# In manual mode a card waits for its person, as Copilot's own question would.
-_PERSON_WAIT_SECONDS = 86_400
 # The CLI's built-in tools it runs without asking; a policy ALLOW approves them without a card.
 # Anything else (MCP tools of any kind, web fetches, unknown tools) still asks the user.
 _READ_ONLY_KINDS = frozenset({"read", "search", "think"})
@@ -188,17 +184,12 @@ def opted_in(environ: Mapping[str, str] | None = None) -> bool:
     return server_setting.stamped_value(environ) is True
 
 
-def _plugin_files(
-    folder: Path, prompt_hook: _Params | None = None, wait_s: int = _HOOK_WAIT_SECONDS
-) -> dict[str, str]:
-    """The content of the plugin in *folder*, named after that folder's random name.
-
-    :param wait_s: How long the CLI waits for the answer about a call.
-    """
+def _plugin_files(folder: Path, prompt_hook: _Params | None = None) -> dict[str, str]:
+    """The content of the plugin in *folder*, named after that folder's random name."""
     # The CLI accepts letters, digits, hyphens and dots.
     name = folder.name.replace("_", "0")
     manifest = {"name": name, "version": "1.0.0", "hooks": "hooks.json"}
-    hooks = {"preToolUse": [{**_HOOK, "timeoutSec": wait_s}]}
+    hooks = {"preToolUse": [{**_HOOK, "timeoutSec": _HOOK_WAIT_SECONDS}]}
     if prompt_hook:
         # The gate tells a call that ended from a prompt by the request's body.
         for event in ("userPromptSubmitted", "postToolUse", "postToolUseFailure"):
@@ -209,14 +200,12 @@ def _plugin_files(
     }
 
 
-def _write_plugin(
-    prompt_hook: _Params | None = None, wait_s: int = _HOOK_WAIT_SECONDS
-) -> tempfile.TemporaryDirectory[str]:
+def _write_plugin(prompt_hook: _Params | None = None) -> tempfile.TemporaryDirectory[str]:
     try:
         plugin = tempfile.TemporaryDirectory(
             prefix="omnigent-copilot-policy-", ignore_cleanup_errors=True
         )
-        files = _plugin_files(Path(plugin.name), prompt_hook, wait_s)
+        files = _plugin_files(Path(plugin.name), prompt_hook)
         _written[Path(plugin.name)] = files
         for name, content in files.items():
             Path(plugin.name, name).write_text(content, encoding="utf-8")
@@ -310,11 +299,6 @@ def require_gate(executor: Any, required: bool) -> None:
 def asks_person(executor: Any) -> bool:
     """Whether the gate asks a person about each call that policies allow."""
     return getattr(executor, _ASKS_PERSON_ATTR, False)
-
-
-def review_limit(executor: Any) -> float | None:
-    """How many seconds a card of *executor* may stay open, if not the usual time."""
-    return getattr(executor, _REVIEW_LIMIT_ATTR, None)
 
 
 def _as_requested(tool: str, raw: object, title: str) -> _Params:
@@ -500,12 +484,12 @@ def spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
             for name in [name for name in env if name.upper() in added]:
                 del env[name]
             env.update(added)
-            _keep_loopback_direct(env)
+            keep_loopback_direct(env)
             note_spawn_env(executor, env)
     return env_replacement(before, env)
 
 
-def _keep_loopback_direct(env: dict[str, str]) -> None:
+def keep_loopback_direct(env: dict[str, str]) -> None:
     """A proxy of *env* must not take the CLI's request to the gate, which is on this machine."""
     if any(env.get(name) for name in ("HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy")):
         listed = env.get("NO_PROXY") or env.get("no_proxy")
@@ -540,10 +524,7 @@ def _rely_on_hook(executor: Any, gated: bool) -> dict[str, str]:
         and repository_hooks_may_answer(Path(executor._cwd))
     )
     setattr(executor, _ASKS_PERSON_ATTR, asks)
-    # The server answers the card of a gated session in time; any other card has no limit there.
-    wait_s = _HOOK_WAIT_SECONDS if gated else _PERSON_WAIT_SECONDS
-    setattr(executor, _REVIEW_LIMIT_ATTR, None if gated else wait_s - 60)
-    plugin = _write_plugin(executor._copilot_gate.prompt_hook(_HOOK_WAIT_SECONDS), wait_s)
+    plugin = _write_plugin(executor._copilot_gate.prompt_hook(_HOOK_WAIT_SECONDS))
     setattr(executor, _PLUGIN_ATTR, plugin)
     setattr(executor, _UNPROVEN_ATTR, True)
     return {

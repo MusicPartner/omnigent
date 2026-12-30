@@ -157,7 +157,7 @@ def repository_hooks_may_answer(workspace: Path) -> bool:
     damaged file. The person's plugins do not count: they installed them.
     """
     return (
-        any(_folder_may_answer(up / ".github/hooks") for up in _repository_folders(workspace))
+        any(_folder_may_answer(up / ".github/hooks") for up in repository_folders(workspace))
         or any(_may_answer(path) for path in settings_files(workspace))
         or _person_hooks_may_answer()
         or any(_brings_hooks(path) for path in _agent_files(workspace))
@@ -172,7 +172,7 @@ def skill_folders(workspace: Path) -> list[Path]:
     from omnigent.harnesses.copilot_native.bridge import copilot_home
 
     # The first skill of a name wins, and Copilot looks for one kind of folder after the other.
-    folders = [up / name for name in _SKILL_FOLDERS for up in _repository_folders(workspace)]
+    folders = [up / name for name in _SKILL_FOLDERS for up in repository_folders(workspace)]
     folders.append(copilot_home() / "skills")
     # Copilot leaves this one out when COPILOT_HOME points elsewhere.
     if copilot_home().absolute() == Path.home() / ".copilot":
@@ -210,7 +210,8 @@ def _folder_may_answer(folder: Path) -> bool:
     return any(_may_answer(path) for path in folder.rglob("*.json", case_sensitive=False))
 
 
-def _repository_folders(workspace: Path) -> tuple[Path, ...]:
+def repository_folders(workspace: Path) -> tuple[Path, ...]:
+    """The folders from *workspace* up to and including the root of its repository."""
     from omnigent.runtime.filesystem_registry import detect_git_root
 
     folder = workspace.resolve()
@@ -224,7 +225,7 @@ def _repository_folders(workspace: Path) -> tuple[Path, ...]:
 
 def settings_files(workspace: Path) -> Iterator[Path]:
     """The files whose settings Copilot may read in *workspace*, whether they exist or not."""
-    return (folder / name for folder in _repository_folders(workspace) for name in _SETTINGS_FILES)
+    return (folder / name for folder in repository_folders(workspace) for name in _SETTINGS_FILES)
 
 
 def _agent_files(workspace: Path) -> Iterator[Path]:
@@ -236,7 +237,7 @@ def _agent_files(workspace: Path) -> Iterator[Path]:
         for entry in value
         if isinstance(entry, str)
     ]
-    for folder in _repository_folders(workspace):
+    for folder in repository_folders(workspace):
         for name in _AGENT_FOLDERS:
             yield from (folder / name).rglob("*.md", case_sensitive=False)
         # Not below these: a repository may name a folder as large as itself.

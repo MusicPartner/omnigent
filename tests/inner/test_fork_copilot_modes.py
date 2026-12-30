@@ -68,7 +68,7 @@ def runtime(permission: str = "manual", execution: str = "interactive", lifts_to
     return SimpleNamespace(rpc=rpc, permission_mode_result=None, state=state, on=lambda _: None)
 
 
-_NAMES = ("sys_os_read", "sys_session_list", *sorted(copilot_sdk_session._LEFT_OUT_IN_PLAN))
+_NAMES = ("sys_os_read", "sys_session_list", *sorted(copilot_sdk_session._ASKED_IN_PLAN))
 _TOOLS = [{"name": name, "description": "", "parameters": {}} for name in _NAMES]
 
 
@@ -486,10 +486,10 @@ def installed_runtime(monkeypatch: pytest.MonkeyPatch, session) -> None:
 
 
 @pytest.mark.parametrize("execution", ["plan", "agent"])
-async def test_the_tools_that_change_something_are_back_once_the_plan_is_approved(
+async def test_every_tool_of_ours_is_offered_in_a_plan_and_after_it(
     monkeypatch: pytest.MonkeyPatch, enrolled, execution: str
 ) -> None:
-    """In Plan the model saved its plan with them, and in Assisted nobody was asked."""
+    """As with Claude Code, whose Plan mode also asks before the tools that change something."""
     enrolled(execution)
     approved = [_mode_changed("interactive")] if execution == "plan" else []
     state = _install_fake_copilot(monkeypatch, [[], approved, []])
@@ -497,19 +497,101 @@ async def test_the_tools_that_change_something_are_back_once_the_plan_is_approve
     installed_runtime(monkeypatch, session)
     executor = CopilotExecutor(github_token="fixture-token")
     try:
-        for text in ("plan it", "change it", "go on"):
-            _ = [event async for event in executor.run_turn([_user(text)], _TOOLS, "")]
+        for text, tools in (("plan it", _TOOLS), ("change it", _TOOLS), ("go on", _TOOLS[1:])):
+            _ = [event async for event in executor.run_turn([_user(text)], tools, "")]
     finally:
         await executor.close()
 
-    [created] = map(_given, state["create_kwargs"])
-    resumed = [_given(options) for _, options in state["resume_calls"]]
-    if execution == "plan":
-        assert (created, resumed) == (_NAMES[:2], [_NAMES])
-    else:
-        assert (created, resumed) == (_NAMES, [])
-    # The resume must not put the chat back into Plan.
+    assert list(map(_given, state["create_kwargs"])) == [_NAMES]
+    # Another set of tools resumes the session, which must not put the chat back into Plan.
+    assert [_given(options) for _, options in state["resume_calls"]] == [_NAMES[1:]]
     assert session.state["execution"] is SessionMode.INTERACTIVE
+
+
+async def _call(
+    tool: str,
+    arguments: dict[str, Any],
+    *,
+    execution: str = "plan",
+    permission: str = "assisted",
+    answer: bool | Exception | None = True,
+) -> tuple[Any, list[tuple[str, dict[str, Any]]], list[tuple[str, dict[str, Any]]]]:
+    """Call *tool* of ours as Copilot does: its result, the cards shown and the calls that ran.
+
+    :param answer: What the person answers; ``None`` when nobody can be asked.
+    """
+    cards: list[tuple[str, dict[str, Any]]] = []
+    ran: list[tuple[str, dict[str, Any]]] = []
+
+    async def review(name: str, given: dict[str, Any]) -> bool:
+        cards.append((name, given))
+        if isinstance(answer, Exception):
+            raise answer
+        return bool(answer)
+
+    async def run(name: str, given: dict[str, Any]) -> str:
+        ran.append((name, given))
+        return "done"
+
+    executor = CopilotExecutor(github_token="fixture-token")
+    executor._sdk.execution = execution
+    executor._sdk.permission_mode = permission
+    executor._tool_executor = run
+    executor._elicitation_handler = None if answer is None else review
+    [built] = executor._make_tools([{"name": tool, "description": "", "parameters": {}}])
+    result = await built.handler(SimpleNamespace(arguments=arguments))
+    await executor.close()
+    return result, cards, ran
+
+
+@pytest.mark.parametrize("permission", ["", "assisted", "allow-all"])
+@pytest.mark.parametrize("tool", sorted(copilot_sdk_session._ASKED_IN_PLAN))
+async def test_a_plan_asks_before_a_tool_that_changes_something(
+    tool: str, permission: str
+) -> None:
+    given = {"path": "a.txt"}
+    _, cards, ran = await _call(tool, given, permission=permission)
+    assert cards == ran == [(tool, given)]
+
+
+@pytest.mark.parametrize("answer", [False, None, TimeoutError(), RuntimeError("no connection")])
+async def test_nothing_of_a_plan_runs_without_a_yes(answer: bool | Exception | None) -> None:
+    result, _, ran = await _call("sys_os_write", {"path": "a.txt"}, answer=answer)
+    assert ran == []
+    assert result.result_type == "failure" and "sys_os_write" in result.text_result_for_llm
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments", "execution", "permission"),
+    [
+        ("sys_os_write", {}, "interactive", "assisted"),
+        ("sys_os_write", {}, "autopilot", "allow-all"),
+        ("sys_os_read", {}, "plan", "assisted"),
+        # In Manual the server shows the card for these, in every execution mode.
+        ("sys_os_write", {}, "plan", "manual"),
+        ("sys_call_async", {"tool": "sys_os_shell", "args": "{}"}, "plan", "manual"),
+    ],
+)
+async def test_a_call_is_not_asked_about_twice_or_without_need(
+    tool: str, arguments: dict[str, Any], execution: str, permission: str
+) -> None:
+    _, cards, ran = await _call(tool, arguments, execution=execution, permission=permission)
+    assert (cards, ran) == ([], [(tool, arguments)])
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments"),
+    [
+        ("sys_call_async", {"tool": "sys_session_send", "args": "{}"}),
+        ("sys_call_async", {}),
+        ("sys_session_send", {"agent": "helper"}),
+    ],
+)
+async def test_a_plan_in_manual_asks_where_the_server_does_not(
+    tool: str, arguments: dict[str, Any]
+) -> None:
+    _, cards, ran = await _call(tool, arguments, permission="manual")
+    assert cards == ran == [(tool, arguments)]
 
 
 @pytest.mark.parametrize("config", [None, ExecutorConfig(model="another-model")])
@@ -524,16 +606,45 @@ async def test_a_chat_that_went_into_plan_stays_in_it(
     executor = CopilotExecutor(github_token="fixture-token")
     try:
         _ = [event async for event in executor.run_turn([_user("hi")], _TOOLS, "")]
-        hook = state["create_kwargs"][0]["hooks"]["handlers"]["on_pre_tool_use"]
-        # A turn that goes into Plan began with the tool.
-        refused = await hook(_hook_input("sys_os_write", {"path": "a.txt"}), {})
+        _ = [event async for event in executor.run_turn([_user("go on")], _TOOLS[1:], "", config)]
+    finally:
+        await executor.close()
+    options = state["create_kwargs"][1] if config else state["resume_calls"][0][1]
+    assert _given(options) == _NAMES[1:]
+    assert session.state["execution"] is SessionMode.PLAN and executor._sdk.execution == "plan"
+
+
+@pytest.mark.parametrize("ending", ["stopped", "another model", "another effort"])
+@pytest.mark.parametrize(
+    ("left_to", "goes_on"), [("interactive", "interactive"), ("autopilot", "plan"), ("", "plan")]
+)
+async def test_a_new_session_goes_on_behind_an_approved_plan(
+    monkeypatch: pytest.MonkeyPatch, enrolled, ending: str, left_to: str, goes_on: str
+) -> None:
+    """Only the way out of a plan that a person approves counts; nobody chose Autopilot."""
+    enrolled("plan")
+    left = [_mode_changed(left_to)] if left_to else []
+    state = _install_fake_copilot(monkeypatch, [left, []])
+    session = runtime("manual")
+    installed_runtime(monkeypatch, session)
+    executor = CopilotExecutor(github_token="fixture-token")
+    config = {
+        "another model": ExecutorConfig(model="another-model"),
+        "another effort": ExecutorConfig(extra={"reasoning_effort": "high"}),
+    }.get(ending)
+    try:
+        _ = [event async for event in executor.run_turn([_user("plan it")], _TOOLS, "")]
+        if ending == "stopped":
+            [key] = executor._session_states
+            await executor.interrupt_session(key)
         _ = [event async for event in executor.run_turn([_user("go on")], _TOOLS, "", config)]
     finally:
         await executor.close()
-    assert refused["permissionDecision"] == "deny"
-    options = state["create_kwargs"][1] if config else state["resume_calls"][0][1]
-    assert _given(options) == _NAMES[:2]
-    assert session.state["execution"] is SessionMode.PLAN and executor._sdk.execution == "plan"
+    assert len(state["create_kwargs"]) == 2
+    assert session.state["execution"] is SessionMode(goes_on)
+    assert session.state["permission"] == "manual"
+    # Every call still goes to the policies first, as in the session before.
+    assert modes.left_plan(executor) is (goes_on == "interactive")
 
 
 async def test_new_tools_do_not_bring_a_looser_mode_back(
@@ -658,20 +769,21 @@ _ASKED_BY_THE_SERVER = {
     "sys_reminder_set",
     "sys_scheduled_task_create",
     "sys_scheduled_task_update",
+    "sys_watch_set",
 }
 
 
-def test_every_tool_of_ours_is_left_out_of_a_plan_or_known_to_be_harmless() -> None:
+def test_every_tool_of_ours_is_asked_about_in_a_plan_or_known_to_be_harmless() -> None:
     """A new tool fails here until somebody says what it does."""
-    left_out = copilot_sdk_session._LEFT_OUT_IN_PLAN
-    known = [left_out, _READS, _NO_FILE_COMMAND_OR_SESSION, _ASKED_BY_THE_SERVER]
+    asked = copilot_sdk_session._ASKED_IN_PLAN
+    known = [asked, _READS, _NO_FILE_COMMAND_OR_SESSION, _ASKED_BY_THE_SERVER]
     ours = set(tool_dispatch._ALL_LOCAL_TOOLS)
     for module in pkgutil.iter_modules(builtins.__path__, f"{builtins.__name__}."):
         for tool in vars(importlib.import_module(module.name)).values():
             if inspect.isclass(tool) and issubclass(tool, Tool) and not inspect.isabstract(tool):
                 ours.add(tool.name())
     assert ours == set().union(*known) and len(ours) == sum(map(len, known))
-    assert _ASKED_BY_THE_SERVER | {"sys_watch_set"} == SCHEDULED_TASK_APPROVAL_TOOLS
+    assert _ASKED_BY_THE_SERVER == SCHEDULED_TASK_APPROVAL_TOOLS
 
 
 @pytest.mark.parametrize(

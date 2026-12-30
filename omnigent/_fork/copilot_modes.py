@@ -26,6 +26,10 @@ LABEL = "omnigent.unattended_harness"
 # Keep the persisted key for mixed-version sessions. Only Copilot forwards it to a CLI.
 MODE = "omnigent.copilot_permission_mode"
 EXECUTION = "omnigent.copilot_execution_mode"
+# In a report: the chat goes on behind the plan it was started in, so its next start does too.
+PLAN_LEFT = "plan_left"
+# In a report: a person went to Plan in the terminal, where the next start begins as well.
+PLAN_AGAIN = "plan_again"
 # Set at spawn for a session enrolled in the modes; blank for every other Copilot session.
 EXECUTION_ENV = "HARNESS_COPILOT_EXECUTION_MODE"
 # Slash commands that change what a session may do, or move it to a folder that nobody checked;
@@ -162,6 +166,7 @@ def wrap_run_turn(
         turn = with_mode_reports(
             _summary_as_answer(original(self, messages, *args, **kwargs)),
             lambda: _shown_mode(self),
+            lambda: left_plan(self),
         )
         try:
             async for event in turn:
@@ -189,8 +194,8 @@ def guard_hook(
 ) -> Callable[[Any, Any], Awaitable[dict[str, str] | None]]:
     """Answer a policy ASK in the hook: the runtime may approve a hook ``ask`` without a card.
 
-    The whole call, policy evaluation included, is bounded: an abandoned card is a denial,
-    not a turn that waits for the policy's own 24 h limit.
+    An abandoned card is a denial, after a day at the latest. The turn ends before that, as in
+    every form without a terminal: 3 hours after it began (:mod:`omnigent._fork.card_deadline`).
     """
     from omnigent.inner import acp_copilot_policy_hook
     from omnigent.inner.copilot_tool_hook import REPOSITORY_ASK, hook_policy_input
@@ -351,6 +356,14 @@ def _follow_execution(executor: CopilotExecutor, session: Any, execution: str) -
     session.on(note)
 
 
+def left_plan(executor: CopilotExecutor) -> bool:
+    """Whether the plan that the chat was started in is approved.
+
+    The runtime goes from a plan to agent mode only then. Autopilot is not that: nobody chose it.
+    """
+    return execution_mode() == "plan" and executor._sdk.execution == "agent"
+
+
 def _shown_mode(executor: CopilotExecutor) -> str | None:
     """The mode to show for an enrolled session, by the runtime's last report."""
     from omnigent._fork.copilot_mode_report import shown_mode
@@ -422,6 +435,7 @@ def wrap_token_refresh(original: Callable[..., Awaitable[None]]) -> Callable[...
 
     @functools.wraps(original)
     async def refresh(self: CopilotExecutor, state: _CopilotSessionState, model: str) -> None:
+        from omnigent._fork.copilot_repository_mcp import start_in_sdk_session
         from omnigent.inner.copilot_sdk_session import SessionStopped
 
         before, reported = state.session, self._sdk.execution
@@ -430,5 +444,6 @@ def wrap_token_refresh(original: Callable[..., Awaitable[None]]) -> Callable[...
             raise SessionStopped
         if state.session is not before:
             await set_modes_after_resume(self, state.session, reported)
+            await start_in_sdk_session(self, state.session)
 
     return refresh

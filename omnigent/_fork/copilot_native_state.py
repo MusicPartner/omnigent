@@ -575,7 +575,7 @@ register(
         _FORWARDER,
         "forward_copilot_events_to_session",
         wrap_forward_copilot_events_to_session,
-        "2ed2741cef957e20",
+        "05138f7581cb26e9",
         "start behind an existing recording when the position was lost with the bridge folder",
     )
 )

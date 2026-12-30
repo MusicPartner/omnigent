@@ -149,7 +149,7 @@ def test_the_plugin_without_a_gate_refuses_only_under_its_own_variable(
     manifest = json.loads(Path(plugin.name, "plugin.json").read_text(encoding="utf-8"))
     hooks = json.loads(Path(plugin.name, manifest["hooks"]).read_text(encoding="utf-8"))["hooks"]
     [entry] = hooks["preToolUse"]
-    assert list(hooks) == ["preToolUse"] and entry["timeoutSec"] == 900
+    assert list(hooks) == ["preToolUse"] and entry["timeoutSec"] == 86_400
     names = (hook.ASK_ALL_ENV, hook.GATE_PORT_ENV, "OMNIGENT_ACP_ASK_ALL")
     env = {name: value for name, value in os.environ.items() if name not in names}
     if variable:
@@ -858,7 +858,7 @@ async def test_policies_see_through_the_plugin_what_a_call_gave(
 def test_a_proxy_does_not_take_the_request_to_the_gate(
     env: dict[str, str], listed: str | None
 ) -> None:
-    hook._keep_loopback_direct(env)
+    hook.keep_loopback_direct(env)
     assert env.get("NO_PROXY") == listed
     assert listed is None or env["no_proxy"] == listed
 

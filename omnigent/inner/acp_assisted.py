@@ -27,7 +27,6 @@ from omnigent.inner.acp_copilot_policy_hook import (
     note_accepted,
     note_judged,
     note_prompt_hook,
-    review_limit,
     was_accepted,
 )
 from omnigent.inner.codex_sdk_policy_hook import CodexPolicyGate
@@ -118,7 +117,7 @@ class AssistedGate(CodexPolicyGate):
         """Decide one tool call; policy evaluation and the card must end before the CLI's hook."""
         waiting = asyncio.create_task(self._hold_the_turn())
         try:
-            async with asyncio.timeout(review_limit(self._owner) or GATE_REVIEW_SECONDS):
+            async with asyncio.timeout(GATE_REVIEW_SECONDS):
                 return await self._decide(payload)
         except TimeoutError:
             return _deny("The approval was not answered in time")

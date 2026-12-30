@@ -98,10 +98,26 @@ def _handle_session_update(
     return handle
 
 
+def _take_cache_reads_out_of_input(usage: dict[str, Any]) -> None:
+    """Leave only new input in ``input_tokens``, as the cost calculation expects.
+
+    Copilot's other two forms count cached reads as input. A total that holds them on top of
+    the input shows a version that does not.
+    """
+    cached = usage.get("cache_read_input_tokens", 0)
+    sent = usage.get("input_tokens", 0)
+    if cached and usage.get("total_tokens", 0) < sent + usage.get("output_tokens", 0) + cached:
+        usage["input_tokens"] = max(sent - cached, 0)
+
+
 def _usage_with_active_model(original: Callable[..., Any], module: ModuleType) -> Any:  # noqa: ARG001
+    from omnigent.inner.copilot_cli_agent import drives_copilot_cli
+
     @functools.wraps(original)
     def usage_of(self: Any, result: dict[str, Any]) -> dict[str, Any] | None:
         usage = original(self, result)
+        if usage is not None and drives_copilot_cli(self):
+            _take_cache_reads_out_of_input(usage)
         used = self.__dict__.pop(_CONTEXT_TOKENS_ATTR, None)
         if used is None:
             return usage

@@ -6,7 +6,9 @@ new mode, with the chat it had.
 
 A person can also change the mode in the terminal. That gives no right: the mode chosen on the page
 stays the limit for the running terminal, and its next start. So the page shows a stricter mode,
-and for a looser one the chosen mode, which is still the one that runs.
+and for a looser one the chosen mode, which is still the one that runs. A plan that was left stays
+left: the next start goes on in agent mode, with the permission mode that was chosen. Going back to
+Plan in the terminal is kept as well, because that is stricter.
 """
 
 from __future__ import annotations
@@ -20,7 +22,15 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from omnigent._fork.copilot_modes import EXECUTION, EXECUTION_MODES, LABEL, MODE, PERMISSION_MODES
+from omnigent._fork.copilot_modes import (
+    EXECUTION,
+    EXECUTION_MODES,
+    LABEL,
+    MODE,
+    PERMISSION_MODES,
+    PLAN_AGAIN,
+    PLAN_LEFT,
+)
 from omnigent._fork.copilot_native_modes import _RECORDED_PERMISSION, _SHOWN_PERMISSION, Modes
 from omnigent._fork.copilot_started_modes import MODES
 from omnigent._fork.patches import Patch, register
@@ -170,6 +180,7 @@ async def restart_in_mode(
     from fastapi.responses import JSONResponse
 
     from omnigent._fork.copilot_native_clear import end_idle_terminal, name_new_chat
+    from omnigent._fork.held_posts import drop_waiting
     from omnigent.runtime.launch_contributions import note_session_labels, session_launch_state
 
     known = {
@@ -189,10 +200,25 @@ async def restart_in_mode(
         return refusal or await name_new_chat(session_id, session_id)
     answer = await release_client(session_id)
     state = session_launch_state(session_id)
+    if answer.status_code == 200:
+        # A plan that is chosen again must not end by the report about the plan before.
+        drop_waiting(session_id, "mode")
     if answer.status_code == 200 and state is not None:
         merged = {**state.labels, **labels}
         note_session_labels(session_id, {k: v for k, v in merged.items() if v is not None})
     return answer
+
+
+def note_plan_left(session_id: str) -> None:
+    """Start the next client of the SDK or ACP behind the plan, as the server's labels will say.
+
+    The permission mode stays the one that a person chose.
+    """
+    from omnigent.runtime.launch_contributions import note_session_labels, session_launch_state
+
+    state = session_launch_state(session_id)
+    if state is not None and state.labels.get(EXECUTION) == "plan":
+        note_session_labels(session_id, {**state.labels, EXECUTION: EXECUTION_MODES[0]})
 
 
 def _mode_in_effect(chosen: Modes, recorded: Mapping[str, str]) -> tuple[str, str]:
@@ -294,8 +320,9 @@ async def report_terminal(
     began = watch.began if watch is not None else 0.0
     recorded: dict[str, str] = {}
     start = 0
-    shown: dict[str, str | None] | None = None
+    shown: dict[str, object] | None = None
     told: str | None = None
+    planned = False
     while True:
         try:
             start = await asyncio.to_thread(_read_on, events_file, start, began, recorded)
@@ -303,11 +330,17 @@ async def report_terminal(
             # A terminal started without a mode asks for each call.
             chosen = (hooks.modes if hooks is not None else None) or Modes()
             mode, permission = _mode_in_effect(chosen, recorded)
-            now = {
+            now: dict[str, object] = {
                 "permission_mode": mode,
                 "terminal_permission": permission,
                 "reasoning_effort": recorded.get(_EFFORT),
             }
+            if recorded.get("newMode") == "plan":
+                planned = now[PLAN_AGAIN] = True
+            elif (planned or chosen.execution == "plan") and (
+                recorded.get("newMode") == "interactive"
+            ):
+                now[PLAN_LEFT] = True
             typed = _typed_permission(recorded)
             looser = typed if typed not in (None, permission) else None
             if now != shown or looser != told:
@@ -365,6 +398,15 @@ def _keep_reported_mode(original: Callable[..., Any], _module: object) -> Callab
             SEEN_PERMISSION: permission if permission in PERMISSION_MODES else None,
             SEEN_EFFORT: effort if effort in COPILOT_NATIVE_EFFORTS else None,
         }
+        # As for Claude Code and Codex, the next start goes on behind an approved plan, with the
+        # permission mode that a person chose, and in a plan that a person went back to: that is
+        # stricter, so it needs no right. A report during a change is about the mode before.
+        stored = conv.labels.get(EXECUTION)
+        if stored is not None and session_id not in _changing:
+            if body.data.get(PLAN_AGAIN) is True:
+                seen[EXECUTION] = "plan"
+            elif body.data.get(PLAN_LEFT) is True and stored == "plan":
+                seen[EXECUTION] = EXECUTION_MODES[0]
         if seen != {key: conv.labels.get(key) for key in seen}:
             await _write(store, session_id, seen)
             helpers._publish_permission_mode(session_id, mode)
@@ -380,7 +422,7 @@ def _frame_mode_report(original: Callable[..., Any], _module: object) -> Callabl
         from omnigent._fork.copilot_mode_report import ModeFrame, ModeReport
 
         if isinstance(event, ModeReport):
-            ctx.emit(ModeFrame(permission_mode=event.mode))
+            ctx.emit(ModeFrame(permission_mode=event.mode, plan_left=event.plan_left))
             return None
         return original(self, event, ctx)
 
@@ -403,6 +445,6 @@ register(
         "_persist_external_permission_mode_change",
         _keep_reported_mode,
         "1d124da0133b3de9",
-        "a mode changed in Copilot's terminal is shown, and gives no right",
+        "a mode changed in Copilot's terminal is shown; only a plan's end or return is kept",
     )
 )

@@ -789,53 +789,6 @@ register(
 )
 
 
-def gate_wait(labels: Mapping[str, str]) -> float | None:
-    """Seconds a card may stay parked when a Copilot gate guards the session, else ``None``.
-
-    The gate denies the call and stops waiting at its own limit, which also covers the policy
-    evaluation before the card; a card parked past that could still be accepted for nothing.
-    """
-    from omnigent.inner.acp_copilot_policy_hook import GATE_REVIEW_SECONDS
-
-    if labels.get(LABEL) not in COPILOT:
-        return None
-    # A session that runs when the flag goes off keeps its gate, so its stored modes count.
-    mode = labels.get(MODE)
-    if mode not in PERMISSION_MODES or (
-        mode == "manual" and labels.get(EXECUTION) not in ("plan", "autopilot")
-    ):
-        return None
-    return GATE_REVIEW_SECONDS - 60
-
-
-# Loop time at which this request's ASK reached the gate lock; the gate's own wait began then.
-_gate_started: contextvars.ContextVar[float] = contextvars.ContextVar("unattended_gate_started")
-
-
-def _start_gate_clock(original: Callable[..., Any], _module: object) -> Callable[..., Any]:
-    @functools.wraps(original)
-    def lock(*args: Any, **kwargs: Any) -> Any:
-        import asyncio
-
-        # Outside a running loop nobody waits at the gate, so there is nothing to time.
-        with contextlib.suppress(RuntimeError):
-            _gate_started.set(asyncio.get_running_loop().time())
-        return original(*args, **kwargs)
-
-    return lock
-
-
-register(
-    Patch(
-        "omnigent.server.routes._sessions.helpers",
-        "_native_ask_gate_lock",
-        _start_gate_clock,
-        "f6f77e098e7b861f",
-        "time spent waiting for the gate lock counts against the gate's limit",
-    )
-)
-
-
 # How long the card of an automatic session stays once the last person closed the session.
 UNWATCHED_CARD_SECONDS = 300
 _WATCH_INTERVAL_SECONDS = 5
@@ -968,15 +921,13 @@ def _clear_refused_card(session_id: str, elicitation_id: str | None) -> None:
         _clear_unanswered_card(session_id, elicitation_id, get_conversation_store())
 
 
-async def _while_answerable[Answer](
+async def _while_watched[Answer](
     card: Callable[..., Coroutine[Any, Any, Answer]],
     session_id: str,
     ids: dict[str, Any],
-    deadline: float | None,
-    watched: bool,
     expired: Answer,
 ) -> Answer:
-    """Await *card* until *deadline*, and with *watched* until nobody has the session open.
+    """Await *card* until nobody has the session open.
 
     *ids* are the keyword arguments of *card*, which needs a known id to be taken away.
     """
@@ -984,12 +935,11 @@ async def _while_answerable[Answer](
     import secrets
 
     ids["elicitation_id"] = ids.get("elicitation_id") or f"elicit_{secrets.token_hex(16)}"
-    limit = asyncio.timeout_at(deadline)
+    limit = asyncio.timeout(None)
     watcher = None
     try:
         async with limit:
-            if watched:
-                watcher = asyncio.create_task(_expire_when_unwatched(session_id, limit))
+            watcher = asyncio.create_task(_expire_when_unwatched(session_id, limit))
             return await card(**ids)
     except TimeoutError:
         if not limit.expired():
@@ -1000,31 +950,6 @@ async def _while_answerable[Answer](
     finally:
         if watcher is not None:
             watcher.cancel()
-
-
-def _spec_gate_labels(session_id: str, store: ConversationStore) -> dict[str, str]:
-    """The labels of a session without any whose agent's own settings bring a Copilot gate."""
-    from omnigent.runtime import get_agent_cache, get_agent_store
-
-    try:
-        session = store.get_conversation(session_id)
-        if session is None or session.agent_id is None:
-            return {}
-        agent = get_agent_store().get(session.agent_id)
-        if agent is None:
-            return {}
-        spec = get_agent_cache().load(agent.id, agent.bundle_location, expand_env=True).spec
-        harness = session.harness_override or spec.executor.config.get("harness")
-        harness = builtin_acp_harness(harness) or harness
-        mode = spec.executor.config.get("permission_mode")
-    except Exception:
-        _logger.debug("could not read the agent of %s", session_id, exc_info=True)
-        return {}
-    # Only "assisted" does: manual has no gate, and allow-all from a spec is not applied. The
-    # terminal takes its mode from the session alone.
-    if mode != "assisted" or harness not in ("copilot", "acp:copilot-cli"):
-        return {}
-    return {LABEL: harness, MODE: mode}
 
 
 def _bound_ask_hold(original: Callable[..., Any], _module: object) -> Callable[..., Any]:
@@ -1047,31 +972,11 @@ def _bound_ask_hold(original: Callable[..., Any], _module: object) -> Callable[.
                 kwargs.get("elicitation_id"),
             ):
                 raise ElicitationDeclinedError(refusal.feedback)
-        labels = (
-            await asyncio.to_thread(store.get_labels, session_id, REVIEW_LABEL_KEYS)
-            if phase == Phase.TOOL_CALL
-            else {}
-        )
-        if phase == Phase.TOOL_CALL and LABEL not in labels:
-            labels = await asyncio.to_thread(_spec_gate_labels, session_id, store)
-        bound = gate_wait(labels)
-        watched = bound is None and _shown_to_watcher.get()
-        if bound is None and not watched:
+        if not _shown_to_watcher.get():
             return await original(request, session_id=session_id, phase=phase, **kwargs)
-        now = asyncio.get_running_loop().time()
-        deadline = None if bound is None else _gate_started.get(now) + bound
-        # The gate already denied: show no card at all.
-        if deadline is not None and deadline <= now:
-            return False
         # An expired card is cleared as an unanswered one; approving it later applies nothing.
-        return await _while_answerable(
-            functools.partial(original, request, session_id=session_id, phase=phase),
-            session_id,
-            kwargs,
-            deadline,
-            watched,
-            False,
-        )
+        card = functools.partial(original, request, session_id=session_id, phase=phase)
+        return await _while_watched(card, session_id, kwargs, False)
 
     return hold
 
@@ -1352,10 +1257,8 @@ def _bound_own_card(original: Callable[..., Any], _module: object) -> Callable[.
             await asyncio.to_thread(_clear_refused_card, session_id, elicitation_id)
             answer = refusal
         else:
-            bound = gate_wait(session.labels)
-            deadline = None if bound is None else asyncio.get_running_loop().time() + bound
-            answer = await _while_answerable(
-                card, session_id, kwargs, deadline, bool(mode), refusal
+            answer = await (
+                _while_watched(card, session_id, kwargs, refusal) if mode else card(**kwargs)
             )
         if mode and refusal and answer is refusal:
             _publish_refused_question(session_id, params.model_dump(), mode)
