@@ -2896,7 +2896,7 @@ async def test_handle_launch_bound_preflight_waits_only_the_readiness_probe_budg
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A bound launch lets an unanswered CLI through within the readiness probe budget."""
+    """A bound launch refuses an unanswered Claude Code within the readiness probe budget."""
     probe_timeouts: list[object] = []
     original_which = shutil.which
     original_run = harness_install.run_isolated
@@ -2938,8 +2938,10 @@ async def test_handle_launch_bound_preflight_waits_only_the_readiness_probe_budg
     )
     result = await host._handle_launch(frame)
 
-    assert result.status == "launched", result.error
-    assert probe_timeouts == [READINESS_CLI_PROBE_TIMEOUT_S]
+    assert result.status == "failed"
+    assert "did not report its version" in (result.error or "")
+    assert len(probe_timeouts) == 1
+    assert probe_timeouts[0] <= READINESS_CLI_PROBE_TIMEOUT_S
 
 
 async def test_handle_launch_native_cursor_message_points_at_cursor_installer(
