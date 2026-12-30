@@ -342,6 +342,7 @@ FEATURES: tuple[ForkFeature, ...] = (
             "omnigent/onboarding/fork_acp_readiness.py",
             # The shown names, which an ACP entry gets where the host reads it.
             "omnigent/onboarding/fork_copilot_names.py",
+            "omnigent/onboarding/fork_harness_minimums.py",
             "omnigent/onboarding/fork_harness_state.py",
             "omnigent/server/fork_acp_launch_harness.py",
             "omnigent/server/fork_acp_model_options.py",

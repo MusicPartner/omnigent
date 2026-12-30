@@ -213,7 +213,7 @@ def test_the_page_of_the_terminal_shows_the_full_sentence(
 ) -> None:
     from omnigent import cli_config
 
-    host.install("copilot", _answer("copilot", "1.0.118"))
+    host.install("copilot", _answer("copilot", "1.0.128"))
 
     for harness, name in (
         ("copilot-native", "GitHub Copilot"),
@@ -223,7 +223,7 @@ def test_the_page_of_the_terminal_shows_the_full_sentence(
 
         shown = " ".join(capsys.readouterr().out.split())
         assert shown.startswith(f"{name} ✗ Needs upgrade")
-        assert "1.0.119 or newer is needed. Run `copilot update`." in shown
+        assert "1.0.129 or newer is needed. Run `copilot update`." in shown
 
 
 @pytest.mark.parametrize(

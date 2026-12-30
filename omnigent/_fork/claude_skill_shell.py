@@ -1,12 +1,11 @@
 """Shell commands inside Claude Code skills and own commands reach the policies.
 
 Claude Code runs them while it loads the skill, without a ``PreToolUse`` hook. From 2.1.332
-it calls ``PreSkillShellCommand`` first, so that is the oldest Claude Code terminal that the
-host starts. An older Claude Code opens a dialog on the hook's name, so where one can still
-start (a wrapper, an unread version), its own setting turns these commands off. Claude Code
-reads that setting once, at its start. The person is told when a skill lost a command to it.
-
-The Claude SDK is not held to this version, so ``omni setup`` still manages its credentials.
+it calls ``PreSkillShellCommand`` first; the host starts no older one
+(``onboarding/fork_harness_minimums.py``). An older Claude Code opens a dialog on the hook's
+name, so where one can still start (a wrapper, an unread version), its own setting turns these
+commands off. Claude Code reads that setting once, at its start. The person is told when a skill
+lost a command to it.
 """
 
 from __future__ import annotations
@@ -19,7 +18,6 @@ import sys
 import threading
 import time
 from collections.abc import Awaitable, Callable
-from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -31,12 +29,10 @@ if TYPE_CHECKING:
 
     import httpx
 
-    from omnigent.harness_install_spec import HarnessInstallSpec
     from omnigent.inner.terminal import TerminalInstance
 
 _logger = logging.getLogger(__name__)
 _FIRST_VERSION = "2.1.332"
-_INSTALL = "omnigent.onboarding.harness_install"
 # What Claude Code writes in a skill in place of the output of a command.
 _LEFT_OUT = "[shell command execution disabled by policy]"
 _NOTE = (
@@ -153,18 +149,6 @@ def cover_skill_commands(bridge_dir: Path, command: str) -> None:
     bridge._write_json_file(path, settings)
 
 
-def _install_specs(
-    original: Callable[[], dict[str, HarnessInstallSpec]], module: ModuleType
-) -> Callable[[], dict[str, HarnessInstallSpec]]:
-    @functools.wraps(original)
-    def _all_harness_install() -> dict[str, HarnessInstallSpec]:
-        specs = original()
-        claude = replace(specs[module.ANTHROPIC_FAMILY], min_version=_FIRST_VERSION)
-        return {**specs, module.ANTHROPIC_FAMILY: claude}
-
-    return _all_harness_install
-
-
 def _prompt_install(original: Callable[..., bool], _module: ModuleType) -> Callable[..., bool]:
     @functools.wraps(original)
     def _prompt_install_harness(family: str, **options: Any) -> bool:
@@ -182,7 +166,7 @@ def _prompt_install(original: Callable[..., bool], _module: ModuleType) -> Calla
         if named_command(family) and (sentence := key_state(family)[1]):
             # The installer and its command reach another program than the named one.
             console.print(f"  {escape(sentence)}")
-            # The Claude SDK needs the credentials, but not this program.
+            # ``omni setup`` manages the credentials also while the program cannot start.
             return family == install.ANTHROPIC_FAMILY and binary is not None
         found = install.harness_cli_version(family)[0]
         spec = install.harness_install_spec(family)
@@ -191,12 +175,11 @@ def _prompt_install(original: Callable[..., bool], _module: ModuleType) -> Calla
         if install._harness_cli_version_satisfies(spec, binary):
             return original(family, **options)
         choice = select(
-            f"{outdated_sentence(family, binary, found)} Only terminal sessions need it, not the "
-            "Claude SDK. Update it now?",
+            f"{outdated_sentence(family, binary, found)} Update it now?",
             ["Yes — update it", "No — continue to the credentials"],
             descriptions=[
                 "Runs Claude Code's installer, then continues to the credentials.",
-                "Claude terminal sessions stay unavailable until you run `claude update`.",
+                "Claude sessions stay unavailable until you run `claude update`.",
             ],
             clear_on_exit=True,
         )
@@ -338,21 +321,10 @@ for _attr, _factory, _fingerprint in (
     )
 register(
     Patch(
-        _INSTALL,
-        "_all_harness_install",
-        _install_specs,
-        "bb91af5520623931",
-        "raise the oldest supported Claude Code to the one that asks about skill commands",
-        # Above the specs that copilot_harness_install adds.
-        layer=1,
-    )
-)
-register(
-    Patch(
         "omnigent.cli_config",
         "_prompt_install_harness",
         _prompt_install,
         "a5532fd9f2ad7604",
-        "let people who use only the Claude SDK decline the update of Claude Code",
+        "let people manage Claude credentials and decline the update of Claude Code",
     )
 )
