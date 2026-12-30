@@ -25,7 +25,8 @@ _PROMPT = (
 )
 
 # The composer's ``@`` mentions put a path in the message, and Copilot reads files by itself.
-replace_capabilities(harness=HARNESS, workspace_file_mentions=True)
+# A message that a person sends during a turn goes into it (``copilot_live_messages``).
+replace_capabilities(harness=HARNESS, workspace_file_mentions=True, steering=True, live_queue=True)
 
 
 def _with_copilot(original: frozenset[str], _module: Any) -> frozenset[str]:

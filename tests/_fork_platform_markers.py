@@ -1855,6 +1855,10 @@ MARKER_ENTRIES = (
                 ),
                 "reads SDK 1.x signatures and types, and the installed SDK is 2.x",
             ),
+            (
+                ("test_capabilities",),
+                "a message goes into the running turn (test_fork_copilot_live_messages.py)",
+            ),
         )
         for name in names
     ),
