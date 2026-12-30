@@ -131,13 +131,6 @@ export const CENTRAL_SETTING_MODE_LABELS: Record<CentralSettingMode, string> = {
   enforced: "Enforced",
 };
 
-const STATUS_FALLBACK_MESSAGES: Partial<Record<number, string>> = {
-  403: "Only administrators can change central settings.",
-  404: "This setting is not available on this server.",
-  409: "This setting is pinned by the server configuration.",
-  422: "The value is not valid for this setting.",
-};
-
 export function centralSettingDraft(setting: CentralSetting): CentralSettingDraft {
   return {
     mode: setting.mode,
@@ -249,15 +242,6 @@ export function withSavedCentralSetting(
   return settings.map((setting) => (setting.name === saved.name ? saved : setting));
 }
 
-/** The server's message when it sends one, else a message for the HTTP status. */
-export function centralSettingErrorMessage(status: number, body: unknown): string {
-  return (
-    errorMessageFromBody(body) ??
-    STATUS_FALLBACK_MESSAGES[status] ??
-    `Could not save the setting (HTTP ${status}).`
-  );
-}
-
 /** The count under a setting: "Applies on all 100 hosts", or how many hosts cannot apply it. */
 export function centralSettingHostSummaryText(summary: CentralSettingHostSummary): string {
   const { total, unsupported } = summary;
@@ -301,14 +285,4 @@ export function centralSettingHostsPath(query: CentralSettingHostQuery): string 
 export function centralSettingHostRangeText(offset: number, shown: number, total: number): string {
   if (total === 0 || shown === 0) return "No hosts match";
   return `Showing ${offset + 1}–${offset + shown} of ${total}`;
-}
-
-function errorMessageFromBody(body: unknown): string | undefined {
-  if (typeof body !== "object" || body === null) return undefined;
-  if ("detail" in body && typeof body.detail === "string") return body.detail;
-  const error = "error" in body ? body.error : undefined;
-  if (typeof error === "object" && error !== null && "message" in error) {
-    return typeof error.message === "string" ? error.message : undefined;
-  }
-  return undefined;
 }
