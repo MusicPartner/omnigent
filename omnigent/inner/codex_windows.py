@@ -8,7 +8,6 @@ import json
 import logging
 import os
 import shlex
-import shutil
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
@@ -19,6 +18,7 @@ from omnigent.inner.claude_windows import package_of_shim, prefer_native_claude_
 from omnigent.inner.codex_windows_env import codex_hook_command_line
 from omnigent.inner.windows_powershell import prepare_native_powershell_env
 from omnigent.native import shell as native_shell
+from omnigent.windows_file_locks import write_bytes_atomically
 
 _logger = logging.getLogger(__name__)
 
@@ -198,16 +198,6 @@ def _login(path: Path) -> tuple[str, datetime] | None:
     return (account, refreshed) if isinstance(account, str) and account else None
 
 
-def _replace_atomically(source: Path, destination: Path) -> None:
-    staged = destination.with_name(f".{destination.name}.omnigent-sync")
-    shutil.copy2(source, staged)
-    try:
-        os.replace(staged, destination)
-    except OSError:
-        staged.unlink(missing_ok=True)
-        raise
-
-
 def sync_private_credentials(target_dir: Path, source_dir: Path) -> None:
     """Keep a private home's credentials and the real Codex home's in step without symlink rights.
 
@@ -229,7 +219,7 @@ def sync_private_credentials(target_dir: Path, source_dir: Path) -> None:
                 if not private_login or not source_login:
                     continue
                 if private_login[0] == source_login[0] and private_login[1] > source_login[1]:
-                    _replace_atomically(private, source)
+                    write_bytes_atomically(source, private.read_bytes())
                 private.unlink()
             try:
                 private.symlink_to(source)

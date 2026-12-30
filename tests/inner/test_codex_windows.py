@@ -285,6 +285,28 @@ def test_bridge_writes_tokens_refreshed_in_a_private_home_back_to_the_real_home(
     assert sorted(path.name for path in source.iterdir()) == ["auth.json"]
 
 
+def test_bridge_waits_for_a_program_that_reads_the_real_login(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from omnigent import windows_file_locks
+
+    refreshed = _login("account-1", "2026-12-10T08:00:00Z", "refreshed by codex")
+    source, target = _homes(tmp_path, refreshed)
+    replace, blocked = os.replace, [PermissionError(13, "Access is denied")]
+
+    def held_once(old: Path, new: Path) -> None:
+        if blocked:
+            raise blocked.pop()
+        replace(old, new)
+
+    monkeypatch.setattr(os, "replace", held_once)
+    monkeypatch.setattr(windows_file_locks, "_REPLACE_RETRY_SECONDS", 0)
+
+    codex_windows.sync_private_credentials(target, source)
+
+    assert (source / "auth.json").read_text(encoding="utf-8") == refreshed
+
+
 def test_bridge_compares_offset_less_and_aware_refresh_times(tmp_path: Path) -> None:
     refreshed = _login("account-1", "2026-12-10T08:00:00", "naive newer")
     source, target = _homes(tmp_path, refreshed)

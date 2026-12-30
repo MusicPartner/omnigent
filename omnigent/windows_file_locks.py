@@ -100,7 +100,13 @@ def write_json_with_retry(path: Path, payload: Any) -> None:
 
 
 def write_text_atomically(path: Path, text: str, *, attempts: int = _REPLACE_ATTEMPTS) -> None:
-    """Write *text* to a file only this user can read, then put it in the place of *path*.
+    """:func:`write_bytes_atomically` for UTF-8 text with the line ends of this platform."""
+    data = text.replace("\n", os.linesep).encode()
+    write_bytes_atomically(path, data, attempts=attempts)
+
+
+def write_bytes_atomically(path: Path, data: bytes, *, attempts: int = _REPLACE_ATTEMPTS) -> None:
+    """Write *data* to a file only this user can read, then put it in the place of *path*.
 
     The temporary file is created once. ``tempfile`` tries name after name, practically
     forever, in a folder where Windows denies this user new files.
@@ -109,10 +115,11 @@ def write_text_atomically(path: Path, text: str, *, attempts: int = _REPLACE_ATT
     :raises OSError: When the folder takes no new file or *path* stays blocked.
     """
     temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
-    handle = os.open(temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    binary = getattr(os, "O_BINARY", 0)
+    handle = os.open(temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY | binary, 0o600)
     try:
-        with os.fdopen(handle, "w", encoding="utf-8") as file:
-            file.write(text)
+        with os.fdopen(handle, "wb") as file:
+            file.write(data)
             file.flush()
             os.fsync(file.fileno())
         _retry_permission_error(lambda: os.replace(temporary, path), attempts)

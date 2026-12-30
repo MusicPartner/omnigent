@@ -23,11 +23,9 @@ _ASKS_FOR_A_VERSION = {
 # ``write_text_atomically`` replaces a file in one step, also while another process reads it.
 _REPLACES_A_FILE = {
     "windows_file_locks",
-    # These copy a file or write bytes; the last one could use the function.
+    # These write bytes and could use ``write_bytes_atomically``.
     "_fork.copilot_native_hooks",
     "_fork.project_connection_native",
-    "inner.codex_windows",
-    "inner.codex_windows_mcp_login",
 }
 # Private names taken from another module of the same feature; lower it when some go.
 _PRIVATE_NAMES_WITHIN_A_FEATURE = 79
