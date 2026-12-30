@@ -31,6 +31,8 @@ def test_psmux_present_native_harness_uses_normal_probes(harness, monkeypatch):
     monkeypatch.setattr(readiness, "_binary_availability_reason", lambda _: True)
     monkeypatch.setattr(readiness, "_cli_family_availability", lambda *_: True)
     monkeypatch.setattr(readiness, "_family_provider_configured", lambda _: True)
+    # A good host also has programs that are new enough.
+    monkeypatch.setattr(fork_harness_state, "key_state", lambda _key: (True, None))
     monkeypatch.setattr(
         readiness,
         "_FAMILY_CREDENTIAL_CHECK",
