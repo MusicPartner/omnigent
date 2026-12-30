@@ -75,6 +75,10 @@ def test_the_bill_is_shown_once_and_never_lowers_a_limit(
         _persist_native_cumulative_usage(parent, _bill(bill), store)
         usage, tree = load_session_usage_and_tree_usage(parent, store)
         assert usage["total_cost_usd"] == pytest.approx(bill + 1)
+        # Estimates above the bill are left out of the models' costs, their tokens are not.
+        model = usage["by_model"]["priced"]
+        assert model["input_tokens"] == own_tokens + own_agent_tokens + 100
+        assert model.get("total_cost_usd") == (None if bill < 0.50 else pytest.approx(1.50))
         costs = {cost.id: cost.cost_usd for cost in _agent_costs(tree, parent)}
         assert costs[parent] == pytest.approx(bill + 1)
         assert (costs[inside], costs[other]) == (pytest.approx(0.40), pytest.approx(1))

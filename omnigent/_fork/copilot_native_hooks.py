@@ -641,8 +641,9 @@ class CopilotHooks:
             "elicitation_id": f"elicit_copilot_plan_{secrets.token_hex(16)}",
             "agent": "GitHub Copilot",
             "operation_type": "plan",
-            "message": "GitHub Copilot finished its plan. Approve it, and GitHub Copilot begins "
-            "with the work. Reject it, and GitHub Copilot asks what to change.",
+            "message": "GitHub Copilot finished its plan. Below is its summary of the plan, not "
+            "the full plan. Approve it, and GitHub Copilot begins with the work. Reject it, and "
+            "GitHub Copilot asks what to change.",
             "content_preview": summary,
             "policy_name": "copilot_native_plan",
             "exit_plan_mode": {"plan": summary},

@@ -70,7 +70,10 @@ describe("ApprovalCard — a plan of GitHub Copilot", () => {
       expect(screen.getByText("GitHub Copilot finished its plan.")).toBeInTheDocument();
       expect(screen.getByRole("button", { name: /use auto mode/i })).toBeDisabled();
       expect(screen.getByText(/auto mode is not available here/i)).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: /manually approve edits/i })).toBeEnabled();
+      expect(
+        screen.getByRole("button", { name: "Yes, keep the current permission mode" }),
+      ).toBeEnabled();
+      expect(screen.queryByText(/manually approve edits/i)).toBeNull();
       expect(screen.getByRole("button", { name: /reject with feedback/i })).toBeEnabled();
     },
   );
@@ -85,6 +88,7 @@ describe("ApprovalCard — a plan of GitHub Copilot", () => {
     expect(screen.getByText("Claude finished planning and wants to proceed.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /use auto mode/i })).toBeEnabled();
     expect(screen.queryByText(/auto mode is not available here/i)).toBeNull();
+    expect(screen.getByRole("button", { name: "Yes, manually approve edits" })).toBeEnabled();
   });
 });
 

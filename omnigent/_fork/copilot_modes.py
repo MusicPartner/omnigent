@@ -229,7 +229,8 @@ def plan_exit_handler(
                 policy_name="copilot_sdk_plan",
                 content_preview=summary,
                 exit_plan_mode={"plan": request.get("planContent") or summary},
-            )
+            ),
+            kind="permission_",
         )
         if result is not None and result.action == "accept":
             return {"approved": True, "selectedAction": action}

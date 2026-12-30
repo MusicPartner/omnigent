@@ -74,6 +74,12 @@ def _show_the_bill(original: Callable[..., Any], module: ModuleType) -> Callable
         if any(corrections.values()) and "total_cost_usd" in totals:
             members = module._subtree_conversation_ids(tree, conversation_id)
             totals["total_cost_usd"] += sum(corrections[member] for member in members)
+            # The bill names no model: where the estimates are higher, models show tokens only.
+            models = totals.get("by_model", {}).values()
+            estimated = sum(model.get("total_cost_usd", 0.0) for model in models)
+            if estimated > totals["total_cost_usd"] + 1e-9:
+                for model in models:
+                    model.pop("total_cost_usd", None)
         return totals
 
     return total

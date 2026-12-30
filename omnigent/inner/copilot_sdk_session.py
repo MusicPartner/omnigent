@@ -559,13 +559,19 @@ class CopilotSdk:
             return _user_input_answer(answer, freeform=True)
         return _user_input_answer(_ASK_USER_UNAVAILABLE, freeform=True)
 
-    async def _show_form(self, params: ElicitationRequestParams) -> ElicitationResult | None:
-        """Show *params* as a web form; ``None`` when no form can be shown or it failed."""
+    async def _show_form(
+        self, params: ElicitationRequestParams, *, kind: str = ""
+    ) -> ElicitationResult | None:
+        """Show *params* as a web form; ``None`` when no form can be shown or it failed.
+
+        :param kind: ``"permission_"`` for a card whose refusal is an answer to Copilot. The
+            runner ends the turn when a person declines any other form.
+        """
         handler = self._executor._form_elicitation_handler
         if handler is None:
             return None
         try:
-            return await handler(f"elicit_copilot_{uuid.uuid4().hex}", params)
+            return await handler(f"elicit_copilot_{kind}{uuid.uuid4().hex}", params)
         except Exception:  # a failed form must not abort the SDK session
             logger.exception("Copilot elicitation failed; cancelling the request")
             return None

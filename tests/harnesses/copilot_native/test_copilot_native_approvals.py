@@ -1181,6 +1181,7 @@ def test_a_finished_plan_becomes_a_card(
     output = _hook(plugin, "preToolUse", plan)
     assert server.requests[-1][2]["content_preview"] == "- Schritt Å"
     assert server.requests[-1][2]["exit_plan_mode"] == {"plan": "- Schritt Å"}
+    assert "summary of the plan, not the full plan" in server.requests[-1][2]["message"]
     assert accepted.called is (refusal is None)
     if refusal is None:
         # Its own entry in the record of open calls does not hold the key back.
