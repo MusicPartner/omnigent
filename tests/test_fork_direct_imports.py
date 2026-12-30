@@ -30,6 +30,8 @@ _SEAMS: dict[str, Counter[str]] = {
     "onboarding/harness_report.py": Counter({"omnigent._fork.harness_version_sources": 1}),
     "onboarding/harness_update.py": Counter({"omnigent._fork.harness_version_sources": 1}),
     "cli.py": Counter({"omnigent._fork.host_workspace_path": 1}),
+    # Fork-owned leaf; a sign-in variable counts as the runner gets it.
+    "onboarding/fork_copilot_install.py": Counter({"omnigent._fork.acp_launch_settings": 1}),
     # The REPL marks its requests so an unattended gate counts it as a person watching.
     "chat.py": Counter({"omnigent._fork.unattended": 1}),
     # Windows file reads, edits and listings open through one link-refusing opener.
