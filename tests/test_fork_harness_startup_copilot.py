@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -258,22 +257,19 @@ def test_sdk_not_installed_reports_the_package_as_the_missing_command(copilot_en
 
 
 def test_sdk_reports_the_runtime_that_it_downloaded(copilot_env, monkeypatch, tmp_path):
-    # The SDK is an optional extra, so a stand-in answers for its download.
-    download = SimpleNamespace(get_cached_cli_path=lambda: str(tmp_path / "copilot.exe"))
-    monkeypatch.setitem(sys.modules, "copilot", SimpleNamespace(_cli_download=download))
-    monkeypatch.setitem(sys.modules, "copilot._cli_download", download)
+    program = str(tmp_path / "copilot-runtime.exe")
     monkeypatch.setattr(copilot_auth, "copilot_sdk_installed", lambda: True)
-    monkeypatch.setattr(fork_copilot_install, "copilot_sdk_is_installed", lambda: True)
+    monkeypatch.setattr(fork_copilot_install, "copilot_sdk_program", lambda: program)
 
     result = startup.describe_harness_startup("copilot")
 
     assert (result.command, result.command_source) == ("copilot", "default")
-    assert result.resolved_path == str(tmp_path / "copilot-runtime.exe")
+    assert result.resolved_path == program
 
 
 def test_sdk_before_its_download_reports_no_resolved_path(copilot_env, monkeypatch):
     monkeypatch.setattr(copilot_auth, "copilot_sdk_installed", lambda: True)
-    monkeypatch.setattr(fork_copilot_install, "copilot_sdk_is_installed", lambda: False)
+    monkeypatch.setattr(fork_copilot_install, "copilot_sdk_program", lambda: None)
 
     result = startup.describe_harness_startup("copilot")
 

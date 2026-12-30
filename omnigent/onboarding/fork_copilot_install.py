@@ -73,8 +73,7 @@ _COPILOT_CLI_NPM_PACKAGE = "@github/copilot"
 # Both subprocesses must finish inside the server's 420 s reply window.
 _WEB_INSTALL_TIMEOUT_S = 300.0
 _WEB_RUNTIME_TIMEOUT_S = 100.0
-# download_cli reuses the pinned runtime cache and adds the copilot.exe entry the readiness
-# check needs; `-m copilot download-runtime` caches only the runtime.
+# A runtime that is there already is used again.
 _RUNTIME_COMMAND = [
     sys.executable,
     "-P",
@@ -305,16 +304,28 @@ def fork_install_key(harness: str) -> str | None:
     return harness if harness in fork_installable_harnesses() else None
 
 
-def copilot_sdk_is_installed() -> bool:
-    """Check for a usable SDK and cached runtime without downloading anything."""
-    if not copilot_sdk_installed():
-        return False
-    try:
-        from copilot._cli_download import get_cached_cli_path
+def copilot_sdk_program() -> str | None:
+    """Return the program that the SDK starts, or ``None`` before its download.
 
-        return get_cached_cli_path() is not None
-    except (ImportError, OSError):
-        return False
+    This asks what the SDK asks before a start. ``get_cached_cli_path`` also wants a copy that a
+    chat's own download doesn't make.
+    """
+    if not copilot_sdk_installed():
+        return None
+    try:
+        from copilot import _cli_download as sdk
+
+        folder = sdk.get_cache_dir(sdk.CLI_VERSION) / "prebuilds" / sdk.get_runtime_platform()
+        name = "copilot-runtime.exe" if sys.platform == "win32" else "copilot-runtime"
+        return str(folder / name) if sdk._runtime_bundle_is_complete(folder, name) else None
+    # The SDK raises a RuntimeError on a system that it doesn't support.
+    except (ImportError, OSError, RuntimeError):
+        return None
+
+
+def copilot_sdk_is_installed() -> bool:
+    """Check for a usable SDK and its downloaded program without downloading anything."""
+    return copilot_sdk_program() is not None
 
 
 def copilot_sdk_version() -> tuple[str | None, None]:
