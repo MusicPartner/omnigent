@@ -644,7 +644,7 @@ async def test_a_new_session_goes_on_behind_an_approved_plan(
     assert session.state["execution"] is SessionMode(goes_on)
     assert session.state["permission"] == "manual"
     # Every call still goes to the policies first, as in the session before.
-    assert modes._left_plan(executor) is (goes_on == "interactive")
+    assert modes.left_plan(executor) is (goes_on == "interactive")
 
 
 async def test_new_tools_do_not_bring_a_looser_mode_back(

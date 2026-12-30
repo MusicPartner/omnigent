@@ -12,6 +12,8 @@ from typing import Any
 from omnigent.acp_builtin_agents import COPILOT_CLI, builtin_started_by
 
 COPILOT_PRIVACY_ENV = {"COPILOT_TELEMETRY_DISABLED": "true"}
+# On an ACP executor: the MCP servers that a person turned off when its CLI started.
+SWITCHED_OFF_ATTR = "_omnigent_copilot_servers_off"
 
 
 def is_copilot_command(command: str) -> bool:

@@ -28,6 +28,7 @@ from omnigent._fork.copilot_live_messages import LiveMessages, person_is_asked
 from omnigent._fork.copilot_manual_tools import ASK_TOOLS
 from omnigent._fork.copilot_native_calls import same_request
 from omnigent._fork.copilot_own_memory import has_omnigent_memory
+from omnigent._fork.copilot_repository_mcp import start_in_sdk_session
 from omnigent.inner.copilot_cli_agent import COPILOT_PRIVACY_ENV
 from omnigent.inner.copilot_hook_switch import (
     HOOK_NOT_RUN,
@@ -391,9 +392,9 @@ class CopilotSdk:
         """
         from omnigent._fork.copilot_import import note_opened
         from omnigent._fork.copilot_modes import (
-            _left_plan,
             apply_session_options,
             execution_mode,
+            left_plan,
             verify_session_modes,
         )
         from omnigent.inner.copilot_executor import COPILOT_HOST_ENV_VAR, _safe_stop
@@ -403,7 +404,7 @@ class CopilotSdk:
         # plan is not planned again.
         execution = (
             self.execution
-            if self.execution == "plan" or _left_plan(self._executor)
+            if self.execution == "plan" or left_plan(self._executor)
             else execution_mode()
         )
 
@@ -471,6 +472,7 @@ class CopilotSdk:
             session = await client.create_session(**session_options)
             await asyncio.to_thread(note_opened, session.session_id)
             await verify_session_modes(executor, session, execution)
+            await start_in_sdk_session(executor, session)
             if state.closed:
                 await _safe_stop(session)
                 raise SessionStopped
@@ -505,6 +507,7 @@ class CopilotSdk:
             client: Any = state.client  # type: ignore[explicit-any]
             state.session = await client.resume_session(session.session_id, **options)
             await set_modes_after_resume(executor, state.session, reported)
+            await start_in_sdk_session(executor, state.session)
             state.session_options = options
         state.tools_fingerprint = fingerprint
 

@@ -484,12 +484,12 @@ def spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
             for name in [name for name in env if name.upper() in added]:
                 del env[name]
             env.update(added)
-            _keep_loopback_direct(env)
+            keep_loopback_direct(env)
             note_spawn_env(executor, env)
     return env_replacement(before, env)
 
 
-def _keep_loopback_direct(env: dict[str, str]) -> None:
+def keep_loopback_direct(env: dict[str, str]) -> None:
     """A proxy of *env* must not take the CLI's request to the gate, which is on this machine."""
     if any(env.get(name) for name in ("HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy")):
         listed = env.get("NO_PROXY") or env.get("no_proxy")

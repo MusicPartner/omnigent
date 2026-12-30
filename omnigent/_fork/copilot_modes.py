@@ -164,7 +164,7 @@ def wrap_run_turn(
         turn = with_mode_reports(
             _summary_as_answer(original(self, messages, *args, **kwargs)),
             lambda: _shown_mode(self),
-            lambda: _left_plan(self),
+            lambda: left_plan(self),
         )
         try:
             async for event in turn:
@@ -354,7 +354,7 @@ def _follow_execution(executor: CopilotExecutor, session: Any, execution: str) -
     session.on(note)
 
 
-def _left_plan(executor: CopilotExecutor) -> bool:
+def left_plan(executor: CopilotExecutor) -> bool:
     """Whether the plan that the chat was started in is approved.
 
     The runtime goes from a plan to agent mode only then. Autopilot is not that: nobody chose it.
@@ -433,6 +433,7 @@ def wrap_token_refresh(original: Callable[..., Awaitable[None]]) -> Callable[...
 
     @functools.wraps(original)
     async def refresh(self: CopilotExecutor, state: _CopilotSessionState, model: str) -> None:
+        from omnigent._fork.copilot_repository_mcp import start_in_sdk_session
         from omnigent.inner.copilot_sdk_session import SessionStopped
 
         before, reported = state.session, self._sdk.execution
@@ -441,5 +442,6 @@ def wrap_token_refresh(original: Callable[..., Awaitable[None]]) -> Callable[...
             raise SessionStopped
         if state.session is not before:
             await set_modes_after_resume(self, state.session, reported)
+            await start_in_sdk_session(self, state.session)
 
     return refresh

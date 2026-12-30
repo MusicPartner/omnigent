@@ -904,7 +904,7 @@ async def test_policies_see_through_the_plugin_what_a_call_gave(
 def test_a_proxy_does_not_take_the_request_to_the_gate(
     env: dict[str, str], listed: str | None
 ) -> None:
-    hook._keep_loopback_direct(env)
+    hook.keep_loopback_direct(env)
     assert env.get("NO_PROXY") == listed
     assert listed is None or env["no_proxy"] == listed
 

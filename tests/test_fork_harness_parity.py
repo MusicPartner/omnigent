@@ -456,10 +456,10 @@ def _terminal_proxy(monkeypatch: pytest.MonkeyPatch, _folder: Path) -> object:
 
 
 def _acp_proxy(_monkeypatch: pytest.MonkeyPatch, _folder: Path) -> object:
-    from omnigent.inner.acp_copilot_policy_hook import _keep_loopback_direct
+    from omnigent.inner.acp_copilot_policy_hook import keep_loopback_direct
 
     env = {"HTTP_PROXY": "http://proxy.example.com:3128"}
-    _keep_loopback_direct(env)
+    keep_loopback_direct(env)
     return "127.0.0.1" in env.get("NO_PROXY", "")
 
 

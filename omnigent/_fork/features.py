@@ -117,6 +117,7 @@ _TOPIC_OWNERS = {
     "copilot_inventory": "copilot",
     "copilot_assets": "copilot",
     "copilot_servers_note": "copilot",
+    "copilot_repository_mcp": "copilot",
     "copilot_account_probe": "copilot",
     "copilot_native_state": "copilot",
     "copilot_native_status": "copilot",

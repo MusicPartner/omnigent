@@ -228,11 +228,11 @@ def _with_working_hooks(
 
 def _direct_loopback(spec: TerminalEnvSpec) -> dict[str, str]:
     """The variables that keep the terminal's hook calls away from a proxy, if it has one."""
-    from omnigent.inner.acp_copilot_policy_hook import _keep_loopback_direct
+    from omnigent.inner.acp_copilot_policy_hook import keep_loopback_direct
 
     env = {**(os.environ if spec.inherit_env else {}), **spec.env}
     before = dict(env)
-    _keep_loopback_direct(env)
+    keep_loopback_direct(env)
     return {name: value for name, value in env.items() if before.get(name) != value}
 
 

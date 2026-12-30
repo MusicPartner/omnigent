@@ -23,7 +23,7 @@ from typing import Any, TypeAlias
 
 from omnigent.inner.acp_question_tool import _MCP_SERVER_NAME
 from omnigent.inner.copilot_cli_agent import drives_copilot_cli
-from omnigent.inner.copilot_hook_switch import _read, _repository_folders
+from omnigent.inner.copilot_hook_switch import read_settings, repository_folders
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +32,7 @@ ListServers: TypeAlias = Callable[[str, Path, Mapping[str, str] | None], Collect
 
 OWN_PREFIX = f"{_MCP_SERVER_NAME}-"
 # Copilot's files for a repository's servers, which it lists only for a trusted folder.
-_WORKSPACE_FILES = (".mcp.json", ".github/mcp.json")
+WORKSPACE_FILES = (".mcp.json", ".github/mcp.json")
 # With these the command itself brings servers that a listing does not show.
 _SERVER_OPTIONS = ("--additional-mcp-config", "--agent", "--config-dir", "--plugin-dir")
 _ODD = re.compile(r"[^A-Za-z0-9_-]")
@@ -112,9 +112,9 @@ def _other_servers(executor: Any, list_servers: ListServers) -> frozenset[str] |
     except Exception as exc:  # noqa: BLE001 - whatever went wrong, the servers are not known
         logger.warning("Cannot list Copilot's MCP servers (%s)", type(exc).__name__)
         return None
-    for up in _repository_folders(folder):
-        for name in _WORKSPACE_FILES:
-            settings = _read(up / name)
+    for up in repository_folders(folder):
+        for name in WORKSPACE_FILES:
+            settings = read_settings(up / name)
             if settings is None:
                 return None
             names.update(settings)

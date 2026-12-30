@@ -33,7 +33,11 @@ from omnigent._fork.copilot_inventory import (
 )
 from omnigent._fork.patches import Patch, register
 from omnigent.harness_entries import harness_entry
-from omnigent.inner.copilot_cli_agent import disable_server_args, drives_copilot_cli
+from omnigent.inner.copilot_cli_agent import (
+    SWITCHED_OFF_ATTR,
+    disable_server_args,
+    drives_copilot_cli,
+)
 from omnigent.runtime.launch_contributions import (
     LaunchContribution,
     LaunchContributor,
@@ -328,7 +332,9 @@ def _switch_off_acp_servers(original: Callable[..., Any], module: Any) -> Any:
 
         # A restarted process keeps its arguments, so they are added once.
         if drives_copilot_cli(self) and not vars(self).get("_mcp_switches_added"):
-            self._argv += disable_server_args(await asyncio.to_thread(disabled_copilot_servers))
+            disabled = await asyncio.to_thread(disabled_copilot_servers)
+            self._argv += disable_server_args(disabled)
+            setattr(self, SWITCHED_OFF_ATTR, disabled)
             self._mcp_switches_added = True
         await original(self)
 

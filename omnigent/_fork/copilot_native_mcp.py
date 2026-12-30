@@ -38,12 +38,12 @@ _NO_RECONNECT = (
 _SWITCHED_OFF = "This server is switched off in Settings."
 
 
-def _saved_off() -> frozenset[str] | None:
+def saved_off() -> frozenset[str] | None:
     """The servers that Copilot's saved choices switch off, ``None`` when they are unreadable."""
     from omnigent.harnesses.copilot_native import bridge
-    from omnigent.inner.copilot_hook_switch import _read
+    from omnigent.inner.copilot_hook_switch import read_settings
 
-    settings = _read(bridge.copilot_home() / "settings.json")
+    settings = read_settings(bridge.copilot_home() / "settings.json")
     if settings is None:
         return None
     names = settings.get("disabledMcpServers")
@@ -144,7 +144,7 @@ class _Controls:
             if reconnect_error:
                 return JSONResponse({"error": "harness_not_running"}, status_code=409)
             return JSONResponse({"running": False, "servers": []})
-        saved = await asyncio.to_thread(_saved_off)
+        saved = await asyncio.to_thread(saved_off)
         if saved is None:
             refused = {"reconnect_error": reconnect_error} if reconnect_error else {}
             return JSONResponse(
@@ -202,7 +202,7 @@ class _Controls:
             return failed(502, "mcp_enable_refused", _SWITCHED_OFF)
 
         async def is_saved() -> bool:
-            saved = await asyncio.to_thread(_saved_off)
+            saved = await asyncio.to_thread(saved_off)
             return saved is not None and (name in saved) == (action == "disable")
 
         if not await is_saved():
