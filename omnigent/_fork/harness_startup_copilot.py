@@ -7,7 +7,6 @@ from __future__ import annotations
 import functools
 import os
 from collections.abc import Callable, Mapping
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from omnigent._fork.acp_launch_settings import (
@@ -32,7 +31,6 @@ COPILOT_STARTUP_HARNESSES = frozenset(
 
 _DEFAULT_ACP_ARGV = (COPILOT_CLI.program, *COPILOT_CLI.args)
 _SDK_RUNTIME_ENV = "COPILOT_CLI_PATH"
-_SDK_RUNTIME_NAME = "copilot-runtime"
 
 
 def describe_copilot_startup(harness: str) -> HarnessStartup:
@@ -85,6 +83,7 @@ def _sdk_startup(env: Mapping[str, str], path: str) -> HarnessStartup:
     """
     from omnigent.onboarding.copilot_auth import copilot_sdk_installed
     from omnigent.onboarding.copilot_sdk_distribution import COPILOT_SDK_DISTRIBUTION
+    from omnigent.onboarding.fork_copilot_install import copilot_sdk_program
 
     if not copilot_sdk_installed():
         # The package's name stands for the command that is not there.
@@ -92,23 +91,7 @@ def _sdk_startup(env: Mapping[str, str], path: str) -> HarnessStartup:
     override = env.get(_SDK_RUNTIME_ENV, "").strip()
     if override:
         return _inherited_startup(override, resolve_executable(override, path), "env")
-    return _inherited_startup(COPILOT_SDK_HARNESS, _downloaded_sdk_runtime(), "default")
-
-
-def _downloaded_sdk_runtime() -> str | None:
-    """Return the runtime that the SDK downloaded and starts, or ``None`` before the download."""
-    from omnigent.onboarding.fork_copilot_install import copilot_sdk_is_installed
-
-    if not copilot_sdk_is_installed():
-        return None
-    from copilot._cli_download import get_cached_cli_path
-
-    # The SDK starts the wrapper beside this program; a complete download has both.
-    cached = get_cached_cli_path()
-    if cached is None:
-        return None
-    program = Path(cached)
-    return str(program.with_name(f"{_SDK_RUNTIME_NAME}{program.suffix}"))
+    return _inherited_startup(COPILOT_SDK_HARNESS, copilot_sdk_program(), "default")
 
 
 def _inherited_startup(

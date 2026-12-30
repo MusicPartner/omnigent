@@ -142,6 +142,18 @@ def program_state(key: str, program: str | None) -> tuple[HarnessAvailability, s
 
 def key_state(key: str) -> tuple[HarnessAvailability, str | None]:
     """Return the state and sentence of an install key; ``(True, None)`` outside the rule."""
+    from omnigent.onboarding.copilot_auth import copilot_sdk_installed
+
+    if (
+        key == harness_install.COPILOT_KEY
+        and copilot_sdk_installed()
+        and not harness_install.harness_cli_installed(key)
+    ):
+        # As after an update: each version of the SDK has a program of its own.
+        return HARNESS_BINARY_MISSING, (
+            f"{COPILOT_SDK_NAME} must download its program once. Press Install under "
+            "Settings > Harnesses for that machine."
+        )
     if key in PROGRAMS:
         return program_state(key, harness_install.harness_cli_binary(key))
     if key == harness_install.COPILOT_KEY and not harness_install.harness_cli_installed(key):

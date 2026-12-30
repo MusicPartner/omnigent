@@ -505,7 +505,24 @@ describe("the host's account rows", () => {
     "a token from omnigent's settings that GitHub refused": [
       account(null, true, { token: "setup", refused: true }),
     ],
+    "only the sign-in of the GitHub CLI, without a terminal": [
+      account(null, true, { title: "GitHub sign-in (GitHub CLI)" }),
+    ],
+    "the GitHub CLI beside a sign-in of Copilot": [account("store-user", true)],
+    "the GitHub CLI on another host": [],
   };
+
+  it("says that sessions use the sign-in of the GitHub CLI, and offers one of Copilot's own", () => {
+    const { rows } = HOST_CASES.find(({ name }) => name.startsWith("only the sign-in of the"))!;
+    for (const harness of ["copilot", "copilot-native", "acp:copilot-cli"]) {
+      const card = copilotCredentialCopy(providers(...rows), "Laptop", harness);
+
+      expect(card.description).toBe("Signed in to GitHub with the GitHub CLI.");
+      expect(card.command).toBeUndefined();
+      expect(copilotCardLabel(rows, harness)).toBe("GitHub sign-in (GitHub CLI)");
+      expect(copilotNeedsSignIn(providers(...rows), harness)).toBe(true);
+    }
+  });
 
   it("says how to replace a stored token that GitHub refused", () => {
     const { rows } = HOST_CASES.find(({ name }) => name.endsWith("that GitHub refused"))!;

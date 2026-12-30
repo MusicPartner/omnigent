@@ -141,6 +141,11 @@ def test_the_map_reports_the_built_in_agent_beside_a_configured_one(
     }
 
 
+def _others() -> dict[str, object]:
+    states = harness_readiness.configured_harness_map()
+    return {name: state for name, state in states.items() if not name.startswith("acp")}
+
+
 @pytest.mark.parametrize("installed", [False, True], ids=["missing", "installed"])
 def test_the_periodic_check_starts_no_full_probe_and_no_agent(
     tmp_path: Path, bin_dir: Path, monkeypatch: pytest.MonkeyPatch, installed: bool
@@ -185,6 +190,23 @@ def test_an_unreadable_block_is_unconfigured_and_logged_once_per_change(
 
 def _report() -> dict[str, harness_report.HarnessReportRow]:
     return {row.harness: row for row in harness_report.build_harness_report()}
+
+
+def test_a_bad_entry_is_named_and_leaves_the_other_harnesses_their_state(
+    tmp_path: Path, bin_dir: Path
+) -> None:
+    _install(bin_dir, "copilot")
+    _configure(tmp_path, "example-agent")
+    others = _others()
+
+    _configure(tmp_path, "example-agent", env_passthrough=["TOKEN=example-secret"])
+
+    assert others and _others() == others
+    reason = (
+        'The agent "Agent 0" in config.yaml on this host: fix its env_passthrough setting there.'
+    )
+    assert _report()["acp:copilot-cli"].cannot_start == reason
+    assert fork_acp_readiness.acp_start("acp:agent-0").reason == reason
 
 
 def test_the_report_shows_the_version_of_every_configured_agent(

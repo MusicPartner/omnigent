@@ -2818,7 +2818,7 @@ wheels = [
 
 [[package]]
 name = "microsoft-copilot-sdk"
-version = "2.0.3"
+version = "2.0.16"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "httpx" },
@@ -2826,7 +2826,7 @@ dependencies = [
     { name = "python-dateutil" },
 ]
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/fb/a3/a409c7b78f9b6946800eee4454b6817320c1b70fcf1eaacbe60284f50ac4/microsoft_copilot_sdk-2.0.3-py3-none-any.whl", hash = "sha256:e2ccadb9da5fbc8982d6d882582455cd316108c8a576df1ab8780dee2d02c2fd", size = 1273482, upload-time = "2026-11-25T17:14:42.909Z" },
+    { url = "https://files.pythonhosted.org/packages/80/1e/93d9e6ba6044aee59fe99777df68995e62d25027e25aa6a8f8f17ec3bcc7/microsoft_copilot_sdk-2.0.16-py3-none-any.whl", hash = "sha256:749e14f6dd9b8611abcd5c6cfcb9421e17c6e498779c0615687ac9ee3e9846cf", size = 1460921, upload-time = "2026-12-18T16:36:25.462Z" },
 ]
 
 [[package]]

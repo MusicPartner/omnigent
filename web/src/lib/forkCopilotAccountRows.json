@@ -80,5 +80,37 @@
         "auth_type": "from an environment variable, used by sessions, refused by GitHub"
       }
     ]
+  },
+  {
+    "name": "only the sign-in of the GitHub CLI, without a terminal",
+    "storeLogins": [],
+    "githubCli": "github.com",
+    "withoutTerminal": true,
+    "rows": [
+      {
+        "id": "github:gh-cli",
+        "label": "GitHub sign-in (GitHub CLI)",
+        "auth_type": "GitHub CLI, passthrough cannot use it, used by sessions"
+      }
+    ]
+  },
+  {
+    "name": "the GitHub CLI beside a sign-in of Copilot",
+    "storeLogins": ["store-user"],
+    "lastUsed": "store-user",
+    "githubCli": "github.com",
+    "rows": [
+      {
+        "id": "github:credential-store:store-user",
+        "label": "GitHub account store-user",
+        "auth_type": "credential store, passthrough cannot use it, used by sessions"
+      }
+    ]
+  },
+  {
+    "name": "the GitHub CLI on another host",
+    "storeLogins": [],
+    "githubCli": "ghe.example.com",
+    "rows": []
   }
 ]
