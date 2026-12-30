@@ -42,6 +42,7 @@ from omnigent.onboarding.fork_acp_readiness import (
 )
 from omnigent.onboarding.fork_harness_state import (
     configured_program,
+    configured_program_state,
     is_usual_program,
     key_state,
     named_command,
@@ -179,9 +180,18 @@ def _probe_harness(key: str, spec: HarnessInstallSpec) -> _ProbedHarness:
     configured = (
         configured_program("claude-native") if key == harness_install.ANTHROPIC_FAMILY else None
     )
+    refused = None
+    if key == harness_install.OPENAI_FAMILY:
+        # Codex's row stays the usual program's, unless one that the config names is refused.
+        for harness in ("codex-native", "codex"):
+            program = configured_program(harness)
+            if program and program_state(key, program)[0] is not True:
+                state = configured_program_state(harness)
+                configured, refused = program, state[1] if state else None
+                break
     if configured:
         reached = False
-        _, cannot_start = program_state(key, configured)
+        cannot_start = refused or program_state(key, configured)[1]
         binary_present, installed = _program_version(spec, configured)
     elif not key.startswith(ACP_PREFIX):
         _, cannot_start = key_state(key)

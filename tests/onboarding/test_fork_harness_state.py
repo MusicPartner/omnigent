@@ -462,6 +462,48 @@ def test_the_version_row_of_claude_code_shows_the_program_that_the_config_names(
     assert f"{below} is too old" in (row.cannot_start or "")
 
 
+@pytest.mark.parametrize("harness", ["codex-native", "codex"])
+def test_the_version_row_of_codex_shows_a_refused_program_that_the_config_names(
+    host: Host, tmp_path: Path, harness: str
+) -> None:
+    _name, minimum, below, _update = PROGRAMS["codex"]
+    _configure(host, tmp_path, harness, minimum, below)
+    spec = harness_install.harness_install_spec("openai")
+    assert spec is not None
+
+    row = harness_report._probe_harness("openai", spec)
+
+    assert (row.installed_version, row.updatable) == (below, False)
+    assert f"`harness.{harness}.command` in config.yaml" in (row.cannot_start or "")
+
+
+@pytest.mark.parametrize(
+    ("harness", "name"), [("codex-native", "Codex"), ("copilot-native", "GitHub Copilot")]
+)
+async def test_a_create_refused_for_an_old_program_says_where_the_versions_are(
+    harness: str, name: str
+) -> None:
+    """Runs upstream's check, whose ``(version-too-low)`` the fork's sentence hangs on."""
+    from omnigent.server.routes import _session_harness_readiness as readiness
+
+    host = SimpleNamespace(user_id=None, configured_harnesses={harness: "version-too-low"})
+
+    with pytest.raises(OmnigentError) as refused:
+        await readiness.validate_create_harness_readiness(
+            harness=harness,
+            host_id="host_test",
+            parent_session_id=None,
+            inherited_runner_id=None,
+            user_id=None,
+            conversation_store=cast(Any, None),
+            host_store=cast(Any, SimpleNamespace(get_host=lambda _id: host)),
+        )
+
+    assert refused.value.message == (
+        f"{name} is too old on that host. Settings > Harnesses shows the version found and needed."
+    )
+
+
 def test_the_former_variable_of_codex_does_not_count_for_its_terminal(
     host: Host, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
