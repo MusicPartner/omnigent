@@ -23,16 +23,12 @@ from pathlib import Path
 from typing import Any
 
 from omnigent.windows_reparse import (
-    FILE_LIST_DIRECTORY,
-    FILE_READ_ATTRIBUTES,
-    SHARE_ALL,
     AliasedNameError,
     LinkComponentError,
     delete_entry,
+    entry_names,
     hold_directories,
     is_plain_name,
-    list_directory,
-    open_beneath,
 )
 
 _OpResult = dict[str, Any]
@@ -47,13 +43,7 @@ def _delete_contents(directory: int) -> None:
 
     :raises OSError: When an entry cannot be removed.
     """
-    access = FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES
-    listing = open_beneath(directory, "", access, share=SHARE_ALL)
-    try:
-        names = list_directory(listing)
-    finally:
-        os.close(listing)
-    for child in names:
+    for child in entry_names(directory):
         _delete_entry(directory, child, recursive=True)
 
 

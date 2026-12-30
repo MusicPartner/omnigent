@@ -16,6 +16,7 @@ import pytest
 
 from omnigent.inner import native_attachments, windows_attachments
 from tests._helpers.private_directory import private_directory
+from tests._helpers.windows_reparse_points import short_name
 from tests.inner.test_native_attachments import _PNG_B64
 
 pytestmark = pytest.mark.skipif(os.name != "nt", reason="Windows attachment filesystem APIs")
@@ -759,3 +760,37 @@ def test_attachment_cache_defaults_to_omnigent_folder(
     root = tmp_path / "local" / "OmnigentPrivate"
     cache = native_attachments.attachment_cache_dir(tmp_path / "bridge")
     assert cache.parent == root / "attachments"
+
+
+def _short_name(path: Path) -> str:
+    short = short_name(path)
+    if short.lower() == path.name.lower():
+        pytest.skip("8.3 short names are disabled on this volume")
+    return short
+
+
+def test_the_short_name_of_another_attachment_is_not_that_attachment(tmp_path):
+    directory = tmp_path / "cache"
+    other = windows_attachments.materialize_attachment(directory, "longfilename.txt", b"same")
+    assert other is not None
+    short = _short_name(other)
+
+    path = windows_attachments.materialize_attachment(directory, short, b"same")
+
+    assert path is not None and path.name.startswith(f"{Path(short).stem}_")
+    assert not path.samefile(other)
+    with pytest.raises(OSError, match="stored as"):
+        windows_attachments.resize_metadata_path(directory / short, width=1, height=1)
+
+
+def test_a_cache_named_by_its_short_path_is_the_same_cache(tmp_path):
+    """TEMP and LOCALAPPDATA can hold the 8.3 name of the user's profile."""
+    ancestor = tmp_path / "longdirectoryname"
+    long = windows_attachments.materialize_attachment(ancestor / "cache", "a.txt", b"a")
+    assert long is not None
+    given = tmp_path / _short_name(ancestor) / "cache"
+
+    path = windows_attachments.materialize_attachment(given, "a.txt", b"a")
+
+    assert path == given / "a.txt"
+    assert path.samefile(long)
