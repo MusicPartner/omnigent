@@ -649,8 +649,10 @@ class LeftoverQuestions:
         self._unseen, self._look_at = False, 0.0
         # Since when the log had nothing new as a look found a question on the screen.
         self._drawn_since: float | None = None
-        # When the last "Yes" was pressed, and until when it can still approve something.
-        self._pressed_at = self._lands_until = 0.0
+        # Until when the last "Yes" can still approve something, and the questions that had ended
+        # before it: Copilot's clock is not ours, so only the order in its log tells that.
+        self._lands_until = 0.0
+        self._ended_before: set[str] = set()
 
     def expect(self, events_file: Path, *, begins_turn: bool = False) -> None:
         """Watch for a question, now that a call goes on to Copilot.
@@ -910,7 +912,7 @@ class LeftoverQuestions:
                     if not may_go():
                         return _OTHER_CALL
                     if shown() and _is_announced(bridge_dir, KEY_GOES_IN):
-                        self._pressed_at = time.time()
+                        self._ended_before = set(self._log.ended)
                         bridge.send_copilot_pane_keys(bridge_dir, _FIRST_ROW)
                         self._lands_until = time.time() + _KEY_LANDS_S
                         if _in_time(done):
@@ -927,7 +929,8 @@ class LeftoverQuestions:
             if (
                 key not in self._cards
                 and key not in self._seen
-                and self._pressed_at <= _written_at(record) <= self._lands_until
+                and key not in self._ended_before
+                and _written_at(record) <= self._lands_until
                 and record["data"].get("decisionSource") == "human_response"
                 and _result(record).startswith("approved")
                 and self._approved.get(_call_id(question)) != question["permissionRequest"]

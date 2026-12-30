@@ -12,7 +12,7 @@ import textwrap
 import threading
 import time
 from collections.abc import Callable, Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -430,6 +430,7 @@ class _Copilot:
         self.ran: list[str] = []
         self.saved: list[str] = []
         self.deaf_to: tuple[str, ...] = ()
+        self.clock: Callable[[], datetime] = lambda: datetime.now(UTC)
         self.interrupt = Mock(side_effect=lambda _dir: self._stop())
         self.tell = Mock()
         self.on_a_card: Callable[[str, dict[str, Any]], bool] = lambda _tool, _arguments: False
@@ -502,7 +503,7 @@ class _Copilot:
 
     def record(self, kind: str, agent: str = "", **data: object) -> None:
         with self.log.open("a", encoding="utf-8") as log:
-            now = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+            now = self.clock().isoformat().replace("+00:00", "Z")
             record = {"id": "r", "timestamp": now, "type": kind, "data": data}
             record |= {"agentId": agent} if agent else {}
             log.write(json.dumps(record) + "\n")
@@ -1182,6 +1183,22 @@ def test_a_call_that_a_misled_key_approved_is_stopped_at_once(
 
     copilot.before_the_key = person_presses_enter
     copilot.run(first)
+    assert copilot.interrupt.called
+    assert f"a call was approved that had no card ({_OTHER_CALL})" in copilot.told()
+
+
+def test_the_order_in_the_log_tells_what_a_misled_key_approved(copilot: _Copilot) -> None:
+    """Copilot's clock can be a little behind the one that is read before the key."""
+    behind = datetime.now(UTC) - timedelta(milliseconds=5)
+
+    def person_presses_enter() -> None:
+        copilot.before_the_key, copilot.clock = lambda: None, lambda: behind
+        copilot.approve("C:\\ws\\a.txt")
+        copilot.add(_OTHER)
+
+    copilot.before_the_key = person_presses_enter
+    copilot.run(_create("C:\\ws\\a.txt"))
+    assert copilot.ran == ["C:\\ws\\a.txt", _OTHER_CALL]
     assert copilot.interrupt.called
     assert f"a call was approved that had no card ({_OTHER_CALL})" in copilot.told()
 
