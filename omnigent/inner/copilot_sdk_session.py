@@ -29,8 +29,10 @@ from omnigent.inner.copilot_hook_switch import (
 )
 from omnigent.inner.copilot_tool_hook import (
     build_pre_tool_use_hook,
+    leaves_sandbox,
     remembered_tool,
     result_answer,
+    tool_arguments,
 )
 from omnigent.inner.executor import is_interruption_marker
 from omnigent.inner.native_attachments import FRAMEWORK_NOTICE_BLOCK_TYPE, framework_notices
@@ -109,6 +111,8 @@ class CopilotSdk:
         self._bridged_tool_names: frozenset[str] = frozenset()
         # A permission request names the call, but not the sub-agent that makes it.
         self._sub_agent_calls: set[object] = set()
+        # Nor does it always say that the model asked to run the call outside the sandbox.
+        self._unsandboxed_calls: set[object] = set()
         self._judge_call = build_pre_tool_use_hook(
             lambda: executor._policy_evaluator,
             lambda: self._bridged_tool_names,
@@ -145,9 +149,13 @@ class CopilotSdk:
         return with_file_text([message for message in messages if not _only_notices(message)])
 
     async def pre_tool_use_hook(self, hook_input: Any, invocation: Any) -> dict[str, str] | None:  # type: ignore[explicit-any]
-        """Show policies a call before it runs, and note whether a sub-agent makes it."""
-        if isinstance(hook_input, dict) and "agentId" in hook_input:
-            self._sub_agent_calls.add(hook_input.get("toolCallId"))
+        """Show policies a call before it runs, and note what its permission request leaves out."""
+        if isinstance(hook_input, dict):
+            call = hook_input.get("toolCallId")
+            if "agentId" in hook_input:
+                self._sub_agent_calls.add(call)
+            if leaves_sandbox(tool_arguments(hook_input.get("toolArgs"))):
+                self._unsandboxed_calls.add(call)
         return await self._judge_call(hook_input, invocation)
 
     async def tool_result_hook(self, hook_input: Any, _invocation: Any) -> dict[str, str] | None:  # type: ignore[explicit-any]
@@ -166,13 +174,16 @@ class CopilotSdk:
         kind = getattr(request, "kind", None)
         # Two servers can have a tool of the same name.
         server = f"{getattr(request, 'server_name', '')}/" if kind == "mcp" else ""
-        bypass = getattr(request, "request_sandbox_bypass", None)
+        call = getattr(request, "tool_call_id", None)
+        bypass = (
+            getattr(request, "request_sandbox_bypass", None) or call in self._unsandboxed_calls
+        )
         return remembered_tool(
             kind,
             server + name,
             {"requestSandboxBypass": bypass},
             mode=self.permission_mode,
-            of_sub_agent=getattr(request, "tool_call_id", None) in self._sub_agent_calls,
+            of_sub_agent=call in self._sub_agent_calls,
         )
 
     async def repository_may_answer(self) -> bool:

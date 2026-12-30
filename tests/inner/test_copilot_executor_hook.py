@@ -124,17 +124,34 @@ def _write_permission() -> Any:
         # A sub-agent's file can bring its own server of that name.
         ("", False, {"agentId": "a1"}, _mcp_permission, set()),
         ("manual", False, {}, _unsandboxed, set()),
+        # The program leaves the wish out of its request when no sandbox is set up.
+        (
+            "manual",
+            False,
+            {"toolArgs": {"command": "ls", "requestSandboxBypass": True}},
+            lambda: _shell_permission("ls", "call-1"),
+            set(),
+        ),
         ("manual", False, {}, _write_permission, set()),
         ("manual", True, {}, lambda: _shell_permission("ls", "call-1"), set()),
         ("auto", False, {}, lambda: _shell_permission("ls", "call-1"), set()),
     ],
-    ids=["shell", "mcp", "sub-agent", "outside-sandbox", "file", "repository-hook", "assisted"],
+    ids=[
+        "shell",
+        "mcp",
+        "sub-agent",
+        "outside-sandbox",
+        "outside-sandbox-in-the-arguments",
+        "file",
+        "repository-hook",
+        "assisted",
+    ],
 )
 async def test_which_calls_can_be_allowed_for_the_session(
     monkeypatch: pytest.MonkeyPatch,
     mode: str,
     repository_hook: bool,
-    agent: dict[str, str],
+    agent: dict[str, Any],
     request_of: Any,
     offered: set[str],
 ) -> None:
