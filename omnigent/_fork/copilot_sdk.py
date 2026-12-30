@@ -220,6 +220,40 @@ register(
 )
 
 
+def _ask_in_plan(original: Callable, module: Any) -> Callable:
+    @functools.wraps(original)
+    def make_handler(self, tool_name):
+        run = original(self, tool_name)
+
+        async def handler(invocation: Any) -> Any:
+            arguments = module._coerce_args(getattr(invocation, "arguments", None))
+            refusal = await self._sdk.refused_in_plan(tool_name, dict(arguments))
+            if refusal is None:
+                return await run(invocation)
+            from copilot import ToolResult
+
+            return ToolResult(
+                text_result_for_llm=f"Tool {tool_name!r} did not run: {refusal}",
+                result_type="failure",
+                error=refusal,
+            )
+
+        return handler
+
+    return make_handler
+
+
+register(
+    Patch(
+        "omnigent.inner.copilot_executor",
+        "CopilotExecutor._make_handler",
+        _ask_in_plan,
+        "313ff15897a43bc3",
+        "in Plan, a person decides before one of our tools changes something",
+    )
+)
+
+
 def _refuse_mode_commands(original: Callable, _module: Any) -> Callable:
     from omnigent._fork.copilot_modes import wrap_run_turn
 

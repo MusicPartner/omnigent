@@ -92,16 +92,14 @@ _ASK_USER_UNAVAILABLE = (
 _ASK_USER_DISMISSED = "The user dismissed the question without answering."
 
 
-# Our tools that write files, run commands, or start or drive a session. A plan goes without them:
-# in Assisted and Allow all nobody is asked. Copilot keeps the plan in a file of its own.
-_LEFT_OUT_IN_PLAN = ASK_TOOLS | {
+# Our tools that write files, run commands, or start or drive a session. In Plan a person decides
+# on each call in every permission mode, as in Claude Code. The server asks about scheduled work.
+_ASKED_IN_PLAN = ASK_TOOLS | {
     "export_agent",
     "sys_call_async",
     "sys_session_message",
     "sys_session_send",
-    "sys_watch_set",
 }
-_PLAN_FIRST = "The chat is in Plan. This tool is back when the user has approved the plan."
 # Where a provider's error names a picture of the person's message.
 _CONTENT_PART = re.compile(r"\bcontent\D{1,3}(\d+)\D+image")
 # In the text of an error that carries no status.
@@ -257,9 +255,6 @@ class CopilotSdk:
             if "agentId" in hook_input:
                 self._sub_agent_calls.add(call)
             arguments = tool_arguments(hook_input.get("toolArgs"))
-            # The mode can change to Plan during a turn that began with these tools.
-            if self.execution == "plan" and hook_input.get("toolName") in _LEFT_OUT_IN_PLAN:
-                return {"permissionDecision": "deny", "permissionDecisionReason": _PLAN_FIRST}
             if leaves_sandbox(arguments):
                 self._unsandboxed_calls.add(call)
             self._judged_calls[call] = (str(hook_input.get("toolName")), arguments)
@@ -270,6 +265,29 @@ class CopilotSdk:
         if hook_input["toolName"] in self._bridged_tool_names:
             return None
         return await result_answer(self._port, hook_input)
+
+    async def refused_in_plan(self, tool: str, arguments: dict[str, Any]) -> str | None:  # type: ignore[explicit-any]
+        """Ask a person before *tool* of ours changes something in Plan; why it must not run.
+
+        The runtime takes our tools as approved, so nothing else asks in Assisted and Allow all.
+        Called where the tool runs, which no hook or setting of the runtime can skip.
+        """
+        from omnigent.inner.acp_copilot_policy_hook import GATE_REVIEW_SECONDS
+
+        if self.execution != "plan" or tool not in _ASKED_IN_PLAN:
+            return None
+        started = arguments.get("tool") if tool == "sys_call_async" else tool
+        if self.permission_mode == "manual" and started in ASK_TOOLS:
+            return None  # The server shows this card, see ``copilot_manual_tools``.
+        reviewer = self._executor._elicitation_handler
+        if reviewer is None:
+            return "The chat is in Plan and nobody can approve this call."
+        try:
+            async with asyncio.timeout(GATE_REVIEW_SECONDS):
+                approved = await reviewer(tool, arguments)
+        except Exception:  # noqa: BLE001 - a late or failed approval is a refusal
+            return "The approval was not answered in time."
+        return None if approved else "The chat is in Plan and the user did not approve this call."
 
     async def _session_rule(self, request: PermissionRequest, name: str) -> str | None:
         """The tool that "don't ask again" may cover for this call.
@@ -388,8 +406,6 @@ class CopilotSdk:
             if self.execution == "plan" or _left_plan(self._executor)
             else execution_mode()
         )
-        if execution == "plan":
-            tools = _tools_in_plan(tools)
 
         try:
             from copilot import CopilotClient, RuntimeConnection
@@ -470,15 +486,9 @@ class CopilotSdk:
     ) -> None:
         """Give an open session this turn's tools and keep its conversation.
 
-        The set differs between turns: the browser tools come only while a viewer watches, and
-        the tools that change something are back once the plan is approved.
+        The set differs between turns: the browser tools come only while a viewer watches.
         """
-        from omnigent.inner.copilot_executor import _tools_fingerprint
-
         reported = self.execution
-        if reported == "plan":
-            tools = _tools_in_plan(tools)
-            fingerprint = _tools_fingerprint(tools)
         session = state.session
         if session is not None and state.tools_fingerprint not in (None, fingerprint):
             from omnigent._fork.copilot_modes import set_modes_after_resume
@@ -1075,10 +1085,6 @@ def _follow_organization_rules(client: Any, options: dict[str, Any]) -> None:  #
         experiments = options.get("experiments") or {}
         flags = {**(experiments.get("flags") or {}), "CONTENT_EXCLUSION": True}
         options["experiments"] = {**experiments, "flags": flags}
-
-
-def _tools_in_plan(tools: list[ToolSpec]) -> list[ToolSpec]:
-    return [tool for tool in tools if tool.get("name") not in _LEFT_OUT_IN_PLAN]
 
 
 def _picture(part: object) -> tuple[str, str] | None:
