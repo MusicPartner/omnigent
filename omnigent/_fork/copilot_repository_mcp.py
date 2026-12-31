@@ -264,7 +264,7 @@ def _without_host_keys(executor: Any, config: dict[str, Any]) -> dict[str, Any]:
 
     The CLI lays a server's variables over its own environment, which holds the keys of this
     host. So one can be emptied here, but not removed. ``uv`` refuses an empty switch or path,
-    so its settings stay unless they hold a sign-in.
+    so its settings stay unless they are an address, which can hold a key, or a sign-in.
     """
     from omnigent.inner.agent_env import clean_agent_env, declared_passthrough
     from omnigent.inner.secret_env import NETWORK_REDIRECT_ENV, set_env_values
@@ -280,8 +280,9 @@ def _without_host_keys(executor: Any, config: dict[str, Any]) -> dict[str, Any]:
     env = dict.fromkeys(os.environ.keys() - inherited.keys(), "")
     for name in [name for name in env if name.startswith("UV_")]:
         setting = f"{name}={os.environ[name]}"
-        # Some package indexes take a token as the user name.
-        if not name.endswith("_USERNAME") and redact_log_text(setting) == setting:
+        # Some package indexes take a token as the user name. An empty address does no harm.
+        may_hold_key = name.endswith("_USERNAME") or "://" in setting
+        if not may_hold_key and redact_log_text(setting) == setting:
             del env[name]
     set_env_values(env, config["env"])
     return {**config, "env": env}

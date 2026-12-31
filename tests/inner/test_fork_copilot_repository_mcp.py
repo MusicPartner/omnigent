@@ -311,7 +311,6 @@ async def test_over_the_sdk_uv_keeps_its_settings_but_no_sign_in(
         "UV_NO_SYNC": "1",
         "UV_KEYRING_PROVIDER": "subprocess",
         "UV_INDEX_STRATEGY": "first-index",
-        "UV_INDEX_URL": "https://packages.example.com/simple",
         "PYTHON_KEYRING_BACKEND": "keyring.backends.null.Keyring",
     }
     sign_ins = {
@@ -320,6 +319,7 @@ async def test_over_the_sdk_uv_keeps_its_settings_but_no_sign_in(
         "UV_INDEX_WIKI_PASSWORD": "fixture",
         "UV_INDEX": "wiki=https://reader:fixture@packages.example.com/simple",
         "UV_DEFAULT_INDEX": "https://fixture@packages.example.com/simple",
+        "UV_INDEX_URL": "https://packages.example.com/fixture/simple",
     }
     for name, value in (settings | sign_ins).items():
         monkeypatch.setenv(name, value)
