@@ -305,6 +305,112 @@ describe("ManagedConnectionsSettings", () => {
     expect(screen.getByTestId("mc-model-unlabelled")).toHaveTextContent("Not reported");
   });
 
+  const openAndDiscover = async (saved: object[], listed: string[]) => {
+    api.listManagedConnections.mockResolvedValue([{ ...CONNECTION, models: saved }]);
+    api.discoverManagedConnectionModels.mockResolvedValue({
+      models: listed.map((id) => ({ id, wire_api: "responses", harnesses: ["codex"] })),
+      warnings: [],
+      unlisted: [],
+      suggested_defaults: {},
+    });
+    renderWithClient(<ManagedConnectionsSettings />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    const discover = screen.getByRole("button", { name: "Discover models" });
+    return async (press: number) => {
+      fireEvent.click(discover);
+      await waitFor(() => expect(api.discoverManagedConnectionModels).toHaveBeenCalledTimes(press));
+      await screen.findByTestId(`mc-model-${listed.at(-1)}`);
+      await waitFor(() => expect(discover).toBeEnabled());
+    };
+  };
+  const rowIds = () =>
+    screen.getAllByTestId(/^mc-model-(?!table)/).map((row) => row.dataset.testid?.slice(9));
+  const summary = () => screen.queryByTestId("mc-discovery-summary")?.textContent ?? null;
+  const codex = (id: string, extra = {}) => ({ id, harnesses: ["codex"], ...extra });
+
+  it.each([
+    [["a"], ["a", "b", "c"], "2 new models found, not selected.", ["b", "c"]],
+    [["a"], ["a", "b"], "1 new model found, not selected.", ["b"]],
+    [["a"], ["a"], null, []],
+    [[], ["a", "b"], null, []],
+  ])("marks the new models: saved %j, listed %j", async (saved, listed, text, marked) => {
+    const press = await openAndDiscover(
+      saved.map((id) => codex(id)),
+      listed,
+    );
+    // A second press says the same: the new rows are still neither saved nor selected.
+    const marks = () =>
+      rowIds().filter((id) => within(screen.getByTestId(`mc-model-${id}`)).queryByText("New"));
+    await press(1);
+    expect([summary(), marks()]).toEqual([text, marked]);
+    await press(2);
+    expect([summary(), marks()]).toEqual([text, marked]);
+  });
+
+  it.each([
+    [
+      [codex("a"), codex("old")],
+      ["a"],
+      "1 model is no longer offered by the gateway. old is selected for Codex.",
+    ],
+    [
+      [codex("a"), codex("old", { default: true })],
+      ["a"],
+      "1 model is no longer offered by the gateway. old is the default for Codex; choose another.",
+    ],
+    [
+      [codex("old"), codex("older")],
+      ["new"],
+      "1 new model found, not selected. 2 models are no longer offered by the gateway. " +
+        "old is selected for Codex. older is selected for Codex.",
+    ],
+  ])("marks what is no longer offered and drops it on save: %#", async (saved, listed, text) => {
+    api.updateManagedConnection.mockResolvedValue(CONNECTION);
+    const press = await openAndDiscover(saved, listed);
+    await press(1);
+    expect(summary()).toBe(text);
+    await press(2);
+    expect(summary()).toBe(text);
+    const row = screen.getByTestId("mc-model-old");
+    expect(row).toHaveTextContent("No longer offered");
+    expect(within(row).getByRole("checkbox", { name: "Codex uses old" })).toBeDisabled();
+    expect(within(row).queryByRole("radio")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(api.updateManagedConnection).toHaveBeenCalledTimes(1));
+    const sent = api.updateManagedConnection.mock.calls[0][1].models;
+    expect(sent.map((model: { id: string }) => model.id)).not.toContain("old");
+  });
+
+  it("sorts by provider and name, and leaves a typed row at the end until discovery", async () => {
+    const saved = ["openai:gpt-10", "plain", "azure:b", "openai:GPT-9", "azure:A"];
+    const sorted = ["plain", "azure:A", "azure:b", "openai:GPT-9", "openai:gpt-10"];
+    const press = await openAndDiscover(
+      saved.map((id) => codex(id)),
+      [...saved, "azure:c"],
+    );
+    expect(rowIds()).toEqual(sorted);
+    fireEvent.change(screen.getByRole("textbox", { name: /model/i }), {
+      target: { value: "azure:0" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^Add/ }));
+    expect(rowIds()).toEqual([...sorted, "azure:0"]);
+    api.discoverManagedConnectionModels.mockResolvedValue({
+      models: [...saved, "azure:c", "azure:0"].map((id) => ({ id, harnesses: ["codex"] })),
+      warnings: [],
+      unlisted: [],
+      suggested_defaults: {},
+    });
+    await press(1);
+    expect(rowIds()).toEqual([
+      "plain",
+      "azure:0",
+      "azure:A",
+      "azure:b",
+      "azure:c",
+      ...sorted.slice(3),
+    ]);
+  });
+
   it("discovers models, saves the chosen default and leaves the automatic pick to the server", async () => {
     api.listManagedConnections.mockResolvedValue([
       {
@@ -340,7 +446,7 @@ describe("ManagedConnectionsSettings", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
     fireEvent.click(screen.getByRole("button", { name: "Discover models" }));
     await waitFor(() => expect(api.discoverManagedConnectionModels).toHaveBeenCalledWith("c1"));
-    expect(await screen.findByTestId("mc-unlisted")).toHaveTextContent("gpt-5-retired");
+    expect(await screen.findByTestId("mc-discovery-summary")).toHaveTextContent("gpt-5-retired");
     fireEvent.click(screen.getByRole("checkbox", { name: "Codex uses gpt-6-luna" }));
     fireEvent.click(screen.getByRole("radio", { name: "Codex default gpt-6-luna" }));
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
