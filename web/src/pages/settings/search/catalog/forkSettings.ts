@@ -81,7 +81,7 @@ export type HarnessVersionEntry = ReturnType<typeof HARNESS_VERSION_ENTRIES.entr
 /** "+N more" on each Copilot harness's account line: every GitHub account of the machine. */
 export const COPILOT_ACCOUNTS_ENTRIES = harnessEntryFamily({
   key: "copilot-accounts",
-  members: ["copilot-native", "acp:copilot-cli"] as const,
+  members: ["copilot-native", "copilot", "acp:copilot-cli"] as const,
   build: (harness) => {
     const name = harnessName(harness);
     return settingsEntry({

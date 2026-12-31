@@ -258,6 +258,7 @@ export const SKILL_PAGE_HARNESSES = [
   "claude-native",
   "codex-native",
   "cursor-native",
+  "copilot",
   "acp:copilot-cli",
   "copilot-native",
 ] as const satisfies readonly NativeHarnessId[];
@@ -274,6 +275,7 @@ export const INVENTORY_PAGE_HARNESSES = [
   "codex-native",
   "cursor-native",
   "pi-native",
+  "copilot",
   "acp:copilot-cli",
   "copilot-native",
 ] as const satisfies readonly NativeHarnessId[];

@@ -4,7 +4,23 @@ import type { Host } from "@/hooks/useHosts";
 import { buildAcpHarnessRows, rowUnreported } from "@/lib/harnessRows";
 import { nativeCodingAgentForHarness } from "@/lib/nativeCodingAgents";
 
-import { FORK_ACP_ALWAYS_IDS, FORK_ACP_DISPLAY_NAMES } from "./forkHarnessRows";
+import {
+  COPILOT_SDK_ROW,
+  FORK_ACP_ALWAYS_IDS,
+  FORK_ACP_DISPLAY_NAMES,
+  FORK_GRID_ROWS,
+} from "./forkHarnessRows";
+
+describe("fork grid rows", () => {
+  it("adds the headless GitHub Copilot as an SDK row on the main grid", () => {
+    expect(FORK_GRID_ROWS).toEqual([COPILOT_SDK_ROW]);
+    expect(COPILOT_SDK_ROW).toMatchObject({
+      harness: "copilot",
+      kind: "sdk",
+      name: "GitHub Copilot (SDK)",
+    });
+  });
+});
 
 describe("fork ACP display names", () => {
   it("names the Copilot CLI in the ACP section, whatever the host reports", () => {
@@ -46,9 +62,10 @@ describe("fork ACP display names", () => {
   });
 });
 
-it("names the two Copilot harnesses apart in Settings", () => {
+it("names the three Copilot harnesses apart in Settings", () => {
   expect([
     nativeCodingAgentForHarness("copilot-native")?.displayName,
+    COPILOT_SDK_ROW.name,
     FORK_ACP_DISPLAY_NAMES["acp:copilot-cli"],
-  ]).toEqual(["GitHub Copilot", "Copilot ACP"]);
+  ]).toEqual(["GitHub Copilot", "GitHub Copilot (SDK)", "Copilot ACP"]);
 });

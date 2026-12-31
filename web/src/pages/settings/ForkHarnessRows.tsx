@@ -19,7 +19,12 @@ import type { HarnessVersions } from "@/hooks/useHarnessReport";
 import type { HarnessVersionView } from "@/lib/harnessReport";
 import { HarnessVersionFooter } from "./HarnessVersionInfo";
 import { buildAcpHarnessRows, rowUnreported, type HarnessRow } from "@/lib/harnessRows";
-import { FORK_ACP_ALWAYS_IDS, forkAcpDisplayNames, isCustomAcpAgent } from "@/lib/forkHarnessRows";
+import {
+  FORK_ACP_ALWAYS_IDS,
+  FORK_GRID_ROWS,
+  forkAcpDisplayNames,
+  isCustomAcpAgent,
+} from "@/lib/forkHarnessRows";
 import {
   copilotProviders,
   copilotSignInStatus,
@@ -99,6 +104,7 @@ export function useHarnessRows(
     () =>
       [
         ...native,
+        ...FORK_GRID_ROWS,
         ...buildAcpHarnessRows({
           hosts: sortedHosts,
           builtinIds: acpHarnessIds,

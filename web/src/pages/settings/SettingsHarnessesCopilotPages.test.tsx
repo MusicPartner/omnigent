@@ -136,6 +136,8 @@ const TERMINAL_ONLY: Host = {
   configured_harnesses: { "copilot-native": true },
 };
 
+const SDK_ONLY: Host = { ...TERMINAL_ONLY, configured_harnesses: { copilot: true } };
+
 const CLI_ONLY: Host = {
   host_id: "h1",
   name: "my-laptop",
@@ -144,25 +146,32 @@ const CLI_ONLY: Host = {
   configured_harnesses: { "acp:copilot-cli": true },
 };
 
-it("shows two Copilots, and a third only for an entry with other arguments", () => {
+it("shows three Copilots, and a fourth only for an entry with other arguments", () => {
   const configured = { "copilot-native": true, copilot: true, "acp:copilot-cli": true };
   hosts = [{ ...CLI_ONLY, configured_harnesses: configured }];
   renderAt("/settings/harnesses");
   const cards = () =>
     screen.getAllByTestId(/^harness-card-.*copilot/).map((card) => card.dataset.testid);
-  const two = ["harness-card-copilot-native", "harness-card-acp:copilot-cli"];
-  expect(cards()).toEqual(two);
+  const three = [
+    "harness-card-copilot-native",
+    "harness-card-copilot",
+    "harness-card-acp:copilot-cli",
+  ];
+  expect(cards()).toEqual(three);
   const search = (value: string) =>
     fireEvent.change(screen.getByTestId("harness-search"), { target: { value } });
   search("Copilot CLI");
-  expect(cards()).toEqual(two);
+  expect(cards()).toEqual(three);
+
+  search("SDK");
+  expect(cards()).toEqual(["harness-card-copilot"]);
 
   cleanup();
   hosts = [
     { ...CLI_ONLY, configured_harnesses: { ...configured, "acp:copilot-cli--review": true } },
   ];
   renderAt("/settings/harnesses");
-  expect(cards()).toEqual([...two, "harness-card-acp:copilot-cli--review"]);
+  expect(cards()).toEqual([...three, "harness-card-acp:copilot-cli--review"]);
 });
 
 it("says what policies check for a Copilot entry with other arguments", () => {
@@ -242,6 +251,7 @@ describe("GitHub Copilot page", () => {
 
   it.each([
     ["copilot-native", TERMINAL_ONLY],
+    ["copilot", SDK_ONLY],
     ["acp:copilot-cli", CLI_ONLY],
   ] as const)("switches a server off and asks for its tools on %s", async (harness, host) => {
     hosts = [host];
@@ -268,6 +278,7 @@ describe("GitHub Copilot page", () => {
 
   it.each([
     ["copilot-native", TERMINAL_ONLY],
+    ["copilot", SDK_ONLY],
     ["acp:copilot-cli", CLI_ONLY],
   ] as const)("opens a skill's contents on %s", (harness, host) => {
     hosts = [host];

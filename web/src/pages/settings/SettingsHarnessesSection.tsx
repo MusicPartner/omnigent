@@ -1080,7 +1080,7 @@ function ReadyNotice({
 
 function StartupSettings({ host, harness, acp }: { host: Host; harness: string; acp?: boolean }) {
   const { data, error, isPending } = useHarnessStartup(host.host_id, harness);
-  const { source, hiddenArgs } = Details.startupText(harness, host.name, acp, data);
+  const { source, hiddenArgs, missing } = Details.startupText(harness, host.name, acp, data);
   if (error instanceof ApiError && error.status === 404) return null;
   if (isPending) return <p className="text-ui text-muted-foreground">Loading launch settings…</p>;
   if (error || !data) {
@@ -1108,9 +1108,7 @@ function StartupSettings({ host, harness, acp }: { host: Host; harness: string; 
         <code className="rounded-xl border border-border p-3 text-ui break-all">
           {data.resolved_path ?? data.command}
         </code>
-        {!data.resolved_path && (
-          <p className="text-xs text-muted-foreground">Executable not found.</p>
-        )}
+        {!data.resolved_path && <p className="text-xs text-muted-foreground">{missing}</p>}
       </div>
       <div className="flex flex-col gap-2">
         <h3 className="text-ui font-medium">Environment</h3>
