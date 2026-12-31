@@ -29,7 +29,11 @@ from typing import Any
 from packaging.version import InvalidVersion, Version
 
 from omnigent import update_check
-from omnigent._fork.harness_version_sources import LatestVersionSource
+from omnigent._fork.harness_version_sources import (
+    INSTALLER_LOOKUPS,
+    PACKAGE_INSTALLER,
+    LatestVersionSource,
+)
 
 STATUS_OK = "ok"
 STATUS_UPDATE_AVAILABLE = "update-available"
@@ -206,6 +210,8 @@ def fetch_latest_version_for_source(source: LatestVersionSource, timeout_s: floa
     :raises OSError: On network or HTTP failure.
     :raises ValueError: When the response has no usable version.
     """
+    if source.kind == PACKAGE_INSTALLER:
+        return INSTALLER_LOOKUPS[source.name](timeout_s)
     payload = fetch_registry_json(latest_version_url(source), timeout_s)
     version = latest_version_from_payload(payload)
     if version is None:
