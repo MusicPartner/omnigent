@@ -67,6 +67,30 @@ def test_readiness_keeps_token_priority(monkeypatch: pytest.MonkeyPatch) -> None
     assert harness_readiness._harness_availability("copilot") is True
 
 
+def test_a_cli_login_does_not_stand_in_for_a_provider_without_a_key(
+    monkeypatch: pytest.MonkeyPatch, _isolated_credentials: Path, tmp_path: Path
+) -> None:
+    _write_login(_isolated_credentials)
+    monkeypatch.setenv("OMNIGENT_CONFIG_HOME", str(tmp_path))
+    monkeypatch.delenv("ROUTER_KEY", raising=False)
+    monkeypatch.delenv("OMNIGENT_ROUTER_KEY", raising=False)
+    router = {
+        "kind": "gateway",
+        "openai": {"base_url": "https://llm.example.com/v1", "api_key_ref": "env:ROUTER_KEY"},
+    }
+    (tmp_path / "config.yaml").write_text(
+        json.dumps(
+            {
+                "providers": {"router": router},
+                "copilot": {"backend": "provider", "provider": "router"},
+            }
+        ),
+        "utf-8",
+    )
+
+    assert harness_readiness._harness_availability("copilot") is False
+
+
 async def test_client_gets_no_token_so_the_sdk_uses_the_cli_login(
     monkeypatch: pytest.MonkeyPatch, _isolated_credentials: Path
 ) -> None:

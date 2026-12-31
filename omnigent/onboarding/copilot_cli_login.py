@@ -336,13 +336,20 @@ def wrap_harness_availability(
             return result
         from omnigent.harness_availability import HARNESS_BINARY_MISSING
         from omnigent.model_routes import sign_in_adapter
-        from omnigent.onboarding.copilot_auth import copilot_sdk_installed
+        from omnigent.onboarding.copilot_auth import (
+            COPILOT_BACKEND_PROVIDER,
+            copilot_backend,
+            copilot_sdk_installed,
+        )
         from omnigent.onboarding.harness_readiness import COPILOT_KEY
 
         if canonical != COPILOT_KEY:
             return result
         if not copilot_sdk_installed():
             return HARNESS_BINARY_MISSING
+        # A selected provider is what launches, so a sign-in can't stand in for it.
+        if copilot_backend() == COPILOT_BACKEND_PROVIDER:
+            return result
         sign_in = sign_in_adapter("copilot")
         if result is not True and sign_in is not None and sign_in.present(host=_configured_host()):
             return True
