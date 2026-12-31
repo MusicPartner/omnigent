@@ -515,6 +515,7 @@ function ManagedConnectionForm({
         harnesses={draft.harnesses}
         passthroughFamilies={passthroughFamilies}
         models={draft.models}
+        limited={draft.modelAllowlists ?? []}
         unsaved={unsaved}
         onChange={(models) => set("models", models)}
       />

@@ -305,8 +305,10 @@ describe("ManagedConnectionsSettings", () => {
     expect(screen.getByTestId("mc-model-unlabelled")).toHaveTextContent("Not reported");
   });
 
-  const openAndDiscover = async (saved: object[], listed: string[]) => {
-    api.listManagedConnections.mockResolvedValue([{ ...CONNECTION, models: saved }]);
+  const openAndDiscover = async (saved: object[], listed: string[], limited: string[] = []) => {
+    api.listManagedConnections.mockResolvedValue([
+      { ...CONNECTION, models: saved, model_allowlists: limited },
+    ]);
     api.discoverManagedConnectionModels.mockResolvedValue({
       models: listed.map((id) => ({ id, wire_api: "responses", harnesses: ["codex"] })),
       warnings: [],
@@ -351,35 +353,47 @@ describe("ManagedConnectionsSettings", () => {
     [
       [codex("a"), codex("old")],
       ["a"],
-      "1 model is no longer offered by the gateway. old is selected for Codex.",
+      "1 model is no longer offered by the gateway; saving removes it. old is selected for Codex.",
+      [],
     ],
     [
       [codex("a"), codex("old", { default: true })],
       ["a"],
-      "1 model is no longer offered by the gateway. old is the default for Codex; choose another.",
+      "1 model is no longer offered by the gateway; saving removes it. old is the default for Codex; choose another before you save, or the first offered model is used.",
+      ["codex"],
     ],
     [
       [codex("old"), codex("older")],
       ["new"],
-      "1 new model found, not selected. 2 models are no longer offered by the gateway. " +
+      "1 new model found, not selected. 2 models are no longer offered by the gateway; saving removes them. " +
         "old is selected for Codex. older is selected for Codex.",
+      [],
     ],
-  ])("marks what is no longer offered and drops it on save: %#", async (saved, listed, text) => {
-    api.updateManagedConnection.mockResolvedValue(CONNECTION);
-    const press = await openAndDiscover(saved, listed);
-    await press(1);
-    expect(summary()).toBe(text);
-    await press(2);
-    expect(summary()).toBe(text);
-    const row = screen.getByTestId("mc-model-old");
-    expect(row).toHaveTextContent("No longer offered");
-    expect(within(row).getByRole("checkbox", { name: "Codex uses old" })).toBeDisabled();
-    expect(within(row).queryByRole("radio")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
-    await waitFor(() => expect(api.updateManagedConnection).toHaveBeenCalledTimes(1));
-    const sent = api.updateManagedConnection.mock.calls[0][1].models;
-    expect(sent.map((model: { id: string }) => model.id)).not.toContain("old");
-  });
+    [
+      [codex("a"), codex("old", { default: true })],
+      ["a"],
+      "1 model is no longer offered by the gateway; saving removes it. old is selected for Codex.",
+      [],
+    ],
+  ])(
+    "marks what is no longer offered and drops it on save: %#",
+    async (saved, listed, text, limited) => {
+      api.updateManagedConnection.mockResolvedValue(CONNECTION);
+      const press = await openAndDiscover(saved, listed, limited);
+      await press(1);
+      expect(summary()).toBe(text);
+      await press(2);
+      expect(summary()).toBe(text);
+      const row = screen.getByTestId("mc-model-old");
+      expect(row).toHaveTextContent("No longer offered");
+      expect(within(row).getByRole("checkbox", { name: "Codex uses old" })).toBeDisabled();
+      expect(within(row).queryByRole("radio")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+      await waitFor(() => expect(api.updateManagedConnection).toHaveBeenCalledTimes(1));
+      const sent = api.updateManagedConnection.mock.calls[0][1].models;
+      expect(sent.map((model: { id: string }) => model.id)).not.toContain("old");
+    },
+  );
 
   it("sorts by provider and name, and leaves a typed row at the end until discovery", async () => {
     const saved = ["openai:gpt-10", "plain", "azure:b", "openai:GPT-9", "azure:A"];

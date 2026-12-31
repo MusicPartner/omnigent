@@ -101,19 +101,26 @@ function byProviderAndName(a: DraftModel, b: DraftModel): number {
 }
 
 /** What the last discovery changed, as one message; empty when it changed nothing. */
-function discoverySummary(added: number, gone: readonly DraftModel[]): string {
+function discoverySummary(
+  added: number,
+  gone: readonly DraftModel[],
+  limited: readonly ConnectionFamily[],
+): string {
   const sentences: string[] = [];
   if (added > 0) {
     sentences.push(`${added} new ${added === 1 ? "model" : "models"} found, not selected.`);
   }
   if (gone.length > 0) {
-    const count = gone.length === 1 ? "1 model is" : `${gone.length} models are`;
-    sentences.push(`${count} no longer offered by the gateway.`);
+    const [count, them] =
+      gone.length === 1 ? ["1 model is", "it"] : [`${gone.length} models are`, "them"];
+    sentences.push(`${count} no longer offered by the gateway; saving removes ${them}.`);
   }
   for (const { id, harnesses, defaults } of gone) {
+    // A default counts only while the harness is limited to the selected models.
+    const lost = defaults.filter((family) => limited.includes(family));
     sentences.push(
-      defaults.length > 0
-        ? `${id} is the default for ${harnessNamesAnd(defaults)}; choose another.`
+      lost.length > 0
+        ? `${id} is the default for ${harnessNamesAnd(lost)}; choose another before you save, or the first offered model is used.`
         : `${id} is selected for ${harnessNamesAnd(harnesses)}.`,
     );
   }
@@ -271,6 +278,7 @@ export function ManagedConnectionModels({
   harnesses,
   passthroughFamilies,
   models,
+  limited,
   unsaved,
   onChange,
 }: {
@@ -281,6 +289,8 @@ export function ManagedConnectionModels({
   /** The harnesses on passthrough: their models cannot be listed or tested here. */
   passthroughFamilies: ConnectionFamily[];
   models: DraftModel[];
+  /** The harnesses limited to their selected models, as the form will save them. */
+  limited: ConnectionFamily[];
   /** The form changes the gateway, keys or harnesses, which Discover and Test do not see yet. */
   unsaved: boolean;
   onChange: (models: DraftModel[]) => void;
@@ -335,7 +345,7 @@ export function ManagedConnectionModels({
     ...models.filter((row) => typed.includes(row.id)),
   ];
   const unselected = models.filter((row) => added.includes(row.id) && row.harnesses.length === 0);
-  const summary = discoverySummary(unselected.length, dropped);
+  const summary = discoverySummary(unselected.length, dropped, limited);
 
   return (
     <>
