@@ -118,6 +118,7 @@ def test_an_sdk_without_its_private_lookup_leaves_the_other_harnesses(monkeypatc
 )
 def test_install_downloads_the_program_of_an_sdk_that_is_there(monkeypatch, tmp_path, prepare):
     _sdk(monkeypatch, tmp_path, "stand-in")
+    monkeypatch.setattr(install, "_upgrade_sdk", lambda: True)
     assert _sdk_state(monkeypatch) == HARNESS_BINARY_MISSING
     prepare()
     assert _sdk_state(monkeypatch) is True
@@ -155,6 +156,7 @@ def test_explicit_sdk_install(monkeypatch, case):
         return subprocess.CompletedProcess(argv, 0)
 
     monkeypatch.setattr(install, "copilot_legacy_sdk_installed", lambda: False)
+    monkeypatch.setattr(install, "_upgrade_sdk", lambda: True)
     monkeypatch.setattr(install, "copilot_sdk_installed", lambda: present)
     monkeypatch.setattr(copilot_auth, "copilot_sdk_installed", lambda: present)
     monkeypatch.setattr(install, "copilot_install_command", lambda: package)

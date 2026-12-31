@@ -22,8 +22,10 @@ import dataclasses
 import functools
 from typing import Any
 
+from omnigent._fork.harness_version_sources import INSTALLER_LOOKUPS
 from omnigent._fork.patches import Patch, register
 from omnigent.harness_availability import HARNESS_CLI_UNRESPONSIVE
+from omnigent.onboarding.copilot_sdk_distribution import COPILOT_SDK_DISTRIBUTION
 
 _INSTALL = "omnigent.onboarding.harness_install"
 
@@ -32,6 +34,11 @@ def _leaf() -> Any:
     from omnigent.onboarding import fork_copilot_install
 
     return fork_copilot_install
+
+
+INSTALLER_LOOKUPS[COPILOT_SDK_DISTRIBUTION] = lambda timeout_s: _leaf().newest_copilot_sdk_version(
+    timeout_s
+)
 
 
 def _native_harnesses() -> frozenset[str]:
@@ -85,7 +92,7 @@ def _try_install(original: Any, module: Any) -> Any:
         )
 
         if key == _leaf().COPILOT_SDK_KEY:
-            return _leaf().install_copilot_sdk_for_host()
+            return _leaf().install_copilot_sdk_for_host(update=update)
         if key == _leaf().COPILOT_CLI_KEY and (program := module.harness_cli_binary(key)):
             if update or not module.harness_cli_installed(key):
                 return _leaf().update_copilot_cli(program)
@@ -274,6 +281,27 @@ def _install_prompt(original: Any, _module: Any) -> Any:
     return _prompt_install_copilot
 
 
+def _program_offer(original: Any, _module: Any) -> Any:
+    @functools.wraps(original)
+    def _manage_copilot_harness() -> None:
+        from omnigent.onboarding.fork_copilot_names import COPILOT_SDK_NAME
+        from omnigent.onboarding.interactive import console, select
+
+        leaf = _leaf()
+        # With the SDK there but not its program, upstream offers no install.
+        if leaf.copilot_sdk_installed() and not leaf.copilot_sdk_is_installed():
+            title = f"{COPILOT_SDK_NAME} has not downloaded its program. Download it now?"
+            choice = select(title, ["Download it now", "Not now"], clear_on_exit=True)
+            if choice < 0:
+                return
+            if choice == 0:
+                reason = leaf.install_copilot_sdk_for_host().reason
+                console.print(f"  {reason or '✓ The program is downloaded.'}")
+        original()
+
+    return _manage_copilot_harness
+
+
 for _attr, _factory, _fingerprint, _why in (
     (
         "ui_installable_harnesses",
@@ -393,6 +421,13 @@ for _module_name, _attr, _factory, _fingerprint, _why in (
         "6a15db91b4436a38",
         "name the uninstall of a leftover SDK 1.x instead of offering an install",
     ),
+    (
+        "omnigent.cli_config",
+        "_manage_copilot_harness",
+        _program_offer,
+        "c08d5c5770dea82f",
+        "offer the download of the SDK's program when only that is missing",
+    ),
 ):
     register(Patch(_module_name, _attr, _factory, _fingerprint, _why))
 
@@ -401,7 +436,7 @@ register(
         "omnigent.onboarding.harness_readiness",
         "_harness_availability_core",
         _availability,
-        "aa61a008f06ce63b",
+        "0b346e0451b4fb54",
         "report native Copilot as binary-missing or version-too-low when it cannot start",
     )
 )

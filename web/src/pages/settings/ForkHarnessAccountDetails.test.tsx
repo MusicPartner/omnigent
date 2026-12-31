@@ -279,6 +279,7 @@ describe("GitHub Copilot page", () => {
 
 describe.each([
   ["copilot-native", "copilot"],
+  ["copilot", "copilot"],
   ["acp:copilot-cli", "acp:copilot-cli"],
   ["acp:copilot-cli--review", "acp:copilot-cli"],
 ])("Switch account on the page of %s", (harness, accountKey) => {
@@ -397,6 +398,7 @@ describe("Copilot CLI page", () => {
 // a person's entry that starts the same program with other arguments.
 describe.each([
   ["copilot-native", "copilot"],
+  ["copilot", "copilot"],
   ["acp:copilot-cli", "acp:copilot-cli"],
   ["acp:copilot-cli--review", "acp:copilot-cli"],
 ])("the %s account line", (harness, accountKey) => {
@@ -499,7 +501,9 @@ describe.each([
     renderAt("/settings/harnesses");
 
     expect(within(card()).getByText("Configured").parentElement).toHaveTextContent(
-      "Configured · GitHub account second-login",
+      harness === "copilot"
+        ? "Configured · GitHub token stored by omnigent setup +1 more"
+        : "Configured · GitHub account second-login",
     );
   });
 

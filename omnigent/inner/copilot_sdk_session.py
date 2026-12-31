@@ -346,7 +346,9 @@ class CopilotSdk:
         if executor._gateway is not None and requested:
             return _gateway_wire_model(requested)
         if executor._provider is not None:
-            return requested  # the provider's own model id, not a Copilot catalog id
+            # The spawn env resolved this launch's model against the provider's
+            # aliases; a raw per-turn value would bypass them. Not a Copilot catalog id.
+            return executor._model_override or requested
         return _resolve_model(requested)
 
     async def _session_provider(

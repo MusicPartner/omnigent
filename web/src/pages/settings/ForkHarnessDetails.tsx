@@ -7,7 +7,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useSearchParams } from "@/lib/routing";
 import { useHarnessStartup, type HarnessStartup, type Host } from "@/hooks/useHosts";
 import type { InventoryHarness } from "@/hooks/useHarnessInventory";
-import { startupSourceText } from "@/lib/harnessStartupSource";
+import { startupMissingExecutableText, startupSourceText } from "@/lib/harnessStartupSource";
 import { ApiError } from "@/lib/sessionsApi";
 import { REPLACE_TOKEN } from "./search/catalog/forkHarnessMembers";
 import { harnessRowEntries } from "./search/catalog/forkHarnessPages";
@@ -404,7 +404,7 @@ export function CredentialPanel({
   );
 }
 
-/** The launch settings' wording for one harness; its host's report fills in the source. */
+/** The launch settings' wording for one harness; its host's report fills in the last two. */
 export function startupText(
   harness: string,
   machine: string,
@@ -417,5 +417,6 @@ export function startupText(
         ? " (values not shown)"
         : `. Update ${machine} to view values.`,
     source: data && startupSourceText(harness, machine, data),
+    missing: data && startupMissingExecutableText(harness, data),
   };
 }

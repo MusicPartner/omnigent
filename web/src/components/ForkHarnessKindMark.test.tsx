@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ComposerAgentIcon } from "./ComposerAgentIcon";
 import { ComposerAgentIcon as NewChatAgentIcon } from "@/shell/NewChatDialog";
-import { FORK_ACP_DISPLAY_NAMES } from "@/lib/forkHarnessRows";
+import { COPILOT_SDK_ROW, FORK_ACP_DISPLAY_NAMES } from "@/lib/forkHarnessRows";
 import { buildAcpHarnessRows } from "@/lib/harnessRows";
 import { PALETTES } from "@/lib/themePalette";
 
@@ -112,6 +112,7 @@ it("asks the harness catalog only for an id it does not know itself", async () =
 });
 
 const settingsRows = [
+  COPILOT_SDK_ROW,
   ...buildAcpHarnessRows({
     hosts: [],
     builtinIds: new Set(),

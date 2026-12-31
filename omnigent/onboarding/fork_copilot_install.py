@@ -15,6 +15,7 @@ Registered through ``omnigent/_fork/copilot_harness_install.py``. Two harnesses:
 from __future__ import annotations
 
 import importlib
+import json
 import os
 import shutil
 import subprocess
@@ -23,6 +24,8 @@ import threading
 from collections.abc import Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+
+from packaging.version import Version
 
 from omnigent import _platform
 from omnigent._platform import resolve_cli_binary
@@ -70,6 +73,8 @@ COPILOT_NATIVE_HARNESSES = frozenset(
 _COPILOT_CLI_BINARY = COPILOT_CLI.program
 _COPILOT_CLI_WINGET_ID = "GitHub.Copilot"
 # Both subprocesses must finish inside the server's 420 s reply window.
+# The range of the ``copilot`` extra in pyproject.toml.
+COPILOT_SDK_REQUIREMENT = f"{COPILOT_SDK_DISTRIBUTION}>=2,<3"
 _WEB_INSTALL_TIMEOUT_S = 300.0
 _WEB_RUNTIME_TIMEOUT_S = 100.0
 # A runtime that is there already is used again.
@@ -382,8 +387,67 @@ def _install_sdk_extra() -> bool:
     return copilot_sdk_installed()
 
 
-def install_copilot_sdk_for_host() -> HarnessInstallResult:
-    """Install the Copilot SDK extra for a web install request.
+def newest_copilot_sdk_version(timeout_s: float) -> str:
+    """Return the SDK version that an install in this environment would get now.
+
+    :raises OSError: When the installer cannot be run or does not answer in time.
+    :raises ValueError: When it names no release of SDK 2.
+    """
+    uv = shutil.which("uv")
+    if uv:
+        command = [uv, "pip", "compile", "-", "--python", sys.executable]
+        command += ["--no-deps", "--no-header", "--no-annotate"]
+    else:
+        command = [sys.executable, "-P", "-m", "pip", "install", COPILOT_SDK_REQUIREMENT]
+        command += ["--dry-run", "--quiet", "--no-deps", "--ignore-installed", "--report", "-"]
+    try:
+        answer = subprocess.run(
+            command,
+            input=COPILOT_SDK_REQUIREMENT if uv else None,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=timeout_s,
+        ).stdout
+    except subprocess.SubprocessError as exc:
+        raise OSError("the package installer did not answer") from exc
+    if uv:
+        found = [line.partition("==")[2].strip() for line in answer.splitlines() if "==" in line]
+    else:
+        found = [item["metadata"]["version"] for item in json.loads(answer).get("install", [])]
+    for text in found:
+        version = Version(text)
+        if version.major == 2 and not version.is_prerelease:
+            return text
+    raise ValueError("the package installer named no release of SDK 2")
+
+
+def _upgrade_sdk() -> bool:
+    """Bring an installed SDK to the newest release of its range; return whether that ran."""
+    uv = shutil.which("uv")
+    if uv:
+        command = [uv, "pip", "install", "--python", sys.executable]
+        command += ["--upgrade-package", COPILOT_SDK_DISTRIBUTION]
+    else:
+        command = [sys.executable, "-P", "-m", "pip", "install", "--upgrade"]
+    try:
+        subprocess.run(
+            [*command, COPILOT_SDK_REQUIREMENT], check=True, timeout=_WEB_INSTALL_TIMEOUT_S
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return True
+
+
+def _forget_loaded_sdk() -> None:
+    """Make the next import read the SDK on disk, which names the runtime it needs."""
+    for name in [name for name in sys.modules if name.partition(".")[0] == "copilot"]:
+        del sys.modules[name]
+    importlib.invalidate_caches()
+
+
+def install_copilot_sdk_for_host(*, update: bool = False) -> HarnessInstallResult:
+    """Install the Copilot SDK extra for a web install or update request.
 
     A legacy SDK is never removed. A concurrent install is refused while the
     package and its runtime are being prepared.
@@ -397,12 +461,23 @@ def install_copilot_sdk_for_host() -> HarnessInstallResult:
     if not _WEB_INSTALL_LOCK.acquire(blocking=False):
         return HarnessInstallResult(False, "GitHub Copilot (SDK) is already being installed.")
     try:
-        if copilot_sdk_is_installed():
+        if copilot_sdk_is_installed() and not update:
             return HarnessInstallResult(True, None)
-        if not copilot_sdk_installed() and not _install_sdk_extra():
-            return HarnessInstallResult(
-                False, "GitHub Copilot (SDK) could not be installed. See the log on the host."
-            )
+        if not copilot_sdk_installed():
+            if not _install_sdk_extra():
+                return HarnessInstallResult(
+                    False, "GitHub Copilot (SDK) could not be installed. See the log on the host."
+                )
+        else:
+            before = dist_version(COPILOT_SDK_DISTRIBUTION)
+            upgraded = _upgrade_sdk()
+            if dist_version(COPILOT_SDK_DISTRIBUTION) != before:
+                _forget_loaded_sdk()
+            # A plain install goes on: the SDK that is there may only lack its runtime.
+            if update and not upgraded:
+                return HarnessInstallResult(
+                    False, "GitHub Copilot (SDK) could not be updated. See the log on the host."
+                )
         try:
             subprocess.run(
                 _RUNTIME_COMMAND,

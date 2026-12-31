@@ -33,7 +33,7 @@ for _module, _attr, _wrapper, _fingerprint, _reason in (
         _RUNNER_APP,
         "_build_spawn_env_from_spec",
         "wrap_build_spawn_env",
-        "ff460da9063fc45b",
+        "5eec783f4620891b",
         "add each feature's contribution to a harness worker's spawn environment, in order",
     ),
     (

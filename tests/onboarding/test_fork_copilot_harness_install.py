@@ -8,16 +8,19 @@ harness-install functions. The web install route is covered in
 from __future__ import annotations
 
 import os
+import subprocess
 from pathlib import Path
 
 import pytest
 
-from omnigent import _platform
+from omnigent import _platform, cli_config
 from omnigent._fork import patches
+from omnigent.harness_versions import LatestVersionClient
 from omnigent.inner.copilot_cli_agent import is_copilot_command
 from omnigent.native.shell import split_command
 from omnigent.onboarding import (
     acp_auth,
+    copilot_auth,
     copilot_cli_login,
     fork_acp_readiness,
     harness_readiness,
@@ -25,6 +28,7 @@ from omnigent.onboarding import (
 from omnigent.onboarding import fork_copilot_install as leaf
 from omnigent.onboarding import harness_install as install
 from omnigent.onboarding.fork_harness_cli import windows_cli_dirs
+from omnigent.onboarding.harness_update import update_harness_cli
 from omnigent.windows_prerequisites import winget_argv
 
 patches.install()
@@ -127,8 +131,137 @@ def test_sdk_install_refuses_a_legacy_install_without_uninstalling(
 
 def test_try_install_routes_the_copilot_sdk_to_the_leaf(monkeypatch: pytest.MonkeyPatch) -> None:
     sentinel = install.HarnessInstallResult(True, None)
-    monkeypatch.setattr(leaf, "install_copilot_sdk_for_host", lambda: sentinel)
+    monkeypatch.setattr(leaf, "install_copilot_sdk_for_host", lambda **_: sentinel)
     assert install.try_install_harness_cli("copilot") is sentinel
+
+
+def _must_not_start(*args: object, **_kwargs: object) -> None:
+    raise AssertionError(f"a test must not start a process: {args!r}")
+
+
+def _sdk_host(
+    monkeypatch: pytest.MonkeyPatch, *, newest: str | None, after: str, ran: bool = True
+) -> list[str]:
+    """A host with SDK 2.0.0 whose installer is a stand-in; return what the update did."""
+    done: list[str] = []
+    installed = ["2.0.0"]
+
+    def upgrade() -> bool:
+        done.append("upgrade")
+        installed[0] = after
+        return ran
+
+    def lookup(_timeout_s: float) -> str:
+        if newest is None:
+            raise OSError("the package installer did not answer")
+        return newest
+
+    monkeypatch.setattr("subprocess.Popen", _must_not_start)
+    monkeypatch.setattr(leaf, "newest_copilot_sdk_version", lookup)
+    monkeypatch.setattr(leaf, "_upgrade_sdk", upgrade)
+    monkeypatch.setattr(leaf, "_forget_loaded_sdk", lambda: done.append("forget"))
+    monkeypatch.setattr(leaf, "dist_version", lambda _name: installed[0])
+    monkeypatch.setattr(leaf, "copilot_legacy_sdk_installed", lambda: False)
+    monkeypatch.setattr(leaf, "copilot_sdk_installed", lambda: True)
+    monkeypatch.setattr(leaf, "copilot_sdk_is_installed", lambda: True)
+    monkeypatch.setattr("subprocess.run", lambda *_a, **_kw: done.append("runtime"))
+    return done
+
+
+@pytest.mark.parametrize(
+    ("newest", "after", "ran", "status", "steps"),
+    [
+        ("2.1.0", "2.1.0", True, "ok", ["upgrade", "forget", "runtime"]),
+        ("2.0.0", "2.0.0", True, "noop", []),
+        (None, "2.0.0", True, "noop", []),
+        ("2.1.0", "2.0.0", False, "failed", ["upgrade"]),
+        ("2.1.0", "2.0.0", True, "failed", ["upgrade", "runtime"]),
+    ],
+    ids=["older", "current", "check-fails", "update-fails", "version-unchanged"],
+)
+def test_update_of_the_copilot_sdk(
+    monkeypatch: pytest.MonkeyPatch,
+    newest: str | None,
+    after: str,
+    ran: bool,
+    status: str,
+    steps: list[str],
+) -> None:
+    done = _sdk_host(monkeypatch, newest=newest, after=after, ran=ran)
+    outcome = update_harness_cli(
+        "copilot", force=False, running_sessions=0, client=LatestVersionClient()
+    )
+    assert (outcome.status, done) == (status, steps)
+
+
+def test_install_gets_the_runtime_when_the_sdk_upgrade_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A host that cannot reach the package index still gets the missing runtime."""
+    done = _sdk_host(monkeypatch, newest=None, after="2.0.0", ran=False)
+    cached = iter([False, True])
+    monkeypatch.setattr(leaf, "copilot_sdk_is_installed", lambda: next(cached))
+    assert leaf.install_copilot_sdk_for_host().installed
+    assert done == ["upgrade", "runtime"]
+
+
+@pytest.mark.parametrize(
+    ("cached", "answer", "steps"),
+    [
+        (False, 0, ["asked", "install", "page"]),
+        (False, 1, ["asked", "page"]),
+        (False, -1, ["asked"]),
+        (True, 0, ["page"]),
+    ],
+    ids=["download", "not-now", "escape", "program-there"],
+)
+def test_setup_offers_the_program_of_an_sdk_that_is_there(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    cached: bool,
+    answer: int,
+    steps: list[str],
+) -> None:
+    done: list[str] = []
+
+    def select(title: str, _options: list[str], **_kwargs: object) -> int:
+        offer = title.endswith("Download it now?")
+        done.append("asked" if offer else "page")
+        return answer if offer else -1
+
+    def download() -> install.HarnessInstallResult:
+        done.append("install")
+        return install.HarnessInstallResult(True, None)
+
+    monkeypatch.setenv("OMNIGENT_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setattr("subprocess.Popen", _must_not_start)
+    monkeypatch.setattr("omnigent.onboarding.interactive.select", select)
+    monkeypatch.setattr(copilot_auth, "copilot_sdk_installed", lambda: True)
+    monkeypatch.setattr(copilot_auth, "gh_cli_github_token", lambda host=None: None)
+    monkeypatch.setattr(leaf, "copilot_sdk_installed", lambda: True)
+    monkeypatch.setattr(leaf, "copilot_sdk_is_installed", lambda: cached)
+    monkeypatch.setattr(leaf, "install_copilot_sdk_for_host", download)
+
+    cli_config._manage_copilot_harness()
+
+    assert done == steps
+
+
+@pytest.mark.parametrize("has_uv", [True, False], ids=["uv", "pip"])
+def test_newest_sdk_is_what_the_package_installer_would_install(
+    monkeypatch: pytest.MonkeyPatch, has_uv: bool
+) -> None:
+    answer = (
+        "github-copilot-sdk-next==2.1.0\n"
+        if has_uv
+        else '{"install": [{"metadata": {"version": "2.1.0"}}]}'
+    )
+    monkeypatch.setattr("subprocess.Popen", _must_not_start)
+    monkeypatch.setattr("shutil.which", lambda _name: "uv" if has_uv else None)
+    monkeypatch.setattr(
+        "subprocess.run", lambda argv, **_kw: subprocess.CompletedProcess(argv, 0, answer)
+    )
+    assert leaf.newest_copilot_sdk_version(5) == "2.1.0"
 
 
 @pytest.mark.parametrize("cached", [False, True])

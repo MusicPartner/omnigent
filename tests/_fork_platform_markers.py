@@ -1938,16 +1938,26 @@ def _client_with_1x_names(client: type) -> type:
     return _Client
 
 
+# Imports the fake inside its body, which is after this fixture has looked for it.
+_COPILOT_ALIAS_TEST = (
+    "tests/runner/test_runner_dispatch.py::"
+    "test_copilot_model_override_reaches_the_sdk_as_the_providers_model_id"
+)
+
+
 @pytest.fixture(autouse=True)
 def _copilot_sdk2_surface_for_the_fake_sdk(
     request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Give upstream's fake Copilot SDK the 2.x surface, in every test that installs it."""
+    if request.node.nodeid.startswith(_COPILOT_ALIAS_TEST):
+        importlib.import_module("tests.inner.test_copilot_executor")
     upstream = sys.modules.get("tests.inner.test_copilot_executor")
     if upstream is None:
         return
     module_type = functools.partial(
-        _sdk2_fake_module, one_x_names=request.node.nodeid.startswith(_COPILOT_EXECUTOR)
+        _sdk2_fake_module,
+        one_x_names=request.node.nodeid.startswith((_COPILOT_EXECUTOR, _COPILOT_ALIAS_TEST)),
     )
     monkeypatch.setattr(
         upstream, "types", types.SimpleNamespace(**{**vars(types), "ModuleType": module_type})
@@ -7708,6 +7718,14 @@ def _upstream_s_rows_of_omni_setup(
     # (the fork's: tests/cli/test_setup_harness_states_fork.py).
     if _base_nodeid(request).split("::")[0] == "tests/cli/test_configure_models.py":
         from omnigent.onboarding import copilot_cli_login
+
+        # One test compares upstream's short name in the page header and the row.
+        if _base_nodeid(request).endswith(
+            "::test_copilot_menu_and_overview_flag_a_selected_provider_without_a_credential"
+        ):
+            monkeypatch.setattr(copilot_cli_login, "named_setup_texts", lambda *texts: texts)
+            monkeypatch.setattr(copilot_cli_login, "named_setup_rows", lambda rows: rows)
+            return
 
         def renamed(rows: list[Any]) -> list[Any]:
             return [
