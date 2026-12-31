@@ -263,19 +263,26 @@ def _without_host_keys(executor: Any, config: dict[str, Any]) -> dict[str, Any]:
     """*config* so that its program inherits what it would over ACP, beside what its file sets.
 
     The CLI lays a server's variables over its own environment, which holds the keys of this
-    host. So one can be emptied here, but not removed.
+    host. So one can be emptied here, but not removed. ``uv`` refuses an empty switch or path,
+    so its settings stay unless they hold a sign-in.
     """
     from omnigent.inner.agent_env import clean_agent_env, declared_passthrough
-    from omnigent.inner.secret_env import set_env_values
-    from omnigent.runner.managed_connection_delivery import NETWORK_REDIRECT_ENV
+    from omnigent.inner.secret_env import NETWORK_REDIRECT_ENV, set_env_values
+    from omnigent.process_logging import redact_log_text
 
     if config["type"] != "stdio":
         return config
     inherited = clean_agent_env(
-        allow_exact=(*NETWORK_REDIRECT_ENV, "CURL_CA_BUNDLE"),
+        # The last one names a class, and ``keyring`` fails on an empty one.
+        allow_exact=(*NETWORK_REDIRECT_ENV, "CURL_CA_BUNDLE", "PYTHON_KEYRING_BACKEND"),
         extra_allowed=declared_passthrough(executor._os_env_spec),
     )
     env = dict.fromkeys(os.environ.keys() - inherited.keys(), "")
+    for name in [name for name in env if name.startswith("UV_")]:
+        setting = f"{name}={os.environ[name]}"
+        # Some package indexes take a token as the user name.
+        if not name.endswith("_USERNAME") and redact_log_text(setting) == setting:
+            del env[name]
     set_env_values(env, config["env"])
     return {**config, "env": env}
 

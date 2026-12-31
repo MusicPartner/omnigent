@@ -302,6 +302,37 @@ async def test_over_the_sdk_they_inherit_no_key_of_the_host(
     }
 
 
+async def test_over_the_sdk_uv_keeps_its_settings_but_no_sign_in(
+    monkeypatch: pytest.MonkeyPatch, repo: Path
+) -> None:
+    """``uv`` does not start with an empty switch, and ``keyring`` with an empty class name."""
+    settings = {
+        "UV_SYSTEM_CERTS": "1",
+        "UV_NO_SYNC": "1",
+        "UV_KEYRING_PROVIDER": "subprocess",
+        "UV_INDEX_STRATEGY": "first-index",
+        "UV_INDEX_URL": "https://packages.example.com/simple",
+        "PYTHON_KEYRING_BACKEND": "keyring.backends.null.Keyring",
+    }
+    sign_ins = {
+        "UV_PUBLISH_TOKEN": "fixture",
+        "UV_INDEX_WIKI_USERNAME": "fixture",
+        "UV_INDEX_WIKI_PASSWORD": "fixture",
+        "UV_INDEX": "wiki=https://reader:fixture@packages.example.com/simple",
+        "UV_DEFAULT_INDEX": "https://fixture@packages.example.com/simple",
+    }
+    for name, value in (settings | sign_ins).items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(_DISABLED, lambda *_: [])
+    _configure(repo, {"wiki": {"command": "uvx", "args": ["wiki-server"]}})
+    mcp = _Mcp()
+    await _sdk_turns(monkeypatch, mcp, repo)
+
+    env = mcp.started["wiki"]["env"]
+    assert not settings.keys() & env.keys()
+    assert {name: env.get(name) for name in sign_ins} == dict.fromkeys(sign_ins, "")
+
+
 async def test_a_resumed_sdk_session_that_still_has_them_does_not_start_them_again(
     monkeypatch: pytest.MonkeyPatch, repo: Path, caplog: pytest.LogCaptureFixture
 ) -> None:

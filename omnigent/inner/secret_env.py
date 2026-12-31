@@ -14,6 +14,21 @@ from typing import Any
 
 from omnigent._platform import IS_WINDOWS
 
+#: Proxy and CA variables that can send a session's key through another host.
+NETWORK_REDIRECT_ENV = (
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "NO_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "all_proxy",
+    "no_proxy",
+    "NODE_EXTRA_CA_CERTS",
+    "SSL_CERT_FILE",
+    "REQUESTS_CA_BUNDLE",
+)
+
 
 def _case_insensitive(windows: bool | None) -> bool:
     return IS_WINDOWS if windows is None else windows
