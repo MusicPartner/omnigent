@@ -23,6 +23,7 @@ from omnigent.inner.copilot_provider import (
     KEY_ENV,
     PROVIDER_ENV,
     CopilotProviderError,
+    PreparedRoute,
     copilot_route,
     provider_from_env,
     provider_handoff_env,
@@ -782,51 +783,68 @@ def test_a_routed_copilot_cli_agent_refuses_arguments_that_leave_the_connection(
 
 
 _ROUTER_URL = "https://gateway.example.com/v1/model-router"
+_MAI = "github-copilot:mai-code-2-flash"
 _GEMINI = "github-copilot:gemini-4-neon"
+_CLAUDE = "github-copilot:claude-sonnet-5-5"
 _ROUTER_MODELS = (
+    {"id": _MAI, "wire_api": "chat"},
     {"id": _GEMINI, "wire_api": "chat"},
-    {"id": "gemini-helium"},
-    {"id": "github-copilot:claude-sonnet-5-5", "wire_api": "chat"},
-    {"id": "openai:gpt-6.2-sol", "wire_api": "chat"},
+    {"id": "openai:gpt-6.2-sol", "wire_api": "responses"},
+    {"id": "openai:gpt-6-luna"},
+    {"id": _CLAUDE, "wire_api": "chat"},
+    {"id": "azure:claude-fable-5-2", "wire_api": "responses"},
 )
+# Model and its API on the model router; the last two are not on the connection.
+_ROUTER_APIS = [
+    (_MAI, "responses"),
+    (_GEMINI, "responses"),
+    ("openai:gpt-6.2-sol", "responses"),
+    ("openai:gpt-6-luna", "responses"),
+    (_CLAUDE, "completions"),
+    ("azure:claude-fable-5-2", "responses"),
+    ("gemini-4-carbon", "responses"),
+    ("github-copilot:claude-opus-9", "completions"),
+]
 
 
-def test_only_google_models_on_the_model_router_go_over_responses() -> None:
-    route = copilot_route(_ROUTER_URL, KEY, _ROUTER_MODELS)
-    assert [info.wire_api for info in route.models.values()] == [
-        "responses",
-        "responses",
-        "chat",
-        "chat",
-    ]
-    elsewhere = copilot_route(BASE_URL, KEY, _ROUTER_MODELS)
-    assert [info.wire_api for info in elsewhere.models.values()] == ["chat", None, "chat", "chat"]
-
-
-def test_the_terminal_gets_responses_for_gemini_on_the_model_router() -> None:
-    route = provider_from_env(
-        provider_handoff_env(copilot_route(_ROUTER_URL, KEY, _ROUTER_MODELS))
-    )
+def _router_route(model: str, url: str = _ROUTER_URL) -> PreparedRoute:
+    """The connection's route as a harness reads it, with *model* as its default when listed."""
+    entries = tuple({**entry, "default": entry["id"] == model} for entry in _ROUTER_MODELS)
+    route = provider_from_env(provider_handoff_env(copilot_route(url, KEY, entries)))
     assert route is not None
-    assert cli_provider_env(route, _GEMINI)["COPILOT_PROVIDER_WIRE_API"] == "responses"
+    return route
 
 
-def test_copilot_acp_gets_responses_for_gemini_on_the_model_router(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(("model", "api"), _ROUTER_APIS)
+def test_the_terminal_calls_a_router_model_over_its_api(model: str, api: str) -> None:
+    env = cli_provider_env(_router_route(model), model)
+    assert env["COPILOT_PROVIDER_WIRE_API"] == api
+
+
+@pytest.mark.parametrize(("model", "api"), _ROUTER_APIS[:6])
+def test_copilot_acp_calls_a_router_model_over_its_api(
+    monkeypatch: pytest.MonkeyPatch, model: str, api: str
 ) -> None:
-    entries = tuple({**entry, "default": entry["id"] == _GEMINI} for entry in _ROUTER_MODELS)
-    handoff = provider_handoff_env(copilot_route(_ROUTER_URL, KEY, entries))
-    for name, value in handoff.items():
+    for name, value in provider_handoff_env(_router_route(model)).items():
         monkeypatch.setenv(name, value)
     env = _acp("copilot --acp", {"PATH": "/bin"})
-    assert (env["COPILOT_MODEL"], env["COPILOT_PROVIDER_WIRE_API"]) == (_GEMINI, "responses")
+    assert (env["COPILOT_MODEL"], env["COPILOT_PROVIDER_WIRE_API"]) == (model, api)
 
 
-async def test_the_sdk_gets_responses_for_gemini_on_the_model_router(
-    routed_sdk_creates: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(("model", "api"), _ROUTER_APIS)
+async def test_the_sdk_calls_a_router_model_over_its_api(
+    routed_sdk_creates: list[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+    model: str,
+    api: str,
 ) -> None:
-    handoff = provider_handoff_env(copilot_route(_ROUTER_URL, KEY, _ROUTER_MODELS))
-    for name, value in handoff.items():
+    for name, value in provider_handoff_env(_router_route(model)).items():
         monkeypatch.setenv(name, value)
-    kwargs = await _routed_session(routed_sdk_creates, _GEMINI)
-    assert kwargs["inference"]["providers"][0]["wire_api"] == "responses"
+    kwargs = await _routed_session(routed_sdk_creates, model)
+    assert kwargs["inference"]["providers"][0]["wire_api"] == api
+
+
+def test_another_gateway_keeps_the_entry_s_api() -> None:
+    route = _router_route(_MAI, BASE_URL)
+    assert cli_provider_env(route, _MAI)["COPILOT_PROVIDER_WIRE_API"] == "completions"
+    assert cli_provider_env(route, _GEMINI)["COPILOT_PROVIDER_WIRE_API"] == "completions"
