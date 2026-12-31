@@ -401,7 +401,7 @@ describe("ManagedConnectionsSettings", () => {
     [
       [codex("a"), codex("old", { default: true })],
       ["a"],
-      "1 model is no longer offered by the gateway; saving removes it. old is the default for Codex; choose another before you save, or the first offered model is used.",
+      "1 model is no longer offered by the gateway; saving removes it. old is the default for Codex; choose another before you save, or the first selected model is used.",
       ["codex"],
     ],
     [

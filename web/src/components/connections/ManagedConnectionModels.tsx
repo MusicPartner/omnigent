@@ -132,7 +132,7 @@ function discoverySummary(
     const lost = defaults.filter((family) => limited.includes(family));
     sentences.push(
       lost.length > 0
-        ? `${id} is the default for ${harnessNamesAnd(lost)}; choose another before you save, or the first offered model is used.`
+        ? `${id} is the default for ${harnessNamesAnd(lost)}; choose another before you save, or the first selected model is used.`
         : `${id} is selected for ${harnessNamesAnd(harnesses)}.`,
     );
   }
