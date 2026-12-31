@@ -76,10 +76,21 @@ DELIVERED = {
     ],
 }
 KEY_MISSING = {"problem": "connection_key_missing", "enforced": True}
+NOT_ALLOWED = {
+    "problem": "gateway_not_allowed",
+    "gateway": "https://other.example.com",
+    "shared": False,
+    "enforced": True,
+}
 
 UNREACHABLE = (
     "The project's connection can't be used: the host can't reach the server (ConnectError). "
     "Check the host's network connection, then start the session again."
+)
+GATEWAY_REFUSED = (
+    "This project's connection uses https://other.example.com, which is not on the server's "
+    "gateway list. An administrator can add it, or the connection's owner can change the "
+    "address under Settings > Model connections. Then start the session again."
 )
 NOT_FETCHED = "The project's connection could not be read for this session. Start it again."
 NO_SERVER = (
@@ -113,6 +124,7 @@ CASES = {
     "enforced": Case({**DELIVERED, "enforced": True}),
     "own-login": Case({**DELIVERED, "auth_mode": "subscription_passthrough"}),
     "key-missing": Case(KEY_MISSING),
+    "gateway-not-allowed": Case(NOT_ALLOWED),
     "server-unreachable": Case(httpx.ConnectError(f"refused {KEY}")),
     "fetch-fails": Case(RuntimeError(f"sign-in answered {KEY}")),
     "no-server-address": Case(DELIVERED, server_url=None),
@@ -313,6 +325,7 @@ CLAUDE = {
         False,
     ),
     "key-missing": (_key_missing("Claude"), {}, False),
+    "gateway-not-allowed": (GATEWAY_REFUSED, {}, False),
     "server-unreachable": (UNREACHABLE, {}, False),
     "fetch-fails": (NOT_FETCHED, {}, False),
     "no-server-address": (NO_SERVER, {}, False),
@@ -369,6 +382,7 @@ CODEX: dict[str, tuple[str | None, dict[str, str | None], bool, str | None]] = {
     "enforced": (None, CODEX_ON_THE_KEY, True, GATEWAY),
     "own-login": (None, CODEX_ON_THE_KEY, False, CODEX_GATEWAY),
     "key-missing": (_key_missing("Codex"), {}, False, None),
+    "gateway-not-allowed": (GATEWAY_REFUSED, {}, False, None),
     "server-unreachable": (UNREACHABLE, {}, False, None),
     "fetch-fails": (NOT_FETCHED, {}, False, None),
     # Upstream's launch config refuses first, with or without a connection.
@@ -407,6 +421,7 @@ async def test_a_native_codex_launch_per_kind_of_connection(
 @pytest.mark.parametrize(
     ("name", "refusal"),
     [
+        ("gateway-not-allowed", GATEWAY_REFUSED),
         ("server-unreachable", UNREACHABLE),
         ("fetch-fails", NOT_FETCHED),
         ("no-server-address", NO_SERVER),

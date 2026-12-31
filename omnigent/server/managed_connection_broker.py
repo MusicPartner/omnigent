@@ -14,11 +14,16 @@ import asyncio
 import functools
 from collections.abc import Awaitable, Callable
 from typing import Any
+from urllib.parse import urlsplit
 
 from fastapi import Request
 
-from omnigent.gateway_models import AUTH_SUBSCRIPTION, AUTH_VIRTUAL_KEY
-from omnigent.managed_connections import STORE_PROVIDER, ManagedConnections
+from omnigent.gateway_models import AUTH_SUBSCRIPTION, AUTH_VIRTUAL_KEY, GATEWAY_NOT_ALLOWED
+from omnigent.managed_connections import (
+    STORE_PROVIDER,
+    GatewayNotAllowedError,
+    ManagedConnections,
+)
 
 
 async def resolve_managed_connection(
@@ -37,8 +42,9 @@ async def resolve_managed_connection(
     harness keeps the person's own login); any other family gets the inference API
     key. When the family's key is not stored the reply is ``{"connected": False,
     "problem": "passthrough_key_missing" | "connection_key_missing", ...}`` and the
-    runner refuses the session: one key never stands in for the other. Both replies say
-    whether the project enforces the connection.
+    runner refuses the session: one key never stands in for the other. A gateway that the
+    operator's list does not hold gets the problem ``"gateway_not_allowed"`` and no key. Every
+    reply says whether the project enforces the connection.
 
     :param user_id: The session owner the launch token resolved to.
     :param store: The connection service.
@@ -60,7 +66,17 @@ async def resolve_managed_connection(
         return None
 
     def read() -> dict[str, Any] | None:
-        secrets = store.secrets(connection_id, user_id=user_id)
+        try:
+            secrets = store.secrets(connection_id, user_id=user_id)
+        except GatewayNotAllowedError as exc:
+            address = urlsplit(exc.connection.gateway_url)
+            return {
+                "connected": False,
+                "problem": GATEWAY_NOT_ALLOWED,
+                "gateway": f"{address.scheme}://{address.netloc}",
+                "shared": exc.connection.shared,
+                "enforced": binding.enforce,
+            }
         if secrets is None:
             return None
         connection = secrets.connection

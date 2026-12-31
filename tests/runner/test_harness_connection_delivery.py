@@ -753,6 +753,12 @@ REPLY = {
     "models": [{"id": "gateway-model", "default": True}],
 }
 KEY_MISSING = {"connected": False, "problem": "connection_key_missing", "family": "claude"}
+NOT_ALLOWED = {
+    "connected": False,
+    "problem": "gateway_not_allowed",
+    "gateway": "https://other.example.com",
+    "shared": True,
+}
 
 
 async def _route_from_reply(harness: str, reply: dict[str, Any] | None) -> None:
@@ -809,7 +815,11 @@ async def test_an_enforced_connection_refuses_other_model_access(
     assert "sk-agent" not in text and KEY not in text
 
 
-@pytest.mark.parametrize("reply", [REPLY, KEY_MISSING], ids=["delivered", "key-missing"])
+@pytest.mark.parametrize(
+    "reply",
+    [REPLY, KEY_MISSING, NOT_ALLOWED],
+    ids=["delivered", "key-missing", "gateway-not-allowed"],
+)
 @pytest.mark.parametrize(("harness", "named", "message"), NAMED)
 async def test_other_model_access_replaces_an_optional_connection(
     harness: str,
@@ -836,6 +846,7 @@ async def test_other_model_access_replaces_an_optional_connection(
         (None, "can't reach the server"),
         ({"connected": False}, "no longer use it"),
         (KEY_MISSING, "no inference API key"),
+        (NOT_ALLOWED, "An administrator can add it, or change the address"),
     ],
 )
 @pytest.mark.usefixtures("host_config")

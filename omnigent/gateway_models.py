@@ -46,6 +46,8 @@ ARCHESTRA_COPILOT_AGENT = ("X-Archestra-Agent-Id", "github_copilot_cli")
 PASSTHROUGH_KEY_MISSING = "passthrough_key_missing"
 #: Credential reply ``problem``: the family uses the inference API key and none is stored.
 CONNECTION_KEY_MISSING = "connection_key_missing"
+#: Credential reply ``problem``: the operator's list does not hold the connection's gateway.
+GATEWAY_NOT_ALLOWED = "gateway_not_allowed"
 
 FAMILY_LABELS = {"claude": "Claude", "codex": "Codex", "copilot": "Copilot"}
 
