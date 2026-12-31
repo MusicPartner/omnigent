@@ -17,6 +17,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { SettingsGroup } from "@/components/SettingsGroup";
+import { readJson, writeJson } from "@/projectHome/factoryBoardLanes";
 import { useDiscoverModels, useTestModel } from "@/hooks/useConnections";
 import type {
   ConnectionBackend,
@@ -100,15 +101,26 @@ function byProviderAndName(a: DraftModel, b: DraftModel): number {
   return compare(providerA, providerB) || compare(nameA, nameB);
 }
 
+/** Where this browser remembers the ids the gateway listed at a connection's last discovery. */
+export function listedModelsKey(connectionId: string): string {
+  return `omnigent.connectionListedModels.${connectionId}`;
+}
+
 /** What the last discovery changed, as one message; empty when it changed nothing. */
 function discoverySummary(
   added: number,
+  unselected: number,
   gone: readonly DraftModel[],
   limited: readonly ConnectionFamily[],
 ): string {
   const sentences: string[] = [];
   if (added > 0) {
     sentences.push(`${added} new ${added === 1 ? "model" : "models"} found, not selected.`);
+  }
+  // Said where nothing tells which of them are new.
+  if (unselected > 0) {
+    const count = unselected === 1 ? "1 offered model is" : `${unselected} offered models are`;
+    sentences.push(`${count} not selected.`);
   }
   if (gone.length > 0) {
     const [count, them] =
@@ -304,6 +316,7 @@ export function ManagedConnectionModels({
   const [typed, setTyped] = useState<string[]>([]);
   const [newModel, setNewModel] = useState("");
   const [added, setAdded] = useState<string[]>([]);
+  const [remembered, setRemembered] = useState(false);
   const auto = connection?.auto_models;
   const autoWarning = connection ? autoModelWarning(connection, "form") : null;
   const inference = harnesses.filter((family) => !passthroughFamilies.includes(family));
@@ -321,9 +334,15 @@ export function ManagedConnectionModels({
         const merged = mergeDiscovery(models, result.models, inference);
         const known = new Set([...connection.models, ...models].map((model) => model.id));
         const listed = new Set(result.models.map((model) => model.id));
-        // None are new to a connection without any models.
+        const key = listedModelsKey(connection.id);
+        const stored = readJson<unknown>(key, null);
+        const memory = Array.isArray(stored) ? new Set(stored) : null;
+        if (listed.size > 0) writeJson(key, [...listed]);
+        setRemembered(memory !== null);
         setAdded((previous) =>
-          [...listed].filter((id) => previous.includes(id) || (known.size > 0 && !known.has(id))),
+          [...listed].filter(
+            (id) => previous.includes(id) || (memory !== null && !memory.has(id) && !known.has(id)),
+          ),
         );
         setGone((previous) => [
           ...previous.filter((row) => !listed.has(row.id)),
@@ -344,8 +363,13 @@ export function ManagedConnectionModels({
     ...[...models.filter((row) => !typed.includes(row.id)), ...dropped].sort(byProviderAndName),
     ...models.filter((row) => typed.includes(row.id)),
   ];
-  const unselected = models.filter((row) => added.includes(row.id) && row.harnesses.length === 0);
-  const summary = discoverySummary(unselected.length, dropped, limited);
+  const unselected = models.filter((row) => discovered.has(row.id) && row.harnesses.length === 0);
+  const summary = discoverySummary(
+    unselected.filter((row) => added.includes(row.id)).length,
+    remembered ? 0 : unselected.length,
+    dropped,
+    limited,
+  );
 
   return (
     <>
@@ -405,11 +429,14 @@ export function ManagedConnectionModels({
                 {warning}
               </p>
             ))}
-            {summary && (
-              <p className="text-sm" data-testid="mc-discovery-summary">
-                {summary}
-              </p>
-            )}
+            {/* Always there, so that a screen reader announces what appears in it. */}
+            <p
+              role="status"
+              className={summary ? "text-sm" : "sr-only"}
+              data-testid="mc-discovery-summary"
+            >
+              {summary}
+            </p>
           </div>
           {shown.length > 0 && (
             <div className="overflow-x-auto">
@@ -543,7 +570,8 @@ export function ManagedConnectionModels({
               disabled={!newModel.trim()}
               onClick={() => {
                 onChange(addDraftModel(models, newModel, harnesses));
-                setTyped((ids) => [...ids, newModel.trim()]);
+                const id = newModel.trim();
+                if (!models.some((row) => row.id === id)) setTyped((ids) => [...ids, id]);
                 setNewModel("");
               }}
             >

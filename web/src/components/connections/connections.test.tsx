@@ -63,7 +63,10 @@ beforeEach(() => {
   for (const fn of Object.values(api)) fn.mockReset();
   api.listManagedConnections.mockResolvedValue([CONNECTION]);
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+});
 
 describe("ManagedConnectionsSettings", () => {
   it("explains that the operator must configure a cipher when the list route is absent", async () => {
@@ -327,26 +330,49 @@ describe("ManagedConnectionsSettings", () => {
   };
   const rowIds = () =>
     screen.getAllByTestId(/^mc-model-(?!table)/).map((row) => row.dataset.testid?.slice(9));
-  const summary = () => screen.queryByTestId("mc-discovery-summary")?.textContent ?? null;
+  const summary = () => screen.getByRole("status").textContent || null;
+  const remember = (ids: string[]) =>
+    localStorage.setItem("omnigent.connectionListedModels.c1", JSON.stringify(ids));
   const codex = (id: string, extra = {}) => ({ id, harnesses: ["codex"], ...extra });
 
   it.each([
     [["a"], ["a", "b", "c"], "2 new models found, not selected.", ["b", "c"]],
-    [["a"], ["a", "b"], "1 new model found, not selected.", ["b"]],
-    [["a"], ["a"], null, []],
-    [[], ["a", "b"], null, []],
-  ])("marks the new models: saved %j, listed %j", async (saved, listed, text, marked) => {
-    const press = await openAndDiscover(
-      saved.map((id) => codex(id)),
-      listed,
-    );
-    // A second press says the same: the new rows are still neither saved nor selected.
+    [["a", "b"], ["a", "b", "c"], "1 new model found, not selected.", ["c"]],
+    [["a", "b", "c"], ["a", "b", "c"], null, []],
+    [null, ["a", "b", "c"], "2 offered models are not selected.", []],
+    [null, ["a", "b"], "1 offered model is not selected.", []],
+  ])("marks what is new since %j, listed %j", async (memory, listed, text, marked) => {
+    if (memory) remember(memory);
+    const press = await openAndDiscover([codex("a")], listed);
     const marks = () =>
       rowIds().filter((id) => within(screen.getByTestId(`mc-model-${id}`)).queryByText("New"));
     await press(1);
     expect([summary(), marks()]).toEqual([text, marked]);
+    // The marks stay, and a first time is over: the listing is remembered.
     await press(2);
-    expect([summary(), marks()]).toEqual([text, marked]);
+    expect([summary(), marks()]).toEqual([memory ? text : null, marked]);
+  });
+
+  it("says nothing is new when the same unselected models are found on a later visit", async () => {
+    const first = await openAndDiscover([codex("a")], ["a", "b"]);
+    await first(1);
+    cleanup();
+    const again = await openAndDiscover([codex("a")], ["a", "b"]);
+    await again(2);
+    expect(summary()).toBeNull();
+    expect(screen.queryByText("New")).toBeNull();
+  });
+
+  it("behaves as a first time when the browser storage cannot be read", async () => {
+    remember(["a"]);
+    const read = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new Error("denied");
+    });
+    const press = await openAndDiscover([codex("a")], ["a", "b"]);
+    await press(1);
+    expect(summary()).toBe("1 offered model is not selected.");
+    expect(screen.queryByText("New")).toBeNull();
+    read.mockRestore();
   });
 
   it.each([
@@ -380,6 +406,8 @@ describe("ManagedConnectionsSettings", () => {
     async (saved, listed, text, limited) => {
       api.updateManagedConnection.mockResolvedValue(CONNECTION);
       const press = await openAndDiscover(saved, listed, limited);
+      // Only "new" was not listed last time.
+      remember(listed.filter((id) => id !== "new"));
       await press(1);
       expect(summary()).toBe(text);
       await press(2);
@@ -405,6 +433,12 @@ describe("ManagedConnectionsSettings", () => {
     expect(rowIds()).toEqual(sorted);
     fireEvent.change(screen.getByRole("textbox", { name: /model/i }), {
       target: { value: "azure:0" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^Add/ }));
+    expect(rowIds()).toEqual([...sorted, "azure:0"]);
+    // Typing an id that is already listed moves nothing.
+    fireEvent.change(screen.getByRole("textbox", { name: /model/i }), {
+      target: { value: "azure:A" },
     });
     fireEvent.click(screen.getByRole("button", { name: /^Add/ }));
     expect(rowIds()).toEqual([...sorted, "azure:0"]);
