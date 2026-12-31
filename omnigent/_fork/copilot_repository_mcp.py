@@ -282,8 +282,18 @@ def _without_host_keys(executor: Any, config: dict[str, Any]) -> dict[str, Any]:
         setting = f"{name}={os.environ[name]}"
         # Some package indexes take a token as the user name. An empty address does no harm.
         may_hold_key = name.endswith("_USERNAME") or "://" in setting
-        if not may_hold_key and redact_log_text(setting) == setting:
+        # The name of a folder can look like a key.
+        is_path = os.path.isabs(os.environ[name]) and os.path.exists(os.environ[name])
+        if not may_hold_key and (is_path or redact_log_text(setting) == setting):
             del env[name]
+    # The CLI numbers its own ``safe.bareRepository`` together with the host's settings of git.
+    # So the count stays, and each setting of the host becomes a copy of that one.
+    env.pop("GIT_CONFIG_COUNT", None)
+    for name in env:
+        if name.startswith("GIT_CONFIG_KEY_"):
+            env[name] = "safe.bareRepository"
+        elif name.startswith("GIT_CONFIG_VALUE_"):
+            env[name] = "explicit"
     set_env_values(env, config["env"])
     return {**config, "env": env}
 

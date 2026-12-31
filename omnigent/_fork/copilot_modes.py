@@ -311,18 +311,24 @@ def _may_load_agents(folder: Path, disabled: list[str]) -> bool:
     """Whether the SDK may load *folder*, which it takes with every agent file in it.
 
     The SDK does not say whether a server that is switched off stays off when an agent file
-    brings it, so a folder with such a file is left out.
+    brings it, so a folder with such a file is left out. So is one with a server that
+    ``mcp: {inherit: false}`` does not allow.
     """
-    from omnigent.inner.copilot_hook_switch import brings_server
+    from omnigent._fork.copilot_repository_mcp import inheritance_of
+    from omnigent.inner.copilot_hook_switch import agent_file_servers, brings_server
 
     if not folder.is_dir():
         return False
-    if disabled:
+    rule = inheritance_of("copilot")
+    if disabled or not rule.inherit:
         for path in folder.rglob("*.md", case_sensitive=False):
-            if brings_server(path, disabled):
+            # Not ``rule.allows``: a server called ``omnigent`` is not ours in an agent file.
+            names = [] if rule.inherit else map(str, agent_file_servers(path))
+            foreign = [name for name in names if name not in rule.allow]
+            if brings_server(path, [*disabled, *foreign]):
                 logger.warning(
                     "GitHub Copilot (SDK) starts without the agents in %s: %s has an MCP server "
-                    "that is switched off in Settings",
+                    "that is switched off in Settings or not allowed by `mcp` in config.yaml",
                     folder,
                     path.name,
                 )
