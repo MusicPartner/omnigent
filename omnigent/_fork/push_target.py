@@ -16,7 +16,8 @@ from typing import Any
 from omnigent._fork.patches import Patch, register
 
 # What may stand beside the push. Nothing here can change the remote or the folder: only
-# variables that do not affect either, literal values, and Git reads that write no file.
+# variables that do not affect either, literal values, echoes, logs, and Git reads that
+# write no file.
 # PowerShell would run an unquoted value as a command, so there it is quoted or a number.
 _VARIABLE = r"(?:PYTHON\w*|LANG|LC_\w+|TERM|NO_COLOR|FORCE_COLOR|CI|GIT_TERMINAL_PROMPT)"
 # Quotes of either shell are no quotes to cmd, so its operators stay out of the value.
@@ -27,14 +28,23 @@ _ASSIGNMENT = (
     rf"|(?:export[ \t]+)?{_POSIX_ASSIGNMENT})"
 )
 _TO_NOWHERE = r"[ \t]+(?:2>&1|1>&2|[12*&]?>>?[ \t]*(?:\$null|/dev/null))"
-_TO_LOG = r"[ \t]+[12*&]?>>?[ \t]*[\w./:\\-]+\.(?:log|txt|out|err)"
+_LOG = r"[\w./:\\-]+\.(?:log|txt|out|err)"
+_TO_LOG = rf"[ \t]+[12*&]?>>?[ \t]*{_LOG}"
+_END_OF_TEXT = r"(?:tail|head)(?:[ \t]+-(?:n[ \t]*)?\d+)?"
+_SHORTENED = (
+    rf"[ \t]*\|[ \t]*(?:{_END_OF_TEXT}"
+    r"|(?i:select-object)[ \t]+-(?i:first|last)[ \t]+\d+|(?i:out-string))"
+)
+_SHOWN_LOG = rf"(?:{_END_OF_TEXT}|cat|(?i:get-content))[ \t]+{_LOG}(?:[ \t]+-(?i:tail)[ \t]+\d+)?"
+_EXIT_CODE = r"\$(?:\?|LASTEXITCODE)"
+_ECHO = rf"""echo[ \t]+(?:{_QUOTED}|"[\w .:=-]*{_EXIT_CODE}"|{_EXIT_CODE}|\w+)"""
 _READ_ONLY_GIT = (
     r"git(?:\.exe)?[ \t]+(?:branch[ \t]+--show-current|remote[ \t]+-v"
     # No ``--output``, in any abbreviation: it writes a file.
     r"|(?:status|log|diff|show|rev-parse)(?:[ \t]+(?!--o(?!neline\b))[\w./:^~=+-]+)*)"
     rf"(?:{_TO_NOWHERE})*"
 )
-_HARMLESS = rf"(?:{_ASSIGNMENT}|{_READ_ONLY_GIT})"
+_HARMLESS = rf"(?:{_ASSIGNMENT}|{_READ_ONLY_GIT}|{_SHOWN_LOG}|{_ECHO})"
 _THEN = r"[ \t]*(?:;|&&|\r?\n)[ \t\r\n]*"
 # No wrappers, shell expansion, Git global options or option values in the one push.
 _PUSH = re.compile(
@@ -42,7 +52,7 @@ _PUSH = re.compile(
     r"(?P<push>git(?:\.exe)?[ \t]+push[ \t]+"
     r"(?:(?:-[uvqfn]+|--(?:set-upstream|force|force-with-lease|dry-run|tags|delete))[ \t]+)*"
     r"(?P<alias>[a-zA-Z0-9_][a-zA-Z0-9_.-]*)(?:[ \t]+[a-zA-Z0-9_./:+-]+)*)"
-    rf"(?:{_TO_NOWHERE}|{_TO_LOG})*(?:{_THEN}{_HARMLESS})*[ \t]*",
+    rf"(?:{_TO_NOWHERE}|{_TO_LOG})*(?:{_SHORTENED})?(?:{_THEN}{_HARMLESS})*[ \t]*",
     re.ASCII,
 )
 # Codex's shell tool has the same name on every system, so it is not taken for PowerShell.

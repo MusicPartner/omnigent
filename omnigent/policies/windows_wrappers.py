@@ -12,14 +12,16 @@ import inspect
 import logging
 import ntpath
 import re
+import shlex
 from collections.abc import Callable, Collection, Mapping
 from typing import Any
 
-from omnigent.policies.builtins._shell import SHELL_TOOLS
+from omnigent.policies.builtins._shell import SHELL_TOOLS, split_command_segments
 from omnigent.policies.builtins.safety import CODEX_NATIVE_WRITE_TOOLS, apply_patch_targets
 from omnigent.policies.session_workspace import relative_path_inside, workspace_root
 from omnigent.policies.windows_host_dialect import (
     HOST_SHELL_TOOLS,
+    marked_powershell,
     os_shell_dialect,
     os_shell_runs_powershell,
 )
@@ -54,6 +56,19 @@ _SHELL_PATCH_HEAD = re.compile(
 # before ``@{u}`` was read as a revision; the Bash verdict is left as upstream gives it.
 _RESET_HARD_TO_REVISION = re.compile(
     r"\bgit(?:\.exe)?\b(?=[^;|&\n]*\breset\b)(?=[^;|&\n]*--hard\b)[^;|&\n]*@\{", re.I
+)
+# Programs that only search or show files. With ``--pre`` and ``--hostname-bin`` rg runs another,
+# and the shell can put these together, as in ``--pr{e,e}=sh``.
+_SHOWS_FILES = re.compile(
+    r"\s*(?:(?:[ef]?grep|cat|head|tail|wc|ls|get-content|select-string|select-object)"
+    r"(?:\.exe)?(?:\s.*)?|rg(?:\.exe)?(?:\s(?!.*(?:--(?:pre|hostname-bin)\b|[$`{])).*)?)",
+    re.I | re.S,
+)
+# cmd replaces ``%A%`` and ``!A!`` before it splits a command, and ``A`` may hold ``&``.
+_CMD_SYNTAX = re.compile(r"[%^!]")
+# The last form is what the PowerShell reader makes of ``2>&1``.
+_TO_NO_FILE = re.compile(
+    r"\d?>(?:&\d|[ \t]*(?:/dev/null|\$null))\b|'\d>'(?: ; 1)?(?=[ \t]*(?:;|$))"
 )
 _PATH_KEYS = ("path", "file_path", "notebook_path")
 # Written to a derived write event when a patch names no path, so path guards fail closed.
@@ -185,6 +200,8 @@ def _shell_evaluator(
             return verdict
         dialect = os_shell_dialect(event) if call[0] in HOST_SHELL_TOOLS else None
         powershell = call[0] in WINDOWS_SHELL_TOOLS - SHELL_TOOLS or dialect is True
+        # A mark adds the PowerShell reading: it takes nothing away that Bash rules find.
+        marked = call[0] in HOST_SHELL_TOOLS and marked_powershell(event)
 
         def analyze(as_powershell: bool) -> ShellAnalysis:
             return analyze_command(
@@ -197,7 +214,13 @@ def _shell_evaluator(
 
         try:
             analysis = analyze(powershell)
-            if call[0] in HOST_SHELL_TOOLS and dialect is None and uses_powershell_syntax(command):
+            if marked and not powershell:
+                reading = analyze(True)
+                _merge_powershell_reading(analysis, reading)
+                analysis.unanalysable.extend(reading.unanalysable)
+            elif (
+                call[0] in HOST_SHELL_TOOLS and dialect is None and uses_powershell_syntax(command)
+            ):
                 # Unknown host shell and PowerShell syntax: read it both ways, the stricter wins.
                 _merge_powershell_reading(analysis, analyze(True))
         except Exception:  # an analysis bug must not let the command through unchecked
@@ -210,7 +233,7 @@ def _shell_evaluator(
                 },
             )
         if (
-            powershell
+            (powershell or marked)
             and disk_deny_reason is not None
             and _RESET_HARD_TO_REVISION.search(_command_text(command))
         ):
@@ -302,19 +325,66 @@ def _configured_shell_tools(options: Mapping[str, Any]) -> frozenset[str]:  # ty
     return frozenset(SHELL_TOOLS if configured is None else configured)
 
 
+def _without_leading_searches(command: str) -> str:
+    """What ``blast_radius`` judges: not a search pattern or path, if nothing else is run."""
+    text = _TO_NO_FILE.sub(" ", command)
+    try:
+        programs = [shlex.join(shlex.split(part)) for part in split_command_segments(text)]
+    except ValueError:  # also for syntax that the splitter does not read
+        return command
+    if ">" in text or _CMD_SYNTAX.search(text) or not all(map(_SHOWS_FILES.fullmatch, programs)):
+        return command
+    # Another shell may end a string earlier than Bash, and run what is behind it.
+    for part in re.finditer(r"[^;|&\r\n(){}]+", text):
+        if part[0].strip() and not _SHOWS_FILES.fullmatch(part[0]):
+            return text[part.start() :]
+    return ""
+
+
+def _without_searches(evaluator: _Evaluator) -> _Evaluator:
+    """``blast_radius`` finds words such as ``helm`` and ``deploy`` anywhere in a command."""
+
+    @functools.wraps(evaluator)
+    def wrapped(event: _Event, *rest: Any) -> Any:  # type: ignore[explicit-any]
+        verdict = evaluator(event, *rest)
+        call = _tool_call(event)
+        command = shell_command(call[1]) if call else None
+        if call is None or not isinstance(command, str) or _rank(verdict) <= _RANK["ALLOW"]:
+            return verdict
+        judged = _derived_event(event, call[0], {"command": _without_leading_searches(command)})
+        # Never stricter than for the whole command.
+        return verdict if _rank(evaluator(judged, *rest)) > _RANK["ALLOW"] else {"result": "ALLOW"}
+
+    return wrapped
+
+
 def wrap_blast_radius(factory: Callable[..., Any]) -> Callable[..., Any]:
     """Make ``blast_radius`` classify Windows shell forms and DENY disk destruction."""
-    return _wrap_factory(
-        factory,
-        lambda evaluator, options: _shell_evaluator(
-            evaluator,
-            SHELL_TOOLS,
-            disk_deny_reason=str(options["deny_reason"]),
-            # Upstream unwraps env/sudo/nohup itself; this reaches find -delete behind them.
-            strip_prefixes=True,
-            ask_unanalysable=bool(options["gate_pushes"]),
-        ),
-    )
+
+    def wrap_evaluator(evaluator: _Evaluator, options: dict[str, Any]) -> _Evaluator:  # type: ignore[explicit-any]
+        whole, without_searches = (
+            _shell_evaluator(
+                judge,
+                SHELL_TOOLS,
+                disk_deny_reason=str(options["deny_reason"]),
+                # Upstream unwraps env/sudo/nohup itself; this reaches find -delete behind them.
+                strip_prefixes=True,
+                ask_unanalysable=bool(options["gate_pushes"]),
+            )
+            for judge in (evaluator, _without_searches(evaluator))
+        )
+
+        @functools.wraps(evaluator)
+        def wrapped(event: _Event, *rest: Any) -> Any:  # type: ignore[explicit-any]
+            call = _tool_call(event)
+            command = shell_command(call[1]) if call else None
+            # Seen here, because the reader of a cmd command takes ``^`` out.
+            by_cmd = command is not None and _CMD_SYNTAX.search(_command_text(command))
+            return (whole if by_cmd else without_searches)(event, *rest)
+
+        return wrapped
+
+    return _wrap_factory(factory, wrap_evaluator)
 
 
 def wrap_shell_gate(

@@ -12,6 +12,7 @@ import json
 from contextvars import ContextVar
 from typing import Any
 
+from omnigent import _platform
 from omnigent._fork.central_settings import registry
 from omnigent._fork.patches import Patch, register, replaces_upstream
 from omnigent.inner import acp_policy_server_setting
@@ -22,7 +23,7 @@ from omnigent.runtime.launch_contributions import (
     LaunchStage,
     register_launch_contributor,
 )
-from omnigent.runtime.tool_events import APPROVAL_MARK
+from omnigent.runtime.tool_events import APPROVAL_MARK, POWERSHELL_MARK
 
 _EXECUTOR = "omnigent.inner.acp_executor"
 # The mark that came with the call this request asks the policies about.
@@ -132,12 +133,49 @@ register(
 def _take_mark(original: Any, module: Any) -> Any:
     @functools.wraps(original)
     def build(phase: Any, data: Any, event: Any, **options: Any) -> Any:
-        # Out of the data: neither a policy nor the card is to show it.
-        mark = data.pop(APPROVAL_MARK, None) if isinstance(data, dict) else None
+        # Out of the data: the card shows that, and only the policies are to see the second one.
+        marks = data if isinstance(data, dict) else {}
+        mark = marks.pop(APPROVAL_MARK, None)
         _approval_mark.set(mark if isinstance(mark, str) else None)
-        return original(phase, data, event, **options)
+        powershell = marks.pop(POWERSHELL_MARK, None) is True
+        context = original(phase, data, event, **options)
+        if powershell and phase == module.Phase.TOOL_CALL:
+            context.content[POWERSHELL_MARK] = True
+        return context
 
     return build
+
+
+def _mark_powershell(original: Any, module: Any) -> Any:
+    """Tell policies the shell of a Copilot command: ACP names it ``sys_os_shell`` everywhere."""
+
+    @functools.wraps(original)
+    async def evaluate(self: Any, phase: str, data: dict[str, Any]) -> Any:
+        if (
+            _platform.IS_WINDOWS
+            and phase == "PHASE_TOOL_CALL"
+            and data.get("name") == "sys_os_shell"
+        ):
+            from omnigent.inner.acp_executor import AcpExecutor
+            from omnigent.inner.copilot_cli_agent import drives_copilot_cli
+
+            if isinstance(self._executor, AcpExecutor) and drives_copilot_cli(self._executor):
+                data = {**data, POWERSHELL_MARK: True}
+        return await original(self, phase, data)
+
+    return evaluate
+
+
+register(
+    Patch(
+        "omnigent.runtime.harnesses._executor_adapter",
+        "ExecutorAdapter._stable_policy_evaluator",
+        _mark_powershell,
+        "670e4a3bbace4a6e",
+        "read a Copilot ACP command on Windows as PowerShell, also with an unknown host shell",
+        layer=1,
+    )
+)
 
 
 def _tell_of_approval(original: Any, module: Any) -> Any:
@@ -173,7 +211,7 @@ register(
         "_build_evaluation_context",
         _take_mark,
         "c3c891764e3e92ed",
-        "keep the mark by which a harness learns of an accepted card from policies and cards",
+        "keep the marks of a call out of its arguments, and the approval mark from policies",
         layer=1,
     )
 )

@@ -914,6 +914,62 @@ def test_start_inside_a_bash_search_pattern_runs_nothing(command: str, expected:
     assert result == expected, reasons
 
 
+@pytest.mark.parametrize("tool", ["Bash", "PowerShell"])
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("grep -rn 'x' deploy/kubectl/apply.yaml", "ALLOW"),
+        ("rg -n image deploy/helm/deploy.yaml 2>&1 | head -20", "ALLOW"),
+        ("rg -n 'terraform destroy|image' docs", "ALLOW"),
+        ("cat deploy/helm/a.yaml | grep deploy; wc -l deploy/helm/deploy.yaml", "ALLOW"),
+        ("grep -rn 'git reset --hard origin/' docs", "ALLOW"),
+        # Something else runs, or may run what was found.
+        ("grep -q x a.txt && kubectl apply -f deploy/a.yaml", "ASK"),
+        ("cat deploy/a.yaml | kubectl apply -f -", "ASK"),
+        ("grep 'kubectl delete' notes.txt | sh", "ASK"),
+        ("grep -l x deploy/helm/deploy | xargs kubectl delete -f", "ASK"),
+        ('grep "$(kubectl delete pod a)" a.txt', "ASK"),
+        ("cat <(kubectl delete pod a)", "ASK"),
+        ("rg --pre 'kubectl delete' x", "ASK"),
+        ("rg --p''re 'kubectl delete' x", "ASK"),
+        # The shell makes ``--pre=sh`` of these.
+        ("rg . ./helm-deploy.sh --pr{e,e}=sh", "ASK"),
+        ("rg . ./helm-deploy.sh --pr$@e=sh", "ASK"),
+        (r"rg . ./helm-deploy.sh $'\x2d\x2dpre=sh'", "ASK"),
+        ("rg . ./helm-deploy.sh ('--pr' + 'e=sh')", "ASK"),
+        ("rg . ./helm-deploy.sh --pr`e=sh", "ASK"),
+        ("grep 'kubectl delete' notes.txt > run.sh", "ASK"),
+        ("ssh host kubectl delete pod a", "ASK"),
+        # Another shell than Bash ends the string earlier, and runs what is behind it.
+        (r'rg "\"a|kubectl delete pod a #" src', "ASK"),
+        (r'grep "a\" ; kubectl --context (gc c) delete pod a #"', "ASK"),
+        ("rg 'a & kubectl delete pod a' src", "ASK"),
+        ("rg 'a|rm -rf /' src", "ASK"),
+        # PowerShell starts a new line there.
+        ("rg a src\rkubectl delete pod a", "ASK"),
+    ],
+)
+def test_words_in_a_search_or_a_path_are_not_a_risky_command(
+    tool: str, command: str, expected: str
+) -> None:
+    assert _blast(_BLAST_ASK, tool, command) == expected
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        'cmd /c "cat x %A% gh pr merge 1"',
+        'cmd /c "cat x ^ kubectl delete pod a"',
+        'cmd /v:on /c "cat x !A! gh pr merge 1"',
+    ],
+)
+def test_a_search_that_cmd_may_change_is_judged_whole(command: str) -> None:
+    """``A`` may hold ``&``."""
+    encoded = base64.b64encode(command.encode("utf-16-le")).decode()
+    assert _blast(_BLAST_ASK, "PowerShell", command) == "ASK"
+    assert _blast(_BLAST_ASK, "Bash", f"pwsh -EncodedCommand {encoded}") == "ASK"
+
+
 def test_powershell_ends_a_string_at_an_escaped_quote() -> None:
     """There ``start`` stands outside the string and does run."""
     assert _strictest_verdict("PowerShell", r'rg "\"(start|a)\"" src')[0] == "ASK"

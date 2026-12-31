@@ -1874,6 +1874,8 @@ def _map_encoded_command(values: list[str], analysis: ShellAnalysis, depth: int)
     except (IndexError, ValueError, binascii.Error):
         analysis.unanalysable.append("-EncodedCommand could not be decoded")
         return
+    if _CMD_ESCAPE in decoded:  # cmd text loses it below, and a policy may look for it
+        analysis.commands.append(decoded)
     _analyze_text(decoded, _POWERSHELL_ESCAPE, analysis, depth + 1)
 
 
