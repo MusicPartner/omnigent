@@ -473,7 +473,8 @@ def install_copilot_sdk_for_host(*, update: bool = False) -> HarnessInstallResul
             upgraded = _upgrade_sdk()
             if dist_version(COPILOT_SDK_DISTRIBUTION) != before:
                 _forget_loaded_sdk()
-            if not upgraded:
+            # A plain install goes on: the SDK that is there may only lack its runtime.
+            if update and not upgraded:
                 return HarnessInstallResult(
                     False, "GitHub Copilot (SDK) could not be updated. See the log on the host."
                 )

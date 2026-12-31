@@ -193,6 +193,17 @@ def test_update_of_the_copilot_sdk(
     assert (outcome.status, done) == (status, steps)
 
 
+def test_install_gets_the_runtime_when_the_sdk_upgrade_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A host that cannot reach the package index still gets the missing runtime."""
+    done = _sdk_host(monkeypatch, newest=None, after="2.0.0", ran=False)
+    cached = iter([False, True])
+    monkeypatch.setattr(leaf, "copilot_sdk_is_installed", lambda: next(cached))
+    assert leaf.install_copilot_sdk_for_host().installed
+    assert done == ["upgrade", "runtime"]
+
+
 @pytest.mark.parametrize("has_uv", [True, False], ids=["uv", "pip"])
 def test_newest_sdk_is_what_the_package_installer_would_install(
     monkeypatch: pytest.MonkeyPatch, has_uv: bool
