@@ -247,13 +247,37 @@ def _for_sdk(executor: Any) -> dict[str, dict[str, Any]]:
     if first is None:
         setattr(executor, _FIRST_ATTR, {})  # also when the files cannot be read now
     cwd = os.path.abspath(executor._cwd or os.getcwd())
-    servers = repository_servers(cwd, os.environ, "copilot")
+    servers = {
+        name: _without_host_keys(executor, config)
+        for name, config in repository_servers(cwd, os.environ, "copilot").items()
+    }
     if first is None:
         setattr(executor, _FIRST_ATTR, servers)
     else:
         servers = {name: first[name] for name in servers if name in first}
     # Asking which are off can start the CLI.
     return _without(servers, disabled_copilot_servers()) if servers else servers
+
+
+def _without_host_keys(executor: Any, config: dict[str, Any]) -> dict[str, Any]:
+    """*config* so that its program inherits what it would over ACP, beside what its file sets.
+
+    The CLI lays a server's variables over its own environment, which holds the keys of this
+    host. So one can be emptied here, but not removed.
+    """
+    from omnigent.inner.agent_env import clean_agent_env, declared_passthrough
+    from omnigent.inner.secret_env import set_env_values
+    from omnigent.runner.managed_connection_delivery import NETWORK_REDIRECT_ENV
+
+    if config["type"] != "stdio":
+        return config
+    inherited = clean_agent_env(
+        allow_exact=(*NETWORK_REDIRECT_ENV, "CURL_CA_BUNDLE"),
+        extra_allowed=declared_passthrough(executor._os_env_spec),
+    )
+    env = dict.fromkeys(os.environ.keys() - inherited.keys(), "")
+    set_env_values(env, config["env"])
+    return {**config, "env": env}
 
 
 async def _start(session: Any, name: str, config: dict[str, Any]) -> None:

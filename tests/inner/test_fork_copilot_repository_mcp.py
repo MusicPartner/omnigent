@@ -275,6 +275,33 @@ async def test_an_sdk_session_starts_them_beside_the_persons_own(
     assert len(state["resume_calls"]) == 1
 
 
+async def test_over_the_sdk_they_inherit_no_key_of_the_host(
+    monkeypatch: pytest.MonkeyPatch, repo: Path
+) -> None:
+    keys = {"ANTHROPIC_AUTH_TOKEN", "GIT_TOKEN", "OMNIGENT_OPENAI_API_KEY"}
+    ordinary = {"PATH", "TEMP", "HTTPS_PROXY", "NODE_EXTRA_CA_CERTS", "REQUESTS_CA_BUNDLE"}
+    ordinary |= {"CURL_CA_BUNDLE", "SSL_CERT_FILE", "WIKI_TOKEN"}
+    for name in keys | ordinary:
+        monkeypatch.setenv(name, f"fixture-{name}")
+    monkeypatch.setenv("OMNIGENT_RUNNER_ENV_PASSTHROUGH", "WIKI_TOKEN")
+    monkeypatch.setattr(_DISABLED, lambda *_: [])
+    named = {**_WIKI, "env": {"GIT_TOKEN": "own", "KEY": "${ANTHROPIC_AUTH_TOKEN}"}}
+    _configure(repo, {"wiki": _WIKI, "named": named})
+    mcp = _Mcp()
+    await _sdk_turns(monkeypatch, mcp, repo)
+
+    # The CLI lays these over its own environment, so a variable that is not here stays.
+    env = mcp.started["wiki"]["env"]
+    assert keys <= env.keys()
+    assert not any(env.values())
+    assert not ordinary & env.keys()
+    # What the file itself names reaches its server.
+    assert {name: value for name, value in mcp.started["named"]["env"].items() if value} == {
+        "GIT_TOKEN": "own",
+        "KEY": "fixture-ANTHROPIC_AUTH_TOKEN",
+    }
+
+
 async def test_a_resumed_sdk_session_that_still_has_them_does_not_start_them_again(
     monkeypatch: pytest.MonkeyPatch, repo: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -357,7 +384,9 @@ async def test_no_tool_of_theirs_gets_the_name_of_one_of_ours_over_the_sdk(
     session = SimpleNamespace(rpc=SimpleNamespace(mcp=mcp))
     await _sdk_turns(monkeypatch, _Mcp(), repo)
     ours = SimpleNamespace(_bridged_tool_names=frozenset({"notes__find-page", "sys_os_read"}))
-    executor: Any = SimpleNamespace(_skills_filter="all", _cwd=str(repo), _sdk=ours)
+    executor: Any = SimpleNamespace(
+        _skills_filter="all", _cwd=str(repo), _sdk=ours, _os_env_spec=None
+    )
     await repository.start_in_sdk_session(executor, session)
     assert set(mcp.started) == {"wiki"}
 
