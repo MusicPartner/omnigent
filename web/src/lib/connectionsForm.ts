@@ -169,9 +169,8 @@ export function mergeDiscovery(
     .map((row) => {
       const model = listed.get(row.id);
       if (!model) return row;
-      const details = { ...modelDetails(model), ...row.details };
-      if (model.vision !== null) details.vision = model.vision;
-      return { ...row, details };
+      // What the gateway states replaces the stored fact; what it leaves unsaid is kept.
+      return { ...row, details: { ...row.details, ...modelDetails(model) } };
     });
   const known = new Set(kept.map((row) => row.id));
   for (const model of discovered) {
