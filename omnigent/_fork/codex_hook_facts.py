@@ -235,12 +235,32 @@ def _move_the_check(server: Any, module: Any, address: str) -> None:
     )
 
 
+async def _refuse_an_old_command(server: Any, module: Any) -> None:
+    """Judge the configured command by its own version: upstream asks the Codex on ``PATH``."""
+    from packaging.version import Version
+
+    from omnigent.onboarding.fork_harness_minimums import CODEX_MIN_VERSION
+    from omnigent.onboarding.fork_harness_state import outdated_sentence
+    from omnigent.onboarding.provider_config import OPENAI_FAMILY
+
+    found = await module._codex_cli_version(*server.app_server_command)
+    version = ".".join(map(str, found)) if found else None
+    if version is None or Version(version) < Version(CODEX_MIN_VERSION):
+        sentence = outdated_sentence(OPENAI_FAMILY, server.app_server_command[0], version)
+        server._disable_policy_hook(
+            f"{sentence} `harness.codex-native.app_server` in config.yaml names that command; "
+            "it must answer `--version` as Codex does."
+        )
+
+
 def _start_with_the_check(
     original: Callable[..., Awaitable[None]], module: Any
 ) -> Callable[..., Awaitable[None]]:
     @functools.wraps(original)
     async def _spawn_app_server_process(self: Any, resolved_listen: str) -> None:
         if self.policy_hook_registered and self.ap_server_url and self.session_id:
+            if self.app_server_command:
+                await _refuse_an_old_command(self, module)
             session = _Session(self.bridge_dir, self.session_id, self.ap_server_url, self)
             _move_the_check(self, module, _address(session))
             dotenv = self.codex_home / ".env"

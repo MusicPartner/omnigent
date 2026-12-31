@@ -652,6 +652,39 @@ async def test_the_chat_says_that_hooks_are_off(monkeypatch: pytest.MonkeyPatch)
     assert "2" in note and "/hooks" in note
 
 
+@pytest.mark.parametrize(
+    ("version", "said"),
+    [
+        ((0, 180, 0), None),
+        ((0, 172, 0), "Codex 0.172.0 is too old; 0.180.0 or newer is needed"),
+        (None, "Codex did not report its version; 0.180.0 or newer is needed"),
+    ],
+)
+async def test_a_configured_command_is_judged_by_its_own_version(
+    version: tuple[int, int, int] | None,
+    said: str | None,
+    terminal: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Before 0.173 Codex runs a call whose hook failed; the Codex on PATH can be newer."""
+    server = await terminal.start(terminal.policies.url)
+    server.app_server_command = ("example-wrapper", "codex")
+    terminal.spawned.argv = []
+    probe = AsyncMock(return_value=version)
+    monkeypatch.setattr(app_server, "_codex_cli_version", probe)
+
+    if said is None:
+        await server._spawn_app_server_process("ws://127.0.0.1:1")
+        assert terminal.spawned.argv[1] == "codex"
+    else:
+        with pytest.raises(OmnigentError) as refused:
+            await server._spawn_app_server_process("ws://127.0.0.1:1")
+        assert said in refused.value.message
+        assert "harness.codex-native.app_server" in refused.value.message
+        assert not terminal.spawned.argv
+    probe.assert_awaited_once_with("example-wrapper", "codex")
+
+
 @pytest.mark.parametrize("session", [SESSION, None])
 async def test_a_terminal_without_its_check_does_not_start(
     session: str | None, terminal: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
