@@ -679,8 +679,11 @@ async def test_a_configured_command_is_judged_by_its_own_version(
     else:
         with pytest.raises(OmnigentError) as refused:
             await server._spawn_app_server_process("ws://127.0.0.1:1")
-        assert said in refused.value.message
-        assert "harness.codex-native.app_server" in refused.value.message
+        # The chat cuts the text at 256 characters.
+        assert said in refused.value.message[:256]
+        assert "`harness.codex-native.app_server`" in refused.value.message[:200]
+        assert "must answer `--version` as Codex does" in refused.value.message[:200]
+        assert refused.value.code == ErrorCode.HARNESS_NOT_CONFIGURED
         assert not terminal.spawned.argv
     probe.assert_awaited_once_with("example-wrapper", "codex")
 

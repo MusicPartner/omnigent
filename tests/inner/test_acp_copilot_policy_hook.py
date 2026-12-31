@@ -115,6 +115,15 @@ def _executor(
         ("npm exec -- copilot --acp", True),
         ("npx --package='@github/copilot' copilot --acp", True),
         ("npx --package='@github/copilot@1.0.81' -c start", True),
+        ("npm --yes exec copilot -- --acp", True),
+        ("pnpm dlx copilot --acp", True),
+        ("yarn dlx copilot --acp", True),
+        ("bunx copilot --acp", True),
+        ("bun x copilot --acp", True),
+        # These start a script of the project, whatever it does.
+        ("npm run copilot", False),
+        ("yarn copilot", False),
+        ("bun copilot", False),
         # Here the word is an argument of another agent.
         ("npx @example/agent copilot --acp", False),
         ("npx example-agent --provider copilot", False),

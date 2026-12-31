@@ -33,8 +33,16 @@ _STARTED_BY_WINDOWS = (".exe", ".cmd", ".bat")
 # A command that starts with a drive or a network share is a Windows host's, wherever it is read.
 _WINDOWS_PATH = re.compile(r"\s*[\"']?(?:[a-z]:[\\/]|\\\\)", re.IGNORECASE)
 VARIANT_SEPARATOR = "--"
-_PACKAGE_RUNNERS = ("npx", "npm", "pnpx", "pnpm", "yarn", "bunx", "bun")
-_RUNNER_COMMANDS = ("exec", "x", "dlx", "run")
+# Each with its commands that fetch a package: ``npm run copilot`` starts a project's script.
+_PACKAGE_RUNNERS: dict[str, tuple[str, ...]] = {
+    "npx": (),
+    "npm": ("exec", "x"),
+    "pnpx": (),
+    "pnpm": ("dlx",),
+    "yarn": ("dlx",),
+    "bunx": (),
+    "bun": ("x",),
+}
 # Not a harness id: in a host's readiness map it says that ``acp`` is ready only through a
 # built-in agent, and that the host's config lists none.
 NO_CONFIGURED_AGENT_KEY = "no-configured-agent:acp"
@@ -67,16 +75,18 @@ class BuiltinAcpAgent(NamedTuple):
         """Whether *args* start the program to the same effect as the built-in entry."""
         return tuple(arg for arg in args if arg not in self.default_args) == self.args
 
-    def is_fetched_by(self, args: tuple[str, ...]) -> bool:
-        """Whether a package runner's *args* name the package, as in ``-y @github/copilot --acp``.
+    def is_fetched_by(self, runner: str, args: tuple[str, ...]) -> bool:
+        """Whether *args* of a package *runner* name the package, as in ``-y @github/copilot``.
 
         ``npx copilot`` starts the program too, from a package of that name or a local copy.
         Behind the first word, ``copilot`` can be an argument of another agent.
         """
         args = tuple(arg.strip("\"'") for arg in args)
         named = re.compile(rf"(.*[=:][\"']?)?{re.escape(self.package)}(@.*)?", re.IGNORECASE)
-        words = (arg for arg in args if not arg.startswith("-") and arg not in _RUNNER_COMMANDS)
-        first = next(words, "").partition("@")[0].lower()
+        words = [arg.lower() for arg in args if not arg.startswith("-")]
+        if commands := _PACKAGE_RUNNERS[runner]:
+            words = words[1:] if words[:1] and words[0] in commands else []
+        first = "".join(words[:1]).partition("@")[0]
         return first == self.program or any(map(named.fullmatch, args))
 
 
@@ -115,7 +125,7 @@ def builtin_fetched_by(command: str) -> BuiltinAcpAgent | None:
     name, args = _program_and_args(command) or ("", ())
     if name not in _PACKAGE_RUNNERS:
         return None
-    return next((agent for agent in BUILTIN_ACP_AGENTS if agent.is_fetched_by(args)), None)
+    return next((agent for agent in BUILTIN_ACP_AGENTS if agent.is_fetched_by(name, args)), None)
 
 
 def builtin_started_by(command: str) -> tuple[BuiltinAcpAgent, tuple[str, ...]] | None:

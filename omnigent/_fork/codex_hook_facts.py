@@ -239,6 +239,7 @@ async def _refuse_an_old_command(server: Any, module: Any) -> None:
     """Judge the configured command by its own version: upstream asks the Codex on ``PATH``."""
     from packaging.version import Version
 
+    from omnigent.errors import ErrorCode, OmnigentError
     from omnigent.onboarding.fork_harness_minimums import CODEX_MIN_VERSION
     from omnigent.onboarding.fork_harness_state import outdated_sentence
     from omnigent.onboarding.provider_config import OPENAI_FAMILY
@@ -247,9 +248,11 @@ async def _refuse_an_old_command(server: Any, module: Any) -> None:
     version = ".".join(map(str, found)) if found else None
     if version is None or Version(version) < Version(CODEX_MIN_VERSION):
         sentence = outdated_sentence(OPENAI_FAMILY, server.app_server_command[0], version)
-        server._disable_policy_hook(
-            f"{sentence} `harness.codex-native.app_server` in config.yaml names that command; "
-            "it must answer `--version` as Codex does."
+        # The chat keeps the first 256 characters, so what to do comes first.
+        raise OmnigentError(
+            "Codex was not started. The command `harness.codex-native.app_server` in config.yaml "
+            f"must answer `--version` as Codex does. {sentence}",
+            code=ErrorCode.HARNESS_NOT_CONFIGURED,
         )
 
 
