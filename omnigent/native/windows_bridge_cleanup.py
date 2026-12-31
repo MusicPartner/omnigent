@@ -191,7 +191,9 @@ def wrap_delete_native_bridge_dirs(
         from omnigent.harnesses.codex_native.bridge import (
             CODEX_NATIVE_BRIDGE_ID_LABEL_KEY,
             bridge_dir_for_bridge_id,
+            codex_home_for_bridge_dir,
         )
+        from omnigent.inner.codex_windows import release_session_temp
 
         labels: dict[str, str] = {}
         if server_client is not None:
@@ -219,6 +221,8 @@ def wrap_delete_native_bridge_dirs(
                 directory, session_id, record=_CODEX_RECORD, own_dirs=(own_dir,)
             )
         ]
+        for target in targets:
+            release_session_temp(codex_home_for_bridge_dir(target))
         await original(server_client=server_client, session_id=session_id)
         left = await remove_with_retries(
             targets, remove=functools.partial(_remove_if_still_served, session_id=session_id)

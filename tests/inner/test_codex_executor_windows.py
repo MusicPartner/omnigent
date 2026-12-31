@@ -495,3 +495,102 @@ def test_a_closed_session_leaves_no_home_with_read_only_files(tmp_path: Path) ->
     session._cleanup_process_cwd()
 
     assert not home.exists()
+
+
+_WINDOWS_ONLY = pytest.mark.skipif(os.name != "nt", reason="Windows folder rights and file locks")
+
+
+def _prepare_worker(tmp_path: Path, home: Path, env: dict[str, str]) -> None:
+    """Prepare an unsandboxed worker through the executor, with the fork's patches."""
+    from omnigent.inner import codex_executor
+
+    codex_executor.prepare_codex_worker(
+        codex_path="codex",
+        cwd=tmp_path,
+        codex_home=home,
+        os_env=None,
+        spawn_env_names=list(env),
+        worker_env=env,
+    )
+
+
+@_WINDOWS_ONLY
+def test_a_codex_sdk_session_has_its_own_temp_folder_until_it_closes(tmp_path: Path) -> None:
+    session = _CodexAppServerSession(codex_path="codex", cwd=None, env={}, tool_executor=None)
+    home = tmp_path / "omnigent-codex-home-probe"
+    home.mkdir()
+    session._codex_home_dir = home
+    session._codex_home_identity = (home.lstat().st_dev, home.lstat().st_ino)
+    env = {"TEMP": "shared", "TMP": "shared"}
+
+    _prepare_worker(tmp_path, home, env)
+
+    temp = tmp_path / "omnigent-codex-home-probe-tmp"
+    assert env == dict.fromkeys(("TEMP", "TMP", "TMPDIR"), str(temp))
+    (temp / "left-by-a-command").write_text("x")
+    session._cleanup_process_cwd()
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_codex_sdk_session_keeps_the_temp_folder_elsewhere(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from omnigent.inner import codex_windows
+
+    monkeypatch.setattr(codex_windows, "IS_WINDOWS", False)
+    env = {"TEMP": "shared"}
+
+    _prepare_worker(tmp_path, tmp_path / "home", env)
+
+    assert env == {"TEMP": "shared"}
+    assert list(tmp_path.iterdir()) == []
+
+
+@_WINDOWS_ONLY
+def test_no_command_can_turn_the_session_temp_folder_into_a_link(tmp_path: Path) -> None:
+    from omnigent.inner import codex_windows
+    from omnigent.inner.windows_private_path import open_directory
+    from tests._helpers.windows_reparse_points import convert_to_junction
+
+    home = tmp_path / "codex-home"
+    home.mkdir()
+    env: dict[str, str] = {}
+    codex_windows.use_session_temp(env, home)
+    temp = Path(env["TEMP"])
+    try:
+        assert temp.parent == home.parent
+        # The user by name: Codex's restricted token cannot use "owner rights".
+        assert open_directory(temp)
+        (held,) = temp.iterdir()
+        with pytest.raises(PermissionError):
+            held.unlink()
+        with pytest.raises(PermissionError):
+            held.rename(tmp_path / "moved")
+        with pytest.raises(OSError, match="not empty"):
+            convert_to_junction(temp, home)
+
+        (temp / "kept").write_text("x")
+        codex_windows.use_session_temp(env, home)  # a resume
+        assert (temp / "kept").read_text() == "x"
+    finally:
+        codex_windows.release_session_temp(home)
+
+
+@_WINDOWS_ONLY
+def test_a_link_in_place_of_the_session_temp_folder_is_replaced(tmp_path: Path) -> None:
+    from omnigent.inner import codex_windows
+    from tests._helpers.windows_reparse_points import link_directory
+
+    home = tmp_path / "codex-home"
+    home.mkdir()
+    (home / "auth.json").write_text("login")
+    temp = codex_windows.session_temp_folder(home)
+    link_directory(temp, home)
+
+    codex_windows.use_session_temp({}, home)
+    try:
+        assert not temp.is_junction()
+        assert not (temp / "auth.json").exists()
+        assert (home / "auth.json").read_text() == "login"
+    finally:
+        codex_windows.release_session_temp(home)

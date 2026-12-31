@@ -151,6 +151,29 @@ def test_wrapper_leaves_a_labelled_dir_that_serves_the_successor_session(
     assert not (tmp_path / "conv_1").exists()
 
 
+def test_wrapper_removes_a_codex_dir_whose_session_temp_is_held(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from omnigent.inner import codex_windows
+
+    module = _session_dirs(tmp_path, monkeypatch)
+    shared = tmp_path / "shared"
+    _write_record(shared, "conv_1")
+    home = shared / "codex-home"
+    home.mkdir()
+    codex_windows.use_session_temp({}, home)
+
+    async def original(*, server_client: object, session_id: str) -> None:
+        return None
+
+    wrapped = cleanup.wrap_delete_native_bridge_dirs(original, module)
+    try:
+        asyncio.run(wrapped(server_client=object(), session_id="conv_1"))
+        assert not shared.exists()
+    finally:
+        codex_windows.release_session_temp(home)
+
+
 def test_wrapper_finishes_a_removal_that_already_lost_its_record(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

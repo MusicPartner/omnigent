@@ -41,6 +41,8 @@ def test_windows_passes_a_copy_that_keeps_other_attributes(monkeypatch: Any) -> 
     )
     monkeypatch.setattr(native_shell, "IS_WINDOWS", True)
     server = _Server()
+    temp = dict.fromkeys(("TEMP", "TMP", "TMPDIR"), "session-temp")
+    server.env.update(temp)
     result = windows_app_server._wrap_terminal_env(original)(server)
     (clone,) = seen
     assert clone is not server
@@ -49,3 +51,4 @@ def test_windows_passes_a_copy_that_keeps_other_attributes(monkeypatch: Any) -> 
     assert clone.env["Path"] == "p"
     assert "Path" not in server.env
     assert result["Path"] == "p"
+    assert temp.items() <= result.items()
