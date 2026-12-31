@@ -368,8 +368,16 @@ async def test_a_second_message_waits_for_its_own_model_before_the_first_record(
 async def test_during_a_turn_the_message_waits_for_the_change_and_keeps_its_place(
     screen: str, copilot: _Copilot, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The turn outlasts the time an idle Copilot gets to confirm.
-    monkeypatch.setattr(turns, "_POLL_S", 0.01)
+    # The turn outlasts the time an idle Copilot gets to confirm. Each look at the screen
+    # takes a hundredth of that test clock's second, however slow this machine is.
+    now = [0.0]
+
+    def look(bridge_dir: Path) -> str:
+        now[0] += 0.01
+        return copilot.pane(bridge_dir)
+
+    monkeypatch.setattr(turns, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    monkeypatch.setattr(bridge, "capture_copilot_pane", look)
     await copilot.launch("m1")
     await copilot.say("zero", "m1")
     copilot.busy_polls, copilot.busy_pane = 30, screen

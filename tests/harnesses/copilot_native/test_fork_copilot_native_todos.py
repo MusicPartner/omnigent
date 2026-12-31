@@ -124,9 +124,11 @@ def test_a_recorded_statement_takes_no_memory_for_a_large_sort(
     monkeypatch.setattr(copilot_native_todos, "_REPLAY_S", 60.0, raising=False)
     caplog.set_level("INFO", copilot_native_todos.__name__)
     recording = tmp_path / "events.jsonl"
+    # Sorts 450 MB if nothing stops it, far past the 64 MB of growth that do. A sort little
+    # over the limit can end unstopped when memory the process already holds is used again.
     sort = (
-        "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n LIMIT 3000)"
-        " SELECT count(*) FROM (SELECT randomblob(90000) AS b FROM n ORDER BY b LIMIT 1000)"
+        "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n LIMIT 6000)"
+        " SELECT count(*) FROM (SELECT randomblob(90000) AS b FROM n ORDER BY b LIMIT 5000)"
     )
     _write(recording, _call("1", _ADD) + _call("2", sort))
     todos = RecordedTodos()
