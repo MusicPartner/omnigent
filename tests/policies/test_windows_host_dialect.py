@@ -119,6 +119,8 @@ async def test_a_copilot_acp_command_on_windows_is_read_as_powershell(
     content = _build_evaluation_context(Phase.TOOL_CALL, data, {}).content
     # Rules that a person wrote for this name and these arguments still match.
     assert (content["name"], content["arguments"]) == ("sys_os_shell", arguments)
+    # A card shows what is left of the request.
+    assert data == {"name": "sys_os_shell", "arguments": arguments}
     event = {"type": "tool_call", "data": content, "context": {"conversation_id": "conv_1"}}
     verdict = github_policy()(event)
     assert (verdict["result"] if verdict else "ALLOW") == expected

@@ -133,15 +133,13 @@ register(
 def _take_mark(original: Any, module: Any) -> Any:
     @functools.wraps(original)
     def build(phase: Any, data: Any, event: Any, **options: Any) -> Any:
-        # Out of the data: neither a policy nor the card is to show it.
-        mark = data.pop(APPROVAL_MARK, None) if isinstance(data, dict) else None
+        # Out of the data: the card shows that, and only the policies are to see the second one.
+        marks = data if isinstance(data, dict) else {}
+        mark = marks.pop(APPROVAL_MARK, None)
         _approval_mark.set(mark if isinstance(mark, str) else None)
+        powershell = marks.pop(POWERSHELL_MARK, None) is True
         context = original(phase, data, event, **options)
-        if (
-            phase == module.Phase.TOOL_CALL
-            and isinstance(data, dict)
-            and data.get(POWERSHELL_MARK) is True
-        ):
+        if powershell and phase == module.Phase.TOOL_CALL:
             context.content[POWERSHELL_MARK] = True
         return context
 
