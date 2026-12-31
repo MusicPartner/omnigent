@@ -64,6 +64,8 @@ _SHOWS_FILES = re.compile(
     r"(?:\.exe)?(?:\s.*)?|rg(?:\.exe)?(?:\s(?!.*(?:--(?:pre|hostname-bin)\b|[$`{])).*)?)",
     re.I | re.S,
 )
+# cmd replaces ``%A%`` and ``!A!`` before it splits a command, and ``A`` may hold ``&``.
+_CMD_SYNTAX = re.compile(r"[%^!]")
 # The last form is what the PowerShell reader makes of ``2>&1``.
 _TO_NO_FILE = re.compile(
     r"\d?>(?:&\d|[ \t]*(?:/dev/null|\$null))\b|'\d>'(?: ; 1)?(?=[ \t]*(?:;|$))"
@@ -330,7 +332,7 @@ def _without_leading_searches(command: str) -> str:
         programs = [shlex.join(shlex.split(part)) for part in split_command_segments(text)]
     except ValueError:  # also for syntax that the splitter does not read
         return command
-    if ">" in text or not all(map(_SHOWS_FILES.fullmatch, programs)):
+    if ">" in text or _CMD_SYNTAX.search(text) or not all(map(_SHOWS_FILES.fullmatch, programs)):
         return command
     # Another shell may end a string earlier than Bash, and run what is behind it.
     for part in re.finditer(r"[^;|&\r\n(){}]+", text):
@@ -358,17 +360,31 @@ def _without_searches(evaluator: _Evaluator) -> _Evaluator:
 
 def wrap_blast_radius(factory: Callable[..., Any]) -> Callable[..., Any]:
     """Make ``blast_radius`` classify Windows shell forms and DENY disk destruction."""
-    return _wrap_factory(
-        factory,
-        lambda evaluator, options: _shell_evaluator(
-            _without_searches(evaluator),
-            SHELL_TOOLS,
-            disk_deny_reason=str(options["deny_reason"]),
-            # Upstream unwraps env/sudo/nohup itself; this reaches find -delete behind them.
-            strip_prefixes=True,
-            ask_unanalysable=bool(options["gate_pushes"]),
-        ),
-    )
+
+    def wrap_evaluator(evaluator: _Evaluator, options: dict[str, Any]) -> _Evaluator:  # type: ignore[explicit-any]
+        whole, without_searches = (
+            _shell_evaluator(
+                judge,
+                SHELL_TOOLS,
+                disk_deny_reason=str(options["deny_reason"]),
+                # Upstream unwraps env/sudo/nohup itself; this reaches find -delete behind them.
+                strip_prefixes=True,
+                ask_unanalysable=bool(options["gate_pushes"]),
+            )
+            for judge in (evaluator, _without_searches(evaluator))
+        )
+
+        @functools.wraps(evaluator)
+        def wrapped(event: _Event, *rest: Any) -> Any:  # type: ignore[explicit-any]
+            call = _tool_call(event)
+            command = shell_command(call[1]) if call else None
+            # Seen here, because the reader of a cmd command takes ``^`` out.
+            by_cmd = command is not None and _CMD_SYNTAX.search(_command_text(command))
+            return (whole if by_cmd else without_searches)(event, *rest)
+
+        return wrapped
+
+    return _wrap_factory(factory, wrap_evaluator)
 
 
 def wrap_shell_gate(

@@ -955,6 +955,21 @@ def test_words_in_a_search_or_a_path_are_not_a_risky_command(
     assert _blast(_BLAST_ASK, tool, command) == expected
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        'cmd /c "cat x %A% gh pr merge 1"',
+        'cmd /c "cat x ^ kubectl delete pod a"',
+        'cmd /v:on /c "cat x !A! gh pr merge 1"',
+    ],
+)
+def test_a_search_that_cmd_may_change_is_judged_whole(command: str) -> None:
+    """``A`` may hold ``&``."""
+    encoded = base64.b64encode(command.encode("utf-16-le")).decode()
+    assert _blast(_BLAST_ASK, "PowerShell", command) == "ASK"
+    assert _blast(_BLAST_ASK, "Bash", f"pwsh -EncodedCommand {encoded}") == "ASK"
+
+
 def test_powershell_ends_a_string_at_an_escaped_quote() -> None:
     """There ``start`` stands outside the string and does run."""
     assert _strictest_verdict("PowerShell", r'rg "\"(start|a)\"" src')[0] == "ASK"
