@@ -86,7 +86,12 @@ import {
   settingsRowOverlayProps,
 } from "@/pages/settings/search/settingsOwnership";
 import { HarnessMultiSelect } from "./HarnessMultiSelect";
-import { ConnectionWarning, ManagedConnectionModels } from "./ManagedConnectionModels";
+import {
+  ConnectionWarning,
+  listedModelsKey,
+  ManagedConnectionModels,
+} from "./ManagedConnectionModels";
+import { writeJson } from "@/projectHome/factoryBoardLanes";
 import { ToggleRow } from "./ToggleRow";
 
 function errorMessage(error: unknown): string {
@@ -516,6 +521,7 @@ function ManagedConnectionForm({
         harnesses={draft.harnesses}
         passthroughFamilies={passthroughFamilies}
         models={draft.models}
+        limited={draft.modelAllowlists ?? []}
         unsaved={unsaved}
         onChange={(models) => set("models", models)}
       />
@@ -671,6 +677,7 @@ function ConnectionRow({
                 remove.mutate(connection.id, {
                   onSuccess: (sessions) => {
                     setConfirming(false);
+                    writeJson(listedModelsKey(connection.id), null);
                     toast.success(
                       ["Connection deleted", sessionsNotice(sessions)].filter(Boolean).join(". "),
                     );

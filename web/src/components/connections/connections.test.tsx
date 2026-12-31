@@ -65,7 +65,10 @@ beforeEach(() => {
   api.listManagedConnections.mockResolvedValue([CONNECTION]);
   api.hasGatewayList.mockResolvedValue(true);
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+});
 
 describe("ManagedConnectionsSettings", () => {
   it("explains that the operator must configure a cipher when the list route is absent", async () => {
@@ -321,6 +324,157 @@ describe("ManagedConnectionsSettings", () => {
     expect(screen.getByTestId("mc-model-unlabelled")).toHaveTextContent("Not reported");
   });
 
+  const openAndDiscover = async (saved: object[], listed: string[], limited: string[] = []) => {
+    api.listManagedConnections.mockResolvedValue([
+      { ...CONNECTION, models: saved, model_allowlists: limited },
+    ]);
+    api.discoverManagedConnectionModels.mockResolvedValue({
+      models: listed.map((id) => ({ id, wire_api: "responses", harnesses: ["codex"] })),
+      warnings: [],
+      unlisted: [],
+      suggested_defaults: {},
+    });
+    renderWithClient(<ManagedConnectionsSettings />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    const discover = screen.getByRole("button", { name: "Discover models" });
+    return async (press: number) => {
+      fireEvent.click(discover);
+      await waitFor(() => expect(api.discoverManagedConnectionModels).toHaveBeenCalledTimes(press));
+      await screen.findByTestId(`mc-model-${listed.at(-1)}`);
+      await waitFor(() => expect(discover).toBeEnabled());
+    };
+  };
+  const rowIds = () =>
+    screen.getAllByTestId(/^mc-model-(?!table)/).map((row) => row.dataset.testid?.slice(9));
+  const summary = () => screen.getByRole("status").textContent || null;
+  const remember = (ids: string[]) =>
+    localStorage.setItem("omnigent.connectionListedModels.c1", JSON.stringify(ids));
+  const codex = (id: string, extra = {}) => ({ id, harnesses: ["codex"], ...extra });
+
+  it.each([
+    [["a"], ["a", "b", "c"], "2 new models found, not selected.", ["b", "c"]],
+    [["a", "b"], ["a", "b", "c"], "1 new model found, not selected.", ["c"]],
+    [["a", "b", "c"], ["a", "b", "c"], null, []],
+    [null, ["a", "b", "c"], "2 offered models are not selected.", []],
+    [null, ["a", "b"], "1 offered model is not selected.", []],
+  ])("marks what is new since %j, listed %j", async (memory, listed, text, marked) => {
+    if (memory) remember(memory);
+    const press = await openAndDiscover([codex("a")], listed);
+    const marks = () =>
+      rowIds().filter((id) => within(screen.getByTestId(`mc-model-${id}`)).queryByText("New"));
+    await press(1);
+    expect([summary(), marks()]).toEqual([text, marked]);
+    // The marks stay, and a first time is over: the listing is remembered.
+    await press(2);
+    expect([summary(), marks()]).toEqual([memory ? text : null, marked]);
+  });
+
+  it("says nothing is new when the same unselected models are found on a later visit", async () => {
+    const first = await openAndDiscover([codex("a")], ["a", "b"]);
+    await first(1);
+    cleanup();
+    const again = await openAndDiscover([codex("a")], ["a", "b"]);
+    await again(2);
+    expect(summary()).toBeNull();
+    expect(screen.queryByText("New")).toBeNull();
+  });
+
+  it("behaves as a first time when the browser storage cannot be read", async () => {
+    remember(["a"]);
+    const read = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new Error("denied");
+    });
+    const press = await openAndDiscover([codex("a")], ["a", "b"]);
+    await press(1);
+    expect(summary()).toBe("1 offered model is not selected.");
+    expect(screen.queryByText("New")).toBeNull();
+    read.mockRestore();
+  });
+
+  it.each([
+    [
+      [codex("a"), codex("old")],
+      ["a"],
+      "1 model is no longer offered by the gateway; saving removes it. old is selected for Codex.",
+      [],
+    ],
+    [
+      [codex("a"), codex("old", { default: true })],
+      ["a"],
+      "1 model is no longer offered by the gateway; saving removes it. old is the default for Codex; choose another before you save, or the first offered model is used.",
+      ["codex"],
+    ],
+    [
+      [codex("old"), codex("older")],
+      ["new"],
+      "1 new model found, not selected. 2 models are no longer offered by the gateway; saving removes them. " +
+        "old is selected for Codex. older is selected for Codex.",
+      [],
+    ],
+    [
+      [codex("a"), codex("old", { default: true })],
+      ["a"],
+      "1 model is no longer offered by the gateway; saving removes it. old is selected for Codex.",
+      [],
+    ],
+  ])(
+    "marks what is no longer offered and drops it on save: %#",
+    async (saved, listed, text, limited) => {
+      api.updateManagedConnection.mockResolvedValue(CONNECTION);
+      const press = await openAndDiscover(saved, listed, limited);
+      // Only "new" was not listed last time.
+      remember(listed.filter((id) => id !== "new"));
+      await press(1);
+      expect(summary()).toBe(text);
+      await press(2);
+      expect(summary()).toBe(text);
+      const row = screen.getByTestId("mc-model-old");
+      expect(row).toHaveTextContent("No longer offered");
+      expect(within(row).getByRole("checkbox", { name: "Codex uses old" })).toBeDisabled();
+      expect(within(row).queryByRole("radio")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+      await waitFor(() => expect(api.updateManagedConnection).toHaveBeenCalledTimes(1));
+      const sent = api.updateManagedConnection.mock.calls[0][1].models;
+      expect(sent.map((model: { id: string }) => model.id)).not.toContain("old");
+    },
+  );
+
+  it("sorts by provider and name, and leaves a typed row at the end until discovery", async () => {
+    const saved = ["openai:gpt-10", "plain", "azure:b", "openai:GPT-9", "azure:A"];
+    const sorted = ["plain", "azure:A", "azure:b", "openai:GPT-9", "openai:gpt-10"];
+    const press = await openAndDiscover(
+      saved.map((id) => codex(id)),
+      [...saved, "azure:c"],
+    );
+    expect(rowIds()).toEqual(sorted);
+    fireEvent.change(screen.getByRole("textbox", { name: /model/i }), {
+      target: { value: "azure:0" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^Add/ }));
+    expect(rowIds()).toEqual([...sorted, "azure:0"]);
+    // Typing an id that is already listed moves nothing.
+    fireEvent.change(screen.getByRole("textbox", { name: /model/i }), {
+      target: { value: "azure:A" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^Add/ }));
+    expect(rowIds()).toEqual([...sorted, "azure:0"]);
+    api.discoverManagedConnectionModels.mockResolvedValue({
+      models: [...saved, "azure:c", "azure:0"].map((id) => ({ id, harnesses: ["codex"] })),
+      warnings: [],
+      unlisted: [],
+      suggested_defaults: {},
+    });
+    await press(1);
+    expect(rowIds()).toEqual([
+      "plain",
+      "azure:0",
+      "azure:A",
+      "azure:b",
+      "azure:c",
+      ...sorted.slice(3),
+    ]);
+  });
+
   it("discovers models, saves the chosen default and leaves the automatic pick to the server", async () => {
     api.listManagedConnections.mockResolvedValue([
       {
@@ -356,7 +510,7 @@ describe("ManagedConnectionsSettings", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
     fireEvent.click(screen.getByRole("button", { name: "Discover models" }));
     await waitFor(() => expect(api.discoverManagedConnectionModels).toHaveBeenCalledWith("c1"));
-    expect(await screen.findByTestId("mc-unlisted")).toHaveTextContent("gpt-5-retired");
+    expect(await screen.findByTestId("mc-discovery-summary")).toHaveTextContent("gpt-5-retired");
     fireEvent.click(screen.getByRole("checkbox", { name: "Codex uses gpt-6-luna" }));
     fireEvent.click(screen.getByRole("radio", { name: "Codex default gpt-6-luna" }));
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));

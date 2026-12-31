@@ -17,6 +17,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { SettingsGroup } from "@/components/SettingsGroup";
+import { readJson, writeJson } from "@/projectHome/factoryBoardLanes";
 import { useDiscoverModels, useTestModel } from "@/hooks/useConnections";
 import type {
   ConnectionBackend,
@@ -85,6 +86,57 @@ export function describeTestResult(result: ModelTestResult, backend: ConnectionB
     default:
       return `The gateway answered HTTP ${result.status ?? "error"} for ${result.path}.${detail}`;
   }
+}
+
+/** By provider prefix (ids without one together), then by name; numbers compare as numbers. */
+function byProviderAndName(a: DraftModel, b: DraftModel): number {
+  const parts = ({ id }: DraftModel) => {
+    const colon = id.indexOf(":");
+    return [id.slice(0, Math.max(colon, 0)), id.slice(colon + 1)] as const;
+  };
+  const compare = (x: string, y: string) =>
+    x.localeCompare(y, undefined, { numeric: true, sensitivity: "base" });
+  const [providerA, nameA] = parts(a);
+  const [providerB, nameB] = parts(b);
+  return compare(providerA, providerB) || compare(nameA, nameB);
+}
+
+/** Where this browser remembers the ids the gateway listed at a connection's last discovery. */
+export function listedModelsKey(connectionId: string): string {
+  return `omnigent.connectionListedModels.${connectionId}`;
+}
+
+/** What the last discovery changed, as one message; empty when it changed nothing. */
+function discoverySummary(
+  added: number,
+  unselected: number,
+  gone: readonly DraftModel[],
+  limited: readonly ConnectionFamily[],
+): string {
+  const sentences: string[] = [];
+  if (added > 0) {
+    sentences.push(`${added} new ${added === 1 ? "model" : "models"} found, not selected.`);
+  }
+  // Said where nothing tells which of them are new.
+  if (unselected > 0) {
+    const count = unselected === 1 ? "1 offered model is" : `${unselected} offered models are`;
+    sentences.push(`${count} not selected.`);
+  }
+  if (gone.length > 0) {
+    const [count, them] =
+      gone.length === 1 ? ["1 model is", "it"] : [`${gone.length} models are`, "them"];
+    sentences.push(`${count} no longer offered by the gateway; saving removes ${them}.`);
+  }
+  for (const { id, harnesses, defaults } of gone) {
+    // A default counts only while the harness is limited to the selected models.
+    const lost = defaults.filter((family) => limited.includes(family));
+    sentences.push(
+      lost.length > 0
+        ? `${id} is the default for ${harnessNamesAnd(lost)}; choose another before you save, or the first offered model is used.`
+        : `${id} is selected for ${harnessNamesAnd(harnesses)}.`,
+    );
+  }
+  return sentences.join(" ");
 }
 
 function capabilities(model: DiscoveredModel | undefined): string {
@@ -238,6 +290,7 @@ export function ManagedConnectionModels({
   harnesses,
   passthroughFamilies,
   models,
+  limited,
   unsaved,
   onChange,
 }: {
@@ -248,6 +301,8 @@ export function ManagedConnectionModels({
   /** The harnesses on passthrough: their models cannot be listed or tested here. */
   passthroughFamilies: ConnectionFamily[];
   models: DraftModel[];
+  /** The harnesses limited to their selected models, as the form will save them. */
+  limited: ConnectionFamily[];
   /** The form changes the gateway, keys or harnesses, which Discover and Test do not see yet. */
   unsaved: boolean;
   onChange: (models: DraftModel[]) => void;
@@ -256,8 +311,12 @@ export function ManagedConnectionModels({
   const [discovered, setDiscovered] = useState<Map<string, DiscoveredModel>>(new Map());
   const [discoveredOnce, setDiscoveredOnce] = useState(false);
   const [warnings, setWarnings] = useState<string[]>([]);
-  const [removed, setRemoved] = useState<string[]>([]);
+  // Since the last discovery: new ids, the chosen rows it dropped, and the ids typed by hand.
+  const [gone, setGone] = useState<DraftModel[]>([]);
+  const [typed, setTyped] = useState<string[]>([]);
   const [newModel, setNewModel] = useState("");
+  const [added, setAdded] = useState<string[]>([]);
+  const [remembered, setRemembered] = useState(false);
   const auto = connection?.auto_models;
   const autoWarning = connection ? autoModelWarning(connection, "form") : null;
   const inference = harnesses.filter((family) => !passthroughFamilies.includes(family));
@@ -273,14 +332,44 @@ export function ManagedConnectionModels({
     discover.mutate(connection.id, {
       onSuccess: (result) => {
         const merged = mergeDiscovery(models, result.models, inference);
+        const known = new Set([...connection.models, ...models].map((model) => model.id));
+        const listed = new Set(result.models.map((model) => model.id));
+        const key = listedModelsKey(connection.id);
+        const stored = readJson<unknown>(key, null);
+        const memory = Array.isArray(stored) ? new Set(stored) : null;
+        if (listed.size > 0) writeJson(key, [...listed]);
+        setRemembered(memory !== null);
+        setAdded((previous) =>
+          [...listed].filter(
+            (id) => previous.includes(id) || (memory !== null && !memory.has(id) && !known.has(id)),
+          ),
+        );
+        setGone((previous) => [
+          ...previous.filter((row) => !listed.has(row.id)),
+          ...models.filter((row) => merged.removed.includes(row.id)),
+        ]);
+        setTyped([]);
         setDiscovered(new Map(result.models.map((model) => [model.id, model])));
         setDiscoveredOnce(true);
         setWarnings(result.warnings);
-        setRemoved(merged.removed);
         onChange(merged.rows);
       },
     });
   };
+
+  // Sorted for reading only: the saved order picks the default where none is marked.
+  const dropped = gone.filter((row) => !models.some((model) => model.id === row.id));
+  const shown = [
+    ...[...models.filter((row) => !typed.includes(row.id)), ...dropped].sort(byProviderAndName),
+    ...models.filter((row) => typed.includes(row.id)),
+  ];
+  const unselected = models.filter((row) => discovered.has(row.id) && row.harnesses.length === 0);
+  const summary = discoverySummary(
+    unselected.filter((row) => added.includes(row.id)).length,
+    remembered ? 0 : unselected.length,
+    dropped,
+    limited,
+  );
 
   return (
     <>
@@ -340,14 +429,16 @@ export function ManagedConnectionModels({
                 {warning}
               </p>
             ))}
-            {removed.length > 0 && (
-              <p className="text-sm" data-testid="mc-unlisted">
-                The gateway no longer lists {removed.join(", ")}; saving removes{" "}
-                {removed.length === 1 ? "it" : "them"}.
-              </p>
-            )}
+            {/* Always there, so that a screen reader announces what appears in it. */}
+            <p
+              role="status"
+              className={summary ? "text-sm" : "sr-only"}
+              data-testid="mc-discovery-summary"
+            >
+              {summary}
+            </p>
           </div>
-          {models.length > 0 && (
+          {shown.length > 0 && (
             <div className="overflow-x-auto">
               <table className="w-full text-ui" data-testid="mc-model-table">
                 {/* On a phone each model is a block of its own, so no harness is off the edge. */}
@@ -363,7 +454,8 @@ export function ManagedConnectionModels({
                   </tr>
                 </thead>
                 <tbody>
-                  {models.map((row) => {
+                  {shown.map((row) => {
+                    const removed = dropped.includes(row);
                     const found = discovered.get(row.id);
                     const wireApi = row.details.wire_api ?? found?.wire_api;
                     return (
@@ -380,6 +472,8 @@ export function ManagedConnectionModels({
                                 auto
                               </Badge>
                             )}
+                            {added.includes(row.id) && <Badge variant="outline">New</Badge>}
+                            {removed && <Badge variant="outline">No longer offered</Badge>}
                             {found?.unusable && <Badge variant="outline">{found.unusable}</Badge>}
                           </div>
                           {(row.details.display_name || found) && (
@@ -416,7 +510,7 @@ export function ManagedConnectionModels({
                                     variant: family,
                                   })}
                                   checked={used}
-                                  disabled={notServed}
+                                  disabled={notServed || removed}
                                   onCheckedChange={(checked) =>
                                     onChange(
                                       toggleModelHarness(models, row.id, family, checked === true),
@@ -424,7 +518,10 @@ export function ManagedConnectionModels({
                                   }
                                 />
                                 {/* A default belongs to a harness that uses the model: ticking comes first. */}
-                                {used && (
+                                {removed && row.defaults.includes(family) && (
+                                  <span className="text-sm">default</span>
+                                )}
+                                {used && !removed && (
                                   <label className="flex items-center gap-1 text-sm">
                                     <input
                                       {...settingsControlProps(
@@ -473,6 +570,8 @@ export function ManagedConnectionModels({
               disabled={!newModel.trim()}
               onClick={() => {
                 onChange(addDraftModel(models, newModel, harnesses));
+                const id = newModel.trim();
+                if (!models.some((row) => row.id === id)) setTyped((ids) => [...ids, id]);
                 setNewModel("");
               }}
             >
