@@ -165,6 +165,12 @@ def _cleanup_process_cwd(original: Any, module: Any) -> Any:
     return codex_windows.wrap_cleanup_process_cwd(original)
 
 
+def _prepare_codex_worker(original: Any, module: Any) -> Any:
+    from omnigent.inner import codex_windows
+
+    return codex_windows.wrap_prepare_codex_worker(original)
+
+
 def _populate_codex_home(original: Any, module: Any) -> Any:
     import functools
 
@@ -258,6 +264,17 @@ for _attr, _factory, _fp, _why in (
     ),
 ):
     register(Patch(_EXECUTOR, _attr, _factory, _fp, _why))
+register(
+    Patch(
+        _EXECUTOR,
+        "prepare_codex_worker",
+        _prepare_codex_worker,
+        "2750d750165543c3",
+        "give each session its own temp folder, not all of TEMP for Codex's sandbox to open",
+        # Above codex_sdk_policy, which wraps the same name on every platform.
+        layer=1,
+    )
+)
 register(
     Patch(
         "omnigent.onboarding.harness_install",

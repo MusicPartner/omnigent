@@ -8803,4 +8803,11 @@ MARKER_ENTRIES = (
             "test_the_codex_launch_floor_accepts_the_ci_pinned_cli",
         )
     ),
+    MarkerEntry(
+        "tests/harnesses/codex_native/test_codex_native_logging_env.py::"
+        "test_app_server_start_respects_logging_opt_in_and_operator_passthrough",
+        "posix_only",
+        "a Windows start names the session's own temp folder in the environment (covered by "
+        "tests/harnesses/codex_native/test_windows_app_server_windows.py)",
+    ),
 )

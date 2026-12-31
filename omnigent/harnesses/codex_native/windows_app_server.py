@@ -12,7 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-from omnigent.inner.codex_windows import native_codex_windows_sandbox
+from omnigent.inner.codex_windows import native_codex_windows_sandbox, use_session_temp
 from omnigent.inner.codex_windows_env import codex_hook_command_line
 from omnigent.inner.windows_powershell import prepare_native_powershell_env
 from omnigent.native import shell as native_shell
@@ -28,11 +28,16 @@ class _HostSandboxOverride(str):
 
 def apply_windows_sandbox_override(server: Any, windows_sandbox: str | None) -> None:
     """
-    Replace the invocation-only ``windows.sandbox`` config override.
+    Prepare a start for Codex's Windows sandbox.
 
-    :param server: Native app-server whose ``config_overrides`` is edited.
+    Replaces the invocation-only ``windows.sandbox`` config override and, on Windows, gives the
+    session its own temp folder.
+
+    :param server: Native app-server whose ``config_overrides`` and ``env`` are edited.
     :param windows_sandbox: Host sandbox mode, e.g. ``"elevated"``, or ``None``.
     """
+    if native_shell.IS_WINDOWS:
+        use_session_temp(server.env, server.codex_home)
     overrides = server.config_overrides
     overrides[:] = [item for item in overrides if not isinstance(item, _HostSandboxOverride)]
     if windows_sandbox is not None:
@@ -105,7 +110,14 @@ def _wrap_terminal_env(
         # object.__setattr__ also covers a frozen app-server wrapper.
         object.__setattr__(prepared, "env", env)
         result = original(prepared)
-        result.update({key: value for key, value in env.items() if key.casefold() == "path"})
+        # Upstream passes on a few names only; the TUI needs the app-server's temp folder too.
+        result.update(
+            {
+                key: value
+                for key, value in env.items()
+                if key.casefold() == "path" or key in ("TEMP", "TMP", "TMPDIR")
+            }
+        )
         return result
 
     return codex_terminal_env
