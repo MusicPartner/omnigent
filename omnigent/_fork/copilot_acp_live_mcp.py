@@ -252,15 +252,24 @@ def _run_turn(
 
     @functools.wraps(original)
     async def run_turn(self: Any, *args: Any, **kwargs: Any) -> AsyncGenerator[Any, None]:
+        from omnigent.inner.executor import ExecutorError, TurnComplete
+
         turn = original(self, *args, **kwargs)
         servers = self._queue.servers if drives_copilot_cli(self) else LiveServers()
         async with servers.turn:
             try:
                 async for event in turn:
+                    if isinstance(event, (ExecutorError, TurnComplete)):
+                        break
                     yield event
+                else:
+                    return
             finally:
                 await turn.aclose()
                 servers.started = False
+        # After the lock: a reader stops at the last event, and a failed turn's error can keep
+        # this generator open.
+        yield event
 
     return run_turn
 

@@ -24,6 +24,9 @@ from omnigent.inner.executor import (
     LiveMcpServerUnknown,
     TurnComplete,
 )
+from omnigent.runtime.harnesses._executor_adapter import ExecutorAdapter
+from omnigent.runtime.harnesses._scaffold import TurnContext
+from omnigent.server.schemas import CreateResponseRequest
 
 patches.install()
 
@@ -242,3 +245,22 @@ async def test_a_first_prompt_shows_the_servers_it_waits_for(cli: _Cli) -> None:
 
 def test_another_acp_agent_has_no_live_state(monkeypatch: pytest.MonkeyPatch) -> None:
     assert not _Cli(monkeypatch, "example --acp").executor.supports_live_mcp_control()
+
+
+async def test_the_message_after_a_failed_turn_runs_in_the_same_session(cli: _Cli) -> None:
+    reason = "400 this model is not served here"
+    cli.on_prompt = {"Hi": [{"type": "session.error", "data": {"message": reason}}]}
+    adapter = ExecutorAdapter(executor_factory=lambda: cli.executor)
+
+    async def turn(text: str) -> None:
+        ctx = TurnContext(response_id=text, event_queue=asyncio.Queue(), cancelled=asyncio.Event())
+        async with asyncio.timeout(5):
+            await adapter.run_turn(CreateResponseRequest(model="agent", input=text), ctx)
+
+    # The harness keeps the failure, and with it the unfinished stream of the turn's events.
+    with pytest.raises(RuntimeError, match=reason) as failure:
+        await turn("Hi")
+    await turn("Again")
+
+    assert cli.prompts == ["Hi", "Again"]
+    assert failure.value.__traceback__ is not None
