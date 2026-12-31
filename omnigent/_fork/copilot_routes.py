@@ -103,6 +103,13 @@ def route_wire_api(route: PreparedRoute, model: str | None) -> str:
     """Copilot's name for the model's API: ``"responses"`` or ``"completions"``."""
     info = _model_info(route, model)
     wire = info.wire_api if info else None
+    # The model router translates Responses for any provider. Its chat API refuses
+    # Responses-only models (MAI) and Copilot's Gemini ``tool_choice``.
+    family = route.provider.families.get("openai") if route.provider else None
+    if model and family and "/model-router" in (family.base_url or ""):
+        vendor = vendor_family(model)
+        if vendor in ("google", "other") or (vendor == "openai" and wire is None):
+            return "responses"
     if info is None and model:
         provider = "azure" if model.lower().startswith(("azure:", "azure/")) else None
         wire = wire_api_for(vendor_family(model), provider=provider)
