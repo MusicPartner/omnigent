@@ -19,6 +19,7 @@ import type { HarnessVersions } from "@/hooks/useHarnessReport";
 import type { HarnessVersionView } from "@/lib/harnessReport";
 import { HarnessVersionFooter } from "./HarnessVersionInfo";
 import { buildAcpHarnessRows, rowUnreported, type HarnessRow } from "@/lib/harnessRows";
+import { FORK_HARNESS_NAMES } from "@/lib/forkHarnessNames";
 import {
   FORK_ACP_ALWAYS_IDS,
   FORK_GRID_ROWS,
@@ -44,6 +45,17 @@ export interface StatusRow {
   host: Host | null;
   /** The details page's sign-in status; a card derives its own. */
   signIn?: SignInStatus | null;
+}
+
+/** A row's name beside its icon, whose mark already shows the kind a screen reader is told. */
+export function name(row: HarnessRow): ReactNode {
+  if (row.harness !== "copilot") return row.name;
+  const shown = FORK_HARNESS_NAMES.copilot;
+  return (
+    <>
+      {shown} <span className="sr-only">{row.name.slice(shown.length + 1)}</span>
+    </>
+  );
 }
 
 /** Whether the harness filter's `query`, in lower case, finds `entry`. */

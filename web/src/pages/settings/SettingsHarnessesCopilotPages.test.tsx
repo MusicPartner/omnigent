@@ -146,6 +146,38 @@ const CLI_ONLY: Host = {
   configured_harnesses: { "acp:copilot-cli": true },
 };
 
+it("keeps every harness card", () => {
+  hosts = [CLI_ONLY];
+  renderAt("/settings/harnesses");
+  const shown = screen
+    .getAllByTestId(/^harness-card-/)
+    .map((element) => element.dataset.testid!.replace("harness-card-", ""));
+
+  expect(
+    shown,
+    "A visible harness card changed. Removing one is the maintainer's decision.",
+  ).toEqual([
+    "claude-native",
+    "codex-native",
+    "opencode-native",
+    "devin-native",
+    "copilot-native",
+    "cursor-native",
+    "pi-native",
+    "antigravity-native",
+    "kiro-native",
+    "goose-native",
+    "qwen-native",
+    "kimi-native",
+    "hermes-native",
+    "copilot",
+    "acp:copilot-cli",
+  ]);
+  // The icon's mark shows the kind, so only a screen reader gets it beside the name.
+  const sdk = screen.getByTestId("harness-card-copilot");
+  expect(within(sdk).getByText("(SDK)")).toHaveClass("sr-only");
+});
+
 it("shows three Copilots, and a fourth only for an entry with other arguments", () => {
   const configured = { "copilot-native": true, copilot: true, "acp:copilot-cli": true };
   hosts = [{ ...CLI_ONLY, configured_harnesses: configured }];

@@ -310,34 +310,6 @@ afterEach(() => {
 });
 
 describe("Harnesses grid", () => {
-  it("keeps every harness card", () => {
-    renderHarnesses();
-    const shown = screen
-      .getAllByTestId(/^harness-card-/)
-      .map((element) => element.dataset.testid!.replace("harness-card-", ""));
-
-    expect(
-      shown,
-      "A visible harness card changed. Removing one is the maintainer's decision.",
-    ).toEqual([
-      "claude-native",
-      "codex-native",
-      "opencode-native",
-      "devin-native",
-      "copilot-native",
-      "cursor-native",
-      "pi-native",
-      "antigravity-native",
-      "kiro-native",
-      "goose-native",
-      "qwen-native",
-      "kimi-native",
-      "hermes-native",
-      "copilot",
-      "acp:copilot-cli",
-    ]);
-  });
-
   it("leaves out the harnesses the deployment curated out, even by direct link", () => {
     hosts = [ONLINE];
     curatedOut = new Set(["codex-native"]);
