@@ -60,7 +60,7 @@ from omnigent.gateway_models import (
 )
 from omnigent.host.identity_env import HOST_ID_ENV_VAR, HOST_TOKEN_ENV_VAR
 from omnigent.inner.sdk_connection_handoff import CLAUDE_SUBAGENT_MODEL_ENV
-from omnigent.inner.secret_env import remove_env_names
+from omnigent.inner.secret_env import NETWORK_REDIRECT_ENV, remove_env_names
 from omnigent.models.claude_model_vocabulary import ALIAS_MODEL_ENV_VARS
 from omnigent.project_connections import (
     CLAUDE_PROVIDER_SWITCHES,
@@ -358,22 +358,6 @@ def claude_env(connection: DeliveredConnection) -> dict[str, str]:
                 env[variable] = served or model
         env["ANTHROPIC_SMALL_FAST_MODEL"] = env[ALIAS_MODEL_ENV_VARS["haiku"]]
     return env
-
-
-#: Proxy and CA variables that can send a session's key through another host.
-NETWORK_REDIRECT_ENV = (
-    "HTTP_PROXY",
-    "HTTPS_PROXY",
-    "ALL_PROXY",
-    "NO_PROXY",
-    "http_proxy",
-    "https_proxy",
-    "all_proxy",
-    "no_proxy",
-    "NODE_EXTRA_CA_CERTS",
-    "SSL_CERT_FILE",
-    "REQUESTS_CA_BUNDLE",
-)
 
 
 #: What decides how Claude Code's own requests travel, whom they trust and which client
