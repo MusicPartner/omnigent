@@ -20,6 +20,7 @@ import re
 from collections.abc import Callable, Mapping, MutableMapping, Sequence
 from typing import TYPE_CHECKING, Any
 
+from omnigent.gateway_models import vendor_family
 from omnigent.model_routes import PreparedRoute, RoutedModelInfo
 
 if TYPE_CHECKING:
@@ -121,6 +122,9 @@ def copilot_route(
         if not model_id or model_id in infos:
             continue
         wire, window = entry.get("wire_api"), entry.get("context_window")
+        # Copilot's chat request for Gemini has a ``tool_choice`` the model router refuses.
+        if "/model-router" in base_url and vendor_family(model_id) == "google":
+            wire = "responses"
         infos[model_id] = RoutedModelInfo(
             vision=entry.get("vision") is True,
             wire_api=wire if isinstance(wire, str) else None,
