@@ -47,6 +47,7 @@ from omnigent.gateway_models import (
     AUTH_VIRTUAL_KEY,
     CONNECTION_KEY_MISSING,
     FAMILY_LABELS,
+    GATEWAY_NOT_ALLOWED,
     PASSTHROUGH_KEY_HEADER,
     PASSTHROUGH_KEY_MISSING,
     backing_name,
@@ -151,8 +152,8 @@ _MISSING_KEY = {
 }
 
 
-class ConnectionKeyMissingError(ProjectConnectionError):
-    """The connection stores no key of the kind the session's harness sends."""
+class ConnectionWithheldError(ProjectConnectionError):
+    """The server has the session's connection, but no key it can give out for it."""
 
     def __init__(self, message: str, *, enforced: bool) -> None:
         """
@@ -162,7 +163,7 @@ class ConnectionKeyMissingError(ProjectConnectionError):
         self.enforced = enforced
 
 
-def _key_missing(problem: str, family: object, *, enforced: bool) -> ConnectionKeyMissingError:
+def _key_missing(problem: str, family: object, *, enforced: bool) -> ConnectionWithheldError:
     """The refusal for a session whose connection stores no key of the kind its harness sends.
 
     :param problem: ``"passthrough_key_missing"`` or ``"connection_key_missing"``.
@@ -171,9 +172,27 @@ def _key_missing(problem: str, family: object, *, enforced: bool) -> ConnectionK
     """
     harness = FAMILY_LABELS.get(family if isinstance(family, str) else "", "this agent")
     # The cause comes first: the session's error label keeps only the start of a long message.
-    return ConnectionKeyMissingError(
+    return ConnectionWithheldError(
         f"This project's connection has no {_MISSING_KEY[problem]}, which {harness} needs. Add it "
         "under Settings > Model connections, then start the session again.",
+        enforced=enforced,
+    )
+
+
+def _gateway_not_allowed(
+    gateway: object, *, shared: bool, enforced: bool
+) -> ConnectionWithheldError:
+    """The refusal for a connection whose gateway the server's operator does not allow.
+
+    :param gateway: The gateway's origin from the reply, e.g. ``"https://gateway.example.com"``.
+    :param shared: Whether only administrators can change the connection.
+    :param enforced: Whether the project allows no other model access.
+    """
+    who = "" if shared else "the connection's owner can "
+    return ConnectionWithheldError(
+        f"This project's connection uses {gateway}, which is not on the server's gateway "
+        f"list. An administrator can add it, or {who}change the address under "
+        "Settings > Model connections. Then start the session again.",
         enforced=enforced,
     )
 
@@ -271,6 +290,12 @@ async def fetch_managed_connection(
     if isinstance(data, dict) and data.get("problem") in _MISSING_KEY:
         raise _key_missing(
             data["problem"], data.get("family"), enforced=data.get("enforced") is not False
+        )
+    if isinstance(data, dict) and data.get("problem") == GATEWAY_NOT_ALLOWED:
+        raise _gateway_not_allowed(
+            data.get("gateway"),
+            shared=data.get("shared") is True,
+            enforced=data.get("enforced") is not False,
         )
     if (
         not isinstance(data, dict)

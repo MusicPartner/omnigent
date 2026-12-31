@@ -131,6 +131,18 @@ class ManagedConnectionError(OmnigentError):
         super().__init__(message, code=code)
 
 
+class GatewayNotAllowedError(ManagedConnectionError):
+    """The operator's list does not hold the gateway of a stored connection."""
+
+    def __init__(self, problem: str, connection: ManagedConnection) -> None:
+        """
+        :param problem: The reason, shown to the user as is.
+        :param connection: The connection whose keys stay on the server.
+        """
+        super().__init__(problem, code=ErrorCode.FORBIDDEN)
+        self.connection = connection
+
+
 def effective_route(backend: str, gateway_url: str, route: str) -> str:
     """The route a connection's calls use.
 
@@ -1101,6 +1113,9 @@ class ManagedConnections:
 
         ``None`` when none is visible or its keys cannot be decrypted. A key that is
         not stored is empty: :meth:`ConnectionSecrets.family_key` says which is missing.
+
+        :raises GatewayNotAllowedError: When the operator's list does not hold the gateway,
+            also when it was shortened after the connection was saved.
         """
         found = self._find(connection_id, user_id, with_secret=True)
         if found is None:
@@ -1110,6 +1125,8 @@ class ManagedConnections:
             _validate_gateway_url(entity.gateway_url)
         except ManagedConnectionError as exc:
             raise ManagedConnectionError(f"Update the connection URL: {exc}") from None
+        if problem := self.gateway_policy.save_problem(entity.gateway_url):
+            raise GatewayNotAllowedError(problem, entity)
         return ConnectionSecrets(
             entity,
             secret.get("api_key") or "",

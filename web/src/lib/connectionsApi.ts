@@ -193,6 +193,13 @@ export async function listManagedConnections(): Promise<ManagedConnection[] | nu
   return ((await res.json()) as { data: ManagedConnection[] }).data;
 }
 
+/** Whether the server has a gateway list; `null` when it does not say. */
+export async function hasGatewayList(): Promise<boolean | null> {
+  const res = await authenticatedFetch("/v1/managed-connections");
+  if (!res.ok) return null;
+  return ((await res.json()) as { gateway_list_set?: boolean }).gateway_list_set ?? null;
+}
+
 export async function createManagedConnection(
   body: ManagedConnectionCreate,
 ): Promise<ManagedConnection> {

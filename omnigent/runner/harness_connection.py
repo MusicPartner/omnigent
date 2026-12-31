@@ -61,7 +61,7 @@ from omnigent.project_connections import (
 from omnigent.runner.managed_connection_delivery import (
     CLAUDE_REQUEST_ENV,
     NETWORK_REDIRECT_ENV,
-    ConnectionKeyMissingError,
+    ConnectionWithheldError,
     DeliveredConnection,
     claude_env,
     claude_model_for,
@@ -231,7 +231,7 @@ async def prepare_connection(
         )
     except ProjectConnectionError as exc:
         refusal = exc.message
-        if isinstance(exc, ConnectionKeyMissingError):
+        if isinstance(exc, ConnectionWithheldError):
             enforced = exc.enforced
         _logger.warning(
             "managed connection for session %s unavailable: %s", request.session_id, exc

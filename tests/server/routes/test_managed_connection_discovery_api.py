@@ -12,6 +12,7 @@ import pytest
 from fastapi import FastAPI, Request
 from starlette.requests import HTTPConnection
 
+from omnigent.gateway_discovery import GatewayPolicy
 from omnigent.managed_connections import ManagedConnections
 from omnigent.project_connection_models import project_model_options_for_session
 from omnigent.runtime.agent_cache import AgentCache
@@ -268,6 +269,24 @@ async def test_an_unlisted_gateway_is_refused_on_save(app: FastAPI) -> None:
     assert "has not allowed this gateway" in response.text
 
 
+async def test_a_connection_that_left_the_list_can_be_moved_to_a_listed_gateway(
+    app: FastAPI, gateway: _Gateway
+) -> None:
+    service = app.state.managed_connections_store
+    listed, service.gateway_policy = service.gateway_policy, GatewayPolicy()
+    old = {**BODY, "gateway_url": "https://other.example.com"}
+    created = service.create(old, user_id="alice", allow_shared=False)
+    service.gateway_policy = listed
+    async with _client(app) as client:
+        path = f"/v1/managed-connections/{created.id}"
+        found = await client.post(f"{path}/discover")
+        assert found.status_code == 403 and "has not allowed this gateway" in found.text
+        assert gateway.requests == []
+        moved = await client.patch(path, json={"gateway_url": ORIGIN, "api_key": KEY})
+        assert moved.status_code == 200, moved.text
+        assert (await client.post(f"{path}/discover")).status_code == 200
+
+
 async def test_without_an_allow_list_the_server_calls_no_gateway(
     runtime_init: None,
     db_uri: str,
@@ -285,3 +304,20 @@ async def test_without_an_allow_list_the_server_calls_no_gateway(
         assert found.status_code == 400
         assert "allowed_gateway_origins" in found.text
     assert gateway.requests == []
+
+
+@pytest.mark.parametrize(("config", "is_set"), [(ALLOW, True), ({}, False)])
+async def test_a_server_without_a_gateway_list_says_so(
+    config: dict[str, Any],
+    is_set: bool,
+    runtime_init: None,
+    db_uri: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    app, _ = _app(db_uri, tmp_path, monkeypatch, server_config=config)
+    assert ("No gateway list is set" in caplog.text) is not is_set
+    async with _client(app) as client:
+        listed = (await client.get("/v1/managed-connections")).json()
+    assert listed == {"object": "list", "data": [], "gateway_list_set": is_set}

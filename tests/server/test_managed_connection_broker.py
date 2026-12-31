@@ -9,6 +9,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
+from omnigent.gateway_discovery import gateway_policy_from_config
 from omnigent.managed_connections import ManagedConnections
 from omnigent.server.managed_connection_broker import resolve_managed_connection
 from omnigent.server.routes.host_credentials import create_host_credentials_router
@@ -91,6 +92,47 @@ async def test_vends_to_the_session_whose_own_project_binds_it(world: World) -> 
     assert payload["base_url"] == "https://gateway.example.com/v1/router"
     assert payload["anthropic_base_url"] == "https://gateway.example.com"
     assert payload["models"] == [{"id": "main", "default": True, "anthropic_id": "main"}]
+
+
+@pytest.mark.parametrize(
+    ("gateway", "origins", "refused"),
+    [
+        ("https://gateway.example.com", ["https://gateway.example.com"], False),
+        ("https://gateway.example.com", ["https://other.example.com"], True),
+        ("https://gateway.example.com", [], False),
+        # A loopback gateway needs an entry too, as it does when it is saved.
+        ("http://127.0.0.1:4000", ["https://gateway.example.com"], True),
+        ("http://127.0.0.1:4000", ["http://127.0.0.1:4000"], False),
+        ("http://127.0.0.1:4000", [], False),
+    ],
+)
+@pytest.mark.parametrize("shared", [False, True], ids=["personal", "shared"])
+async def test_the_gateway_list_also_holds_for_a_connection_saved_before_it(
+    world: World, gateway: str, origins: list[str], refused: bool, shared: bool
+) -> None:
+    created = world.service.create(
+        {**BODY, "gateway_url": f"{gateway}/team", "shared": shared},
+        user_id="alice",
+        allow_shared=shared,
+    )
+    session = world.session("alice", H1, world.project("alice", _binding(created.id)))
+    world.service.gateway_policy = gateway_policy_from_config(
+        {"managed_connections": {"allowed_gateway_origins": origins}}
+    )
+
+    payload = await world.ask("alice", created.id, session)
+
+    assert payload is not None
+    if refused:
+        assert payload == {
+            "connected": False,
+            "problem": "gateway_not_allowed",
+            "gateway": gateway,
+            "shared": shared,
+            "enforced": True,
+        }
+    else:
+        assert payload["api_key"] == KEY
 
 
 async def test_refuses_a_session_in_another_project_than_the_binding_one(world: World) -> None:

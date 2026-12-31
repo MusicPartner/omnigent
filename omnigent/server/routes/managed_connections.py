@@ -172,11 +172,18 @@ def create_managed_connections_router(
 
     @router.get("/managed-connections")
     async def list_connections(request: Request, response: Response) -> dict[str, Any]:
-        """The caller's own connections and every shared one; keys masked."""
+        """The caller's own connections and every shared one; keys masked.
+
+        ``gateway_list_set`` says whether the operator limits connections to a list of gateways.
+        """
         response.headers["Cache-Control"] = "no-store"
         user_id = require_user(request, auth_provider)
         found = await asyncio.to_thread(connections.list, user_id=user_id)
-        return {"object": "list", "data": [c.to_response() for c in found]}
+        return {
+            "object": "list",
+            "data": [c.to_response() for c in found],
+            "gateway_list_set": connections.gateway_policy.configured,
+        }
 
     @router.post("/managed-connections")
     async def create_connection(

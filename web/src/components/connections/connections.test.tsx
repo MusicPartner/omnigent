@@ -20,6 +20,7 @@ vi.mock("@/hooks/useIsAdmin", () => ({ useIsAdmin: () => state.isAdmin }));
 
 const api = vi.hoisted(() => ({
   listManagedConnections: vi.fn(),
+  hasGatewayList: vi.fn(),
   createManagedConnection: vi.fn(),
   updateManagedConnection: vi.fn(),
   deleteManagedConnection: vi.fn(),
@@ -62,6 +63,7 @@ beforeEach(() => {
   state.singleUser = false;
   for (const fn of Object.values(api)) fn.mockReset();
   api.listManagedConnections.mockResolvedValue([CONNECTION]);
+  api.hasGatewayList.mockResolvedValue(true);
 });
 afterEach(cleanup);
 
@@ -85,6 +87,20 @@ describe("ManagedConnectionsSettings", () => {
     expect(await screen.findByText("Team gateway")).toBeInTheDocument();
     // Keys are masked on the edit form only, not on the list.
     expect(screen.queryByText("****abcd")).toBeNull();
+  });
+
+  it.each([
+    [false, true],
+    [true, false],
+    [null, false],
+  ])("says that sessions can use any gateway only without a list (%s)", async (list, said) => {
+    api.hasGatewayList.mockResolvedValue(list);
+    renderWithClient(<ManagedConnectionsSettings />);
+    await screen.findByText("Team gateway");
+    await waitFor(() => expect(api.hasGatewayList).toHaveBeenCalled());
+    const sentence = "No gateway list is set: sessions can use any https gateway.";
+    if (said) expect(await screen.findByText(sentence)).toBeInTheDocument();
+    else expect(screen.queryByText(sentence)).toBeNull();
   });
 
   it("edits without echoing the key, and sends a key only after Replace key", async () => {
