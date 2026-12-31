@@ -304,3 +304,20 @@ async def test_without_an_allow_list_the_server_calls_no_gateway(
         assert found.status_code == 400
         assert "allowed_gateway_origins" in found.text
     assert gateway.requests == []
+
+
+@pytest.mark.parametrize(("config", "is_set"), [(ALLOW, True), ({}, False)])
+async def test_a_server_without_a_gateway_list_says_so(
+    config: dict[str, Any],
+    is_set: bool,
+    runtime_init: None,
+    db_uri: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    app, _ = _app(db_uri, tmp_path, monkeypatch, server_config=config)
+    assert ("No gateway list is set" in caplog.text) is not is_set
+    async with _client(app) as client:
+        listed = (await client.get("/v1/managed-connections")).json()
+    assert listed == {"object": "list", "data": [], "gateway_list_set": is_set}

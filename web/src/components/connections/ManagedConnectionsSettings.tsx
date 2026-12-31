@@ -30,6 +30,7 @@ import {
   useCanManageShared,
   useCreateManagedConnection,
   useDeleteManagedConnection,
+  useHasGatewayList,
   useManagedConnections,
   useUpdateManagedConnection,
 } from "@/hooks/useConnections";
@@ -691,6 +692,7 @@ function ConnectionRow({
 export function ManagedConnectionsSettings() {
   const canShare = useCanManageShared();
   const query = useManagedConnections();
+  const { data: hasGatewayList } = useHasGatewayList();
   const { data } = query;
   const [editing, setEditing] = useState<ManagedConnection | "new" | null>(null);
   const opener = useRef<string | null>(null);
@@ -783,6 +785,14 @@ export function ManagedConnectionsSettings() {
       <div className="mt-6">
         <SettingsGroup title="Gateway connections">
           <div className="flex flex-col gap-4">
+            {ready && hasGatewayList === false && (
+              <p
+                className="text-muted-foreground text-sm"
+                data-testid="connections-no-gateway-list"
+              >
+                No gateway list is set: sessions can use any https gateway.
+              </p>
+            )}
             {body}
             {ready && (
               <div>

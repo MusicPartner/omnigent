@@ -19,6 +19,7 @@ import {
   createManagedConnection,
   deleteManagedConnection,
   discoverManagedConnectionModels,
+  hasGatewayList,
   listManagedConnections,
   setProjectConnection,
   testManagedConnectionModel,
@@ -47,6 +48,15 @@ export function useManagedConnections(enabled = true, client?: QueryClient) {
     },
     client,
   );
+}
+
+/** Whether the server limits gateways to a list; `null` when it does not say. */
+export function useHasGatewayList() {
+  return useQuery({
+    queryKey: ["gateway-list"],
+    queryFn: hasGatewayList,
+    staleTime: 30_000,
+  });
 }
 
 export function useCreateManagedConnection() {

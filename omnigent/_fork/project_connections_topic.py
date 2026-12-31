@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 import json
+import logging
 from collections.abc import Iterable
 from contextvars import ContextVar
 from typing import Any
@@ -11,6 +12,8 @@ from typing import Any
 from omnigent._fork.patches import Patch, register
 from omnigent._fork.server_app import AppStores, ForkServer, ServerPart, register_server_part
 from omnigent.runtime.launch_contributions import replaces_stored_key
+
+_logger = logging.getLogger(__name__)
 
 
 def _connection_state(server: ForkServer, app: Any, stores: AppStores) -> None:
@@ -33,6 +36,11 @@ def _connection_state(server: ForkServer, app: Any, stores: AppStores) -> None:
         connections.project_store = stores.project_store
         connections.session_store = stores.conversation_store
         connections.gateway_policy = gateway_policy_from_config(server.config)
+        if not connections.gateway_policy.configured:
+            _logger.warning(
+                "No gateway list is set: sessions can use any https gateway. "
+                "Set managed_connections.allowed_gateway_origins in the server config."
+            )
     project_connection_enforce.configure_stores(stores.project_store, stores.conversation_store)
     project_connection_refusal.configure_key_refusal(connections)
     route_existing_children(stores.conversation_store)
