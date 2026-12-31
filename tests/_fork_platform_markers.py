@@ -7717,7 +7717,14 @@ def _upstream_s_rows_of_omni_setup(
     # Upstream picks rows by number and compares their names, so its module gets upstream's rows
     # (the fork's: tests/cli/test_setup_harness_states_fork.py).
     if _base_nodeid(request).split("::")[0] == "tests/cli/test_configure_models.py":
-        from omnigent.onboarding import copilot_cli_login
+        from omnigent.onboarding import copilot_auth, copilot_cli_login, fork_copilot_install
+
+        # An SDK that is there has its program, or the fork asks to download it first.
+        monkeypatch.setattr(
+            fork_copilot_install,
+            "copilot_sdk_is_installed",
+            lambda: copilot_auth.copilot_sdk_installed(),
+        )
 
         # One test compares upstream's short name in the page header and the row.
         if _base_nodeid(request).endswith(

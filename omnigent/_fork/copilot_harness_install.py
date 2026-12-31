@@ -284,12 +284,13 @@ def _install_prompt(original: Any, _module: Any) -> Any:
 def _program_offer(original: Any, _module: Any) -> Any:
     @functools.wraps(original)
     def _manage_copilot_harness() -> None:
+        from omnigent.onboarding import copilot_auth
         from omnigent.onboarding.fork_copilot_names import COPILOT_SDK_NAME
         from omnigent.onboarding.interactive import console, select
 
         leaf = _leaf()
         # With the SDK there but not its program, upstream offers no install.
-        if leaf.copilot_sdk_installed() and not leaf.copilot_sdk_is_installed():
+        if copilot_auth.copilot_sdk_installed() and not leaf.copilot_sdk_is_installed():
             title = f"{COPILOT_SDK_NAME} has not downloaded its program. Download it now?"
             choice = select(title, ["Download it now", "Not now"], clear_on_exit=True)
             if choice < 0:

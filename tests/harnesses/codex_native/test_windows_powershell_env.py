@@ -74,7 +74,9 @@ async def test_app_server_and_remote_terminal_select_same_powershell(
     terminal = native.codex_terminal_env(server)
     assert captured["PATH"] == terminal["PATH"] == f"{executable.parent};{original_path}"
     assert captured["CODEX_HOME"] == terminal["CODEX_HOME"] == str(server.codex_home)
-    assert server.env == original_env
+    # The start adds the session's own temp folder, which the terminal shares.
+    temp = dict.fromkeys(("TEMP", "TMP", "TMPDIR"), terminal["TEMP"])
+    assert server.env == {**original_env, **temp}
     assert os.environ["PATH"] == original_path
 
 
