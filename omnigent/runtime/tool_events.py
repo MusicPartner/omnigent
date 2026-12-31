@@ -65,6 +65,8 @@ _MAX_REMEMBERED_CALLS = 2048
 _PORT_ATTR = "_tool_event_port"
 # In a call's data: the server sends the value back once a person accepted the policy's card.
 APPROVAL_MARK = "_approval_mark"
+# In a call's data: the command runs in PowerShell, whatever the tool's name says.
+POWERSHELL_MARK = "_runs_powershell"
 
 
 @dataclass(frozen=True)

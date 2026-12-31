@@ -3,13 +3,20 @@
 from __future__ import annotations
 
 import types
+from functools import partial
+from unittest.mock import AsyncMock
 
 import pytest
 
+from omnigent import _platform
+from omnigent.inner.acp_executor import AcpAgentConfig, AcpExecutor
 from omnigent.policies import windows_host_dialect
+from omnigent.policies.builtins.github import github_policy
 from omnigent.policies.builtins.orchestration import blast_radius
 from omnigent.policies.windows_shell import uses_powershell_syntax
+from omnigent.runtime.harnesses._executor_adapter import ExecutorAdapter
 from omnigent.server import windows_host_shell
+from omnigent.server.routes._sessions.helpers import Phase, _build_evaluation_context
 
 _VARIABLES = '$n = 3; foreach ($i in 1..$n) { $i }; Write-Output "COUNT=$n"'
 
@@ -72,6 +79,48 @@ def test_an_unknown_host_shell_gets_the_stricter_of_both_readings(
 ) -> None:
     verdict = _verdict(command, "conv_unknown")
 
+    assert (verdict["result"] if verdict else "ALLOW") == expected
+
+
+@pytest.mark.usefixtures("server_side")
+@pytest.mark.parametrize("recorded", [None, False], ids=["unknown", "not-found"])
+@pytest.mark.parametrize(
+    ("agent", "windows", "expected"),
+    [
+        ("copilot --acp", True, "ASK"),
+        ("copilot --acp", False, "ALLOW"),
+        # Nothing says which shell another agent uses.
+        ("goose acp", True, "ALLOW"),
+    ],
+)
+async def test_a_copilot_acp_command_on_windows_is_read_as_powershell(
+    monkeypatch: pytest.MonkeyPatch,
+    agent: str,
+    windows: bool,
+    expected: str,
+    recorded: bool | None,
+) -> None:
+    """Also while the server does not know the shell of the session's host."""
+    monkeypatch.setattr(_platform, "IS_WINDOWS", windows)
+    if recorded is not None:
+        windows_host_dialect.record("conv_1", recorded)
+    executor = AcpExecutor(AcpAgentConfig(command=agent))
+    relay = AsyncMock()
+    relay.evaluate_policy.return_value = types.SimpleNamespace(action="POLICY_ACTION_DENY")
+    adapter = types.SimpleNamespace(_executor=executor, _current_ctx=relay)
+    executor._policy_evaluator = partial(ExecutorAdapter._stable_policy_evaluator, adapter)
+    arguments = {"command": "$a='push'; git $a --force"}
+
+    await executor._decide_permission(
+        {"toolCall": {"title": "Push", "kind": "execute", "rawInput": arguments}}
+    )
+
+    data = relay.evaluate_policy.await_args.args[2]
+    content = _build_evaluation_context(Phase.TOOL_CALL, data, {}).content
+    # Rules that a person wrote for this name and these arguments still match.
+    assert (content["name"], content["arguments"]) == ("sys_os_shell", arguments)
+    event = {"type": "tool_call", "data": content, "context": {"conversation_id": "conv_1"}}
+    verdict = github_policy()(event)
     assert (verdict["result"] if verdict else "ALLOW") == expected
 
 

@@ -17,6 +17,8 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from typing import Any
 
+from omnigent.runtime.tool_events import POWERSHELL_MARK
+
 CAP_OS_SHELL_POWERSHELL = "fork_os_shell_powershell"
 # Built-in tools whose command runs in the host's own shell, not in bash everywhere.
 HOST_SHELL_TOOLS = frozenset({"sys_os_shell", "sys_watch_set", "mcp__omnigent__sys_watch_set"})
@@ -39,8 +41,12 @@ def os_shell_dialect(event: Mapping[str, Any]) -> bool | None:  # type: ignore[e
     Whether the ``sys_os_shell`` call in *event* runs in PowerShell.
 
     :param event: Policy event whose ``context.conversation_id`` names the session.
-    :returns: The server's record for the session; ``None`` when unrecorded.
+    :returns: ``True`` when the harness says so (:data:`POWERSHELL_MARK`), else the server's
+        record for the session; ``None`` when unrecorded.
     """
+    data = event.get("data")
+    if isinstance(data, Mapping) and data.get(POWERSHELL_MARK) is True:
+        return True
     context = event.get("context")
     conversation_id = context.get("conversation_id") if isinstance(context, Mapping) else None
     if not isinstance(conversation_id, str):
