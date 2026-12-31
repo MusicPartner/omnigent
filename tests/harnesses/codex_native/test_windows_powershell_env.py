@@ -9,7 +9,7 @@ from typing import cast
 import pytest
 
 from omnigent.harnesses.codex_native import app_server as native
-from omnigent.inner import codex_executor, windows_powershell
+from omnigent.inner import codex_executor, codex_windows, windows_powershell
 from omnigent.native import shell as native_shell
 from tests.harnesses.codex_native.app_server._support import _test_app_server
 
@@ -28,6 +28,11 @@ def powershell_install(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple
     monkeypatch.setenv("ProgramFiles", str(tmp_path / "Program Files"))
     monkeypatch.setattr(windows_powershell, "IS_WINDOWS", True)
     monkeypatch.setattr(native_shell, "IS_WINDOWS", True)
+    if os.name != "nt":
+        # Holding the session's temp folder needs the Windows file API.
+        monkeypatch.setattr(
+            codex_windows, "_hold_temp_folder", lambda _folder: os.open(os.devnull, os.O_RDONLY)
+        )
     return executable, path
 
 
