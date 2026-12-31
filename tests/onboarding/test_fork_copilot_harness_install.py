@@ -13,13 +13,14 @@ from pathlib import Path
 
 import pytest
 
-from omnigent import _platform
+from omnigent import _platform, cli_config
 from omnigent._fork import patches
 from omnigent.harness_versions import LatestVersionClient
 from omnigent.inner.copilot_cli_agent import is_copilot_command
 from omnigent.native.shell import split_command
 from omnigent.onboarding import (
     acp_auth,
+    copilot_auth,
     copilot_cli_login,
     fork_acp_readiness,
     harness_readiness,
@@ -202,6 +203,48 @@ def test_install_gets_the_runtime_when_the_sdk_upgrade_fails(
     monkeypatch.setattr(leaf, "copilot_sdk_is_installed", lambda: next(cached))
     assert leaf.install_copilot_sdk_for_host().installed
     assert done == ["upgrade", "runtime"]
+
+
+@pytest.mark.parametrize(
+    ("cached", "answer", "steps"),
+    [
+        (False, 0, ["asked", "install", "page"]),
+        (False, 1, ["asked", "page"]),
+        (False, -1, ["asked"]),
+        (True, 0, ["page"]),
+    ],
+    ids=["download", "not-now", "escape", "program-there"],
+)
+def test_setup_offers_the_program_of_an_sdk_that_is_there(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    cached: bool,
+    answer: int,
+    steps: list[str],
+) -> None:
+    done: list[str] = []
+
+    def select(title: str, _options: list[str], **_kwargs: object) -> int:
+        offer = title.endswith("Download it now?")
+        done.append("asked" if offer else "page")
+        return answer if offer else -1
+
+    def download() -> install.HarnessInstallResult:
+        done.append("install")
+        return install.HarnessInstallResult(True, None)
+
+    monkeypatch.setenv("OMNIGENT_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setattr("subprocess.Popen", _must_not_start)
+    monkeypatch.setattr("omnigent.onboarding.interactive.select", select)
+    monkeypatch.setattr(copilot_auth, "copilot_sdk_installed", lambda: True)
+    monkeypatch.setattr(copilot_auth, "gh_cli_github_token", lambda host=None: None)
+    monkeypatch.setattr(leaf, "copilot_sdk_installed", lambda: True)
+    monkeypatch.setattr(leaf, "copilot_sdk_is_installed", lambda: cached)
+    monkeypatch.setattr(leaf, "install_copilot_sdk_for_host", download)
+
+    cli_config._manage_copilot_harness()
+
+    assert done == steps
 
 
 @pytest.mark.parametrize("has_uv", [True, False], ids=["uv", "pip"])

@@ -281,6 +281,27 @@ def _install_prompt(original: Any, _module: Any) -> Any:
     return _prompt_install_copilot
 
 
+def _program_offer(original: Any, _module: Any) -> Any:
+    @functools.wraps(original)
+    def _manage_copilot_harness() -> None:
+        from omnigent.onboarding.fork_copilot_names import COPILOT_SDK_NAME
+        from omnigent.onboarding.interactive import console, select
+
+        leaf = _leaf()
+        # With the SDK there but not its program, upstream offers no install.
+        if leaf.copilot_sdk_installed() and not leaf.copilot_sdk_is_installed():
+            title = f"{COPILOT_SDK_NAME} has not downloaded its program. Download it now?"
+            choice = select(title, ["Download it now", "Not now"], clear_on_exit=True)
+            if choice < 0:
+                return
+            if choice == 0:
+                reason = leaf.install_copilot_sdk_for_host().reason
+                console.print(f"  {reason or '✓ The program is downloaded.'}")
+        original()
+
+    return _manage_copilot_harness
+
+
 for _attr, _factory, _fingerprint, _why in (
     (
         "ui_installable_harnesses",
@@ -399,6 +420,13 @@ for _module_name, _attr, _factory, _fingerprint, _why in (
         _install_prompt,
         "6a15db91b4436a38",
         "name the uninstall of a leftover SDK 1.x instead of offering an install",
+    ),
+    (
+        "omnigent.cli_config",
+        "_manage_copilot_harness",
+        _program_offer,
+        "c08d5c5770dea82f",
+        "offer the download of the SDK's program when only that is missing",
     ),
 ):
     register(Patch(_module_name, _attr, _factory, _fingerprint, _why))
