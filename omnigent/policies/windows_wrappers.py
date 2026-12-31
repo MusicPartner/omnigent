@@ -12,10 +12,11 @@ import inspect
 import logging
 import ntpath
 import re
+import shlex
 from collections.abc import Callable, Collection, Mapping
 from typing import Any
 
-from omnigent.policies.builtins._shell import SHELL_TOOLS
+from omnigent.policies.builtins._shell import SHELL_TOOLS, split_command_segments
 from omnigent.policies.builtins.safety import CODEX_NATIVE_WRITE_TOOLS, apply_patch_targets
 from omnigent.policies.session_workspace import relative_path_inside, workspace_root
 from omnigent.policies.windows_host_dialect import (
@@ -54,6 +55,17 @@ _SHELL_PATCH_HEAD = re.compile(
 # before ``@{u}`` was read as a revision; the Bash verdict is left as upstream gives it.
 _RESET_HARD_TO_REVISION = re.compile(
     r"\bgit(?:\.exe)?\b(?=[^;|&\n]*\breset\b)(?=[^;|&\n]*--hard\b)[^;|&\n]*@\{", re.I
+)
+# Programs that only search or show files. With ``--pre`` and ``--hostname-bin`` rg runs another,
+# and the shell can put these together, as in ``--pr{e,e}=sh``.
+_SHOWS_FILES = re.compile(
+    r"\s*(?:(?:[ef]?grep|cat|head|tail|wc|ls|get-content|select-string|select-object)"
+    r"(?:\.exe)?(?:\s.*)?|rg(?:\.exe)?(?:\s(?!.*(?:--(?:pre|hostname-bin)\b|[$`{])).*)?)",
+    re.I | re.S,
+)
+# The last form is what the PowerShell reader makes of ``2>&1``.
+_TO_NO_FILE = re.compile(
+    r"\d?>(?:&\d|[ \t]*(?:/dev/null|\$null))\b|'\d>'(?: ; 1)?(?=[ \t]*(?:;|$))"
 )
 _PATH_KEYS = ("path", "file_path", "notebook_path")
 # Written to a derived write event when a patch names no path, so path guards fail closed.
@@ -302,12 +314,45 @@ def _configured_shell_tools(options: Mapping[str, Any]) -> frozenset[str]:  # ty
     return frozenset(SHELL_TOOLS if configured is None else configured)
 
 
+def _without_leading_searches(command: str) -> str:
+    """What ``blast_radius`` judges: not a search pattern or path, if nothing else is run."""
+    text = _TO_NO_FILE.sub(" ", command)
+    try:
+        programs = [shlex.join(shlex.split(part)) for part in split_command_segments(text)]
+    except ValueError:  # also for syntax that the splitter does not read
+        return command
+    if ">" in text or not all(map(_SHOWS_FILES.fullmatch, programs)):
+        return command
+    # Another shell may end a string earlier than Bash, and run what is behind it.
+    for part in re.finditer(r"[^;|&\r\n(){}]+", text):
+        if part[0].strip() and not _SHOWS_FILES.fullmatch(part[0]):
+            return text[part.start() :]
+    return ""
+
+
+def _without_searches(evaluator: _Evaluator) -> _Evaluator:
+    """``blast_radius`` finds words such as ``helm`` and ``deploy`` anywhere in a command."""
+
+    @functools.wraps(evaluator)
+    def wrapped(event: _Event, *rest: Any) -> Any:  # type: ignore[explicit-any]
+        verdict = evaluator(event, *rest)
+        call = _tool_call(event)
+        command = shell_command(call[1]) if call else None
+        if call is None or not isinstance(command, str) or _rank(verdict) <= _RANK["ALLOW"]:
+            return verdict
+        judged = _derived_event(event, call[0], {"command": _without_leading_searches(command)})
+        # Never stricter than for the whole command.
+        return verdict if _rank(evaluator(judged, *rest)) > _RANK["ALLOW"] else {"result": "ALLOW"}
+
+    return wrapped
+
+
 def wrap_blast_radius(factory: Callable[..., Any]) -> Callable[..., Any]:
     """Make ``blast_radius`` classify Windows shell forms and DENY disk destruction."""
     return _wrap_factory(
         factory,
         lambda evaluator, options: _shell_evaluator(
-            evaluator,
+            _without_searches(evaluator),
             SHELL_TOOLS,
             disk_deny_reason=str(options["deny_reason"]),
             # Upstream unwraps env/sudo/nohup itself; this reaches find -delete behind them.
