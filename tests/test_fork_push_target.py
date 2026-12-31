@@ -27,6 +27,13 @@ _HARMLESS_COMPANY = (
     "$env:PYTHONUTF8='1'; git push -u origin b 2>&1",
     "git status --short; git push origin b; git log -1 --oneline",
     "git remote -v && git push origin b 2>/dev/null",
+    # Only the end of the output, and how it went.
+    "git push -u origin b 2>&1 | tail -5",
+    "git push origin b 2>&1 | tail -n 5; git log --oneline -1",
+    'git push origin b 2>&1 | Select-Object -Last 5; git status; echo "exit $LASTEXITCODE"',
+    "git push origin b > push.log 2>&1; echo $?; tail -5 push.log",
+    "git push origin b 2>&1 | Out-String; Get-Content push.log -Tail 5",
+    "git push origin b && echo done",
 )
 _UNRESOLVED = (
     # Variables that Git reads, or that choose which Git runs.
@@ -56,6 +63,14 @@ _UNRESOLVED = (
     "git branch b; git push origin b",
     "git push origin b; git push origin main",
     "git push origin b | tee push.log",
+    "git push origin b | sh",
+    "git push origin b | tail -5 | sh",
+    "git push origin b | tail -5; git push origin main",
+    "git push origin b | tail -5; cd other; git push origin b",
+    "git push origin b | tail -5 > .git/config",
+    "git push origin b; echo x > .git/config",
+    'git push origin b; echo "$(git push origin main)"',
+    "git push origin b | Select-Object -Last (git push origin main)",
     "git status & git push origin b",
 )
 
