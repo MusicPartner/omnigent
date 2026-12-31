@@ -306,7 +306,10 @@ async def test_over_the_sdk_uv_keeps_its_settings_but_no_sign_in(
     monkeypatch: pytest.MonkeyPatch, repo: Path
 ) -> None:
     """``uv`` does not start with an empty switch, and ``keyring`` with an empty class name."""
+    looks_like_a_key = repo.parent / "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
+    looks_like_a_key.mkdir()
     settings = {
+        "UV_CACHE_DIR": str(looks_like_a_key),
         "UV_SYSTEM_CERTS": "1",
         "UV_NO_SYNC": "1",
         "UV_KEYRING_PROVIDER": "subprocess",
@@ -315,6 +318,7 @@ async def test_over_the_sdk_uv_keeps_its_settings_but_no_sign_in(
     }
     sign_ins = {
         "UV_PUBLISH_TOKEN": "fixture",
+        "UV_EXAMPLE": looks_like_a_key.name,
         "UV_INDEX_WIKI_USERNAME": "fixture",
         "UV_INDEX_WIKI_PASSWORD": "fixture",
         "UV_INDEX": "wiki=https://reader:fixture@packages.example.com/simple",
@@ -331,6 +335,40 @@ async def test_over_the_sdk_uv_keeps_its_settings_but_no_sign_in(
     env = mcp.started["wiki"]["env"]
     assert not settings.keys() & env.keys()
     assert {name: env.get(name) for name in sign_ins} == dict.fromkeys(sign_ins, "")
+
+
+@pytest.mark.parametrize("position", [0, 2])
+async def test_over_the_sdk_git_keeps_the_safety_setting_of_copilot(
+    monkeypatch: pytest.MonkeyPatch, repo: Path, position: int
+) -> None:
+    """Copilot puts its git setting into the same numbered variables as the host."""
+    host = {
+        "GIT_CONFIG_COUNT": "2",
+        "GIT_CONFIG_KEY_0": "http.https://git.example.com/.extraHeader",
+        "GIT_CONFIG_VALUE_0": "Authorization: fixture",
+        "GIT_CONFIG_KEY_1": "safe.bareRepository",
+        "GIT_CONFIG_VALUE_1": "all",
+    }
+    for name, value in host.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(_DISABLED, lambda *_: [])
+    _configure(repo, {"wiki": _WIKI})
+    mcp = _Mcp()
+    await _sdk_turns(monkeypatch, mcp, repo)
+
+    copilot = {
+        **host,
+        "GIT_CONFIG_COUNT": str(position + 1),
+        f"GIT_CONFIG_KEY_{position}": "safe.bareRepository",
+        f"GIT_CONFIG_VALUE_{position}": "explicit",
+    }
+    env = {**copilot, **mcp.started["wiki"]["env"]}
+    settings = [
+        (env[f"GIT_CONFIG_KEY_{i}"], env[f"GIT_CONFIG_VALUE_{i}"])
+        for i in range(int(env["GIT_CONFIG_COUNT"] or 0))
+    ]
+    assert set(settings) == {("safe.bareRepository", "explicit")}
+    assert "fixture" not in "".join(env.values())
 
 
 async def test_a_resumed_sdk_session_that_still_has_them_does_not_start_them_again(
