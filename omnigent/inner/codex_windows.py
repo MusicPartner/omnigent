@@ -8,10 +8,11 @@ import json
 import logging
 import os
 import shlex
+import uuid
 from collections.abc import Callable, Mapping, MutableMapping
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, BinaryIO
+from typing import Any
 
 from omnigent._platform import IS_WINDOWS, resolve_cli_binary
 from omnigent.inner.claude_windows import package_of_shim, prefer_native_claude_exe
@@ -256,7 +257,8 @@ def wrap_populate_codex_home_config(original: Callable[..., None]) -> Callable[.
 # Codex's sandbox gives each new session write access to the whole temp folder before its first
 # command, and Windows copies that right to every file there: minutes for a large one.
 _TEMP_VARS = ("TEMP", "TMP", "TMPDIR")
-_temp_pins: dict[Path, BinaryIO] = {}
+_temp_pins: dict[Path, int] = {}
+_HOLD_PREFIX = ".in-use"
 
 
 def session_temp_folder(codex_home: Path) -> Path:
@@ -271,25 +273,56 @@ def use_session_temp(env: MutableMapping[str, str], codex_home: Path) -> None:
     sandbox then opens the link's target to the next command, ``CODEX_HOME`` included. Windows
     neither removes nor renames an open file, so the folder stays a folder.
     """
+    folder = session_temp_folder(codex_home)
+    if folder not in _temp_pins:  # letting go, even for a moment, would allow the swap
+        _temp_pins[folder] = _hold_temp_folder(folder)
+    env.update(dict.fromkeys(_TEMP_VARS, str(folder)))
+
+
+def _hold_temp_folder(folder: Path) -> int:
+    """Make *folder* and return a new file held open in it; refuse a link in its place."""
+    from omnigent.errors import ErrorCode, OmnigentError
     from omnigent.inner.claude_sdk_key_file import _WindowsOwnerAcl
     from omnigent.native.windows_bridge_cleanup import remove_tree
+    from omnigent.windows_reparse import (
+        FILE_READ_ATTRIBUTES,
+        GENERIC_WRITE,
+        LinkComponentError,
+        hold_directories,
+        open_beneath,
+    )
 
-    folder = session_temp_folder(codex_home)
-    release_session_temp(codex_home)
     if folder.is_junction() or folder.is_symlink():
         remove_tree(folder)
     # Not mkdir(mode=0o700): Windows then grants "owner rights" only, which Codex's restricted
     # token cannot use. A kept folder also keeps Codex's grant, so a resume does not pay again.
     with contextlib.suppress(FileExistsError):
         _WindowsOwnerAcl().create_directory(folder)
-    _temp_pins[folder] = (folder / ".in-use").open("ab")
-    env.update(dict.fromkeys(_TEMP_VARS, str(folder)))
+    # A new name each time: nothing a command left behind can be in the way.
+    name = f"{_HOLD_PREFIX}-{uuid.uuid4().hex}"
+    try:
+        # The file is created in the directory object that was checked, not by path, and the
+        # open fails if that directory has become a link: a swap cannot move the file.
+        with hold_directories(folder.parent, (folder.name,), follow_base=True) as directory:
+            access = GENERIC_WRITE | FILE_READ_ATTRIBUTES
+            held = open_beneath(directory, name, access, create_file=True)
+    except (LinkComponentError, NotADirectoryError) as exc:
+        raise OmnigentError(
+            "Codex was not started; start the session again, because something replaced its "
+            f"temporary folder {folder} with a link or a file.",
+            code=ErrorCode.HARNESS_NOT_CONFIGURED,
+        ) from exc
+    for old in folder.glob(f"{_HOLD_PREFIX}*"):
+        with contextlib.suppress(OSError):  # held, as ours is, or not a file
+            old.unlink()
+    return held
 
 
 def release_session_temp(codex_home: Path) -> None:
     """Close the held file, so that the session's temp folder can be removed."""
-    if pin := _temp_pins.pop(session_temp_folder(codex_home), None):
-        pin.close()
+    pin = _temp_pins.pop(session_temp_folder(codex_home), None)
+    if pin is not None:
+        os.close(pin)
 
 
 def wrap_prepare_codex_worker(original: Callable[..., Any]) -> Callable[..., Any]:

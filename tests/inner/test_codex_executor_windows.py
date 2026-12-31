@@ -572,8 +572,71 @@ def test_no_command_can_turn_the_session_temp_folder_into_a_link(tmp_path: Path)
         (temp / "kept").write_text("x")
         codex_windows.use_session_temp(env, home)  # a resume
         assert (temp / "kept").read_text() == "x"
+        assert list(temp.glob(".in-use*")) == [held]  # held on, not opened again
     finally:
         codex_windows.release_session_temp(home)
+
+
+@_WINDOWS_ONLY
+@pytest.mark.parametrize("swapped", ["before the check", "after the check"])
+def test_a_temp_folder_swapped_while_it_is_opened_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, swapped: str
+) -> None:
+    from omnigent import windows_reparse
+    from omnigent.errors import OmnigentError
+    from omnigent.inner import codex_windows
+    from omnigent.inner.claude_sdk_key_file import _WindowsOwnerAcl
+    from tests._helpers.windows_reparse_points import convert_to_junction
+
+    home = tmp_path / "codex-home"
+    home.mkdir()
+    temp = codex_windows.session_temp_folder(home)
+    create_directory = _WindowsOwnerAcl.create_directory
+    open_beneath = windows_reparse.open_beneath
+
+    def create_then_swap(acl: _WindowsOwnerAcl, path: Path) -> None:
+        create_directory(acl, path)
+        convert_to_junction(path, home)
+
+    def swap_then_open(directory: int, name: str, access: int, **options: bool) -> int:
+        if options.get("create_file"):
+            convert_to_junction(temp, home)
+        return open_beneath(directory, name, access, **options)
+
+    if swapped == "before the check":
+        monkeypatch.setattr(_WindowsOwnerAcl, "create_directory", create_then_swap)
+    else:
+        monkeypatch.setattr(windows_reparse, "open_beneath", swap_then_open)
+    env: dict[str, str] = {}
+
+    with pytest.raises(OmnigentError, match="replaced its temporary folder"):
+        codex_windows.use_session_temp(env, home)
+
+    assert env == {}
+    assert list(home.iterdir()) == []
+
+
+@_WINDOWS_ONLY
+def test_what_a_command_left_behind_does_not_stop_the_next_start(tmp_path: Path) -> None:
+    from omnigent.inner import codex_windows
+
+    home = tmp_path / "codex-home"
+    home.mkdir()
+    temp = codex_windows.session_temp_folder(home)
+    temp.mkdir()
+    (temp / ".in-use").mkdir()
+    (temp / ".in-use-nobody-holds").write_text("")
+
+    with (temp / ".in-use-held-elsewhere").open("w"):
+        codex_windows.use_session_temp({}, home)
+        try:
+            left = {entry.name for entry in temp.iterdir()}
+        finally:
+            codex_windows.release_session_temp(home)
+
+    assert {".in-use", ".in-use-held-elsewhere"} < left
+    assert ".in-use-nobody-holds" not in left
+    assert len(left) == 3  # with the new hold
 
 
 @_WINDOWS_ONLY
