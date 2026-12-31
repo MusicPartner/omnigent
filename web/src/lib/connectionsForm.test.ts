@@ -182,6 +182,28 @@ describe("managed connection models", () => {
     expect(merged.rows[0].details.vision).toBe(true);
   });
 
+  it("renews the facts the gateway states and keeps the choice and unstated facts", () => {
+    const rows = draftModelsFromConnection([
+      {
+        id: "gpt-6-luna",
+        harnesses: ["codex"],
+        default: true,
+        wire_api: "chat",
+        context_window: 128000,
+      },
+    ]);
+    const merged = mergeDiscovery(rows, [discovered("gpt-6-luna", ["codex"])]);
+    expect(buildModelEntries(merged.rows, ["codex"])).toStrictEqual([
+      {
+        id: "gpt-6-luna",
+        harnesses: ["codex"],
+        default: true,
+        wire_api: "responses",
+        context_window: 128000,
+      },
+    ]);
+  });
+
   it.each([true, false, null])("saves the discovered vision capability %s", (vision) => {
     const { rows } = mergeDiscovery([], [{ ...discovered("gpt-6-luna", ["copilot"]), vision }]);
     const chosen = toggleModelHarness(rows, "gpt-6-luna", "copilot", true);
