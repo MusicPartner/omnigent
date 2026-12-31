@@ -298,7 +298,8 @@ async def test_host_keyed_request_to_a_host_live_on_the_default_route_is_sent_ba
         f"/v1/sessions/{session_id}/events", headers=_headers(HOST_ID), json=MESSAGE
     )
 
-    assert time.monotonic() - started < 5
+    # A request that parks for the wake is held over 120 s; a loaded machine took 5 s to refuse.
+    assert time.monotonic() - started < 30
     assert _wrong_replica(response), response.text
     assert "slice_key" not in response.json()["error"]
     assert "resume" not in events, events

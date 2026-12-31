@@ -8,8 +8,10 @@ import errno
 import json
 import logging
 import os
+import time
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -113,6 +115,10 @@ async def test_a_rate_limited_registration_holds_back_its_siblings(
     monkeypatch.setattr(http_retry.random, "random", lambda: 1.0)
     now = [100.0]
     monkeypatch.setattr(http_retry, "_clock", lambda: now[0])
+    # The retry entry reads this clock too; the real one moves in 16 ms steps on Windows.
+    monkeypatch.setattr(
+        forwarder, "time", SimpleNamespace(monotonic=lambda: now[0], time=time.time)
+    )
     bridge_dir = tmp_path / "bridge"
     transcript_path = tmp_path / "session.jsonl"
     transcript_path.write_text("", encoding="utf-8")
@@ -167,7 +173,6 @@ async def test_a_rate_limited_registration_holds_back_its_siblings(
         assert state.subagents == {}
         rate_limited = False
         now[0] += 1.0
-        await asyncio.sleep(0.01)
         await poll()
 
     assert sorted(registrations[1:]) == ["w0", "w1", "w2"]
