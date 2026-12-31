@@ -88,7 +88,8 @@ def test_the_built_ins_command_is_the_built_in_under_any_name(command: str) -> N
         ),
         # Another program cannot take an id of the built-in.
         ([("Copilot CLI", "other-agent --acp")], ["custom-copilot-cli"]),
-        ([("Copilot CLI", "npx copilot --acp")], ["custom-copilot-cli"]),
+        ([("Copilot CLI", "npx other-agent --acp")], ["custom-copilot-cli"]),
+        ([("Fetched", "npx copilot --acp")], ["copilot-cli--fetched"]),
         ([("Copilot CLI helper", "copilot-helper --acp")], ["copilot-cli-helper"]),
         # Any other agent keeps the id of its name.
         ([("Coder", "coder acp"), ("Coder", "coder acp")], ["coder", "coder-2"]),
@@ -245,7 +246,7 @@ def test_old_chats_on_the_built_ins_id_run_what_they_ran_or_say_why_not(
     assert resolved is not None and resolved.command == "copilot --acp --model x"
 
     # Another program: neither the built-in nor another entry takes over its chats.
-    config = _config(("Copilot CLI", "npx copilot --acp"), ("Plain", "copilot --acp"))
+    config = _config(("Copilot CLI", "npx other-agent --acp"), ("Plain", "copilot --acp"))
     (tmp_path / "config.yaml").write_text(yaml.safe_dump(config))
     assert former_ids() == {"plain": "copilot-cli--plain"}
     assert acp_auth.resolve_acp_agent(BUILT_IN) is None
@@ -257,7 +258,7 @@ def test_old_chats_on_the_built_ins_id_run_what_they_ran_or_say_why_not(
     assert harness_readiness.configured_harness_map()["acp:copilot-cli"] is False
 
     # An id that is not the built-in's stays with its entry.
-    config = _config(("Copilot CLI helper", "npx copilot --acp"))
+    config = _config(("Copilot CLI helper", "npx other-agent --acp"))
     assert acp_auth.resolve_acp_agent("copilot-cli-helper", config) is not None
 
 

@@ -34,6 +34,7 @@ _STARTED_BY_WINDOWS = (".exe", ".cmd", ".bat")
 _WINDOWS_PATH = re.compile(r"\s*[\"']?(?:[a-z]:[\\/]|\\\\)", re.IGNORECASE)
 VARIANT_SEPARATOR = "--"
 _PACKAGE_RUNNERS = ("npx", "npm", "pnpx", "pnpm", "yarn", "bunx", "bun")
+_RUNNER_COMMANDS = ("exec", "x", "dlx", "run")
 # Not a harness id: in a host's readiness map it says that ``acp`` is ready only through a
 # built-in agent, and that the host's config lists none.
 NO_CONFIGURED_AGENT_KEY = "no-configured-agent:acp"
@@ -67,9 +68,16 @@ class BuiltinAcpAgent(NamedTuple):
         return tuple(arg for arg in args if arg not in self.default_args) == self.args
 
     def is_fetched_by(self, args: tuple[str, ...]) -> bool:
-        """Whether *args* name the package, as in ``-y @github/copilot@1.0.129 --acp``."""
-        named = re.compile(rf"(.*[=:])?{re.escape(self.package)}(@.*)?", re.IGNORECASE)
-        return any(named.fullmatch(arg.strip("\"'")) for arg in args)
+        """Whether a package runner's *args* name the package, as in ``-y @github/copilot --acp``.
+
+        ``npx copilot`` starts the program too, from a package of that name or a local copy.
+        Behind the first word, ``copilot`` can be an argument of another agent.
+        """
+        args = tuple(arg.strip("\"'") for arg in args)
+        named = re.compile(rf"(.*[=:][\"']?)?{re.escape(self.package)}(@.*)?", re.IGNORECASE)
+        words = (arg for arg in args if not arg.startswith("-") and arg not in _RUNNER_COMMANDS)
+        first = next(words, "").partition("@")[0].lower()
+        return first == self.program or any(map(named.fullmatch, args))
 
 
 # ``--no-auto-update`` is not a default: the CLI then runs another version than the built-in.
