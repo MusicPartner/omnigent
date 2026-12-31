@@ -21,6 +21,7 @@ from omnigent.policies.builtins.safety import CODEX_NATIVE_WRITE_TOOLS, apply_pa
 from omnigent.policies.session_workspace import relative_path_inside, workspace_root
 from omnigent.policies.windows_host_dialect import (
     HOST_SHELL_TOOLS,
+    marked_powershell,
     os_shell_dialect,
     os_shell_runs_powershell,
 )
@@ -197,6 +198,8 @@ def _shell_evaluator(
             return verdict
         dialect = os_shell_dialect(event) if call[0] in HOST_SHELL_TOOLS else None
         powershell = call[0] in WINDOWS_SHELL_TOOLS - SHELL_TOOLS or dialect is True
+        # A mark adds the PowerShell reading: it takes nothing away that Bash rules find.
+        marked = call[0] in HOST_SHELL_TOOLS and marked_powershell(event)
 
         def analyze(as_powershell: bool) -> ShellAnalysis:
             return analyze_command(
@@ -209,7 +212,13 @@ def _shell_evaluator(
 
         try:
             analysis = analyze(powershell)
-            if call[0] in HOST_SHELL_TOOLS and dialect is None and uses_powershell_syntax(command):
+            if marked and not powershell:
+                reading = analyze(True)
+                _merge_powershell_reading(analysis, reading)
+                analysis.unanalysable.extend(reading.unanalysable)
+            elif (
+                call[0] in HOST_SHELL_TOOLS and dialect is None and uses_powershell_syntax(command)
+            ):
                 # Unknown host shell and PowerShell syntax: read it both ways, the stricter wins.
                 _merge_powershell_reading(analysis, analyze(True))
         except Exception:  # an analysis bug must not let the command through unchecked
@@ -222,7 +231,7 @@ def _shell_evaluator(
                 },
             )
         if (
-            powershell
+            (powershell or marked)
             and disk_deny_reason is not None
             and _RESET_HARD_TO_REVISION.search(_command_text(command))
         ):

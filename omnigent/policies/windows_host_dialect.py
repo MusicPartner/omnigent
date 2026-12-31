@@ -41,12 +41,8 @@ def os_shell_dialect(event: Mapping[str, Any]) -> bool | None:  # type: ignore[e
     Whether the ``sys_os_shell`` call in *event* runs in PowerShell.
 
     :param event: Policy event whose ``context.conversation_id`` names the session.
-    :returns: ``True`` when the harness says so (:data:`POWERSHELL_MARK`), else the server's
-        record for the session; ``None`` when unrecorded.
+    :returns: The server's record for the session; ``None`` when unrecorded.
     """
-    data = event.get("data")
-    if isinstance(data, Mapping) and data.get(POWERSHELL_MARK) is True:
-        return True
     context = event.get("context")
     conversation_id = context.get("conversation_id") if isinstance(context, Mapping) else None
     if not isinstance(conversation_id, str):
@@ -60,6 +56,12 @@ def os_shell_dialect(event: Mapping[str, Any]) -> bool | None:  # type: ignore[e
     return answer
 
 
+def marked_powershell(event: Mapping[str, Any]) -> bool:  # type: ignore[explicit-any]
+    """Whether the harness says that this call runs in PowerShell (:data:`POWERSHELL_MARK`)."""
+    data = event.get("data")
+    return isinstance(data, Mapping) and data.get(POWERSHELL_MARK) is True
+
+
 def os_shell_runs_powershell(event: Mapping[str, Any]) -> bool:  # type: ignore[explicit-any]
-    """Whether the server recorded that *event*'s session runs ``sys_os_shell`` in PowerShell."""
-    return os_shell_dialect(event) is True
+    """Whether the server's record or the harness says that ``sys_os_shell`` is PowerShell."""
+    return marked_powershell(event) or os_shell_dialect(event) is True

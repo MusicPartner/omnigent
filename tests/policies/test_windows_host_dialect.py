@@ -15,6 +15,7 @@ from omnigent.policies.builtins.github import github_policy
 from omnigent.policies.builtins.orchestration import blast_radius
 from omnigent.policies.windows_shell import uses_powershell_syntax
 from omnigent.runtime.harnesses._executor_adapter import ExecutorAdapter
+from omnigent.runtime.tool_events import POWERSHELL_MARK
 from omnigent.server import windows_host_shell
 from omnigent.server.routes._sessions.helpers import Phase, _build_evaluation_context
 
@@ -124,6 +125,22 @@ async def test_a_copilot_acp_command_on_windows_is_read_as_powershell(
     event = {"type": "tool_call", "data": content, "context": {"conversation_id": "conv_1"}}
     verdict = github_policy()(event)
     assert (verdict["result"] if verdict else "ALLOW") == expected
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git 2>/dev/null push --force origin main",
+        "G=git; $G push --force",
+        'a=(push --force origin main); git "${a[@]}"',
+        "for f in --force; do git push $f origin main; done",
+    ],
+)
+def test_the_powershell_mark_does_not_drop_the_bash_reading(command: str) -> None:
+    data = {"name": "sys_os_shell", "arguments": {"command": command}, POWERSHELL_MARK: True}
+    event = {"type": "tool_call", "data": data, "context": {}}
+
+    assert blast_radius()(event, {})["result"] == "DENY"
 
 
 @pytest.mark.parametrize(
