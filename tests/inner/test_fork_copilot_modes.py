@@ -3,6 +3,7 @@
 import asyncio
 import importlib
 import inspect
+import json
 import pkgutil
 import sys
 import types
@@ -265,6 +266,37 @@ def test_the_persons_agents_stay_out_when_the_session_must_not_have_them(
 
     built["mcp"] = {"disabled_servers": off}
     modes.apply_session_options(holder("manual", skills), built, str(tmp_path))
+
+    assert ("agents" in built) is loaded
+
+
+@pytest.mark.parametrize(
+    ("servers", "mcp", "loaded"),
+    [
+        ("{docs: {command: x}}", {}, True),
+        ("{docs: {command: x}}", {"inherit": False}, False),
+        ("{docs: {command: x}}", {"inherit": False, "allow": ["docs"]}, True),
+        ("{docs: {command: x}, mail: {command: x}}", {"inherit": False, "allow": ["docs"]}, False),
+        # Omnigent brings its own; one of an agent file only has the name.
+        ("{omnigent: {command: x}}", {"inherit": False}, False),
+        # Nobody can tell which servers this brings.
+        ("[docs]", {"inherit": False}, False),
+        ("{}", {"inherit": False}, True),
+    ],
+)
+def test_an_agent_of_the_repository_brings_only_servers_that_the_person_lets_in(
+    enrolled, tmp_path, monkeypatch, servers: str, mcp: dict[str, Any], loaded: bool
+) -> None:
+    agents = tmp_path / ".github" / "agents"
+    agents.mkdir(parents=True)
+    (agents / "probe.agent.md").write_text(f"---\nmcp-servers: {servers}\n---\n", encoding="utf-8")
+    (tmp_path / "config.yaml").write_text(json.dumps({"mcp": mcp}), encoding="utf-8")
+    monkeypatch.setenv("OMNIGENT_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setenv("COPILOT_HOME", str(tmp_path / "home"))
+    enrolled(None)
+    built = options()
+
+    modes.apply_session_options(holder("manual"), built, str(tmp_path))
 
     assert ("agents" in built) is loaded
 
