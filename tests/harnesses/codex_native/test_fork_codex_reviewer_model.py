@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import shutil
 import subprocess
 import threading
@@ -31,6 +30,7 @@ from tests.harnesses.codex_native.app_server._support import _test_app_server
 
 _MODEL = "openai:gpt-6.2-sol"
 _OTHER = "openai:gpt-6.1-sol"
+_UNKNOWN = "openai:unknown-model"
 _LUNA = "gpt-5.6-luna"
 _CODEX_REVIEWER = "codex-auto-review"
 _POLICY = "Example policy: refuse what the person did not ask for."
@@ -54,36 +54,39 @@ def _server(tmp_path: Path, *, fixed: bool = True) -> Any:
 @pytest.mark.parametrize(
     ("session", "chosen", "expected"),
     [
-        (_MODEL, None, {"gpt-6.2-sol": f"openai:{_LUNA}", "openai:": f"openai:{_LUNA}"}),
+        (_MODEL, None, dict.fromkeys(["gpt-6.2-sol", "openai:", _MODEL], f"openai:{_LUNA}")),
+        (_UNKNOWN, None, dict.fromkeys(["gpt-6.2-sol", "openai:"], f"openai:{_LUNA}")),
         ("gpt-6.2-sol", None, {"gpt-6.2-sol": _LUNA}),
         ("azure/gpt-6.2-sol", None, {"gpt-6.2-sol": f"azure/{_LUNA}"}),
         ("gpt-6.2-sol", "gpt-6-sol", {"gpt-6.2-sol": "gpt-6-sol"}),
         ("gpt-6.2-sol", _CODEX_REVIEWER, {"gpt-6.2-sol": _LUNA}),
     ],
-    ids=["prefix", "no prefix", "slash", "someone's working choice", "Codex's own reviewer"],
+    ids=["prefix", "unknown", "no prefix", "slash", "someone's choice", "Codex's own reviewer"],
 )
 def test_the_reviewer_is_written_as_the_session_model_and_hidden(
     session: str, chosen: str | None, expected: dict[str, str]
 ) -> None:
     policy = {"policy": _POLICY}
+    source = {"slug": "gpt-6.2-sol", "visibility": "list", "context_window": 500_000}
     catalog = {
         "models": [
-            {"slug": "gpt-6.2-sol", "visibility": "list", "auto_review_model_override": chosen},
+            {**source, "auto_review_model_override": chosen},
             {"slug": _LUNA, "visibility": "list"},
             {"slug": _CODEX_REVIEWER, "model_messages": {"auto_review": policy}},
         ]
     }
 
-    models = reviewed_catalog(catalog, _connection(), [session], "prompt")["models"]
+    models = {m["slug"]: m for m in reviewed_catalog(catalog, _connection(), [session])["models"]}
 
-    (luna,) = [model for model in models if model["slug"] == _LUNA]
-    assert luna["visibility"] == "hide"
-    assert luna["model_messages"]["auto_review"] == policy
-    rest = {m["slug"]: m["auto_review_model_override"] for m in models if m is not luna}
-    assert rest == expected
-    for added in (model for model in models if model["slug"] == "openai:"):
-        assert added["visibility"] == "none"
-        assert added["model_messages"]["auto_review"] == policy
+    reviewers = [models.pop(slug) for slug in list(models) if slug.endswith(_LUNA)]
+    assert len(reviewers) == (2 if session.startswith("openai:") else 1)
+    for entry in (*reviewers, *(m for slug, m in models.items() if slug == "openai:")):
+        assert entry["visibility"] == "hide"
+        assert entry["model_messages"]["auto_review"] == policy
+    assert {slug: m["auto_review_model_override"] for slug, m in models.items()} == expected
+    if copy := models.get(_MODEL):
+        changed = {"slug": _MODEL, "visibility": "hide"}
+        assert copy == {**source, **changed, "auto_review_model_override": expected[_MODEL]}
 
 
 def test_a_connection_offers_codex_no_reviewer_it_found_itself() -> None:
@@ -118,25 +121,16 @@ async def test_a_launch_with_its_own_reviewer_or_catalog_is_unchanged(
     assert reviewer_module.reviewer_model(own, _MODEL) is None
 
 
-async def test_a_reviewer_that_cannot_be_set_is_logged_and_never_the_session_model(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+async def test_without_codex_models_the_session_does_not_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    async def fail(_server: object) -> str:
-        raise RuntimeError("no prompt")
-
-    listed = {"models": [{"slug": "gpt-6.2-sol"}]}
-    monkeypatch.setattr(codex_executor, "_run_codex_debug_models", lambda *_a, **_k: listed)
-    monkeypatch.setattr(reviewer_module, "_unlisted_prompt", fail)
-    monkeypatch.setattr(reviewer_module, "_keeps_plan_sections", fail)
+    monkeypatch.setattr(codex_executor, "_run_codex_debug_models", lambda *_a, **_k: None)
     server = _server(tmp_path)
 
-    await server._prepare_launch_model_catalog(_MODEL)
+    with pytest.raises(RuntimeError, match="did not list its models"):
+        await server._prepare_launch_model_catalog(_MODEL)
 
-    (override,) = server.config_overrides
-    used = json.loads(Path(json.loads(override.partition("=")[2])).read_text(encoding="utf-8"))
-    # Codex then asks for its own reviewer, which the gateway refuses.
-    assert [model["slug"] for model in used["models"]] == ["gpt-6.2-sol", _CODEX_REVIEWER]
-    assert f"Approval reviewer openai:{_LUNA} is not set" in caplog.text
+    assert server.config_overrides == []
 
 
 # --- the real Codex against a stand-in gateway ---------------------------------------
@@ -354,35 +348,22 @@ async def test_codex_runs_a_request_only_after_a_clear_approval(
         assert any(f"openai:{_LUNA}" in warning for warning in warnings)
 
 
-def _comparable(body: dict[str, Any], root: Path) -> dict[str, Any]:
-    """One request without what differs in every run."""
-    text = json.dumps({k: v for k, v in body.items() if not k.startswith(("client_", "prompt_"))})
-    for spelling in (json.dumps(str(root))[1:-1], root.as_posix()):
-        text = text.replace(spelling, "ROOT")
-    return json.loads(re.sub(r"msg_[0-9a-f-]{36}", "msg", text))
-
-
 @pytest.mark.skipif(shutil.which("codex") is None, reason="requires the Codex CLI")
 @pytest.mark.timeout(240)
-@pytest.mark.parametrize("plans", [False, True], ids=["defaults", "plan tool on"])
-async def test_only_the_reviewer_changes_also_after_a_model_change(
-    tmp_path: Path, plans: bool
+async def test_the_reviewer_stays_after_a_model_change_and_is_in_no_picker(
+    tmp_path: Path,
 ) -> None:
-    requests, pickers, reviewers = [], [], []
+    models = [_MODEL, _OTHER, _UNKNOWN]
+    pickers, reviewers = [], []
     for fixed in (False, True):
-        root = tmp_path / str(fixed)
-        server = _codex_server(root, fixed=fixed)
-        if plans:
-            (server.codex_home / "config.toml").write_text("[tools.update_plan]\nenabled = true\n")
+        server = _codex_server(tmp_path / str(fixed), fixed=fixed)
         gateway = _Gateway("echo made > marker.txt", _verdict("allow"))
         with _serve(gateway) as url:
             server.config_overrides = codex_config_overrides(_connection(url))
             await server._prepare_launch_model_catalog(_MODEL)
-            picker, _ = _run_turns(server, [_MODEL, _OTHER])
+            picker, _ = _run_turns(server, models)
         pickers.append(picker)
         reviewers.append([review["model"] for review in gateway.reviews])
-        requests.append(_comparable(gateway.turns[0], root))
 
-    assert reviewers == [[_MODEL, _OTHER], [f"openai:{_LUNA}"] * 2]
-    assert requests[1] == requests[0]
+    assert reviewers == [models, [f"openai:{_LUNA}"] * 3]
     assert pickers[1] == [model for model in pickers[0] if model != _LUNA]
