@@ -301,6 +301,11 @@ def asks_person(executor: Any) -> bool:
     return getattr(executor, _ASKS_PERSON_ATTR, False)
 
 
+def reviews_first(executor: Any) -> bool:
+    """Whether a Copilot session lets its own reviewer decide before asking a person."""
+    return executor._config.permission_mode == "assisted" and not asks_person(executor)
+
+
 def _as_requested(tool: str, raw: object, title: str) -> _Params:
     """A call of the hook as the CLI's request shows one, without the id: it is not that yet."""
     return {
@@ -783,16 +788,34 @@ def wrap_decide_permission(
             return False, None
         if was_accepted(self, params):
             return True, None
+        copilot = drives_copilot_cli(self)
+        residual = copilot and reviews_first(self)
         plain, from_hook = strip_hook_reason(params)
-        # Only this executor's own hook may skip the card; any other hook's request keeps it.
-        titled_by_hook = from_hook and getattr(self, _PLUGIN_ATTR, None) is not None
+        # A deferred request cannot pass for the gate's own synthetic request.
+        titled_by_hook = (
+            from_hook and not residual and getattr(self, _PLUGIN_ATTR, None) is not None
+        )
         if not titled_by_hook:
-            if not drives_copilot_cli(self):
+            if not copilot:
                 return await decide_permission(self, params, permission_event(self, params))
             event = _copilot_call(self, params)
             if event is not None:
-                event = replace(event, call_id=_judged_id(self, params, event))
-            return await decide_permission(self, params, event)
+                event = replace(
+                    event,
+                    call_id=_judged_id(self, params, event),
+                    needs_reviewer=residual,
+                    permission_errors_raise=residual,
+                )
+            if not residual:
+                return await decide_permission(self, params, event)
+            try:
+                async with asyncio.timeout(GATE_REVIEW_SECONDS):
+                    allowed, option = await decide_permission(self, params, event)
+                    if allowed and not await hook_gone(self):
+                        return True, option
+            except Exception:
+                logger.debug("copilot residual permission check failed", exc_info=True)
+            return False, None
         request = plain["toolCall"]
         event = _copilot_call(self, plain, titled_by_hook=True)
         # The request does not say whether a sub-agent asks, whose file can bring a server with

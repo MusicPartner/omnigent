@@ -30,8 +30,8 @@ from omnigent._fork.copilot_modes import (
 from omnigent.inner import acp_assisted
 from omnigent.inner.acp_copilot_policy_hook import (
     HookUnavailableError,
-    asks_person,
     require_gate,
+    reviews_first,
 )
 from omnigent.inner.copilot_cli_agent import is_copilot_command, keep_copilot_home
 from omnigent.inner.executor import ExecutorError, ExecutorEvent, TurnComplete
@@ -427,6 +427,16 @@ def _drop_autopilot(executor: Any, params: dict) -> None:
     def autopilot(option: dict) -> bool:
         return "autopilot" in f"{option.get('optionId')} {option.get('name')}".lower()
 
+    if reviews_first(executor):
+        # Copilot handed this one call to a person, not a lasting permission change.
+        params["options"] = [
+            o
+            for o in options
+            if o.get("kind") in ("allow_once", "reject_once")
+            and o.get("optionId")
+            and not autopilot(o)
+        ]
+        return
     other_way = any("allow" in str(o.get("kind")) and not autopilot(o) for o in options)
     keep = gated(executor) and not other_way
     if keep and any(map(autopilot, options)):
@@ -443,10 +453,6 @@ def wrap_response(original: Callable) -> Callable:
             self._config.command
         ):
             _drop_autopilot(self, request.get("params") or {})
-        reviewed = selected(self) == "assisted" and not asks_person(self)
-        if request.get("method") != "session/request_permission" or not reviewed:
-            await original(self, request)
-            return
-        await acp_assisted.reject_residual(self, request)
+        await original(self, request)
 
     return respond

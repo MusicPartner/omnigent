@@ -223,7 +223,7 @@ for _attr, _factory, _fingerprint, _why in (
         "AcpExecutor._respond_to_agent_request",
         _modes("wrap_response"),
         "feee0e85d4630b9e",
-        "reject residual assisted permission requests once",
+        "limit residual assisted permission requests to once-scoped options",
     ),
     (
         "AcpExecutor._ensure_session",

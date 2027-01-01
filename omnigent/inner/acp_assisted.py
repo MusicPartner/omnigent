@@ -22,12 +22,10 @@ from omnigent.inner.acp_copilot_policy_hook import (
     asks_person,
     drop_plugin,
     gate_call,
-    hook_gone,
     lost_hook,
     note_accepted,
     note_judged,
     note_prompt_hook,
-    was_accepted,
 )
 from omnigent.inner.codex_sdk_policy_hook import CodexPolicyGate
 from omnigent.runtime.tool_events import PolicyCard, PolicyToolCall, tool_event_port
@@ -245,13 +243,3 @@ def reject_once(executor: AcpExecutor | type[AcpExecutor], params: dict) -> dict
         if isinstance(o, dict) and o.get("kind") == "reject_once" and o.get("optionId")
     ]
     return executor._permission_outcome({"options": options}, allow=False)
-
-
-async def reject_residual(executor: AcpExecutor, request: dict) -> None:
-    """Answer a request the CLI's judge deferred to a human: only a yes already given counts."""
-    params = request.get("params") or {}
-    if await hook_gone(executor) or not was_accepted(executor, params):
-        result = reject_once(executor, params)
-    else:
-        result = executor._permission_outcome(params, allow=True)
-    await executor._send({"jsonrpc": "2.0", "id": request["id"], "result": result})

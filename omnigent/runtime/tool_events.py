@@ -85,6 +85,7 @@ class ToolCallEvent:
     one_card: bool = False  # an accepted policy card also answers the agent's own question
     session_rule: str | None = None  # the tool "don't ask again" would cover; None offers nothing
     agent_approved: bool = False  # the agent's own review, which the mode relies on, approved it
+    permission_errors_raise: bool = False  # this request handles policy errors itself
 
 
 @dataclass(frozen=True)
@@ -456,7 +457,7 @@ class BridgePort:
         call = self.policy_call(event)
         evaluate = self._evaluate
         card = PolicyCard(evaluate) if evaluate and event.one_card else None
-        if vocabulary.permission_error_raises:
+        if vocabulary.permission_error_raises or event.permission_errors_raise:
             policy = await _evaluate_once(
                 card or evaluate, self.evaluated, event.call_id, call, event.cwd, vocabulary
             )

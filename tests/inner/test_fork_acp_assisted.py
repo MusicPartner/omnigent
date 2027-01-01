@@ -625,11 +625,94 @@ async def test_residual_permission_never_grants_or_errors(once: bool, generic: b
         {"method": "session/request_permission", "id": 0, "params": params}
     )
     outcome = {"outcome": "selected", "optionId": "no"} if once else {"outcome": "cancelled"}
-    result = {"outcome": outcome}
-    if generic:
-        result["_meta"] = {"ai.omnigent/policyFeedback": feedback}
+    result = {"outcome": outcome, "_meta": {"ai.omnigent/policyFeedback": feedback}}
     ex._send.assert_awaited_once_with({"jsonrpc": "2.0", "id": 0, "result": result})
     ex._elicitation_handler.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "yes",
+        "no",
+        "unwatched",
+        "no reviewer",
+        "lost hook",
+        "timeout",
+        "card error",
+        "policy error",
+    ],
+)
+async def test_assisted_review_defers_one_call_to_a_person(
+    answer: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from omnigent.inner.acp_policy_feedback import note_elicitation_answer
+    from omnigent.server.schemas import ElicitationResult
+
+    ex = executor()
+    arguments = {"pattern": "*.txt", "path": "../outside"}
+    feedback = "Nobody is watching this session."
+
+    async def review(_name: str, _args: dict, _choices: list[str]) -> str | None:
+        if answer == "unwatched":
+            note_elicitation_answer(
+                ElicitationResult(action="cancel", content={"unattended_rejection": feedback})
+            )
+            return None
+        if answer == "lost hook":
+            lost = AsyncMock(return_value=ExecutorError(message="lost"))
+            monkeypatch.setattr(hook, "lost_hook", lost)
+        if answer == "timeout":
+            await asyncio.Event().wait()
+        if answer == "card error":
+            raise RuntimeError("card could not be shown")
+        return "Reject once" if answer == "no" else "Allow once"
+
+    reviewer = AsyncMock(side_effect=review)
+    if answer != "no reviewer":
+        ex._elicitation_choice_handler = reviewer
+    evaluate = AsyncMock(return_value=SimpleNamespace(action="POLICY_ACTION_ALLOW"))
+    ex._policy_evaluator = evaluate
+    ex._send = AsyncMock()
+    gate = assisted.AssistedGate(ex)
+    payload = {"toolName": "glob", "toolArgs": arguments, "toolCallId": "c1"}
+    assert await gate.decide(payload) is None
+    reviewer.assert_not_awaited()  # The hook leaves Copilot's review in charge.
+    if answer == "timeout":
+        monkeypatch.setattr(hook, "GATE_REVIEW_SECONDS", 0)
+    if answer == "policy error":
+        evaluate.side_effect = RuntimeError("policy unavailable")
+
+    params = {
+        "toolCall": {
+            "toolCallId": "uncached" if answer == "policy error" else "c1",
+            "kind": "search",
+            "rawInput": arguments,
+            "title": "Read outside the workspace",
+        },
+        "options": [
+            {"kind": "allow_always", "optionId": "always", "name": "Always allow"},
+            {"kind": "reject_always", "optionId": "never", "name": "Never allow"},
+            {"kind": "allow_once", "optionId": "autopilot", "name": "Autopilot"},
+            {"kind": "allow_once", "optionId": "yes", "name": "Allow once"},
+            {"kind": "reject_once", "optionId": "no", "name": "Reject once"},
+        ],
+    }
+    await ex._respond_to_agent_request(
+        {"method": "session/request_permission", "id": 0, "params": params}
+    )
+    if answer in ("no reviewer", "policy error"):
+        reviewer.assert_not_awaited()
+    else:
+        reviewer.assert_awaited_once_with(
+            "Read outside the workspace", arguments, ["Allow once", "Reject once"]
+        )
+    # The CLI gets one reply authorizing just this call, or a refusal.
+    result = {"outcome": {"outcome": "selected", "optionId": "yes" if answer == "yes" else "no"}}
+    if answer == "unwatched":
+        result["_meta"] = {"ai.omnigent/policyFeedback": feedback}
+    ex._send.assert_awaited_once_with({"jsonrpc": "2.0", "id": 0, "result": result})
+    assert evaluate.await_count == (2 if answer == "policy error" else 1)
 
 
 _UNATTENDED = {"unattended_rejection": True}
@@ -780,8 +863,9 @@ async def test_a_person_decides_where_a_repository_hook_could_approve_a_gated_ca
             {"method": "session/request_permission", "id": 0, "params": request}
         )
         [[message]] = [call.args for call in ex._send.await_args_list]
-        assert message["result"]["outcome"]["optionId"] == ("yes" if asks else "no")
-        assert ex._elicitation_handler.await_count == asks
+        assert message["result"]["outcome"]["optionId"] == "yes"
+        # The earlier approval is reused; otherwise the CLI's request shows one card.
+        ex._elicitation_handler.assert_awaited_once()
     ex._policy_evaluator.assert_awaited_once()
     hook.drop_plugin(ex)
 
