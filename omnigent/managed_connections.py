@@ -342,7 +342,10 @@ class ManagedConnection:
                     for k in ("display_name", "wire_api", "vision", "context_window")
                     if k in entry
                 }
-                result.append({**model, **overrides, "harnesses": [family]})
+                merged = {**model, **overrides, "harnesses": [family]}
+                if entry:
+                    merged.pop("auto", None)
+                result.append(merged)
         return without_reviewer(result)
 
     @property

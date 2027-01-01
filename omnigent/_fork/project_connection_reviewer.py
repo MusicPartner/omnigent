@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from omnigent._fork.patches import Patch, register
-from omnigent.gateway_models import backing_name, model_families
+from omnigent.gateway_models import backing_name
 from omnigent.models.model_fallbacks import CODEX_APPROVAL_REVIEWER
 
 if TYPE_CHECKING:
@@ -34,15 +34,12 @@ def _prefix(model_id: str) -> str:
 
 
 def without_reviewer(models: Iterable[dict[str, Any]]) -> tuple[dict[str, Any], ...]:
-    """*models* without offering Codex the reviewer, unless a person saved it as a choice."""
-    kept = []
-    for model in models:
-        if model.get("auto") and backing_name(str(model["id"])) == _REVIEWER_MODEL:
-            model = {**model, "harnesses": [h for h in model_families(model) if h != "codex"]}
-            if not model["harnesses"]:
-                continue
-        kept.append(model)
-    return tuple(kept)
+    """Offer the reviewer to a harness only when explicitly saved for it."""
+    return tuple(
+        model
+        for model in models
+        if not model.get("auto") or backing_name(model["id"]) != _REVIEWER_MODEL
+    )
 
 
 def reviewer_model(connection: DeliveredConnection, model: str) -> str | None:
@@ -89,20 +86,12 @@ def _generic_entry(instructions: str, auto_review: object) -> dict[str, Any]:
     }
 
 
-def _reviewed(entry: dict[str, Any], reviewer: str) -> dict[str, Any]:
-    """*entry* naming *reviewer*, unless someone chose one written as this gateway takes ids."""
-    chosen = entry.get("auto_review_model_override")
-    if chosen and chosen != _CODEX_REVIEWER and _prefix(chosen) == _prefix(reviewer):
-        return entry
-    return {**entry, "auto_review_model_override": reviewer}
-
-
 def reviewed_catalog(
     catalog: dict[str, Any], connection: DeliveredConnection, models: Sequence[str]
 ) -> dict[str, Any]:
     """*catalog* in which the connection's reviewer reviews, and no person can pick it.
 
-    Codex lists no id with a provider prefix, so such a model gets a hidden copy of its own entry.
+    A provider-prefixed model missing from the catalog gets a hidden copy of its own entry.
 
     :param models: The session's model, then the others a person can change to.
     """
@@ -111,10 +100,11 @@ def reviewed_catalog(
     listed = {entry["slug"]: entry for entry in catalog["models"]}
     own = listed.pop(_CODEX_REVIEWER, {})
     auto_review = (own.get("model_messages") or {}).get("auto_review")
-    if small := listed.get(_REVIEWER_MODEL):
-        messages = dict(small.get("model_messages") or {})
-        messages["auto_review"] = auto_review or messages.get("auto_review")
-        listed[_REVIEWER_MODEL] = {**small, "visibility": "hide", "model_messages": messages}
+    for slug, entry in listed.items():
+        if backing_name(slug) == _REVIEWER_MODEL:
+            messages = dict(entry.get("model_messages") or {})
+            messages["auto_review"] = auto_review or messages.get("auto_review")
+            listed[slug] = {**entry, "visibility": "hide", "model_messages": messages}
     # The generic entry has no code mode, so it takes the instructions of a model without one.
     plain = next((entry for entry in listed.values() if not entry.get("tool_mode")), {})
     generic = _generic_entry(plain.get("base_instructions") or "", auto_review)
@@ -131,9 +121,9 @@ def reviewed_catalog(
             added[model] = (source, who)
         elif not prefix.endswith(":"):
             added[model] = (generic, who)
-    entries = [_reviewed(entry, reviewer) for entry in listed.values()]
+    entries = [{**entry, "auto_review_model_override": reviewer} for entry in listed.values()]
     entries += [
-        {**_reviewed(entry, who), "slug": slug, "visibility": "hide"}
+        {**entry, "auto_review_model_override": who, "slug": slug, "visibility": "hide"}
         for slug, (entry, who) in added.items()
     ]
     return {**catalog, "models": entries}
