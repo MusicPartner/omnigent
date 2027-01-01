@@ -296,7 +296,10 @@ def test_unpinned_native_codex_session_launches_on_codex_default(
 
     # Codex shows the model in its startup banner or compact status footer.
     # Read the same terminal text from tmux because the SPA uses a canvas.
-    banner = re.compile(r"(?:model:\s*|^\s*)(gpt-[\w.-]+)(?=\s)", re.MULTILINE)
+    banner = re.compile(
+        r"(?:model:\s*|^\s*)(gpt-[\w.-]+)(?=\s)|^\s*(GPT-[\d.]+ [\w-]+) +\w+ +·",
+        re.MULTILINE,
+    )
     deadline = time.monotonic() + _TUI_BANNER_TIMEOUT_MS / 1000
     pane_text = ""
     launched: str | None = None
@@ -304,7 +307,7 @@ def test_unpinned_native_codex_session_launches_on_codex_default(
         pane_text = _codex_pane_text(tmp_dir)
         match = banner.search(pane_text)
         if match:
-            launched = match.group(1)
+            launched = match.group(1) or match.group(2).lower().replace(" ", "-")
             # Let the SPA terminal mirror the banner so a recording of this
             # run ends on the observable outcome.
             page.wait_for_timeout(3_000)
