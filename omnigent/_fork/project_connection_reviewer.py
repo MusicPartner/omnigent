@@ -97,7 +97,8 @@ def _session_model_reviews(
         import asyncio
 
         await original(self, model)
-        if not getattr(self, "session_model_reviews", False):
+        # A configured launcher brings its own live catalog, which a later override would replace.
+        if self.app_server_command or not getattr(self, "session_model_reviews", False):
             return
         catalog = await asyncio.to_thread(_session_catalog, self)
         if catalog is not None:

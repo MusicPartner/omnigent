@@ -88,9 +88,13 @@ async def test_the_sessions_catalog_names_no_other_reviewer(tmp_path: Path, laye
     assert person.read_bytes() == before
 
 
-@pytest.mark.parametrize("case", ["own login", "no catalog", "nothing to change", "unreadable"])
+@pytest.mark.parametrize(
+    "case", ["own login", "configured launcher", "no catalog", "nothing to change", "unreadable"]
+)
 async def test_a_launch_that_needs_no_copy_keeps_its_catalog(tmp_path: Path, case: str) -> None:
     server = _server(tmp_path, connection=case != "own login")
+    if case == "configured launcher":
+        server.app_server_command = ("launcher", "codex")
     person = _write_catalog(
         tmp_path / "catalog.json",
         {"models": [{"slug": "gpt-6-luna"}]} if case == "nothing to change" else _CATALOG,
