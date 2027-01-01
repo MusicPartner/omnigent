@@ -230,6 +230,8 @@ def guard_hook(
     return guarded
 
 
+# What the agent hears about a call of our tools that did not run in Plan.
+PLAN_DECLINED = "The chat is in Plan and the user did not approve this call."
 PLAN_REFUSED = "The user did not approve the plan. Ask what to change and end the turn."
 
 

@@ -25,7 +25,8 @@ from typing import TYPE_CHECKING, Any, TypeAlias, cast
 from omnigent._fork.copilot_children import ChildEvents
 from omnigent._fork.copilot_commands import compact_sdk_session, is_compact
 from omnigent._fork.copilot_live_messages import LiveMessages, person_is_asked
-from omnigent._fork.copilot_manual_tools import ASK_TOOLS
+from omnigent._fork.copilot_manual_tools import ASK_TOOLS, asked_in_plan, started_tool
+from omnigent._fork.copilot_modes import PLAN_DECLINED
 from omnigent._fork.copilot_native_calls import same_request
 from omnigent._fork.copilot_own_memory import has_omnigent_memory
 from omnigent._fork.copilot_repository_mcp import start_in_sdk_session
@@ -93,14 +94,6 @@ _ASK_USER_UNAVAILABLE = (
 _ASK_USER_DISMISSED = "The user dismissed the question without answering."
 
 
-# Our tools that write files, run commands, or start or drive a session. In Plan a person decides
-# on each call in every permission mode, as in Claude Code. The server asks about scheduled work.
-_ASKED_IN_PLAN = ASK_TOOLS | {
-    "export_agent",
-    "sys_call_async",
-    "sys_session_message",
-    "sys_session_send",
-}
 # Where a provider's error names a picture of the person's message.
 _CONTENT_PART = re.compile(r"\bcontent\D{1,3}(\d+)\D+image")
 # In the text of an error that carries no status.
@@ -286,10 +279,9 @@ class CopilotSdk:
         turn = self._turn
         if turn is None:
             return "Turn cancelled"
-        if self.execution != "plan" or tool not in _ASKED_IN_PLAN:
+        if self.execution != "plan" or not asked_in_plan(tool, arguments):
             return None
-        started = arguments.get("tool") if tool == "sys_call_async" else tool
-        if self.permission_mode == "manual" and started in ASK_TOOLS:
+        if self.permission_mode == "manual" and started_tool(tool, arguments) in ASK_TOOLS:
             return None  # The server shows this card, see ``copilot_manual_tools``.
         reviewer = self._executor._elicitation_handler
         if reviewer is None:
@@ -299,9 +291,7 @@ class CopilotSdk:
                 approved = await reviewer(tool, arguments)
         except Exception:  # noqa: BLE001 - a late or failed approval is a refusal
             return "The approval was not answered in time."
-        if approved and turn is self._turn:
-            return None
-        return "The chat is in Plan and the user did not approve this call."
+        return None if approved and turn is self._turn else PLAN_DECLINED
 
     async def _session_rule(self, request: PermissionRequest, name: str) -> str | None:
         """The tool that "don't ask again" may cover for this call.

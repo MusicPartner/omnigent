@@ -18,8 +18,10 @@ import subprocess
 from collections.abc import AsyncGenerator, Callable
 from typing import Any
 
+from omnigent._fork.copilot_manual_tools import asked_in_plan
 from omnigent._fork.copilot_mode_report import shown_mode, with_mode_reports
 from omnigent._fork.copilot_modes import (
+    PLAN_DECLINED,
     applicable_permission,
     enrolled,
     execution_mode,
@@ -131,7 +133,9 @@ def wrap_start(original: Callable) -> Callable:
         if not getattr(self, "only_lists_models", False):
             await asyncio.to_thread(check_program, self)
         # For every Copilot CLI: the policy plugin's prompt hook posts to the gate.
-        return await acp_assisted.start_behind_gate(self, original)
+        return await acp_assisted.start_behind_gate(
+            self, original, functools.partial(_plan_question, self)
+        )
 
     return start
 
@@ -366,13 +370,25 @@ async def _require_unchanged(executor: Any) -> None:
         await _require_execution(executor, execution)
 
 
+def _current_execution(executor: Any) -> str:
+    """The execution mode the CLI is in: its last report, else the one it started in, if any."""
+    last = str(getattr(executor, "_copilot_last_mode", None) or "")
+    return last.removeprefix(_ACP_MODE_PREFIX) or _execution(executor) or ""
+
+
+def _plan_question(executor: Any, tool: str, arguments: dict[str, Any]) -> str | None:
+    """What a refusal says when a person decides about this call of our *tool*, because of Plan."""
+    if _current_execution(executor) == "plan" and asked_in_plan(tool, arguments):
+        return PLAN_DECLINED
+    return None
+
+
 def _shown_mode(executor: Any) -> str | None:
     """The mode to show for an enrolled session: the CLI's last report, else as it started."""
-    permission, execution = applied(executor), _execution(executor)
-    if permission is None or execution is None:
+    permission = applied(executor)
+    if permission is None or _execution(executor) is None:
         return None
-    last = str(getattr(executor, "_copilot_last_mode", None) or "")
-    return shown_mode(permission, last.removeprefix(_ACP_MODE_PREFIX) or execution)
+    return shown_mode(permission, _current_execution(executor))
 
 
 def wrap_run_turn(

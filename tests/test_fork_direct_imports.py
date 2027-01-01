@@ -92,7 +92,11 @@ _SEAMS: dict[str, Counter[str]] = {
     "inner/copilot_native_executor.py": Counter({"omnigent._fork.copilot_pictures": 1}),
     # The Copilot CLI mode check shares the SDK's vocabulary and execution-mode setting.
     "inner/copilot_cli_modes.py": Counter(
-        {"omnigent._fork.copilot_mode_report": 1, "omnigent._fork.copilot_modes": 1}
+        {
+            "omnigent._fork.copilot_manual_tools": 1,
+            "omnigent._fork.copilot_mode_report": 1,
+            "omnigent._fork.copilot_modes": 1,
+        }
     ),
     "server/routes/_sessions/helpers.py": Counter({"omnigent._fork.declined_elicitations": 1}),
     "server/routes/_sessions/orchestration.py": Counter(
@@ -139,7 +143,7 @@ _SEAMS: dict[str, Counter[str]] = {
             "omnigent._fork.copilot_import": 1,
             "omnigent._fork.copilot_live_messages": 1,
             "omnigent._fork.copilot_manual_tools": 1,
-            "omnigent._fork.copilot_modes": 4,
+            "omnigent._fork.copilot_modes": 5,
             "omnigent._fork.copilot_native_calls": 1,
             "omnigent._fork.copilot_own_memory": 1,
             "omnigent._fork.copilot_repository_mcp": 1,

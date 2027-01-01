@@ -80,12 +80,17 @@ def wrap_rpc(original: Callable[..., Any], list_servers: ListServers) -> Callabl
     return rpc
 
 
+def named_own_tool(executor: Any, tool: str) -> str | None:
+    """The bare name of *tool* when our server offers it, also if another server may have it."""
+    return own_tool_name(tool, _offered(executor))
+
+
 async def own_tool(executor: Any, tool: str) -> str | None:
     """The bare name of *tool* when only our own server can have it in this ACP session.
 
     The caller makes sure that no sub-agent calls it.
     """
-    own = own_tool_name(tool, _offered(executor))
+    own = named_own_tool(executor, tool)
     listing = getattr(executor, _SERVERS_ATTR, None)
     if own is None or listing is None:
         return None

@@ -13,7 +13,7 @@ import logging
 import secrets
 import sys
 from collections.abc import Awaitable, Callable
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeAlias
 
 from omnigent.inner.acp_copilot_policy_hook import (
     GATE_PORT_ENV,
@@ -38,13 +38,17 @@ logger = logging.getLogger(__name__)
 
 _FAILED = "GitHub Copilot policy check failed"
 _STILL_WAITS_S = 5.0
+# For a call of our own tool, by its bare name: what a refusal says when a person decides about it
+# whatever the permission mode, else ``None``.
+OwnToolQuestion: TypeAlias = "Callable[[str, dict[str, Any]], str | None]"
 
 
 class AssistedGate(CodexPolicyGate):
     """Reuse the authenticated loopback transport, not Codex's hook dialect."""
 
-    def __init__(self, owner: object) -> None:
+    def __init__(self, owner: object, question: OwnToolQuestion | None = None) -> None:
         super().__init__(owner)
+        self._question = question
         # Its own: the plugin's file names it, and it must not open what approves a call.
         self._prompt_token = secrets.token_urlsafe(32)
 
@@ -172,9 +176,11 @@ class AssistedGate(CodexPolicyGate):
                     owner, tool, arguments, judged_id=call_id if ours else None
                 )
             elif ours:
-                return None
+                accepted, refusal = False, None
             else:
                 accepted, refusal = await self._judge(tool, call, turn)
+            if not accepted and refusal is None:
+                accepted, refusal = await self._ask_about_own_tool(tool, arguments)
         except Exception:  # noqa: BLE001
             return _deny(_FAILED)
         # The card or hook check can finish after a new prompt has reused the call id.
@@ -189,6 +195,22 @@ class AssistedGate(CodexPolicyGate):
         if accepted and tool not in NEVER_ASKED:
             note_accepted(owner, call_id, tool_arguments(arguments))
         return None
+
+    async def _ask_about_own_tool(self, tool: str, raw: object) -> tuple[bool, str | None]:
+        """Ask a person about a call of our tool where the session's mode needs it.
+
+        By the name alone: of a sub-agent's call nobody knows whether the server is ours.
+        """
+        from omnigent.inner.copilot_own_tools import named_own_tool
+        from omnigent.inner.copilot_tool_hook import tool_arguments
+
+        own, arguments = named_own_tool(self._owner, tool), tool_arguments(raw)
+        declined = self._question(own, arguments) if self._question and own else None
+        if declined is None:
+            return False, None
+        reviewer = getattr(self._owner, "_elicitation_handler", None)
+        accepted = await _review(reviewer, tool, arguments)
+        return accepted, None if accepted else declined
 
     async def _judge(self, tool: str, call: PolicyToolCall, turn: int) -> tuple[bool, str | None]:
         """Return whether a person accepted the call, and why it is refused, if it is."""
@@ -222,11 +244,15 @@ async def _review(reviewer: Any, name: str, arguments: dict) -> bool:
         return False
 
 
-async def start_behind_gate(executor: Any, start: Callable[[Any], Awaitable[None]]) -> None:
+async def start_behind_gate(
+    executor: Any,
+    start: Callable[[Any], Awaitable[None]],
+    question: OwnToolQuestion | None = None,
+) -> None:
     """Start the agent with a new gate, which closes again when the start fails."""
     if gate := getattr(executor, "_copilot_gate", None):
         gate.close()
-    executor._copilot_gate = AssistedGate(executor)
+    executor._copilot_gate = AssistedGate(executor, question)
     await executor._copilot_gate.start()
     try:
         await start(executor)

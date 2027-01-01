@@ -90,6 +90,12 @@ def watch_from(bridge_dir: Path, folder: Path) -> None:
     (bridge_dir / CONTINUED_FILE).unlink(missing_ok=True)
 
 
+def running_since(bridge_dir: Path) -> float | None:
+    """When the terminal of *bridge_dir* was launched, also if a later launch found it running."""
+    watch = _watches.get(bridge_dir)
+    return watch.began if watch else None
+
+
 def refusal(bridge_dir: Path) -> str | None:
     """Return why no message may go to Copilot any more, ``None`` when one may."""
     try:

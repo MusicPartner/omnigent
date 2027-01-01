@@ -20,7 +20,7 @@ from copilot.session_events import PermissionMode, PermissionRequestedData, Sess
 
 from omnigent._fork import copilot_modes as modes
 from omnigent._fork import patches
-from omnigent.inner import copilot_sdk_session
+from omnigent._fork.copilot_manual_tools import ASKED_IN_PLAN
 from omnigent.inner.copilot_executor import CopilotExecutor, CopilotProviderConfig
 from omnigent.inner.executor import ExecutorConfig
 from omnigent.policies.builtins.safety import SCHEDULED_TASK_APPROVAL_TOOLS
@@ -69,7 +69,7 @@ def runtime(permission: str = "manual", execution: str = "interactive", lifts_to
     return SimpleNamespace(rpc=rpc, permission_mode_result=None, state=state, on=lambda _: None)
 
 
-_NAMES = ("sys_os_read", "sys_session_list", *sorted(copilot_sdk_session._ASKED_IN_PLAN))
+_NAMES = ("sys_os_read", "sys_session_list", *sorted(ASKED_IN_PLAN))
 _TOOLS = [{"name": name, "description": "", "parameters": {}} for name in _NAMES]
 
 
@@ -577,11 +577,14 @@ async def _call(
 
 
 @pytest.mark.parametrize("permission", ["", "assisted", "allow-all"])
-@pytest.mark.parametrize("tool", sorted(copilot_sdk_session._ASKED_IN_PLAN))
+@pytest.mark.parametrize("background", [False, True])
+@pytest.mark.parametrize("tool", sorted(ASKED_IN_PLAN))
 async def test_a_plan_asks_before_a_tool_that_changes_something(
-    tool: str, permission: str
+    tool: str, background: bool, permission: str
 ) -> None:
     given = {"path": "a.txt"}
+    if background:
+        tool, given = "sys_call_async", {"tool": tool, "args": json.dumps(given)}
     _, cards, ran = await _call(tool, given, permission=permission)
     assert cards == ran == [(tool, given)]
 
@@ -599,6 +602,8 @@ async def test_nothing_of_a_plan_runs_without_a_yes(answer: bool | Exception | N
         ("sys_os_write", {}, "interactive", "assisted"),
         ("sys_os_write", {}, "autopilot", "allow-all"),
         ("sys_os_read", {}, "plan", "assisted"),
+        ("sys_call_async", {"tool": "sys_os_read", "args": "{}"}, "plan", "assisted"),
+        ("sys_call_async", {"tool": "sys_os_read", "args": "{}"}, "plan", "manual"),
         # In Manual the server shows the card for these, in every execution mode.
         ("sys_os_write", {}, "plan", "manual"),
         ("sys_call_async", {"tool": "sys_os_shell", "args": "{}"}, "plan", "manual"),
@@ -615,7 +620,6 @@ async def test_a_call_is_not_asked_about_twice_or_without_need(
     ("tool", "arguments"),
     [
         ("sys_call_async", {"tool": "sys_session_send", "args": "{}"}),
-        ("sys_call_async", {}),
         ("sys_session_send", {"agent": "helper"}),
     ],
 )
@@ -764,6 +768,7 @@ _NO_FILE_COMMAND_OR_SESSION = {
     "memory_delete",
     "memory_write",
     "sys_add_policy",
+    "sys_call_async",  # judged by the tool it starts
     "sys_cancel_async",
     "sys_cancel_task",
     "sys_files_upload",
@@ -807,8 +812,7 @@ _ASKED_BY_THE_SERVER = {
 
 def test_every_tool_of_ours_is_asked_about_in_a_plan_or_known_to_be_harmless() -> None:
     """A new tool fails here until somebody says what it does."""
-    asked = copilot_sdk_session._ASKED_IN_PLAN
-    known = [asked, _READS, _NO_FILE_COMMAND_OR_SESSION, _ASKED_BY_THE_SERVER]
+    known = [ASKED_IN_PLAN, _READS, _NO_FILE_COMMAND_OR_SESSION, _ASKED_BY_THE_SERVER]
     ours = set(tool_dispatch._ALL_LOCAL_TOOLS)
     for module in pkgutil.iter_modules(builtins.__path__, f"{builtins.__name__}."):
         for tool in vars(importlib.import_module(module.name)).values():
