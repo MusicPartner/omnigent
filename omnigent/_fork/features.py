@@ -88,6 +88,7 @@ _TOPIC_OWNERS = {
     "project_connections_topic": "connections",
     "project_connection_claude_files": "connections",
     "project_connection_smart_routing": "connections",
+    "project_connection_reviewer": "connections",
     "rotation": "connections",
     "harness_connections": "connections",
     "launch_stages": "infrastructure",

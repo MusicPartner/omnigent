@@ -352,6 +352,8 @@ class CodexLaunchPlan(_ConnectionLaunchPlan):
             split_routing_label(self._project_connection) == ("codex", True)
             and not self._subscription
         )
+        # On the person's own login Codex keeps its own reviewer.
+        app_server.session_model_reviews = self.managed and not self._subscription
 
 
 class _RefusalLogFilter(logging.Filter):

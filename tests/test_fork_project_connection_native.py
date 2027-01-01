@@ -465,6 +465,8 @@ async def test_a_managed_codex_launch_gets_the_key_only_in_its_environment(
     launch.apply_env(server)
     assert server.env == {"KEEP": "1", CODEX_KEY_ENV: "key-1"}
     assert server.drop_credential_files is drops_login
+    # On the person's own login Codex keeps its own reviewer.
+    assert server.session_model_reviews is drops_login
     assert fetched == [connection] * 3
 
 
