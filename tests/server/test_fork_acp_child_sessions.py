@@ -3,17 +3,23 @@
 from __future__ import annotations
 
 import inspect
+import logging
 from pathlib import Path
 from types import SimpleNamespace
 
+import httpx
 import pytest
 import yaml
+from fastapi import FastAPI
 
 from omnigent import cli
 from omnigent._fork import patches
-from omnigent._fork.acp_child_sessions import _allow_children
+from omnigent._fork.acp_child_sessions import CAP_ACP_PLAN_APPROVALS, _allow_children
 from omnigent._fork.copilot_started_modes import mode_labels
 from omnigent.entities import Conversation
+from omnigent.host.frames import HOST_CAPABILITIES, HostHelloFrame
+from omnigent.mcp_selection import MCP_SELECTION_HEADER
+from omnigent.runner.identity import OMNIGENT_INTERNAL_WS_ORIGIN
 from omnigent.runtime.agent_cache import AgentCache
 from omnigent.server import app as server_app
 from omnigent.server.auth import LEVEL_EDIT, LEVEL_MANAGE, LEVEL_OWNER, LEVEL_READ
@@ -87,6 +93,75 @@ def test_a_picker_bundle_has_the_same_bytes_each_time(harness: str) -> None:
     first = server_app._build_acp_bundle(harness=harness, name=name)
 
     assert server_app._build_acp_bundle(harness=harness, name=name) == first
+
+
+@pytest.mark.parametrize("source", ["picker", "launcher", "authored"])
+async def test_acp_spawn_follows_the_host_loading_the_bundle(
+    source: str,
+    app: FastAPI,
+    client: httpx.AsyncClient,
+    db_uri: str,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    harness = "acp:copilot-cli"
+    if source == "picker":
+        bundle = server_app._build_acp_bundle(harness=harness, name="copilot-cli")
+    elif source == "launcher":
+        bundle = cli._bundle(_launcher_file(harness))
+    else:
+        authored = tmp_path / "custom.yaml"
+        authored.write_text(
+            "name: custom\nprompt: Help.\nexecutor:\n  harness: acp:copilot-cli\nspawn: true\n",
+            encoding="utf-8",
+        )
+        bundle = cli._bundle(authored)
+    agent = app.state.agent_store.create("b" * 32, "example", "example.tar.gz")
+    LocalArtifactStore(str(tmp_path / "artifacts")).put(agent.bundle_location, bundle)
+    host_id = "a" * 32
+    conversations = SqlAlchemyConversationStore(db_uri)
+    session = conversations.create_conversation(
+        agent_id=agent.id, host_id=host_id, workspace=str(tmp_path)
+    )
+    child = conversations.create_conversation(
+        kind="sub_agent", agent_id=agent.id, parent_conversation_id=session.id
+    )
+    path = f"/v1/sessions/{session.id}/agent/contents"
+    registry = app.state.host_registry
+    older = [token for token in HOST_CAPABILITIES if token != CAP_ACP_PLAN_APPROVALS]
+    runner = {MCP_SELECTION_HEADER: "1", "User-Agent": "omnigent-runner/test"}
+    caplog.set_level(logging.INFO, logger="omnigent._fork.acp_child_sessions")
+    for host, capabilities in [("unknown", None), ("current", HOST_CAPABILITIES), ("old", older)]:
+        if capabilities is not None:
+            registry.register(
+                host_id=host_id,
+                ws=SimpleNamespace(),
+                hello=HostHelloFrame(
+                    version="0.27.0",
+                    frame_protocol_version=1,
+                    name=host,
+                    capabilities=capabilities,
+                ),
+                owner=None,
+            )
+        allowed = host == "current" or source == "authored"
+        for reader, target, headers in [
+            ("runner", session, runner),
+            ("child", child, runner),
+            ("skills", session, {"Origin": OMNIGENT_INTERNAL_WS_ORIGIN}),
+        ]:
+            caplog.clear()
+            response = await client.get(
+                f"/v1/sessions/{target.id}/agent/contents", headers=headers
+            )
+            response.raise_for_status()
+            assert _offered_child_tools(response.content, tmp_path / host / reader) == (
+                allowed,
+                CHILD_TOOLS if allowed else set(),
+            )
+            assert caplog.text.count("ACP child sessions disabled") == int(not allowed)
+    exported = await client.get(path, headers={"User-Agent": "omnigent-cli/test"})
+    assert exported.content == bundle
 
 
 @pytest.mark.parametrize(("written", "kept"), [(None, True), (True, True), (False, False)])
