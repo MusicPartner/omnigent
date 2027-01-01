@@ -113,6 +113,7 @@ _TOPIC_OWNERS = {
     "harness_state": "host_discovery",
     "acp_identity": "host_discovery",
     "acp_config_lock": "host_discovery",
+    "acp_child_sessions": "host_discovery",
     "harness_startup_copilot": "copilot",
     "host_frames": "harness_versions",
     "acp_names": "harness_versions",
@@ -339,6 +340,7 @@ FEATURES: tuple[ForkFeature, ...] = (
         title="Host-discovered harnesses and models",
         upstream_pr=True,
         paths=(
+            "omnigent/_fork/acp_child_sessions.py",
             "omnigent/_fork/acp_config_lock.py",
             "omnigent/_fork/acp_identity.py",
             "omnigent/_fork/acp_launch_settings.py",
