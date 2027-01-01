@@ -6881,7 +6881,7 @@ _REAL_HARNESS_TESTS = (
     "tests/harness_bench/",
     "tests/integration/",
     "tests/harnesses/codex_native/test_fork_codex_reviewer_model.py::"
-    "test_codex_runs_a_request_only_after_a_clear_approval[",
+    "test_codex_runs_a_request_only_after_a_clear_approval",
     "tests/harnesses/codex_native/test_fork_codex_reviewer_model.py::"
     "test_the_reviewer_stays_after_a_model_change_and_is_in_no_picker",
     "tests/harnesses/codex_native/test_skill_discovery.py::test_installed_plugin_survives_marketplace_failure",
