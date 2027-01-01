@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import shlex
+import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 
+from omnigent.inner import codex_windows_env
 from omnigent.native import shell as native_shell
 from omnigent.native import tool_observer_hook, windows_tool_observer
 
@@ -45,14 +47,15 @@ def test_windows_settings_use_windows_quoting(
 ) -> None:
     monkeypatch.setattr(native_shell, "IS_WINDOWS", True)
 
-    settings = tool_observer_hook.hook_settings(tmp_path, "C:\\py\\python.exe", _MODULE)
+    module = "omnigent.harnesses.claude_native.hook"
+    settings = tool_observer_hook.hook_settings(tmp_path, "C:\\py\\python.exe", module)
 
     assert settings["command"] == subprocess.list2cmdline(
         [
             "C:/py/python.exe",
             "-I",
             "-m",
-            _MODULE,
+            module,
             "observe-tool",
             "--bridge-dir",
             str(tmp_path).replace("\\", "/"),
@@ -60,6 +63,37 @@ def test_windows_settings_use_windows_quoting(
     )
     assert settings["type"] == "command"
     assert settings["timeout"] == 3
+
+
+@pytest.mark.windows_only(reason="runs the hook line through the shells Codex uses")
+@pytest.mark.parametrize("shell", ["powershell", "pwsh"])
+def test_the_codex_observer_starts_from_a_folder_with_a_space(tmp_path: Path, shell: str) -> None:
+    if shutil.which(shell) is None:
+        pytest.skip(f"{shell} is not installed")
+    program_dir = tmp_path / "Omnigent CLI"
+    program_dir.mkdir()
+    marker = tmp_path / "marker.txt"
+    program = program_dir / "python.cmd"
+    program.write_text(f'@echo %* > "{marker}"\r\n', encoding="ascii")
+
+    line = str(tool_observer_hook.hook_settings(tmp_path, str(program), _MODULE)["command"])
+    result = subprocess.run(
+        [shell, "-NoProfile", "-Command", line], capture_output=True, text=True, timeout=60
+    )
+
+    assert result.returncode == 0, f"{line}\n{result.stderr}"
+    assert marker.read_text(encoding="ascii").startswith(f"-I -m {_MODULE} observe-tool ")
+
+
+def test_the_codex_observer_is_formatted_like_the_codex_policy_hook(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(native_shell, "IS_WINDOWS", True)
+    monkeypatch.setattr(codex_windows_env, "_short_path", lambda path: None)
+
+    settings = tool_observer_hook.hook_settings(tmp_path, "C:\\a b\\python.exe", _MODULE)
+
+    assert str(settings["command"]).startswith("& 'C:/a b/python.exe' '-I' '-m' ")
 
 
 def test_command_formatter_overrides_transport(tmp_path: Path) -> None:
