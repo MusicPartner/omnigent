@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import http.server
+import json
 import shlex
 import shutil
 import subprocess
+import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -82,7 +86,7 @@ def test_the_codex_observer_starts_from_a_folder_with_a_space(tmp_path: Path, sh
     )
 
     assert result.returncode == 0, f"{line}\n{result.stderr}"
-    assert marker.read_text(encoding="ascii").startswith(f"-I -m {_MODULE} observe-tool ")
+    assert marker.read_text(encoding="ascii").startswith(f"-X utf8 -I -m {_MODULE} observe-tool ")
 
 
 def test_the_codex_observer_is_formatted_like_the_codex_policy_hook(
@@ -93,7 +97,50 @@ def test_the_codex_observer_is_formatted_like_the_codex_policy_hook(
 
     settings = tool_observer_hook.hook_settings(tmp_path, "C:\\a b\\python.exe", _MODULE)
 
-    assert str(settings["command"]).startswith("& 'C:/a b/python.exe' '-I' '-m' ")
+    assert str(settings["command"]).startswith("& 'C:/a b/python.exe' '-X' 'utf8' '-I' '-m' ")
+
+
+@pytest.mark.windows_only(reason="runs the hook line through the shells Codex uses")
+def test_the_codex_observer_preserves_utf8_characters_outside_cp1252(tmp_path: Path) -> None:
+    received: list[dict[str, object]] = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            length = int(self.headers.get("Content-Length", "0"))
+            body = self.rfile.read(length)
+            received.append(json.loads(body.decode("utf-8")))
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        (tmp_path / "tool_relay.json").write_text(
+            json.dumps({"url": f"http://127.0.0.1:{server.server_address[1]}", "token": "t"}),
+            encoding="utf-8",
+        )
+        line = str(tool_observer_hook.hook_settings(tmp_path, sys.executable, _MODULE)["command"])
+        payload = {
+            "hook_event_name": "PostToolUse",
+            "tool_name": "shell",
+            "tool_input": {"command": "echo \u010d"},
+        }
+        result = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", line],
+            input=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            capture_output=True,
+            timeout=60,
+        )
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    assert result.returncode == 0, result.stderr.decode("utf-8", errors="replace")
+    assert received == [payload]
 
 
 def test_command_formatter_overrides_transport(tmp_path: Path) -> None:

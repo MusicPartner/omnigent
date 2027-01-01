@@ -44,7 +44,11 @@ def with_command_formatter(upstream: HookSettings) -> HookSettings:
             command = command_formatter(parts)
         elif module == _CODEX_HOOK_MODULE:
             # Codex runs hooks under PowerShell, which rejects a quoted program path.
-            command = {"type": "command", "command": codex_hook_command_line(parts)}
+            # ``-X utf8`` keeps non-ASCII tool input intact (``-I`` ignores ``PYTHONUTF8``).
+            command = {
+                "type": "command",
+                "command": codex_hook_command_line([python, "-X", "utf8", *parts[1:]]),
+            }
         else:
             line = native_shell.shell_join([windowless_python(python), *parts[1:]])
             command = {"type": "command", "command": line}
