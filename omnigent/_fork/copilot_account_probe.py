@@ -41,7 +41,6 @@ from omnigent.runner.copilot_github_token import find_copilot_sign_in
 _logger = logging.getLogger(__name__)
 
 COPILOT_ACCOUNT_HARNESSES = ("copilot", "acp:copilot-cli")
-_TOKEN_ENV_VARS = ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN")
 # Credential Manager targets the Copilot CLI writes, e.g. "https://github.com:<login>.copilot-cli".
 _STORE_PREFIX = "https://github.com:"
 _STORE_SUFFIXES = (":github.copilot-cli", ".copilot-cli")  # the longer suffix first
@@ -321,10 +320,11 @@ def copilot_account(
         )
     # Imported here: both load asyncio, which loading the patches must not.
     from omnigent._fork.acp_launch_settings import runner_env
+    from omnigent.onboarding.copilot_auth import COPILOT_TOKEN_ENV_VARS
     from omnigent.onboarding.copilot_cli_login import copilot_cli_login_user
 
     session_env = runner_env() if environ is None else environ
-    variable = next((name for name in _TOKEN_ENV_VARS if session_env.get(name)), None)
+    variable = next((name for name in COPILOT_TOKEN_ENV_VARS if session_env.get(name)), None)
     # The first sign-in that is there, in this order; see ``copilot_program_sign_in``.
     used: dict[str, str] | None = None
     # Without a token, the Copilot CLI signs in as the account it used last.

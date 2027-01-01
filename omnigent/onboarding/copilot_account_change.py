@@ -10,7 +10,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-import os
 import re
 from collections.abc import AsyncIterator
 from typing import Any
@@ -86,13 +85,10 @@ def _runtime_is_here() -> bool:
 
 def _session_env() -> dict[str, str]:
     """The environment that Copilot's sessions on this host start with, not the host's own."""
-    from omnigent.host.connect import _build_runner_env
+    from omnigent._fork.acp_launch_settings import runner_env
     from omnigent.runtime.launch_contributions import agent_process_env
 
-    runner_env = _build_runner_env(
-        os.environ, server_url="", runner_id="", binding_token="", workspace="", parent_pid=0
-    )
-    return agent_process_env("copilot", runner_env)
+    return agent_process_env("copilot", runner_env())
 
 
 def _host_url() -> str:

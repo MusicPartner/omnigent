@@ -29,8 +29,7 @@ _REPLACES_A_FILE = {
 # Not looked at until ``omnigent/_fork/features.py`` gives them an owner.
 _WITHOUT_AN_OWNER = (
     "These have no owner in features.py and are not checked: harnesses/copilot_native/{__init__,"
-    "bridge,forwarder,hook,main}.py, inner/copilot_native_executor.py, "
-    "inner/copilot_native_harness.py"
+    "bridge,forwarder}.py"
 )
 # Private names taken from another module of the same feature; lower it when some go.
 _PRIVATE_NAMES_WITHIN_A_FEATURE = 75
