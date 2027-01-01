@@ -643,6 +643,7 @@ async def test_residual_permission_never_grants_or_errors(once: bool, generic: b
         "card error",
         "unknown id",
         "policy error",
+        "reused id",
     ],
 )
 async def test_assisted_review_defers_one_call_to_a_person(
@@ -658,9 +659,13 @@ async def test_assisted_review_defers_one_call_to_a_person(
         cwd=str(workspace),
     )
     path = str(tmp_path / "beside")
+    second_path = str(tmp_path / "second")
     changed_path = str(tmp_path / "different")
-    arguments = {"pattern": "*.notes", "paths": [path]} if tool == "glob" else {"path": path}
+    paths = [path, second_path] if tool == "glob" else [path]
+    arguments = {"pattern": "*.notes", "paths": paths} if tool == "glob" else {"path": path}
     feedback = "Nobody is watching this session."
+    payload = {"toolName": tool, "toolArgs": arguments, "toolCallId": "c1"}
+    gate = assisted.AssistedGate(ex)
 
     async def review(_name: str, _args: dict, _choices: list[str]) -> str | None:
         if answer == "unwatched":
@@ -675,7 +680,9 @@ async def test_assisted_review_defers_one_call_to_a_person(
             await asyncio.Event().wait()
         if answer == "card error":
             raise RuntimeError("card could not be shown")
-        return "Deny" if answer == "no" else "Allow once"
+        if answer == "reused id":
+            assert await gate.decide(payload) is None
+        return "Deny" if answer == "no" or _args["path"] == second_path else "Allow once"
 
     reviewer = AsyncMock(side_effect=review)
     if answer != "no reviewer":
@@ -683,8 +690,7 @@ async def test_assisted_review_defers_one_call_to_a_person(
     evaluate = AsyncMock(return_value=SimpleNamespace(action="POLICY_ACTION_ALLOW"))
     ex._policy_evaluator = evaluate
     ex._send = AsyncMock()
-    gate = assisted.AssistedGate(ex)
-    assert await gate.decide({"toolName": tool, "toolArgs": arguments, "toolCallId": "c1"}) is None
+    assert await gate.decide(payload) is None
     ex._handle_session_update(
         {"sessionUpdate": "tool_call", "toolCallId": "c1", "kind": kind, "rawInput": arguments}
     )
@@ -700,18 +706,18 @@ async def test_assisted_review_defers_one_call_to_a_person(
         {"optionId": "reject_once", "kind": "reject_once", "name": "Deny"},
     ]
 
-    async def request(target: str, request_id: int, call_id: str = "c1") -> dict:
-        params = {
-            "toolCall": {
+    async def request(target: str | None, request_id: int, call_id: str = "c1") -> dict:
+        call = {"toolCallId": call_id, "kind": kind, "rawInput": arguments}
+        if target is not None:
+            call = {
                 "toolCallId": call_id,
                 "title": "Access paths outside trusted directories",
                 "kind": "read",
                 "status": "pending",
                 "rawInput": {"path": target},
                 "locations": [{"path": target}],
-            },
-            "options": options,
-        }
+            }
+        params = {"toolCall": call, "options": options}
         await ex._respond_to_agent_request(
             {"method": "session/request_permission", "id": request_id, "params": params}
         )
@@ -730,34 +736,34 @@ async def test_assisted_review_defers_one_call_to_a_person(
         reviewer.assert_not_awaited()
     else:
         reviewer.assert_awaited_once_with(
-            "Access paths outside trusted directories",
-            {**arguments, "path": path, "paths": [path]},
+            f"{tool}: access paths outside trusted directories",
+            {"path": path, **arguments, "paths": paths},
             ["Allow once", "Deny"],
         )
-    assert evaluate.await_count == (2 if answer == "policy error" else 1)
+        assert next(iter(reviewer.await_args.args[1])) == "path"
+    assert evaluate.await_count == (2 if answer in ("policy error", "reused id") else 1)
 
     if answer == "yes":
         assert (await request(path, 1))["outcome"]["optionId"] == "allow_once"
-        await ex._respond_to_agent_request(
-            {
-                "method": "session/request_permission",
-                "id": 2,
-                "params": {
-                    "toolCall": {"toolCallId": "c1", "kind": kind, "rawInput": arguments},
-                    "options": options,
-                },
-            }
-        )
-        assert ex._send.await_args.args[0]["result"]["outcome"]["optionId"] == "allow_once"
-        evaluate.assert_awaited_once()
-        evaluate.return_value = SimpleNamespace(action="POLICY_ACTION_DENY")
-        assert (await request(changed_path, 3))["outcome"]["optionId"] == "reject_once"
-        assert evaluate.await_count == 2
-        phase, call = evaluate.await_args.args
-        assert phase == "PHASE_TOOL_CALL"
-        assert call["name"] == ("glob" if tool == "glob" else "sys_os_read")
-        assert call["arguments"]["path"] == changed_path
         reviewer.assert_awaited_once()
+        if tool == "glob":
+            assert (await request(second_path, 3))["outcome"]["optionId"] == "reject_once"
+            assert next(iter(reviewer.await_args.args[1].items())) == ("path", second_path)
+            assert reviewer.await_count == 2
+            evaluate.assert_awaited_once()
+        else:
+            assert (await request(None, 2))["outcome"]["optionId"] == "allow_once"
+            evaluate.return_value = SimpleNamespace(action="POLICY_ACTION_DENY")
+            assert (await request(changed_path, 3))["outcome"]["optionId"] == "reject_once"
+            assert evaluate.await_count == 2
+            phase, call = evaluate.await_args.args
+            assert phase == "PHASE_TOOL_CALL"
+            assert call["name"] == "sys_os_read"
+            assert call["arguments"]["path"] == changed_path
+            reviewer.assert_awaited_once()
+        cards = reviewer.await_count
+        assert (await request(None, 4))["outcome"]["optionId"] == "reject_once"
+        assert reviewer.await_count == cards
 
 
 _UNATTENDED = {"unattended_rejection": True}

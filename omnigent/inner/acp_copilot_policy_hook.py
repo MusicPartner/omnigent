@@ -117,7 +117,7 @@ _written: dict[Path, dict[str, str]] = {}
 _PROOF_S = 0.1
 # Executor attribute: whether that spawn's gate asks a person about each call.
 _ASKS_PERSON_ATTR = "_omnigent_policy_asks_person"
-# Executor attribute: by id, the call arguments or path a person accepted.
+# Executor attribute: by id, the call arguments and accepted paths (None: whole call).
 _ACCEPTED_ATTR = "_omnigent_accepted_calls"
 # Executor attribute: by id, the calls that policies are done with, and Copilot's names for them.
 _JUDGED_ATTR = "_omnigent_judged_calls"
@@ -357,14 +357,19 @@ async def ask_about(
     return False, str(reason)
 
 
-def note_accepted(executor: Any, call_id: object, arguments: dict[str, Any] | str | None) -> None:
-    """Remember consent for the call's arguments or a path request; ``None`` forgets it."""
+def note_accepted(
+    executor: Any,
+    call_id: object,
+    arguments: Mapping[str, object] | None,
+    paths: set[str] | None = None,
+) -> None:
+    """Remember consent, with an empty path set recording refusal. None arguments forget it."""
     if not isinstance(call_id, str) or not call_id:
         return
     noted = vars(executor).setdefault(_ACCEPTED_ATTR, {})
     noted.pop(call_id, None)
     if arguments is not None:
-        noted[call_id] = arguments
+        noted[call_id] = arguments, paths
         if len(noted) > _MOST_ACCEPTED:
             del noted[next(iter(noted))]
 
@@ -429,45 +434,28 @@ def _shows_no_more(asked: dict[str, Any], judged: dict[str, Any]) -> bool:
     )
 
 
-def _names_path(arguments: Mapping[str, object], path: str) -> bool:
+def _names_path(arguments: Mapping[str, object], path: object) -> bool:
     paths = arguments.get("paths")
-    return arguments.get("path") == path or (isinstance(paths, list) and path in paths)
+    return isinstance(path, str) and (
+        arguments.get("path") == path or (isinstance(paths, list) and path in paths)
+    )
 
 
-def was_accepted(
-    executor: Any, params: _Params, event: ToolCallEvent | None = None, *, path: str | None = None
-) -> bool:
-    """Whether a person already accepted the one call this request is about.
+def _allow_once(params: _Params) -> bool:
+    options = params.get("options") or []
+    return sum(isinstance(o, dict) and o.get("kind") == "allow_once" for o in options) == 1
 
-    A call outside the workspace brings two requests, for its path and for itself, so the yes
-    stays until the hook sees a new call with that id. It answers neither the end of a plan nor
-    a request that shows other arguments than the person saw.
-    """
-    call = params.get("toolCall")
-    call_id = call.get("toolCallId") if isinstance(call, dict) else None
+
+def was_accepted(executor: Any, params: _Params) -> bool:
+    """Whether the gate's whole-call approval already answers this request."""
+    call = params.get("toolCall") or {}
+    call_id = call.get("toolCallId")
     noted = getattr(executor, _ACCEPTED_ATTR, {})
-    if not isinstance(call, dict) or not isinstance(call_id, str) or call_id not in noted:
+    if not isinstance(call_id, str) or call_id not in noted or not _allow_once(params):
         return False
-    accepted = noted[call_id]
-    kinds = [o.get("kind") for o in params.get("options") or [] if isinstance(o, dict)]
-    if kinds.count("allow_once") != 1 or call.get("kind") == "switch_mode":
+    accepted, paths = noted[call_id]
+    if paths is not None or call.get("kind") == "switch_mode":
         return False
-    if isinstance(accepted, str):
-        if path is not None:
-            return path == accepted
-        if event is None or event.call_id != call_id or call_id in executor._tool_unresolvable:
-            return False
-        _, judged = getattr(executor, _JUDGED_ATTR, {})[call_id]
-        if event.arguments != judged.arguments:
-            return False
-        return all(
-            isinstance(location, dict)
-            and isinstance(target := location.get("path"), str)
-            and _names_path(judged.arguments, target)
-            for location in call.get("locations") or []
-        )
-    if path is not None:
-        return _names_path(accepted, path)
     asked = executor._request_args(params)
     # The CLI's own edit request names the file differently, and shows a diff.
     file = asked.get("fileName") if "fileName" not in accepted else None
@@ -797,9 +785,8 @@ def _named_call(executor: Any, params: _Params, titled_by_hook: bool) -> ToolCal
     return unnamed and replace(unnamed, managed_approval=True)
 
 
-def _path_request(params: _Params) -> str | None:
+def _path_request(request: _Params) -> str | None:
     """Copilot's path-only preflight uses kind read even for a search."""
-    request = params.get("toolCall") or {}
     raw = request.get("rawInput")
     if request.get("kind") != "read" or not isinstance(raw, dict) or raw.keys() != {"path"}:
         return None
@@ -809,35 +796,72 @@ def _path_request(params: _Params) -> str | None:
     return None
 
 
-def _judged_path_call(executor: Any, params: _Params, path: str) -> ToolCallEvent | None:
-    """Use the hook's identity, not the path preflight's placeholder kind or display title."""
-    call_id = params["toolCall"].get("toolCallId")
-    noted = getattr(executor, _JUDGED_ATTR, {})
-    if (
-        not isinstance(call_id, str)
-        or call_id not in noted
-        or call_id in executor._tool_unresolvable
-    ):
-        return None
-    kinds = [o.get("kind") for o in params.get("options") or [] if isinstance(o, dict)]
-    if kinds.count("allow_once") != 1:
-        return None
-    _, judged = noted[call_id]
-    event = permission_event(executor, params, judged.name)
-    if event is None:
-        return None
-    seen = _names_path(judged.arguments, path)
-    arguments = {**judged.arguments, "path": path}
-    if not seen:
-        previous = judged.arguments.get("path")
-        paths = judged.arguments.get("paths")
-        targets = list(paths) if isinstance(paths, list) else []
-        if isinstance(previous, str) and previous not in targets:
-            targets.append(previous)
-        arguments["paths"] = [*targets, path]
-    event = replace(event, arguments=arguments, one_card=True)
-    # The cached verdict is valid only for a path the hook's policy input actually named.
-    return replace(event, call_id=_judged_id(executor, params, event)) if seen else event
+async def _review_residual(executor: Any, params: _Params) -> _Decision:
+    request = params.get("toolCall") or {}
+    call_id = request.get("toolCallId")
+    call_id = call_id if isinstance(call_id, str) and call_id else None
+    judgment = getattr(executor, _JUDGED_ATTR, {}).get(call_id)
+    accepted, paths = getattr(executor, _ACCEPTED_ATTR, {}).get(call_id, ({}, None))
+    path = _path_request(request)
+    allowed = False
+
+    def same_call() -> bool:
+        return getattr(executor, _JUDGED_ATTR, {}).get(call_id) is judgment
+
+    try:
+        if paths == set() or not _allow_once(params) or call_id in executor._tool_unresolvable:
+            return False, None
+        if await hook_gone(executor) or not same_call():
+            return False, None
+        if path is None:
+            if was_accepted(executor, params):
+                return (allowed := True), None
+            event = _copilot_call(executor, params)
+            if event is not None:
+                event = replace(event, call_id=_judged_id(executor, params, event))
+                if paths and event.call_id and event.arguments == accepted:
+                    locations = request.get("locations") or []
+                    if all(_names_path(accepted, location.get("path")) for location in locations):
+                        return (allowed := True), None
+        else:
+            if judgment is None:
+                return False, None
+            if path in (paths or ()) or (paths is None and _names_path(accepted, path)):
+                return (allowed := True), None
+            tool, judged = judgment
+            args = {"path": path, **judged.arguments}
+            args["path"] = path
+            seen = _names_path(judged.arguments, path)
+            if not seen:
+                targets = list(judged.arguments.get("paths") or [])
+                previous = judged.arguments.get("path")
+                if isinstance(previous, str) and previous not in targets:
+                    targets.append(previous)
+                args["paths"] = [*targets, path]
+            title = str(request.get("title") or "access path").lower()
+            params = {**params, "toolCall": {**request, "title": f"{tool}: {title}"}}
+            event = permission_event(executor, params, judged.name)
+            if event is not None:
+                event = replace(
+                    event, arguments=args, call_id=call_id if seen else None, one_card=True
+                )
+        if event is not None:
+            event = replace(event, needs_reviewer=True, permission_errors_raise=True)
+        async with asyncio.timeout(GATE_REVIEW_SECONDS):
+            decision = await decide_permission(executor, params, event)
+            if decision[0] and not await hook_gone(executor) and same_call():
+                if path is not None and judgment is not None:
+                    note_accepted(
+                        executor, call_id, judgment[1].arguments, (paths or set()) | {path}
+                    )
+                allowed = True
+                return decision
+    except Exception:
+        logger.debug("copilot residual permission check failed", exc_info=True)
+    finally:
+        if not allowed and same_call():
+            note_accepted(executor, call_id, {}, set())
+    return False, None
 
 
 def wrap_decide_permission(
@@ -850,47 +874,21 @@ def wrap_decide_permission(
 
     @functools.wraps(original)
     async def _decide_permission(self: Any, params: _Params) -> _Decision:
+        copilot = drives_copilot_cli(self)
+        if copilot and reviews_first(self):
+            return await _review_residual(self, params)
         if await hook_gone(self):
             return False, None
-        copilot = drives_copilot_cli(self)
-        residual = copilot and reviews_first(self)
-        path = _path_request(params) if residual else None
-        if path is None and was_accepted(self, params):
+        if was_accepted(self, params):
             return True, None
         plain, from_hook = strip_hook_reason(params)
-        # A deferred request cannot pass for the gate's own synthetic request.
-        titled_by_hook = (
-            from_hook and not residual and getattr(self, _PLUGIN_ATTR, None) is not None
-        )
-        if not titled_by_hook:
+        if not from_hook or getattr(self, _PLUGIN_ATTR, None) is None:
             if not copilot:
                 return await decide_permission(self, params, permission_event(self, params))
-            event = (
-                _copilot_call(self, params)
-                if path is None
-                else _judged_path_call(self, params, path)
-            )
+            event = _copilot_call(self, params)
             if event is not None:
-                event = replace(
-                    event,
-                    call_id=_judged_id(self, params, event) if path is None else event.call_id,
-                    needs_reviewer=residual,
-                    permission_errors_raise=residual,
-                )
-            if not residual:
-                return await decide_permission(self, params, event)
-            if event is not None and was_accepted(self, params, event, path=path):
-                return True, None
-            try:
-                async with asyncio.timeout(GATE_REVIEW_SECONDS):
-                    allowed, option = await decide_permission(self, params, event)
-                    if allowed and not await hook_gone(self):
-                        if path is not None:
-                            note_accepted(self, params["toolCall"].get("toolCallId"), path)
-                        return True, option
-            except Exception:
-                logger.debug("copilot residual permission check failed", exc_info=True)
-            return False, None
+                event = replace(event, call_id=_judged_id(self, params, event))
+            return await decide_permission(self, params, event)
         request = plain["toolCall"]
         event = _copilot_call(self, plain, titled_by_hook=True)
         # The request does not say whether a sub-agent asks, whose file can bring a server with

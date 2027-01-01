@@ -48,6 +48,7 @@ def _whole_command_card(original: Callable[..., Any], _module: Any) -> Callable[
             card = card.model_copy(update={"policy_name": "copilot_sdk_permission"})
         # Codex may send a freeform tool's text instead of an object.
         fields = tool_input if isinstance(tool_input, dict) else {}
+        first = "path" if next(iter(fields), None) == "path" else "command"
         # What such a field of an MCP tool means is the server's to say.
         of_mcp = tool_name.startswith("mcp__")
         texts = (key for key in _COMMAND_KEYS if isinstance(fields.get(key), str))
@@ -65,12 +66,11 @@ def _whole_command_card(original: Callable[..., Any], _module: Any) -> Callable[
             isinstance(fields.get(key), list) for key in ("command", *_COMMAND_KEYS)
         )
         shown = _MAX_WHOLE_CALL_CHARS if in_parts and not has_command else _PREVIEW_CHARS
+        if has_command:
+            # Keep a leading path visible; otherwise give the command priority.
+            tool_input = {first: tool_input[first], **tool_input}
         try:
-            # The command goes first, so that a cut preview still shows it.
-            whole = json.dumps(
-                {"command": command, **tool_input} if has_command else tool_input,
-                ensure_ascii=False,
-            )
+            whole = json.dumps(tool_input, ensure_ascii=False)
         except (TypeError, ValueError):
             return card
         # A lone surrogate cannot be sent as text, but its JSON escape can.
