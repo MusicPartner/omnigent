@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, Any, TypeAlias, cast
 from omnigent._fork.copilot_children import ChildEvents
 from omnigent._fork.copilot_commands import compact_sdk_session, is_compact
 from omnigent._fork.copilot_live_messages import LiveMessages, person_is_asked
-from omnigent._fork.copilot_manual_tools import ASK_TOOLS, asked_in_plan, started_tool
+from omnigent._fork.copilot_manual_tools import ASK_TOOLS, asked_in_sdk_plan, started_tool
 from omnigent._fork.copilot_modes import PLAN_DECLINED
 from omnigent._fork.copilot_native_calls import same_request
 from omnigent._fork.copilot_own_memory import has_omnigent_memory
@@ -279,7 +279,7 @@ class CopilotSdk:
         turn = self._turn
         if turn is None:
             return "Turn cancelled"
-        if self.execution != "plan" or not asked_in_plan(tool, arguments):
+        if self.execution != "plan" or not asked_in_sdk_plan(tool, arguments):
             return None
         if self.permission_mode == "manual" and started_tool(tool, arguments) in ASK_TOOLS:
             return None  # The server shows this card, see ``copilot_manual_tools``.

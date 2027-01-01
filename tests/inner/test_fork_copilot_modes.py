@@ -20,7 +20,7 @@ from copilot.session_events import PermissionMode, PermissionRequestedData, Sess
 
 from omnigent._fork import copilot_modes as modes
 from omnigent._fork import patches
-from omnigent._fork.copilot_manual_tools import ASKED_IN_PLAN
+from omnigent._fork.copilot_manual_tools import ASKED_IN_PLAN, PLAN_READS
 from omnigent.inner.copilot_executor import CopilotExecutor, CopilotProviderConfig
 from omnigent.inner.executor import ExecutorConfig
 from omnigent.policies.builtins.safety import SCHEDULED_TASK_APPROVAL_TOOLS
@@ -596,6 +596,23 @@ async def test_nothing_of_a_plan_runs_without_a_yes(answer: bool | Exception | N
     assert result.result_type == "failure" and "sys_os_write" in result.text_result_for_llm
 
 
+@pytest.mark.parametrize("permission", ["manual", "assisted", "allow-all"])
+@pytest.mark.parametrize(
+    ("tool", "arguments"),
+    [
+        ("sys_call_async", {"tool": "write_report", "args": "{}"}),
+        ("sys_call_async", {"tool": "sys_session_update", "args": '{"pinned":true}'}),
+        ("sys_session_update", {"pinned": True}),
+    ],
+)
+async def test_declining_a_plan_stops_unknown_background_tools_and_session_updates(
+    tool: str, arguments: dict[str, Any], permission: str
+) -> None:
+    _, cards, ran = await _call(tool, arguments, permission=permission, answer=False)
+    assert cards == [(tool, arguments)]
+    assert ran == []
+
+
 @pytest.mark.parametrize(
     ("tool", "arguments", "execution", "permission"),
     [
@@ -703,52 +720,6 @@ async def test_new_tools_do_not_bring_a_looser_mode_back(
     assert session.state == {"permission": "manual", "execution": SessionMode.INTERACTIVE}
 
 
-# In Plan these stay. They write no file, run no command and drive no session.
-_READS = {
-    "browser_screenshot",
-    "browser_snapshot",
-    "hindsight_recall",
-    "hindsight_reflect",
-    "list_comments",
-    "load_skill",
-    "memory_get",
-    "memory_list",
-    "memory_search",
-    "nimble_extract",
-    "nimble_research",
-    "read_skill_file",
-    "search_conversations",
-    "sys_advise_models",
-    "sys_agent_get",
-    "sys_agent_list",
-    "sys_files_download",
-    "sys_files_list",
-    "sys_journal_read",
-    "sys_list_models",
-    "sys_os_read",
-    "sys_policy_registry",
-    "sys_project_list",
-    "sys_read_inbox",
-    "sys_scheduled_task_list",
-    "sys_session_get_history",
-    "sys_session_get_info",
-    "sys_session_list",
-    "sys_space_action_list",
-    "sys_space_comment_list",
-    "sys_space_describe",
-    "sys_space_get",
-    "sys_space_list",
-    "sys_space_revision_get",
-    "sys_terminal_list",
-    "sys_terminal_read",
-    "sys_user_inbox_list",
-    "sys_workflow_list",
-    "sys_workflow_load",
-    "ui_open_file",
-    "web_fetch",
-    "web_read",
-    "web_search",
-}
 # These change Omnigent's own records, stop something, or act in the page that a person sees.
 _NO_FILE_COMMAND_OR_SESSION = {
     "browser_check",
@@ -777,6 +748,7 @@ _NO_FILE_COMMAND_OR_SESSION = {
     "sys_journal_write_plan",
     "sys_journal_write_status",
     "sys_project_update",
+    "sys_read_inbox",
     "sys_scheduled_task_delete",
     "sys_session_close",
     "sys_session_compact",
@@ -799,6 +771,7 @@ _NO_FILE_COMMAND_OR_SESSION = {
     "sys_watch_cancel",
     "sys_workflow_request_input",
     "sys_workflow_save",
+    "ui_open_file",
     "update_comment",
 }
 # A person approves each call in every mode, and what it saves runs later.
@@ -812,7 +785,7 @@ _ASKED_BY_THE_SERVER = {
 
 def test_every_tool_of_ours_is_asked_about_in_a_plan_or_known_to_be_harmless() -> None:
     """A new tool fails here until somebody says what it does."""
-    known = [ASKED_IN_PLAN, _READS, _NO_FILE_COMMAND_OR_SESSION, _ASKED_BY_THE_SERVER]
+    known = [ASKED_IN_PLAN, PLAN_READS, _NO_FILE_COMMAND_OR_SESSION, _ASKED_BY_THE_SERVER]
     ours = set(tool_dispatch._ALL_LOCAL_TOOLS)
     for module in pkgutil.iter_modules(builtins.__path__, f"{builtins.__name__}."):
         for tool in vars(importlib.import_module(module.name)).values():
