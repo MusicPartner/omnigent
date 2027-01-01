@@ -23,6 +23,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
+from omnigent.gateway_models import models_for_family
 from omnigent.inference_config import HarnessInferenceBinding
 from omnigent.model_routes import PreparedRoute
 from omnigent.project_config_isolation import claude_config_dir_env
@@ -45,6 +46,7 @@ from omnigent.runner.managed_connection_delivery import (
     claude_model_for,
     claude_settings_env,
     codex_config_overrides,
+    codex_model_entry,
     fetch_managed_connection,
     pin_claude_settings_env,
 )
@@ -290,6 +292,8 @@ class CodexLaunchPlan(_ConnectionLaunchPlan):
     family = "codex"
 
     _launch: NativeCodexLaunch | None = None
+    #: The fetched connection and its models, the session's first; for the approval reviewer.
+    _reviewed: tuple[DeliveredConnection, list[str]] | None = None
 
     def routed(self, launch: NativeCodexLaunch) -> NativeCodexLaunch:
         """*launch* naming the managed provider first, so rollouts and resumes use it.
@@ -339,6 +343,10 @@ class CodexLaunchPlan(_ConnectionLaunchPlan):
             # connection's key signs in: a missing Codex login must not fail the first message.
             object.__setattr__(self._launch, "login_required", False)
             object.__setattr__(self._launch, "summary", "the project's connection")
+        picked = codex_model_entry(delivered, model_pick)
+        offered = models_for_family(delivered.models, self.family)
+        if models := [str(entry["id"]) for entry in (picked, *offered) if entry]:
+            self._reviewed = (delivered, models)
         return codex_config_overrides(delivered, model_pick=model_pick)
 
     def apply_env(self, app_server: Any) -> None:
@@ -353,7 +361,7 @@ class CodexLaunchPlan(_ConnectionLaunchPlan):
             and not self._subscription
         )
         # On the person's own login Codex keeps its own reviewer.
-        app_server.session_model_reviews = self.managed and not self._subscription
+        app_server.reviewed_connection = None if self._subscription else self._reviewed
 
 
 class _RefusalLogFilter(logging.Filter):

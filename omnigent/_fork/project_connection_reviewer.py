@@ -1,9 +1,10 @@
-"""On an inference-key connection, Codex's automatic reviewer uses a model the connection has.
+"""On an inference-key connection, a small fixed model reviews Codex's approval requests.
 
-"Approve for me" sends each request to a reviewer model. Codex asks for ``codex-auto-review`` when
-a configured model catalog lists it, and a gateway that wants its own model ids refuses that name.
-Without the entry, and without an entry that names another reviewer, Codex reviews with the
-session's own model. Who decides, and that a failed review runs nothing, stays Codex's.
+"Approve for me" sends each request to a reviewer model. Codex's own choices do not work there:
+a gateway refuses the id ``codex-auto-review``, and without it Codex reviews with the session's
+own, expensive model. Codex takes another reviewer only from the catalog entry of the session's
+model, so the session reads its own copy of the catalog that names it. Who decides, and that a
+failed review runs nothing, stays Codex's.
 """
 
 from __future__ import annotations
@@ -11,98 +12,247 @@ from __future__ import annotations
 import functools
 import json
 import logging
-import os
-from collections.abc import Awaitable, Callable
+import re
+import tempfile
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from omnigent._fork.patches import Patch, register
+from omnigent.gateway_models import backing_name, model_families
+from omnigent.models.model_fallbacks import CODEX_APPROVAL_REVIEWER
+
+if TYPE_CHECKING:
+    from omnigent.runner.managed_connection_delivery import DeliveredConnection
 
 _logger = logging.getLogger(__name__)
 
+_REVIEWER_MODEL = CODEX_APPROVAL_REVIEWER.model_ids[0]
 _CODEX_REVIEWER = "codex-auto-review"
 _CATALOG_KEY = "model_catalog_json"
 _CATALOG_FILE = "connection_model_catalog.json"
+_PROBE_SECONDS = 30
+_PLAN_SECTIONS = re.compile(
+    r"^## (?:Planning|`update_plan`)\s*\n.*?(?=^##? |\Z)", re.MULTILINE | re.DOTALL
+)
+# The prompt probe asks no model anything; this provider makes sure that it cannot.
+_NO_PROVIDER = (
+    'model_provider="none"',
+    'model_providers.none={name="none",base_url="http://127.0.0.1:9/v1",wire_api="responses"}',
+)
 
 
-def without_codex_reviewer(catalog: dict[str, Any]) -> dict[str, Any] | None:
-    """*catalog* with no reviewer of its own, or ``None`` when it needs no change."""
-    models = [
-        {**model, "auto_review_model_override": None}
-        if model.get("auto_review_model_override")
-        else model
-        for model in catalog["models"]
-        if model.get("slug") != _CODEX_REVIEWER
-    ]
-    # Codex refuses a catalog without a model.
-    return {**catalog, "models": models} if models and models != catalog["models"] else None
+def _prefix(model_id: str) -> str:
+    return model_id.removesuffix(backing_name(model_id))
 
 
-def _configured_catalog(server: Any) -> Path | None:
-    """The catalog file Codex reads for *server*: of the launch, the repository, then the home."""
-    from omnigent.harnesses.codex_native.launch_args import absolute_codex_path
-    from omnigent.mcp_disabled_servers import (
-        CODEX_SYSTEM_CONFIG_PATH,
-        _canonical_git_root,
-        _codex_cli_overrides,
-        _codex_layer_trusted,
-        _read_codex_config,
+def without_reviewer(models: Iterable[dict[str, Any]]) -> tuple[dict[str, Any], ...]:
+    """*models* without offering Codex the reviewer, unless a person saved it as a choice."""
+    kept = []
+    for model in models:
+        if model.get("auto") and backing_name(str(model["id"])) == _REVIEWER_MODEL:
+            model = {**model, "harnesses": [h for h in model_families(model) if h != "codex"]}
+            if not model["harnesses"]:
+                continue
+        kept.append(model)
+    return tuple(kept)
+
+
+def reviewer_model(connection: DeliveredConnection, model: str) -> str | None:
+    """Who reviews for *model* on *connection*, or ``None`` when Codex chooses (own login).
+
+    Written as *model* is. The connection need not list it: a person cannot choose it.
+    """
+    return None if connection.subscription else _prefix(model) + _REVIEWER_MODEL
+
+
+def _is_listed(catalog: dict[str, Any], model: str) -> bool:
+    """Whether Codex finds *model* in *catalog*: by prefix, also behind one ``name/``."""
+    names = (model, model.partition("/")[2])
+    return any(name.startswith(entry["slug"]) for name in names for entry in catalog["models"])
+
+
+def _unlisted_entry(
+    slug: str, reviewer: str | None, prompt: str, auto_review: object
+) -> dict[str, Any]:
+    """What Codex assumes for a model it does not list, plus who reviews and by which policy."""
+    from omnigent.util.reasoning_effort import CODEX_NATIVE_EFFORTS
+
+    return {
+        "slug": slug,
+        "display_name": slug,
+        "description": None,
+        # Codex checks no effort of an unlisted model, so the entry must refuse none.
+        "supported_reasoning_levels": [
+            {"effort": effort, "description": ""} for effort in CODEX_NATIVE_EFFORTS
+        ],
+        "shell_type": "unified_exec",
+        "visibility": "none",
+        "supported_in_api": True,
+        "priority": 99,
+        "availability_nux": None,
+        "upgrade": None,
+        "include_apps_usage_instructions": False,
+        "default_reasoning_summary": "auto",
+        "support_verbosity": False,
+        "default_verbosity": None,
+        "apply_patch_tool_type": None,
+        "truncation_policy": {"mode": "bytes", "limit": 10_000},
+        "context_window": 272_000,
+        "max_context_window": 272_000,
+        "experimental_supported_tools": [],
+        "model_messages": {"instructions_template": prompt, "auto_review": auto_review},
+        "auto_review_model_override": reviewer,
+    }
+
+
+def reviewed_catalog(
+    catalog: dict[str, Any], connection: DeliveredConnection, models: Sequence[str], prompt: str
+) -> dict[str, Any]:
+    """*catalog* in which the connection's reviewer reviews, and no person can pick it.
+
+    :param models: The session's model, then the others a person can change to.
+    :param prompt: The instructions Codex gives a model it does not list.
+    """
+    reviewer = reviewer_model(connection, models[0])
+    assert reviewer is not None
+    auto_review = next(
+        (
+            (entry.get("model_messages") or {}).get("auto_review")
+            for entry in catalog["models"]
+            if entry["slug"] == _CODEX_REVIEWER
+        ),
+        None,
     )
+    entries = []
+    for entry in catalog["models"]:
+        if entry["slug"] == _CODEX_REVIEWER:
+            continue
+        chosen = entry.get("auto_review_model_override")
+        # Someone's own choice stays when it is written as this gateway takes ids.
+        if not chosen or chosen == _CODEX_REVIEWER or _prefix(chosen) != _prefix(reviewer):
+            entry = {**entry, "auto_review_model_override": reviewer}
+        if backing_name(entry["slug"]) == _REVIEWER_MODEL:
+            messages = dict(entry.get("model_messages") or {})
+            messages["auto_review"] = auto_review or messages.get("auto_review")
+            entry = {**entry, "visibility": "hide", "model_messages": messages}
+        entries.append(entry)
+    added = {}
+    for model in (*models, reviewer):
+        if not _is_listed(catalog, model):
+            # ``openai:`` also covers an id that a person types.
+            slug = _prefix(model) if _prefix(model).endswith(":") else model
+            added[slug] = reviewer_model(connection, model)
+    entries += [_unlisted_entry(slug, who, prompt, auto_review) for slug, who in added.items()]
+    return {**catalog, "models": entries}
 
-    home_file = server.codex_home / "config.toml"
-    home = _read_codex_config(home_file, [])
-    layers = [(_codex_cli_overrides(server.config_overrides, home_file), server.cwd)]
-    folders = [server.cwd, *server.cwd.parents]
-    root = next((i for i, folder in enumerate(folders) if (folder / ".git").exists()), 0)
-    for folder in folders[: root + 1]:
-        if _codex_layer_trusted(
-            home.get("projects"), folder, folders[root], _canonical_git_root(server.cwd)
-        ):
-            file = folder / ".codex" / "config.toml"
-            layers.append((_read_codex_config(file, []), file.parent))
-    layers.append((home, home_file.parent))
-    if os.name == "posix":
-        system = _read_codex_config(CODEX_SYSTEM_CONFIG_PATH, [])
-        layers.append((system, CODEX_SYSTEM_CONFIG_PATH.parent))
-    for config, base in layers:
-        if isinstance(named := config.get(_CATALOG_KEY), str):
-            return Path(absolute_codex_path(named, base))
-    return None
+
+async def _unlisted_prompt(server: Any) -> str:
+    """The instructions Codex gives a model it does not list; only a saved thread shows them."""
+    from omnigent.harnesses.codex_native.app_server import _discovery_app_server_client
+
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+        async with _discovery_app_server_client(
+            codex_path=server.codex_path,
+            env={**server.env, "CODEX_HOME": folder},
+            cwd=Path(folder),
+            client_name="omnigent-codex-prompt-probe",
+            config_overrides=_NO_PROVIDER,
+        ) as client:
+            started: dict[str, Any] = await client.request(
+                "thread/start", {"cwd": folder, "model": "unlisted"}
+            )
+            content = [{"type": "input_text", "text": "-"}]
+            params: dict[str, object] = {
+                "threadId": started["result"]["thread"]["id"],
+                "items": [{"type": "message", "role": "user", "content": content}],
+            }
+            await client.request("thread/inject_items", params)
+            (saved,) = Path(folder).rglob("*.jsonl")
+            first = json.loads(saved.read_text(encoding="utf-8").splitlines()[0])
+            return first["payload"]["base_instructions"]["text"]
 
 
-def _session_catalog(server: Any) -> Path | None:
-    """Write the session's own copy of its catalog without Codex's reviewer, if it names one."""
-    source = _configured_catalog(server)
-    if source is None:
-        return None  # Codex's built-in list never names the reviewer for another provider.
-    target = server.codex_home / _CATALOG_FILE
+async def _keeps_plan_sections(server: Any) -> bool:
+    """Whether Codex gives *server* its plan instructions: with the plan tool or a catalog."""
+    from omnigent.harnesses.codex_native.app_server import _discovery_app_server_client
+
+    async with _discovery_app_server_client(
+        codex_path=server.codex_path,
+        env={**server.env, "CODEX_HOME": str(server.codex_home)},
+        cwd=server.cwd,
+        client_name="omnigent-codex-config-probe",
+        config_overrides=server.config_overrides,
+    ) as client:
+        answer: dict[str, Any] = await client.request(
+            "config/read", {"includeLayers": True, "cwd": str(server.cwd)}
+        )
+    result = answer["result"]
+    if result["config"].get(_CATALOG_KEY):
+        return True
+    # The merged settings leave the plan tool out; of the layers the first one decides.
+    tools = (
+        (layer["config"].get("tools") or {}).get("update_plan") or {}
+        for layer in result["layers"]
+        if not layer.get("disabledReason")
+    )
+    return next((tool["enabled"] for tool in tools if "enabled" in tool), False)
+
+
+async def _session_catalog(
+    server: Any, connection: DeliveredConnection, models: Sequence[str]
+) -> Path:
+    """Write the session's own catalog, in which the connection's reviewer reviews."""
+    import asyncio
+
+    from omnigent.inner.codex_executor import _run_codex_debug_models
+
+    overrides = [arg for override in server.config_overrides for arg in ("-c", override)]
+    catalog = await asyncio.to_thread(
+        _run_codex_debug_models,
+        [server.codex_path, *overrides, "debug", "models"],
+        env={**server.env, "CODEX_HOME": str(server.codex_home)},
+        timeout=_PROBE_SECONDS,
+        cwd=server.cwd,
+    )
+    if catalog is None:
+        # Without its models Codex would review with the session's own.
+        raise RuntimeError("Codex did not list its models. Start the session again.")
     try:
-        changed = without_codex_reviewer(json.loads(source.read_text(encoding="utf-8")))
-        if changed is None:
-            return None
-        target.write_text(json.dumps(changed), encoding="utf-8")
-    except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
-        # The review then fails at the gateway, and a request without a review does not run.
-        _logger.warning("could not prepare the reviewer's model: %s", type(error).__name__)
-        return None
+        async with asyncio.timeout(_PROBE_SECONDS):
+            prompt, plans = await asyncio.gather(
+                _unlisted_prompt(server), _keeps_plan_sections(server)
+            )
+        if not plans:
+            prompt = _PLAN_SECTIONS.sub("", prompt)
+        catalog = reviewed_catalog(catalog, connection, models, prompt)
+    except Exception as error:  # noqa: BLE001 - whatever failed, no request may run unreviewed
+        _logger.error(
+            "Approval reviewer %s is not set, so automatic reviews will fail: %r",
+            reviewer_model(connection, models[0]),
+            error,
+        )
+        # A listed reviewer of Codex's own, which the gateway refuses, and not the session's model.
+        refused = _unlisted_entry(_CODEX_REVIEWER, None, "", None)
+        catalog = {**catalog, "models": [*catalog["models"], refused]}
+    target = server.codex_home / _CATALOG_FILE
+    await asyncio.to_thread(target.write_text, json.dumps(catalog), encoding="utf-8")
     return target
 
 
-def _session_model_reviews(
+def _connection_reviews(
     original: Callable[[Any, str | None], Awaitable[None]],
     _module: Any,
 ) -> Callable[[Any, str | None], Awaitable[None]]:
     @functools.wraps(original)
     async def _prepare_launch_model_catalog(self: Any, model: str | None) -> None:
-        import asyncio
-
         await original(self, model)
+        reviewed = getattr(self, "reviewed_connection", None)
         # A configured launcher brings its own live catalog, which a later override would replace.
-        if self.app_server_command or not getattr(self, "session_model_reviews", False):
+        if reviewed is None or self.app_server_command:
             return
-        catalog = await asyncio.to_thread(_session_catalog, self)
-        if catalog is not None:
-            self.config_overrides.append(f"{_CATALOG_KEY}={json.dumps(str(catalog))}")
+        catalog = await _session_catalog(self, *reviewed)
+        self.config_overrides.append(f"{_CATALOG_KEY}={json.dumps(str(catalog))}")
 
     return _prepare_launch_model_catalog
 
@@ -111,8 +261,8 @@ register(
     Patch(
         "omnigent.harnesses.codex_native.app_server",
         "CodexNativeAppServer._prepare_launch_model_catalog",
-        _session_model_reviews,
+        _connection_reviews,
         "aa9d4289a883b784",
-        "Codex's reviewer uses a model that the session's connection has",
+        "a small fixed model reviews Codex's approval requests on a connection",
     )
 )

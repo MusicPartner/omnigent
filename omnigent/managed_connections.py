@@ -307,8 +307,10 @@ class ManagedConnection:
 
     def effective_models(self) -> tuple[dict[str, Any], ...]:
         """Use the last discovery until it can be refreshed, or saved models before discovery."""
+        from omnigent._fork.project_connection_reviewer import without_reviewer
+
         if self.catalog is None and not self.native_catalog_families:
-            return self.models
+            return without_reviewer(self.models)
         result = []
         configured = self.configured_models
         native_families = self.native_catalog_families
@@ -341,7 +343,7 @@ class ManagedConnection:
                     if k in entry
                 }
                 result.append({**model, **overrides, "harnesses": [family]})
-        return tuple(result)
+        return without_reviewer(result)
 
     @property
     def inference_families(self) -> tuple[str, ...]:
