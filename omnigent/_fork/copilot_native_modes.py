@@ -219,17 +219,31 @@ def recorded_modes(events_file: Path) -> Modes:
         time.sleep(_POLL_S)
 
 
-def loosened_since(events_file: Path, chosen: Modes, began: float) -> bool:
-    """Whether a person typed a looser permission mode than *chosen* since *began*."""
+def _last_since(events_file: Path, kind: str, began: float) -> dict[str, Any] | None:
+    """The data of Copilot's last record of *kind*, ``None`` when it is older than *began*."""
     from omnigent._fork.copilot_native_review import _written_at
 
-    last = next(log_records(events_file, 0, "session.permissions_changed"), None)
-    if last is None or _written_at(last) < began:
+    last = next(log_records(events_file, 0, kind), None)
+    return None if last is None or _written_at(last) < began else last["data"]
+
+
+def loosened_since(events_file: Path, chosen: Modes, began: float) -> bool:
+    """Whether a person typed a looser permission mode than *chosen* since *began*."""
+    last = _last_since(events_file, "session.permissions_changed", began)
+    if last is None:
         return False
-    now = _RECORDED_PERMISSION.get(str(last["data"].get("allowAllPermissionMode")))
+    now = _RECORDED_PERMISSION.get(str(last.get("allowAllPermissionMode")))
     looseness = PERMISSION_MODES.index
     # A mode this version does not know can be a looser one.
     return now is None or looseness(now) > looseness(chosen.permission)
+
+
+def in_plan(events_file: Path, chosen: Modes, began: float) -> bool:
+    """Whether Copilot is in Plan: by its last record since *began*, else as it was started."""
+    last = _last_since(events_file, "session.mode_changed", began)
+    if last is None:
+        return chosen.execution == "plan"
+    return bool(last.get("newMode") == _SHOWN_EXECUTION["plan"])
 
 
 def left_to_copilot(chosen: Modes, recorded: Modes) -> bool:

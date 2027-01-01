@@ -3,7 +3,10 @@
 Copilot without a terminal shows no card for them: the SDK gets them as approved, and the
 server asks only where a policy does. So the server's engine gets one more guard, where upstream
 adds the guard of Pi's ``ask`` mode, and a policy that asks about the same call shares its card.
-Copilot in a terminal and over ACP shows its own card for every MCP tool, so there is no guard.
+Copilot over ACP shows its own card for every MCP tool, so there is no guard.
+
+In Plan a person decides in every form of Copilot and in every permission mode, see
+:func:`asked_in_plan`. Each form asks where it sees the call before it runs.
 """
 
 from __future__ import annotations
@@ -11,7 +14,7 @@ from __future__ import annotations
 import dataclasses
 import functools
 import json
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from types import ModuleType
 from typing import TYPE_CHECKING, Any
 
@@ -36,10 +39,23 @@ ASK_TOOLS = _TERMINAL | {
     "sys_agent_download",
     "sys_session_create",
 }
+# Our tools that write files, run commands, or start or drive a session. The server asks about
+# scheduled work, in every mode.
+ASKED_IN_PLAN = ASK_TOOLS | {"export_agent", "sys_session_message", "sys_session_send"}
 # The argument that a card quotes: the first of these that the call has.
 _QUOTED = ("command", "path", "agent_id", "config_path", "dest_filename")
 _ASYNC = "sys_call_async"
 _START = "GitHub Copilot wants to run "
+
+
+def started_tool(tool: str, arguments: Mapping[str, Any]) -> str:
+    """The tool of ours that a call runs: for ``sys_call_async`` the one it starts."""
+    return str(arguments.get("tool")) if tool == _ASYNC else tool
+
+
+def asked_in_plan(tool: str, arguments: Mapping[str, Any]) -> bool:
+    """Whether a person decides about this call of our *tool* while Copilot is in Plan."""
+    return started_tool(tool, arguments) in ASKED_IN_PLAN
 
 
 def ask_before_own_tools(event: PolicyEvent) -> PolicyResponse:

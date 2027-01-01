@@ -29,10 +29,12 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
-from omnigent._fork.copilot_modes import PLAN_REFUSED, plan_feedback
+from omnigent._fork.copilot_manual_tools import asked_in_plan
+from omnigent._fork.copilot_modes import PLAN_DECLINED, PLAN_REFUSED, plan_feedback
 from omnigent._fork.copilot_native_calls import same_call
 from omnigent._fork.copilot_native_modes import (
     Modes,
+    in_plan,
     left_to_copilot,
     loosened_since,
     recorded_modes,
@@ -524,12 +526,22 @@ class CopilotHooks:
             and verdict.get("approved") is not True
             and self._reads_beyond_the_choice(tool, arguments, payload, Path(cwd))
         ):
-            body = permission_request_body({"toolName": tool, "toolInput": arguments, "cwd": cwd})
-            assert body is not None
-            decision = copilot_decision(self._ask("/hooks/permission-request", body, wait))
-            if decision != _ALLOW:
-                refused = "The user did not approve this call." if decision else _NOT_APPROVED
-                return _deny(str(decision.get("message") or refused))
+            refusal = self._card_refusal(
+                tool, arguments, cwd, wait, "The user did not approve this call."
+            )
+            if refusal:
+                return _deny(refusal)
+        # By the name alone: a sub-agent's file can bring a server with our name, or use ours.
+        named = own_tool_name(tool, self.relay._advertised_tool_names)
+        if (
+            named
+            and verdict.get("approved") is not True
+            and asked_in_plan(named, arguments)
+            and self._in_plan(payload)
+        ):
+            if refusal := self._card_refusal(own or tool, arguments, cwd, wait, PLAN_DECLINED):
+                return _deny(refusal)
+            verdict = {**verdict, "approved": True}
         # Last, because a repository file can appear while a person reads the card.
         if path := hook_switch_file(Path(cwd)):
             return _deny(f"{hook_switch_reason(path)}, then send your message again.")
@@ -553,6 +565,24 @@ class CopilotHooks:
                 self._allowed.add(tool, arguments)
         # Not ``allow``: that would also silence the question Copilot asks by itself.
         return {}
+
+    def _card_refusal(
+        self, tool: str, arguments: dict[str, Any], cwd: str, wait: _Wait, declined: str
+    ) -> str | None:
+        """Ask a person about a call; why it must not run, ``None`` after a yes."""
+        body = permission_request_body({"toolName": tool, "toolInput": arguments, "cwd": cwd})
+        assert body is not None
+        decision = copilot_decision(self._ask("/hooks/permission-request", body, wait))
+        if decision == _ALLOW:
+            return None
+        return str(decision.get("message") or (declined if decision else _NOT_APPROVED))
+
+    def _in_plan(self, payload: dict[str, Any]) -> bool:
+        from omnigent._fork.copilot_native_hook_watch import running_since
+
+        # A launch that finds the terminal running leaves it, so its records since then count.
+        began = running_since(self.relay._bridge_dir) or self._launch[1]
+        return in_plan(self._events_file(payload), self.modes or Modes(), began)
 
     def _reads_beyond_the_choice(
         self, tool: str, arguments: dict[str, Any], payload: dict[str, Any], cwd: Path

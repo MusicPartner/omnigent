@@ -25,9 +25,11 @@ from unittest.mock import Mock
 import httpx
 import pytest
 
+from omnigent._fork import copilot_native_hook_watch, copilot_native_modes
 from omnigent._fork import copilot_native_hooks as hooks
-from omnigent._fork import copilot_native_modes
 from omnigent._fork import copilot_native_questions as questions
+from omnigent._fork.copilot_manual_tools import ASKED_IN_PLAN
+from omnigent._fork.copilot_modes import PLAN_DECLINED
 from omnigent._fork.copilot_native_approvals import hooks_of
 from omnigent._fork.copilot_native_modes import Modes
 from omnigent._fork.copilot_native_open_calls import no_calls_yet, no_question_can_come
@@ -67,6 +69,7 @@ _ASK_USER = {
 _OWN_CALL = {**_CALL, "toolName": "omnigent-sys_read_inbox", "toolArgs": {"id": 7}}
 _OWN_QUESTION = {**_QUESTION, "toolName": "omnigent/sys_read_inbox", "toolInput": {"id": 7}}
 _SUB_AGENT = {"agentId": "a1", "agentType": "explore", "parentAgentId": "a0"}
+_OFFERED = ("sys_read_inbox", "sys_scheduled_task_create", "sys_call_async", *ASKED_IN_PLAN)
 _WAITING = [
     pytest.param("preToolUse", _CALL, "policies/evaluate", id="policy"),
     pytest.param("permissionRequest", _QUESTION, "permission-request", id="permission"),
@@ -176,7 +179,7 @@ class _Relays:
 
         relay = relay_bridge.start_tool_relay(
             bridge_dir=bridge_dir,
-            tools=[{"name": "sys_read_inbox"}, {"name": "sys_scheduled_task_create"}],
+            tools=[{"name": name} for name in _OFFERED],
             tool_executor=tool,
             loop=self.loop,
             policy_client=self.client,
@@ -204,11 +207,12 @@ def record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., Non
 
     def write(*, permission: str | None, execution: str = "agent") -> None:
         recorded = {"manual": "off", "assisted": "auto", "allow-all": "on"}
-        lines = [{"type": "session.mode_changed", "data": {"newMode": _RECORDED[execution]}}]
+        # A person types it some time after the launch.
+        at = (datetime.now(UTC) + timedelta(seconds=1)).isoformat()
+        changed = {"newMode": _RECORDED[execution]}
+        lines = [{"type": "session.mode_changed", "timestamp": at, "data": changed}]
         if permission is not None:
             mode = {"allowAllPermissionMode": recorded[permission]}
-            # A person types it some time after the launch.
-            at = (datetime.now(UTC) + timedelta(seconds=1)).isoformat()
             lines.append({"type": "session.permissions_changed", "timestamp": at, "data": mode})
         events_file.write_text("".join(json.dumps(line) + "\n" for line in lines), "utf-8")
 
@@ -876,6 +880,104 @@ def test_our_own_tool_is_checked_once_and_not_asked(
     result = {**_OWN_CALL, "toolResult": {"resultType": "success"}}
     assert _hook(plugin, "postToolUse", result) == {}
     assert server.routes() == ["policies/evaluate"]
+
+
+def _own(tool: str, background: bool = False, **payload: object) -> dict[str, Any]:
+    """A call of our *tool*, or of ``sys_call_async`` that starts it."""
+    arguments: dict[str, Any] = {"title": "helper"}
+    if background:
+        tool, arguments = "sys_call_async", {"tool": tool, "args": json.dumps(arguments)}
+    return {**_CALL, "toolName": f"omnigent-{tool}", "toolArgs": arguments, **payload}
+
+
+@pytest.mark.parametrize(
+    ("permission", "sub_agent"),
+    [("manual", {}), ("assisted", {}), ("allow-all", {}), ("allow-all", _SUB_AGENT)],
+    ids=["manual", "assisted", "allow-all", "sub-agent"],
+)
+@pytest.mark.parametrize(
+    ("tool", "background"),
+    [*((tool, False) for tool in sorted(ASKED_IN_PLAN)), ("sys_session_create", True)],
+)
+def test_in_plan_a_person_decides_about_our_tools_that_change_something(
+    server: _Server,
+    relay: Any,
+    plugin: dict[str, dict[str, Any]],
+    tmp_path: Path,
+    record: Callable[..., None],
+    tool: str,
+    background: bool,
+    permission: str,
+    sub_agent: dict[str, str],
+) -> None:
+    record(permission=permission, execution="plan")
+    hooks_of(relay._bridge_dir).launched(tmp_path, Modes(permission, "plan"))
+    call = _own(tool, background, **sub_agent)
+    server.answers["permission-request"] = (200, _card(behavior="deny"))
+    refused = {"permissionDecision": "deny", "permissionDecisionReason": PLAN_DECLINED}
+    assert _hook(plugin, "preToolUse", call) == refused
+
+    server.answers["permission-request"] = (200, _card(behavior="allow"))
+    assert _hook(plugin, "preToolUse", {**call, "toolCallId": "call_2"}) == {}
+    asked = call["toolName"].replace("-", "/", 1)
+    question = {**_QUESTION, "toolName": asked, "toolInput": call["toolArgs"]}
+    assert _hook(plugin, "permissionRequest", question) == {"behavior": "allow"}
+    # One card for each call, also when Copilot asks about it again.
+    assert server.routes() == ["policies/evaluate", "permission-request"] * 2
+    assert server.requests[1][2]["tool_input"] == call["toolArgs"]
+
+
+@pytest.mark.parametrize(
+    ("chosen", "recorded", "call", "policy", "cards"),
+    [
+        pytest.param("plan", None, _own("sys_os_shell"), {}, 1, id="nothing-recorded"),
+        pytest.param("agent", "plan", _own("sys_os_shell"), {}, 1, id="went-into-plan"),
+        pytest.param("plan", "agent", _own("sys_os_shell"), {}, 0, id="plan-approved"),
+        pytest.param("agent", "agent", _own("sys_session_create"), {}, 0, id="agent-mode"),
+        pytest.param("autopilot", "autopilot", _own("sys_os_write"), {}, 0, id="autopilot"),
+        pytest.param("plan", "plan", _own("sys_read_inbox"), {}, 0, id="reads"),
+        pytest.param("plan", "plan", _own("sys_read_inbox", True), {}, 0, id="reads-later"),
+        pytest.param("plan", "plan", _own("sys_os_shell"), {"approved": True}, 0, id="policy"),
+    ],
+)
+def test_a_card_for_our_tool_is_only_for_plan(
+    server: _Server,
+    relay: Any,
+    plugin: dict[str, dict[str, Any]],
+    tmp_path: Path,
+    record: Callable[..., None],
+    chosen: str,
+    recorded: str | None,
+    call: dict[str, Any],
+    policy: dict[str, bool],
+    cards: int,
+) -> None:
+    if recorded is not None:
+        record(permission="allow-all", execution=recorded)
+    hooks_of(relay._bridge_dir).launched(tmp_path, Modes("allow-all", chosen))
+    server.answers["policies/evaluate"] = (200, _policy("ALLOW", **policy))
+    server.answers["permission-request"] = (200, _card(behavior="allow"))
+    assert _hook(plugin, "preToolUse", call) == {}
+    assert server.routes() == ["policies/evaluate", *["permission-request"] * cards]
+
+
+def test_plan_typed_before_the_terminal_was_opened_again_still_counts(
+    server: _Server,
+    relay: Any,
+    plugin: dict[str, dict[str, Any]],
+    tmp_path: Path,
+    record: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A launch that finds the terminal running leaves it in the mode it is in."""
+    monkeypatch.setattr(copilot_native_hook_watch, "_watches", {})
+    copilot_native_hook_watch.watch_from(relay._bridge_dir, tmp_path)
+    record(permission="allow-all", execution="plan")
+    opened_again = time.time() + 60
+    monkeypatch.setattr(hooks.time, "time", lambda: opened_again)
+    hooks_of(relay._bridge_dir).launched(tmp_path, Modes("allow-all"))
+    assert _hook(plugin, "preToolUse", _own("sys_os_shell"))["permissionDecision"] == "deny"
+    assert server.routes() == ["policies/evaluate", "permission-request"]
 
 
 _RAN = {"id": 7, "filter": {"from": "a", "tags": [1, 2]}}

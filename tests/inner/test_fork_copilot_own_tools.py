@@ -15,8 +15,10 @@ from unittest.mock import AsyncMock
 import pytest
 
 from omnigent._fork import copilot_inventory, patches
+from omnigent._fork.copilot_manual_tools import ASKED_IN_PLAN
+from omnigent._fork.copilot_modes import EXECUTION_ENV, PLAN_DECLINED
 from omnigent.inner import acp_copilot_policy_hook as acp_hook
-from omnigent.inner import copilot_own_tools
+from omnigent.inner import copilot_cli_modes, copilot_own_tools
 from omnigent.inner.acp_assisted import AssistedGate
 from omnigent.inner.acp_executor import AcpAgentConfig, AcpExecutor
 
@@ -43,6 +45,8 @@ class _Copilot:
         self.seen: list[tuple[str, dict[str, Any]]] = []
         self.servers = servers
         self.action = f"POLICY_ACTION_{action}"
+        # As the start of a session connects its gate with the execution mode.
+        self.question: Any = None
         self.executor = ex = AcpExecutor(
             AcpAgentConfig(command=command, permission_mode=mode), cwd=str(folder)
         )
@@ -77,7 +81,7 @@ class _Copilot:
 
     async def hook(self, tool: str, **payload: object) -> dict[str, Any] | None:
         call = {"toolName": tool, "toolArgs": json.dumps(_ARGS), **payload}
-        answer: Any = await AssistedGate(self.executor).decide(call)
+        answer: Any = await AssistedGate(self.executor, self.question).decide(call)
         return answer
 
     async def request(self, title: str, kind: str = "other") -> bool:
@@ -122,6 +126,89 @@ async def test_the_gate_leaves_our_tool_to_the_server(
     ((args, env),) = copilot.listed
     assert args == ("-C", str(tmp_path), "mcp", "list")
     assert env["COPILOT_AUTO_UPDATE"] == "false"
+
+
+def _background(tool: str) -> tuple[str, dict[str, Any]]:
+    return "sys_call_async", {"tool": tool, "args": json.dumps(_ARGS)}
+
+
+async def _in_mode(
+    monkeypatch: pytest.MonkeyPatch, folder: Path, mode: str, execution: str, offered: set[str]
+) -> _Copilot:
+    """A session started in *execution* mode, with the question its start gives to the gate."""
+    monkeypatch.setenv(EXECUTION_ENV, execution)
+    copilot = _Copilot(monkeypatch, folder, mode=mode)
+    copilot.executor._mcp._relay._advertised_tool_names = frozenset(offered)
+    await copilot.start()
+
+    async def started(executor: Any) -> None:
+        copilot.question = executor._copilot_gate._question
+
+    monkeypatch.setattr(copilot_cli_modes, "check_program", lambda _executor: None)
+    await copilot_cli_modes.wrap_start(started)(copilot.executor)
+    copilot.executor._copilot_gate.close()
+    return copilot
+
+
+@pytest.mark.parametrize(
+    ("mode", "sub_agent"),
+    [("manual", {}), ("assisted", {}), ("allow-all", {}), ("allow-all", {"agentId": "a1"})],
+    ids=["manual", "assisted", "allow-all", "sub-agent"],
+)
+@pytest.mark.parametrize(
+    ("tool", "background"),
+    [*((tool, False) for tool in sorted(ASKED_IN_PLAN)), ("sys_session_create", True)],
+)
+async def test_in_plan_a_person_decides_about_our_tools_that_change_something(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    tool: str,
+    background: bool,
+    mode: str,
+    sub_agent: dict[str, str],
+) -> None:
+    name, arguments = _background(tool) if background else (tool, _ARGS)
+    copilot = await _in_mode(monkeypatch, tmp_path, mode, "plan", {name})
+    call = {"toolArgs": arguments, "toolCallId": "1", **sub_agent}
+
+    assert await copilot.hook(f"omnigent-{name}", **call) is None
+    # The request that Copilot sends about the same call shows no second card.
+    assert await copilot.asks(arguments)
+    copilot.card.assert_awaited_once_with(f"omnigent-{name}", arguments)
+
+    copilot.card.return_value = False
+    refused = {"permissionDecision": "deny", "permissionDecisionReason": PLAN_DECLINED}
+    assert await copilot.hook(f"omnigent-{name}", **call) == refused
+
+
+@pytest.mark.parametrize(
+    ("execution", "reported", "tool", "arguments", "cards"),
+    [
+        ("agent", "", "sys_session_create", _ARGS, 0),
+        ("autopilot", "", "sys_os_shell", _ARGS, 0),
+        ("plan", "agent", "sys_os_shell", _ARGS, 0),
+        ("agent", "plan", "sys_os_shell", _ARGS, 1),
+        ("plan", "", "sys_os_read", _ARGS, 0),
+        ("plan", "", *_background("sys_session_list"), 0),
+    ],
+)
+@pytest.mark.parametrize("mode", ["assisted", "allow-all"])
+async def test_the_gate_asks_about_our_tool_only_in_plan(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    mode: str,
+    execution: str,
+    reported: str,
+    tool: str,
+    arguments: dict[str, Any],
+    cards: int,
+) -> None:
+    copilot = await _in_mode(monkeypatch, tmp_path, mode, execution, {tool})
+    if reported:
+        value = f"{copilot_cli_modes._ACP_MODE_PREFIX}{reported}"
+        copilot_cli_modes.note_mode(copilot.executor, [{"id": "mode", "currentValue": value}])
+    assert await copilot.hook(f"omnigent-{tool}", toolArgs=arguments) is None
+    assert copilot.card.await_count == cards
 
 
 @pytest.mark.parametrize(
