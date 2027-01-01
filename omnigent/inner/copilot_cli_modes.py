@@ -30,6 +30,7 @@ from omnigent._fork.copilot_modes import (
 from omnigent.inner import acp_assisted
 from omnigent.inner.acp_copilot_policy_hook import (
     HookUnavailableError,
+    policy_turn,
     require_gate,
     reviews_first,
 )
@@ -449,10 +450,17 @@ def _drop_autopilot(executor: Any, params: dict) -> None:
 def wrap_response(original: Callable) -> Callable:
     @functools.wraps(original)
     async def respond(self: Any, request: dict) -> None:
-        if request.get("method") == "session/request_permission" and is_copilot_command(
-            self._config.command
-        ):
-            _drop_autopilot(self, request.get("params") or {})
+        if is_copilot_command(self._config.command):
+            if policy_turn(self) is None:
+                reply = {"jsonrpc": "2.0", "id": request.get("id")}
+                if request.get("method") == "session/request_permission":
+                    reply["result"] = acp_assisted.reject_once(self, request.get("params") or {})
+                else:
+                    reply["error"] = {"code": -32800, "message": "Turn cancelled"}
+                await self._send(reply)
+                return
+            if request.get("method") == "session/request_permission":
+                _drop_autopilot(self, request.get("params") or {})
         await original(self, request)
 
     return respond

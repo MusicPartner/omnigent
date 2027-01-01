@@ -184,9 +184,12 @@ def _run_turn(original: Any, module: Any) -> Any:
 
 
 def _interrupt(original: Any, module: Any) -> Any:
+    from omnigent.inner.acp_copilot_policy_hook import stop_turn
+
     @functools.wraps(original)
     async def interrupt_session(self: Any, session_key: str) -> bool:
         if drives_copilot_cli(self):
+            stop_turn(self)
             prompt = self._pending.get(self._active_prompt_request_id)
             if prompt is not None and self._cancel_grace_deadline is None:
                 # A prompt reply alone does not wake the notification queue. Its two-second

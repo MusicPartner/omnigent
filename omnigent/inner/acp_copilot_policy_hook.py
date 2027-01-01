@@ -296,6 +296,18 @@ def require_gate(executor: Any, required: bool) -> None:
     setattr(executor, _GATED_ATTR, required)
 
 
+def policy_turn(executor: Any) -> int | None:
+    """The prompt owning a decision, zero during setup, or None while stopped."""
+    prompt = getattr(executor, "_active_prompt_request_id", None) or 0
+    return None if prompt == getattr(executor, "_copilot_stopped_prompt", None) else prompt
+
+
+def stop_turn(executor: Any) -> None:
+    executor._copilot_stopped_prompt = executor._active_prompt_request_id or 0
+    setattr(executor, _ACCEPTED_ATTR, {})
+    setattr(executor, _JUDGED_ATTR, {})
+
+
 def asks_person(executor: Any) -> bool:
     """Whether the gate asks a person about each call that policies allow."""
     return getattr(executor, _ASKS_PERSON_ATTR, False)
@@ -659,10 +671,6 @@ def wrap_run_turn(
 
     @functools.wraps(original)
     async def _run_turn(self: Any, *args: Any, **kwargs: Any) -> AsyncIterator[ExecutorEvent]:
-        if getattr(self, "_cancel_grace_deadline", None) is not None and drives_copilot_cli(self):
-            # A resumed conversation may reuse a stopped call's id, not its consent.
-            setattr(self, _ACCEPTED_ATTR, {})
-            setattr(self, _JUDGED_ATTR, {})
         proc = getattr(self, "_proc", None)
         running = proc is not None and proc.returncode is None
         # A respawn writes a new plugin, so only a live process can rely on a tampered one.
@@ -814,8 +822,13 @@ async def _review_residual(executor: Any, params: _Params) -> _Decision:
     path = _path_request(request)
     allowed = False
 
+    turn = policy_turn(executor)
+
     def same_call() -> bool:
-        return getattr(executor, _JUDGED_ATTR, {}).get(call_id) is judgment
+        return (
+            turn == policy_turn(executor)
+            and getattr(executor, _JUDGED_ATTR, {}).get(call_id) is judgment
+        )
 
     try:
         if paths == set() or call_id in executor._tool_unresolvable:
@@ -889,6 +902,15 @@ def wrap_decide_permission(
 
     @functools.wraps(original)
     async def _decide_permission(self: Any, params: _Params) -> _Decision:
+        if not drives_copilot_cli(self):
+            return await decide(self, params)
+        turn = policy_turn(self)
+        if turn is None:
+            return False, None
+        decision = await decide(self, params)
+        return decision if turn == policy_turn(self) else (False, None)
+
+    async def decide(self: Any, params: _Params) -> _Decision:
         copilot = drives_copilot_cli(self)
         if copilot and reviews_first(self):
             return await _review_residual(self, params)

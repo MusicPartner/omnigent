@@ -117,9 +117,9 @@ class _Agent:
         return await taken
 
 
-@pytest.mark.parametrize("confirmed", [True, False])
+@pytest.mark.parametrize("reason", ["cancelled", "end_turn", None])
 async def test_only_a_settled_copilot_turn_keeps_its_session(
-    monkeypatch: pytest.MonkeyPatch, confirmed: bool
+    monkeypatch: pytest.MonkeyPatch, reason: str | None
 ) -> None:
     from unittest.mock import AsyncMock
 
@@ -131,7 +131,7 @@ async def test_only_a_settled_copilot_turn_keeps_its_session(
     agent = _Agent(monkeypatch, command="copilot --acp")
     executor = agent.executor
     monkeypatch.setattr(executor, "close", AsyncMock())
-    monkeypatch.setattr(adapter, "_INTERRUPT_SETTLE_TIMEOUT_S", 0.5 if confirmed else 0.05)
+    monkeypatch.setattr(adapter, "_INTERRUPT_SETTLE_TIMEOUT_S", 0.5 if reason else 0.05)
     harness = adapter.ExecutorAdapter(executor_factory=lambda: executor, session_key="key")
     ctx = TurnContext(response_id="r", event_queue=asyncio.Queue(), cancelled=asyncio.Event())
     harness._in_flight["r"] = ctx
@@ -149,11 +149,14 @@ async def test_only_a_settled_copilot_turn_keeps_its_session(
         assert hook.was_accepted(executor, params)
         stop = asyncio.create_task(harness._handle_interrupt_event())
         await asyncio.wait_for(agent.cancel.wait(), 5)
-        if confirmed:
+        if reason:
             assert not stop.done()
-            agent._say(id=prompt, result={"stopReason": "cancelled"})
+            deadline = executor._cancel_grace_deadline
+            assert await executor.interrupt_session("key")
+            assert deadline == executor._cancel_grace_deadline
+            agent._say(id=prompt, result={"stopReason": reason})
         await asyncio.wait_for(stop, 5)
-        if not confirmed:
+        if not reason:
             assert harness._executor is None
             assert await harness._prepare_turn_retry()
             return
@@ -179,6 +182,75 @@ async def test_only_a_settled_copilot_turn_keeps_its_session(
         turn.cancel()
         reader.cancel()
         await asyncio.gather(turn, reader, return_exceptions=True)
+
+
+async def test_late_approval_and_tool_result_do_not_follow_the_next_prompt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from omnigent.inner import acp_copilot_policy_hook as hook
+    from omnigent.inner.acp_assisted import AssistedGate
+
+    executor = _Agent(monkeypatch, command="copilot --acp").executor
+    executor._active_prompt_request_id = 1
+    executor._session_id = "s"
+    gate = AssistedGate(executor)
+    waiting = asyncio.Event()
+    release = asyncio.Event()
+    phases = []
+
+    async def evaluate(phase: str, data: dict) -> Any:
+        phases.append(phase)
+        if phase == "PHASE_TOOL_CALL":
+            return SimpleNamespace(action="POLICY_ACTION_ASK")
+        await release.wait()
+        return SimpleNamespace(action="POLICY_ACTION_DENY", reason="old result")
+
+    async def approve(name: str, arguments: dict) -> bool:
+        waiting.set()
+        await release.wait()
+        return True
+
+    monkeypatch.setattr(executor, "_policy_evaluator", evaluate)
+    monkeypatch.setattr(executor, "_elicitation_handler", approve)
+    call = {"toolName": "bash", "toolCallId": "call", "toolArgs": {"command": "echo example"}}
+    result = {**call, "toolResult": "example"}
+    post = asyncio.create_task(gate._finished(result))
+    decision = asyncio.create_task(gate.decide(call))
+    await asyncio.wait_for(waiting.wait(), 5)
+    assert await executor.interrupt_session("key")
+    assert await gate._finished(result) == {}
+    assert phases == ["PHASE_TOOL_RESULT", "PHASE_TOOL_CALL"]
+    executor._active_prompt_request_id = 2
+    release.set()
+    assert await post == {}
+    assert (await decision or {}).get("permissionDecision") == "deny"
+    assert not getattr(executor, hook._ACCEPTED_ATTR)
+    assert not getattr(executor, hook._JUDGED_ATTR)
+
+
+async def test_stopped_prompt_refuses_permission_and_file_requests(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from unittest.mock import AsyncMock
+
+    executor = _Agent(monkeypatch, command="copilot --acp").executor
+    executor._active_prompt_request_id = 1
+    executor._session_id = "s"
+    assert await executor.interrupt_session("key")
+    send = AsyncMock()
+    handle = AsyncMock()
+    monkeypatch.setattr(executor, "_send", send)
+    monkeypatch.setattr(executor, "_fs_delegation", True)
+    for name in ("_decide_permission", "_handle_fs_read", "_handle_fs_write"):
+        monkeypatch.setattr(executor, name, handle)
+    for method in ("session/request_permission", "fs/read_text_file", "fs/write_text_file"):
+        await executor._respond_to_agent_request({"id": 7, "method": method, "params": {}})
+        reply = send.await_args.args[0]
+        if method == "session/request_permission":
+            assert reply["result"]["outcome"]["outcome"] == "cancelled"
+        else:
+            assert reply["error"]["code"] == -32800
+    handle.assert_not_awaited()
 
 
 async def test_a_message_joins_the_running_turn_once(monkeypatch: pytest.MonkeyPatch) -> None:

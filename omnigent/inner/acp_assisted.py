@@ -26,6 +26,7 @@ from omnigent.inner.acp_copilot_policy_hook import (
     note_accepted,
     note_judged,
     note_prompt_hook,
+    policy_turn,
 )
 from omnigent.inner.codex_sdk_policy_hook import CodexPolicyGate
 from omnigent.runtime.tool_events import PolicyCard, PolicyToolCall, tool_event_port
@@ -99,10 +100,16 @@ class AssistedGate(CodexPolicyGate):
         from omnigent.inner.copilot_own_tools import own_tool
         from omnigent.inner.copilot_tool_hook import result_answer
 
-        if "agentId" not in payload and await own_tool(self._owner, payload["toolName"]):
+        turn = policy_turn(self._owner)
+        if turn is None or (
+            "agentId" not in payload and await own_tool(self._owner, payload["toolName"])
+        ):
+            return {}
+        if turn != policy_turn(self._owner):
             return {}
         call = gate_call(self._owner, payload["toolName"], payload.get("toolArgs"))
-        return await result_answer(tool_event_port(self._owner), payload, call) or {}
+        answer = await result_answer(tool_event_port(self._owner), payload, call)
+        return answer if answer and turn == policy_turn(self._owner) else {}
 
     def environment(self) -> dict[str, str]:
         return {
@@ -140,16 +147,21 @@ class AssistedGate(CodexPolicyGate):
         if not isinstance(payload, dict) or not payload.get("toolName"):
             return _deny(_FAILED)
         owner, call_id = self._owner, payload.get("toolCallId")
+        turn = policy_turn(owner)
+        if turn is None:
+            return _deny(_FAILED)
         tool, arguments = payload["toolName"], payload.get("toolArgs")
         # A model server can repeat an id: what was noted of an earlier call is not for this one.
         note_accepted(owner, call_id, None)
         note_judged(owner, call_id)
-        if await lost_hook(owner):
+        if await lost_hook(owner) or turn != policy_turn(owner):
             return _deny(_FAILED)
         try:
             # The server judges our own tool, and asks, before it runs; judged here too, one call
             # would count twice. A sub-agent's file can bring a server with our name.
             ours = "agentId" not in payload and await own_tool(owner, tool) is not None
+            if turn != policy_turn(owner):
+                return _deny(_FAILED)
             if ours:
                 call = PolicyToolCall(tool, tool_arguments(arguments))
                 note_judged(owner, call_id, tool, call)
@@ -162,23 +174,23 @@ class AssistedGate(CodexPolicyGate):
             elif ours:
                 return None
             else:
-                accepted, refusal = await self._judge(tool, call)
+                accepted, refusal = await self._judge(tool, call, turn)
         except Exception:  # noqa: BLE001
+            return _deny(_FAILED)
+        # The card or hook check can finish after a new prompt has reused the call id.
+        if (accepted and await lost_hook(owner)) or turn != policy_turn(owner):
             return _deny(_FAILED)
         if refusal is not None:
             note_judged(owner, call_id)
             return _deny(refusal)
         # Copilot's own request about the call, if one follows, is still a person's to answer.
         note_judged(owner, call_id, tool, call)
-        # Copilot may run the call without a request, so the hook is looked at again here.
-        if accepted and await lost_hook(owner):
-            return _deny(_FAILED)
         # The plan and the question that these tools show are still the person's to answer.
         if accepted and tool not in NEVER_ASKED:
             note_accepted(owner, call_id, tool_arguments(arguments))
         return None
 
-    async def _judge(self, tool: str, call: PolicyToolCall) -> tuple[bool, str | None]:
+    async def _judge(self, tool: str, call: PolicyToolCall, turn: int) -> tuple[bool, str | None]:
         """Return whether a person accepted the call, and why it is refused, if it is."""
         evaluator = getattr(self._owner, "_policy_evaluator", None)
         if evaluator is None:
@@ -187,7 +199,7 @@ class AssistedGate(CodexPolicyGate):
         verdict = await card("PHASE_TOOL_CALL", {"name": call.name, "arguments": call.arguments})
         action = getattr(verdict, "action", None)
         accepted = card.accepted
-        if action == "POLICY_ACTION_ASK":
+        if action == "POLICY_ACTION_ASK" and turn == policy_turn(self._owner):
             # A person decides when one is attached; with no reviewer the ask is denied.
             reviewer = getattr(self._owner, "_elicitation_handler", None)
             accepted = await _review(reviewer, tool, call.arguments)
