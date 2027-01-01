@@ -553,6 +553,12 @@ def _model_rows(page: Page, rig: PickerRig, agent_label: str) -> list[dict[str, 
             with contextlib.suppress(AssertionError, PlaywrightError):
                 _expand_agent_config(page, agent_label)
         page.wait_for_timeout(500)
+        # Large catalogs collapse creator groups that don't contain the selected model.
+        models = page.get_by_test_id(_MODELS_SECTION_TESTID)
+        for group in models.get_by_role("group").all():
+            toggle = group.get_by_role("menuitem", expanded=False)
+            if toggle.count():
+                toggle.click(timeout=5_000)
         rows: list[dict[str, str]] = []
         for option in page.locator(
             f'[role="menuitemcheckbox"][data-testid^="{_MODEL_ROW_PREFIX}"]'
