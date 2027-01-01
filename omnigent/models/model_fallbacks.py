@@ -31,6 +31,14 @@ PI_ANTHROPIC_THINKING_REQUIRED = StaticModelFallback(
 )
 
 
+CODEX_APPROVAL_REVIEWER = StaticModelFallback(
+    model_ids=("gpt-5.6-luna",),
+    owner="Codex approval reviewer (omnigent._fork.project_connection_reviewer)",
+    provenance="Codex's own reviewer with an API key (model-provider/src/provider.rs)",
+    discovery_gap="the gateway serves it, but no model list may offer it to a person",
+)
+
+
 # Reasoning-only GPT models: ``none``/``minimal`` are rejected with a 400, and
 # ``xhigh``/``max`` are accepted. Pi sends ``none`` for its ``off`` level unless
 # the model entry marks it unsupported.

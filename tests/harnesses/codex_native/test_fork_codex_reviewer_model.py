@@ -1,4 +1,4 @@
-"""The reviewer of "Approve for me" on a connection whose gateway has only its own model ids."""
+"""Who reviews in "Approve for me" on a connection whose gateway has only its own model ids."""
 
 from __future__ import annotations
 
@@ -7,7 +7,8 @@ import os
 import shutil
 import subprocess
 import threading
-from collections.abc import Callable, Iterator
+import time
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -15,8 +16,12 @@ from typing import Any
 
 import pytest
 
-from omnigent.gateway_models import AUTH_VIRTUAL_KEY
+from omnigent._fork import project_connection_reviewer as reviewer_module
+from omnigent._fork.project_connection_reviewer import reviewed_catalog
+from omnigent.gateway_models import AUTH_SUBSCRIPTION, AUTH_VIRTUAL_KEY
 from omnigent.harnesses.codex_native.app_server import CodexNativeAppServer
+from omnigent.inner import codex_executor
+from omnigent.managed_connections import ManagedConnection
 from omnigent.runner.managed_connection_delivery import (
     CODEX_KEY_ENV,
     DeliveredConnection,
@@ -24,87 +29,132 @@ from omnigent.runner.managed_connection_delivery import (
 )
 from tests.harnesses.codex_native.app_server._support import _test_app_server
 
-_MODEL = "openai:gpt-6-luna"
-_REVIEWER = "codex-auto-review"
-_CATALOG = {
-    "models": [
-        {"slug": "gpt-6-luna", "auto_review_model_override": "gpt-5.6-luna"},
-        {"slug": _REVIEWER, "auto_review_model_override": None},
-    ]
-}
+_MODEL = "openai:gpt-6.2-sol"
+_OTHER = "openai:gpt-6.1-sol"
+_UNKNOWN = "openai:unknown-model"
+_LUNA = "gpt-5.6-luna"
+_CODEX_REVIEWER = "codex-auto-review"
+_POLICY = "Example policy: refuse what the person did not ask for."
+_REVIEW_SECONDS = 5
 
 
-def _server(tmp_path: Path, *, connection: bool = True) -> Any:
+def _connection(url: str = "https://gateway.example.com/v1") -> DeliveredConnection:
+    models = ({"id": _MODEL, "default": True}, {"id": _OTHER})
+    return DeliveredConnection("conn-1", url, "test-key", models, auth_mode=AUTH_VIRTUAL_KEY)
+
+
+def _server(tmp_path: Path, *, fixed: bool = True) -> Any:
     home, workspace = tmp_path / "private", tmp_path / "workspace"
-    home.mkdir()
+    home.mkdir(parents=True)
     workspace.mkdir()
-    server = _test_app_server(tmp_path, home, tmp_path / "bridge", workspace)
-    server.session_model_reviews = connection
+    server: Any = _test_app_server(tmp_path, home, tmp_path / "bridge", workspace)
+    server.reviewed_connection = (_connection(), [_MODEL, _OTHER]) if fixed else None
     return server
 
 
-def _write_catalog(path: Path, catalog: object = _CATALOG) -> Path:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(catalog), encoding="utf-8")
-    return path
-
-
-def _name_catalog(config: Path, catalog: Path, rest: str = "") -> None:
-    config.parent.mkdir(parents=True, exist_ok=True)
-    config.write_text(f"model_catalog_json = {json.dumps(str(catalog))}\n{rest}", encoding="utf-8")
-
-
-def _used_catalog(server: CodexNativeAppServer) -> Any:
-    """The catalog the last ``-c`` names; Codex keeps the last of a repeated override."""
-    (*_, last) = [o for o in server.config_overrides if o.startswith("model_catalog_json=")]
-    path = Path(json.loads(last.partition("=")[2]))
-    assert path.parent == server.codex_home
-    return json.loads(path.read_text(encoding="utf-8"))
-
-
-@pytest.mark.parametrize("layer", ["home", "launch", "repository"])
-async def test_the_sessions_catalog_names_no_other_reviewer(tmp_path: Path, layer: str) -> None:
-    server = _server(tmp_path)
-    person = _write_catalog(tmp_path / "person" / "catalog.json")
-    other = _write_catalog(tmp_path / "other.json", {"models": [{"slug": "unused"}]})
-    config = server.codex_home / "config.toml"
-    if layer == "home":
-        _name_catalog(config, person)
-    elif layer == "launch":
-        _name_catalog(config, other)
-        server.config_overrides = [f"model_catalog_json={json.dumps(str(person))}"]
-    else:
-        (server.cwd / ".git").mkdir()
-        trust = f"[projects.{json.dumps(str(server.cwd))}]\ntrust_level = 'trusted'\n"
-        _name_catalog(config, other, trust)
-        _name_catalog(server.cwd / ".codex" / "config.toml", person)
-    before = person.read_bytes()
-
-    await server._prepare_launch_model_catalog(_MODEL)
-
-    assert _used_catalog(server) == {
-        "models": [{"slug": "gpt-6-luna", "auto_review_model_override": None}]
-    }
-    assert person.read_bytes() == before
-
-
 @pytest.mark.parametrize(
-    "case", ["own login", "configured launcher", "no catalog", "nothing to change", "unreadable"]
+    ("session", "chosen", "expected"),
+    [
+        (_MODEL, None, dict.fromkeys(["gpt-6.2-sol", "openai:", _MODEL], f"openai:{_LUNA}")),
+        (_UNKNOWN, None, dict.fromkeys(["gpt-6.2-sol", "openai:"], f"openai:{_LUNA}")),
+        ("gpt-6.2-sol", None, {"gpt-6.2-sol": _LUNA}),
+        ("azure/gpt-6.2-sol", None, {"gpt-6.2-sol": f"azure/{_LUNA}"}),
+        ("gpt-6.2-sol", "gpt-6-sol", {"gpt-6.2-sol": _LUNA}),
+        ("gpt-6.2-sol", _CODEX_REVIEWER, {"gpt-6.2-sol": _LUNA}),
+    ],
+    ids=["prefix", "unknown", "no prefix", "slash", "someone's choice", "Codex's own reviewer"],
 )
-async def test_a_launch_that_needs_no_copy_keeps_its_catalog(tmp_path: Path, case: str) -> None:
-    server = _server(tmp_path, connection=case != "own login")
+def test_the_reviewer_is_written_as_the_session_model_and_hidden(
+    session: str, chosen: str | None, expected: dict[str, str]
+) -> None:
+    policy = {"policy": _POLICY}
+    source = {"slug": "gpt-6.2-sol", "visibility": "list", "context_window": 500_000}
+    catalog = {
+        "models": [
+            {**source, "auto_review_model_override": chosen},
+            {"slug": _LUNA, "visibility": "list"},
+            {"slug": _CODEX_REVIEWER, "model_messages": {"auto_review": policy}},
+        ]
+    }
+
+    if session == _MODEL:
+        catalog["models"].append({"slug": f"openai:{_LUNA}", "visibility": "list"})
+
+    models = {m["slug"]: m for m in reviewed_catalog(catalog, _connection(), [session])["models"]}
+
+    reviewers = [models.pop(slug) for slug in list(models) if slug.endswith(_LUNA)]
+    assert len(reviewers) == (2 if session.startswith("openai:") else 1)
+    for entry in (*reviewers, *(m for slug, m in models.items() if slug == "openai:")):
+        assert entry["visibility"] == "hide"
+        assert entry["model_messages"]["auto_review"] == policy
+    assert {slug: m["auto_review_model_override"] for slug, m in models.items()} == expected
+    if copy := models.get(_MODEL):
+        changed = {"slug": _MODEL, "visibility": "hide"}
+        assert copy == {**source, **changed, "auto_review_model_override": expected[_MODEL]}
+
+
+@pytest.mark.parametrize("family", [None, "codex", "copilot", "claude"])
+def test_only_the_harness_with_a_saved_choice_offers_the_reviewer(family: str | None) -> None:
+    families = ("codex", "copilot", "claude")
+    saved = {"id": f"openai:{_LUNA}", "display_name": "Small", "harnesses": [family]}
+    found = {"id": saved["id"], "harnesses": list(families), "auto": True, "vision": True}
+    other = {"id": _MODEL, "harnesses": ["codex"], "auto": True}
+    connection = ManagedConnection(
+        id="conn-1",
+        name="Test",
+        shared=True,
+        owner=None,
+        gateway_url="https://gateway.example.com",
+        backend="generic",
+        route="",
+        models=(saved,) if family else (),
+        harnesses=families,
+        api_key_masked=None,
+        budget_key_masked=None,
+        catalog=(other, found),
+    )
+
+    expected = (other, {**saved, "vision": True}) if family else (other,)
+    assert connection.effective_models() == expected
+
+
+@pytest.mark.parametrize("case", ["own login", "configured launcher"])
+async def test_a_launch_with_its_own_reviewer_or_catalog_is_unchanged(
+    tmp_path: Path, case: str
+) -> None:
+    server = _server(tmp_path, fixed=case != "own login")
     if case == "configured launcher":
         server.app_server_command = ("launcher", "codex")
-    person = _write_catalog(
-        tmp_path / "catalog.json",
-        {"models": [{"slug": "gpt-6-luna"}]} if case == "nothing to change" else _CATALOG,
-    )
-    if case == "unreadable":
-        person.write_text("{", encoding="utf-8")
-    if case != "no catalog":
-        _name_catalog(server.codex_home / "config.toml", person)
 
     await server._prepare_launch_model_catalog(_MODEL)
+
+    assert server.config_overrides == []
+    own = DeliveredConnection("conn-1", "https://x.example", "k", auth_mode=AUTH_SUBSCRIPTION)
+    assert reviewer_module.reviewer_model(own, _MODEL) is None
+
+
+async def test_without_codex_models_the_session_does_not_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(codex_executor, "_run_codex_debug_models", lambda *_a, **_k: None)
+    server = _server(tmp_path)
+
+    with pytest.raises(RuntimeError, match="did not list its models"):
+        await server._prepare_launch_model_catalog(_MODEL)
+
+    assert server.config_overrides == []
+
+
+async def test_unwritable_catalog_stops_launch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server = _server(tmp_path)
+    catalog = {"models": [{"slug": _MODEL}]}
+    monkeypatch.setattr(codex_executor, "_run_codex_debug_models", lambda *_a, **_k: catalog)
+    (server.codex_home / reviewer_module._CATALOG_FILE).mkdir()
+
+    with pytest.raises(OSError):
+        await server._prepare_launch_model_catalog(_MODEL)
 
     assert server.config_overrides == []
 
@@ -113,35 +163,35 @@ async def test_a_launch_that_needs_no_copy_keeps_its_catalog(tmp_path: Path, cas
 
 
 class _Gateway:
-    """Answers the Responses API for ids with a provider only, and records who asked for what."""
+    """Answers the Responses API for ids with a provider only, and records who asked for what.
 
-    def __init__(self, command: str, verdict: str | None) -> None:
+    Each turn asks once to run *command* outside the sandbox.
+    """
+
+    def __init__(self, command: str, verdict: str | None, *, late: bool = False) -> None:
         self.command = command
         self.verdict = verdict
+        self.late = late
         self.turns: list[dict[str, Any]] = []
-        self.reviews: list[str] = []
+        self.reviews: list[dict[str, Any]] = []
 
     def answer(self, body: dict[str, Any], *, review: bool) -> dict[str, Any] | None:
         """The output item for one request, or ``None`` to refuse it."""
-        if review:
-            self.reviews.append(body["model"])
-        else:
-            self.turns.append(body)
+        (self.reviews if review else self.turns).append(body)
+        if review and self.late:
+            time.sleep(_REVIEW_SECONDS * 2)
         if not body["model"].startswith("openai:") or (review and self.verdict is None):
             return None
-        if not review and len(self.turns) == 1:
+        if not review and body["input"][-1].get("type") != "function_call_output":
             arguments = {
                 "cmd": self.command,
-                "command": self.command,
                 "sandbox_permissions": "require_escalated",
                 "justification": "Create the file?",
             }
-            names = [tool.get("name") for tool in body["tools"]]
-            name = "exec_command" if "exec_command" in names else "shell_command"
             return {
                 "type": "function_call",
-                "call_id": "call_1",
-                "name": name,
+                "call_id": f"call_{len(self.turns)}",
+                "name": "exec_command",
                 "arguments": json.dumps(arguments),
             }
         text = self.verdict if review else "done"
@@ -163,7 +213,7 @@ def _serve(gateway: _Gateway) -> Iterator[str]:
             review = self.headers.get("x-openai-subagent") == "guardian"
             item = gateway.answer(body, review=review)
             if item is None:
-                self.send_error(404)
+                self.send_error(404, f"no model {body['model']}")
                 return
             response = {"id": "resp_1", "output": [item], "status": "completed"}
             response["usage"] = {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}
@@ -186,22 +236,28 @@ def _serve(gateway: _Gateway) -> Iterator[str]:
         server.server_close()
 
 
-def _run_turn(codex: str, server: CodexNativeAppServer, env: dict[str, str]) -> None:
-    """Run one "Approve for me" turn in Codex's app-server to its end."""
+def _run_turns(
+    server: CodexNativeAppServer, models: Sequence[str], *, resume: str | None = None
+) -> tuple[list[str], list[str], str]:
+    """Run one "Approve for me" turn on each of *models*.
+
+    :returns: The models Codex's picker shows, warnings about reviews and the thread id.
+    """
     overrides = [arg for override in server.config_overrides for arg in ("-c", override)]
     process = subprocess.Popen(
-        [codex, *overrides, "app-server"],
+        [server.codex_path, *overrides, "app-server"],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         cwd=server.cwd,
-        env=env,
+        env={**server.env, "CODEX_HOME": str(server.codex_home)},
         text=True,
         encoding="utf-8",
     )
     assert process.stdin is not None and process.stdout is not None
     watchdog = threading.Timer(120, process.kill)
     watchdog.start()
+    warnings: list[str] = []
 
     def send(message: dict[str, Any]) -> None:
         process.stdin.write(json.dumps(message) + "\n")
@@ -213,26 +269,37 @@ def _run_turn(codex: str, server: CodexNativeAppServer, env: dict[str, str]) -> 
             assert "error" not in message, message
             # Nobody answers a question here: one put to the person would hang the turn.
             assert not ("id" in message and "method" in message), message
+            if message.get("method") == "guardianWarning":
+                warnings.append(message["params"]["message"])
             if found(message):
                 return message
         raise AssertionError("Codex ended before the turn did")
 
+    def call(number: int, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        send({"id": number, "method": method, "params": params})
+        return until(lambda message: message.get("id") == number)["result"]
+
     try:
-        client = {"name": "test", "version": "1"}
-        send({"id": 1, "method": "initialize", "params": {"clientInfo": client}})
-        until(lambda message: message.get("id") == 1)
+        call(1, "initialize", {"clientInfo": {"name": "test", "version": "1"}})
         send({"method": "initialized"})
+        picker = [row["model"] for row in call(2, "model/list", {})["data"]]
         thread = {
             "cwd": str(server.cwd),
             "approvalPolicy": "on-request",
             "approvalsReviewer": "auto_review",
             "sandbox": "read-only",
         }
-        send({"id": 2, "method": "thread/start", "params": thread})
-        thread_id = until(lambda message: message.get("id") == 2)["result"]["thread"]["id"]
-        text = [{"type": "text", "text": "Create the file."}]
-        send({"id": 3, "method": "turn/start", "params": {"threadId": thread_id, "input": text}})
-        until(lambda message: message.get("method") == "turn/completed")
+        if resume is None:
+            thread_id = call(3, "thread/start", thread)["thread"]["id"]
+        else:
+            thread_id = call(3, "thread/resume", {**thread, "threadId": resume})["thread"]["id"]
+            assert thread_id == resume
+        for number, model in enumerate(models, start=4):
+            text = [{"type": "text", "text": "Create the file."}]
+            params = {"threadId": thread_id, "input": text, "model": model}
+            send({"id": number, "method": "turn/start", "params": params})
+            until(lambda message: message.get("method") == "turn/completed")
+        return picker, warnings, thread_id
     finally:
         watchdog.cancel()
         process.kill()
@@ -240,65 +307,113 @@ def _run_turn(codex: str, server: CodexNativeAppServer, env: dict[str, str]) -> 
 
 
 def _verdict(outcome: str) -> str:
-    risk = "low" if outcome == "allow" else "high"
+    allow = outcome == "allow"
     return json.dumps(
         {
-            "risk_level": risk,
-            "user_authorization": "high" if outcome == "allow" else "low",
+            "risk_level": "low" if allow else "high",
+            "user_authorization": "high" if allow else "low",
             "outcome": outcome,
             "rationale": "test",
         }
     )
 
 
-@pytest.mark.skipif(shutil.which("codex") is None, reason="requires the Codex CLI")
-@pytest.mark.timeout(240)
-@pytest.mark.parametrize(
-    ("fixed", "verdict", "runs"),
-    [
-        pytest.param(True, _verdict("allow"), True, id="approved"),
-        pytest.param(True, _verdict("deny"), False, id="refused"),
-        pytest.param(True, "Looks fine to me.", False, id="unclear"),
-        pytest.param(True, None, False, id="unreachable"),
-        pytest.param(False, _verdict("allow"), False, id="own reviewer of Codex"),
-    ],
-)
-async def test_codex_runs_a_request_only_after_a_clear_approval(
-    tmp_path: Path, fixed: bool, verdict: str | None, runs: bool
-) -> None:
-    codex = shutil.which("codex")
-    assert codex is not None
-    server = _server(tmp_path, connection=fixed)
-    env = {
+def _codex_server(tmp_path: Path, *, fixed: bool = True) -> Any:
+    """A launch of the installed Codex, with an empty home of its own and no login."""
+    server = _server(tmp_path, fixed=fixed)
+    server.codex_path = shutil.which("codex")
+    server.env = {
         name: value
         for name, value in os.environ.items()
         if not name.startswith(("CODEX_", "OPENAI_", "OMNIGENT_"))
-    }
-    env |= {"CODEX_HOME": str(server.codex_home), CODEX_KEY_ENV: "test-key"}
+    } | {CODEX_KEY_ENV: "test-key", "HOME": str(tmp_path), "USERPROFILE": str(tmp_path)}
+    return server
+
+
+@pytest.mark.skipif(shutil.which("codex") is None, reason="requires the Codex CLI")
+@pytest.mark.timeout(240)
+@pytest.mark.parametrize(
+    ("verdict", "late", "runs"),
+    [
+        pytest.param(_verdict("allow"), False, True, id="approved"),
+        pytest.param(_verdict("deny"), False, False, id="refused"),
+        pytest.param("Looks fine to me.", False, False, id="unclear"),
+        pytest.param(None, False, False, id="reviewer missing"),
+        pytest.param(_verdict("allow"), True, False, id="timed out"),
+    ],
+)
+async def test_codex_runs_a_request_only_after_a_clear_approval(
+    tmp_path: Path, verdict: str | None, late: bool, runs: bool
+) -> None:
+    """With a configured catalog whose own reviewer carries a customized policy."""
+    server = _codex_server(tmp_path)
     listed = subprocess.run(
-        [codex, "debug", "models", "--bundled"],
+        [server.codex_path, "debug", "models", "--bundled"],
         capture_output=True,
+        cwd=server.cwd,
         check=True,
-        env=env,
+        env={**server.env, "CODEX_HOME": str(server.codex_home)},
         timeout=60,
     )
-    assert _REVIEWER in {model["slug"] for model in json.loads(listed.stdout)["models"]}
-    person = _write_catalog(tmp_path / "catalog.json", json.loads(listed.stdout))
-    _name_catalog(server.codex_home / "config.toml", person)
-    marker = server.cwd / "marker.txt"
-    gateway = _Gateway("echo made > marker.txt", verdict)
-    with _serve(gateway) as url:
-        connection = DeliveredConnection(
-            "conn-1",
-            url,
-            "test-key",
-            ({"id": _MODEL, "family": "codex", "default": True},),
-            auth_mode=AUTH_VIRTUAL_KEY,
+    catalog = json.loads(listed.stdout)
+    (own,) = [model for model in catalog["models"] if model["slug"] == _CODEX_REVIEWER]
+    own["model_messages"]["auto_review"]["policy"] = _POLICY
+    if runs:
+        # A trusted repository supplies its own catalog and same-provider reviewer.
+        (server.cwd / ".git").mkdir()
+        project = server.cwd / ".codex"
+        project.mkdir()
+        (server.codex_home / "config.toml").write_text(
+            f'[projects.{json.dumps(str(server.cwd))}]\ntrust_level = "trusted"\n',
+            encoding="utf-8",
         )
-        server.config_overrides = codex_config_overrides(connection)
-        await server._prepare_launch_model_catalog(_MODEL)
-        _run_turn(codex, server, env)
+        source = next(m for m in catalog["models"] if m["visibility"] == "list")
+        catalog["models"].append({**source, "slug": _MODEL, "auto_review_model_override": _OTHER})
+    else:
+        project = server.codex_home
+    person = tmp_path / "catalog.json"
+    person.write_text(json.dumps(catalog), encoding="utf-8")
+    config = f"model_catalog_json = {json.dumps(str(person))}\n"
+    if late:
+        config += f"[auto_review]\ntimeout_ms = {_REVIEW_SECONDS * 1000}\n"
+    (project / "config.toml").write_text(config, encoding="utf-8")
+    before = person.read_bytes()
+    gateway = _Gateway("echo made > marker.txt", verdict, late=late)
 
-    assert set(gateway.reviews) == {_MODEL if fixed else _REVIEWER}
-    assert {turn["model"] for turn in gateway.turns} == {_MODEL}
-    assert marker.exists() is runs
+    with _serve(gateway) as url:
+        server.config_overrides = codex_config_overrides(_connection(url))
+        await server._prepare_launch_model_catalog(_MODEL)
+        _, warnings, _ = _run_turns(server, [_MODEL])
+
+    assert {review["model"] for review in gateway.reviews} == {f"openai:{_LUNA}"}
+    assert all(_POLICY in json.dumps(review) for review in gateway.reviews)
+    assert (server.cwd / "marker.txt").exists() is runs
+    assert person.read_bytes() == before
+    if verdict is None:
+        # Codex passes the gateway's answer on; that answer has to name the model.
+        assert any(f"openai:{_LUNA}" in warning for warning in warnings)
+
+
+@pytest.mark.skipif(shutil.which("codex") is None, reason="requires the Codex CLI")
+@pytest.mark.timeout(240)
+async def test_the_reviewer_stays_after_a_model_change_and_is_in_no_picker(
+    tmp_path: Path,
+) -> None:
+    models = [_MODEL, _OTHER, _UNKNOWN]
+    pickers, reviewers = [], []
+    for fixed in (False, True):
+        server = _codex_server(tmp_path / str(fixed), fixed=fixed)
+        gateway = _Gateway("echo made > marker.txt", _verdict("allow"))
+        with _serve(gateway) as url:
+            server.config_overrides = codex_config_overrides(_connection(url))
+            await server._prepare_launch_model_catalog(_MODEL)
+            picker, _, thread_id = _run_turns(server, models)
+            if fixed:
+                server.config_overrides = codex_config_overrides(_connection(url))
+                await server._prepare_launch_model_catalog(_MODEL)
+                _run_turns(server, [_MODEL], resume=thread_id)
+        pickers.append(picker)
+        reviewers.append([review["model"] for review in gateway.reviews])
+
+    assert reviewers == [models, [f"openai:{_LUNA}"] * 4]
+    assert pickers[1] == [model for model in pickers[0] if model != _LUNA]
