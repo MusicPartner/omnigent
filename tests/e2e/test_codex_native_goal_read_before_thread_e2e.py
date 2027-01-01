@@ -235,7 +235,8 @@ def test_goal_reads_before_codex_starts_report_the_goal_unavailable(
     release = tmp_path / "release-codex"
     launcher = tmp_path / "codex-launcher"
     launcher.write_text(
-        f'#!/bin/sh\nwhile [ ! -e "{release}" ]; do sleep 0.05; done\nexec codex "$@"\n'
+        '#!/bin/sh\nif [ "$1" = --version ]; then exec codex "$@"; fi\n'
+        f'while [ ! -e "{release}" ]; do sleep 0.05; done\nexec codex "$@"\n'
     )
     launcher.chmod(0o755)
     with _codex_stack(tmp_path, isolated_mock_llm_server_url, codex_command=str(launcher)) as (
@@ -316,7 +317,10 @@ def test_goal_read_after_a_failed_codex_launch_is_still_an_error(
     """A launcher that fails during setup is a recorded failure, not an unavailable goal."""
     # It runs setup for a moment, as wrappers do, so the pane starts before it dies.
     launcher = tmp_path / "codex-launcher"
-    launcher.write_text("#!/bin/sh\nsleep 3\necho 'codex-launcher: setup failed' >&2\nexit 3\n")
+    launcher.write_text(
+        '#!/bin/sh\nif [ "$1" = --version ]; then exec codex "$@"; fi\n'
+        "sleep 3\necho 'codex-launcher: setup failed' >&2\nexit 3\n"
+    )
     launcher.chmod(0o755)
     with _codex_stack(tmp_path, isolated_mock_llm_server_url, codex_command=str(launcher)) as (
         stack,

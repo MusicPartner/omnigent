@@ -48,6 +48,7 @@ def write_gated_codex(root: Path) -> Path:
     wrapper = root / "gated-codex.sh"
     wrapper.write_text(
         "#!/bin/sh\n"
+        'if [ "$1" = --version ]; then exec codex "$@"; fi\n'
         f'echo "$(date +%s) waiting for gate" >> {shlex.quote(str(log))}\n'
         'echo "Preparing Codex..."\n'
         f"while [ ! -e {shlex.quote(str(gate))} ]; do sleep 0.5; done\n"
