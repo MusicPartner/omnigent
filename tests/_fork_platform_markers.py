@@ -6880,6 +6880,8 @@ _REAL_HARNESS_TESTS = (
     "tests/e2e_live/",
     "tests/harness_bench/",
     "tests/integration/",
+    "tests/harnesses/codex_native/test_fork_codex_reviewer_model.py::"
+    "test_codex_runs_a_request_only_after_a_clear_approval[",
     "tests/harnesses/codex_native/test_skill_discovery.py::test_installed_plugin_survives_marketplace_failure",
     "tests/harnesses/codex_native/test_skill_discovery.py::test_menu_matches_codex_repo_skill_precedence",
     "tests/inner/sandbox/test_harness_containment.py::"
