@@ -48,7 +48,7 @@ from omnigent.inner.native_attachments import FRAMEWORK_NOTICE_BLOCK_TYPE, frame
 from omnigent.inner.secret_env import remove_env_prefix
 from omnigent.runtime.harnesses import _scaffold
 from omnigent.runtime.launch_contributions import agent_process_env
-from omnigent.runtime.tool_events import ToolCallEvent, tool_event_port
+from omnigent.runtime.tool_events import EvaluatedToolCalls, ToolCallEvent, tool_event_port
 
 if TYPE_CHECKING:
     from copilot import (
@@ -152,8 +152,12 @@ class CopilotSdk:
         self._picture_names: dict[str, str] = {}
         self._refused_pictures: set[tuple[str | None, str]] = set()
         self._model: str | None = None
+        self._stopped: _CopilotSessionState | None = None
+        self._reset_hook()
+
+    def _reset_hook(self) -> None:
         self._judge_call = build_pre_tool_use_hook(
-            lambda: executor._policy_evaluator,
+            lambda: self._executor._policy_evaluator,
             lambda: self._bridged_tool_names,
             self._port.evaluated,
             self.repository_may_answer,
@@ -251,6 +255,9 @@ class CopilotSdk:
 
     async def pre_tool_use_hook(self, hook_input: Any, invocation: Any) -> dict[str, str] | None:  # type: ignore[explicit-any]
         """Show policies a call before it runs, and note what its permission request leaves out."""
+        turn = self._turn
+        if turn is None:
+            return {"permissionDecision": "deny"}
         if isinstance(hook_input, dict):
             call = hook_input.get("toolCallId")
             if "agentId" in hook_input:
@@ -259,7 +266,8 @@ class CopilotSdk:
             if leaves_sandbox(arguments):
                 self._unsandboxed_calls.add(call)
             self._judged_calls[call] = (str(hook_input.get("toolName")), arguments)
-        return await self._judge_call(hook_input, invocation)
+        decision = await self._judge_call(hook_input, invocation)
+        return decision if turn is self._turn else {"permissionDecision": "deny"}
 
     async def tool_result_hook(self, hook_input: Any, _invocation: Any) -> dict[str, str] | None:  # type: ignore[explicit-any]
         """Show policies a finished call; the server judged the result of a bridged tool."""
@@ -275,6 +283,9 @@ class CopilotSdk:
         """
         from omnigent.inner.acp_copilot_policy_hook import GATE_REVIEW_SECONDS
 
+        turn = self._turn
+        if turn is None:
+            return "Turn cancelled"
         if self.execution != "plan" or tool not in _ASKED_IN_PLAN:
             return None
         started = arguments.get("tool") if tool == "sys_call_async" else tool
@@ -288,7 +299,9 @@ class CopilotSdk:
                 approved = await reviewer(tool, arguments)
         except Exception:  # noqa: BLE001 - a late or failed approval is a refusal
             return "The approval was not answered in time."
-        return None if approved else "The chat is in Plan and the user did not approve this call."
+        if approved and turn is self._turn:
+            return None
+        return "The chat is in Plan and the user did not approve this call."
 
     async def _session_rule(self, request: PermissionRequest, name: str) -> str | None:
         """The tool that "don't ask again" may cover for this call.
@@ -328,9 +341,23 @@ class CopilotSdk:
                 )
             return self._repository_may_answer
 
+    @property
+    def _turn(self) -> EvaluatedToolCalls | None:
+        return None if self._stopped else self._port.evaluated
+
+    def stop_turn(self, state: _CopilotSessionState) -> bool:
+        """Retire outstanding decisions; only a live send can confirm cancellation."""
+        self._stopped = state
+        self._port.evaluated = EvaluatedToolCalls()
+        self._port.session_rules = set()
+        self._reset_hook()
+        live, self._live = self._live, None
+        return live is not None and live.session is state.session
+
     def start_turn(self, state: _CopilotSessionState) -> None:
         """Forget the stop or refusal of an earlier turn, so this turn's failure is logged."""
         state.user_stopped = False
+        self._stopped = None
         self.approval_refused = False
         self.hooks_missing = False
         self._judged_calls.clear()
@@ -596,10 +623,15 @@ class CopilotSdk:
             options["attachments"] = attachments
         live = self._live = LiveMessages(session, lambda: self.execution == "autopilot")
         try:
-            answer = await self._send_with_hooks(session, prompt, options)
+            try:
+                answer = await self._send_with_hooks(session, prompt, options)
+            except RuntimeError as exc:
+                if self._stopped is None or not self.stopped_by_user(self._stopped, exc):
+                    raise
+                answer = None
             states = self._executor._session_states
             answered = await live.answered(
-                lambda: any(s.session is session for s in states.values())
+                lambda: self._live is live and any(s.session is session for s in states.values())
             )
             return answer if answered else None  # ``None`` lets the turn report the error
         except Exception as exc:
@@ -727,6 +759,9 @@ class CopilotSdk:
 
         from omnigent._fork.copilot_modes import PERMISSION_MODES
 
+        turn = self._turn
+        if turn is None:
+            return PermissionDecisionReject()
         managed = invocation.get("managed_settings_enabled", False) or (
             getattr(request, "managed_approval_required", False) is True
         )
@@ -735,6 +770,9 @@ class CopilotSdk:
         if approved and not await self._was_judged(request, args):
             # Without its id the policies judge the call as it is now.
             call_id = None
+        rule = await self._session_rule(request, name)
+        if turn is not self._turn:
+            return PermissionDecisionReject()
         decision = await self._port.permission(
             ToolCallEvent(
                 harness="copilot",
@@ -747,10 +785,12 @@ class CopilotSdk:
                 permission_mode=self.permission_mode,
                 managed_approval=bool(managed),
                 needs_reviewer=self.permission_mode in PERMISSION_MODES,
-                session_rule=await self._session_rule(request, name),
+                session_rule=rule,
                 agent_approved=approved,
             )
         )
+        if turn is not self._turn:
+            return PermissionDecisionReject()
         if decision.outcome == "approve_once":
             return PermissionDecisionApproveOnce()
         self.approval_refused |= decision.declined
@@ -889,10 +929,12 @@ class CopilotSdk:
             runner ends the turn when a person declines any other form.
         """
         handler = self._executor._form_elicitation_handler
-        if handler is None:
+        turn = self._turn
+        if handler is None or turn is None:
             return None
         try:
-            return await handler(f"elicit_copilot_{kind}{uuid.uuid4().hex}", params)
+            result = await handler(f"elicit_copilot_{kind}{uuid.uuid4().hex}", params)
+            return result if turn is self._turn else None
         except Exception:  # a failed form must not abort the SDK session
             logger.exception("Copilot elicitation failed; cancelling the request")
             return None

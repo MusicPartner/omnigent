@@ -1,5 +1,6 @@
 """Copilot runtime permission modes and host policy boundaries."""
 
+import asyncio
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -8,7 +9,7 @@ import pytest
 
 from omnigent._fork.copilot_native_calls import same_request
 from omnigent.inner.copilot_executor import CopilotExecutor
-from tests.inner.test_copilot_executor import _install_fake_copilot, _user
+from tests.inner.test_copilot_executor import _FakeSession, _install_fake_copilot, _user
 from tests.inner.test_copilot_executor_hook import (
     _hook_input,
     _recording_evaluator,
@@ -97,6 +98,129 @@ def _review(recommendation: str | None) -> dict[str, object]:
     return {
         "assisted_approval_assessment": SimpleNamespace(status="completed", recommendation=verdict)
     }
+
+
+@pytest.mark.parametrize("outcome", ["aborted", "idle", "timeout"])
+async def test_only_a_confirmed_stop_keeps_the_sdk_conversation(monkeypatch, outcome) -> None:
+    from omnigent.runtime.harnesses._executor_adapter import ExecutorAdapter
+    from omnigent.runtime.harnesses._scaffold import TurnContext
+    from omnigent.server.schemas import CreateResponseRequest
+
+    state = _install_fake_copilot(monkeypatch, [[], []])
+    executor = CopilotExecutor(github_token="fixture-token")
+    executor._policy_evaluator = _recording_evaluator()
+    adapter = ExecutorAdapter(lambda: executor, session_key="conv1")
+    ctx = TurnContext(response_id="first", event_queue=asyncio.Queue(), cancelled=asyncio.Event())
+    adapter._in_flight["first"] = ctx
+    started, stopped = asyncio.Event(), asyncio.Event()
+    send = _FakeSession.send_and_wait
+    ids = []
+
+    async def sending(session, prompt, **options):
+        ids.append(session.session_id)
+        await send(session, prompt, **options)
+        if len(ids) == 1:
+            started.set()
+            await stopped.wait()
+            if outcome == "aborted":
+                raise RuntimeError("Session aborted before response completed")
+
+    async def abort(session):
+        stopped.set()
+        if outcome == "timeout":
+            raise TimeoutError
+
+    monkeypatch.setattr(_FakeSession, "send_and_wait", sending)
+    monkeypatch.setattr(_FakeSession, "abort", abort)
+    request = CreateResponseRequest(model="test", input="Old request")
+    turn = asyncio.create_task(adapter.run_turn(request, ctx))
+    try:
+        await asyncio.wait_for(started.wait(), 5)
+        await asyncio.wait_for(adapter._handle_interrupt_event(), 5)
+        await turn
+        assert stopped.is_set()
+        ctx = TurnContext(
+            response_id="next", event_queue=asyncio.Queue(), cancelled=asyncio.Event()
+        )
+        history = [
+            {"type": "message", "role": "user", "content": text}
+            for text in ("Old request", "Next")
+        ]
+        await adapter.run_turn(CreateResponseRequest(model="test", input=history), ctx)
+        if outcome == "timeout":
+            assert ids[0] != ids[1] and "Old request" in state["sent"][1]
+        else:
+            assert ids[0] == ids[1] and state["sent"] == ["Old request", "Next"]
+    finally:
+        turn.cancel()
+        await asyncio.gather(turn, return_exceptions=True)
+        await executor.close()
+
+
+@pytest.mark.parametrize("late", ["approval", "verdict", "hook approval", "hook verdict"])
+async def test_stopped_decisions_cannot_authorize_a_reused_call_id(monkeypatch, late) -> None:
+    from omnigent.runtime.harnesses._executor_adapter import ExecutorAdapter
+    from omnigent.runtime.tool_events import install_port
+    from omnigent.server.schemas import ElicitationResult
+    from tests.inner.test_fork_copilot_live_messages import _Chat
+
+    monkeypatch.setenv(
+        "HARNESS_COPILOT_PERMISSION_MODE", "manual" if late == "approval" else "assisted"
+    )
+    chat = _Chat(monkeypatch)
+    executor = chat.executor
+    waiting, release = asyncio.Event(), asyncio.Event()
+    adapter = ExecutorAdapter(lambda: executor)
+
+    async def approve(*args):
+        waiting.set()
+        await release.wait()
+        return ElicitationResult(action="accept", content={"remember": True})
+
+    async def evaluate(phase, data):
+        if late.endswith("verdict"):
+            waiting.set()
+            await release.wait()
+        return SimpleNamespace(
+            action="POLICY_ACTION_ASK" if late == "hook approval" else "POLICY_ACTION_ALLOW"
+        )
+
+    monkeypatch.setattr(adapter, "_stable_form_elicitation_handler", approve)
+    install_port(adapter, executor)
+    try:
+        await chat.begin()
+        options = chat.sdk["create_kwargs"][0]
+        hook = options["hooks"]["handlers"]["on_pre_tool_use"]
+        permission = options["permissions"]["on_request"]
+        request = _shell_permission("pwd", "call-1")
+        call = _hook_input("bash", {"command": "pwd"}, "call-1")
+        executor._policy_evaluator = evaluate
+        pending = asyncio.create_task(
+            hook(call, {}) if late.startswith("hook") else permission(request, _review("approve"))
+        )
+        await asyncio.wait_for(waiting.wait(), 5)
+        assert await executor.interrupt_session("conv1")
+        executor._policy_evaluator = _recording_evaluator()
+        assert (await permission(request, _review("approve"))).kind == "reject"
+        assert (await hook(call, {}))["permissionDecision"] == "deny"
+        chat.prompt_answered.set()
+        await chat.turn
+        _ = [event async for event in executor.run_turn([_user("next")], [], "SYS")]
+        assert len(chat.sdk["create_kwargs"]) == 1
+        release.set()
+        result = await pending
+        if late.startswith("hook"):
+            assert result["permissionDecision"] == "deny"
+        else:
+            assert result.kind == "reject"
+        assert not executor._sdk._port.session_rules
+        executor._policy_evaluator = _recording_evaluator("POLICY_ACTION_DENY")
+        assert (await hook(call, {}))["permissionDecision"] == "deny"
+        assert len(executor._policy_evaluator.seen) == 1
+    finally:
+        release.set()
+        chat.prompt_answered.set()
+        await chat.end()
 
 
 @pytest.mark.parametrize(

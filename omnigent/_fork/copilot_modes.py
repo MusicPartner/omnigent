@@ -199,6 +199,7 @@ def guard_hook(
     """
     from omnigent.inner import acp_copilot_policy_hook
     from omnigent.inner.copilot_tool_hook import REPOSITORY_ASK, hook_policy_input
+    from omnigent.runtime.tool_events import tool_event_port
 
     async def decide(hook_input: Any, invocation: Any) -> dict[str, str] | None:
         decision = await hook(hook_input, invocation)
@@ -211,7 +212,9 @@ def guard_hook(
             return _deny("Approval required, but no reviewer is available")
         name, arguments = hook_policy_input(hook_input["toolName"], hook_input.get("toolArgs"))
         # The person approved this call, so the runtime's own review must not ask again.
-        if await reviewer(name, arguments):
+        port = tool_event_port(executor)
+        turn = port.evaluated
+        if await reviewer(name, arguments) and turn is port.evaluated:
             return {"permissionDecision": "allow"}
         return _deny("Denied via approval UI")
 

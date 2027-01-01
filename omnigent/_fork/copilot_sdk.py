@@ -164,25 +164,42 @@ def _decide_sdk2_permission(original: Callable, module: Any) -> Callable:
     return on_permission_request
 
 
+def _interrupt(original: Callable, module: Any) -> Callable:
+    @functools.wraps(original)
+    async def interrupt_session(self, session_key: str) -> bool:
+        state = self._session_states.get(session_key)
+        if state is None:
+            return False
+        if state.user_stopped:
+            return True
+        if not self._sdk.stop_turn(state):
+            return await original(self, session_key)
+        state.user_stopped = True
+        try:
+            await module.asyncio.wait_for(state.session.abort(), timeout=0.5)
+        except Exception as exc:  # noqa: BLE001 - any failed abort requires teardown
+            module.logger.debug("CopilotExecutor: interrupt abort failed: %s", exc)
+            await self.close_session(session_key)
+        return True
+
+    return interrupt_session
+
+
 # The sign-in hint in ``copilot_login.py`` wraps this one, so it sees a failed start.
-register(
-    Patch(
-        "omnigent.inner.copilot_executor",
-        "CopilotExecutor._ensure_session",
-        _open_sdk2_session,
-        "df0bb67abcd3a8b5",
-        "start the session with Copilot SDK 2",
-    )
-)
-register(
-    Patch(
-        "omnigent.inner.copilot_executor",
-        "CopilotExecutor._on_permission_request",
+_EXECUTOR = "omnigent.inner.copilot_executor"
+for _method, _factory, _digest, _reason in (
+    ("_ensure_session", _open_sdk2_session, "df0bb67abcd3a8b5", "start the Copilot SDK 2 session"),
+    (
+        "_on_permission_request",
         _decide_sdk2_permission,
         "53ff739f6e0fbab1",
         "decide a native tool call by policy, permission mode and approval card",
-    )
-)
+    ),
+    ("interrupt_session", _interrupt, "d285c6389ace0d8d", "keep a live SDK session after abort"),
+    ("resumes_after_interrupt", lambda *_: lambda _self: True, None, "settle before reuse"),
+):
+    _attr = f"CopilotExecutor.{_method}"
+    register(Patch(_EXECUTOR, _attr, _factory, _digest, _reason, create=_digest is None))
 
 
 def _pictures_as_pictures(original: Callable, module: Any) -> Callable:
