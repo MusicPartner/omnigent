@@ -45,14 +45,14 @@ class _Turn:
     :param answered: Whether this model call answered, so its ``turn_end`` is final; ``None``
         before its first message.
     :param said: Whether the person's last message got text back.
-    :param open_calls: Tool calls without a result record.
+    :param open_calls: Tool calls without a result record, each mapped to its call's response id.
     :param tail: The last bytes read, to notice that the file was cut.
     """
 
     response_id: str = ""
     answered: bool | None = None
     said: bool = False
-    open_calls: tuple[str, ...] = ()
+    open_calls: tuple[tuple[str, str], ...] = ()
     tail: bytes = b""
 
 
@@ -227,9 +227,18 @@ def _follow(
             )
             post = [item]
     elif kind == "tool.execution_start" and isinstance(call_id, str):
-        turn.open_calls += (call_id,)
+        call_response = (
+            mirrored.response_id if isinstance(mirrored, module._MirrorItem) else f"copilot:{uuid}"
+        )
+        turn.open_calls += ((call_id, call_response),)
     elif kind == "tool.execution_complete":
-        turn.open_calls = tuple(call for call in turn.open_calls if call != call_id)
+        call_response = next(
+            (rid for call, rid in turn.open_calls if call == call_id),
+            None,
+        )
+        turn.open_calls = tuple((call, rid) for call, rid in turn.open_calls if call != call_id)
+        if call_response is not None and post and isinstance(post[0], module._MirrorItem):
+            post = [replace(post[0], response_id=call_response)]
     elif kind == "assistant.turn_end" and (failed or not turn.answered):
         # More model calls follow, or the record that says how the turn ended.
         return []
@@ -249,10 +258,10 @@ def _follow(
                     {"toolCallId": call, **interrupted},
                     agent,
                 ),
-                # The server takes 64 characters, too few for both ids.
-                response_id=turn.response_id or f"copilot:{uuid}",
+                # Pair with the call's response id (also fits the server's 64-char cap).
+                response_id=call_response or turn.response_id or f"copilot:{uuid}",
             )
-            for call in turn.open_calls
+            for call, call_response in turn.open_calls
         ]
         turn.open_calls = ()
         if kind == "abort":
