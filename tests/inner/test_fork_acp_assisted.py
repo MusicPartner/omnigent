@@ -630,6 +630,7 @@ async def test_residual_permission_never_grants_or_errors(once: bool, generic: b
     ex._elicitation_handler.assert_not_awaited()
 
 
+@pytest.mark.parametrize("tool,kind", [("glob", "search"), ("view", "read")])
 @pytest.mark.parametrize(
     "answer",
     [
@@ -640,17 +641,23 @@ async def test_residual_permission_never_grants_or_errors(once: bool, generic: b
         "lost hook",
         "timeout",
         "card error",
+        "unknown id",
         "policy error",
     ],
 )
 async def test_assisted_review_defers_one_call_to_a_person(
-    answer: str, monkeypatch: pytest.MonkeyPatch
+    tool: str, kind: str, answer: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     from omnigent.inner.acp_policy_feedback import note_elicitation_answer
     from omnigent.server.schemas import ElicitationResult
 
-    ex = executor()
-    arguments = {"pattern": "*.txt", "path": "../outside"}
+    ex = AcpExecutor(
+        AcpAgentConfig(command="copilot --acp", permission_mode="assisted"),
+        cwd=str(tmp_path / "workspace"),
+    )
+    path = str(tmp_path / "beside")
+    changed_path = str(tmp_path / "different")
+    arguments = {"pattern": "*.notes", "paths": [path]} if tool == "glob" else {"path": path}
     feedback = "Nobody is watching this session."
 
     async def review(_name: str, _args: dict, _choices: list[str]) -> str | None:
@@ -666,7 +673,7 @@ async def test_assisted_review_defers_one_call_to_a_person(
             await asyncio.Event().wait()
         if answer == "card error":
             raise RuntimeError("card could not be shown")
-        return "Reject once" if answer == "no" else "Allow once"
+        return "Deny" if answer == "no" else "Allow once"
 
     reviewer = AsyncMock(side_effect=review)
     if answer != "no reviewer":
@@ -675,44 +682,80 @@ async def test_assisted_review_defers_one_call_to_a_person(
     ex._policy_evaluator = evaluate
     ex._send = AsyncMock()
     gate = assisted.AssistedGate(ex)
-    payload = {"toolName": "glob", "toolArgs": arguments, "toolCallId": "c1"}
-    assert await gate.decide(payload) is None
+    assert await gate.decide({"toolName": tool, "toolArgs": arguments, "toolCallId": "c1"}) is None
+    ex._handle_session_update(
+        {"sessionUpdate": "tool_call", "toolCallId": "c1", "kind": kind, "rawInput": arguments}
+    )
     reviewer.assert_not_awaited()  # The hook leaves Copilot's review in charge.
     if answer == "timeout":
         monkeypatch.setattr(hook, "GATE_REVIEW_SECONDS", 0)
     if answer == "policy error":
         evaluate.side_effect = RuntimeError("policy unavailable")
 
-    params = {
-        "toolCall": {
-            "toolCallId": "uncached" if answer == "policy error" else "c1",
-            "kind": "search",
-            "rawInput": arguments,
-            "title": "Read outside the workspace",
-        },
-        "options": [
-            {"kind": "allow_always", "optionId": "always", "name": "Always allow"},
-            {"kind": "reject_always", "optionId": "never", "name": "Never allow"},
-            {"kind": "allow_once", "optionId": "autopilot", "name": "Autopilot"},
-            {"kind": "allow_once", "optionId": "yes", "name": "Allow once"},
-            {"kind": "reject_once", "optionId": "no", "name": "Reject once"},
-        ],
-    }
-    await ex._respond_to_agent_request(
-        {"method": "session/request_permission", "id": 0, "params": params}
+    options = [
+        {"optionId": "allow_once", "kind": "allow_once", "name": "Allow once"},
+        {"optionId": "allow_always", "kind": "allow_always", "name": "Always allow"},
+        {"optionId": "reject_once", "kind": "reject_once", "name": "Deny"},
+    ]
+
+    async def request(target: str, request_id: int, call_id: str = "c1") -> dict:
+        params = {
+            "toolCall": {
+                "toolCallId": call_id,
+                "title": "Access paths outside trusted directories",
+                "kind": "read",
+                "status": "pending",
+                "rawInput": {"path": target},
+                "locations": [{"path": target}],
+            },
+            "options": options,
+        }
+        await ex._respond_to_agent_request(
+            {"method": "session/request_permission", "id": request_id, "params": params}
+        )
+        return ex._send.await_args.args[0]["result"]
+
+    result = await request(
+        changed_path if answer == "policy error" else path,
+        0,
+        "uncached" if answer == "unknown id" else "c1",
     )
-    if answer in ("no reviewer", "policy error"):
+    expected = "allow_once" if answer == "yes" else "reject_once"
+    assert result["outcome"] == {"outcome": "selected", "optionId": expected}
+    if answer == "unwatched":
+        assert result["_meta"] == {"ai.omnigent/policyFeedback": feedback}
+    if answer in ("no reviewer", "unknown id", "policy error"):
         reviewer.assert_not_awaited()
     else:
         reviewer.assert_awaited_once_with(
-            "Read outside the workspace", arguments, ["Allow once", "Reject once"]
+            "Access paths outside trusted directories",
+            {**arguments, "path": path, "paths": [path]},
+            ["Allow once", "Deny"],
         )
-    # The CLI gets one reply authorizing just this call, or a refusal.
-    result = {"outcome": {"outcome": "selected", "optionId": "yes" if answer == "yes" else "no"}}
-    if answer == "unwatched":
-        result["_meta"] = {"ai.omnigent/policyFeedback": feedback}
-    ex._send.assert_awaited_once_with({"jsonrpc": "2.0", "id": 0, "result": result})
     assert evaluate.await_count == (2 if answer == "policy error" else 1)
+
+    if answer == "yes":
+        assert (await request(path, 1))["outcome"]["optionId"] == "allow_once"
+        await ex._respond_to_agent_request(
+            {
+                "method": "session/request_permission",
+                "id": 2,
+                "params": {
+                    "toolCall": {"toolCallId": "c1", "kind": kind, "rawInput": arguments},
+                    "options": options,
+                },
+            }
+        )
+        assert ex._send.await_args.args[0]["result"]["outcome"]["optionId"] == "allow_once"
+        evaluate.assert_awaited_once()
+        evaluate.return_value = SimpleNamespace(action="POLICY_ACTION_DENY")
+        assert (await request(changed_path, 3))["outcome"]["optionId"] == "reject_once"
+        assert evaluate.await_count == 2
+        phase, call = evaluate.await_args.args
+        assert phase == "PHASE_TOOL_CALL"
+        assert call["name"] == ("glob" if tool == "glob" else "sys_os_read")
+        assert call["arguments"]["path"] == changed_path
+        reviewer.assert_awaited_once()
 
 
 _UNATTENDED = {"unattended_rejection": True}
