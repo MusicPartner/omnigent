@@ -434,10 +434,15 @@ def _shows_no_more(asked: dict[str, Any], judged: dict[str, Any]) -> bool:
     )
 
 
+def _path_list(paths: object) -> list[object]:
+    if isinstance(paths, str):
+        return [paths]
+    return paths if isinstance(paths, list) else []
+
+
 def _names_path(arguments: Mapping[str, object], path: object) -> bool:
-    paths = arguments.get("paths")
     return isinstance(path, str) and (
-        arguments.get("path") == path or (isinstance(paths, list) and path in paths)
+        arguments.get("path") == path or path in _path_list(arguments.get("paths"))
     )
 
 
@@ -809,7 +814,7 @@ async def _review_residual(executor: Any, params: _Params) -> _Decision:
         return getattr(executor, _JUDGED_ATTR, {}).get(call_id) is judgment
 
     try:
-        if paths == set() or not _allow_once(params) or call_id in executor._tool_unresolvable:
+        if paths == set() or call_id in executor._tool_unresolvable:
             return False, None
         if await hook_gone(executor) or not same_call():
             return False, None
@@ -819,12 +824,18 @@ async def _review_residual(executor: Any, params: _Params) -> _Decision:
             event = _copilot_call(executor, params)
             if event is not None:
                 event = replace(event, call_id=_judged_id(executor, params, event))
-                if paths and event.call_id and event.arguments == accepted:
+                if (
+                    paths
+                    and event.call_id
+                    and event.arguments == accepted
+                    and event.vendor_kind != "switch_mode"
+                    and _allow_once(params)
+                ):
                     locations = request.get("locations") or []
                     if all(_names_path(accepted, location.get("path")) for location in locations):
                         return (allowed := True), None
         else:
-            if judgment is None:
+            if judgment is None or not _allow_once(params):
                 return False, None
             if path in (paths or ()) or (paths is None and _names_path(accepted, path)):
                 return (allowed := True), None
@@ -833,12 +844,12 @@ async def _review_residual(executor: Any, params: _Params) -> _Decision:
             args["path"] = path
             seen = _names_path(judged.arguments, path)
             if not seen:
-                targets = list(judged.arguments.get("paths") or [])
+                targets = list(_path_list(judged.arguments.get("paths")))
                 previous = judged.arguments.get("path")
                 if isinstance(previous, str) and previous not in targets:
                     targets.append(previous)
                 args["paths"] = [*targets, path]
-            title = str(request.get("title") or "access path").lower()
+            title = request.get("title") or "Access path"
             params = {**params, "toolCall": {**request, "title": f"{tool}: {title}"}}
             event = permission_event(executor, params, judged.name)
             if event is not None:

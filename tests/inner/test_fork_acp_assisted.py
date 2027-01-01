@@ -736,7 +736,7 @@ async def test_assisted_review_defers_one_call_to_a_person(
         reviewer.assert_not_awaited()
     else:
         reviewer.assert_awaited_once_with(
-            f"{tool}: access paths outside trusted directories",
+            f"{tool}: Access paths outside trusted directories",
             {"path": path, **arguments, "paths": paths},
             ["Allow once", "Deny"],
         )
@@ -764,6 +764,33 @@ async def test_assisted_review_defers_one_call_to_a_person(
         cards = reviewer.await_count
         assert (await request(None, 4))["outcome"]["optionId"] == "reject_once"
         assert reviewer.await_count == cards
+
+
+async def test_assisted_path_request_recognizes_a_single_string_path() -> None:
+    ex = executor()
+    ex._policy_evaluator = AsyncMock(return_value=SimpleNamespace(action="POLICY_ACTION_ALLOW"))
+    ex._elicitation_handler = AsyncMock(return_value=True)
+    ex._send = AsyncMock()
+    path = r"D:\sample\Beside"
+    args = {"pattern": "*.notes", "paths": path}
+    gate = assisted.AssistedGate(ex)
+    assert await gate.decide({"toolName": "glob", "toolArgs": args, "toolCallId": "c1"}) is None
+    params = {
+        "toolCall": {
+            "toolCallId": "c1",
+            "kind": "read",
+            "title": "Access Beside",
+            "rawInput": {"path": path},
+            "locations": [{"path": path}],
+        },
+        "options": [{"optionId": "yes", "kind": "allow_once"}],
+    }
+    await ex._respond_to_agent_request(
+        {"method": "session/request_permission", "id": 0, "params": params}
+    )
+    ex._policy_evaluator.assert_awaited_once()
+    ex._elicitation_handler.assert_awaited_once_with("glob: Access Beside", {"path": path, **args})
+    assert ex._send.await_args.args[0]["result"]["outcome"]["optionId"] == "yes"
 
 
 _UNATTENDED = {"unattended_rejection": True}
@@ -1180,6 +1207,23 @@ async def test_plan_exit_never_goes_to_autopilot_without_the_hook_and_prefers_in
 AUTOPILOT = {"optionId": "exit-autopilot", "name": "Run autopilot", "kind": "allow_once"}
 INTERACTIVE = {"optionId": "exit-interactive", "name": "Ask me", "kind": "allow_always"}
 EXIT_ONLY = {"optionId": "exit-only", "name": "Just exit", "kind": "allow_once"}
+
+
+async def test_assisted_plan_exit_with_two_once_options_shows_a_card(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("HARNESS_COPILOT_EXECUTION_MODE", "plan")
+    ex = executor()
+    ex._send = AsyncMock()
+    ex._elicitation_handler = AsyncMock(return_value=True)
+    params = plan_exit_params()
+    params["toolCall"] = {"toolCallId": "c1", "kind": "switch_mode", "title": "Exit plan"}
+    params["options"].append(EXIT_ONLY)
+    await ex._respond_to_agent_request(
+        {"method": "session/request_permission", "id": 6, "params": params}
+    )
+    ex._elicitation_handler.assert_awaited_once_with("Exit plan", {})
+    assert ex._send.await_args.args[0]["result"]["outcome"]["optionId"] == "exit-interactive"
 
 
 @pytest.mark.parametrize(
