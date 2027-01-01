@@ -807,10 +807,12 @@ _ROUTER_APIS = [
 ]
 
 
-def _router_route(model: str, url: str = _ROUTER_URL) -> PreparedRoute:
+def _router_route(
+    model: str, url: str = _ROUTER_URL, *, headers: tuple[tuple[str, str], ...] = ()
+) -> PreparedRoute:
     """The connection's route as a harness reads it, with *model* as its default when listed."""
     entries = tuple({**entry, "default": entry["id"] == model} for entry in _ROUTER_MODELS)
-    route = provider_from_env(provider_handoff_env(copilot_route(url, KEY, entries)))
+    route = provider_from_env(provider_handoff_env(copilot_route(url, KEY, entries, headers)))
     assert route is not None
     return route
 
@@ -847,7 +849,7 @@ async def test_copilot_cli_router_uses_separate_wires_for_parent_and_child(
         env = _acp_env(executor, {})
         launch = copilot_routes.wrap_acp_launch(lambda _executor, _env: ("copilot", ["--acp"]))
         _, args = launch(executor, tuple(env))
-        assert "--excluded-tools=fetch_copilot_cli_documentation" in args
+        assert args == ["--acp", "--model", env["COPILOT_MODEL"]]
     else:
         monkeypatch.setattr(bridge, "_BRIDGE_ROOT", tmp_path)
         contribution = copilot_routes.native_launch_contribution(
@@ -884,6 +886,50 @@ async def test_copilot_cli_router_uses_separate_wires_for_parent_and_child(
 
         await copilot_routes.wrap_acp_close(close_process)(executor)
         assert not path.exists()
+
+
+@pytest.mark.parametrize("case", ["native-header", "acp-header", "acp-sandbox"])
+def test_copilot_router_keeps_legacy_launch_when_a_providers_file_is_unsafe(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, case: str
+) -> None:
+    import tempfile
+
+    from omnigent.harnesses.copilot_native import bridge
+    from omnigent.inner.datamodel import OSEnvSandboxSpec
+
+    monkeypatch.setattr(bridge, "_BRIDGE_ROOT", tmp_path)
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    sandbox = SimpleNamespace(sandbox=OSEnvSandboxSpec()) if case == "acp-sandbox" else None
+    secret = "fixture-virtual-token"
+    header = "X-Archestra-Virtual-Key"
+    headers = ((header, secret),) if sandbox is None else ()
+    handoff = provider_handoff_env(_router_route(_CLAUDE, headers=headers))
+    if case.startswith("acp-"):
+        for name, value in handoff.items():
+            monkeypatch.setenv(name, value)
+        executor = SimpleNamespace(
+            _config=SimpleNamespace(command="copilot --acp"),
+            _argv=["copilot", "--acp"],
+            _os_env=sandbox,
+        )
+        env = _acp_env(executor, {})
+        launch = copilot_routes.wrap_acp_launch(lambda _executor, _env: ("copilot", ["--acp"]))
+        _, args = launch(executor, tuple(env))
+        assert args == ["--acp"]
+    else:
+        contribution = copilot_routes.native_launch_contribution(
+            LaunchRequest(
+                LaunchStage.NATIVE_SESSION, "copilot-native", "copilot-native", "fixture", handoff
+            )
+        )
+        assert contribution is not None
+        env, args = contribution.env, contribution.args
+    assert env["COPILOT_MODEL"] == _CLAUDE
+    assert env["COPILOT_PROVIDER_WIRE_API"] == "responses"
+    assert env.get("COPILOT_PROVIDER_HEADERS") == (f"{header}: {secret}" if headers else None)
+    assert "COPILOT_PROVIDERS_CONFIG" not in env
+    assert all(secret not in arg for arg in args)
+    assert not list(tmp_path.iterdir())
 
 
 @pytest.mark.parametrize(("model", "api"), _ROUTER_APIS)

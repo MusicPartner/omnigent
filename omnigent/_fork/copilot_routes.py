@@ -197,6 +197,8 @@ def cli_provider_env(
     if info is not None and info.max_prompt_tokens is not None:
         env["COPILOT_PROVIDER_MAX_PROMPT_TOKENS"] = str(info.max_prompt_tokens)
     if route.headers:
+        if _is_model_router(route):
+            env["COPILOT_PROVIDER_WIRE_API"] = "responses"
         # Newline-separated "Name: Value" pairs (`copilot help environment`).
         env["COPILOT_PROVIDER_HEADERS"] = "\n".join(
             f"{name}: {value}" for name, value in route.headers
@@ -204,10 +206,18 @@ def cli_provider_env(
     return env
 
 
+def _is_model_router(route: PreparedRoute) -> bool:
+    return "model-router" in urlsplit(route_family(route).base_url).path.split("/")
+
+
+def _acp_sandboxed(executor: Any) -> bool:
+    os_env = getattr(executor, "_os_env", None)
+    return os_env is not None and (os_env.sandbox is None or os_env.sandbox.type != "none")
+
+
 def _cli_model_ids(route: PreparedRoute, parent: str) -> dict[str, str]:
-    """The provider-qualified IDs for a model router that needs both APIs."""
-    family = route_family(route)
-    if "model-router" not in urlsplit(family.base_url).path.split("/"):
+    """The provider-qualified IDs for a header-free model router that needs both APIs."""
+    if route.headers or not _is_model_router(route):
         return {}
     wires = {
         model: route_wire_api(route, model) for model in dict.fromkeys([parent, *route.models])
@@ -220,6 +230,8 @@ def _cli_model_ids(route: PreparedRoute, parent: str) -> dict[str, str]:
 def _write_cli_providers(path: Path, route: PreparedRoute, model_ids: Mapping[str, str]) -> None:
     from omnigent.inner.pi_mcp import _write_private_file
 
+    if route.headers:
+        raise CopilotProviderError("Copilot provider headers must stay in the environment.")
     family = route_family(route)
     if IS_WINDOWS:
         from subprocess import list2cmdline
@@ -243,7 +255,6 @@ def _write_cli_providers(path: Path, route: PreparedRoute, model_ids: Mapping[st
             "baseUrl": family.base_url,
             "wireApi": wire,
             "apiKeyCommand": command,
-            "headers": dict(route.headers),
         }
         for wire, name in _CLI_PROVIDERS.items()
     ]
@@ -353,7 +364,10 @@ def acp_spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
             raise CopilotProviderError(_no_model_refusal(model, "Copilot ACP"))
         setattr(executor, _SPAWNED_MODEL_ATTR, model)
         cli_env = cli_provider_env(route, model, "Copilot ACP")
-        if model_ids := _cli_model_ids(route, model):
+        if _acp_sandboxed(executor):
+            if _is_model_router(route):
+                cli_env["COPILOT_PROVIDER_WIRE_API"] = "responses"
+        elif model_ids := _cli_model_ids(route, model):
             from tempfile import TemporaryDirectory
 
             folder = getattr(executor, _ACP_PROVIDER_FOLDER, None)
@@ -471,26 +485,8 @@ def wrap_acp_launch(
         model = getattr(executor, _ACP_CLI_MODEL, None)
         if not model or _CLI_PROVIDERS_CONFIG not in spawn_env_names:
             return original(executor, spawn_env_names)
-        from omnigent.inner.acp_copilot_policy_hook import _with_read_root
-
-        os_env = executor._os_env
-        try:
-            if os_env is not None:
-                folder = getattr(executor, _ACP_PROVIDER_FOLDER)
-                executor._os_env = _with_read_root(os_env, folder.name)
-                if IS_WINDOWS:
-                    executor._os_env = _with_read_root(
-                        executor._os_env, str(Path(sys.executable).parent)
-                    )
-            binary, argv = original(executor, spawn_env_names)
-        finally:
-            executor._os_env = os_env
-        return binary, [
-            *argv,
-            "--model",
-            model,
-            "--excluded-tools=fetch_copilot_cli_documentation",
-        ]
+        binary, argv = original(executor, spawn_env_names)
+        return binary, [*argv, "--model", model]
 
     return launch
 
@@ -541,7 +537,11 @@ def wrap_acp_run_turn(
                 # close() drops the Omnigent tool relay the old cache still names.
                 self._mcp = type(self._mcp)(label=agent.name)
                 self._active_model = None
-            if model is not None and (model_ids := _cli_model_ids(route, model)):
+            if (
+                model is not None
+                and not _acp_sandboxed(self)
+                and (model_ids := _cli_model_ids(route, model))
+            ):
                 config = dataclasses.replace(config or ExecutorConfig(), model=model_ids[model])
                 if available := getattr(agent, "available_models", ()):
                     self._config = dataclasses.replace(

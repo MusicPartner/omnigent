@@ -223,6 +223,40 @@ register_launch_contributor(
     )
 )
 
+
+def _close_route(original: Any, _module: Any) -> Any:
+    from omnigent._fork.copilot_routes import wrap_acp_close
+
+    return wrap_acp_close(original)
+
+
+def _launch_route(original: Any, _module: Any) -> Any:
+    from omnigent._fork.copilot_routes import wrap_acp_launch
+
+    return wrap_acp_launch(original)
+
+
+register(
+    Patch(
+        _EXECUTOR,
+        "AcpExecutor.close",
+        _close_route,
+        "567d4639786d30e7",
+        "remove the managed providers file",
+        layer=10,
+    )
+)
+register(
+    Patch(
+        _EXECUTOR,
+        "AcpExecutor._sandbox_launch",
+        _launch_route,
+        "c6b5d19c3708efad",
+        "select the routed CLI model",
+        layer=10,
+    )
+)
+
 register(
     Patch(
         _EXECUTOR,

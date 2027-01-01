@@ -31,10 +31,9 @@ _approval_mark: ContextVar[str | None] = ContextVar("approval_mark", default=Non
 
 
 def _close(original: Any, module: Any) -> Any:
-    from omnigent._fork.copilot_routes import wrap_acp_close
     from omnigent.inner import acp_assisted
 
-    return wrap_acp_close(acp_assisted.wrap_close(original))
+    return acp_assisted.wrap_close(original)
 
 
 def _send_text(original: Any, module: Any) -> Any:
@@ -87,10 +86,9 @@ register(
 
 
 def _sandbox_launch(original: Any, module: Any) -> Any:
-    from omnigent._fork.copilot_routes import wrap_acp_launch
     from omnigent.inner import acp_copilot_policy_hook
 
-    return wrap_acp_launch(acp_copilot_policy_hook.wrap_sandbox_launch(original))
+    return acp_copilot_policy_hook.wrap_sandbox_launch(original)
 
 
 register(
