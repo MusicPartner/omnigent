@@ -815,20 +815,30 @@ def _router_route(model: str, url: str = _ROUTER_URL) -> PreparedRoute:
     return route
 
 
-@pytest.mark.parametrize(("model", "api"), _ROUTER_APIS)
-def test_the_terminal_calls_a_router_model_over_its_api(model: str, api: str) -> None:
-    env = cli_provider_env(_router_route(model), model)
-    assert env["COPILOT_PROVIDER_WIRE_API"] == api
-
-
-@pytest.mark.parametrize(("model", "api"), _ROUTER_APIS[:6])
-def test_copilot_acp_calls_a_router_model_over_its_api(
-    monkeypatch: pytest.MonkeyPatch, model: str, api: str
+@pytest.mark.parametrize("harness", ["copilot-native", "acp"])
+@pytest.mark.parametrize(
+    ("parent", "child"),
+    [(_CLAUDE, "openai:gpt-6-luna"), (_CLAUDE, _GEMINI), ("openai:gpt-6-luna", _CLAUDE)],
+    ids=["claude-to-gpt", "claude-to-gemini", "gpt-to-claude"],
+)
+def test_copilot_cli_router_launch_has_one_wire_for_parent_and_child(
+    monkeypatch: pytest.MonkeyPatch, harness: str, parent: str, child: str
 ) -> None:
-    for name, value in provider_handoff_env(_router_route(model)).items():
-        monkeypatch.setenv(name, value)
-    env = _acp("copilot --acp", {"PATH": "/bin"})
-    assert (env["COPILOT_MODEL"], env["COPILOT_PROVIDER_WIRE_API"]) == (model, api)
+    # The CLI inherits one process-wide wire for both models, regardless of which starts it.
+    for model in (parent, child):
+        url = f"{_ROUTER_URL}/agent-1" if harness == "acp" else _ROUTER_URL
+        handoff = provider_handoff_env(_router_route(model, url))
+        if harness == "acp":
+            for name, value in handoff.items():
+                monkeypatch.setenv(name, value)
+            env = _acp("copilot --acp", {})
+        else:
+            launch = copilot_routes.native_launch_contribution(
+                LaunchRequest(LaunchStage.NATIVE_SESSION, harness, harness, None, handoff)
+            )
+            assert launch is not None
+            env = launch.env
+        assert (env["COPILOT_MODEL"], env["COPILOT_PROVIDER_WIRE_API"]) == (model, "responses")
 
 
 @pytest.mark.parametrize(("model", "api"), _ROUTER_APIS)
