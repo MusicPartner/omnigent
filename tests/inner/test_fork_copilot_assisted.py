@@ -115,9 +115,12 @@ async def test_only_a_confirmed_stop_keeps_the_sdk_conversation(monkeypatch, out
     started, stopped = asyncio.Event(), asyncio.Event()
     send = _FakeSession.send_and_wait
     ids = []
+    notes = []
 
     async def sending(session, prompt, **options):
         ids.append(session.session_id)
+        hooks = state["create_kwargs"][-1]["hooks"]["handlers"]
+        notes.append(await hooks["on_user_prompt_submitted"]({"prompt": prompt}, {}))
         await send(session, prompt, **options)
         if len(ids) == 1:
             started.set()
@@ -149,8 +152,15 @@ async def test_only_a_confirmed_stop_keeps_the_sdk_conversation(monkeypatch, out
         await adapter.run_turn(CreateResponseRequest(model="test", input=history), ctx)
         if outcome == "timeout":
             assert ids[0] != ids[1] and "Old request" in state["sent"][1]
+            assert notes == [None, None]
         else:
             assert ids[0] == ids[1] and state["sent"] == ["Old request", "Next"]
+            ctx = TurnContext(
+                response_id="later", event_queue=asyncio.Queue(), cancelled=asyncio.Event()
+            )
+            await adapter.run_turn(CreateResponseRequest(model="test", input="Later"), ctx)
+            note = "the user stopped this request before it was finished and no longer wants it."
+            assert notes == [None, {"additionalContext": note}, None]
     finally:
         turn.cancel()
         await asyncio.gather(turn, return_exceptions=True)
