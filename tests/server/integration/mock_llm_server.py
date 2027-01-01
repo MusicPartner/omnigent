@@ -1156,8 +1156,17 @@ async def create_response(
         accepted_at_ns = _time_mod.time_ns()
         _state.request_count += 1
         _state.captured_requests.append(parsed)
-        queue = _state.resolve_queue_for_request(parsed)
-        qr = queue.next()
+        # Guardian can use the parent model and quote its input. Route the
+        # explicitly scripted reviewer fallback before the turn queues.
+        metadata = parsed.get("client_metadata") if isinstance(parsed, dict) else None
+        is_guardian = (
+            isinstance(metadata, dict) and metadata.get("x-openai-subagent") == "guardian"
+        ) or request.headers.get("x-openai-subagent") == "guardian"
+        review_queue = _state.queues.get("codex-auto-review") if is_guardian else None
+        if review_queue is not None and review_queue.fallback is not None:
+            qr = review_queue.fallback
+        else:
+            qr = _state.resolve_queue_for_request(parsed).next()
 
     await _record_evidence_async("request", parsed, accepted_at_ns)
 

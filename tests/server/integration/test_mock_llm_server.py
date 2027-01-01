@@ -242,6 +242,38 @@ def test_explicit_keys_and_unrouted_default_still_replace(monkeypatch, key):
         assert len(mock_llm_server._state.queues) == 1
 
 
+@pytest.mark.parametrize("carrier", ["metadata", "header"])
+def test_guardian_on_parent_model_does_not_consume_the_turn_queue(monkeypatch, carrier):
+    monkeypatch.setattr(mock_llm_server, "_state", MockState())
+    with TestClient(mock_llm_server.app) as client:
+        client.post(
+            "/mock/set_fallback", json={"key": "codex-auto-review", "text": "review response"}
+        ).raise_for_status()
+        client.post(
+            "/mock/configure",
+            json={
+                "key": "native-model",
+                "match": "turn nonce",
+                "required_tools": ["mcp__omnigent"],
+                "responses": [{"text": "turn response"}],
+            },
+        ).raise_for_status()
+        body = {
+            "model": "native-model",
+            "input": "turn nonce",
+            "tools": [{"type": "namespace", "name": "mcp__omnigent"}],
+        }
+        marker = {"x-openai-subagent": "guardian"}
+        review = client.post(
+            "/v1/responses",
+            json={**body, "client_metadata": marker} if carrier == "metadata" else body,
+            headers=marker if carrier == "header" else None,
+        ).raise_for_status()
+        assert review.json()["output"][0]["content"][0]["text"] == "review response"
+        turn = client.post("/v1/responses", json=body).raise_for_status()
+        assert turn.json()["output"][0]["content"][0]["text"] == "turn response"
+
+
 def test_tool_guard_cannot_be_bypassed_by_model_or_default(monkeypatch):
     monkeypatch.setattr(mock_llm_server, "_state", MockState())
     with TestClient(mock_llm_server.app) as client:
