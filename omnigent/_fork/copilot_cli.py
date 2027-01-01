@@ -183,6 +183,23 @@ def _run_turn(original: Any, module: Any) -> Any:
     )
 
 
+def _interrupt(original: Any, module: Any) -> Any:
+    from omnigent.inner.acp_copilot_policy_hook import stop_turn
+
+    @functools.wraps(original)
+    async def interrupt_session(self: Any, session_key: str) -> bool:
+        if drives_copilot_cli(self):
+            stop_turn(self)
+            prompt = self._pending.get(self._active_prompt_request_id)
+            if prompt is not None and self._cancel_grace_deadline is None:
+                # A prompt reply alone does not wake the notification queue. Its two-second
+                # poll would consume the adapter's entire settlement deadline.
+                prompt.add_done_callback(lambda _: self._queue.put_nowait({}))
+        return await original(self, session_key)
+
+    return interrupt_session
+
+
 def _history_prefix(original: Any, _module: Any) -> Any:
     from omnigent.inner.copilot_sdk_session import stop_as_note
 
@@ -206,7 +223,23 @@ register_launch_contributor(
     )
 )
 
+register(
+    Patch(
+        _EXECUTOR,
+        "AcpExecutor.resumes_after_interrupt",
+        lambda _original, _module: drives_copilot_cli,
+        None,
+        "let the adapter settle a stopped Copilot turn before releasing its stream",
+        create=True,
+    )
+)
 for _attr, _factory, _fingerprint, _why in (
+    (
+        "AcpExecutor.interrupt_session",
+        _interrupt,
+        "69180b524d8e0451",
+        "wake a quiet Copilot turn when its prompt answers the cancellation",
+    ),
     (
         "AcpExecutor._start_process",
         _modes("wrap_start"),

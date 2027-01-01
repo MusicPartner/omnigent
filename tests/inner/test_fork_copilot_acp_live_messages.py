@@ -27,8 +27,16 @@ _NOTICE = {"type": FRAMEWORK_NOTICE_BLOCK_TYPE, "context": "Sent by another pers
 class _Agent:
     """An ACP agent whose prompt stays open until the test ends it."""
 
-    def __init__(self, monkeypatch: pytest.MonkeyPatch, *, steers: bool = True) -> None:
-        config = AcpAgentConfig(command="example --acp", omnigent_mcp=False)
+    def __init__(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        *,
+        steers: bool = True,
+        command: str = "example --acp",
+    ) -> None:
+        config = AcpAgentConfig(command=command, omnigent_mcp=False)
+        self.prompts: list[dict[str, Any]] = []
+        self.cancel = asyncio.Event()
         self.executor = AcpExecutor(config)
         self.stdout = asyncio.StreamReader()
         self.steers = steers
@@ -46,7 +54,10 @@ class _Agent:
         method, answer = request["method"], {"result": {"sessionId": "s"}}
         if method == "initialize" and self.steers:
             answer = {"result": {"_meta": {"steering": {"supported": True}}}}
+        elif method == "session/new" and self.prompts:
+            answer = {"result": {"sessionId": "replacement"}}
         elif method == "session/prompt":
+            self.prompts.append(request["params"])
             self.prompt.set_result(request["id"])
             return
         elif method == "_session/steering":
@@ -55,6 +66,7 @@ class _Agent:
                 return
             answer = self.outcome
         elif method == "session/cancel":
+            self.cancel.set()
             return
         self._say(id=request["id"], **answer)
 
@@ -103,6 +115,142 @@ class _Agent:
         taken: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
         self.messages.put_nowait((content, taken))
         return await taken
+
+
+@pytest.mark.parametrize("reason", ["cancelled", "end_turn", None])
+async def test_only_a_settled_copilot_turn_keeps_its_session(
+    monkeypatch: pytest.MonkeyPatch, reason: str | None
+) -> None:
+    from unittest.mock import AsyncMock
+
+    from omnigent.inner import acp_copilot_policy_hook as hook
+    from omnigent.runtime.harnesses import _executor_adapter as adapter
+    from omnigent.runtime.harnesses._scaffold import TurnContext
+    from omnigent.server.schemas import CreateResponseRequest
+
+    agent = _Agent(monkeypatch, command="copilot --acp")
+    executor = agent.executor
+    monkeypatch.setattr(executor, "close", AsyncMock())
+    monkeypatch.setattr(adapter, "_INTERRUPT_SETTLE_TIMEOUT_S", 0.5 if reason else 0.05)
+    harness = adapter.ExecutorAdapter(executor_factory=lambda: executor, session_key="key")
+    ctx = TurnContext(response_id="r", event_queue=asyncio.Queue(), cancelled=asyncio.Event())
+    harness._in_flight["r"] = ctx
+    reader = asyncio.create_task(executor._read_stdout())
+    request = CreateResponseRequest(model="test", input="Fix the login")
+    turn = asyncio.create_task(harness.run_turn(request, ctx))
+    try:
+        prompt = await asyncio.wait_for(agent.prompt, 5)
+        args = {"command": "echo example"}
+        params = {
+            "toolCall": {"toolCallId": "call", "kind": "execute", "rawInput": args},
+            "options": [{"kind": "allow_once", "optionId": "once"}],
+        }
+        hook.note_accepted(executor, "call", args)
+        assert hook.was_accepted(executor, params)
+        stop = asyncio.create_task(harness._handle_interrupt_event())
+        await asyncio.wait_for(agent.cancel.wait(), 5)
+        if reason:
+            assert not stop.done()
+            deadline = executor._cancel_grace_deadline
+            assert await executor.interrupt_session("key")
+            assert deadline == executor._cancel_grace_deadline
+            agent._say(id=prompt, result={"stopReason": reason})
+        await asyncio.wait_for(stop, 5)
+        if not reason:
+            assert harness._executor is None
+            assert await harness._prepare_turn_retry()
+            return
+        assert harness._executor is executor and turn.done()
+        await turn
+        agent.prompt = asyncio.get_running_loop().create_future()
+        messages = [
+            {"type": "message", "role": "user", "content": text}
+            for text in ("Fix the login", "Continue")
+        ]
+        request = CreateResponseRequest(model="test", input=messages)
+        ctx = TurnContext(
+            response_id="next", event_queue=asyncio.Queue(), cancelled=asyncio.Event()
+        )
+        turn = asyncio.create_task(harness.run_turn(request, ctx))
+        next_prompt = await asyncio.wait_for(agent.prompt, 5)
+        assert [p["sessionId"] for p in agent.prompts] == ["s", "s"]
+        assert agent.prompts[-1]["prompt"] == [{"type": "text", "text": "Continue"}]
+        assert not hook.was_accepted(executor, params)
+        agent._say(id=next_prompt, result={"stopReason": "end_turn"})
+        await asyncio.wait_for(turn, 5)
+    finally:
+        turn.cancel()
+        reader.cancel()
+        await asyncio.gather(turn, reader, return_exceptions=True)
+
+
+async def test_late_approval_and_tool_result_do_not_follow_the_next_prompt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from omnigent.inner import acp_copilot_policy_hook as hook
+    from omnigent.inner.acp_assisted import AssistedGate
+
+    executor = _Agent(monkeypatch, command="copilot --acp").executor
+    executor._active_prompt_request_id = 1
+    executor._session_id = "s"
+    gate = AssistedGate(executor)
+    waiting = asyncio.Event()
+    release = asyncio.Event()
+    phases = []
+
+    async def evaluate(phase: str, data: dict) -> Any:
+        phases.append(phase)
+        if phase == "PHASE_TOOL_CALL":
+            return SimpleNamespace(action="POLICY_ACTION_ASK")
+        await release.wait()
+        return SimpleNamespace(action="POLICY_ACTION_DENY", reason="old result")
+
+    async def approve(name: str, arguments: dict) -> bool:
+        waiting.set()
+        await release.wait()
+        return True
+
+    monkeypatch.setattr(executor, "_policy_evaluator", evaluate)
+    monkeypatch.setattr(executor, "_elicitation_handler", approve)
+    call = {"toolName": "bash", "toolCallId": "call", "toolArgs": {"command": "echo example"}}
+    result = {**call, "toolResult": "example"}
+    post = asyncio.create_task(gate._finished(result))
+    decision = asyncio.create_task(gate.decide(call))
+    await asyncio.wait_for(waiting.wait(), 5)
+    assert await executor.interrupt_session("key")
+    assert await gate._finished(result) == {}
+    assert phases == ["PHASE_TOOL_RESULT", "PHASE_TOOL_CALL"]
+    executor._active_prompt_request_id = 2
+    release.set()
+    assert await post == {}
+    assert (await decision or {}).get("permissionDecision") == "deny"
+    assert not getattr(executor, hook._ACCEPTED_ATTR)
+    assert not getattr(executor, hook._JUDGED_ATTR)
+
+
+async def test_stopped_prompt_refuses_permission_and_file_requests(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from unittest.mock import AsyncMock
+
+    executor = _Agent(monkeypatch, command="copilot --acp").executor
+    executor._active_prompt_request_id = 1
+    executor._session_id = "s"
+    assert await executor.interrupt_session("key")
+    send = AsyncMock()
+    handle = AsyncMock()
+    monkeypatch.setattr(executor, "_send", send)
+    monkeypatch.setattr(executor, "_fs_delegation", True)
+    for name in ("_decide_permission", "_handle_fs_read", "_handle_fs_write"):
+        monkeypatch.setattr(executor, name, handle)
+    for method in ("session/request_permission", "fs/read_text_file", "fs/write_text_file"):
+        await executor._respond_to_agent_request({"id": 7, "method": method, "params": {}})
+        reply = send.await_args.args[0]
+        if method == "session/request_permission":
+            assert reply["result"]["outcome"]["outcome"] == "cancelled"
+        else:
+            assert reply["error"]["code"] == -32800
+    handle.assert_not_awaited()
 
 
 async def test_a_message_joins_the_running_turn_once(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -188,6 +336,7 @@ async def test_an_agent_that_does_not_steer_and_a_stopped_turn_get_nothing(
     await other.end()
 
     stopped = _Agent(monkeypatch)
+    assert not stopped.executor.resumes_after_interrupt()
     await stopped.begin()
     assert await stopped.executor.interrupt_session("key")
     assert not await stopped.message("Something else")
