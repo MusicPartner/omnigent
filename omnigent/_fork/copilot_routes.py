@@ -2,20 +2,24 @@
 
 The Copilot SDK takes the route as its session ``provider``; the Copilot CLI agent
 (``copilot --acp``) and native Copilot take it as their ``COPILOT_PROVIDER_*`` environment.
-Each then sends its model calls to the gateway instead of GitHub Copilot. The Copilot CLI sees
-the key: ``COPILOT_PROVIDER_API_KEY`` is the only way that CLI takes a provider key.
+Mixed model-router connections also use a providers file to bind each model to its wire API.
+The key stays in ``COPILOT_PROVIDER_API_KEY``; the file contains only a command to read it.
 """
 
 from __future__ import annotations
 
 import dataclasses
 import functools
+import json
 import logging
 import os
+import sys
 from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from omnigent._platform import IS_WINDOWS
 from omnigent.acp_builtin_agents import builtin_started_by
 from omnigent.gateway_models import (
     copilot_model_for,
@@ -48,6 +52,10 @@ _PROVIDER_TYPE = "openai"
 # The Copilot CLI reads these; any inherited value could redirect or override ours.
 _CLI_PROVIDER_PREFIX = "COPILOT_PROVIDER_"
 _CLI_PROVIDERS_CONFIG = "COPILOT_PROVIDERS_CONFIG"
+_CLI_KEY = "COPILOT_PROVIDER_API_KEY"
+_CLI_PROVIDERS = {wire: f"omnigent-{wire}" for wire in ("completions", "responses")}
+_ACP_PROVIDER_FOLDER = "_copilot_provider_folder"
+_ACP_CLI_MODEL = "_copilot_cli_model"
 # Executor attributes: the model the next spawn should run, and the one the live agent runs.
 _WANTED_MODEL_ATTR = "_copilot_wanted_model"
 _SPAWNED_MODEL_ATTR = "_copilot_spawned_model"
@@ -59,6 +67,10 @@ _terminal_tokens: dict[str, str] = {}
 
 def route_model(route: PreparedRoute, requested: str | None) -> str | None:
     """The model of *route* that Copilot runs for *requested*; see ``copilot_model_for``."""
+    if requested and requested not in route.models:
+        provider, _, model = requested.partition("/")
+        if provider in _CLI_PROVIDERS.values():
+            requested = model
     return copilot_model_for(offered_models(route), requested)
 
 
@@ -170,18 +182,11 @@ def cli_provider_env(
         raise CopilotProviderError(refusal)
     family = route_family(route)
     info = _model_info(route, model)
-    # CLI sub-agents share the parent's wire. The model router can translate Responses
-    # for every model, but its Chat Completions endpoint cannot serve all of them.
-    wire = (
-        "responses"
-        if "model-router" in urlsplit(family.base_url).path.split("/")
-        else route_wire_api(route, model)
-    )
     env = {
         "COPILOT_PROVIDER_TYPE": _PROVIDER_TYPE,
         "COPILOT_PROVIDER_BASE_URL": family.base_url,
-        "COPILOT_PROVIDER_API_KEY": family.api_key or "",
-        "COPILOT_PROVIDER_WIRE_API": wire,
+        _CLI_KEY: family.api_key or "",
+        "COPILOT_PROVIDER_WIRE_API": route_wire_api(route, model),
         # Copilot's telemetry can carry the text of a prompt past the connection.
         **COPILOT_PRIVACY_ENV,
     }
@@ -197,6 +202,70 @@ def cli_provider_env(
             f"{name}: {value}" for name, value in route.headers
         )
     return env
+
+
+def _cli_model_ids(route: PreparedRoute, parent: str) -> dict[str, str]:
+    """The provider-qualified IDs for a model router that needs both APIs."""
+    family = route_family(route)
+    if "model-router" not in urlsplit(family.base_url).path.split("/"):
+        return {}
+    wires = {
+        model: route_wire_api(route, model) for model in dict.fromkeys([parent, *route.models])
+    }
+    if len(set(wires.values())) < 2:
+        return {}
+    return {model: f"{_CLI_PROVIDERS[wire]}/{model}" for model, wire in wires.items()}
+
+
+def _write_cli_providers(path: Path, route: PreparedRoute, model_ids: Mapping[str, str]) -> None:
+    from omnigent.inner.pi_mcp import _write_private_file
+
+    family = route_family(route)
+    if IS_WINDOWS:
+        from subprocess import list2cmdline
+
+        # Do not expand the key through cmd.exe: it can contain shell metacharacters.
+        command = list2cmdline(
+            [
+                sys.executable,
+                "-I",
+                "-S",
+                "-c",
+                f"import os; print(os.environ[{_CLI_KEY!r}], end='')",
+            ]
+        )
+    else:
+        command = f"printf '%s' \"${_CLI_KEY}\""
+    providers = [
+        {
+            "name": name,
+            "type": _PROVIDER_TYPE,
+            "baseUrl": family.base_url,
+            "wireApi": wire,
+            "apiKeyCommand": command,
+            "headers": dict(route.headers),
+        }
+        for wire, name in _CLI_PROVIDERS.items()
+    ]
+    models: list[dict[str, object]] = []
+    for model, qualified in model_ids.items():
+        entry: dict[str, object] = {"id": model, "provider": qualified.split("/", 1)[0]}
+        if info := _model_info(route, model):
+            if info.vision:
+                entry["capabilities"] = {"supports": {"vision": True}}
+            if info.max_prompt_tokens is not None:
+                entry["maxPromptTokens"] = info.max_prompt_tokens
+        models.append(entry)
+    payload = json.dumps({"providers": providers, "models": models}, ensure_ascii=False)
+    key = family.api_key
+    if key and json.dumps(key, ensure_ascii=False)[1:-1] in payload:
+        raise CopilotProviderError("The Copilot providers file would contain the connection key.")
+    if IS_WINDOWS:
+        from omnigent.windows_auth_tokens import write_private_bytes_file
+
+        write_private_bytes_file(path, payload.encode("utf-8"), what="Copilot providers")
+    else:
+        _write_private_file(path, payload.encode("utf-8"))
 
 
 def routed_provider(executor: Any) -> PreparedRoute | None:
@@ -279,12 +348,23 @@ def acp_spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
             )
         remove_env_prefix(env, _CLI_PROVIDER_PREFIX)
         remove_env_names(env, [_CLI_PROVIDERS_CONFIG])
-        model = getattr(executor, _WANTED_MODEL_ATTR, None) or route_model(route, None)
-        # A ``--model`` in the agent's command names one as well.
-        if refusal := _no_model_refusal(model or requested, "Copilot ACP"):
-            raise CopilotProviderError(refusal)
+        model = getattr(executor, _WANTED_MODEL_ATTR, None) or route_model(route, requested)
+        if model is None:
+            raise CopilotProviderError(_no_model_refusal(model, "Copilot ACP"))
         setattr(executor, _SPAWNED_MODEL_ATTR, model)
-        set_env_values(env, cli_provider_env(route, model, "Copilot ACP"))
+        cli_env = cli_provider_env(route, model, "Copilot ACP")
+        if model_ids := _cli_model_ids(route, model):
+            from tempfile import TemporaryDirectory
+
+            folder = getattr(executor, _ACP_PROVIDER_FOLDER, None)
+            if folder is None:
+                folder = TemporaryDirectory(prefix="omnigent-copilot-providers-")
+                setattr(executor, _ACP_PROVIDER_FOLDER, folder)
+            path = Path(folder.name) / "providers.json"
+            _write_cli_providers(path, route, model_ids)
+            cli_env.update({_CLI_PROVIDERS_CONFIG: str(path), "COPILOT_MODEL": model_ids[model]})
+            setattr(executor, _ACP_CLI_MODEL, model_ids[model])
+        set_env_values(env, cli_env)
     else:
         set_env_values(env, _sign_in_env(executor, env))
     return env_replacement(before, env)
@@ -351,9 +431,24 @@ def native_launch_contribution(request: LaunchRequest) -> LaunchContribution | N
         from omnigent._fork.copilot_native_launch import _not_supported
 
         raise _not_supported(refusal)
+    assert model is not None
+    env = cli_provider_env(route, model)
+    if model_ids := _cli_model_ids(route, model):
+        from omnigent.harnesses.copilot_native.bridge import (
+            bridge_dir_for_session_id,
+            prepare_bridge_files,
+        )
+
+        assert request.session_id is not None
+        bridge_dir = bridge_dir_for_session_id(request.session_id)
+        prepare_bridge_files(bridge_dir)
+        path = bridge_dir / "providers.json"
+        _write_cli_providers(path, route, model_ids)
+        model = model_ids[model]
+        env.update({_CLI_PROVIDERS_CONFIG: str(path), "COPILOT_MODEL": model})
     inherited = [*os.environ, *(request.env or {})]
     return LaunchContribution(
-        env=cli_provider_env(route, model),
+        env=env,
         env_unset=frozenset(
             {
                 KEY_ENV,
@@ -366,6 +461,52 @@ def native_launch_contribution(request: LaunchRequest) -> LaunchContribution | N
         # Always named: a settings file in the repository would replace ``COPILOT_MODEL``.
         args=("--model", model) if model and model != requested else (),
     )
+
+
+def wrap_acp_launch(
+    original: Callable[..., tuple[str, list[str]]],
+) -> Callable[..., tuple[str, list[str]]]:
+    @functools.wraps(original)
+    def launch(executor: Any, spawn_env_names: tuple[str, ...]) -> tuple[str, list[str]]:
+        model = getattr(executor, _ACP_CLI_MODEL, None)
+        if not model or _CLI_PROVIDERS_CONFIG not in spawn_env_names:
+            return original(executor, spawn_env_names)
+        from omnigent.inner.acp_copilot_policy_hook import _with_read_root
+
+        os_env = executor._os_env
+        try:
+            if os_env is not None:
+                folder = getattr(executor, _ACP_PROVIDER_FOLDER)
+                executor._os_env = _with_read_root(os_env, folder.name)
+                if IS_WINDOWS:
+                    executor._os_env = _with_read_root(
+                        executor._os_env, str(Path(sys.executable).parent)
+                    )
+            binary, argv = original(executor, spawn_env_names)
+        finally:
+            executor._os_env = os_env
+        return binary, [
+            *argv,
+            "--model",
+            model,
+            "--excluded-tools=fetch_copilot_cli_documentation",
+        ]
+
+    return launch
+
+
+def wrap_acp_close(original: Callable[..., Any]) -> Callable[..., Any]:
+    @functools.wraps(original)
+    async def close(executor: Any) -> None:
+        try:
+            await original(executor)
+        finally:
+            if folder := getattr(executor, _ACP_PROVIDER_FOLDER, None):
+                folder.cleanup()
+                setattr(executor, _ACP_PROVIDER_FOLDER, None)
+                setattr(executor, _ACP_CLI_MODEL, None)
+
+    return close
 
 
 def wrap_acp_run_turn(
@@ -387,8 +528,8 @@ def wrap_acp_run_turn(
         config: ExecutorConfig | None = None,
     ) -> AsyncGenerator[Any, None]:
         route = routed_provider(self)
+        agent = self._config
         if route is not None:
-            agent = self._config
             pick = (config.model if config else None) or agent.default_model or agent.model
             model = route_model(route, pick)
             setattr(self, _WANTED_MODEL_ATTR, model)
@@ -400,13 +541,23 @@ def wrap_acp_run_turn(
                 # close() drops the Omnigent tool relay the old cache still names.
                 self._mcp = type(self._mcp)(label=agent.name)
                 self._active_model = None
-            if config is not None:
+            if model is not None and (model_ids := _cli_model_ids(route, model)):
+                config = dataclasses.replace(config or ExecutorConfig(), model=model_ids[model])
+                if available := getattr(agent, "available_models", ()):
+                    self._config = dataclasses.replace(
+                        agent,
+                        available_models=tuple(model_ids.get(item, item) for item in available),
+                    )
+            elif config is not None:
                 config = dataclasses.replace(config, model=model)
         turn = original(self, messages, tools, system_prompt, config)
         try:
             async for event in turn:
                 yield event
         finally:
-            await turn.aclose()
+            try:
+                await turn.aclose()
+            finally:
+                self._config = agent
 
     return _run_turn

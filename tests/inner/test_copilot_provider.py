@@ -816,29 +816,74 @@ def _router_route(model: str, url: str = _ROUTER_URL) -> PreparedRoute:
 
 
 @pytest.mark.parametrize("harness", ["copilot-native", "acp"])
-@pytest.mark.parametrize(
-    ("parent", "child"),
-    [(_CLAUDE, "openai:gpt-6-luna"), (_CLAUDE, _GEMINI), ("openai:gpt-6-luna", _CLAUDE)],
-    ids=["claude-to-gpt", "claude-to-gemini", "gpt-to-claude"],
-)
-def test_copilot_cli_router_launch_has_one_wire_for_parent_and_child(
-    monkeypatch: pytest.MonkeyPatch, harness: str, parent: str, child: str
+@pytest.mark.parametrize("parent_is_claude", [True, False], ids=["claude-parent", "gpt-parent"])
+async def test_copilot_cli_router_uses_separate_wires_for_parent_and_child(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    harness: str,
+    parent_is_claude: bool,
 ) -> None:
-    # The CLI inherits one process-wide wire for both models, regardless of which starts it.
-    for model in (parent, child):
-        url = f"{_ROUTER_URL}/agent-1" if harness == "acp" else _ROUTER_URL
-        handoff = provider_handoff_env(_router_route(model, url))
-        if harness == "acp":
-            for name, value in handoff.items():
-                monkeypatch.setenv(name, value)
-            env = _acp("copilot --acp", {})
-        else:
-            launch = copilot_routes.native_launch_contribution(
-                LaunchRequest(LaunchStage.NATIVE_SESSION, harness, harness, None, handoff)
-            )
-            assert launch is not None
-            env = launch.env
-        assert (env["COPILOT_MODEL"], env["COPILOT_PROVIDER_WIRE_API"]) == (model, "responses")
+    import tempfile
+
+    from omnigent.harnesses.copilot_native import bridge
+
+    gpt = "openai:gpt-6-luna"
+    parent, child = (_CLAUDE, gpt) if parent_is_claude else (gpt, _CLAUDE)
+    parent_wire, child_wire = (
+        ("completions", "responses") if parent_is_claude else ("responses", "completions")
+    )
+    url = f"{_ROUTER_URL}/agent-1" if harness == "acp" else _ROUTER_URL
+    route = _router_route(parent, url)
+    handoff = provider_handoff_env(route)
+    executor = SimpleNamespace(
+        _config=SimpleNamespace(command="copilot --acp"),
+        _argv=["copilot", "--acp"],
+        _os_env=None,
+    )
+    if harness == "acp":
+        monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+        for name, value in handoff.items():
+            monkeypatch.setenv(name, value)
+        env = _acp_env(executor, {})
+        launch = copilot_routes.wrap_acp_launch(lambda _executor, _env: ("copilot", ["--acp"]))
+        _, args = launch(executor, tuple(env))
+        assert "--excluded-tools=fetch_copilot_cli_documentation" in args
+    else:
+        monkeypatch.setattr(bridge, "_BRIDGE_ROOT", tmp_path)
+        contribution = copilot_routes.native_launch_contribution(
+            LaunchRequest(LaunchStage.NATIVE_SESSION, harness, harness, "fixture-session", handoff)
+        )
+        assert contribution is not None
+        env, args = contribution.env, contribution.args
+    selected = f"omnigent-{parent_wire}/{parent}"
+    assert list(args)[list(args).index("--model") + 1] == env["COPILOT_MODEL"] == selected
+    assert env["COPILOT_PROVIDER_WIRE_API"] == parent_wire
+    assert env["COPILOT_PROVIDER_API_KEY"] == KEY
+    assert all(KEY not in arg for arg in args)
+
+    path = Path(env["COPILOT_PROVIDERS_CONFIG"])
+    text = path.read_text(encoding="utf-8")
+    assert KEY not in text
+    config = json.loads(text)
+    providers = {provider["name"]: provider for provider in config["providers"]}
+    models = {model["id"]: model["provider"] for model in config["models"]}
+    assert (providers[models[parent]]["wireApi"], providers[models[child]]["wireApi"]) == (
+        parent_wire,
+        child_wire,
+    )
+    for provider in providers.values():
+        assert provider["baseUrl"] == url
+        assert "apiKey" not in provider
+        assert "COPILOT_PROVIDER_API_KEY" in provider["apiKeyCommand"]
+    assert route_model(route, selected) == parent
+
+    if harness == "acp":
+
+        async def close_process(_executor: Any) -> None:
+            assert path.is_file()
+
+        await copilot_routes.wrap_acp_close(close_process)(executor)
+        assert not path.exists()
 
 
 @pytest.mark.parametrize(("model", "api"), _ROUTER_APIS)
