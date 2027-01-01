@@ -421,16 +421,25 @@ async def test_codex_cold_resume_survives_compaction_omitted_screenshot(
         f"stderr={proc.stderr[-2000:]!r}"
     )
 
-    # The valid image reference must survive the replay untouched. Codex versions
-    # that reject remote images in tool results replace that URL with a notice.
+    # Omnigent preserved the URL in the rollout above. Codex can replace a
+    # remote image with its explicit unsupported-URL notice before transmission.
+    remote_image_notice = "image content omitted because remote image URLs are not supported"
     outgoing = json.dumps(provider.requests)
     (tmp_path / "provider-requests.json").write_text(outgoing)
     if item_type == "message":
-        assert _VALID_IMAGE_URL in outgoing, (
-            "the replay dropped a valid image URL from the compacted history"
-        )
+        assert any(
+            {"type": "input_text", "text": "And a linked image."} in content
+            and any(
+                block.get("image_url") == _VALID_IMAGE_URL
+                or block == {"type": "input_text", "text": remote_image_notice}
+                for block in content
+            )
+            for body in provider.requests
+            for item in body["input"]
+            if item.get("type") == "message" and item.get("role") == "user"
+            for content in [item["content"]]
+        ), "the linked-image message lost both the preserved URL and its unsupported-image notice"
     else:
-        assert (
-            _VALID_IMAGE_URL in outgoing
-            or "image content omitted because remote image URLs are not supported" in outgoing
-        ), "the native request lost both the preserved image URL and its unsupported-image notice"
+        assert _VALID_IMAGE_URL in outgoing or remote_image_notice in outgoing, (
+            "the native request lost both the preserved image URL and its unsupported-image notice"
+        )
