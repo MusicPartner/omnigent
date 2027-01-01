@@ -15,7 +15,7 @@ import socket
 import threading
 import time
 from collections.abc import Callable, Iterator
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -609,6 +609,21 @@ def test_stop_frees_copilot_and_closes_the_card(
     later = time.time() - hooks._STOP_REACH_S
     os.utime(bridge_dir / "stop", (later, later))
     assert "The user stopped this turn." not in _hook(plugin, event, payload).values()
+
+
+def test_stop_wins_when_the_approval_arrives_in_the_same_poll(
+    relay: Any, bridge_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    waiting = hooks._Wait(relay, lambda: False)
+    approval: Future[bool] = Future()
+
+    def stop_then_approve(*_args: object, **_kwargs: object) -> None:
+        (bridge_dir / "stop").write_text("1", encoding="utf-8")
+        approval.set_result(True)
+
+    monkeypatch.setattr("concurrent.futures.wait", stop_then_approve)
+    with pytest.raises(hooks._EndedError, match="The user stopped this turn"):
+        waiting.until(approval)
 
 
 def test_a_call_sent_just_after_stop_does_not_wait(
