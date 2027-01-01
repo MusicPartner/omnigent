@@ -310,7 +310,7 @@ class ManagedConnection:
         from omnigent._fork.project_connection_reviewer import without_reviewer
 
         if self.catalog is None and not self.native_catalog_families:
-            return without_reviewer(self.models)
+            return without_reviewer(self.models, self.passthrough_families)
         result = []
         configured = self.configured_models
         native_families = self.native_catalog_families
@@ -346,7 +346,7 @@ class ManagedConnection:
                 if entry:
                     merged.pop("auto", None)
                 result.append(merged)
-        return without_reviewer(result)
+        return without_reviewer(result, self.passthrough_families)
 
     @property
     def inference_families(self) -> tuple[str, ...]:

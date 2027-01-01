@@ -11,12 +11,13 @@ from __future__ import annotations
 
 import functools
 import json
-from collections.abc import Awaitable, Callable, Iterable, Sequence
+import os
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from omnigent._fork.patches import Patch, register
-from omnigent.gateway_models import backing_name
+from omnigent.gateway_models import backing_name, model_families, models_for_family
 from omnigent.models.model_fallbacks import CODEX_APPROVAL_REVIEWER
 
 if TYPE_CHECKING:
@@ -33,13 +34,21 @@ def _prefix(model_id: str) -> str:
     return model_id.removesuffix(backing_name(model_id))
 
 
-def without_reviewer(models: Iterable[dict[str, Any]]) -> tuple[dict[str, Any], ...]:
-    """Offer the reviewer to a harness only when explicitly saved for it."""
-    return tuple(
-        model
-        for model in models
-        if not model.get("auto") or backing_name(model["id"]) != _REVIEWER_MODEL
-    )
+def without_reviewer(
+    models: Iterable[dict[str, Any]], passthrough_families: Sequence[str]
+) -> tuple[dict[str, Any], ...]:
+    """Reserve the reviewer on inference-key connections."""
+    offered = []
+    for model in models:
+        if backing_name(model["id"]) != _REVIEWER_MODEL:
+            offered.append(model)
+        elif not model.get("auto"):
+            passthrough = [
+                family for family in model_families(model) if family in passthrough_families
+            ]
+            if passthrough:
+                offered.append({**model, "harnesses": passthrough})
+    return tuple(offered)
 
 
 def reviewer_model(connection: DeliveredConnection, model: str) -> str | None:
@@ -129,29 +138,67 @@ def reviewed_catalog(
     return {**catalog, "models": entries}
 
 
+def _project_catalog(catalog: dict[str, Any], models: Sequence[str]) -> dict[str, Any]:
+    """List gateway IDs for spawning and keep Codex's display names and metadata."""
+    entries = {entry["slug"]: entry for entry in catalog["models"]}
+    plain = next((entry for entry in entries.values() if not entry.get("tool_mode")), {})
+    generic = _generic_entry(plain.get("base_instructions") or "", None)
+    visible = dict.fromkeys(
+        model for model in models if backing_name(model) not in {_REVIEWER_MODEL, _CODEX_REVIEWER}
+    )
+    for model in visible:
+        backing = backing_name(model)
+        source = (
+            entries.get(model) or entries.get(backing) or entries.get(_prefix(model)) or generic
+        )
+        entries[model] = {
+            **source,
+            "slug": model,
+            "display_name": source.get("display_name") or backing,
+            "visibility": "list",
+        }
+    for slug, entry in entries.items():
+        if slug not in visible and entry.get("visibility") == "list":
+            entries[slug] = {**entry, "visibility": "hide"}
+    return {**catalog, "models": list(entries.values())}
+
+
 async def _session_catalog(
-    server: Any, connection: DeliveredConnection, models: Sequence[str]
-) -> Path:
-    """Write the session's own catalog, in which the connection's reviewer reviews."""
+    home: Path,
+    *,
+    command: Sequence[str],
+    overrides: Sequence[str],
+    env: Mapping[str, str],
+    cwd: Path,
+    models: Sequence[str],
+    reviewed: tuple[DeliveredConnection, Sequence[str]] | None = None,
+) -> str:
+    """Materialize the launch's catalog in its private Codex home."""
     import asyncio
 
     from omnigent.inner.codex_executor import _run_codex_debug_models
 
-    overrides = [arg for override in server.config_overrides for arg in ("-c", override)]
     catalog = await asyncio.to_thread(
         _run_codex_debug_models,
-        [server.codex_path, *overrides, "debug", "models"],
-        env={**server.env, "CODEX_HOME": str(server.codex_home)},
+        [
+            *command,
+            *(arg for override in overrides for arg in ("-c", override)),
+            "debug",
+            "models",
+        ],
+        env={**env, "CODEX_HOME": str(home)},
         timeout=_CATALOG_SECONDS,
-        cwd=server.cwd,
+        cwd=cwd,
     )
     if catalog is None:
-        # Without its models Codex would review with the session's own.
         raise RuntimeError("Codex did not list its models. Start the session again.")
-    target = server.codex_home / _CATALOG_FILE
-    reviewed = json.dumps(reviewed_catalog(catalog, connection, models))
-    await asyncio.to_thread(target.write_text, reviewed, encoding="utf-8")
-    return target
+    if reviewed is not None:
+        catalog = reviewed_catalog(catalog, *reviewed)
+    target = home / _CATALOG_FILE
+    await asyncio.to_thread(
+        target.write_text, json.dumps(_project_catalog(catalog, models)), encoding="utf-8"
+    )
+    return f"{_CATALOG_KEY}={json.dumps(str(target))}"
 
 
 def _connection_reviews(
@@ -165,10 +212,45 @@ def _connection_reviews(
         # A configured launcher brings its own live catalog, which a later override would replace.
         if reviewed is None or self.app_server_command:
             return
-        catalog = await _session_catalog(self, *reviewed)
-        self.config_overrides.append(f"{_CATALOG_KEY}={json.dumps(str(catalog))}")
+        models = models_for_family(reviewed[0].models, "codex")
+        catalog = await _session_catalog(
+            self.codex_home,
+            command=(self.codex_path,),
+            overrides=self.config_overrides,
+            env=self.env,
+            cwd=self.cwd,
+            models=[entry["id"] for entry in models],
+            reviewed=reviewed,
+        )
+        self.config_overrides.append(catalog)
 
     return _prepare_launch_model_catalog
+
+
+def _sdk_project_catalog(
+    original: Callable[..., Awaitable[Any]], _module: Any
+) -> Callable[..., Awaitable[Any]]:
+    @functools.wraps(original)
+    async def spawn(self: Any, overrides: Sequence[str], proc_env: dict[str, str]) -> Any:
+        models = getattr(self, "project_catalog_models", None)
+        if models is not None:
+            home = self._codex_home_dir
+            target = home / _CATALOG_FILE
+            if target.is_file():  # An early app-server exit retries in the same private home.
+                catalog = f"{_CATALOG_KEY}={json.dumps(str(target))}"
+            else:
+                catalog = await _session_catalog(
+                    home,
+                    command=(self._worker_launch.launch_path,),
+                    overrides=overrides,
+                    env=proc_env,
+                    cwd=Path(self._cwd or os.getcwd()),
+                    models=models,
+                )
+            overrides = (*overrides, catalog)
+        return await original(self, overrides, proc_env)
+
+    return spawn
 
 
 register(
@@ -178,5 +260,15 @@ register(
         _connection_reviews,
         "aa9d4289a883b784",
         "a small fixed model reviews Codex's approval requests on a connection",
+    )
+)
+register(
+    Patch(
+        "omnigent.inner.codex_executor",
+        "_CodexAppServerSession._spawn_and_initialize",
+        _sdk_project_catalog,
+        "d6c9657484339691",
+        "Codex SDK spawns with the project's gateway model IDs",
+        layer=-1,  # Probe with the final launch overrides.
     )
 )

@@ -50,6 +50,7 @@ class SdkConnectionHandoff:
     :param config_overrides: Codex ``-c`` overrides selecting the generated provider.
     :param models: The connection's entries for the family; a Codex entry's ``id`` is the
         name Codex sends.
+    :param codex_project_catalog: List the supplied Codex models for an inference-key launch.
     """
 
     family: str
@@ -57,6 +58,7 @@ class SdkConnectionHandoff:
     settings_env: dict[str, str] = field(default_factory=dict, repr=False)
     config_overrides: tuple[str, ...] = ()
     models: tuple[dict[str, Any], ...] = ()
+    codex_project_catalog: bool = False
 
     def model_name(self, requested: str) -> str | None:
         """The connection's name for *requested*; ``None`` when it lists only others.
@@ -78,6 +80,7 @@ def handoff_env(
     settings_env: Mapping[str, str] | None = None,
     config_overrides: tuple[str, ...] = (),
     models: Sequence[Mapping[str, Any]] = (),
+    codex_project_catalog: bool = False,
 ) -> dict[str, str]:
     """The environment the runner gives an SDK harness for a managed connection.
 
@@ -86,6 +89,7 @@ def handoff_env(
     :param settings_env: Claude's values to pin in the private ``--settings`` file.
     :param config_overrides: Codex ``-c`` overrides.
     :param models: The connection's entries for the family, named as the harness sends them.
+    :param codex_project_catalog: List the supplied Codex models for an inference-key launch.
     """
     payload = {
         "family": family,
@@ -93,6 +97,7 @@ def handoff_env(
         "settings_env": dict(settings_env or {}),
         "config_overrides": list(config_overrides),
         "models": [dict(model) for model in models],
+        "codex_project_catalog": codex_project_catalog,
     }
     return {HANDOFF_ENV: json.dumps(payload)}
 
@@ -125,6 +130,7 @@ def take_handoff(environ: MutableMapping[str, str]) -> SdkConnectionHandoff | No
             dict(data.get("settings_env") or {}),
             tuple(str(o) for o in data.get("config_overrides") or ()),
             tuple(dict(m) for m in data.get("models") or ()),
+            data.get("codex_project_catalog") is True,
         )
     except (ValueError, KeyError, TypeError, AttributeError):
         raise SdkConnectionError(
@@ -296,10 +302,22 @@ def wrap_build_codex_executor(original: Callable[[], Any]) -> Callable[[], Any]:
         # A failed turn builds a new executor in the same worker, after the handoff was removed.
         handoff = taken = take_handoff(os.environ) or taken
         executor = original()
-        if handoff is not None:
-            _apply(executor._env, handoff)
-            executor._codex_config_overrides.extend(handoff.config_overrides)
-            executor.run_turn = _on_connection_model(executor.run_turn, handoff)
+        if handoff is None:
+            return executor
+        _apply(executor._env, handoff)
+        executor._codex_config_overrides.extend(handoff.config_overrides)
+        executor.run_turn = _on_connection_model(executor.run_turn, handoff)
+        if handoff.codex_project_catalog:
+            factory = executor._app_session_factory
+            models = tuple(str(model["id"]) for model in handoff.models)
+
+            @functools.wraps(factory)
+            def create(**kwargs: Any) -> Any:
+                session = factory(**kwargs)
+                session.project_catalog_models = models
+                return session
+
+            executor._app_session_factory = create
         return executor
 
     return build
