@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import functools
 import json
+import logging
 import os
+import subprocess
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -27,7 +29,10 @@ _REVIEWER_MODEL = CODEX_APPROVAL_REVIEWER.model_ids[0]
 _CODEX_REVIEWER = "codex-auto-review"
 _CATALOG_KEY = "model_catalog_json"
 _CATALOG_FILE = "connection_model_catalog.json"
+_FALLBACK_CATALOG_FILE = "connection_unavailable_catalog.json"
 _CATALOG_SECONDS = 30
+_SDK_CATALOG_SECONDS = 3
+_logger = logging.getLogger(__name__)
 
 
 def _prefix(model_id: str) -> str:
@@ -163,6 +168,28 @@ def _project_catalog(catalog: dict[str, Any], models: Sequence[str]) -> dict[str
     return {**catalog, "models": list(entries.values())}
 
 
+def _read_sdk_catalog(
+    argv: Sequence[str], *, env: Mapping[str, str], timeout: float, cwd: Path | None = None
+) -> dict[str, Any] | None:
+    """Read the catalog without forwarding potentially sensitive CLI diagnostics."""
+    from omnigent.inner import _proc
+    from omnigent.inner.codex_executor import _valid_model_catalog
+
+    try:
+        result = _proc.run_isolated(
+            argv,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            env=env,
+            cwd=cwd,
+            timeout=timeout,
+        )
+        catalog = json.loads(result.stdout) if result.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    return catalog if _valid_model_catalog(catalog) else None
+
+
 async def _session_catalog(
     home: Path,
     *,
@@ -179,7 +206,7 @@ async def _session_catalog(
     from omnigent.inner.codex_executor import _run_codex_debug_models
 
     catalog = await asyncio.to_thread(
-        _run_codex_debug_models,
+        _run_codex_debug_models if reviewed is not None else _read_sdk_catalog,
         [
             *command,
             *(arg for override in overrides for arg in ("-c", override)),
@@ -187,17 +214,33 @@ async def _session_catalog(
             "models",
         ],
         env={**env, "CODEX_HOME": str(home)},
-        timeout=_CATALOG_SECONDS,
+        timeout=_CATALOG_SECONDS if reviewed is not None else _SDK_CATALOG_SECONDS,
         cwd=cwd,
     )
-    if catalog is None:
-        raise RuntimeError("Codex did not list its models. Start the session again.")
-    if reviewed is not None:
-        catalog = reviewed_catalog(catalog, *reviewed)
     target = home / _CATALOG_FILE
-    await asyncio.to_thread(
-        target.write_text, json.dumps(_project_catalog(catalog, models)), encoding="utf-8"
+    if catalog is not None:
+        if reviewed is not None:
+            catalog = reviewed_catalog(catalog, *reviewed)
+        try:
+            await asyncio.to_thread(
+                target.write_text, json.dumps(_project_catalog(catalog, models)), encoding="utf-8"
+            )
+        except OSError:
+            if reviewed is not None:
+                raise
+        else:
+            return f"{_CATALOG_KEY}={json.dumps(str(target))}"
+    if reviewed is not None:
+        raise RuntimeError("Codex did not list its models. Start the session again.")
+
+    _logger.warning(
+        "Codex SDK could not prepare its project model catalog. "
+        "Starting on the configured model without alternate Codex model choices."
     )
+    target = home / _FALLBACK_CATALOG_FILE
+    # Codex requires at least one entry even when no model should be offered.
+    hidden = {**_generic_entry("", None), "slug": "catalog-unavailable", "visibility": "hide"}
+    await asyncio.to_thread(target.write_text, json.dumps({"models": [hidden]}), encoding="utf-8")
     return f"{_CATALOG_KEY}={json.dumps(str(target))}"
 
 
@@ -235,9 +278,9 @@ def _sdk_project_catalog(
         models = getattr(self, "project_catalog_models", None)
         if models is not None:
             home = self._codex_home_dir
-            target = home / _CATALOG_FILE
-            if target.is_file():  # An early app-server exit retries in the same private home.
-                catalog = f"{_CATALOG_KEY}={json.dumps(str(target))}"
+            saved = getattr(self, "project_catalog_override", None)
+            if saved is not None and saved[0] == home:
+                _, catalog = saved
             else:
                 catalog = await _session_catalog(
                     home,
@@ -247,6 +290,7 @@ def _sdk_project_catalog(
                     cwd=Path(self._cwd or os.getcwd()),
                     models=models,
                 )
+                self.project_catalog_override = (home, catalog)
             overrides = (*overrides, catalog)
         return await original(self, overrides, proc_env)
 
