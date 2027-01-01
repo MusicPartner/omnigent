@@ -456,6 +456,7 @@ class BridgePort:
         vocabulary = _vocabulary(event.harness)
         call = self.policy_call(event)
         evaluate = self._evaluate
+        rules = self.session_rules
         card = PolicyCard(evaluate) if evaluate and event.one_card else None
         if vocabulary.permission_error_raises or event.permission_errors_raise:
             policy = await _evaluate_once(
@@ -463,6 +464,8 @@ class BridgePort:
             )
         else:
             policy = await self.pre_tool(event, card)
+        if rules is not self.session_rules:
+            return _refusal("Turn cancelled")
         if policy.action == "deny":
             refusal = _refusal(f"Denied by Omnigent policy: {policy.reason}")
             return replace(refusal, policy_refusal=policy)
@@ -553,12 +556,13 @@ def install_port(adapter: ExecutorAdapter, executor: object) -> None:
         return (await show(adapter._permission_card(tool_name, tool_input))).action == "accept"
 
     async def offer_session_rule(rule: str, tool_name: str, tool_input: dict[str, object]) -> bool:
+        rules = port.session_rules
         card = adapter._permission_card(tool_name, tool_input)
         result = await show(card.model_copy(update={"remember_scope": {"tool": rule}}))
         if result.action != "accept":
             return False
         if (result.content or {}).get("remember") is True:
-            port.session_rules.add(rule)
+            rules.add(rule)
         return True
 
     executor._elicitation_handler = review_one_call  # type: ignore[attr-defined]
