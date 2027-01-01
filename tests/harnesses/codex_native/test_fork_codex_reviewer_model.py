@@ -21,7 +21,7 @@ from omnigent._fork import project_connection_reviewer as reviewer_module
 from omnigent._fork.project_connection_reviewer import reviewed_catalog
 from omnigent.gateway_models import AUTH_SUBSCRIPTION, AUTH_VIRTUAL_KEY
 from omnigent.harnesses.codex_native.app_server import CodexNativeAppServer
-from omnigent.inner import codex_executor
+from omnigent.inner import _proc, codex_executor
 from omnigent.managed_connections import ManagedConnection
 from omnigent.runner.managed_connection_delivery import (
     CODEX_KEY_ENV,
@@ -180,6 +180,7 @@ async def test_project_catalog_lists_only_gateway_models(
         ]
     }
     monkeypatch.setattr(codex_executor, "_run_codex_debug_models", lambda *_a, **_k: base)
+    monkeypatch.setattr(reviewer_module, "_read_sdk_catalog", lambda *_a, **_k: base)
 
     if harness == "native":
         server = _server(tmp_path)
@@ -218,6 +219,46 @@ async def test_project_catalog_lists_only_gateway_models(
         reviewer_entry = catalog.get(reviewer) or catalog["openai:"]
         assert reviewer_entry["model_messages"]["auto_review"] == policy
     assert base["models"][0]["visibility"] == "list"
+
+
+async def test_sdk_starts_with_no_listed_models_when_the_catalog_probe_times_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    probes = []
+    secret = "test-key-not-for-logs"
+
+    def time_out(argv: Sequence[str], *, timeout: float, **kwargs: Any) -> None:
+        probes.append((timeout, kwargs.get("stderr")))
+        raise subprocess.TimeoutExpired(argv, timeout, stderr=secret)
+
+    async def start(
+        _session: object, overrides: Sequence[str], _env: dict[str, str]
+    ) -> Sequence[str]:
+        return overrides
+
+    monkeypatch.setattr(_proc, "run_isolated", time_out)
+    server = SimpleNamespace(
+        _cwd=str(tmp_path),
+        _codex_home_dir=tmp_path,
+        _worker_launch=SimpleNamespace(launch_path="codex"),
+        project_catalog_models=(_MODEL,),
+    )
+    spawn = reviewer_module._sdk_project_catalog(start, None)
+    original = [f"model={json.dumps(_MODEL)}"]
+    overrides = await spawn(server, original, {CODEX_KEY_ENV: secret})
+    assert tuple(overrides[:-1]) == tuple(original)
+    key, _, value = overrides[-1].partition("=")
+    assert key == "model_catalog_json"
+    fallback = json.loads(Path(json.loads(value)).read_text(encoding="utf-8"))
+    assert fallback["models"] and all(
+        entry["visibility"] == "hide" and _LUNA not in entry["slug"]
+        for entry in fallback["models"]
+    )
+    assert await spawn(server, original, {CODEX_KEY_ENV: secret}) == overrides
+    assert probes == [(3, subprocess.DEVNULL)]
+    assert len(caplog.records) == 1
+    assert "Starting on the configured model" in caplog.text
+    assert secret not in caplog.text
 
 
 # --- the real Codex against a stand-in gateway ---------------------------------------
