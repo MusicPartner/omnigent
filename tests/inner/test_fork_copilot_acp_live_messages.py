@@ -27,8 +27,16 @@ _NOTICE = {"type": FRAMEWORK_NOTICE_BLOCK_TYPE, "context": "Sent by another pers
 class _Agent:
     """An ACP agent whose prompt stays open until the test ends it."""
 
-    def __init__(self, monkeypatch: pytest.MonkeyPatch, *, steers: bool = True) -> None:
-        config = AcpAgentConfig(command="example --acp", omnigent_mcp=False)
+    def __init__(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        *,
+        steers: bool = True,
+        command: str = "example --acp",
+    ) -> None:
+        config = AcpAgentConfig(command=command, omnigent_mcp=False)
+        self.prompts: list[dict[str, Any]] = []
+        self.cancel = asyncio.Event()
         self.executor = AcpExecutor(config)
         self.stdout = asyncio.StreamReader()
         self.steers = steers
@@ -46,7 +54,10 @@ class _Agent:
         method, answer = request["method"], {"result": {"sessionId": "s"}}
         if method == "initialize" and self.steers:
             answer = {"result": {"_meta": {"steering": {"supported": True}}}}
+        elif method == "session/new" and self.prompts:
+            answer = {"result": {"sessionId": "replacement"}}
         elif method == "session/prompt":
+            self.prompts.append(request["params"])
             self.prompt.set_result(request["id"])
             return
         elif method == "_session/steering":
@@ -55,6 +66,7 @@ class _Agent:
                 return
             answer = self.outcome
         elif method == "session/cancel":
+            self.cancel.set()
             return
         self._say(id=request["id"], **answer)
 
@@ -103,6 +115,70 @@ class _Agent:
         taken: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
         self.messages.put_nowait((content, taken))
         return await taken
+
+
+@pytest.mark.parametrize("confirmed", [True, False])
+async def test_only_a_settled_copilot_turn_keeps_its_session(
+    monkeypatch: pytest.MonkeyPatch, confirmed: bool
+) -> None:
+    from unittest.mock import AsyncMock
+
+    from omnigent.inner import acp_copilot_policy_hook as hook
+    from omnigent.runtime.harnesses import _executor_adapter as adapter
+    from omnigent.runtime.harnesses._scaffold import TurnContext
+    from omnigent.server.schemas import CreateResponseRequest
+
+    agent = _Agent(monkeypatch, command="copilot --acp")
+    executor = agent.executor
+    monkeypatch.setattr(executor, "close", AsyncMock())
+    monkeypatch.setattr(adapter, "_INTERRUPT_SETTLE_TIMEOUT_S", 0.5 if confirmed else 0.05)
+    harness = adapter.ExecutorAdapter(executor_factory=lambda: executor, session_key="key")
+    ctx = TurnContext(response_id="r", event_queue=asyncio.Queue(), cancelled=asyncio.Event())
+    harness._in_flight["r"] = ctx
+    reader = asyncio.create_task(executor._read_stdout())
+    request = CreateResponseRequest(model="test", input="Fix the login")
+    turn = asyncio.create_task(harness.run_turn(request, ctx))
+    try:
+        prompt = await asyncio.wait_for(agent.prompt, 5)
+        args = {"command": "echo example"}
+        params = {
+            "toolCall": {"toolCallId": "call", "kind": "execute", "rawInput": args},
+            "options": [{"kind": "allow_once", "optionId": "once"}],
+        }
+        hook.note_accepted(executor, "call", args)
+        assert hook.was_accepted(executor, params)
+        stop = asyncio.create_task(harness._handle_interrupt_event())
+        await asyncio.wait_for(agent.cancel.wait(), 5)
+        if confirmed:
+            assert not stop.done()
+            agent._say(id=prompt, result={"stopReason": "cancelled"})
+        await asyncio.wait_for(stop, 5)
+        if not confirmed:
+            assert harness._executor is None
+            assert await harness._prepare_turn_retry()
+            return
+        assert harness._executor is executor and turn.done()
+        await turn
+        agent.prompt = asyncio.get_running_loop().create_future()
+        messages = [
+            {"type": "message", "role": "user", "content": text}
+            for text in ("Fix the login", "Continue")
+        ]
+        request = CreateResponseRequest(model="test", input=messages)
+        ctx = TurnContext(
+            response_id="next", event_queue=asyncio.Queue(), cancelled=asyncio.Event()
+        )
+        turn = asyncio.create_task(harness.run_turn(request, ctx))
+        next_prompt = await asyncio.wait_for(agent.prompt, 5)
+        assert [p["sessionId"] for p in agent.prompts] == ["s", "s"]
+        assert agent.prompts[-1]["prompt"] == [{"type": "text", "text": "Continue"}]
+        assert not hook.was_accepted(executor, params)
+        agent._say(id=next_prompt, result={"stopReason": "end_turn"})
+        await asyncio.wait_for(turn, 5)
+    finally:
+        turn.cancel()
+        reader.cancel()
+        await asyncio.gather(turn, reader, return_exceptions=True)
 
 
 async def test_a_message_joins_the_running_turn_once(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -188,6 +264,7 @@ async def test_an_agent_that_does_not_steer_and_a_stopped_turn_get_nothing(
     await other.end()
 
     stopped = _Agent(monkeypatch)
+    assert not stopped.executor.resumes_after_interrupt()
     await stopped.begin()
     assert await stopped.executor.interrupt_session("key")
     assert not await stopped.message("Something else")

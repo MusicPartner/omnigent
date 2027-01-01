@@ -659,6 +659,10 @@ def wrap_run_turn(
 
     @functools.wraps(original)
     async def _run_turn(self: Any, *args: Any, **kwargs: Any) -> AsyncIterator[ExecutorEvent]:
+        if getattr(self, "_cancel_grace_deadline", None) is not None and drives_copilot_cli(self):
+            # A resumed conversation may reuse a stopped call's id, not its consent.
+            setattr(self, _ACCEPTED_ATTR, {})
+            setattr(self, _JUDGED_ATTR, {})
         proc = getattr(self, "_proc", None)
         running = proc is not None and proc.returncode is None
         # A respawn writes a new plugin, so only a live process can rely on a tampered one.
