@@ -264,6 +264,7 @@ async def test_a_subscription_claude_sdk_session_keeps_the_host_login() -> None:
 async def test_a_codex_sdk_session_gets_the_provider_block_and_a_served_model() -> None:
     await _routed("codex", "codex")
     taken, env = _sdk_handoff("codex", "codex", {"HARNESS_CODEX_MODEL": "gpt-5-mini"})
+    assert taken.codex_project_catalog
     assert taken.env == {"OMNIGENT_MANAGED_CONNECTION_KEY": KEY}
     provider = next(o for o in taken.config_overrides if o.startswith("model_providers."))
     assert 'env_key="OMNIGENT_MANAGED_CONNECTION_KEY"' in provider and KEY not in provider

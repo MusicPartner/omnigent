@@ -158,3 +158,28 @@ def test_the_codex_wrapper_leaves_an_unrouted_executor_alone() -> None:
     assert handoff.wrap_build_codex_executor(lambda: executor)() is executor
     assert executor._env == {"OPENAI_BASE_URL": "kept"}
     assert executor._codex_config_overrides == []
+
+
+@pytest.mark.parametrize("use_connection_catalog", [False, True])
+def test_only_inference_key_codex_handoff_sets_a_private_catalog(
+    monkeypatch: pytest.MonkeyPatch, use_connection_catalog: bool
+) -> None:
+    model = "openai:gpt-5-mini"
+    monkeypatch.setattr(
+        os,
+        "environ",
+        handoff.handoff_env(
+            "codex", {}, models=[{"id": model}], codex_project_catalog=use_connection_catalog
+        ),
+    )
+    executor = SimpleNamespace(
+        _env={},
+        _codex_config_overrides=[],
+        _app_session_factory=SimpleNamespace,
+        run_turn=lambda *args: args,
+    )
+    handoff.wrap_build_codex_executor(lambda: executor)()
+    session = executor._app_session_factory()
+    assert getattr(session, "project_catalog_models", None) == (
+        (model,) if use_connection_catalog else None
+    )

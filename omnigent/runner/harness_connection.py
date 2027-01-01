@@ -304,6 +304,7 @@ def _sdk_handoff(
             codex_env(delivered),
             config_overrides=tuple(codex_config_overrides(delivered, model_pick=requested)),
             models=[{**m, "id": codex_model_name(delivered, m)} for m in offered],
+            codex_project_catalog=not delivered.subscription,
         )
     return handoff, model
 

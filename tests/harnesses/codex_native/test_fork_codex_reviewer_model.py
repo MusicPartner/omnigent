@@ -12,6 +12,7 @@ from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -93,8 +94,13 @@ def test_the_reviewer_is_written_as_the_session_model_and_hidden(
         assert copy == {**source, **changed, "auto_review_model_override": expected[_MODEL]}
 
 
-@pytest.mark.parametrize("family", [None, "codex", "copilot", "claude"])
-def test_only_the_harness_with_a_saved_choice_offers_the_reviewer(family: str | None) -> None:
+@pytest.mark.parametrize(
+    ("family", "passthrough"),
+    [(None, ()), ("codex", ()), ("copilot", ()), ("claude", ()), ("copilot", ("copilot",))],
+)
+def test_only_a_saved_choice_on_own_login_offers_the_reviewer(
+    family: str | None, passthrough: tuple[str, ...]
+) -> None:
     families = ("codex", "copilot", "claude")
     saved = {"id": f"openai:{_LUNA}", "display_name": "Small", "harnesses": [family]}
     found = {"id": saved["id"], "harnesses": list(families), "auto": True, "vision": True}
@@ -111,10 +117,11 @@ def test_only_the_harness_with_a_saved_choice_offers_the_reviewer(family: str | 
         harnesses=families,
         api_key_masked=None,
         budget_key_masked=None,
+        passthrough_families=passthrough,
         catalog=(other, found),
     )
 
-    expected = (other, {**saved, "vision": True}) if family else (other,)
+    expected = (other, saved) if passthrough else (other,)
     assert connection.effective_models() == expected
 
 
@@ -157,6 +164,60 @@ async def test_unwritable_catalog_stops_launch(
         await server._prepare_launch_model_catalog(_MODEL)
 
     assert server.config_overrides == []
+
+
+@pytest.mark.parametrize("harness", ["native", "sdk"])
+async def test_project_catalog_lists_only_gateway_models(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, harness: str
+) -> None:
+    policy = {"policy": _POLICY}
+    base = {
+        "models": [
+            {"slug": "gpt-6.2-sol", "display_name": "Sol", "visibility": "list"},
+            {"slug": _LUNA, "visibility": "list"},
+            {"slug": _CODEX_REVIEWER, "model_messages": {"auto_review": policy}},
+            {"slug": _UNKNOWN, "visibility": "list"},
+        ]
+    }
+    monkeypatch.setattr(codex_executor, "_run_codex_debug_models", lambda *_a, **_k: base)
+
+    if harness == "native":
+        server = _server(tmp_path)
+        await server._prepare_launch_model_catalog(_MODEL)
+        home, overrides = server.codex_home, server.config_overrides
+    else:
+
+        async def original(
+            _session: object, overrides: Sequence[str], _env: dict[str, str]
+        ) -> Sequence[str]:
+            return overrides
+
+        home = tmp_path
+        server = SimpleNamespace(
+            _cwd=str(tmp_path),
+            _codex_home_dir=home,
+            _worker_launch=SimpleNamespace(launch_path="codex"),
+            project_catalog_models=(_MODEL, _OTHER),
+        )
+        spawn = reviewer_module._sdk_project_catalog(original, None)
+        overrides = await spawn(server, [], {})
+        assert await spawn(server, [], {}) == overrides
+
+    path = home / reviewer_module._CATALOG_FILE
+    assert overrides[-1] == f"model_catalog_json={json.dumps(str(path))}"
+    catalog = {entry["slug"]: entry for entry in json.loads(path.read_text())["models"]}
+    visible = {slug for slug, entry in catalog.items() if entry.get("visibility") == "list"}
+    assert visible == {_MODEL, _OTHER}
+    assert catalog[_MODEL]["display_name"] == "Sol"
+    assert {entry["visibility"] for slug, entry in catalog.items() if slug.endswith(_LUNA)} == {
+        "hide"
+    }
+    if harness == "native":
+        reviewer = catalog[_MODEL]["auto_review_model_override"]
+        assert reviewer == f"openai:{_LUNA}"
+        reviewer_entry = catalog.get(reviewer) or catalog["openai:"]
+        assert reviewer_entry["model_messages"]["auto_review"] == policy
+    assert base["models"][0]["visibility"] == "list"
 
 
 # --- the real Codex against a stand-in gateway ---------------------------------------
@@ -416,4 +477,4 @@ async def test_the_reviewer_stays_after_a_model_change_and_is_in_no_picker(
         reviewers.append([review["model"] for review in gateway.reviews])
 
     assert reviewers == [models, [f"openai:{_LUNA}"] * 4]
-    assert pickers[1] == [model for model in pickers[0] if model != _LUNA]
+    assert sorted(pickers[1]) == sorted([_MODEL, _OTHER])
