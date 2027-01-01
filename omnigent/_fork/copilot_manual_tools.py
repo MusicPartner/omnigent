@@ -47,6 +47,53 @@ _QUOTED = ("command", "path", "agent_id", "config_path", "dest_filename")
 _ASYNC = "sys_call_async"
 _START = "GitHub Copilot wants to run "
 
+# Only known reads may run in the background without an SDK Plan card.
+PLAN_READS = frozenset(
+    {
+        "browser_screenshot",
+        "browser_snapshot",
+        "hindsight_recall",
+        "hindsight_reflect",
+        "list_comments",
+        "load_skill",
+        "memory_get",
+        "memory_list",
+        "memory_search",
+        "nimble_extract",
+        "nimble_research",
+        "read_skill_file",
+        "search_conversations",
+        "sys_advise_models",
+        "sys_agent_get",
+        "sys_agent_list",
+        "sys_files_download",
+        "sys_files_list",
+        "sys_journal_read",
+        "sys_list_models",
+        "sys_os_read",
+        "sys_policy_registry",
+        "sys_project_list",
+        "sys_scheduled_task_list",
+        "sys_session_get_history",
+        "sys_session_get_info",
+        "sys_session_list",
+        "sys_space_action_list",
+        "sys_space_comment_list",
+        "sys_space_describe",
+        "sys_space_get",
+        "sys_space_list",
+        "sys_space_revision_get",
+        "sys_terminal_list",
+        "sys_terminal_read",
+        "sys_user_inbox_list",
+        "sys_workflow_list",
+        "sys_workflow_load",
+        "web_fetch",
+        "web_read",
+        "web_search",
+    }
+)
+
 
 def started_tool(tool: str, arguments: Mapping[str, Any]) -> str:
     """The tool of ours that a call runs: for ``sys_call_async`` the one it starts."""
@@ -56,6 +103,13 @@ def started_tool(tool: str, arguments: Mapping[str, Any]) -> str:
 def asked_in_plan(tool: str, arguments: Mapping[str, Any]) -> bool:
     """Whether a person decides about this call of our *tool* while Copilot is in Plan."""
     return started_tool(tool, arguments) in ASKED_IN_PLAN
+
+
+def asked_in_sdk_plan(tool: str, arguments: Mapping[str, Any]) -> bool:
+    """The SDK also preapproves agent-defined tools, whose effects are unknown."""
+    if tool == _ASYNC:
+        return started_tool(tool, arguments) not in PLAN_READS
+    return tool == "sys_session_update" or tool in ASKED_IN_PLAN
 
 
 def ask_before_own_tools(event: PolicyEvent) -> PolicyResponse:

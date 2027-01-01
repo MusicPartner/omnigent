@@ -258,7 +258,13 @@ class _Wait:
         """Return the result of *future*, or ``None`` after *pause_s*."""
         pause_ends = None if pause_s is None else time.monotonic() + pause_s
         started = time.time()
-        while not future.done():
+        while True:
+            answered = future.done()
+            pressed = self._stop()
+            if pressed != self._last_stop or 0 <= started - pressed < _STOP_REACH_S:
+                raise _EndedError("The user stopped this turn.")
+            if answered:
+                return future.result()
             now = time.monotonic()
             if pause_ends is not None and now >= pause_ends:
                 return None
@@ -266,13 +272,9 @@ class _Wait:
                 raise _CallerLeftError
             if self._closed.is_set():
                 raise _EndedError("The Omnigent session ended before this was answered.")
-            pressed = self._stop()
-            if pressed != self._last_stop or 0 <= started - pressed < _STOP_REACH_S:
-                raise _EndedError("The user stopped this turn.")
             if now >= self._deadline:
                 raise _EndedError("Nobody answered in time.")
             concurrent.futures.wait((future,), timeout=_POLL_S)
-        return future.result()
 
 
 def _readable(connection: Any) -> bool:

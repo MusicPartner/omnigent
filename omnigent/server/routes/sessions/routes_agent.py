@@ -456,6 +456,10 @@ def register_agent_routes(
             and RUNNER_TUNNEL_TOKEN_HEADER not in request.headers
             and not request.headers.get("User-Agent", "").startswith(_SELF_NAMED_CLIENTS)
         )
+        if runner_spec_fetch or host_skill_read:
+            from omnigent._fork.acp_child_sessions import host_bundle
+
+            bundle_bytes = await host_bundle(bundle_bytes, conv, conversation_store, host_registry)
         accepted = {
             group.strip()
             for group in request.headers.get(ACCEPTED_TOOL_GROUPS_HEADER, "").split(",")
