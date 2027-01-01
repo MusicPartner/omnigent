@@ -14,7 +14,6 @@ import logging
 import os
 from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
 from typing import Any
-from urllib.parse import urlsplit
 
 from omnigent.acp_builtin_agents import builtin_started_by
 from omnigent.gateway_models import (
@@ -170,18 +169,11 @@ def cli_provider_env(
         raise CopilotProviderError(refusal)
     family = route_family(route)
     info = _model_info(route, model)
-    # CLI sub-agents share the parent's wire. The model router can translate Responses
-    # for every model, but its Chat Completions endpoint cannot serve all of them.
-    wire = (
-        "responses"
-        if "model-router" in urlsplit(family.base_url).path.split("/")
-        else route_wire_api(route, model)
-    )
     env = {
         "COPILOT_PROVIDER_TYPE": _PROVIDER_TYPE,
         "COPILOT_PROVIDER_BASE_URL": family.base_url,
         "COPILOT_PROVIDER_API_KEY": family.api_key or "",
-        "COPILOT_PROVIDER_WIRE_API": wire,
+        "COPILOT_PROVIDER_WIRE_API": route_wire_api(route, model),
         # Copilot's telemetry can carry the text of a prompt past the connection.
         **COPILOT_PRIVACY_ENV,
     }
