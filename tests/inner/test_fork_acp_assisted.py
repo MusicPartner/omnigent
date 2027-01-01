@@ -651,9 +651,11 @@ async def test_assisted_review_defers_one_call_to_a_person(
     from omnigent.inner.acp_policy_feedback import note_elicitation_answer
     from omnigent.server.schemas import ElicitationResult
 
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
     ex = AcpExecutor(
         AcpAgentConfig(command="copilot --acp", permission_mode="assisted"),
-        cwd=str(tmp_path / "workspace"),
+        cwd=str(workspace),
     )
     path = str(tmp_path / "beside")
     changed_path = str(tmp_path / "different")
