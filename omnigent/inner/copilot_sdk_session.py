@@ -146,6 +146,7 @@ class CopilotSdk:
         self._refused_pictures: set[tuple[str | None, str]] = set()
         self._model: str | None = None
         self._stopped: _CopilotSessionState | None = None
+        self._pending_stop_note: _CopilotSessionState | None = None
         self._reset_hook()
 
     def _reset_hook(self) -> None:
@@ -346,6 +347,8 @@ class CopilotSdk:
 
     def start_turn(self, state: _CopilotSessionState) -> None:
         """Forget the stop or refusal of an earlier turn, so this turn's failure is logged."""
+        if self._stopped is state:
+            self._pending_stop_note = state
         state.user_stopped = False
         self._stopped = None
         self.approval_refused = False
@@ -608,6 +611,10 @@ class CopilotSdk:
         timeout_s = (ceiling_s if ceiling_s > 0 else _NO_CEILING_S) + _SEND_TIMEOUT_MARGIN_S
         if is_compact(prompt) and not attachments:
             return await compact_sdk_session(session, timeout_s)
+        # A replacement session already gets the note in its replayed history.
+        pending, self._pending_stop_note = self._pending_stop_note, None
+        if pending is not None and pending.session is session:
+            self._notices = "\n\n".join(filter(None, (_STOPPED_REQUEST_NOTE, self._notices)))
         options: dict[str, Any] = {"timeout": timeout_s}  # type: ignore[explicit-any]
         if attachments:
             options["attachments"] = attachments
