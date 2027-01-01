@@ -5,10 +5,12 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 
+from omnigent.inner.codex_windows_env import codex_hook_command_line
 from omnigent.native import shell as native_shell
 from omnigent.native.windows_python import windowless_python
 
 HookSettings = Callable[..., dict[str, object]]
+_CODEX_HOOK_MODULE = "omnigent.harnesses.codex_native.hook"
 
 
 def with_command_formatter(upstream: HookSettings) -> HookSettings:
@@ -38,14 +40,18 @@ def with_command_formatter(upstream: HookSettings) -> HookSettings:
         if command_formatter is None and not native_shell.IS_WINDOWS:
             return upstream(bridge_dir, python, module, **upstream_kwargs)
         parts = [python, "-I", "-m", module, "observe-tool", "--bridge-dir", str(bridge_dir)]
-        command = (
-            command_formatter(parts)
-            if command_formatter is not None
-            else {
+        if command_formatter is not None:
+            command = command_formatter(parts)
+        elif module == _CODEX_HOOK_MODULE:
+            # Codex runs hooks under PowerShell, which rejects a quoted program path.
+            # ``-X utf8`` keeps non-ASCII tool input intact (``-I`` ignores ``PYTHONUTF8``).
+            command = {
                 "type": "command",
-                "command": native_shell.shell_join([windowless_python(python), *parts[1:]]),
+                "command": codex_hook_command_line([python, "-X", "utf8", *parts[1:]]),
             }
-        )
+        else:
+            line = native_shell.shell_join([windowless_python(python), *parts[1:]])
+            command = {"type": "command", "command": line}
         return {**command, "timeout": 3}
 
     return hook_settings
