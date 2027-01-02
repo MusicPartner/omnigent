@@ -117,6 +117,7 @@ class _Sender:
         as_known_at = time.monotonic()
         composer_since: float | None = None
         empty_since: float | None = None
+        draining = False
         unread = 0
         while unread < _UNREAD:
             pane = self.terminal.look()
@@ -124,24 +125,30 @@ class _Sender:
             text = self.terminal.typed(pane)
             now = time.monotonic()
             queued = queued_messages(pane)
+            deadline = None
             if self.pending is not None:
                 deadline = as_known_at + _RECEIPT_WAIT_S
-                if now >= deadline or self.pending():
+                if now >= deadline:
+                    # Another promotion could overwrite the unacknowledged prompt.
+                    self.pending = None
+                    draining = True
+                    deadline = None
+                elif self.pending():
                     self.pending = None
                     empty_since = None
+            if draining or self.pending is not None:
+                if not queued and self.terminal.idle(pane):
+                    empty_since = now if empty_since is None else empty_since
+                    if now - empty_since >= _GONE_S:
+                        with self.terminal.typing, _starting:
+                            current = self.terminal.look()
+                            if self.terminal.idle(current) and not queued_messages(current):
+                                del _senders[self.bridge_dir]
+                                return
                 else:
-                    if not queued and self.terminal.idle(pane):
-                        empty_since = now if empty_since is None else empty_since
-                        if now - empty_since >= _GONE_S:
-                            with self.terminal.typing, _starting:
-                                current = self.terminal.look()
-                                if self.terminal.idle(current) and not queued_messages(current):
-                                    del _senders[self.bridge_dir]
-                                    return
-                    else:
-                        empty_since = None
-                    self._sleep_until_news(deadline)
-                    continue
+                    empty_since = None
+                self._sleep_until_news(deadline)
+                continue
             if text is None:
                 composer_since = None
                 renew()

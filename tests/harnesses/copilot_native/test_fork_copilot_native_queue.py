@@ -217,7 +217,7 @@ def test_a_missing_receipt_retires_the_sender_after_the_queue_drains(bridge_dir:
         copilot.idle = True
 
 
-def test_a_missing_receipt_expires_even_when_the_next_turn_is_busy(
+def test_a_receipt_timeout_leaves_later_prompts_for_copilot_to_drain(
     bridge_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(queue, "_RECEIPT_WAIT_S", 0.3)
@@ -234,9 +234,22 @@ def test_a_missing_receipt_expires_even_when_the_next_turn_is_busy(
     try:
         _until(lambda: not copilot.queue and not copilot.list_open)
         with copilot.typing:
-            copilot.queue.append("next turn")
+            copilot.queue.append("queued at timeout")
             _send(bridge_dir, copilot)
-        _until(lambda: copilot.sent == ["next turn"], timeout_s=3)
+        _stays(lambda: copilot.queue == ["queued at timeout"], 0.5)
+        with copilot.typing:
+            copilot.queue.append("queued after timeout")
+            _send(bridge_dir, copilot)
+        _stays(lambda: copilot.queue == ["queued at timeout", "queued after timeout"], 0.15)
+        assert copilot.keys.count("s") == 1
+
+        copilot.queue.clear()
+        copilot.idle = True
+        _until(lambda: bridge_dir not in queue._senders)
+        copilot.idle = False
+        copilot.queue.append("next turn")
+        _send(bridge_dir, copilot)
+        _until(lambda: copilot.sent == ["next turn"])
     finally:
         copilot.queue.clear()
         copilot.idle = True
