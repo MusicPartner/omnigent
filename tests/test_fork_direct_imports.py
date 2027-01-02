@@ -88,8 +88,10 @@ _SEAMS: dict[str, Counter[str]] = {
     "harnesses/copilot_native/forwarder.py": Counter({"omnigent._fork.held_posts": 1}),
     # `omnigent copilot` goes on in the chat that follows the one it showed.
     "harnesses/copilot_native/main.py": Counter({"omnigent._fork.copilot_native_hook_watch": 1}),
-    # A fork-owned file: the line it types for a damaged picture in place of its path.
-    "inner/copilot_native_executor.py": Counter({"omnigent._fork.copilot_pictures": 1}),
+    # The fork-owned executor preserves terminal refusal reasons and marks damaged pictures.
+    "inner/copilot_native_executor.py": Counter(
+        {"omnigent._fork.copilot_native_hook_watch": 1, "omnigent._fork.copilot_pictures": 1}
+    ),
     # The Copilot CLI mode check shares the SDK's vocabulary and execution-mode setting.
     "inner/copilot_cli_modes.py": Counter(
         {
