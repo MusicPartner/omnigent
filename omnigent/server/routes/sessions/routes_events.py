@@ -2197,6 +2197,17 @@ def register_events_routes(
             )
             == "claude-sdk"
         )
+        if starts_turn and conv.labels.get("omnigent.acp.subagent_id"):
+            from omnigent._fork.copilot_native_subagents import is_read_only_copilot_subagent
+
+            resolved_harness = await asyncio.to_thread(
+                _resolve_harness, conv, agent_store=agent_store, agent_cache=agent_cache
+            )
+            if is_read_only_copilot_subagent(conv, resolved_harness=resolved_harness):
+                raise OmnigentError(
+                    "GitHub Copilot sub-agents are read-only",
+                    code=ErrorCode.CONFLICT,
+                )
         # Archiving keeps the session's grants, so only its owner can pick an
         # archived session back up; other collaborators wait for a restore.
         if (

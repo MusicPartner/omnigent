@@ -575,6 +575,23 @@ def _inherit_copilot_child_metadata(
     return persist
 
 
+def is_read_only_copilot_subagent(
+    conv: Any,
+    *,
+    resolved_harness: str | None = None,
+) -> bool:
+    """Whether *conv* is a mirrored Copilot sub-agent row that cannot accept chat input."""
+    from omnigent._fork.copilot_modes import LABEL
+    from omnigent._fork.copilot_started_modes import copilot_form
+    from omnigent._wrapper_labels import ACP_SUBAGENT_ID_LABEL_KEY
+
+    labels = conv.labels or {}
+    if not labels.get(ACP_SUBAGENT_ID_LABEL_KEY):
+        return False
+    harness = labels.get(LABEL) or resolved_harness
+    return copilot_form(harness, harness) is not None
+
+
 register(
     Patch(
         "omnigent.harness_plugins",

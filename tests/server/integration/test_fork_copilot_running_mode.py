@@ -371,6 +371,42 @@ async def test_a_message_during_the_change_is_told_to_come_again(
     assert moving_refusal(session_id) is None
 
 
+async def test_api_message_to_copilot_mirrored_subagent_is_refused(
+    client: httpx.AsyncClient,
+    db_uri: str,
+    live_runner: LiveRunner,
+) -> None:
+    """Mirrored Copilot sub-agent children are read-only over the events API too."""
+    store = SqlAlchemyConversationStore(db_uri)
+    parent_id, _ = await _session(client, store, "copilot-native")
+    parent = store.get_conversation(parent_id)
+    assert parent is not None
+    child = store.create_conversation(
+        kind="sub_agent",
+        title="worker:sub_1",
+        agent_id=parent.agent_id,
+        parent_conversation_id=parent_id,
+        labels={"omnigent.acp.subagent_id": "sub_1"},
+    )
+    message = {
+        "type": "message",
+        "data": {"role": "user", "content": [{"type": "input_text", "text": "ping"}]},
+    }
+    answer = await client.post(f"/v1/sessions/{child.id}/events", json=message)
+    assert answer.status_code == 409, answer.text
+    assert "GitHub Copilot sub-agents are read-only" in answer.text
+
+    # Mirroring events from the forwarder still succeed on the same child.
+    mirrored = await client.post(
+        f"/v1/sessions/{child.id}/events",
+        json={
+            "type": "external_assistant_message",
+            "data": {"agent": "worker", "text": "hello"},
+        },
+    )
+    assert mirrored.status_code == 202, mirrored.text
+
+
 @pytest.mark.parametrize("form", ["copilot", "acp:copilot-cli"])
 async def test_the_sdk_and_acp_report_that_a_plan_was_left(
     client: httpx.AsyncClient, db_uri: str, live_runner: LiveRunner, form: str
