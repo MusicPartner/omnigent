@@ -10,7 +10,9 @@ from __future__ import annotations
 import contextlib
 import functools
 import hashlib
+import json
 import logging
+import os
 import time
 from collections import deque
 from collections.abc import Callable
@@ -40,6 +42,8 @@ _STOPS_ALL = ("abort", "session.shutdown", "session.resume")
 _ENDS = (*_STOPS_ALL, "subagent.completed", "subagent.failed")
 # Stands among a child's posted ids once its session was deleted.
 _DELETED = "session deleted"
+# Persists a child's minted session id and last reported model beside its forwarder state.
+_CHILD_META_FILE = "child_meta.json"
 # Stopping a session waits for its forwarder, so the last posts must not take long.
 _LAST_POSTS_S = 5.0
 # Display-only permission mode for a mirrored Copilot sub-agent row. Never read as a
@@ -50,6 +54,36 @@ replace_capabilities(subagents=True)
 
 _live: dict[str, _Subagents] = {}
 _mirrored_sessions: set[str] = set()
+
+
+def _read_child_meta(state_dir: Path) -> tuple[str, str]:
+    """Load persisted ``(session_id, reported_model)`` for one child, or ``("", "")``."""
+    try:
+        data = json.loads((state_dir / _CHILD_META_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return "", ""
+    if not isinstance(data, dict):
+        return "", ""
+    session_id = data.get("session_id")
+    reported_model = data.get("reported_model")
+    return (
+        session_id if isinstance(session_id, str) else "",
+        reported_model if isinstance(reported_model, str) else "",
+    )
+
+
+def _write_child_meta(state_dir: Path, session_id: str, reported_model: str) -> None:
+    """Atomically persist ``(session_id, reported_model)`` for one child."""
+    try:
+        state_dir.mkdir(parents=True, exist_ok=True)
+        tmp = state_dir / (_CHILD_META_FILE + ".tmp")
+        tmp.write_text(
+            json.dumps({"session_id": session_id, "reported_model": reported_model}),
+            encoding="utf-8",
+        )
+        os.replace(tmp, state_dir / _CHILD_META_FILE)
+    except OSError:
+        _logger.warning("Could not persist Copilot sub-agent metadata in %s", state_dir)
 
 
 @dataclass
@@ -129,18 +163,19 @@ class _Subagents:
             try:
                 await self._deliver(child)
                 if (
-                    child.observed_model
+                    child.session_id
+                    and child.observed_model
                     and child.observed_model != child.reported_model
-                    and child.is_shown()
                     and _DELETED not in (child.state.seen_uuids or ())
                 ):
-                    if not child.session_id:
-                        child.session_id = await self._start_session(child)
                     await self._report_model(child, child.observed_model)
             except (httpx.HTTPError, ValueError):
                 if refusals := sum(child.state.refusals.values()):
                     # As the main agent's mirror waits; the other sub-agents go on.
-                    wait_s = self._module._SUPERVISOR_INITIAL_BACKOFF_S * 2 ** (refusals - 1)
+                    wait_s = min(
+                        self._module._SUPERVISOR_INITIAL_BACKOFF_S * 2 ** (refusals - 1),
+                        self._module._SUPERVISOR_MAX_BACKOFF_S,
+                    )
                     child.next_try = time.monotonic() + wait_s
                 _logger.warning(
                     "Could not mirror Copilot sub-agent %s; trying again",
@@ -215,11 +250,14 @@ class _Subagents:
         if agent_id not in self._children:
             folder = hashlib.sha256(agent_id.encode()).hexdigest()[:16]
             state_dir = self._bridge_dir / "subagents" / folder
+            session_id, reported_model = _read_child_meta(state_dir)
             self._children[agent_id] = _Child(
                 agent_id,
                 state_dir,
                 self._module._read_state(state_dir),
+                session_id=session_id,
                 posted_up_to=self._history or 0,
+                reported_model=reported_model,
             )
         return self._children[agent_id]
 
@@ -326,8 +364,10 @@ class _Subagents:
             task="",  # The recording holds the prompt as the first message.
             child_id_future=minted,
         )
-        _mirrored_sessions.add(minted.result())
-        return minted.result()
+        child_id = minted.result()
+        _mirrored_sessions.add(child_id)
+        _write_child_meta(child.state_dir, child_id, child.reported_model)
+        return child_id
 
     async def _report_model(self, child: _Child, model: str) -> None:
         """Report the model the sub-agent actually used so its view displays it."""
@@ -336,18 +376,38 @@ class _Subagents:
         from omnigent._fork.held_posts import HeldClient
 
         assert self.client is not None
+        refusal_key = f"model:{model}"
         try:
             response = await HeldClient(self.client).post(
                 f"/v1/sessions/{child.session_id}/events",
                 json={"type": "external_model_change", "data": {"model": model}},
             )
             response.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            status = exc.response.status_code
+            if 400 <= status < 500 and status not in self._module._RETRIED_STATUSES:
+                _logger.warning(
+                    "Stopped reporting model %s for Copilot sub-agent %s: HTTP %s",
+                    model,
+                    child.agent_id,
+                    status,
+                )
+                child.state.refusals.pop(refusal_key, None)
+                if status == 404:
+                    child.state.seen_uuids = [*(child.state.seen_uuids or ()), _DELETED]
+                    self._module._write_state(child.state_dir, child.state)
+                child.reported_model = model
+                _write_child_meta(child.state_dir, child.session_id, child.reported_model)
+                return
+            child.state.refusals[refusal_key] = child.state.refusals.get(refusal_key, 0) + 1
+            raise
         except httpx.HTTPError:
-            _logger.warning(
-                "Could not report model %s for Copilot sub-agent %s", model, child.agent_id
-            )
+            child.state.refusals[refusal_key] = child.state.refusals.get(refusal_key, 0) + 1
+            raise
         else:
+            child.state.refusals.pop(refusal_key, None)
             child.reported_model = model
+            _write_child_meta(child.state_dir, child.session_id, child.reported_model)
 
 
 async def _forward_subagents(
