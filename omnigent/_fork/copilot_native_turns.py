@@ -99,6 +99,38 @@ def _size(events_file: str) -> int:
         return 0
 
 
+def watch_prompt_receipt(bridge_dir: Path, content: str) -> Callable[[], bool]:
+    """Watch for this prompt in complete records appended after promotion begins."""
+    launch = _read_launch(bridge_dir)
+    if launch is None:
+        return lambda: False
+    path = Path(launch.events_file)
+    offset = _size(launch.events_file)
+    expected = content.strip()
+
+    def recorded() -> bool:
+        nonlocal offset
+        try:
+            records = _records(_read_bytes(path, offset), offset)
+        except OSError:
+            return False
+        if records:
+            offset = records[-1][0]
+        for _, record in records:
+            if record.get("type") == "user.message":
+                data = record["data"]
+                text = data.get("content")
+                if (
+                    not data.get("source")
+                    and isinstance(text, str)
+                    and text.replace("\r\n", "\n").replace("\r", "\n").strip() == expected
+                ):
+                    return True
+        return False
+
+    return recorded
+
+
 def _model_changes(launch: _Launch, start: int, *, startup: bool = False) -> list[dict[str, Any]]:
     """Return the model changes recorded behind *start*, or those that starting Copilot made."""
     try:

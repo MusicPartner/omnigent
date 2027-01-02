@@ -72,7 +72,8 @@ class Terminal:
     :param typed: Returns what the composer of a screen holds, ``None`` without a composer.
     :param shows_the_list: Whether the list, and no question, holds a screen.
     :param typing: Held while anything types into it.
-    :param receipt: Snapshot of the last recorded user input or cancellation.
+    :param receipt: Start watching for the given prompt to be recorded.
+    :param idle: Whether the pane shows a composer that is not in a turn.
     """
 
     look: Callable[[], str]
@@ -80,7 +81,8 @@ class Terminal:
     typed: Callable[[str], str | None]
     shows_the_list: Callable[[str], bool]
     typing: threading.RLock
-    receipt: Callable[[], object]
+    receipt: Callable[[str], Callable[[], bool]]
+    idle: Callable[[str], bool]
 
 
 @dataclass
@@ -89,16 +91,15 @@ class _Sender:
 
     bridge_dir: Path
     terminal: Terminal
-    # The queue from its head: whether each entry is a message to send into the turn. The
-    # others are a person's own, commands, and what the list could not send.
-    ours: list[bool] = field(default_factory=list, init=False)
+    # From the head: prompt text for entries we can promote, None for the rest.
+    ours: list[str | None] = field(default_factory=list, init=False)
     calls_seen: float = field(default=0.0, init=False)
-    pending: tuple[object] | None = field(default=None, init=False)
+    pending: Callable[[], bool] | None = field(default=None, init=False)
 
-    def add(self, waiting: int) -> None:
+    def add(self, waiting: int, content: str) -> None:
         """Note a message that was just queued behind *waiting* others."""
         del self.ours[waiting:]
-        self.ours += [False] * (waiting - len(self.ours)) + [True]
+        self.ours += [None] * (waiting - len(self.ours)) + [content]
 
     def run(self) -> None:
         try:
@@ -114,27 +115,40 @@ class _Sender:
     def _until_none_is_left(self, renew: Callable[[], None]) -> None:
         as_known_at = time.monotonic()
         composer_since: float | None = None
+        empty_since: float | None = None
         unread = 0
         while unread < _UNREAD:
             pane = self.terminal.look()
             unread = 0 if pane.strip() else unread + 1
             text = self.terminal.typed(pane)
             now = time.monotonic()
+            queued = queued_messages(pane)
             if self.pending is not None:
-                if (self.terminal.receipt(),) == self.pending:
+                if self.pending():
+                    self.pending = None
+                    empty_since = None
+                else:
+                    if not queued and self.terminal.idle(pane):
+                        empty_since = now if empty_since is None else empty_since
+                        if now - empty_since >= _GONE_S:
+                            with self.terminal.typing, _starting:
+                                current = self.terminal.look()
+                                if self.terminal.idle(current) and not queued_messages(current):
+                                    del _senders[self.bridge_dir]
+                                    return
+                    else:
+                        empty_since = None
                     self._sleep_until_news()
                     continue
-                self.pending = None
             if text is None:
                 composer_since = None
                 renew()
             else:
                 composer_since = composer_since or now
-                queued = queued_messages(pane)
                 with _starting:
                     if queued >= len(self.ours):
                         as_known_at = now
-                        self.ours += [False] * (queued - len(self.ours))
+                        self.ours += [None] * (queued - len(self.ours))
                     elif now - as_known_at > _GONE_S:
                         # Copilot sent the first ones by itself, or a Stop dropped them all.
                         del self.ours[: len(self.ours) - queued]
@@ -160,7 +174,7 @@ class _Sender:
     def _can_send(self, pane: str) -> bool:
         """Return whether a message is at the head of the queue, and no draft would go along."""
         return (
-            self.ours[0]
+            bool(self.ours and self.ours[0] is not None)
             and queued_messages(pane) == len(self.ours)
             and self.terminal.typed(pane) == ""
         )
@@ -175,18 +189,20 @@ class _Sender:
                 self.bridge_dir, composer_for_s
             ):
                 return False
-            receipt = self.terminal.receipt()
+            content = self.ours[0]
+            assert content is not None
+            receipt = self.terminal.receipt(content)
             left = self._through_the_list(renew)
             with _starting:
                 removed = len(self.ours) - left if left >= 0 else 0
                 if removed > 0:
                     del self.ours[:removed]
                     # Copilot can replace a promoted prompt until it records the input.
-                    self.pending = (receipt,)
+                    self.pending = receipt
                 else:
                     # Leave the blocked batch for Copilot to drain normally.
-                    blocked = [*self.ours, False].index(False)
-                    self.ours[:blocked] = [False] * blocked
+                    blocked = [*self.ours, None].index(None)
+                    self.ours[:blocked] = [None] * blocked
             return True
 
     def _through_the_list(self, renew: Callable[[], None]) -> int:
@@ -244,15 +260,15 @@ _starting = threading.Lock()
 _senders: dict[Path, _Sender] = {}
 
 
-def send_into_turn(bridge_dir: Path, terminal: Terminal, before: str) -> None:
+def send_into_turn(bridge_dir: Path, terminal: Terminal, before: str, content: str) -> None:
     """Send the message just queued into the running turn, as soon as no question can come.
 
     :param before: The screen from before it was queued.
     """
     with _starting:
         if sender := _senders.get(bridge_dir):
-            sender.add(queued_messages(before))
+            sender.add(queued_messages(before), content)
             return
         sender = _senders[bridge_dir] = _Sender(bridge_dir, terminal)
-        sender.add(queued_messages(before))
+        sender.add(queued_messages(before), content)
     threading.Thread(target=sender.run, daemon=True, name="copilot-queue").start()
