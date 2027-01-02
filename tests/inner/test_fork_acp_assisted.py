@@ -273,6 +273,9 @@ async def test_restart_reopens_only_the_same_acp_chat(monkeypatch, tmp_path, cas
         monkeypatch.setattr(ex, "_send", answer)
         owner = "fork" if restart and case == "fork" else "original"
         config = ExecutorConfig(extra={"conversation_id": owner})
+        session_key = str(uuid4())
+        for message in messages:
+            message["session_id"] = session_key
         events = [event async for event in ex.run_turn(messages, [], "instructions", config)]
         assert peer.sent[:2] == [
             "/permissions default" if mode == "manual" else "/permissions assisted",

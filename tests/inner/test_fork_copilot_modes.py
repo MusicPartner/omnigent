@@ -885,6 +885,9 @@ async def test_restart_reopens_only_the_same_sdk_chat(
         executor = CopilotExecutor(cwd=str(workspace))
         owner = "fork" if restart and case == "fork" else "original"
         config = ExecutorConfig(extra={"conversation_id": owner})
+        session_key = str(uuid4())
+        for message in messages:
+            message["session_id"] = session_key
         messages[-1]["input_item_id"] = str(uuid4())
         try:
             events = [

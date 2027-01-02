@@ -64,11 +64,15 @@ class Checkpoint:
             return cls(path, None, None)
 
         # Compaction can put the same input at the same index after a different summary.
-        # Only the initiating message carries input_item_id in the executor adapter.
+        # The adapter regenerates session_id and only tags the newest input with input_item_id.
         history = hashlib.sha256(scope.encode())
         previous = current = None
         for message in messages:
-            item = {key: value for key, value in message.items() if key != "input_item_id"}
+            item = {
+                key: value
+                for key, value in message.items()
+                if key not in ("session_id", "input_item_id")
+            }
             try:
                 history.update(json.dumps(item, sort_keys=True, allow_nan=False).encode())
             except (TypeError, ValueError, RecursionError):
