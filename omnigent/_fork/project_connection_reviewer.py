@@ -19,14 +19,15 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from omnigent._fork.patches import Patch, register
-from omnigent.gateway_models import _comparable, backing_name, models_for_family
+from omnigent.gateway_models import backing_name, models_for_family
+from omnigent.models.codex_model_vocabulary import comparable_model_id
 from omnigent.models.model_fallbacks import CODEX_APPROVAL_REVIEWER
 
 if TYPE_CHECKING:
     from omnigent.runner.managed_connection_delivery import DeliveredConnection
 
 _REVIEWER_MODEL = CODEX_APPROVAL_REVIEWER.model_ids[0]
-_REVIEWER_COMPARABLE = _comparable(_REVIEWER_MODEL)
+_REVIEWER_COMPARABLE = comparable_model_id(backing_name(_REVIEWER_MODEL))
 _CODEX_REVIEWER = "codex-auto-review"
 _CATALOG_KEY = "model_catalog_json"
 _CATALOG_FILE = "connection_model_catalog.json"
@@ -41,7 +42,7 @@ def _prefix(model_id: str) -> str:
 
 
 def _is_reviewer_model(model_id: str) -> bool:
-    return _comparable(model_id) == _REVIEWER_COMPARABLE
+    return comparable_model_id(backing_name(model_id)) == _REVIEWER_COMPARABLE
 
 
 def without_reviewer(
