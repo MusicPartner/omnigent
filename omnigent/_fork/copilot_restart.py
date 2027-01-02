@@ -60,23 +60,22 @@ class Checkpoint:
             ]
         )
 
-        # The adapter strips item IDs from earlier inputs. Match the delivered input
-        # by position as well as content: two hosts may receive identical requests.
-        def position(index: int) -> str:
-            item = json.dumps([index, messages[index].get("content")], sort_keys=True)
-            return hashlib.sha256((scope + item).encode()).hexdigest()
-
         if not messages or messages[-1].get("role") != "user":
             return cls(path, None, None)
-        previous = next(
-            (
-                position(i)
-                for i in range(len(messages) - 2, -1, -1)
-                if messages[i].get("role") == "user"
-            ),
-            None,
-        )
-        return cls(path, previous, position(len(messages) - 1))
+
+        # Compaction can put the same input at the same index after a different summary.
+        # Only the initiating message carries input_item_id in the executor adapter.
+        history = hashlib.sha256(scope.encode())
+        previous = current = None
+        for message in messages:
+            item = {key: value for key, value in message.items() if key != "input_item_id"}
+            try:
+                history.update(json.dumps(item, sort_keys=True, allow_nan=False).encode())
+            except (TypeError, ValueError, RecursionError):
+                return cls(path, None, None)
+            if message.get("role") == "user":
+                previous, current = current, history.hexdigest()
+        return cls(path, previous, current)
 
     def take(self) -> str | None:
         """Consume before sending: an unfinished turn must not be resumed as a clean one."""

@@ -826,7 +826,17 @@ async def test_policy_ask_is_asked_in_the_hook_in_every_gated_session(
 
 
 @pytest.mark.parametrize(
-    "case", ["restart", "missing", "permissions", "workspace", "fork", "unconfirmed", "other_host"]
+    "case",
+    [
+        "restart",
+        "missing",
+        "permissions",
+        "workspace",
+        "fork",
+        "unconfirmed",
+        "other_host",
+        "compact",
+    ],
 )
 async def test_restart_reopens_only_the_same_sdk_chat(
     monkeypatch, tmp_path, enrolled, case
@@ -864,6 +874,8 @@ async def test_restart_reopens_only_the_same_sdk_chat(
     monkeypatch.setattr(client, "create_session", new_chat)
     monkeypatch.setattr(client, "resume_session", reopen)
     messages = [_user("prior" * 44000)]
+    if case == "compact":
+        messages = [{"role": "assistant", "content": "prior summary"}, _user("continue")]
     for restart in (False, True):
         mode = "manual" if restart and case == "permissions" else "assisted"
         session.state["permission"] = mode
@@ -873,6 +885,7 @@ async def test_restart_reopens_only_the_same_sdk_chat(
         executor = CopilotExecutor(cwd=str(workspace))
         owner = "fork" if restart and case == "fork" else "original"
         config = ExecutorConfig(extra={"conversation_id": owner})
+        messages[-1]["input_item_id"] = str(uuid4())
         try:
             events = [
                 event async for event in executor.run_turn(messages, [], "instructions", config)
@@ -883,12 +896,18 @@ async def test_restart_reopens_only_the_same_sdk_chat(
                 assert type(events[-1]).__name__ == "TurnComplete", events
         finally:
             await executor.close()
+        messages[-1].pop("input_item_id")
         messages.append({"role": "assistant", "content": "done"})
         if not restart and case == "other_host":
             messages.extend(
                 [messages[0].copy(), {"role": "assistant", "content": "remote result"}]
             )
+        if not restart and case == "compact":
+            # Host B compacted its correction and received the same input at the same index.
+            messages[0] = {"role": "assistant", "content": "prior summary with correction"}
         messages.append(_user("next"))
+    if case == "compact":
+        assert "prior summary with correction" in state["sent"][-1]
     if case == "other_host":
         assert "remote result" in state["sent"][-1]
     if case in ("restart", "missing", "unconfirmed"):
