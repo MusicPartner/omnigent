@@ -10,6 +10,7 @@ from omnigent._fork.patches import Patch, register
 
 if TYPE_CHECKING:
     from omnigent.inner.acp_executor import AcpExecutor
+    from omnigent.server.schemas import ElicitationResult
 
 
 @dataclass(frozen=True)
@@ -24,7 +25,7 @@ class PlanProposal:
         return self.session == executor._session_id and self.prompt == policy_turn(executor)
 
 
-async def review(executor: AcpExecutor, proposal: PlanProposal) -> bool:
+async def review(executor: AcpExecutor, proposal: PlanProposal) -> ElicitationResult | None:
     import asyncio
     import uuid
 
@@ -33,7 +34,7 @@ async def review(executor: AcpExecutor, proposal: PlanProposal) -> bool:
 
     handler = getattr(executor, "_form_elicitation_handler", None)
     if handler is None or not proposal.is_current(executor):
-        return False
+        return None
     try:
         async with asyncio.timeout(GATE_REVIEW_SECONDS):
             answer = await handler(
@@ -47,8 +48,8 @@ async def review(executor: AcpExecutor, proposal: PlanProposal) -> bool:
                 ),
             )
     except TimeoutError:
-        return False
-    return answer is not None and answer.action == "accept" and proposal.is_current(executor)
+        return None
+    return answer if proposal.is_current(executor) else None
 
 
 _SUBMIT = "submit_plan"

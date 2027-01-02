@@ -1109,7 +1109,8 @@ async def test_an_unsolicited_agent_report_is_not_plan_approval(
 
 @pytest.mark.parametrize("source", ["native", "relay"])
 @pytest.mark.parametrize(
-    "answer", ["yes", "no", "unwatched", "late", "changed", "interrupted", "question"]
+    "answer",
+    ["yes", "slash", "feedback", "no", "unwatched", "late", "changed", "interrupted", "question"],
 )
 async def test_acp_plan_only_runs_after_a_current_card_accept(
     source: str, answer: str, monkeypatch: pytest.MonkeyPatch
@@ -1142,6 +1143,10 @@ async def test_acp_plan_only_runs_after_a_current_card_accept(
             ex._active_prompt_request_id = 15
         if answer == "interrupted":
             hook.stop_turn(ex)
+        if answer == "feedback":
+            return ElicitationResult(
+                action="decline", content={"feedback": "Add a rollback step."}
+            )
         if answer == "no":
             return ElicitationResult(action="decline")
         if answer == "unwatched":
@@ -1153,7 +1158,14 @@ async def test_acp_plan_only_runs_after_a_current_card_accept(
     ex._form_elicitation_handler = AsyncMock(side_effect=reviewer)
 
     async def original(owner, messages):
-        turns.append(messages[-1]["content"])
+        text = messages[-1]["content"]
+        turns.append(text)
+        if answer == "slash" and len(turns) == 1:
+            await cli_modes.wrap_send(owner._send)(
+                owner, {"method": "session/prompt", "params": {"prompt": [{"text": text}]}}
+            )
+        if answer == "feedback" and len(turns) == 2:
+            assert cli_modes.in_plan(owner)
         if len(turns) == 1 and answer != "question":
             if source == "native":
                 hook.note_judged(
@@ -1185,18 +1197,20 @@ async def test_acp_plan_only_runs_after_a_current_card_accept(
             owner._pending.pop(14)
         yield TurnComplete()
 
+    text = "/plan Plan this" if answer == "slash" else "Plan this"
     events = [
-        e
-        async for e in cli_modes.wrap_run_turn(original)(
-            ex, [{"role": "user", "content": "Plan this"}]
-        )
+        e async for e in cli_modes.wrap_run_turn(original)(ex, [{"role": "user", "content": text}])
     ]
-    assert len(turns) == (2 if answer == "yes" else 1)
+    approved = answer in {"yes", "slash"}
+    assert len(turns) == (2 if approved or answer == "feedback" else 1)
+    if answer == "feedback":
+        assert "did not approve the plan" in turns[1]
+        assert "Add a rollback step." in turns[1]
     assert ex._form_elicitation_handler.await_count == (0 if answer == "question" else 1)
-    assert any(e.plan_left for e in events if isinstance(e, ModeReport)) == (answer == "yes")
-    assert peer.sent == (
-        ["mode:agent", "/permissions show"] if answer in {"yes", "changed"} else []
-    )
+    assert any(e.plan_left for e in events if isinstance(e, ModeReport)) == approved
+    slash_check = ["/permissions show", "mode:plan"] if answer == "slash" else []
+    approval_check = ["mode:agent", "/permissions show"] if approved or answer == "changed" else []
+    assert peer.sent == slash_check + approval_check
     assert ex.close.await_count == (1 if answer == "changed" else 0)
 
 

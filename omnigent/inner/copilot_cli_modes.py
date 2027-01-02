@@ -27,6 +27,7 @@ from omnigent._fork.copilot_modes import (
     enrolled,
     execution_mode,
     mode_refusal,
+    plan_feedback,
     starts_with_mode_command,
     starts_with_slash,
 )
@@ -404,10 +405,7 @@ def _shown_mode(executor: Any) -> str | None:
     return shown_mode(permission, _current_execution(executor))
 
 
-async def _approve_plan(executor: Any, proposal: PlanProposal) -> bool:
-    permission = applied(executor)
-    if permission is None or not await review(executor, proposal):
-        return False
+async def _approve_plan(executor: Any, proposal: PlanProposal, permission: str) -> None:
     value = f"{_ACP_MODE_PREFIX}agent"
     executor._copilot_plan_commit = True
     try:
@@ -427,7 +425,6 @@ async def _approve_plan(executor: Any, proposal: PlanProposal) -> bool:
             )
         executor._copilot_last_mode = executor._copilot_mode_value = value
         executor._copilot_plan_left = True
-        return True
     except asyncio.CancelledError:
         await executor.close()
         raise
@@ -443,32 +440,38 @@ def wrap_run_turn(
     async def steps(self: Any, messages: list, *args: Any, **kwargs: Any):
         from contextlib import aclosing
 
-        self._copilot_slash_turn = False
         self._copilot_plan_proposal = None
+        turn_messages = messages
         try:
-            async with aclosing(original(self, messages, *args, **kwargs)) as turn:
-                async for event in turn:
-                    if isinstance(event, TurnComplete):
-                        if self._copilot_slash_turn:
-                            await _require_unchanged(self)
-                        elif proposal := self._copilot_plan_proposal:
-                            approved = await _approve_plan(self, proposal)
-                            self._copilot_plan_proposal = None
-                            if approved:
-                                break
-                    yield event
-                else:
+            while True:
+                self._copilot_slash_turn = False
+                async with aclosing(original(self, turn_messages, *args, **kwargs)) as turn:
+                    async for event in turn:
+                        if isinstance(event, TurnComplete):
+                            if self._copilot_slash_turn:
+                                await _require_unchanged(self)
+                            proposal = self._copilot_plan_proposal
+                            if proposal and (permission := applied(self)) is not None:
+                                answer = await review(self, proposal)
+                                followup = None
+                                if answer is not None and answer.action == "accept":
+                                    await _approve_plan(self, proposal, permission)
+                                    followup = (
+                                        "The user approved the Plan card. "
+                                        "Implement the approved plan."
+                                    )
+                                elif answer is not None and answer.action == "decline":
+                                    followup = plan_feedback(answer.content)
+                                self._copilot_plan_proposal = None
+                                if followup is not None:
+                                    break
+                        yield event
+                    else:
+                        return
+                if not proposal.is_current(self):
                     return
-            if not proposal.is_current(self):
-                return
-            self._copilot_plan_continuation = proposal
-            followup = {
-                "role": "user",
-                "content": "The user approved the Plan card. Implement the approved plan.",
-            }
-            async with aclosing(original(self, [*messages, followup], *args, **kwargs)) as turn:
-                async for event in turn:
-                    yield event
+                self._copilot_plan_continuation = proposal
+                turn_messages = [*messages, {"role": "user", "content": followup}]
         finally:
             self._copilot_plan_continuation = None
             self._copilot_plan_proposal = None
