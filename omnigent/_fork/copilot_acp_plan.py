@@ -52,9 +52,7 @@ async def review(executor: AcpExecutor, proposal: PlanProposal) -> ElicitationRe
     return answer if proposal.is_current(executor) else None
 
 
-_SUBMIT = "submit_plan"
 _SUBMIT_SPEC = {
-    "name": _SUBMIT,
     "description": "Submit the finished Plan for review and end the turn without implementing it.",
     "parameters": {
         "type": "object",
@@ -90,20 +88,21 @@ def _relay(original: Any, _module: Any) -> Any:
     @functools.wraps(original)
     def servers(self: Any) -> Any:
         from omnigent.inner.copilot_cli_modes import applied, in_plan
+        from omnigent.inner.copilot_own_tools import SUBMIT_PLAN_TOOL
 
         execute = getattr(self, "_tool_executor", None)
         if execute is None or applied(self) is None or not in_plan(self, starting=True):
             return original(self)
 
         async def dispatch(name: str, arguments: dict, **kwargs: Any) -> object:
-            if name != _SUBMIT:
+            if name != SUBMIT_PLAN_TOOL:
                 return await execute(name, arguments, **kwargs)
             if submit(self, arguments.get("plan")):
                 return {"result": "Plan submitted. End the turn without implementing it."}
             return {"error": "No active Plan turn can accept this plan."}
 
         tools = self._omnigent_tools
-        self._omnigent_tools = [*tools, _SUBMIT_SPEC]
+        self._omnigent_tools = [*tools, {"name": SUBMIT_PLAN_TOOL, **_SUBMIT_SPEC}]
         self._tool_executor = dispatch
         try:
             return original(self)
@@ -111,7 +110,9 @@ def _relay(original: Any, _module: Any) -> Any:
             self._omnigent_tools = tools
             self._tool_executor = execute
             self._bridge_tool_aliases = frozenset(
-                alias for alias in self._bridge_tool_aliases if not alias.endswith(_SUBMIT)
+                alias
+                for alias in self._bridge_tool_aliases
+                if not alias.endswith(SUBMIT_PLAN_TOOL)
             )
 
     return servers

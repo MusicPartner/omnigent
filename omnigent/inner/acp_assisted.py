@@ -21,10 +21,12 @@ from omnigent.inner.acp_copilot_policy_hook import (
     ask_about,
     asks_person,
     drop_plugin,
+    forget_plan_submission,
     gate_call,
     lost_hook,
     note_accepted,
     note_judged,
+    note_plan_submission,
     note_prompt_hook,
     policy_turn,
 )
@@ -145,7 +147,7 @@ class AssistedGate(CodexPolicyGate):
         Any other answer would skip the rules by which a person forbids Copilot a tool. So a
         person's yes is noted, and answers the permission request that may follow.
         """
-        from omnigent.inner.copilot_own_tools import own_tool
+        from omnigent.inner.copilot_own_tools import SUBMIT_PLAN_TOOL, own_tool
         from omnigent.inner.copilot_tool_hook import NEVER_ASKED, tool_arguments
 
         if not isinstance(payload, dict) or not payload.get("toolName"):
@@ -158,6 +160,7 @@ class AssistedGate(CodexPolicyGate):
             return _deny("Plan submitted for review. End the turn without implementing it.")
         tool, arguments = payload["toolName"], payload.get("toolArgs")
         # A model server can repeat an id: what was noted of an earlier call is not for this one.
+        forget_plan_submission(owner, call_id)
         note_accepted(owner, call_id, None)
         note_judged(owner, call_id)
         if await lost_hook(owner) or turn != policy_turn(owner):
@@ -165,9 +168,19 @@ class AssistedGate(CodexPolicyGate):
         try:
             # The server judges our own tool, and asks, before it runs; judged here too, one call
             # would count twice. A sub-agent's file can bring a server with our name.
-            ours = "agentId" not in payload and await own_tool(owner, tool) is not None
+            own = await own_tool(owner, tool) if "agentId" not in payload else None
             if turn != policy_turn(owner):
                 return _deny(_FAILED)
+            if own == SUBMIT_PLAN_TOOL and turn and isinstance(call_id, str) and call_id:
+                call = PolicyToolCall(own, tool_arguments(arguments))
+                _, refusal = await self._judge(tool, call, turn)
+                if refusal is not None:
+                    return _deny(refusal)
+                if await lost_hook(owner) or turn != policy_turn(owner):
+                    return _deny(_FAILED)
+                note_plan_submission(owner, turn, call_id, call.arguments)
+                return None
+            ours = own is not None
             if ours:
                 call = PolicyToolCall(tool, tool_arguments(arguments))
                 note_judged(owner, call_id, tool, call)
