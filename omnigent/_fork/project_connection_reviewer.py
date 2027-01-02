@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from omnigent._fork.patches import Patch, register
-from omnigent.gateway_models import backing_name, model_families, models_for_family
+from omnigent.gateway_models import backing_name, models_for_family
 from omnigent.models.model_fallbacks import CODEX_APPROVAL_REVIEWER
 
 if TYPE_CHECKING:
@@ -40,20 +40,10 @@ def _prefix(model_id: str) -> str:
 
 
 def without_reviewer(
-    models: Iterable[dict[str, Any]], passthrough_families: Sequence[str]
+    models: Iterable[dict[str, Any]], _passthrough_families: Sequence[str] = ()
 ) -> tuple[dict[str, Any], ...]:
-    """Reserve the reviewer on inference-key connections."""
-    offered = []
-    for model in models:
-        if backing_name(model["id"]) != _REVIEWER_MODEL:
-            offered.append(model)
-        elif not model.get("auto"):
-            passthrough = [
-                family for family in model_families(model) if family in passthrough_families
-            ]
-            if passthrough:
-                offered.append({**model, "harnesses": passthrough})
-    return tuple(offered)
+    """Exclude the reserved Codex approval reviewer from user-selectable model lists."""
+    return tuple(model for model in models if backing_name(model["id"]) != _REVIEWER_MODEL)
 
 
 def reviewer_model(connection: DeliveredConnection, model: str) -> str | None:

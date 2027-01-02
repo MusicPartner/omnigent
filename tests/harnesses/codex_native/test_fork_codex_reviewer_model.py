@@ -98,7 +98,7 @@ def test_the_reviewer_is_written_as_the_session_model_and_hidden(
     ("family", "passthrough"),
     [(None, ()), ("codex", ()), ("copilot", ()), ("claude", ()), ("copilot", ("copilot",))],
 )
-def test_only_a_saved_choice_on_own_login_offers_the_reviewer(
+def test_reviewer_is_never_offered_even_for_saved_passthrough_models(
     family: str | None, passthrough: tuple[str, ...]
 ) -> None:
     families = ("codex", "copilot", "claude")
@@ -121,8 +121,7 @@ def test_only_a_saved_choice_on_own_login_offers_the_reviewer(
         catalog=(other, found),
     )
 
-    expected = (other, saved) if passthrough else (other,)
-    assert connection.effective_models() == expected
+    assert connection.effective_models() == (other,)
 
 
 @pytest.mark.parametrize("case", ["own login", "configured launcher"])

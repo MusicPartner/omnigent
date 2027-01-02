@@ -16,6 +16,15 @@ import {
   type ProjectConnectionBody,
 } from "./connectionsApi";
 
+/** Model backing names reserved for internal review that users must not select. */
+const RESERVED_MODEL_NAMES = new Set(["gpt-5.6-luna"]);
+
+/** Whether *id* names a reserved model (bare or with a provider/route prefix). */
+export function isReservedModelId(id: string): boolean {
+  const backing = (id.trim().split(/[/:]/).pop() ?? id.trim()).toLowerCase();
+  return RESERVED_MODEL_NAMES.has(backing);
+}
+
 /** The harnesses a model suits by its name, as the server classifies an untagged entry. */
 export function inferModelFamilies(id: string): ConnectionFamily[] {
   const name = (id.split(/[/:]/).pop() ?? id).toLowerCase();
@@ -78,7 +87,7 @@ export function buildModelEntries(
 ): ManagedConnectionModel[] {
   const entries: ManagedConnectionModel[] = [];
   for (const row of rows) {
-    if (row.auto) continue;
+    if (row.auto || isReservedModelId(row.id)) continue;
     const used = row.harnesses.filter((family) => allowed.includes(family));
     const defaults = used.filter((family) => row.defaults.includes(family));
     const others = used.filter((family) => !row.defaults.includes(family));
@@ -141,7 +150,9 @@ export function addDraftModel(
   harnesses: readonly ConnectionFamily[],
 ): DraftModel[] {
   const trimmed = id.trim();
-  if (!trimmed || rows.some((row) => row.id === trimmed)) return [...rows];
+  if (!trimmed || isReservedModelId(trimmed) || rows.some((row) => row.id === trimmed)) {
+    return [...rows];
+  }
   const families = inferModelFamilies(trimmed).filter((family) => harnesses.includes(family));
   return [...rows, { id: trimmed, harnesses: families, defaults: [], auto: false, details: {} }];
 }
