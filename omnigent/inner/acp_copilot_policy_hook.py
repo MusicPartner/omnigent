@@ -434,6 +434,18 @@ def _judged_id(executor: Any, params: _Params, event: ToolCallEvent) -> str | No
     return call_id if _shows_no_more(asked.arguments, judged.arguments) else None
 
 
+def requested_plan(executor: Any, params: _Params) -> object:
+    """Read the plan of an ACP switch correlated with Copilot's own exit tool."""
+    request = params.get("toolCall") or {}
+    call_id = request.get("toolCallId")
+    if request.get("kind") != "switch_mode" or not isinstance(call_id, str):
+        return None
+    tool, decision = getattr(executor, _JUDGED_ATTR, {}).get(call_id, (None, None))
+    if tool != "exit_plan_mode" or decision is None:
+        return None
+    return decision.arguments.get("planContent") or decision.arguments.get("summary")
+
+
 def _shows_no_more(asked: dict[str, Any], judged: dict[str, Any]) -> bool:
     """Whether a request names no file, and no other argument, that *judged* does not have."""
     common = asked.keys() & judged.keys()

@@ -93,6 +93,7 @@ _SEAMS: dict[str, Counter[str]] = {
     # The Copilot CLI mode check shares the SDK's vocabulary and execution-mode setting.
     "inner/copilot_cli_modes.py": Counter(
         {
+            "omnigent._fork.copilot_acp_plan": 1,
             "omnigent._fork.copilot_manual_tools": 1,
             "omnigent._fork.copilot_mode_report": 1,
             "omnigent._fork.copilot_modes": 1,

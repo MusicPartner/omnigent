@@ -55,6 +55,7 @@ _TOPIC_OWNERS = {
     "copilot_acp_effort": "copilot",
     "copilot_acp_errors": "copilot",
     "copilot_acp_live_messages": "copilot",
+    "copilot_acp_plan": "copilot",
     "copilot_acp_transcript": "copilot",
     "copilot_sdk": "copilot",
     "copilot_tool_groups": "copilot",

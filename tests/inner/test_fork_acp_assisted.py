@@ -11,7 +11,7 @@ from unittest.mock import ANY, AsyncMock
 
 import pytest
 
-from omnigent._fork import patches
+from omnigent._fork import copilot_acp_plan, patches
 from omnigent._fork.copilot_acp_effort import _Effort
 from omnigent._fork.copilot_mode_report import ModeReport
 from omnigent.inner import acp_assisted as assisted
@@ -1077,7 +1077,6 @@ async def test_a_move_reported_after_the_turn_stops_the_next_one_before_its_prom
 @pytest.mark.parametrize(
     "execution,reported,shown",
     [
-        ("plan", "agent", "manual"),  # how an approved plan goes on
         ("agent", "plan", "plan"),
         ("autopilot", "autopilot", "manual+autopilot"),
         ("", "autopilot", None),  # not enrolled
@@ -1095,30 +1094,113 @@ async def test_a_turn_may_report_a_mode_the_session_allows(
     assert (reports[-1] if reports else None) == shown
 
 
-@pytest.mark.parametrize("approved", [True, False], ids=["approved", "slash command"])
-async def test_a_new_session_goes_on_behind_an_approved_plan(
-    copilot, monkeypatch: pytest.MonkeyPatch, approved: bool
+@pytest.mark.parametrize("text", ["switch to agent", "/leave"])
+async def test_an_unsolicited_agent_report_is_not_plan_approval(
+    copilot, monkeypatch: pytest.MonkeyPatch, text: str
 ) -> None:
-    """A slash command that leaves the plan is no approval: the next session plans again."""
     monkeypatch.setenv("HARNESS_COPILOT_EXECUTION_MODE", "plan")
     ex, prompts = copilot()
-    events = await turn(ex, "switch to agent" if approved else "/leave")
-    last = [event for event in events if isinstance(event, ModeReport)][-1]
-    assert last.plan_left is approved
-    if approved:
-        # The check after a slash command expects the mode that the chat is in now.
-        assert type((await turn(ex, "/echo"))[-1]).__name__ == "TurnComplete"
-        await ex.close()
+    events = await turn(ex, text)
+    assert isinstance(events[-1], ExecutorError)
+    assert not any(event.plan_left for event in events if isinstance(event, ModeReport))
     assert type((await turn(ex, "go on"))[-1]).__name__ == "TurnComplete"
-    planned = [line for line in sent(prompts) if line == f"set:{MODE_URL}plan"]
-    assert len(planned) == (1 if approved else 2)
-    # The permission mode is set and read back in each session.
-    assert sent(prompts).count("/permissions default") == 2
+    assert sent(prompts).count(f"set:{MODE_URL}plan") == 2
 
 
-async def test_a_plan_exit_that_offers_only_autopilot_may_move_there(
-    copilot, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("source", ["native", "relay"])
+@pytest.mark.parametrize(
+    "answer", ["yes", "no", "unwatched", "late", "changed", "interrupted", "question"]
+)
+async def test_acp_plan_only_runs_after_a_current_card_accept(
+    source: str, answer: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from omnigent.inner.executor import TurnComplete
+    from omnigent.runtime.tool_events import PolicyToolCall
+    from omnigent.server.schemas import ElicitationResult
+
+    monkeypatch.setenv("HARNESS_COPILOT_EXECUTION_MODE", "plan")
+    ex = executor("manual")
+    ex._session_id = "planning"
+    ex._active_prompt_request_id = 14
+    ex._pending[14] = asyncio.get_running_loop().create_future()
+    cli_modes.note_mode(ex, [{"id": "mode", "currentValue": MODE_URL + "plan"}])
+    ex._send = AsyncMock()
+    ex.close = AsyncMock()
+    shown = SHOWN["allow-all"] if answer == "changed" else None
+    peer = FakeCopilot(ex, policy="manual", shown=shown)
+
+    async def rpc(method, params):
+        return await peer.call(ex, method, params)
+
+    ex._rpc = rpc
+    turns = []
+
+    async def reviewer(_id, params):
+        assert params.model_extra["exit_plan_mode"] == {"plan": "Review this plan"}
+        assert params.phase == "pre_tool_use"
+        if answer == "late":
+            ex._active_prompt_request_id = 15
+        if answer == "interrupted":
+            hook.stop_turn(ex)
+        if answer == "no":
+            return ElicitationResult(action="decline")
+        if answer == "unwatched":
+            return ElicitationResult(
+                action="cancel", content={"unattended_rejection": "No watcher"}
+            )
+        return ElicitationResult(action="accept")
+
+    ex._form_elicitation_handler = AsyncMock(side_effect=reviewer)
+
+    async def original(owner, messages):
+        turns.append(messages[-1]["content"])
+        if len(turns) == 1 and answer != "question":
+            if source == "native":
+                hook.note_judged(
+                    owner,
+                    "plan",
+                    "exit_plan_mode",
+                    PolicyToolCall("exit_plan_mode", {"summary": "Review this plan"}),
+                )
+                params = {
+                    "sessionId": "planning",
+                    "toolCall": {"kind": "switch_mode", "toolCallId": "plan"},
+                }
+                request = {"method": "session/request_permission", "id": 25, "params": params}
+                await owner._respond_to_agent_request(request)
+                await owner._respond_to_agent_request(request)
+                assert owner._send.await_args.args[0]["result"]["outcome"] == {
+                    "outcome": "cancelled"
+                }
+            else:
+                owner._tool_executor = AsyncMock()
+
+                def capture(executor):
+                    assert any(tool["name"] == "submit_plan" for tool in executor._omnigent_tools)
+                    return executor._tool_executor
+
+                submit = copilot_acp_plan._relay(capture, None)(owner)
+                assert "result" in await submit("submit_plan", {"plan": "Review this plan"})
+                assert "error" in await submit("submit_plan", {"plan": "Replacement"})
+            owner._pending.pop(14)
+        yield TurnComplete()
+
+    events = [
+        e
+        async for e in cli_modes.wrap_run_turn(original)(
+            ex, [{"role": "user", "content": "Plan this"}]
+        )
+    ]
+    assert len(turns) == (2 if answer == "yes" else 1)
+    assert ex._form_elicitation_handler.await_count == (0 if answer == "question" else 1)
+    assert any(e.plan_left for e in events if isinstance(e, ModeReport)) == (answer == "yes")
+    assert peer.sent == (
+        ["mode:agent", "/permissions show"] if answer in {"yes", "changed"} else []
+    )
+    assert ex.close.await_count == (1 if answer == "changed" else 0)
+
+
+async def test_plan_cannot_exit_to_autopilot(copilot, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("HARNESS_COPILOT_EXECUTION_MODE", "plan")
     ex, _ = copilot("allow-all")
     await turn(ex, "hello")
@@ -1126,29 +1208,8 @@ async def test_a_plan_exit_that_offers_only_autopilot_may_move_there(
     await ex._respond_to_agent_request(
         {"method": "session/request_permission", "id": 8, "params": params}
     )
-    ex._note_config_options([{"id": "mode", "currentValue": f"{MODE_URL}autopilot"}])
-    # Later turns go on in autopilot, also after one in which the CLI reported nothing.
-    for text in ("go on", "switch to autopilot"):
-        assert type((await turn(ex, text))[-1]).__name__ == "TurnComplete"
-
-
-@pytest.mark.parametrize("reported", [(), ("autopilot", "agent")])
-async def test_the_next_prompt_bars_autopilot_again_unless_the_session_is_in_it(
-    copilot, monkeypatch: pytest.MonkeyPatch, reported: tuple[str, ...]
-) -> None:
-    """The person rejected the exit, so nothing was reported, or the CLI left autopilot again."""
-    monkeypatch.setenv("HARNESS_COPILOT_EXECUTION_MODE", "plan")
-    ex, _ = copilot("allow-all")
-    await turn(ex, "hello")
-    params = {"options": plan_exit_params()["options"][:1]}
-    await ex._respond_to_agent_request(
-        {"method": "session/request_permission", "id": 8, "params": params}
-    )
-    for mode in reported:
-        ex._note_config_options([{"id": "mode", "currentValue": f"{MODE_URL}{mode}"}])
-    events = await turn(ex, "switch to autopilot")
-    assert [type(e).__name__ for e in events] == ["ExecutorError"]
-    assert "changed the modes" in events[0].message
+    assert not params["options"]
+    assert isinstance((await turn(ex, "switch to autopilot"))[-1], ExecutorError)
 
 
 async def test_a_slash_turn_without_a_report_asks_the_mode_once(
@@ -1209,7 +1270,7 @@ INTERACTIVE = {"optionId": "exit-interactive", "name": "Ask me", "kind": "allow_
 EXIT_ONLY = {"optionId": "exit-only", "name": "Just exit", "kind": "allow_once"}
 
 
-async def test_assisted_plan_exit_with_two_once_options_shows_a_card(
+async def test_uncorrelated_plan_exit_does_not_show_a_generic_card(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("HARNESS_COPILOT_EXECUTION_MODE", "plan")
@@ -1222,8 +1283,8 @@ async def test_assisted_plan_exit_with_two_once_options_shows_a_card(
     await ex._respond_to_agent_request(
         {"method": "session/request_permission", "id": 6, "params": params}
     )
-    ex._elicitation_handler.assert_awaited_once_with("Exit plan", {})
-    assert ex._send.await_args.args[0]["result"]["outcome"]["optionId"] == "exit-interactive"
+    ex._elicitation_handler.assert_not_awaited()
+    assert ex._send.await_args.args[0]["result"]["outcome"] == {"outcome": "cancelled"}
 
 
 @pytest.mark.parametrize(
@@ -1233,12 +1294,12 @@ async def test_assisted_plan_exit_with_two_once_options_shows_a_card(
         ("allow-all", [AUTOPILOT, INTERACTIVE], "exit-interactive"),
         ("allow-all", [INTERACTIVE, AUTOPILOT], "exit-interactive"),
         ("allow-all", [AUTOPILOT, EXIT_ONLY], "exit-only"),
-        ("allow-all", [AUTOPILOT], "exit-autopilot"),
+        ("allow-all", [AUTOPILOT], None),
         ("manual", [AUTOPILOT, INTERACTIVE], "exit-interactive"),
     ],
 )
 async def test_an_autopilot_option_never_wins_the_pick_by_kind(
-    mode: str, options: list[dict], chosen: str, monkeypatch: pytest.MonkeyPatch
+    mode: str, options: list[dict], chosen: str | None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("HARNESS_COPILOT_EXECUTION_MODE", "plan")
     if mode == "manual":
@@ -1250,7 +1311,9 @@ async def test_an_autopilot_option_never_wins_the_pick_by_kind(
         {"method": "session/request_permission", "id": 7, "params": {"options": options}}
     )
     outcome = ex._send.await_args.args[0]["result"]["outcome"]
-    assert outcome == {"outcome": "selected", "optionId": chosen}
+    assert outcome == (
+        {"outcome": "selected", "optionId": chosen} if chosen else {"outcome": "cancelled"}
+    )
 
 
 async def test_a_session_without_the_hook_is_never_offered_autopilot(
