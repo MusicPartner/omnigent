@@ -451,6 +451,32 @@ def test_the_position_file_is_written_only_to_change_it(
     assert forwarder._read_state(tmp_path) == replace(state, seen_uuids=ids[1:], **changes)
 
 
+def test_tool_results_carry_their_calls_response_id(mirror: _Mirror) -> None:
+    """Every mirrored tool output shares its function_call's response_id (main and interrupted)."""
+    records = _turn(
+        "pair",
+        _says("", "c1", "c2"),
+        *_runs("c1"),
+        ("tool.execution_start", {"toolCallId": "c2", "toolName": "view"}),
+        ("abort", {"reason": "user_initiated"}),
+    )
+    mirror.launch(records)
+
+    calls = {
+        e["data"]["item_data"]["call_id"]: e["data"]["response_id"]
+        for e in mirror.posted
+        if e["type"] == "external_conversation_item" and e["data"]["item_type"] == "function_call"
+    }
+    outputs = {
+        e["data"]["item_data"]["call_id"]: e["data"]["response_id"]
+        for e in mirror.posted
+        if e["type"] == "external_conversation_item"
+        and e["data"]["item_type"] == "function_call_output"
+    }
+    assert set(calls) == {"c1", "c2"}
+    assert outputs == calls
+
+
 def test_an_empty_position_is_written_where_there_is_no_file(tmp_path: Path) -> None:
     assert forwarder._write_state(tmp_path, forwarder._ForwardState(seen_uuids=[]))
 
