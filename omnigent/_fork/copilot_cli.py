@@ -109,10 +109,16 @@ def _rpc(original: Any, module: Any) -> Any:
             capabilities = self._auth_advertisement.get("agentCapabilities") or {}
             if capabilities.get("loadSession") is True:
                 load = {key: params[key] for key in ("cwd", "mcpServers")}
-                reply = await original(
-                    self, "session/load", dict(load, sessionId=saved), *args, **kwargs
-                )
-                # Replayed messages must never count as replies to /permissions show.
+                try:
+                    reply = await original(
+                        self, "session/load", dict(load, sessionId=saved), *args, **kwargs
+                    )
+                finally:
+                    # Even a failed load can replay a Plan exit. Keep requests, not history.
+                    for _ in range(self._queue.qsize()):
+                        item = self._queue.get_nowait()
+                        if not isinstance(item, dict) or item.get("method") != "session/update":
+                            self._queue.put_nowait(item)
                 await self._drain_stale_queue()
                 if "error" not in reply:
                     result = reply.get("result")

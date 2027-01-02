@@ -208,7 +208,7 @@ async def test_restart_reopens_only_the_same_acp_chat(monkeypatch, tmp_path, cas
 
     monkeypatch.setenv("OMNIGENT_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("COPILOT_HOME", str(tmp_path))
-    monkeypatch.setenv("HARNESS_COPILOT_EXECUTION_MODE", "agent")
+    monkeypatch.setenv("HARNESS_COPILOT_EXECUTION_MODE", "plan")
     native = str(uuid4())
     messages = [{"role": "user", "content": "prior" * 44000}]
     loads = []
@@ -234,6 +234,14 @@ async def test_restart_reopens_only_the_same_acp_chat(monkeypatch, tmp_path, cas
                 reply = {"result": {"agentCapabilities": {"loadSession": case != "unsupported"}}}
             elif method == "session/load":
                 loads.append(params)
+                for peer.mode in ("plan", "agent"):
+                    update = {
+                        "sessionUpdate": "config_option_update",
+                        "configOptions": peer.options(),
+                    }
+                    ex._queue.put_nowait(
+                        {"method": "session/update", "params": {"update": update}}
+                    )
                 reply = (
                     {"error": {"message": "missing"}}
                     if case == "missing"
@@ -265,6 +273,7 @@ async def test_restart_reopens_only_the_same_acp_chat(monkeypatch, tmp_path, cas
             assert isinstance(events[-1], ExecutorError) and len(prompts) == 1
         else:
             assert isinstance(events[-1], TurnComplete), events
+            assert peer.mode == "plan" and "mode:plan" in peer.sent
         messages = [
             *messages,
             {"role": "assistant", "content": "done"},
