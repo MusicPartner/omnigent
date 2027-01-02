@@ -45,6 +45,7 @@ _POLL_S = 0.1
 _LOOK_S = 1.0
 # A message has left the queue when the screen shows a shorter one for so long.
 _GONE_S = 1.5
+_RECEIPT_WAIT_S = 5.0
 # How long a slow screen may still show what a key has changed.
 _SCREEN_S = 1.5
 _TRIES = 3
@@ -124,7 +125,8 @@ class _Sender:
             now = time.monotonic()
             queued = queued_messages(pane)
             if self.pending is not None:
-                if self.pending():
+                deadline = as_known_at + _RECEIPT_WAIT_S
+                if now >= deadline or self.pending():
                     self.pending = None
                     empty_since = None
                 else:
@@ -138,7 +140,7 @@ class _Sender:
                                     return
                     else:
                         empty_since = None
-                    self._sleep_until_news()
+                    self._sleep_until_news(deadline)
                     continue
             if text is None:
                 composer_since = None
@@ -162,14 +164,16 @@ class _Sender:
                         continue
             self._sleep_until_news()
 
-    def _sleep_until_news(self) -> None:
+    def _sleep_until_news(self, deadline: float | None = None) -> None:
         end = time.monotonic() + _LOOK_S
-        while time.monotonic() < end:
+        if deadline is not None:
+            end = min(end, deadline)
+        while (remaining := end - time.monotonic()) > 0:
             changed = last_change(self.bridge_dir)
             if changed != self.calls_seen:
                 self.calls_seen = changed
                 return
-            time.sleep(_POLL_S)
+            time.sleep(min(_POLL_S, remaining))
 
     def _can_send(self, pane: str) -> bool:
         """Return whether a message is at the head of the queue, and no draft would go along."""

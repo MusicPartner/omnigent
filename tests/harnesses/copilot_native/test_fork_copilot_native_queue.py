@@ -217,6 +217,31 @@ def test_a_missing_receipt_retires_the_sender_after_the_queue_drains(bridge_dir:
         copilot.idle = True
 
 
+def test_a_missing_receipt_expires_even_when_the_next_turn_is_busy(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(queue, "_RECEIPT_WAIT_S", 0.3)
+    copilot = _Copilot("first")
+    press = copilot.press
+
+    def lose_first_receipt(*keys: str) -> None:
+        press(*keys)
+        if copilot.sent == ["first"]:
+            copilot.sent.clear()
+
+    copilot.press = lose_first_receipt  # type: ignore[method-assign]
+    _send(bridge_dir, copilot)
+    try:
+        _until(lambda: not copilot.queue and not copilot.list_open)
+        with copilot.typing:
+            copilot.queue.append("next turn")
+            _send(bridge_dir, copilot)
+        _until(lambda: copilot.sent == ["next turn"], timeout_s=3)
+    finally:
+        copilot.queue.clear()
+        copilot.idle = True
+
+
 @pytest.fixture(autouse=True)
 def fast(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setattr(queue, "_POLL_S", 0.002)
