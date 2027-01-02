@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import functools
 import io
 import logging
@@ -107,6 +106,9 @@ async def host_bundle(
     """Leave the stored grant intact so another host can load the same agent."""
     if _supports_plan(registry, session.host_id):
         return bundle
+
+    import asyncio
+
     return await asyncio.to_thread(_check_spawn, bundle, session, store, registry)
 
 
