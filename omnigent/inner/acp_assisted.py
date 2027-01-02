@@ -154,6 +154,8 @@ class AssistedGate(CodexPolicyGate):
         turn = policy_turn(owner)
         if turn is None:
             return _deny(_FAILED)
+        if getattr(owner, "_copilot_plan_proposal", None) is not None:
+            return _deny("Plan submitted for review. End the turn without implementing it.")
         tool, arguments = payload["toolName"], payload.get("toolArgs")
         # A model server can repeat an id: what was noted of an earlier call is not for this one.
         note_accepted(owner, call_id, None)

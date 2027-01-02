@@ -18,6 +18,7 @@ import subprocess
 from collections.abc import AsyncGenerator, Callable
 from typing import Any
 
+from omnigent._fork.copilot_acp_plan import PlanProposal, review, submit
 from omnigent._fork.copilot_manual_tools import asked_in_plan
 from omnigent._fork.copilot_mode_report import shown_mode, with_mode_reports
 from omnigent._fork.copilot_modes import (
@@ -26,6 +27,7 @@ from omnigent._fork.copilot_modes import (
     enrolled,
     execution_mode,
     mode_refusal,
+    plan_feedback,
     starts_with_mode_command,
     starts_with_slash,
 )
@@ -33,6 +35,7 @@ from omnigent.inner import acp_assisted
 from omnigent.inner.acp_copilot_policy_hook import (
     HookUnavailableError,
     policy_turn,
+    requested_plan,
     require_gate,
     reviews_first,
 )
@@ -263,8 +266,8 @@ class ModeCommandRefused(Exception):
     """The outgoing prompt starts with a command that changes the session's modes."""
 
 
-class AutopilotReported(HookUnavailableError):
-    """The CLI reported autopilot in a session that was not given it."""
+class UnexpectedMode(HookUnavailableError):
+    """The CLI reported an execution mode that nobody approved."""
 
 
 def _bar_autopilot(executor: Any) -> None:
@@ -279,14 +282,11 @@ def _bar_autopilot(executor: Any) -> None:
 
 
 def _refuse_autopilot(executor: Any) -> None:
-    """Stop when the CLI last reported autopilot and nobody chose it.
-
-    Leaving plan mode for agent mode passes: that is how an approved plan goes on.
-    """
+    """Stop when the CLI last reported autopilot and nobody chose it."""
     if getattr(executor, "_copilot_bars_autopilot", False) and (
         getattr(executor, "_copilot_mode_value", None) == f"{_ACP_MODE_PREFIX}autopilot"
     ):
-        raise AutopilotReported("Copilot ACP reported the autopilot mode.")
+        raise UnexpectedMode("Copilot ACP reported the autopilot mode.")
 
 
 def wrap_send(original: Callable) -> Callable:
@@ -299,6 +299,12 @@ def wrap_send(original: Callable) -> Callable:
             and not getattr(self, "_copilot_internal_prompt", False)
             and is_copilot_command(self._config.command)
         ):
+            continuation = getattr(self, "_copilot_plan_continuation", None)
+            if continuation and (
+                self._session_id != continuation.session
+                or getattr(self, "_copilot_stopped_prompt", None) == continuation.prompt
+            ):
+                raise UnexpectedMode("The approved Plan turn is no longer active.")
             blocks = (msg.get("params") or {}).get("prompt") or []
             first = blocks[0] if blocks and isinstance(blocks[0], dict) else {}
             # The prompt starts with the system prompt on a new session, else the user's text.
@@ -322,17 +328,21 @@ async def _call_rpc(executor: Any, method: str, params: dict) -> dict:
 
 def note_mode(executor: Any, options: list) -> None:
     """Keep the execution mode the CLI last reported, and stop at one nobody chose."""
-    plan, agent = f"{_ACP_MODE_PREFIX}plan", f"{_ACP_MODE_PREFIX}agent"
     for option in options:
         if isinstance(option, dict) and option.get("id") == "mode":
             value = option.get("currentValue")
+            plan = f"{_ACP_MODE_PREFIX}plan"
+            last = getattr(executor, "_copilot_last_mode", None)
+            if last == plan and value != plan:
+                if value == f"{_ACP_MODE_PREFIX}agent" and getattr(
+                    executor, "_copilot_plan_commit", False
+                ):
+                    # An update can precede the RPC replies. It is not a commit.
+                    continue
+                raise UnexpectedMode("Copilot ACP left Plan without plan approval.")
             if value == plan:
                 executor._copilot_plan_left = False
-            elif value == agent and getattr(executor, "_copilot_last_mode", None) == plan:
-                # A slash command is no approval of the plan.
-                executor._copilot_plan_left = not getattr(executor, "_copilot_slash_turn", False)
             executor._copilot_mode_value = value
-            # Kept over prompts, unlike the value above.
             executor._copilot_last_mode = value
     _refuse_autopilot(executor)
 
@@ -376,6 +386,10 @@ def _current_execution(executor: Any) -> str:
     return last.removeprefix(_ACP_MODE_PREFIX) or _execution(executor) or ""
 
 
+def in_plan(executor: Any, *, starting: bool = False) -> bool:
+    return (_execution(executor) if starting else _current_execution(executor)) == "plan"
+
+
 def _plan_question(executor: Any, tool: str, arguments: dict[str, Any]) -> str | None:
     """What a refusal says when a person decides about this call of our *tool*, because of Plan."""
     if _current_execution(executor) == "plan" and asked_in_plan(tool, arguments):
@@ -391,44 +405,104 @@ def _shown_mode(executor: Any) -> str | None:
     return shown_mode(permission, _current_execution(executor))
 
 
+async def _approve_plan(executor: Any, proposal: PlanProposal, permission: str) -> None:
+    value = f"{_ACP_MODE_PREFIX}agent"
+    executor._copilot_plan_commit = True
+    try:
+        options = await _select_mode(executor, _call_rpc, proposal.session, value)
+        if not proposal.is_current(executor):
+            raise HookUnavailableError(
+                "The approved Plan turn ended before its mode was confirmed."
+            )
+        if not any(o.get("id") == "mode" and o.get("currentValue") == value for o in options):
+            raise HookUnavailableError(
+                "Copilot ACP did not confirm Agent mode after Plan approval."
+            )
+        await _require_confirmed(executor, _call_rpc, proposal.session, permission)
+        if not proposal.is_current(executor):
+            raise HookUnavailableError(
+                "The approved Plan turn ended before its permissions were confirmed."
+            )
+        executor._copilot_last_mode = executor._copilot_mode_value = value
+        executor._copilot_plan_left = True
+    except asyncio.CancelledError:
+        await executor.close()
+        raise
+    finally:
+        executor._copilot_plan_commit = False
+
+
 def wrap_run_turn(
     original: Callable[..., AsyncGenerator[ExecutorEvent, None]],
 ) -> Callable[..., AsyncGenerator[ExecutorEvent, None]]:
     """Refuse or stop a Copilot turn that changes the modes; check them after a slash command."""
 
-    @functools.wraps(original)
-    async def run_turn(
-        self: Any, messages: list, *args: Any, **kwargs: Any
-    ) -> AsyncGenerator[ExecutorEvent, None]:
-        sent_before = self._system_prompt_sent
-        self._copilot_slash_turn = False
-        turn = with_mode_reports(
-            original(self, messages, *args, **kwargs),
-            lambda: _shown_mode(self),
-            lambda: _left_plan(self),
-        )
+    async def steps(self: Any, messages: list, *args: Any, **kwargs: Any):
+        from contextlib import aclosing
+
+        self._copilot_plan_proposal = None
+        turn_messages = messages
         try:
-            async for event in turn:
-                if isinstance(event, TurnComplete) and self._copilot_slash_turn:
-                    try:
-                        await _require_unchanged(self)
-                    except (HookUnavailableError, TimeoutError) as exc:
-                        # The next turn starts a fresh process in the requested modes.
-                        await self.close()
-                        yield ExecutorError(message=f"A slash command changed the modes: {exc}")
+            while True:
+                self._copilot_slash_turn = False
+                async with aclosing(original(self, turn_messages, *args, **kwargs)) as turn:
+                    async for event in turn:
+                        if isinstance(event, TurnComplete):
+                            if self._copilot_slash_turn:
+                                await _require_unchanged(self)
+                            proposal = self._copilot_plan_proposal
+                            if proposal and (permission := applied(self)) is not None:
+                                answer = await review(self, proposal)
+                                followup = None
+                                if answer is not None and answer.action == "accept":
+                                    await _approve_plan(self, proposal, permission)
+                                    followup = (
+                                        "The user approved the Plan card. "
+                                        "Implement the approved plan."
+                                    )
+                                elif answer is not None and answer.action == "decline":
+                                    followup = plan_feedback(answer.content)
+                                self._copilot_plan_proposal = None
+                                if followup is not None:
+                                    break
+                        yield event
+                    else:
                         return
-                yield event
-        except AutopilotReported as exc:
-            # Closing ends the CLI's work; the next turn starts in the requested modes.
+                if not proposal.is_current(self):
+                    return
+                self._copilot_plan_continuation = proposal
+                turn_messages = [*messages, {"role": "user", "content": followup}]
+        finally:
+            self._copilot_plan_continuation = None
+            self._copilot_plan_proposal = None
+
+    @functools.wraps(original)
+    async def run_turn(self: Any, messages: list, *args: Any, **kwargs: Any):
+        from contextlib import aclosing
+
+        sent_before = self._system_prompt_sent
+        try:
+            async with aclosing(
+                with_mode_reports(
+                    steps(self, messages, *args, **kwargs),
+                    lambda: _shown_mode(self),
+                    lambda: _left_plan(self),
+                )
+            ) as turn:
+                async for event in turn:
+                    yield event
+        except (HookUnavailableError, TimeoutError) as exc:
+            slash = self._copilot_slash_turn and not isinstance(exc, UnexpectedMode)
             await self.close()
-            yield ExecutorError(message=f"Copilot ACP changed the modes: {exc}")
+            label = (
+                "A slash command changed the modes" if slash else "Copilot ACP changed the modes"
+            )
+            yield ExecutorError(message=f"{label}: {exc}")
         except ModeCommandRefused as exc:
             self._system_prompt_sent = sent_before
             self._pending.pop(self._active_prompt_request_id, None)
             self._active_prompt_request_id = None
             yield ExecutorError(message=str(exc))
-        finally:
-            await turn.aclose()
 
     return run_turn
 
@@ -455,7 +529,7 @@ def _drop_autopilot(executor: Any, params: dict) -> None:
         ]
         return
     other_way = any("allow" in str(o.get("kind")) and not autopilot(o) for o in options)
-    keep = gated(executor) and not other_way
+    keep = gated(executor) and _current_execution(executor) != "plan" and not other_way
     if keep and any(map(autopilot, options)):
         # Autopilot is the only way on from here, so the answer may choose it.
         executor._copilot_bars_autopilot = False
@@ -476,7 +550,22 @@ def wrap_response(original: Callable) -> Callable:
                 await self._send(reply)
                 return
             if request.get("method") == "session/request_permission":
-                _drop_autopilot(self, request.get("params") or {})
+                params = request.get("params") or {}
+                if (
+                    _current_execution(self) == "plan"
+                    and (params.get("toolCall") or {}).get("kind") == "switch_mode"
+                ):
+                    if params.get("sessionId") == self._session_id:
+                        submit(self, requested_plan(self, params))
+                    await self._send(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": request.get("id"),
+                            "result": acp_assisted.reject_once(self, params),
+                        }
+                    )
+                    return
+                _drop_autopilot(self, params)
         await original(self, request)
 
     return respond
