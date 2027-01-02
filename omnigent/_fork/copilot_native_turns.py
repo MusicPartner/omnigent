@@ -256,7 +256,11 @@ def _run_turn(original: Callable[..., Any], module: Any) -> Callable[..., Any]:
             return
 
         stop_before = _last_stop(bridge_dir)
-        await self._ensure_ready()
+        try:
+            await self._ensure_ready()
+        except RuntimeError as exc:
+            yield module.ExecutorError(message=str(exc), preserve_session=True, undelivered=True)
+            return
         # One lock around it all, or a message sent meanwhile overtakes this one. Upstream's
         # turn takes the lock itself, so it runs on a copy that has its own.
         async with self._inject_lock:
@@ -539,7 +543,7 @@ register(
         "omnigent.inner.copilot_native_executor",
         "CopilotNativeExecutor.run_turn",
         _run_turn,
-        "0b6bcdb7971aa95c",
+        "b2581bba92bc0711",
         "switch the model and carry a fork's history with the next message",
     )
 )
