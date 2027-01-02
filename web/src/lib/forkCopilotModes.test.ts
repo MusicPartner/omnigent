@@ -128,6 +128,14 @@ describe("the mode of a running chat", () => {
     expect(copilotTerminalEffort(session)).toBeUndefined();
   });
 
+  it("reads the display-only sub-agent mode without authoritative permission labels", () => {
+    const child = {
+      harness: "copilot-native",
+      labels: { "omnigent.copilot_subagent_display_mode": "assisted" },
+    };
+    expect(permissionModeFromSession(child)).toBe("assisted");
+  });
+
   it.each([
     ["agent", "assisted", "Assisted"],
     ["plan", "plan", "Plan"],

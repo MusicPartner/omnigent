@@ -42,6 +42,9 @@ _ENDS = (*_STOPS_ALL, "subagent.completed", "subagent.failed")
 _DELETED = "session deleted"
 # Stopping a session waits for its forwarder, so the last posts must not take long.
 _LAST_POSTS_S = 5.0
+# Display-only permission mode for a mirrored Copilot sub-agent row. Never read as a
+# permission by any policy, runner, or mode-change path.
+SUBAGENT_DISPLAY_MODE_LABEL = "omnigent.copilot_subagent_display_mode"
 
 replace_capabilities(subagents=True)
 
@@ -68,6 +71,7 @@ class _Child:
     turn: _Turn = field(default_factory=_Turn)
     pending: deque[tuple[bool, dict[str, Any]]] = field(default_factory=deque)
     next_try: float = 0.0
+    observed_model: str = ""
     reported_model: str = ""
 
     def is_shown(self) -> bool:
@@ -124,6 +128,15 @@ class _Subagents:
                 continue
             try:
                 await self._deliver(child)
+                if (
+                    child.observed_model
+                    and child.observed_model != child.reported_model
+                    and child.is_shown()
+                    and _DELETED not in (child.state.seen_uuids or ())
+                ):
+                    if not child.session_id:
+                        child.session_id = await self._start_session(child)
+                    await self._report_model(child, child.observed_model)
             except (httpx.HTTPError, ValueError):
                 if refusals := sum(child.state.refusals.values()):
                     # As the main agent's mirror waits; the other sub-agents go on.
@@ -219,6 +232,8 @@ class _Subagents:
             turn = replace(child.turn)
             for action in self._actions(child, turn, record, failed):
                 seen = child.state.seen_uuids or ()
+                if isinstance(action, self._module._UsageRecord) and action.model:
+                    child.observed_model = action.model
                 if post and action.uuid not in seen and _DELETED not in seen:
                     await self._post(child, action)
                 elif not seen and isinstance(action, self._module._UsageRecord):
@@ -273,12 +288,6 @@ class _Subagents:
                 state=child.state,
                 actions=[action],
             )
-            if (
-                isinstance(action, self._module._UsageRecord)
-                and action.model
-                and action.model != child.reported_model
-            ):
-                await self._report_model(child, action.model)
         except httpx.HTTPStatusError as exc:
             if not self._module._refused_for_good(child.state, action.uuid, exc):
                 raise
@@ -456,10 +465,28 @@ def _wrap_native_agents(
     return native_agents
 
 
+def _display_mode_for_parent(parent_labels: dict[str, str]) -> str | None:
+    """Resolve the display-only mode name for a Copilot parent session, or ``None``."""
+    from omnigent._fork.copilot_mode_report import shown_mode
+    from omnigent._fork.copilot_modes import EXECUTION, EXECUTION_MODES, MODE
+    from omnigent._fork.copilot_running_mode import SEEN_MODE
+
+    if seen := parent_labels.get(SEEN_MODE):
+        return seen
+    if permission := parent_labels.get(MODE):
+        return shown_mode(permission, parent_labels.get(EXECUTION) or EXECUTION_MODES[0])
+    return None
+
+
 def _inherit_copilot_child_metadata(
     original: Callable[..., Any], _module: Any
 ) -> Callable[..., Any]:
-    """Copy the parent Copilot session's effective permission mode and workspace to its child."""
+    """Copy a Copilot parent's display-only mode and workspace onto a newly minted child.
+
+    Never writes authoritative permission labels (``omnigent.copilot_permission_mode`` etc.),
+    so no policy or runner path can treat display metadata as a granted permission, and never
+    overwrites labels on an already-existing or adopted child session.
+    """
 
     @functools.wraps(original)
     async def persist(
@@ -471,52 +498,82 @@ def _inherit_copilot_child_metadata(
     ) -> str:
         import asyncio
 
-        from omnigent._fork.copilot_modes import EXECUTION, LABEL, MODE
-        from omnigent._fork.copilot_running_mode import SEEN_MODE, SEEN_PERMISSION
+        from omnigent._fork.copilot_modes import LABEL
         from omnigent._fork.copilot_started_modes import copilot_form
 
-        child_id: str = await original(parent_id, parent_conv, body, conversation_store, **options)
         parent_labels = parent_conv.labels or {}
-        if copilot_form(parent_labels.get(LABEL)) is None and (
-            parent_labels.get("omnigent.wrapper") != "copilot-native-ui"
+        is_copilot_parent = (
+            copilot_form(parent_labels.get(LABEL)) is not None
+            or parent_labels.get("omnigent.wrapper") == "copilot-native-ui"
+        )
+        if not is_copilot_parent:
+            return cast(
+                "str", await original(parent_id, parent_conv, body, conversation_store, **options)
+            )
+
+        subagent_id = body.data.get("subagent_id")
+        title_raw = body.data.get("title")
+        existing_id: str | None = None
+        if (
+            isinstance(subagent_id, str)
+            and subagent_id
+            and isinstance(title_raw, str)
+            and title_raw
         ):
+            title = f"{title_raw}:{subagent_id}"
+            existing = await asyncio.to_thread(
+                _module._find_acp_subagent_child, conversation_store, parent_id, subagent_id
+            )
+            if existing is None:
+                existing = await asyncio.to_thread(
+                    _module._find_subagent_child_by_title,
+                    conversation_store,
+                    parent_id,
+                    title,
+                    include_archived=True,
+                )
+            if existing is not None:
+                existing_id = existing.id
+
+        child_id: str = await original(parent_id, parent_conv, body, conversation_store, **options)
+        if existing_id == child_id:
             return child_id
-        inherited = {
-            key: parent_labels[key]
-            for key in (LABEL, MODE, EXECUTION, SEEN_MODE, SEEN_PERMISSION)
-            if key in parent_labels
-        }
+
+        display_mode = _display_mode_for_parent(parent_labels)
 
         def apply() -> None:
-            if inherited:
-                conversation_store.set_labels(child_id, inherited)
-            if parent_conv.workspace:
-                child = conversation_store.get_conversation(child_id)
-                if child is not None and not child.workspace:
-                    from sqlalchemy import update
+            child = conversation_store.get_conversation(child_id)
+            if child is None:
+                return
+            if display_mode and SUBAGENT_DISPLAY_MODE_LABEL not in child.labels:
+                conversation_store.set_labels(
+                    child_id, {SUBAGENT_DISPLAY_MODE_LABEL: display_mode}
+                )
+            if parent_conv.workspace and not child.workspace:
+                from sqlalchemy import update
 
-                    from omnigent.db.db_models import (
-                        SqlConversationMetadata,
-                        current_workspace_id,
-                    )
-                    from omnigent.stores.conversation_store.sqlalchemy_store import (
-                        SqlAlchemyConversationStore,
-                    )
+                from omnigent.db.db_models import (
+                    SqlConversationMetadata,
+                    current_workspace_id,
+                )
+                from omnigent.stores.conversation_store.sqlalchemy_store import (
+                    SqlAlchemyConversationStore,
+                )
 
-                    if isinstance(conversation_store, SqlAlchemyConversationStore):
-                        with conversation_store._session(
-                            "inherit_copilot_subagent_workspace"
-                        ) as session:
-                            session.execute(
-                                update(SqlConversationMetadata)
-                                .where(
-                                    SqlConversationMetadata.workspace_id == current_workspace_id(),
-                                    SqlConversationMetadata.id == child_id,
-                                    SqlConversationMetadata.workspace.is_(None),
-                                )
-                                .values(workspace=parent_conv.workspace)
+                if isinstance(conversation_store, SqlAlchemyConversationStore):
+                    with conversation_store._session(
+                        "inherit_copilot_subagent_workspace"
+                    ) as session:
+                        session.execute(
+                            update(SqlConversationMetadata)
+                            .where(
+                                SqlConversationMetadata.workspace_id == current_workspace_id(),
+                                SqlConversationMetadata.id == child_id,
+                                SqlConversationMetadata.workspace.is_(None),
                             )
-                            session.commit()
+                            .values(workspace=parent_conv.workspace)
+                        )
+                        session.commit()
 
         await asyncio.to_thread(apply)
         return child_id

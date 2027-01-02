@@ -8,6 +8,7 @@ import type { NativeHarnessMode, PermissionModeConcept } from "@/lib/nativeHarne
 
 const HARNESS_LABEL = "omnigent.unattended_harness";
 const TERMINAL_MODE_LABEL = "omnigent.copilot_terminal_mode";
+const SUBAGENT_DISPLAY_MODE_LABEL = "omnigent.copilot_subagent_display_mode";
 const PERMISSION_LABEL = "omnigent.copilot_permission_mode";
 const EXECUTION_LABEL = "omnigent.copilot_execution_mode";
 /** Added to the name of a running chat's permission mode; keep in step with `shown_mode`. */
@@ -102,7 +103,11 @@ export function permissionModeFromSession(session: SessionLike | null | undefine
   if (!isCopilotSession(session)) return claudePermissionModeFromSession(session);
   const stored = copilotModeFromSession(session);
   const autopilot = session?.labels?.[EXECUTION_LABEL] === "autopilot" ? AUTOPILOT : "";
-  return session?.labels?.[TERMINAL_MODE_LABEL] ?? (stored && stored + autopilot);
+  return (
+    session?.labels?.[TERMINAL_MODE_LABEL] ??
+    session?.labels?.[SUBAGENT_DISPLAY_MODE_LABEL] ??
+    (stored && stored + autopilot)
+  );
 }
 
 /** What the page calls the mode of a running chat, e.g. "Assisted · Autopilot". */
