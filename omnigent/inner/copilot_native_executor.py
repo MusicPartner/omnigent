@@ -17,7 +17,6 @@ qwen-native differs only in transport (file append vs paste). See
 from __future__ import annotations
 
 import asyncio
-import logging
 import os
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -38,8 +37,6 @@ from omnigent.inner.executor import (
     TurnComplete,
     describe_exception,
 )
-
-logger = logging.getLogger(__name__)
 
 
 class CopilotNativeExecutor(Executor):
@@ -65,25 +62,22 @@ class CopilotNativeExecutor(Executor):
         self._ready = False
 
     async def _ensure_ready(self) -> None:
-        """Block (once) until copilot's composer accepts input before the first paste.
-
-        Waits for the composer marker (auto-answering the folder-trust dialog if
-        it is up). Only latches ``_ready`` on a confirmed-ready result, so a
-        warm session never re-blocks but a *timeout* re-checks on the next turn.
-        On timeout we log and inject anyway — best-effort beats hanging.
-        """
+        """Require a ready composer before the first paste; recheck after a timeout."""
         if self._ready:
             return
-        ready = await asyncio.to_thread(wait_for_ready, self._bridge_dir)
-        if ready:
-            self._ready = True
-        else:
-            logger.warning(
-                "copilot-native readiness gate timed out for %s; injecting anyway — "
-                "the first message may be dropped if the composer is not up "
-                "yet (will re-check next turn)",
-                self._bridge_dir,
+        if not await asyncio.to_thread(wait_for_ready, self._bridge_dir):
+            from omnigent._fork.copilot_native_hook_watch import refusal
+
+            reason = await asyncio.to_thread(refusal, self._bridge_dir)
+            raise RuntimeError(
+                "Your message was not sent: "
+                + (
+                    reason
+                    or "GitHub Copilot's terminal did not become ready. "
+                    "Open the terminal, then resend once the input box is ready."
+                )
             )
+        self._ready = True
 
     def supports_streaming(self) -> bool:
         """:returns: ``False`` — output is shown by the embedded terminal, not this executor."""
@@ -122,6 +116,10 @@ class CopilotNativeExecutor(Executor):
             return
         try:
             await self._ensure_ready()
+        except RuntimeError as exc:
+            yield ExecutorError(message=str(exc), preserve_session=True, undelivered=True)
+            return
+        try:
             async with self._inject_lock:
                 await asyncio.to_thread(inject_user_message, self._bridge_dir, content=text)
         except RuntimeError as exc:

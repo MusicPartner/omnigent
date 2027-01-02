@@ -128,7 +128,7 @@ for _module, _attr, _factory, _fingerprint in (
         "omnigent.inner.copilot_native_executor",
         "CopilotNativeExecutor.run_turn",
         functools.partial(_leave_out_damaged, replace=False),
-        "0b6bcdb7971aa95c",
+        "b2581bba92bc0711",
     ),
 ):
     register(

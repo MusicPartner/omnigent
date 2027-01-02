@@ -321,13 +321,26 @@ async def test_a_stop_before_the_typing_is_left_to_the_delivery(
 ) -> None:
     def stopped_at_startup(bridge_dir: Path) -> bool:
         copilot.stop()
-        return False
+        return True
 
     monkeypatch.setattr(cne, "wait_for_ready", stopped_at_startup)
     await copilot.launch(fork=True, items=_EARLIER)
     await copilot.say("Go on.")
     # The delivery ends the turn when this is no longer the last Stop.
     assert copilot.stops_known == [""]
+
+
+@pytest.mark.parametrize("fork", [False, True], ids=["model-change", "fork-history"])
+async def test_no_terminal_input_when_readiness_times_out(
+    copilot: _Copilot, monkeypatch: pytest.MonkeyPatch, fork: bool
+) -> None:
+    monkeypatch.setattr(cne, "wait_for_ready", lambda _bridge: False)
+    await copilot.launch("m1", fork=fork, items=_EARLIER if fork else [])
+    result = await copilot.say("Go on.", None if fork else "m2")
+    assert isinstance(result, ExecutorError)
+    assert result.undelivered and result.preserve_session
+    assert "terminal did not become ready" in result.message
+    assert copilot.sent == []
 
 
 @pytest.mark.parametrize("ends", ["refused", "raised"])

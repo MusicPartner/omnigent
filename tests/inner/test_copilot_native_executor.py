@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from omnigent.inner import copilot_native_executor as cne
-from omnigent.inner.executor import ExecutorError, TurnComplete
+from omnigent.inner.executor import ExecutorError, Message, TurnComplete
 
 
 def test_supports_flags(tmp_path: Path) -> None:
@@ -101,27 +101,31 @@ async def test_run_turn_inject_failure_surfaces_error(
     assert len(events) == 1 and isinstance(events[0], ExecutorError)
 
 
-async def test_ready_timeout_still_injects_and_rechecks(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("steering", [False, True], ids=["turn", "steering"])
+async def test_ready_timeout_blocks_delivery_until_the_composer_is_ready(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, steering: bool
 ) -> None:
-    # A readiness timeout must not latch _ready: the next turn re-checks
-    # (by then the composer is almost certainly up).
-    calls = {"ready": 0, "inject": 0}
+    readiness = iter([False, True])
+    sent: list[str] = []
+    monkeypatch.setattr(cne, "wait_for_ready", lambda _bridge: next(readiness))
     monkeypatch.setattr(
-        cne,
-        "wait_for_ready",
-        lambda *_a, **_k: calls.__setitem__("ready", calls["ready"] + 1) or False,
-    )
-    monkeypatch.setattr(
-        cne,
-        "inject_user_message",
-        lambda *_a, **_k: calls.__setitem__("inject", calls["inject"] + 1),
+        cne, "inject_user_message", lambda _bridge, *, content: sent.append(content)
     )
     ex = cne.CopilotNativeExecutor(bridge_dir=tmp_path)
-    for _ in range(2):
-        [ev async for ev in ex.run_turn([{"role": "user", "content": "hi"}], [], "", None)]
-    assert calls == {"ready": 2, "inject": 2}
-    assert ex._ready is False
+    messages: list[Message] = [{"role": "user", "content": "hi"}]
+
+    if steering:
+        assert not await ex.enqueue_session_message("main", "hi")
+    else:
+        (error,) = [ev async for ev in ex.run_turn(messages, [], "")]
+        assert isinstance(error, ExecutorError)
+        assert error.undelivered and error.preserve_session
+        assert "terminal did not become ready" in error.message
+    assert sent == []
+
+    (event,) = [ev async for ev in ex.run_turn(messages, [], "")]
+    assert isinstance(event, TurnComplete)
+    assert sent == ["hi"]
 
 
 async def test_enqueue_session_message_injects(
