@@ -579,19 +579,31 @@ def is_read_only_copilot_subagent(
     conv: Any,
     *,
     resolved_harness: str | None = None,
+    parent: Any = None,
+    parent_harness: str | None = None,
 ) -> bool:
     """Whether *conv* is a mirrored Copilot sub-agent row that cannot accept chat input."""
     from omnigent._fork.copilot_modes import LABEL
     from omnigent._fork.copilot_started_modes import copilot_form
-    from omnigent._wrapper_labels import ACP_SUBAGENT_ID_LABEL_KEY
+    from omnigent._wrapper_labels import ACP_SUBAGENT_ID_LABEL_KEY, COPILOT_NATIVE_WRAPPER_VALUE
 
     if getattr(conv, "kind", None) != "sub_agent":
         return False
     labels = conv.labels or {}
     if not labels.get(ACP_SUBAGENT_ID_LABEL_KEY):
         return False
-    harness = labels.get(LABEL) or resolved_harness
-    return copilot_form(harness, harness) is not None
+    parent_labels = (getattr(parent, "labels", None) or {}) if parent is not None else {}
+    if parent_labels.get("omnigent.wrapper") == COPILOT_NATIVE_WRAPPER_VALUE:
+        return True
+    for candidate in (
+        parent_labels.get(LABEL),
+        parent_harness,
+        labels.get(LABEL),
+        resolved_harness,
+    ):
+        if copilot_form(candidate, candidate) is not None:
+            return True
+    return False
 
 
 def _reject_acp_subagent_label_seed(original: Any, _module: Any) -> Any:

@@ -434,6 +434,44 @@ async def test_top_level_fork_retaining_mirror_label_still_accepts_messages(
     assert answer.status_code != 409, answer.text
 
 
+@pytest.mark.parametrize(
+    ("base_harness", "override_harness"),
+    [("claude-sdk", "copilot"), ("codex", "copilot-native")],
+)
+async def test_api_message_to_copilot_overridden_parent_subagent_is_refused(
+    client: httpx.AsyncClient,
+    db_uri: str,
+    live_runner: LiveRunner,
+    base_harness: str,
+    override_harness: str,
+) -> None:
+    """A mirrored child inherits read-only status from its parent's effective harness override."""
+    store = SqlAlchemyConversationStore(db_uri)
+    agent = await create_test_agent(
+        client, executor={"type": "omnigent", "config": {"harness": base_harness}}
+    )
+    parent = store.create_conversation(
+        kind="default",
+        title="overridden-parent",
+        agent_id=agent["id"],
+        harness_override=override_harness,
+    )
+    child = store.create_conversation(
+        kind="sub_agent",
+        title="worker:sub_override",
+        agent_id=parent.agent_id,
+        parent_conversation_id=parent.id,
+        labels={"omnigent.acp.subagent_id": "sub_override"},
+    )
+    message = {
+        "type": "message",
+        "data": {"role": "user", "content": [{"type": "input_text", "text": "ping"}]},
+    }
+    answer = await client.post(f"/v1/sessions/{child.id}/events", json=message)
+    assert answer.status_code == 409, answer.text
+    assert "GitHub Copilot sub-agents are read-only" in answer.text
+
+
 @pytest.mark.parametrize("form", ["copilot", "acp:copilot-cli"])
 async def test_the_sdk_and_acp_report_that_a_plan_was_left(
     client: httpx.AsyncClient, db_uri: str, live_runner: LiveRunner, form: str

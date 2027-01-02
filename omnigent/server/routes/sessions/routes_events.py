@@ -2200,10 +2200,29 @@ def register_events_routes(
         if starts_turn and conv.labels.get("omnigent.acp.subagent_id"):
             from omnigent._fork.copilot_native_subagents import is_read_only_copilot_subagent
 
+            parent_conv = (
+                await asyncio.to_thread(
+                    conversation_store.get_conversation, conv.parent_conversation_id
+                )
+                if conv.parent_conversation_id is not None
+                else None
+            )
+            parent_harness = (
+                await asyncio.to_thread(
+                    _resolve_harness, parent_conv, agent_store=agent_store, agent_cache=agent_cache
+                )
+                if parent_conv is not None
+                else None
+            )
             resolved_harness = await asyncio.to_thread(
                 _resolve_harness, conv, agent_store=agent_store, agent_cache=agent_cache
             )
-            if is_read_only_copilot_subagent(conv, resolved_harness=resolved_harness):
+            if is_read_only_copilot_subagent(
+                conv,
+                resolved_harness=resolved_harness,
+                parent=parent_conv,
+                parent_harness=parent_harness,
+            ):
                 raise OmnigentError(
                     "GitHub Copilot sub-agents are read-only",
                     code=ErrorCode.CONFLICT,

@@ -20,7 +20,15 @@ export function sessionWrapperLabel(
 }
 
 type LabelSource =
-  { labels?: Record<string, string | null> | null; harness?: string | null } | null | undefined;
+  | {
+      labels?: Record<string, string | null> | null;
+      harness?: string | null;
+      kind?: string | null;
+      parentSessionId?: string | null;
+      parent_session_id?: string | null;
+    }
+  | null
+  | undefined;
 
 /**
  * Structural read-only reason for mirrored Copilot / ACP sub-agent rows.
@@ -32,6 +40,21 @@ export function readOnlyReasonForForkSubagent(
   activeSession: LabelSource,
   activeConv: LabelSource,
 ): string | null {
+  const kind = activeSession?.kind ?? activeConv?.kind;
+  if (kind != null && kind !== "sub_agent") return null;
+  if (kind == null) {
+    const hasParentField =
+      (activeSession != null &&
+        ("parentSessionId" in activeSession || "parent_session_id" in activeSession)) ||
+      (activeConv != null &&
+        ("parentSessionId" in activeConv || "parent_session_id" in activeConv));
+    const parentId =
+      activeSession?.parentSessionId ??
+      activeSession?.parent_session_id ??
+      activeConv?.parentSessionId ??
+      activeConv?.parent_session_id;
+    if (hasParentField && !parentId) return null;
+  }
   const acpSubagentId =
     activeSession?.labels?.[ACP_SUBAGENT_ID_LABEL_KEY] ??
     activeConv?.labels?.[ACP_SUBAGENT_ID_LABEL_KEY];

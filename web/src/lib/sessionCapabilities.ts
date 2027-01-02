@@ -105,7 +105,15 @@ export function supportsEffortControl(
 }
 
 type LabelSource =
-  { labels?: Record<string, string | null> | null; harness?: string | null } | null | undefined;
+  | {
+      labels?: Record<string, string | null> | null;
+      harness?: string | null;
+      kind?: string | null;
+      parentSessionId?: string | null;
+      parent_session_id?: string | null;
+    }
+  | null
+  | undefined;
 
 /** Identify a canonical role label; UI callers also check live Factory availability. */
 export function isFactoryRoleSession(session: LabelSource): boolean {
