@@ -197,8 +197,6 @@ def cli_provider_env(
     if info is not None and info.max_prompt_tokens is not None:
         env["COPILOT_PROVIDER_MAX_PROMPT_TOKENS"] = str(info.max_prompt_tokens)
     if route.headers:
-        if _is_model_router(route):
-            env["COPILOT_PROVIDER_WIRE_API"] = "responses"
         # Newline-separated "Name: Value" pairs (`copilot help environment`).
         env["COPILOT_PROVIDER_HEADERS"] = "\n".join(
             f"{name}: {value}" for name, value in route.headers
@@ -364,10 +362,7 @@ def acp_spawn_contribution(request: LaunchRequest) -> LaunchContribution | None:
             raise CopilotProviderError(_no_model_refusal(model, "Copilot ACP"))
         setattr(executor, _SPAWNED_MODEL_ATTR, model)
         cli_env = cli_provider_env(route, model, "Copilot ACP")
-        if _acp_sandboxed(executor):
-            if _is_model_router(route):
-                cli_env["COPILOT_PROVIDER_WIRE_API"] = "responses"
-        elif model_ids := _cli_model_ids(route, model):
+        if not _acp_sandboxed(executor) and (model_ids := _cli_model_ids(route, model)):
             from tempfile import TemporaryDirectory
 
             folder = getattr(executor, _ACP_PROVIDER_FOLDER, None)

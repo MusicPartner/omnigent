@@ -925,7 +925,7 @@ def test_copilot_router_keeps_legacy_launch_when_a_providers_file_is_unsafe(
         assert contribution is not None
         env, args = contribution.env, contribution.args
     assert env["COPILOT_MODEL"] == _CLAUDE
-    assert env["COPILOT_PROVIDER_WIRE_API"] == "responses"
+    assert env["COPILOT_PROVIDER_WIRE_API"] == "completions"
     assert env.get("COPILOT_PROVIDER_HEADERS") == (f"{header}: {secret}" if headers else None)
     assert "COPILOT_PROVIDERS_CONFIG" not in env
     assert all(secret not in arg for arg in args)
