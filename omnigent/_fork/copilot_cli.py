@@ -102,7 +102,28 @@ def _rpc(original: Any, module: Any) -> Any:
     from omnigent._fork.copilot_inventory import session_mcp_servers
     from omnigent.inner import copilot_cli_modes, copilot_own_tools
 
-    return copilot_own_tools.wrap_rpc(copilot_cli_modes.wrap_rpc(original), session_mcp_servers)
+    @functools.wraps(original)
+    async def rpc(self: Any, method: str, params: dict, *args: Any, **kwargs: Any) -> dict:
+        if method == "session/new" and (saved := getattr(self, "_copilot_restart", None)):
+            self._copilot_restart = None
+            capabilities = self._auth_advertisement.get("agentCapabilities") or {}
+            if capabilities.get("loadSession") is True:
+                load = {key: params[key] for key in ("cwd", "mcpServers")}
+                reply = await original(
+                    self, "session/load", dict(load, sessionId=saved), *args, **kwargs
+                )
+                # Replayed messages must never count as replies to /permissions show.
+                await self._drain_stale_queue()
+                if "error" not in reply:
+                    result = reply.get("result")
+                    if not isinstance(result, dict) or result.get("sessionId", saved) != saved:
+                        raise RuntimeError("Copilot returned an unexpected session on load")
+                    self._copilot_loaded = saved
+                    return {"result": dict(result, sessionId=saved)}
+        return await original(self, method, params, *args, **kwargs)
+
+    # Both paths must install the current MCP servers and confirm the chosen modes.
+    return copilot_own_tools.wrap_rpc(copilot_cli_modes.wrap_rpc(rpc), session_mcp_servers)
 
 
 def _one_copilot_home(original: Any, module: Any) -> Any:
@@ -161,7 +182,10 @@ def _note_session(original: Any, module: Any) -> Any:
         from omnigent._fork.copilot_import import note_opened
 
         known = self._session_id
+        self._copilot_loaded = None
         session_id = str(await original(self))
+        if self._copilot_loaded == session_id:
+            self._system_prompt_sent = True
         # A look-up of the models sends no message, so Copilot records no chat.
         looks_up = getattr(self, "only_lists_models", False)
         if session_id != known and not looks_up and drives_copilot_cli(self):
@@ -177,10 +201,60 @@ def _run_turn(original: Any, module: Any) -> Any:
 
     # Also starts a routed Copilot CLI on the turn's connection model and refuses a turn
     # that tries to change the session's permission or execution mode.
-    return acp_copilot_policy_hook.wrap_run_turn(
+    run = acp_copilot_policy_hook.wrap_run_turn(
         copilot_cli_modes.wrap_run_turn(copilot_routes.wrap_acp_run_turn(original)),
         _turn_began,
     )
+
+    @functools.wraps(original)
+    async def run_turn(
+        self: Any, messages: list, tools: list, system_prompt: str, config: Any = None
+    ):
+        import asyncio
+        from contextlib import aclosing
+
+        from omnigent._fork.copilot_restart import Checkpoint
+
+        checkpoint = None
+        if config and drives_copilot_cli(self):
+            route = copilot_routes.routed_provider(self)
+            mode = copilot_cli_modes.applied(self)
+            checkpoint = Checkpoint.for_turn(
+                config,
+                "acp",
+                self._cwd,
+                system_prompt,
+                mode,
+                self._config.command,
+                config.model,
+                self._config.model,
+                route.source if route else None,
+            )
+            if checkpoint:
+                saved = await asyncio.to_thread(checkpoint.take)
+                if mode and len(messages) > 1 and not self._session_id:
+                    self._copilot_restart = saved
+                if not mode:
+                    checkpoint = None
+        try:
+            from collections.abc import AsyncGenerator
+
+            stream = run(self, messages, tools, system_prompt, config)
+            assert isinstance(stream, AsyncGenerator)
+            async with aclosing(stream) as turn:
+                async for event in turn:
+                    if (
+                        checkpoint
+                        and isinstance(event, module.TurnComplete)
+                        and self._session_id
+                        and self._cancel_grace_deadline is None
+                    ):
+                        await asyncio.to_thread(checkpoint.save, self._session_id)
+                    yield event
+        finally:
+            self._copilot_restart = None
+
+    return run_turn
 
 
 def _interrupt(original: Any, module: Any) -> Any:
