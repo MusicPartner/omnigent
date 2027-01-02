@@ -16,7 +16,7 @@ import pytest
 from omnigent._fork import copilot_native_open_calls as open_calls
 from omnigent._fork import copilot_native_queue as queue
 from omnigent._fork.copilot_native_pane import _shows_the_queue, _typed
-from omnigent._fork.copilot_native_turns import _Launch, _write_launch
+from omnigent._fork.copilot_native_turns import _Launch, _write_launch, watch_prompt_receipt
 
 _QUEUED = """\
  ◉ Searched *.0 in .
@@ -64,6 +64,7 @@ class _Copilot:
         self.sent: list[str] = []
         self.keys: list[str] = []
         self.draft = ""
+        self.idle = False
         self.list_open = self.question = self.declined = self.low = False
         self.stray_escapes = 0
         # How many looks still show the screen from before a key.
@@ -113,14 +114,145 @@ class _Copilot:
                 self.list_open = bool(self.queue)
 
     def terminal(self) -> queue.Terminal:
-        return queue.Terminal(self.look, self.press, _typed, _shows_the_queue, self.typing)
+        def watch(content: str) -> Callable[[], bool]:
+            offset = len(self.sent)
+            return lambda: content in self.sent[offset:]
+
+        return queue.Terminal(
+            self.look,
+            self.press,
+            _typed,
+            _shows_the_queue,
+            self.typing,
+            watch,
+            lambda pane: self.idle and _typed(pane) is not None,
+        )
+
+
+def test_only_one_message_is_promoted_before_copilot_records_it(bridge_dir: Path) -> None:
+    copilot = _Copilot("one", "two", "three", "four")
+    press = copilot.press
+    promoted: list[str] = []
+
+    def delayed_receipt(*keys: str) -> None:
+        press(*keys)
+        if "s" in keys:
+            promoted[:] = [copilot.sent.pop()]
+
+    copilot.press = delayed_receipt  # type: ignore[method-assign]
+    with copilot.typing:
+        for waiting in range(4):
+            _send(bridge_dir, copilot, waiting)
+    try:
+        for message in ("one", "two", "three", "four"):
+            _until(lambda: bool(promoted) and not copilot.list_open)
+            _stays(lambda sent=message: promoted == [sent], 0.15)
+            copilot.sent.append(promoted.pop())
+        assert copilot.sent == ["one", "two", "three", "four"]
+    finally:
+        with copilot.typing:
+            copilot.sent.extend(promoted)
+            copilot.queue.clear()
 
 
 def _send(bridge_dir: Path, copilot: _Copilot, waiting: int | None = None) -> None:
     """Report the last queued message, with *waiting* others before it."""
     count = len(copilot.queue) - 1 if waiting is None else waiting
     before = _QUEUED.format(count=count, draft="") if count else ""
-    queue.send_into_turn(bridge_dir, copilot.terminal(), before)
+    queue.send_into_turn(bridge_dir, copilot.terminal(), before, copilot.queue[count])
+
+
+def test_only_the_promoted_prompt_counts_as_a_receipt(bridge_dir: Path) -> None:
+    events = bridge_dir / "events.jsonl"
+    _write_launch(bridge_dir, _Launch("", "", str(events), 0))
+
+    def record(kind: str, content: str, **fields: str) -> None:
+        with events.open("a", encoding="utf-8") as log:
+            log.write(
+                json.dumps(
+                    {"id": str(log.tell()), "type": kind, "data": {"content": content}, **fields}
+                )
+                + "\n"
+            )
+
+    record("user.message", "go on")
+    received = watch_prompt_receipt(bridge_dir, "go on")
+    assert not received()
+    record("user.message", "unrelated")
+    record("user.message", "go on", agentId="child")
+    record("abort", "")
+    assert not received()
+    record("user.message", "go on")
+    assert received()
+
+
+def test_a_missing_receipt_retires_the_sender_after_the_queue_drains(bridge_dir: Path) -> None:
+    copilot = _Copilot("first", "second")
+    press = copilot.press
+
+    def without_receipt(*keys: str) -> None:
+        press(*keys)
+        if "s" in keys:
+            copilot.sent.clear()
+
+    copilot.press = without_receipt  # type: ignore[method-assign]
+    with copilot.typing:
+        for waiting in range(2):
+            _send(bridge_dir, copilot, waiting)
+    try:
+        _until(lambda: copilot.queue == ["second"] and not copilot.list_open)
+        _stays(lambda: copilot.queue == ["second"], 0.15)
+        copilot.queue.clear()
+        _stays(lambda: bridge_dir in queue._senders, 0.15)
+        copilot.idle = True
+        _until(lambda: bridge_dir not in queue._senders)
+        copilot.press = press  # type: ignore[method-assign]
+        copilot.idle = False
+        copilot.queue.append("next turn")
+        _send(bridge_dir, copilot)
+        _until(lambda: bridge_dir not in queue._senders)
+        assert copilot.sent == ["next turn"]
+    finally:
+        copilot.queue.clear()
+        copilot.idle = True
+
+
+def test_a_receipt_timeout_leaves_later_prompts_for_copilot_to_drain(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(queue, "_RECEIPT_WAIT_S", 0.3)
+    copilot = _Copilot("first")
+    press = copilot.press
+
+    def lose_first_receipt(*keys: str) -> None:
+        press(*keys)
+        if copilot.sent == ["first"]:
+            copilot.sent.clear()
+
+    copilot.press = lose_first_receipt  # type: ignore[method-assign]
+    _send(bridge_dir, copilot)
+    try:
+        _until(lambda: not copilot.queue and not copilot.list_open)
+        with copilot.typing:
+            copilot.queue.append("queued at timeout")
+            _send(bridge_dir, copilot)
+        _stays(lambda: copilot.queue == ["queued at timeout"], 0.5)
+        with copilot.typing:
+            copilot.queue.append("queued after timeout")
+            _send(bridge_dir, copilot)
+        _stays(lambda: copilot.queue == ["queued at timeout", "queued after timeout"], 0.15)
+        assert copilot.keys.count("s") == 1
+
+        copilot.queue.clear()
+        copilot.idle = True
+        _until(lambda: bridge_dir not in queue._senders)
+        copilot.idle = False
+        copilot.queue.append("next turn")
+        _send(bridge_dir, copilot)
+        _until(lambda: copilot.sent == ["next turn"])
+    finally:
+        copilot.queue.clear()
+        copilot.idle = True
 
 
 @pytest.fixture(autouse=True)
@@ -350,7 +482,7 @@ def test_messages_that_copilot_sent_by_itself_are_not_counted(bridge_dir: Path) 
     _send(bridge_dir, copilot, 1)
     sender = queue._senders[bridge_dir]
     copilot.queue.pop(0)
-    _until(lambda: sender.ours == [True])
+    _until(lambda: sender.ours == ["two"])
     copilot.queue.append("the person's own")
     copilot.draft = ""
     _until(lambda: not queue._senders)

@@ -556,14 +556,22 @@ def _type_only_into_the_composer(original: Callable[..., Any], module: Any) -> A
         else:
             raise not_sent("GitHub Copilot's input box still holds it. Check its terminal")
         if _turn_open(composer.screen) and not content.startswith("/"):
+            from omnigent._fork.copilot_native_turns import watch_prompt_receipt
+
+            bridge_dir = _delivery.bridge_dir
             terminal = Terminal(
                 look=lambda: module._capture_pane(socket_path, tmux_target),
                 press=lambda *keys: original(socket_path, "send-keys", "-t", tmux_target, *keys),
                 typed=_typed,
                 shows_the_list=_shows_the_queue,
-                typing=_typing[_delivery.bridge_dir],
+                typing=_typing[bridge_dir],
+                receipt=lambda prompt: watch_prompt_receipt(bridge_dir, prompt),
+                idle=lambda pane: bool(
+                    (visible := _composer(pane)) and visible.status and not _turn_open(pane)
+                ),
             )
-            send_into_turn(_delivery.bridge_dir, terminal, composer.screen)
+            pasted = module._paste_payload_bytes(content).decode("utf-8").replace("\r", "\n")
+            send_into_turn(bridge_dir, terminal, composer.screen, pasted)
 
     def submitted(socket_path: str, tmux_target: str, composer: _Composer, content: str) -> bool:
         """Press the keys once; return whether the composer has let go of its text."""

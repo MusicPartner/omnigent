@@ -791,6 +791,7 @@ _ROUTER_MODELS = (
     {"id": _GEMINI, "wire_api": "chat"},
     {"id": "openai:gpt-6.2-sol", "wire_api": "responses"},
     {"id": "openai:gpt-6-luna"},
+    {"id": "github-copilot:gpt-6-luna"},
     {"id": _CLAUDE, "wire_api": "chat"},
     {"id": "azure:claude-fable-5-2", "wire_api": "responses"},
 )
@@ -827,9 +828,10 @@ async def test_copilot_cli_router_uses_separate_wires_for_parent_and_child(
 ) -> None:
     import tempfile
 
+    from omnigent._fork.copilot_task_model_hook import task_model_override
     from omnigent.harnesses.copilot_native import bridge
 
-    gpt = "openai:gpt-6-luna"
+    gpt = "github-copilot:gpt-6-luna"
     parent, child = (_CLAUDE, gpt) if parent_is_claude else (gpt, _CLAUDE)
     parent_wire, child_wire = (
         ("completions", "responses") if parent_is_claude else ("responses", "completions")
@@ -849,7 +851,7 @@ async def test_copilot_cli_router_uses_separate_wires_for_parent_and_child(
         env = _acp_env(executor, {})
         launch = copilot_routes.wrap_acp_launch(lambda _executor, _env: ("copilot", ["--acp"]))
         _, args = launch(executor, tuple(env))
-        assert args == ["--acp", "--model", env["COPILOT_MODEL"]]
+        assert args[:3] == ["--acp", "--model", env["COPILOT_MODEL"]]
     else:
         monkeypatch.setattr(bridge, "_BRIDGE_ROOT", tmp_path)
         contribution = copilot_routes.native_launch_contribution(
@@ -878,6 +880,19 @@ async def test_copilot_cli_router_uses_separate_wires_for_parent_and_child(
         assert "apiKey" not in provider
         assert "COPILOT_PROVIDER_API_KEY" in provider["apiKeyCommand"]
     assert route_model(route, selected) == parent
+
+    plugin_dir = Path(args[args.index("--plugin-dir") + 1])
+    manifest = json.loads((plugin_dir / "plugin.json").read_text(encoding="utf-8"))
+    hooks = json.loads((plugin_dir / manifest["hooks"]).read_text(encoding="utf-8"))["hooks"]
+    assert list(hooks) == ["preToolUse"]
+    target = f"omnigent-{child_wire}/{child}"
+    task_args = {"model": child, "prompt": "Read the summary."}
+    for args_payload in (task_args, json.dumps(task_args)):
+        assert task_model_override({"toolName": "task", "toolArgs": args_payload}, path) == {
+            "modifiedArgs": {**task_args, "model": target}
+        }
+    for name, model in (("task", target), ("task", "not-on-the-connection"), ("read", child)):
+        assert not task_model_override({"toolName": name, "toolArgs": {"model": model}}, path)
 
     if harness == "acp":
 
