@@ -199,7 +199,16 @@ async def test_unconfirmed_mode_stops(mode: str, shown: str) -> None:
 
 @pytest.mark.parametrize(
     "case",
-    ["restart", "missing", "unsupported", "permissions", "workspace", "fork", "unconfirmed"],
+    [
+        "restart",
+        "missing",
+        "unsupported",
+        "permissions",
+        "workspace",
+        "fork",
+        "unconfirmed",
+        "other_host",
+    ],
 )
 async def test_restart_reopens_only_the_same_acp_chat(monkeypatch, tmp_path, case) -> None:
     from uuid import uuid4
@@ -274,11 +283,15 @@ async def test_restart_reopens_only_the_same_acp_chat(monkeypatch, tmp_path, cas
         else:
             assert isinstance(events[-1], TurnComplete), events
             assert peer.mode == "plan" and "mode:plan" in peer.sent
-        messages = [
-            *messages,
-            {"role": "assistant", "content": "done"},
-            {"role": "user", "content": "next"},
-        ]
+        messages.append({"role": "assistant", "content": "done"})
+        if not restart and case == "other_host":
+            # The same request ran on another host while this runner was offline.
+            messages.extend(
+                [messages[0].copy(), {"role": "assistant", "content": "remote result"}]
+            )
+        messages.append({"role": "user", "content": "next"})
+    if case == "other_host":
+        assert "remote result" in prompts[-1]
     if case in ("restart", "missing", "unconfirmed"):
         assert loads == [{"sessionId": native, "cwd": ex._cwd, "mcpServers": []}]
     else:

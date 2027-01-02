@@ -826,7 +826,7 @@ async def test_policy_ask_is_asked_in_the_hook_in_every_gated_session(
 
 
 @pytest.mark.parametrize(
-    "case", ["restart", "missing", "permissions", "workspace", "fork", "unconfirmed"]
+    "case", ["restart", "missing", "permissions", "workspace", "fork", "unconfirmed", "other_host"]
 )
 async def test_restart_reopens_only_the_same_sdk_chat(
     monkeypatch, tmp_path, enrolled, case
@@ -883,7 +883,14 @@ async def test_restart_reopens_only_the_same_sdk_chat(
                 assert type(events[-1]).__name__ == "TurnComplete", events
         finally:
             await executor.close()
-        messages = [*messages, {"role": "assistant", "content": "done"}, _user("next")]
+        messages.append({"role": "assistant", "content": "done"})
+        if not restart and case == "other_host":
+            messages.extend(
+                [messages[0].copy(), {"role": "assistant", "content": "remote result"}]
+            )
+        messages.append(_user("next"))
+    if case == "other_host":
+        assert "remote result" in state["sent"][-1]
     if case in ("restart", "missing", "unconfirmed"):
         [(saved, options)] = state["resume_calls"]
         assert saved == native and options["tools"]["definitions"] == []

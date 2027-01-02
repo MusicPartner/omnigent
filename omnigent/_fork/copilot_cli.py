@@ -227,6 +227,7 @@ def _run_turn(original: Any, module: Any) -> Any:
             mode = copilot_cli_modes.applied(self)
             checkpoint = Checkpoint.for_turn(
                 config,
+                messages,
                 "acp",
                 self._cwd,
                 system_prompt,

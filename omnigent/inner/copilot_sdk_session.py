@@ -412,6 +412,7 @@ class CopilotSdk:
         route = executor._managed_provider
         checkpoint = Checkpoint.for_turn(
             config,
+            messages,
             "sdk",
             executor._cwd or os.getcwd(),
             state.system_prompt or "",
