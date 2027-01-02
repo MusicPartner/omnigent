@@ -90,9 +90,11 @@ class _Copilot:
         allowed, _option = await self.executor._decide_permission({"toolCall": call})
         return allowed
 
-    async def asks(self, arguments: object, call_id: str = "1", kind: str = "other") -> bool:
+    async def asks(
+        self, arguments: object, call_id: str = "1", kind: str = "other", title: str = "Run it"
+    ) -> bool:
         """Copilot's own request about a call, which it titles with a text of its choice."""
-        call = {"toolCallId": call_id, "kind": kind, "rawInput": arguments, "title": "Run it"}
+        call = {"toolCallId": call_id, "kind": kind, "rawInput": arguments, "title": title}
         options = [{"kind": "allow_once", "optionId": "yes"}]
         allowed, _option = await self.executor._decide_permission(
             {"toolCall": call, "options": options}
@@ -126,6 +128,46 @@ async def test_the_gate_leaves_our_tool_to_the_server(
     ((args, env),) = copilot.listed
     assert args == ("-C", str(tmp_path), "mcp", "list")
     assert env["COPILOT_AUTO_UPDATE"] == "false"
+
+
+@pytest.mark.parametrize("action", ["ALLOW", "ASK", "DENY"])
+async def test_plan_submission_uses_policy_but_not_a_separate_permission_card(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, action: str
+) -> None:
+    copilot = await _in_mode(monkeypatch, tmp_path, "manual", "plan", {"submit_plan"})
+    copilot.action = f"POLICY_ACTION_{action}"
+    copilot.executor._active_prompt_request_id = 14
+    arguments = {"plan": "Test the change."}
+    result = await copilot.hook("omnigent-submit_plan", toolCallId="1", toolArgs=arguments)
+    if action == "DENY":
+        assert result and result["permissionDecision"] == "deny"
+    else:
+        assert result is None
+        assert await copilot.asks(arguments)
+    assert copilot.seen == [("submit_plan", arguments)]
+    assert copilot.card.await_count == (1 if action == "ASK" else 0)
+
+
+@pytest.mark.parametrize("lookalike", ["foreign", "namesake", "shell", "subagent"])
+async def test_a_plan_submission_lookalike_still_asks(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, lookalike: str
+) -> None:
+    copilot = await _in_mode(monkeypatch, tmp_path, "manual", "plan", {"submit_plan"})
+    if lookalike == "namesake":
+        copilot.servers = ("omnigent",)
+        await copilot.open()
+    tool = {
+        "foreign": "other-submit_plan",
+        "namesake": "omnigent-submit_plan",
+        "shell": "powershell",
+        "subagent": "omnigent-submit_plan",
+    }[lookalike]
+    extra = {"agentId": "child"} if lookalike == "subagent" else {}
+    arguments = {"command": "submit_plan"} if lookalike == "shell" else {"plan": "Review this."}
+    assert await copilot.hook(tool, toolCallId="1", toolArgs=arguments, **extra) is None
+    kind = "execute" if lookalike == "shell" else "other"
+    assert await copilot.asks(arguments, kind=kind, title="submit_plan")
+    copilot.card.assert_awaited_once()
 
 
 def _background(tool: str) -> tuple[str, dict[str, Any]]:

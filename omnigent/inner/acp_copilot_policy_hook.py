@@ -475,6 +475,33 @@ def _allow_once(params: _Params) -> bool:
     return sum(isinstance(o, dict) and o.get("kind") == "allow_once" for o in options) == 1
 
 
+def note_plan_submission(
+    executor: Any, turn: int, call_id: str, arguments: Mapping[str, object]
+) -> None:
+    executor._copilot_plan_permission = (turn, call_id, arguments)
+
+
+def forget_plan_submission(executor: Any, call_id: object) -> None:
+    note = getattr(executor, "_copilot_plan_permission", None)
+    if note is not None and note[1] == call_id:
+        executor._copilot_plan_permission = None
+
+
+def _plan_submission_matches(executor: Any, params: _Params) -> bool:
+    # The authenticated hook supplies the identity; the request's title is display text.
+    call = params.get("toolCall") or {}
+    note = getattr(executor, "_copilot_plan_permission", None)
+    if note is None or call.get("kind") != "other" or not _allow_once(params):
+        return False
+    turn, call_id, arguments = note
+    return (
+        turn == policy_turn(executor)
+        and call_id == call.get("toolCallId")
+        and call_id not in executor._tool_unresolvable
+        and arguments == executor._request_args(params)
+    )
+
+
 def was_accepted(executor: Any, params: _Params) -> bool:
     """Whether the gate's whole-call approval already answers this request."""
     call = params.get("toolCall") or {}
@@ -919,6 +946,9 @@ def wrap_decide_permission(
         turn = policy_turn(self)
         if turn is None:
             return False, None
+        if _plan_submission_matches(self, params):
+            self._copilot_plan_permission = None
+            return not await hook_gone(self) and turn == policy_turn(self), None
         decision = await decide(self, params)
         return decision if turn == policy_turn(self) else (False, None)
 

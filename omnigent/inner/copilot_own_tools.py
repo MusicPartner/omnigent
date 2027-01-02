@@ -31,6 +31,7 @@ logger = logging.getLogger(__name__)
 ListServers: TypeAlias = Callable[[str, Path, Mapping[str, str] | None], Collection[str]]
 
 OWN_PREFIX = f"{_MCP_SERVER_NAME}-"
+SUBMIT_PLAN_TOOL = "submit_plan"
 # Copilot's files for a repository's servers, which it lists only for a trusted folder.
 WORKSPACE_FILES = (".mcp.json", ".github/mcp.json")
 # With these the command itself brings servers that a listing does not show.
