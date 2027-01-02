@@ -293,7 +293,12 @@ def _last_records(bridge_dir: Path, *kinds: str) -> list[dict[str, Any]]:
 
     launch = _read_launch(bridge_dir)
     log = _log_tail(Path(launch.events_file), *kinds) if launch else ()
-    return [record for record in log if not record.get("agentId")][:2]
+    return [
+        record
+        for record in log
+        if not record.get("agentId")
+        and (record.get("type") != "user.message" or not record["data"].get("source"))
+    ][:2]
 
 
 def _turn_has_ended(bridge_dir: Path) -> bool:
@@ -556,14 +561,18 @@ def _type_only_into_the_composer(original: Callable[..., Any], module: Any) -> A
         else:
             raise not_sent("GitHub Copilot's input box still holds it. Check its terminal")
         if _turn_open(composer.screen) and not content.startswith("/"):
+            bridge_dir = _delivery.bridge_dir
             terminal = Terminal(
                 look=lambda: module._capture_pane(socket_path, tmux_target),
                 press=lambda *keys: original(socket_path, "send-keys", "-t", tmux_target, *keys),
                 typed=_typed,
                 shows_the_list=_shows_the_queue,
-                typing=_typing[_delivery.bridge_dir],
+                typing=_typing[bridge_dir],
+                receipt=lambda: tuple(
+                    record["id"] for record in _last_records(bridge_dir, "user.message", "abort")
+                ),
             )
-            send_into_turn(_delivery.bridge_dir, terminal, composer.screen)
+            send_into_turn(bridge_dir, terminal, composer.screen)
 
     def submitted(socket_path: str, tmux_target: str, composer: _Composer, content: str) -> bool:
         """Press the keys once; return whether the composer has let go of its text."""

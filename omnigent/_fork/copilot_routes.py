@@ -13,6 +13,7 @@ import functools
 import json
 import logging
 import os
+import shlex
 import sys
 from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
 from pathlib import Path
@@ -277,6 +278,36 @@ def _write_cli_providers(path: Path, route: PreparedRoute, model_ids: Mapping[st
         _write_private_file(path, payload.encode("utf-8"))
 
 
+def _task_model_plugin(providers: Path) -> tuple[str, str]:
+    """Install the CLI's task argument hook next to the mixed-wire provider file."""
+    from uuid import uuid4
+
+    folder = providers.parent / "task-model-hook"
+    folder.mkdir(exist_ok=True)
+    script = Path(__file__).with_name("copilot_task_model_hook.py")
+    command = [sys.executable, "-I", "-S", "-X", "utf8", str(script)]
+    powershell = (
+        "$OutputEncoding = [Console]::InputEncoding = [Text.UTF8Encoding]::new($false); "
+        "[Console]::In.ReadToEnd() | & "
+        + " ".join("'" + arg.replace("'", "''") + "'" for arg in command)
+    )
+    hook = {
+        "type": "command",
+        "bash": shlex.join(command),
+        "powershell": powershell,
+    }
+    manifest = {
+        "name": f"omnigent-task-model-{uuid4().hex}",
+        "version": "1.0.0",
+        "hooks": "hooks.json",
+    }
+    (folder / "hooks.json").write_text(
+        json.dumps({"version": 1, "hooks": {"preToolUse": [hook]}}), encoding="utf-8"
+    )
+    (folder / "plugin.json").write_text(json.dumps(manifest), encoding="utf-8")
+    return "--plugin-dir", str(folder)
+
+
 def routed_provider(executor: Any) -> PreparedRoute | None:
     """The session's route when *executor* drives the Copilot CLI, else ``None``."""
     from omnigent.inner.copilot_cli_agent import drives_copilot_cli
@@ -442,6 +473,7 @@ def native_launch_contribution(request: LaunchRequest) -> LaunchContribution | N
         raise _not_supported(refusal)
     assert model is not None
     env = cli_provider_env(route, model)
+    task_hook: tuple[str, ...] = ()
     if model_ids := _cli_model_ids(route, model):
         from omnigent.harnesses.copilot_native.bridge import (
             bridge_dir_for_session_id,
@@ -453,6 +485,7 @@ def native_launch_contribution(request: LaunchRequest) -> LaunchContribution | N
         prepare_bridge_files(bridge_dir)
         path = bridge_dir / "providers.json"
         _write_cli_providers(path, route, model_ids)
+        task_hook = _task_model_plugin(path)
         model = model_ids[model]
         env.update({_CLI_PROVIDERS_CONFIG: str(path), "COPILOT_MODEL": model})
     inherited = [*os.environ, *(request.env or {})]
@@ -468,7 +501,7 @@ def native_launch_contribution(request: LaunchRequest) -> LaunchContribution | N
             }
         ),
         # Always named: a settings file in the repository would replace ``COPILOT_MODEL``.
-        args=("--model", model) if model and model != requested else (),
+        args=(*(("--model", model) if model and model != requested else ()), *task_hook),
     )
 
 
@@ -481,7 +514,8 @@ def wrap_acp_launch(
         if not model or _CLI_PROVIDERS_CONFIG not in spawn_env_names:
             return original(executor, spawn_env_names)
         binary, argv = original(executor, spawn_env_names)
-        return binary, [*argv, "--model", model]
+        providers = Path(executor._copilot_provider_folder.name) / "providers.json"
+        return binary, [*argv, "--model", model, *_task_model_plugin(providers)]
 
     return launch
 

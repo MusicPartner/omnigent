@@ -113,7 +113,35 @@ class _Copilot:
                 self.list_open = bool(self.queue)
 
     def terminal(self) -> queue.Terminal:
-        return queue.Terminal(self.look, self.press, _typed, _shows_the_queue, self.typing)
+        return queue.Terminal(
+            self.look, self.press, _typed, _shows_the_queue, self.typing, lambda: len(self.sent)
+        )
+
+
+def test_only_one_message_is_promoted_before_copilot_records_it(bridge_dir: Path) -> None:
+    copilot = _Copilot("one", "two", "three", "four")
+    press = copilot.press
+    promoted: list[str] = []
+
+    def delayed_receipt(*keys: str) -> None:
+        press(*keys)
+        if "s" in keys:
+            promoted[:] = [copilot.sent.pop()]
+
+    copilot.press = delayed_receipt  # type: ignore[method-assign]
+    with copilot.typing:
+        for waiting in range(4):
+            _send(bridge_dir, copilot, waiting)
+    try:
+        for message in ("one", "two", "three", "four"):
+            _until(lambda: bool(promoted) and not copilot.list_open)
+            _stays(lambda sent=message: promoted == [sent], 0.15)
+            copilot.sent.append(promoted.pop())
+        assert copilot.sent == ["one", "two", "three", "four"]
+    finally:
+        with copilot.typing:
+            copilot.sent.extend(promoted)
+            copilot.queue.clear()
 
 
 def _send(bridge_dir: Path, copilot: _Copilot, waiting: int | None = None) -> None:

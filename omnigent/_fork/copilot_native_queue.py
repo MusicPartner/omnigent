@@ -72,6 +72,7 @@ class Terminal:
     :param typed: Returns what the composer of a screen holds, ``None`` without a composer.
     :param shows_the_list: Whether the list, and no question, holds a screen.
     :param typing: Held while anything types into it.
+    :param receipt: Snapshot of the last recorded user input or cancellation.
     """
 
     look: Callable[[], str]
@@ -79,6 +80,7 @@ class Terminal:
     typed: Callable[[str], str | None]
     shows_the_list: Callable[[str], bool]
     typing: threading.RLock
+    receipt: Callable[[], object]
 
 
 @dataclass
@@ -91,6 +93,7 @@ class _Sender:
     # others are a person's own, commands, and what the list could not send.
     ours: list[bool] = field(default_factory=list, init=False)
     calls_seen: float = field(default=0.0, init=False)
+    pending: tuple[object] | None = field(default=None, init=False)
 
     def add(self, waiting: int) -> None:
         """Note a message that was just queued behind *waiting* others."""
@@ -117,6 +120,11 @@ class _Sender:
             unread = 0 if pane.strip() else unread + 1
             text = self.terminal.typed(pane)
             now = time.monotonic()
+            if self.pending is not None:
+                if (self.terminal.receipt(),) == self.pending:
+                    self._sleep_until_news()
+                    continue
+                self.pending = None
             if text is None:
                 composer_since = None
                 renew()
@@ -167,24 +175,25 @@ class _Sender:
                 self.bridge_dir, composer_for_s
             ):
                 return False
-            messages = [*self.ours, False].index(False)
-            others = len(self.ours) - messages
-            left = max(0, self._through_the_list(renew, others) - others)
+            receipt = self.terminal.receipt()
+            left = self._through_the_list(renew)
             with _starting:
-                # After a list that sent nothing, they wait for the end of the turn.
-                self.ours[:messages] = [left < messages] * min(left, messages)
+                removed = len(self.ours) - left if left >= 0 else 0
+                if removed > 0:
+                    del self.ours[:removed]
+                    # Copilot can replace a promoted prompt until it records the input.
+                    self.pending = (receipt,)
+                else:
+                    # Leave the blocked batch for Copilot to drain normally.
+                    blocked = [*self.ours, False].index(False)
+                    self.ours[:blocked] = [False] * blocked
             return True
 
-    def _through_the_list(self, renew: Callable[[], None], others: int) -> int:
-        """Open the list, send all but the last *others* and close it; return how many are left.
-
-        It pauses the queue and every hook, so it closes too when its key sends nothing.
-        """
+    def _through_the_list(self, renew: Callable[[], None]) -> int:
+        """Promote at most the head of the queue and return the observed remaining count."""
         terminal = self.terminal
         opened = False
         tries = 0
-        items = -1
-        closing = False
         # A second Escape at the composer would stop the turn, so a slow screen gets its time.
         next_key = 0.0
         unread = 0
@@ -206,18 +215,18 @@ class _Sender:
             elif shows_the_list:
                 if not opened:
                     opened, tries = True, 0
-                found = _ITEMS.search(pane)
-                # The lowest terminals do not show the count.
-                left = int(found[1]) if found else others + 1
-                if ready or (left != items and not closing):
-                    tries = tries + 1 if left == items else 1
-                    items = left
-                    send = left > others and tries <= _TRIES
-                    closing = left <= others + 1 or not send
-                    terminal.press(*(("s",) if send else ()), *(("Escape",) if closing else ()))
+                    found = _ITEMS.search(pane)
+                    if not found or int(found[1]) == len(self.ours):
+                        terminal.press("s", "Escape")
+                    else:
+                        terminal.press("Escape")
+                    next_key = time.monotonic() + _SCREEN_S
+                elif ready:
+                    terminal.press("Escape")
+                    tries += 1
                     next_key = time.monotonic() + _SCREEN_S
             time.sleep(_POLL_S / 2)
-        return items
+        return -1
 
 
 def queued_messages(pane: str) -> int:
