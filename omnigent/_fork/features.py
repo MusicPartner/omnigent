@@ -52,6 +52,7 @@ _TOPIC_OWNERS = {
     "claude_sdk_shell_note": "windows",
     "acp_copilot_policy": "policy_parity",
     "copilot_cli": "copilot",
+    "copilot_restart": "copilot",
     "copilot_acp_effort": "copilot",
     "copilot_acp_errors": "copilot",
     "copilot_acp_live_messages": "copilot",

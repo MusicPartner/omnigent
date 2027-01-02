@@ -197,6 +197,114 @@ async def test_unconfirmed_mode_stops(mode: str, shown: str) -> None:
         await cli_modes.wrap_rpc(peer.call)(ex, "session/new", {})
 
 
+@pytest.mark.parametrize(
+    "case",
+    [
+        "restart",
+        "missing",
+        "unsupported",
+        "permissions",
+        "workspace",
+        "fork",
+        "unconfirmed",
+        "other_host",
+    ],
+)
+async def test_restart_reopens_only_the_same_acp_chat(monkeypatch, tmp_path, case) -> None:
+    from uuid import uuid4
+
+    from omnigent.inner.executor import ExecutorConfig, TurnComplete
+
+    monkeypatch.setenv("OMNIGENT_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("COPILOT_HOME", str(tmp_path))
+    monkeypatch.setenv("HARNESS_COPILOT_EXECUTION_MODE", "plan")
+    native = str(uuid4())
+    messages = [{"role": "user", "content": "prior" * 44000}]
+    loads = []
+    prompts = []
+    for restart in (False, True):
+        mode = "manual" if restart and case == "permissions" else "assisted"
+        workspace = tmp_path / ("other" if restart and case == "workspace" else "project")
+        workspace.mkdir(exist_ok=True)
+        ex = AcpExecutor(
+            AcpAgentConfig(command="copilot --acp", permission_mode=mode, omnigent_mcp=False),
+            cwd=str(workspace),
+        )
+        peer = FakeCopilot(
+            ex,
+            policy="allow-all",
+            shown=SHOWN["allow-all"] if restart and case == "unconfirmed" else None,
+        )
+        monkeypatch.setattr(ex, "_proc", SimpleNamespace(returncode=None))
+
+        async def answer(request: dict, peer=peer, restart=restart, ex=ex) -> None:
+            method, params = request["method"], request["params"]
+            if method == "initialize":
+                reply = {"result": {"agentCapabilities": {"loadSession": case != "unsupported"}}}
+            elif method == "session/load":
+                loads.append(params)
+                for peer.mode in ("plan", "agent"):
+                    update = {
+                        "sessionUpdate": "config_option_update",
+                        "configOptions": peer.options(),
+                    }
+                    ex._queue.put_nowait(
+                        {"method": "session/update", "params": {"update": update}}
+                    )
+                reply = (
+                    {"error": {"message": "missing"}}
+                    if case == "missing"
+                    else {"result": {"configOptions": peer.options()}}
+                )
+            elif method == "session/new":
+                reply = {
+                    "result": {
+                        "sessionId": str(uuid4()) if restart else native,
+                        "configOptions": peer.options(),
+                    }
+                }
+            elif method == "session/prompt" and "_meta" in params:
+                prompts.append(params["prompt"][0]["text"])
+                reply = {"result": {"stopReason": "end_turn"}}
+            else:
+                reply = await peer.call(ex, method, params)
+            ex._pending[request["id"]].set_result(reply)
+
+        monkeypatch.setattr(ex, "_send", answer)
+        owner = "fork" if restart and case == "fork" else "original"
+        config = ExecutorConfig(extra={"conversation_id": owner})
+        session_key = str(uuid4())
+        for message in messages:
+            message["session_id"] = session_key
+        events = [event async for event in ex.run_turn(messages, [], "instructions", config)]
+        assert peer.sent[:2] == [
+            "/permissions default" if mode == "manual" else "/permissions assisted",
+            "/permissions show",
+        ]
+        if restart and case == "unconfirmed":
+            assert isinstance(events[-1], ExecutorError) and len(prompts) == 1
+        else:
+            assert isinstance(events[-1], TurnComplete), events
+            assert peer.mode == "plan" and "mode:plan" in peer.sent
+        messages.append({"role": "assistant", "content": "done"})
+        if not restart and case == "other_host":
+            # The same request ran on another host while this runner was offline.
+            messages.extend(
+                [messages[0].copy(), {"role": "assistant", "content": "remote result"}]
+            )
+        messages.append({"role": "user", "content": "next"})
+    if case == "other_host":
+        assert "remote result" in prompts[-1]
+    if case in ("restart", "missing", "unconfirmed"):
+        assert loads == [{"sessionId": native, "cwd": ex._cwd, "mcpServers": []}]
+    else:
+        assert not loads
+    if case == "restart":
+        assert prompts[-1] == "next"
+    elif case != "unconfirmed":
+        assert "prior" in prompts[-1] and "next" in prompts[-1]
+
+
 async def test_rejected_command_stops() -> None:
     ex = executor("allow-all")
     original = AsyncMock(
