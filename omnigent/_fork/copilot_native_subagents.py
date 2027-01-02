@@ -585,11 +585,48 @@ def is_read_only_copilot_subagent(
     from omnigent._fork.copilot_started_modes import copilot_form
     from omnigent._wrapper_labels import ACP_SUBAGENT_ID_LABEL_KEY
 
+    if getattr(conv, "kind", None) != "sub_agent":
+        return False
     labels = conv.labels or {}
     if not labels.get(ACP_SUBAGENT_ID_LABEL_KEY):
         return False
     harness = labels.get(LABEL) or resolved_harness
     return copilot_form(harness, harness) is not None
+
+
+def _reject_acp_subagent_label_seed(original: Any, _module: Any) -> Any:
+    """Protect ``omnigent.acp.subagent_id`` from client PATCH/create writes."""
+
+    @functools.wraps(original)
+    def reject(labels: dict[str, str] | None, *, at_creation: bool = False) -> None:
+        from omnigent._wrapper_labels import ACP_SUBAGENT_ID_LABEL_KEY
+        from omnigent.errors import ErrorCode, OmnigentError
+
+        original(labels, at_creation=at_creation)
+        if not labels:
+            return
+        for key in list(labels):
+            if key.casefold() == ACP_SUBAGENT_ID_LABEL_KEY:
+                if not at_creation:
+                    raise OmnigentError(
+                        f"label {key!r} is server-internal and cannot be set by clients",
+                        code=ErrorCode.INVALID_INPUT,
+                    )
+                del labels[key]
+
+    return reject
+
+
+register(
+    Patch(
+        "omnigent.server.routes._sessions.helpers",
+        "_reject_server_reserved_label_seed",
+        _reject_acp_subagent_label_seed,
+        "c098f28538e8effd",
+        "protect omnigent.acp.subagent_id from client PATCH and create writes",
+        layer=1,
+    )
+)
 
 
 register(

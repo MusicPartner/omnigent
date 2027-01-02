@@ -406,6 +406,33 @@ async def test_api_message_to_copilot_mirrored_subagent_is_refused(
     )
     assert mirrored.status_code == 202, mirrored.text
 
+    # Clients cannot bypass read-only enforcement by PATCHing the mirror label away.
+    patch_resp = await client.patch(
+        f"/v1/sessions/{child.id}",
+        json={"labels": {"omnigent.acp.subagent_id": ""}},
+    )
+    assert patch_resp.status_code == 400, patch_resp.text
+    after_patch = await client.post(f"/v1/sessions/{child.id}/events", json=message)
+    assert after_patch.status_code == 409, after_patch.text
+
+
+async def test_top_level_fork_retaining_mirror_label_still_accepts_messages(
+    client: httpx.AsyncClient,
+    db_uri: str,
+    live_runner: LiveRunner,
+) -> None:
+    """Top-level sessions (e.g. forks) retaining the mirror label are not rejected as read-only."""
+    store = SqlAlchemyConversationStore(db_uri)
+    session_id, _ = await _session(client, store, "copilot-native")
+    store.set_labels(session_id, {"omnigent.acp.subagent_id": "sub_1"})
+
+    message = {
+        "type": "message",
+        "data": {"role": "user", "content": [{"type": "input_text", "text": "ping"}]},
+    }
+    answer = await client.post(f"/v1/sessions/{session_id}/events", json=message)
+    assert answer.status_code != 409, answer.text
+
 
 @pytest.mark.parametrize("form", ["copilot", "acp:copilot-cli"])
 async def test_the_sdk_and_acp_report_that_a_plan_was_left(
