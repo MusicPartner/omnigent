@@ -1403,6 +1403,20 @@ def test_the_automatic_answer_to_the_trust_question_stays(
     assert cli.keys == ["Enter"]
 
 
+def test_a_narrow_composer_is_ready_when_it_appears_after_folder_trust(
+    bridge_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cli = _connect(monkeypatch, _TRUST_QUESTION)
+    narrow = _composer(
+        " ← open sidebar · Interactive · Manual Approval    example-provider/long-model…"
+    )
+    frames = iter([_TRUST_QUESTION, _TRUST_QUESTION])
+    monkeypatch.setattr(bridge, "_capture_pane", lambda _socket, _target: next(frames, narrow))
+
+    assert bridge.wait_for_ready(bridge_dir, timeout_s=0.5, poll_interval_s=0)
+    assert cli.keys == ["Enter"]
+
+
 def _captures_until_settled(
     monkeypatch: pytest.MonkeyPatch, starting: list[str], then: Callable[[int], str]
 ) -> list[str]:

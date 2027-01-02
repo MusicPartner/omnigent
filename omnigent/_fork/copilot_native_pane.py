@@ -659,15 +659,36 @@ def _needle_unless_collapsed(original: Callable[..., Any], module: Any) -> Any: 
     return submit_needle
 
 
+@replaces_upstream
 def _ready_with_a_composer(original: Callable[..., Any], module: Any) -> Any:
     @functools.wraps(original)
-    def wait_for_ready(bridge_dir: Path, **options: Any) -> bool:
+    def wait_for_ready(
+        bridge_dir: Path,
+        *,
+        timeout_s: float = module._TMUX_READY_TIMEOUT_S,
+        poll_interval_s: float = module._POLL_INTERVAL_S,
+    ) -> bool:
+        """Wait for the composer, answering folder trust once if it appears."""
         if refusal(bridge_dir):
-            return False  # no terminal comes; the message is refused with the reason
+            return False
         _stop_before_wait[bridge_dir] = _last_stop(bridge_dir)
-        if _composer(module.capture_copilot_pane(bridge_dir) or ""):
-            return True
-        return original(bridge_dir, **options)
+        try:
+            info = module._wait_for_tmux_info(bridge_dir, timeout_s=timeout_s)
+        except RuntimeError:
+            return False
+        socket_path, tmux_target = info["socket_path"], info["tmux_target"]
+        deadline = time.monotonic() + timeout_s
+        trust_answered = False
+        while True:
+            pane = module._capture_pane(socket_path, tmux_target)
+            if _composer(pane) is not None or module._COMPOSER_NEEDLE in pane:
+                return True
+            if time.monotonic() >= deadline:
+                return False
+            if not trust_answered and module._TRUST_PROMPT_NEEDLE in pane:
+                module._run_tmux(socket_path, "send-keys", "-t", tmux_target, "Enter")
+                trust_answered = True
+            time.sleep(poll_interval_s)
 
     return wait_for_ready
 
