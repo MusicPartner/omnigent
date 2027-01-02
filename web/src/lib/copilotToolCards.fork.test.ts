@@ -3,7 +3,7 @@
 import { FileText, Terminal } from "lucide-react";
 import { describe, expect, it } from "vitest";
 
-import { sessionWrapperLabel } from "./forkSubagentWrapper";
+import { readOnlyReasonForForkSubagent, sessionWrapperLabel } from "./forkSubagentWrapper";
 import { getFileEditDiff } from "./toolEditDiff";
 import { iconForTool } from "./toolIcon";
 import { formatToolRunLabel, formatToolTitle, shellToolCall } from "./toolTitle";
@@ -50,5 +50,30 @@ describe("sessionWrapperLabel", () => {
     ["a session that is still loading", undefined, undefined, null],
   ])("of %s", (_, labels, harness, wrapper) => {
     expect(sessionWrapperLabel(labels, harness)).toBe(wrapper);
+  });
+});
+
+describe("readOnlyReasonForForkSubagent", () => {
+  const mirror = { "omnigent.acp.subagent_id": "a1" };
+  it.each([
+    [
+      "a Copilot native sub-agent by harness",
+      { labels: mirror, harness: "copilot-native" },
+      "GitHub Copilot sub-agents are read-only",
+    ],
+    [
+      "a Copilot SDK sub-agent by label",
+      { labels: { ...mirror, "omnigent.unattended_harness": "copilot" } },
+      "GitHub Copilot sub-agents are read-only",
+    ],
+    [
+      "a Copilot ACP sub-agent by label",
+      { labels: { ...mirror, "omnigent.unattended_harness": "acp:copilot-cli" } },
+      "GitHub Copilot sub-agents are read-only",
+    ],
+    ["a top-level Copilot session", { labels: {}, harness: "copilot-native" }, null],
+    ["a non-Copilot ACP sub-agent", { labels: mirror, harness: "devin" }, null],
+  ])("for %s", (_, session, expected) => {
+    expect(readOnlyReasonForForkSubagent(session, null)).toBe(expected);
   });
 });

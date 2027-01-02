@@ -82,6 +82,7 @@ class _Session:
         self.events_file = tmp_path / "events.jsonl"
         self.bridge_dir = tmp_path / "bridge"
         self.started: list[dict[str, Any]] = []
+        self.models: dict[str, list[str]] = defaultdict(list)
         self.posted: dict[str, list[tuple[str, ...]]] = defaultdict(list)
         self.posted_before_stop: dict[str, list[tuple[str, ...]]] = {}
         self.refuse: Callable[[str], int] = lambda session_id: 0
@@ -98,6 +99,9 @@ class _Session:
                 self.started.append(event["data"])
                 child_id = event["data"]["subagent_id"]
                 return httpx.Response(202, json={"child_session_id": child_id})
+            if event["type"] == "external_model_change":
+                self.models[session_id].append(event["data"]["model"])
+                return httpx.Response(202, json={})
             self.posted[session_id].append(_summary(event))
             return httpx.Response(202, json={})
 
@@ -417,6 +421,133 @@ def test_a_follow_up_message_runs_the_sub_agent_again(session: _Session) -> None
         ("idle", "copilot:t-2"),
     ]
     assert session.posted_before_stop == session.posted
+
+
+def test_sub_agent_reports_model_from_usage(session: _Session) -> None:
+    """Each native Copilot sub-agent reports its actual model once per model."""
+    session.launch(_RECORDS)
+
+    assert session.models[_ONE] == ["gpt-4.1"]
+    assert session.models[_TWO] == ["gpt-4.1"]
+
+
+def test_copilot_child_display_mode_grants_no_permission_when_parent_becomes_manual(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Display-only mode never overrides policy checks when parent switches to Manual."""
+    from omnigent._fork import copilot_manual_tools
+    from omnigent.server.routes._sessions import helpers
+    from omnigent.server.schemas import SessionEventInput
+    from omnigent.stores.conversation_store.sqlalchemy_store import SqlAlchemyConversationStore
+
+    store = SqlAlchemyConversationStore(f"sqlite:///{(tmp_path / 'test.db').as_posix()}")
+    monkeypatch.setattr("omnigent.runtime.get_conversation_store", lambda: store)
+    monkeypatch.setattr(
+        "omnigent.runtime.get_agent_store", lambda: SimpleNamespace(get=lambda _id: None)
+    )
+    parent = store.create_conversation(
+        kind="default",
+        title="parent",
+        agent_id="a" * 32,
+        runner_id="runner_1",
+        workspace=str(tmp_path / "repo"),
+    )
+    store.set_labels(
+        parent.id,
+        {
+            "omnigent.wrapper": "copilot-native-ui",
+            "omnigent.unattended_harness": "copilot-native",
+            "omnigent.copilot_permission_mode": "assisted",
+            "omnigent.copilot_execution_mode": "agent",
+            "omnigent.copilot_terminal_mode": "assisted",
+            "omnigent.copilot_terminal_permission": "assisted",
+        },
+    )
+    parent = store.get_conversation(parent.id)
+    assert parent is not None
+
+    body = SessionEventInput(
+        type="external_acp_subagent_start",
+        data={"subagent_id": "sub_1", "title": "worker", "description": "check"},
+    )
+    child_id = asyncio.run(
+        helpers._persist_external_acp_subagent_start(parent.id, parent, body, store)
+    )
+    child = store.get_conversation(child_id)
+    assert child is not None
+    assert child.workspace == parent.workspace
+    assert child.labels[subagents.SUBAGENT_DISPLAY_MODE_LABEL] == "assisted"
+    # No authoritative permission labels are copied onto the child.
+    for key in (
+        "omnigent.unattended_harness",
+        "omnigent.copilot_permission_mode",
+        "omnigent.copilot_execution_mode",
+        "omnigent.copilot_terminal_mode",
+        "omnigent.copilot_terminal_permission",
+        "omnigent.wrapper",
+    ):
+        assert key not in child.labels
+
+    # When the parent switches to Manual, the child must be treated as Manual too.
+    store.set_labels(parent.id, {"omnigent.copilot_permission_mode": "manual"})
+    assert copilot_manual_tools._is_manual(child) is True
+
+
+def test_copilot_child_duplicate_title_adoption_preserves_existing_labels(tmp_path: Path) -> None:
+    """Finding 2: adopting an existing child never overwrites its authoritative labels."""
+    from omnigent.server.routes._sessions import helpers
+    from omnigent.server.schemas import SessionEventInput
+    from omnigent.stores.conversation_store.sqlalchemy_store import SqlAlchemyConversationStore
+
+    store = SqlAlchemyConversationStore(f"sqlite:///{(tmp_path / 'test.db').as_posix()}")
+    parent = store.create_conversation(
+        kind="default",
+        title="parent",
+        agent_id="a" * 32,
+        runner_id="runner_1",
+        workspace=str(tmp_path / "repo"),
+    )
+    store.set_labels(
+        parent.id,
+        {
+            "omnigent.wrapper": "copilot-native-ui",
+            "omnigent.unattended_harness": "copilot-native",
+            "omnigent.copilot_permission_mode": "allow-all",
+            "omnigent.copilot_execution_mode": "agent",
+            "omnigent.copilot_terminal_mode": "allow-all",
+        },
+    )
+    existing = store.create_conversation(
+        kind="sub_agent",
+        title="worker:sub_1",
+        parent_conversation_id=parent.id,
+        agent_id=parent.agent_id,
+        runner_id=parent.runner_id,
+        sub_agent_name="worker",
+    )
+    store.set_labels(
+        existing.id,
+        {
+            "omnigent.unattended_harness": "copilot-native",
+            "omnigent.copilot_permission_mode": "manual",
+            "omnigent.copilot_execution_mode": "agent",
+        },
+    )
+    parent = store.get_conversation(parent.id)
+    assert parent is not None
+
+    body = SessionEventInput(
+        type="external_acp_subagent_start",
+        data={"subagent_id": "sub_1", "title": "worker", "description": "check"},
+    )
+    adopted_id = asyncio.run(
+        helpers._persist_external_acp_subagent_start(parent.id, parent, body, store)
+    )
+    assert adopted_id == existing.id
+    adopted = store.get_conversation(adopted_id)
+    assert adopted is not None
+    assert adopted.labels["omnigent.copilot_permission_mode"] == "manual"
+    assert subagents.SUBAGENT_DISPLAY_MODE_LABEL not in adopted.labels
 
 
 def test_refused_posts_are_sent_again_and_hold_up_no_other_sub_agent(

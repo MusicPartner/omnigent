@@ -1,6 +1,7 @@
 /** UI-only session capability gates, derived from the live session snapshot. */
 
 import { COPILOT_ACP_EFFORT_FAMILY } from "./forkHarnessRows";
+import { readOnlyReasonForForkSubagent } from "./forkSubagentWrapper";
 
 export const SANDBOX_SWITCH_HOST_UNSUPPORTED =
   "Switching hosts is not supported for this sandbox session yet.";
@@ -103,7 +104,8 @@ export function supportsEffortControl(
   );
 }
 
-type LabelSource = { labels?: Record<string, string | null> | null } | null | undefined;
+type LabelSource =
+  { labels?: Record<string, string | null> | null; harness?: string | null } | null | undefined;
 
 /** Identify a canonical role label; UI callers also check live Factory availability. */
 export function isFactoryRoleSession(session: LabelSource): boolean {
@@ -144,5 +146,5 @@ export function readOnlyReasonForSessionLabels(
   if (wrapper === "claude-code-native-ui-subagent") {
     return "Claude Code sub-agents are read-only";
   }
-  return null;
+  return readOnlyReasonForForkSubagent(activeSession, activeConv);
 }
