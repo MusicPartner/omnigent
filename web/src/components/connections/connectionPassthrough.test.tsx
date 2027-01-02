@@ -414,6 +414,31 @@ describe("models and test", () => {
     const names = (await screen.findAllByRole("option")).map((option) => option.textContent);
     expect(names).toEqual(["gpt-6-luna"]);
   });
+
+  it("hides reserved gpt-5.6-luna from saved passthrough models and refuses adding it", async () => {
+    await openForm({
+      ...MIXED,
+      passthrough_families: ["claude", "codex", "copilot"],
+      models: [
+        { id: "openai:gpt-5.6-luna", harnesses: ["copilot"] },
+        { id: "openai:GPT-5.6-LUNA", harnesses: ["copilot"] },
+        { id: "openai:gpt-5-6-luna", harnesses: ["copilot"] },
+        { id: "gpt-6-luna", harnesses: ["copilot"] },
+      ],
+    });
+    expect(screen.getByText("gpt-6-luna")).toBeInTheDocument();
+    expect(screen.queryByText("openai:gpt-5.6-luna")).toBeNull();
+    expect(screen.queryByText("openai:GPT-5.6-LUNA")).toBeNull();
+    expect(screen.queryByText("openai:gpt-5-6-luna")).toBeNull();
+
+    for (const candidate of ["gpt-5.6-luna", "GPT-5-6-LUNA"]) {
+      fireEvent.change(screen.getByRole("textbox", { name: "Model ID" }), {
+        target: { value: candidate },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Add model" }));
+      expect(screen.queryByText(candidate)).toBeNull();
+    }
+  });
 });
 
 describe("the connection list", () => {

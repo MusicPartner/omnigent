@@ -34,6 +34,7 @@ import {
   autoModelWarning,
   harnessNames,
   harnessNamesAnd,
+  isReservedModelId,
   mergeDiscovery,
   setDefaultModel,
   toggleModelHarness,
@@ -358,10 +359,13 @@ export function ManagedConnectionModels({
   };
 
   // Sorted for reading only: the saved order picks the default where none is marked.
-  const dropped = gone.filter((row) => !models.some((model) => model.id === row.id));
+  const selectable = models.filter((row) => !isReservedModelId(row.id));
+  const dropped = gone.filter(
+    (row) => !isReservedModelId(row.id) && !selectable.some((model) => model.id === row.id),
+  );
   const shown = [
-    ...[...models.filter((row) => !typed.includes(row.id)), ...dropped].sort(byProviderAndName),
-    ...models.filter((row) => typed.includes(row.id)),
+    ...[...selectable.filter((row) => !typed.includes(row.id)), ...dropped].sort(byProviderAndName),
+    ...selectable.filter((row) => typed.includes(row.id)),
   ];
   const unselected = models.filter((row) => discovered.has(row.id) && row.harnesses.length === 0);
   const summary = discoverySummary(

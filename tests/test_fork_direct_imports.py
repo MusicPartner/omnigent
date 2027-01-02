@@ -126,6 +126,7 @@ _SEAMS: dict[str, Counter[str]] = {
     "server/routes/sessions/routes_events.py": Counter(
         {
             "omnigent._fork.copilot_commands": 1,
+            "omnigent._fork.copilot_native_subagents": 1,
             "omnigent._fork.copilot_running_mode": 1,
             "omnigent._fork.session_delete_runner_stop": 1,
             "omnigent._fork.unattended": 1,

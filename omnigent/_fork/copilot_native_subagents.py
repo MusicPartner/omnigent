@@ -575,6 +575,72 @@ def _inherit_copilot_child_metadata(
     return persist
 
 
+def is_read_only_copilot_subagent(
+    conv: Any,
+    *,
+    resolved_harness: str | None = None,
+    parent: Any = None,
+    parent_harness: str | None = None,
+) -> bool:
+    """Whether *conv* is a mirrored Copilot sub-agent row that cannot accept chat input."""
+    from omnigent._fork.copilot_modes import LABEL
+    from omnigent._fork.copilot_started_modes import copilot_form
+    from omnigent._wrapper_labels import ACP_SUBAGENT_ID_LABEL_KEY, COPILOT_NATIVE_WRAPPER_VALUE
+
+    if getattr(conv, "kind", None) != "sub_agent":
+        return False
+    labels = conv.labels or {}
+    if not labels.get(ACP_SUBAGENT_ID_LABEL_KEY):
+        return False
+    parent_labels = (getattr(parent, "labels", None) or {}) if parent is not None else {}
+    if parent_labels.get("omnigent.wrapper") == COPILOT_NATIVE_WRAPPER_VALUE:
+        return True
+    for candidate in (
+        parent_labels.get(LABEL),
+        parent_harness,
+        labels.get(LABEL),
+        resolved_harness,
+    ):
+        if copilot_form(candidate, candidate) is not None:
+            return True
+    return False
+
+
+def _reject_acp_subagent_label_seed(original: Any, _module: Any) -> Any:
+    """Protect ``omnigent.acp.subagent_id`` from client PATCH/create writes."""
+
+    @functools.wraps(original)
+    def reject(labels: dict[str, str] | None, *, at_creation: bool = False) -> None:
+        from omnigent._wrapper_labels import ACP_SUBAGENT_ID_LABEL_KEY
+        from omnigent.errors import ErrorCode, OmnigentError
+
+        original(labels, at_creation=at_creation)
+        if not labels:
+            return
+        for key in list(labels):
+            if key.casefold() == ACP_SUBAGENT_ID_LABEL_KEY:
+                if not at_creation:
+                    raise OmnigentError(
+                        f"label {key!r} is server-internal and cannot be set by clients",
+                        code=ErrorCode.INVALID_INPUT,
+                    )
+                del labels[key]
+
+    return reject
+
+
+register(
+    Patch(
+        "omnigent.server.routes._sessions.helpers",
+        "_reject_server_reserved_label_seed",
+        _reject_acp_subagent_label_seed,
+        "c098f28538e8effd",
+        "protect omnigent.acp.subagent_id from client PATCH and create writes",
+        layer=1,
+    )
+)
+
+
 register(
     Patch(
         "omnigent.harness_plugins",

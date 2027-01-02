@@ -72,6 +72,16 @@ describe("readOnlyReasonForForkSubagent", () => {
       "GitHub Copilot sub-agents are read-only",
     ],
     ["a top-level Copilot session", { labels: {}, harness: "copilot-native" }, null],
+    [
+      "a top-level fork retaining the mirror label",
+      { kind: "default", labels: mirror, harness: "copilot-native" },
+      null,
+    ],
+    [
+      "a top-level sidebar row retaining the mirror label",
+      { parent_session_id: null, labels: mirror, harness: "copilot-native" },
+      null,
+    ],
     ["a non-Copilot ACP sub-agent", { labels: mirror, harness: "devin" }, null],
   ])("for %s", (_, session, expected) => {
     expect(readOnlyReasonForForkSubagent(session, null)).toBe(expected);
