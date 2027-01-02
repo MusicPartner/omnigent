@@ -421,17 +421,23 @@ describe("models and test", () => {
       passthrough_families: ["claude", "codex", "copilot"],
       models: [
         { id: "openai:gpt-5.6-luna", harnesses: ["copilot"] },
+        { id: "openai:GPT-5.6-LUNA", harnesses: ["copilot"] },
+        { id: "openai:gpt-5-6-luna", harnesses: ["copilot"] },
         { id: "gpt-6-luna", harnesses: ["copilot"] },
       ],
     });
     expect(screen.getByText("gpt-6-luna")).toBeInTheDocument();
     expect(screen.queryByText("openai:gpt-5.6-luna")).toBeNull();
+    expect(screen.queryByText("openai:GPT-5.6-LUNA")).toBeNull();
+    expect(screen.queryByText("openai:gpt-5-6-luna")).toBeNull();
 
-    fireEvent.change(screen.getByRole("textbox", { name: "Model ID" }), {
-      target: { value: "gpt-5.6-luna" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Add model" }));
-    expect(screen.queryByText("gpt-5.6-luna")).toBeNull();
+    for (const candidate of ["gpt-5.6-luna", "GPT-5-6-LUNA"]) {
+      fireEvent.change(screen.getByRole("textbox", { name: "Model ID" }), {
+        target: { value: candidate },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Add model" }));
+      expect(screen.queryByText(candidate)).toBeNull();
+    }
   });
 });
 

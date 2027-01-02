@@ -124,6 +124,31 @@ def test_reviewer_is_never_offered_even_for_saved_passthrough_models(
     assert connection.effective_models() == (other,)
 
 
+@pytest.mark.parametrize(
+    "spelling",
+    ["openai:GPT-5.6-LUNA", "openai:gpt-5-6-luna", "GPT-5-6-Luna"],
+)
+def test_reviewer_case_and_dash_variants_are_excluded(spelling: str) -> None:
+    saved = {"id": spelling, "display_name": "Small", "harnesses": ["copilot"]}
+    other = {"id": _MODEL, "harnesses": ["codex"]}
+    connection = ManagedConnection(
+        id="conn-1",
+        name="Test",
+        shared=False,
+        owner="u1",
+        gateway_url="https://gateway.example.com",
+        backend="archestra",
+        route="",
+        models=(saved, other),
+        harnesses=("codex", "copilot"),
+        api_key_masked=None,
+        budget_key_masked=None,
+        passthrough_families=("copilot",),
+    )
+
+    assert connection.effective_models() == (other,)
+
+
 @pytest.mark.parametrize("case", ["own login", "configured launcher"])
 async def test_a_launch_with_its_own_reviewer_or_catalog_is_unchanged(
     tmp_path: Path, case: str

@@ -17,11 +17,11 @@ import {
 } from "./connectionsApi";
 
 /** Model backing names reserved for internal review that users must not select. */
-const RESERVED_MODEL_NAMES = new Set(["gpt-5.6-luna"]);
+const RESERVED_MODEL_NAMES = new Set(["gpt-5-6-luna"]);
 
 /** Whether *id* names a reserved model (bare or with a provider/route prefix). */
 export function isReservedModelId(id: string): boolean {
-  const backing = (id.trim().split(/[/:]/).pop() ?? id.trim()).toLowerCase();
+  const backing = (id.trim().split(/[/:]/).pop() ?? id.trim()).toLowerCase().replaceAll(".", "-");
   return RESERVED_MODEL_NAMES.has(backing);
 }
 

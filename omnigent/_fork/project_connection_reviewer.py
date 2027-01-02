@@ -19,13 +19,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from omnigent._fork.patches import Patch, register
-from omnigent.gateway_models import backing_name, models_for_family
+from omnigent.gateway_models import _comparable, backing_name, models_for_family
 from omnigent.models.model_fallbacks import CODEX_APPROVAL_REVIEWER
 
 if TYPE_CHECKING:
     from omnigent.runner.managed_connection_delivery import DeliveredConnection
 
 _REVIEWER_MODEL = CODEX_APPROVAL_REVIEWER.model_ids[0]
+_REVIEWER_COMPARABLE = _comparable(_REVIEWER_MODEL)
 _CODEX_REVIEWER = "codex-auto-review"
 _CATALOG_KEY = "model_catalog_json"
 _CATALOG_FILE = "connection_model_catalog.json"
@@ -39,11 +40,15 @@ def _prefix(model_id: str) -> str:
     return model_id.removesuffix(backing_name(model_id))
 
 
+def _is_reviewer_model(model_id: str) -> bool:
+    return _comparable(model_id) == _REVIEWER_COMPARABLE
+
+
 def without_reviewer(
     models: Iterable[dict[str, Any]], _passthrough_families: Sequence[str] = ()
 ) -> tuple[dict[str, Any], ...]:
     """Exclude the reserved Codex approval reviewer from user-selectable model lists."""
-    return tuple(model for model in models if backing_name(model["id"]) != _REVIEWER_MODEL)
+    return tuple(model for model in models if not _is_reviewer_model(model["id"]))
 
 
 def reviewer_model(connection: DeliveredConnection, model: str) -> str | None:
@@ -105,7 +110,7 @@ def reviewed_catalog(
     own = listed.pop(_CODEX_REVIEWER, {})
     auto_review = (own.get("model_messages") or {}).get("auto_review")
     for slug, entry in listed.items():
-        if backing_name(slug) == _REVIEWER_MODEL:
+        if _is_reviewer_model(slug):
             messages = dict(entry.get("model_messages") or {})
             messages["auto_review"] = auto_review or messages.get("auto_review")
             listed[slug] = {**entry, "visibility": "hide", "model_messages": messages}
@@ -139,7 +144,9 @@ def _project_catalog(catalog: dict[str, Any], models: Sequence[str]) -> dict[str
     plain = next((entry for entry in entries.values() if not entry.get("tool_mode")), {})
     generic = _generic_entry(plain.get("base_instructions") or "", None)
     visible = dict.fromkeys(
-        model for model in models if backing_name(model) not in {_REVIEWER_MODEL, _CODEX_REVIEWER}
+        model
+        for model in models
+        if not _is_reviewer_model(model) and backing_name(model).lower() != _CODEX_REVIEWER
     )
     for model in visible:
         backing = backing_name(model)
