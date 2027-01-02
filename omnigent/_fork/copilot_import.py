@@ -53,7 +53,7 @@ _logger = logging.getLogger(__name__)
 
 def is_import_of(session_id: str, copilot_id: str | None) -> bool:
     """Whether the server made *session_id* by importing the Copilot chat *copilot_id*."""
-    if copilot_id is None or _uuid(copilot_id) is None:
+    if copilot_id is None or recording_uuid(copilot_id) is None:
         return False
     # ``_import_conversation_id`` of ``omnigent/server/routes/imports.py``.
     made = sha256(f"import:{SOURCE}:{copilot_id}".encode()).hexdigest()[:32]
@@ -77,7 +77,7 @@ def recorded_id(session_id: str) -> str:
     )
 
 
-def _uuid(name: str) -> uuid.UUID | None:
+def recording_uuid(name: str) -> uuid.UUID | None:
     """The id that *name* spells in Copilot's own way; it never holds a path."""
     try:
         parsed = uuid.UUID(name)
@@ -115,7 +115,7 @@ def _noted(name: str) -> str | None:
 
 def belongs_to_a_chat(copilot_id: str) -> bool:
     """Whether an Omnigent chat has this recording: it claimed it, or the id was made for it."""
-    parsed = _uuid(copilot_id)
+    parsed = recording_uuid(copilot_id)
     return parsed is not None and (parsed.version == 5 or claimed_by(copilot_id) is not None)
 
 
@@ -124,7 +124,7 @@ def release_recording(copilot_id: str, session_id: str) -> bool:
 
     ``False`` for a recording that another session has already.
     """
-    if _uuid(copilot_id) is None or belongs_to_a_chat(copilot_id):
+    if recording_uuid(copilot_id) is None or belongs_to_a_chat(copilot_id):
         return False
     folder = _released_folder()
     folder.mkdir(parents=True, exist_ok=True)
@@ -137,7 +137,7 @@ def claim_recording(session_id: str, copilot_id: str | None, continues: str | No
 
     :param continues: The session that *session_id* was made from.
     """
-    parsed = _uuid(copilot_id) if copilot_id is not None else None
+    parsed = recording_uuid(copilot_id) if copilot_id is not None else None
     if copilot_id is None or parsed is None:
         return False
     if (owner := claimed_by(copilot_id)) is not None:
@@ -180,7 +180,7 @@ def _opened_folder() -> Path:
 
 def note_opened(session_id: str) -> None:
     """Remember a chat that Omnigent opened without a terminal: it is on the page already."""
-    if _uuid(session_id) is None:
+    if recording_uuid(session_id) is None:
         return
     folder = _opened_folder()
     try:
@@ -203,7 +203,7 @@ def _forget_gone(folder: Path) -> None:
         for mark in list(folder.iterdir()):
             with contextlib.suppress(OSError):
                 if (
-                    _uuid(mark.name) is not None
+                    recording_uuid(mark.name) is not None
                     and time.time() - mark.stat().st_mtime > _NEW_CHAT_S
                     and not bridge.copilot_events_file(mark.name).exists()
                 ):
@@ -212,7 +212,7 @@ def _forget_gone(folder: Path) -> None:
 
 def _person_started(name: str) -> bool:
     """Whether it can be the person's own chat: Omnigent's terminals have an id of version 5."""
-    parsed = _uuid(name)
+    parsed = recording_uuid(name)
     return parsed is not None and parsed.version != 5 and not (_opened_folder() / name).exists()
 
 
@@ -281,7 +281,7 @@ def load_copilot_session(module: Any, session_id: str) -> LocalSessionImport:
     """Load one chat from Copilot's recording, as the terminal's mirror reads it."""
     from omnigent.harnesses.copilot_native import bridge, forwarder
 
-    recording = bridge.copilot_events_file(session_id) if _uuid(session_id) else None
+    recording = bridge.copilot_events_file(session_id) if recording_uuid(session_id) else None
     if recording is None or not recording.is_file():
         raise module.SessionImportNotFoundError(f"{_LABEL} session {session_id!r} was not found")
     read = module.TranscriptRead()

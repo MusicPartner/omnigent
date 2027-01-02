@@ -26,10 +26,16 @@ from omnigent._fork.copilot_children import ChildEvents
 from omnigent._fork.copilot_commands import compact_sdk_session, is_compact
 from omnigent._fork.copilot_live_messages import LiveMessages, person_is_asked
 from omnigent._fork.copilot_manual_tools import ASK_TOOLS, asked_in_sdk_plan, started_tool
-from omnigent._fork.copilot_modes import PLAN_DECLINED
+from omnigent._fork.copilot_modes import (
+    PLAN_DECLINED,
+    applicable_permission,
+    enrolled,
+    set_modes_after_resume,
+)
 from omnigent._fork.copilot_native_calls import same_request
 from omnigent._fork.copilot_own_memory import has_omnigent_memory
 from omnigent._fork.copilot_repository_mcp import start_in_sdk_session
+from omnigent._fork.copilot_restart import Checkpoint
 from omnigent.inner.copilot_cli_agent import COPILOT_PRIVACY_ENV
 from omnigent.inner.copilot_hook_switch import (
     HOOK_NOT_RUN,
@@ -61,7 +67,7 @@ if TYPE_CHECKING:
     from copilot.session import Attachment, PermissionInvocation
 
     from omnigent.inner.copilot_executor import CopilotExecutor, _CopilotSessionState
-    from omnigent.inner.executor import EnqueuedContent, Message, ToolSpec
+    from omnigent.inner.executor import EnqueuedContent, ExecutorConfig, Message, ToolSpec
     from omnigent.server.schemas import ElicitationRequestParams, ElicitationResult
 
 logger = logging.getLogger("omnigent.inner.copilot_executor")
@@ -399,6 +405,33 @@ class CopilotSdk:
         state.token_minted_at = time.monotonic()
         return provider, {"use_logged_in_user": False}
 
+    async def restart_checkpoint(
+        self, state: _CopilotSessionState, config: ExecutorConfig | None, messages: list[Message]
+    ) -> Checkpoint | None:
+        executor = self._executor
+        route = executor._managed_provider
+        checkpoint = Checkpoint.for_turn(
+            config,
+            "sdk",
+            executor._cwd or os.getcwd(),
+            state.system_prompt or "",
+            self.permission_mode,
+            state.model,
+            state.reasoning_effort,
+            executor._github_host,
+            executor._provider.base_url if executor._provider else None,
+            executor._gateway.host if executor._gateway else None,
+            route.source if route else None,
+        )
+        if not checkpoint:
+            return None
+        saved = await asyncio.to_thread(checkpoint.take)
+        if not enrolled() or not applicable_permission(self.permission_mode):
+            return None
+        if state.session is None and len(messages) > 1:
+            state.restart_id = saved
+        return checkpoint
+
     async def open_session(
         self,
         state: _CopilotSessionState,
@@ -491,9 +524,29 @@ class CopilotSdk:
             if executor._managed_provider is not None:
                 _qualify_sub_agent_models(session_options, self.session_model)
             self._hooks_run = False
-            session = await client.create_session(**session_options)
+            saved, state.restart_id = state.restart_id, None
+            session = None
+            if saved:
+                # On resume None would retain tools no longer offered by this runner.
+                if not session_options["tools"]["definitions"]:
+                    session_options["tools"]["definitions"] = []
+                try:
+                    session = await client.resume_session(
+                        saved,
+                        continue_pending_work=False,
+                        allow_transcript_recovery=False,
+                        **session_options,
+                    )
+                except Exception:  # noqa: BLE001 - only the resume RPC, never the mode checks
+                    logger.warning("Cannot reopen Copilot SDK session; starting a new one")
+                else:
+                    if session.session_id != saved:
+                        raise RuntimeError("Copilot resumed a different SDK session")
+                    await set_modes_after_resume(executor, session, execution)
+            if session is None:
+                session = await client.create_session(**session_options)
+                await verify_session_modes(executor, session, execution)
             await asyncio.to_thread(note_opened, session.session_id)
-            await verify_session_modes(executor, session, execution)
             await start_in_sdk_session(executor, session)
             if state.closed:
                 await _safe_stop(session)
@@ -504,6 +557,7 @@ class CopilotSdk:
         state.client = client
         state.session = session
         state.session_options = session_options
+        state.has_sent_prompt = saved is not None and session.session_id == saved
 
     async def use_tools(
         self, state: _CopilotSessionState, tools: list[ToolSpec], fingerprint: str
@@ -515,8 +569,6 @@ class CopilotSdk:
         reported = self.execution
         session = state.session
         if session is not None and state.tools_fingerprint not in (None, fingerprint):
-            from omnigent._fork.copilot_modes import set_modes_after_resume
-
             executor = self._executor
             self._bridged_tool_names = _tool_names(tools)
             # An empty list removes the old tools; ``None`` would keep them.

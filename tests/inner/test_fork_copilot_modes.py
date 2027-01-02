@@ -825,6 +825,81 @@ async def test_policy_ask_is_asked_in_the_hook_in_every_gated_session(
         await executor.close()
 
 
+@pytest.mark.parametrize(
+    "case", ["restart", "missing", "permissions", "workspace", "fork", "unconfirmed"]
+)
+async def test_restart_reopens_only_the_same_sdk_chat(
+    monkeypatch, tmp_path, enrolled, case
+) -> None:
+    from uuid import uuid4
+
+    from omnigent.inner.executor import ExecutorConfig
+
+    monkeypatch.setenv("OMNIGENT_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("COPILOT_HOME", str(tmp_path))
+    enrolled("agent")
+    session = runtime("assisted")
+    state = _install_fake_copilot(monkeypatch, [[], []])
+    installed_runtime(monkeypatch, session)
+    native = str(uuid4())
+    client = sys.modules["copilot"].CopilotClient
+    create, resume = client.create_session, client.resume_session
+
+    async def new_chat(*args, **kwargs):
+        chat = await create(*args, **kwargs)
+        chat.session_id = native if len(state["create_kwargs"]) == 1 else str(uuid4())
+        return chat
+
+    async def reopen(*args, **kwargs):
+        chat = await resume(*args, **kwargs)
+        if case == "missing":
+            raise RuntimeError("Session is missing")
+        session.state.update(permission="allow-all", execution=SessionMode.AUTOPILOT)
+        if case == "unconfirmed":
+            session.rpc.permissions.set_mode = AsyncMock()
+            session.rpc.permissions.clear_resume_escalation = AsyncMock()
+        chat.session_id = native
+        return chat
+
+    monkeypatch.setattr(client, "create_session", new_chat)
+    monkeypatch.setattr(client, "resume_session", reopen)
+    messages = [_user("prior" * 44000)]
+    for restart in (False, True):
+        mode = "manual" if restart and case == "permissions" else "assisted"
+        session.state["permission"] = mode
+        monkeypatch.setenv("HARNESS_COPILOT_PERMISSION_MODE", mode)
+        workspace = tmp_path / ("other" if restart and case == "workspace" else "project")
+        workspace.mkdir(exist_ok=True)
+        executor = CopilotExecutor(cwd=str(workspace))
+        owner = "fork" if restart and case == "fork" else "original"
+        config = ExecutorConfig(extra={"conversation_id": owner})
+        try:
+            events = [
+                event async for event in executor.run_turn(messages, [], "instructions", config)
+            ]
+            if restart and case == "unconfirmed":
+                assert type(events[-1]).__name__ == "ExecutorError" and len(state["sent"]) == 1
+            else:
+                assert type(events[-1]).__name__ == "TurnComplete", events
+        finally:
+            await executor.close()
+        messages = [*messages, {"role": "assistant", "content": "done"}, _user("next")]
+    if case in ("restart", "missing", "unconfirmed"):
+        [(saved, options)] = state["resume_calls"]
+        assert saved == native and options["tools"]["definitions"] == []
+        assert not options["continue_pending_work"] and not options["allow_transcript_recovery"]
+        assert options["experiments"]["flags"]["CONTENT_EXCLUSION"]
+        assert options["permissions"]["on_request"] == executor._on_permission_request
+    else:
+        assert not state["resume_calls"]
+    if case == "restart":
+        assert state["sent"][-1] == "next"
+        session.rpc.permissions.clear_resume_escalation.assert_awaited_once_with()
+        assert session.state == {"permission": "assisted", "execution": SessionMode.INTERACTIVE}
+    elif case != "unconfirmed":
+        assert "prior" in state["sent"][-1] and "next" in state["sent"][-1]
+
+
 async def refreshed_turn(
     monkeypatch: pytest.MonkeyPatch,
     mode: str,

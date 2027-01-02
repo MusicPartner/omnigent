@@ -471,6 +471,7 @@ class _CopilotSessionState:
     reasoning_effort: str | None = None
     tools_fingerprint: str | None = None
     has_sent_prompt: bool = False
+    restart_id: str | None = None
     # Gateway sessions only: the create-session arguments a token refresh
     # resumes with, and when the current bearer was minted (monotonic seconds).
     session_options: dict[str, Any] = field(default_factory=dict)  # type: ignore[explicit-any]
@@ -890,14 +891,14 @@ class CopilotExecutor(Executor):
             await self._close_state(state)
             state = _CopilotSessionState()
             self._session_states[session_key] = state
-        is_first_turn = not state.has_sent_prompt
-        if is_first_turn and compacts:
+        if not state.has_sent_prompt and compacts:
             yield TextChunk(text=NOTHING_TO_COMPACT)
             yield TurnComplete(response=NOTHING_TO_COMPACT)
             return
         state.system_prompt = system_prompt
         state.model = model
         state.reasoning_effort = reasoning_effort
+        checkpoint = await self._sdk.restart_checkpoint(state, config, messages)
 
         try:
             await self._ensure_session(state, model, tools, system_prompt, reasoning_effort)
@@ -910,6 +911,7 @@ class CopilotExecutor(Executor):
             yield ExecutorError(message=f"Failed to start copilot-sdk session: {exc}")
             return
 
+        is_first_turn = not state.has_sent_prompt
         messages = self._sdk.take_messages(messages)
         prompt = _build_copilot_prompt(messages, is_first_turn=is_first_turn)
         attachments = copilot_sdk_session.image_attachments(messages, cold=is_first_turn)
@@ -1135,6 +1137,8 @@ class CopilotExecutor(Executor):
             usage["context_tokens"] = int(context_tokens)
             usage["model"] = usage_model or model
             _notify_usage_from_dict(model=usage_model or model or "copilot", usage=usage)
+        if checkpoint and not state.user_stopped and not state.closed:
+            await asyncio.to_thread(checkpoint.save, session.session_id)
         yield TurnComplete(response=final, usage=usage)
 
     async def _close_state(self, state: _CopilotSessionState) -> None:

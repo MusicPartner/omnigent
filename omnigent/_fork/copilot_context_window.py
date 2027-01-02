@@ -60,7 +60,7 @@ register(
         "omnigent.inner.copilot_executor",
         "CopilotExecutor.run_turn",
         _keep_the_sdks_window,
-        "3ea8a04ce127d22d",
+        "9e4bd1bae0c6954b",
         "put the window that the Copilot SDK reports in the usage of the turn",
         layer=1,
     )

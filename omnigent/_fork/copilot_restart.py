@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from omnigent._fork.copilot_import import _uuid
+from omnigent._fork.copilot_import import recording_uuid
 from omnigent._fork.copilot_modes import execution_mode
 
 if TYPE_CHECKING:
@@ -70,14 +70,14 @@ class Checkpoint:
             _logger.warning("Cannot read Copilot restart state", exc_info=True)
             return None
         binding, _, session = record.decode(errors="replace").partition(":")
-        if binding == self.binding and _uuid(session):
+        if binding == self.binding and recording_uuid(session):
             return session
         return None
 
     def save(self, session: str) -> None:
         from omnigent.windows_file_locks import write_text_atomically
 
-        if not _uuid(session):
+        if not recording_uuid(session):
             return
         try:
             self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
